@@ -7265,8 +7265,9 @@ and a footer naming the branch, the commit, how long it took and which golden
 it branched from.
 
 It also carries what the data said: every
-[invariant](/docs/guides/invariants) the manifest declares is asked after the
-workflows, and a violated one puts the offending rows in the comment.
+[invariant](/docs/guides/invariants) the manifest declares is asked while the
+workflows run and again after them. A violated one puts the offending rows in
+the comment.
 
 And it carries what this change does to the database. The pending migrations
 are rehearsed against a throwaway branch of the golden, and the comment names
@@ -8336,10 +8337,11 @@ right outcome for this test, because the invariant below reports it.
 
 ## Why one check at the end is wrong here
 
-Without ` + "`" + `timeout` + "`" + `, an invariant is asked once, after the workflows. The
-` + "`" + `submit-job` + "`" + ` workflow returns as soon as the page says the job was queued. At
-that moment the worker may not have claimed the job yet. A single check would
-find ` + "`" + `queued` + "`" + ` and report a violation on a system that is working.
+Without ` + "`" + `timeout` + "`" + `, the last word on an invariant is one check, made when the
+workflows have returned. The ` + "`" + `submit-job` + "`" + ` workflow returns as soon as the page
+says the job was queued. At that moment the worker may not have claimed the job
+yet. A single check would find ` + "`" + `queued` + "`" + ` and report a violation on a system that
+is working.
 
 ` + "`" + `timeout` + "`" + ` makes the invariant eventual. The statement is asked every ` + "`" + `wait` + "`" + `
 until it returns no rows or ` + "`" + `timeout` + "`" + ` passes. The
@@ -11143,14 +11145,14 @@ Related: [egress](/docs/concepts/egress), [personas](/docs/guides/personas),
 `,
 	"guides/invariants.md": `---
 title: Invariants
-description: Statements about your data that must be true after agents have used the application.
+description: Statements about your data that must be true while agents use the application, and after.
 sidebar:
   order: 11
 ---
 
 An invariant is a read only query that must return no rows. It is asked of the
-environment's own database after the workflows have finished. It catches a flow
-that looks correct on the screen and leaves wrong data behind.
+environment's own database while the workflows run and again after them, so a
+flow that looks fine on the screen and damages the data is caught by the data.
 
 ` + "`" + "`" + "`" + `yaml
 invariants:
@@ -11168,14 +11170,108 @@ invariants:
 
 Rows returned means the invariant is violated, and the rows are the evidence.
 
-## When they run
+## When each one is asked
 
-After the workflows, in ` + "`" + `af test` + "`" + ` and in ` + "`" + `af ci` + "`" + `, against the environment's own
-branch. The workflows are the part that changes the data, so asking before them
-would be asking about the golden.
+In ` + "`" + `af test` + "`" + ` and in ` + "`" + `af ci` + "`" + `, against the environment's own branch:
 
-They are not asked during the workflows. Data that is wrong for a moment and
-correct again by the end is not reported.
+| Invariant | Before the workflows | During them | After them |
+| --- | --- | --- | --- |
+| with nothing added | no | a few times a second | once |
+| with ` + "`" + `always: true` + "`" + ` | no | a few times a second | once |
+| with ` + "`" + `timeout` + "`" + ` | no | no | until it holds or the time runs out |
+| with ` + "`" + `must_happen: true` + "`" + ` | once | a few times a second, until it happened | once, or until the ` + "`" + `timeout` + "`" + ` |
+
+"During" is the time in which the workflows run, and nothing else. Exploration
+and the inspection of the interface are outside it.
+
+The asking during the workflows takes one more connection to the database, read
+only, and stays small. After each statement the engine waits at least four times
+as long as it took. A statement that did not finish in 2 seconds gets more time
+at its next ask, and is asked less often for it. While it runs, an ` + "`" + `ALTER TABLE` + "`" + `
+in your application can wait for it, for up to 2 seconds in the usual case.
+
+While load runs, with ` + "`" + `load.during_agents` + "`" + `, everything is asked about once a
+second, and the asking keeps to a tenth of one connection, so that it does not
+change what the load measures.
+
+` + "`" + `af chaos` + "`" + ` asks the invariants before and after each fault, and leaves the ones
+with ` + "`" + `must_happen` + "`" + ` out.
+
+## A break that heals
+
+A balance goes below zero, and three seconds later the application corrects it.
+Asked once at the end, the rule holds. Asked during the workflows, the break is
+seen, and the run says so:
+
+` + "`" + "`" + "`" + `
+  invariants
+  warn  no-negative-balances         broken from 09:00:03 to 09:00:06 UTC (3s) while the workflows ran, and holds now
+      A balance can be zero and never less.
+      id
+      7
+` + "`" + "`" + "`" + `
+
+The rows are in the output of ` + "`" + `af test` + "`" + `. They are not in the pull request
+comment, which gives the times and a count.
+
+This is a warning and not a failure, because a correct application can break a
+rule for a moment. It may write an order in one transaction and its lines in the
+next. For the same reason a break of less than about two seconds is not
+mentioned. It is counted for each row, and the first column tells one row from
+another, so select the id first. What the warning does to the check is
+` + "`" + `policy.invariant_healed` + "`" + `.
+
+If the data may never look like that, say so:
+
+` + "`" + "`" + "`" + `yaml
+invariants:
+  - name: no-negative-balances
+    description: A balance can be zero and never less.
+    sql: SELECT id FROM accounts WHERE balance < 0
+    always: true
+` + "`" + "`" + "`" + `
+
+Now one sighting fails the run. A break that starts and ends between two rounds
+is still not seen, so ` + "`" + `always` + "`" + ` is not a proof. A constraint in the database is.
+
+When the database gave no answer to such an invariant for more than 10 seconds,
+or never while the workflows ran, the run says so, and ` + "`" + `policy.unevaluated` + "`" + `
+decides what that does to the check. When it was only slow, the report says how
+often it was asked. In a run without workflows there is nothing to watch, and
+the answer at the end counts.
+
+## Something that must have happened
+
+A run that never refunded an order says nothing about refunds, and passes. Add
+` + "`" + `must_happen: true` + "`" + ` and the statement selects what the run should have done:
+
+` + "`" + "`" + "`" + `yaml
+invariants:
+  - name: an-order-was-refunded
+    description: The refund workflow refunds one order.
+    sql: SELECT id FROM orders WHERE status = 'refunded'
+    must_happen: true
+` + "`" + "`" + "`" + `
+
+It is met by a row that was not there before the workflows started. The
+environment starts from a copy of your data, and a refund in that copy is not
+one that this run made. When no new row appeared, the run says that it never did
+it:
+
+` + "`" + "`" + "`" + `
+  must happen
+  warn  an-order-was-refunded        this run never did it; 4 rows were there before it started
+      The refund workflow refunds one order.
+` + "`" + "`" + "`" + `
+
+That is a warning. It tells you how far the run got, and not that the change
+broke something. ` + "`" + `policy.must_happen` + "`" + ` turns it into a failure or switches it off.
+
+Add ` + "`" + `timeout` + "`" + ` when a worker does it after the workflows have returned. A run
+narrowed with ` + "`" + `--only` + "`" + ` does not judge it. ` + "`" + `af invariants` + "`" + ` has no run to judge
+either, so it only says whether such a row is there now.
+
+## On their own
 
 ` + "`" + `af invariants` + "`" + ` asks them on their own, which is what you want while writing
 one, after a migration, or when a run failed and you want to know whether the
@@ -11214,7 +11310,8 @@ invariants:
     timeout: 60s
 ` + "`" + "`" + "`" + `
 
-Without ` + "`" + `timeout` + "`" + ` the invariant is asked once, as shown above. With it:
+Without ` + "`" + `timeout` + "`" + ` the invariant is asked during the workflows and once after
+them. With it, it is asked only after them:
 
 - The statement is asked first. If it returns no rows, the invariant holds and
   the run moves on.
@@ -20033,12 +20130,15 @@ An invariant is a SQL query that must return no rows, such as "orders with no
 customer". It catches a flow that looks fine on screen and saves bad data. List
 them under invariants in antifailure.yaml.
 
-'af test' and 'af ci' run them after your workflows. Use this command to run
-them on their own. Each query runs in a read-only transaction with its own time
-limit, so it cannot change data.
+'af test' and 'af ci' ask them while your workflows run, and again after them.
+Use this command to ask them on their own. Each query runs in a read-only
+transaction with its own time limit, so it cannot change data.
 
 If a query returns rows, the rows are printed and the command exits 8. If a
 query could not run, policy.unevaluated decides whether the command fails.
+
+An invariant with must_happen says what a run should have done. There is no run
+here, so the command only says whether such a row is there now.
 
 ` + "`" + "`" + "`" + `
 af invariants [flags]
@@ -26055,6 +26155,8 @@ refused at the line rather than treated as the weakest one.
 | ` + "`" + `coverage` + "`" + ` | ` + "`" + `level: warn` + "`" + `, no ` + "`" + `min_ratio` + "`" + ` | How the route coverage report counts against the check. It only ever raises a finding when ` + "`" + `min_ratio` + "`" + ` is set and the share of routes the run exercised is below it. Without ` + "`" + `min_ratio` + "`" + ` the report is shown and nothing fails. |
 | ` + "`" + `check_failed` + "`" + ` | ` + "`" + `fail` + "`" + ` | A check exited with a status other than its ` + "`" + `expect_exit` + "`" + `. A check that could not start is blocked and is never counted here. One that timed out is a failure and is counted. |
 | ` + "`" + `unevaluated` + "`" + ` | ` + "`" + `fail` + "`" + ` | An invariant that could not be evaluated, or a check that could not run, counts against the change at this level. |
+| ` + "`" + `must_happen` + "`" + ` | ` + "`" + `warn` + "`" + ` | An invariant with ` + "`" + `must_happen` + "`" + ` never returned a new row, so the run never did what it says. This is about how far the run got, not about the change. |
+| ` + "`" + `invariant_healed` + "`" + ` | ` + "`" + `warn` + "`" + ` | An invariant was broken for a while during the workflows and held again after them. One with ` + "`" + `always` + "`" + ` fails instead, whatever this says. |
 | ` + "`" + `review` + "`" + ` | ` + "`" + `warn` + "`" + ` | The static code reviewer flagged a correctness defect in the change's added lines. Advisory by default because the reviewer is model backed; runs only when a model key is configured. |
 | ` + "`" + `chaos_failure` + "`" + ` | ` + "`" + `fail` + "`" + ` | A fault's recovery was wrong: a commit the client was told was committed is gone, a row is present that no client wrote, a replay stopped short, a heap and an index disagree, or one of this project's own ` + "`" + `invariants` + "`" + ` held before the fault and does not hold after the recovery. |
 | ` + "`" + `chaos_unverified` + "`" + ` | ` + "`" + `warn` + "`" + ` | A fault run could not establish what it set out to: nothing crashed, no replay is recorded, the control file would not parse, ` + "`" + `amcheck` + "`" + ` is absent, an invariant could not be asked, or an invariant was already violated before the fault so nothing after it is attributable to the fault. A separate key because a check that found a problem and a check that could not look are different facts. |
@@ -27309,7 +27411,7 @@ This page is generated from ` + "`" + `schemas/manifest.v1.json` + "`" + `. Edit
 | ` + "`" + `github` + "`" + ` | [GitHub](#github) | no | How Antifailure appears on a pull request: what runs it, whether it comments, what it does with forks, and when it tears the environment down. |
 | ` + "`" + `infrastructure` + "`" + ` | [Infrastructure](#infrastructure) | no | Where this application's infrastructure as code lives. |
 | ` + "`" + `insights` + "`" + ` | [Insights](#insights) | no | The Postgres native checks that turn a preview environment into a database review. |
-| ` + "`" + `invariants` + "`" + ` | list of [Invariant](#invariant) | no | Read only statements that must hold after every workflow. They are the assertions a test cannot make from the outside: no orphaned rows, no negative balances, no subscription without a customer. Max items 100. |
+| ` + "`" + `invariants` + "`" + ` | list of [Invariant](#invariant) | no | Read only statements that must hold while the workflows run and after them. They are the assertions a test cannot make from the outside: no orphaned rows, no negative balances, no subscription without a customer. Max items 100. |
 | ` + "`" + `load` + "`" + ` | [Load](#load) | no | Traffic shaped like production, sent at an environment. |
 | ` + "`" + `mobile` + "`" + ` | [Mobile application](#mobile-application) | no | Which application the workflows that drive a phone are driven in: every workflow with ` + "`" + `surface: ios` + "`" + `. |
 | ` + "`" + `name` + "`" + ` | string | no | A short name for this application, used in environment hostnames and in the control plane. Defaults to the repository directory name. Max length 40, matches ` + "`" + `^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$` + "`" + `. |
@@ -27697,14 +27799,16 @@ The Postgres native checks that turn a preview environment into a database revie
 
 ## Invariant
 
-One read only statement that must hold after every workflow. Invariants are the assertions a test cannot make from the outside, checked against the database rather than the interface.
+One read only statement that must hold while the workflows run and after them. Invariants are the assertions a test cannot make from the outside, checked against the database rather than the interface.
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
+| ` + "`" + `always` + "`" + ` | boolean | no | The rule may never be broken, not even for a moment. Every invariant without a timeout is also asked a few times a second while the workflows run. Without always, a break of about two seconds or more that heals is a warning, and a shorter one is not mentioned. With it, one sighting fails the run. It cannot be combined with timeout or must_happen. Defaults to ` + "`" + `false` + "`" + `. |
 | ` + "`" + `description` + "`" + ` | string | no | What is wrong when this fails, in one sentence. It becomes the failure message. Max length 512. |
+| ` + "`" + `must_happen` + "`" + ` | boolean | no | Turns the statement around: it selects what the run should have made, such as a refunded order, and the run is told when it never returned a row that was not there before the workflows started. It is asked before, during and after the workflows. What it does to the check is policy.must_happen, a warning by default. With timeout it is asked until the row appears or the timeout has passed. Defaults to ` + "`" + `false` + "`" + `. |
 | ` + "`" + `name` + "`" + ` | string | **yes** | Max length 64, matches ` + "`" + `^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$` + "`" + `. |
 | ` + "`" + `sql` + "`" + ` | string | **yes** | A single read only statement. It runs inside a read only transaction with a statement timeout, so a write is refused by Postgres as well as by validation. The invariant fails when the statement returns any row, so write it to select the violations. Min length 6, max length 4000. |
-| ` + "`" + `timeout` + "`" + ` | string | no | How long, counted from the first check, the invariant may take to hold, as a duration such as 30s or 5m, at most 30m. Setting it makes the invariant eventual: it is checked again after each wait until it returns no rows or the timeout has passed, and a final check is always made at the timeout, so a row that appears in time is seen. Left out, the invariant is checked once after every workflow, exactly as before, and nothing about polling appears in any output. Error policy: a SQL error on a check fails the invariant at once and is never retried; a lost or refused database connection is retried until the timeout; a statement timeout and a write attempt are never retried. The statement is run again and again, so it must be a pure read of data that something else will change, never a statement with side effects. Max length 16. |
+| ` + "`" + `timeout` + "`" + ` | string | no | How long, counted from the first check, the invariant may take to hold, as a duration such as 30s or 5m, at most 30m. Setting it makes the invariant eventual: it is checked again after each wait until it returns no rows or the timeout has passed, and a final check is always made at the timeout, so a row that appears in time is seen. Left out, the invariant is asked during the workflows and once after them. With it, the invariant is asked only after them. Error policy: a SQL error on a check fails the invariant at once and is never retried; a lost or refused database connection is retried until the timeout; a statement timeout and a write attempt are never retried. The statement is run again and again, so it must be a pure read of data that something else will change, never a statement with side effects. Max length 16. |
 | ` + "`" + `wait` + "`" + ` | string | no | The pause between checks of an eventual invariant, as a duration such as 500ms or 2s. It means something only with timeout, and a wait without one is refused. Default 1s. It must be at least 100ms and shorter than the timeout. Max length 16. |
 
 ## Load
@@ -27860,12 +27964,14 @@ What each class of finding does to the pull request check. A finding at 'fail' f
 | ` + "`" + `cleanup` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | Teardown left a resource behind. The journal remembers what is left, so 'af down' can finish the job. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `coverage` + "`" + ` | object | no | How the route coverage report counts against the check. It only ever raises a finding when min_ratio is set and the share of routes the run exercised is below it. Without min_ratio the report is shown and nothing fails. |
 | ` + "`" + `egress_surprise` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | The environment tried to reach a host the manifest does not mention. The request was refused either way; this decides whether the attempt stops the merge. Defaults to ` + "`" + `fail` + "`" + `. |
+| ` + "`" + `invariant_healed` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | An invariant was broken for a while during the workflows and held again after them. It defaults to warn. An invariant with always fails instead, whatever this says. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `load_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A load threshold from the load block being exceeded. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `masking` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | The environment's own branch read back with something in it that still parses as real data. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `migration_failed` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A migration that did not apply to a branch with production's shape in it. A migration that fails here is one that would have failed in production. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | Any of the seventeen migration lint rules. They share one setting because the rules are already scoped by table size. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `migration_lock` + "`" + ` | object | no | How long a migration may hold a lock on a table. Both figures are compared against a sampled lower bound, so a breach really did hold the lock at least that long. |
 | ` + "`" + `migration_rewrite` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A statement Postgres reported as rewriting a table, which copies every row under a lock nothing can read through. Defaults to ` + "`" + `warn` + "`" + `. |
+| ` + "`" + `must_happen` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | An invariant with must_happen never returned a new row, so the run never did what it says. It defaults to warn, because this is about how far the run got and not about the change. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `plan_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A query plan that got worse in one of three plan regressions: a table is now read end to end, an index is no longer used, or the planner's estimate grew. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `query_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A statement that runs more often, or slower, than the saved baseline did. Needs a baseline to compare against. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `review` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A finding from the static code reviewer, the model-backed lane that reads the change's added lines and reports the correctness defects a diff introduces: an off-by-one, a nil dereference, an unhandled error, a boundary the new code does not hold, a new code path with no caller. It defaults to warn rather than fail because the reviewer is an LLM reading a diff and its findings are probabilistic, so it advises without blocking a merge on a model's say-so. Raise it to fail once the project trusts it, or set it to ignore to drop the findings. The reviewer runs only when the change touched code and only when a model key is configured; with no key it is skipped and the run says so. Defaults to ` + "`" + `warn` + "`" + `. |

@@ -2097,12 +2097,34 @@ func (v *validator) invariants(m *schema.Manifest) {
 				fmt.Sprintf("The invariant %q is not read only: %s", inv.Name, err),
 				"Write it as a single SELECT that returns the violating rows. It runs inside a read only transaction, so a write would be refused at run time as well.")
 		}
-		if alwaysReturnsARow(inv.SQL) {
+		v.invariantKind(base, inv)
+		if alwaysReturnsARow(inv.SQL) && inv.MustHappen {
+			v.add(base+".sql",
+				fmt.Sprintf("The invariant %q counts the rows instead of returning them, so it returns a row whether or not the thing happened.", inv.Name),
+				"With must_happen the statement selects what the run should have made. Select those rows themselves: SELECT id FROM ... WHERE ... rather than SELECT count(*) FROM ... WHERE ....")
+		} else if alwaysReturnsARow(inv.SQL) {
 			v.add(base+".sql",
 				fmt.Sprintf("The invariant %q counts the violations instead of returning them, so it can never hold.", inv.Name),
 				"An invariant holds when its statement returns no rows, and a bare count returns one row saying zero. Select the offending rows themselves: SELECT id FROM ... WHERE ... rather than SELECT count(*) FROM ... WHERE ....")
 		}
 		v.invariantPolling(base, inv)
+	}
+}
+
+// invariantKind refuses always where it contradicts what the rest says.
+func (v *validator) invariantKind(base string, inv *schema.Invariant) {
+	if !inv.Always {
+		return
+	}
+	if inv.Timeout != "" {
+		v.add(base+".always",
+			fmt.Sprintf("The invariant %q says always and also has a timeout.", inv.Name),
+			"A timeout says how long the rule may be false, and always says it may never be. Remove one of them.")
+	}
+	if inv.MustHappen {
+		v.add(base+".always",
+			fmt.Sprintf("The invariant %q says always and also must_happen.", inv.Name),
+			"With must_happen the statement selects what the run should have made, and with always it selects what may never be there. Write two invariants.")
 	}
 }
 
@@ -2988,6 +3010,8 @@ func (v *validator) policy(m *schema.Manifest) {
 		"workflows_unverified": p.WorkflowsUnverified,
 		"check_failed":         p.CheckFailed,
 		"unevaluated":          p.Unevaluated,
+		"must_happen":          p.MustHappen,
+		"invariant_healed":     p.InvariantHealed,
 		"masking":              p.Masking,
 		"cleanup":              p.Cleanup,
 		"review":               p.Review,
@@ -3528,6 +3552,7 @@ func validateReadOnlySQL(sql string) error {
 		"vacuum", "reindex", "cluster ", "refresh materialized",
 		"set ", "reset ", "lock ", "listen ", "notify ",
 		"pg_read_file", "pg_ls_dir", "dblink", "pg_sleep",
+		"pg_terminate_backend", "pg_cancel_backend", "pg_advisory_", "pg_try_advisory_",
 	} {
 		if containsKeyword(lower, kw) {
 			return fmt.Errorf("it uses %s", strings.ToUpper(strings.TrimSpace(kw)))

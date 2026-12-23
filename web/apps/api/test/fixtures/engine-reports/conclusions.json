@@ -1482,7 +1482,7 @@
      "Rule": "unevaluated",
      "Level": "fail",
      "Title": "Something could not be checked, so the change is not proven.",
-     "Detail": "1 invariant could not be evaluated and 0 checks could not run. The first reason given: no such table.",
+     "Detail": "1 invariant could not be evaluated and 0 checks could not run. The first reason given: the database gave no answer to paid; run af invariants to read why.",
      "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
      "Count": 1,
      "Where": "paid"
@@ -1679,7 +1679,7 @@
      "Rule": "unevaluated",
      "Level": "fail",
      "Title": "Something could not be checked, so the change is not proven.",
-     "Detail": "1 invariant could not be evaluated and 0 checks could not run. The first reason given: no such table.",
+     "Detail": "1 invariant could not be evaluated and 0 checks could not run. The first reason given: the database gave no answer to paid; run af invariants to read why.",
      "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
      "Count": 1,
      "Where": "paid"
@@ -4100,7 +4100,7 @@
      "Rule": "unevaluated",
      "Level": "warn",
      "Title": "Something could not be checked, so the change is not proven.",
-     "Detail": "1 invariant could not be evaluated and 0 checks could not run. The first reason given: no such table.",
+     "Detail": "1 invariant could not be evaluated and 0 checks could not run. The first reason given: the database gave no answer to paid; run af invariants to read why.",
      "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
      "Count": 1,
      "Where": "paid"
@@ -4297,7 +4297,7 @@
      "Rule": "unevaluated",
      "Level": "warn",
      "Title": "Something could not be checked, so the change is not proven.",
-     "Detail": "1 invariant could not be evaluated and 0 checks could not run. The first reason given: no such table.",
+     "Detail": "1 invariant could not be evaluated and 0 checks could not run. The first reason given: the database gave no answer to paid; run af invariants to read why.",
      "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
      "Count": 1,
      "Where": "paid"

@@ -94,6 +94,11 @@ type Policy struct {
 	// WorkflowsUnverified's to report. Defaults to fail, so a run in which
 	// nobody looked at the data does not read as a pass.
 	Unevaluated Level
+	// MustHappen is something the manifest says a run must do and this one
+	// never did. InvariantHealed is a rule that was broken for a while during
+	// the workflows and then held. Both are read by env.InvariantFindings.
+	MustHappen      Level
+	InvariantHealed Level
 	// Review is what a static code reviewer finding does to the check. It
 	// defaults to warn, not fail, because the reviewer is an LLM reading a diff
 	// and its findings are probabilistic: a warn advises without blocking a
@@ -173,6 +178,10 @@ func Configure(in *schema.Policy) Policy {
 		// check that never started, is a run that did not look, and exiting zero
 		// on it reads as a pass. A project that accepts the gap sets warn.
 		Unevaluated: LevelFail,
+		// Warn by default. The first is about how far the run got, and a
+		// correct flow that writes in two steps can cause the second.
+		MustHappen:      LevelWarn,
+		InvariantHealed: LevelWarn,
 		// Advisory by default: an LLM review must not fail a build on its own
 		// account, so a project raises this deliberately when it trusts it.
 		Review: LevelWarn,
@@ -220,6 +229,8 @@ func Configure(in *schema.Policy) Policy {
 	set(&p.WorkflowsUnverified, in.WorkflowsUnverified)
 	set(&p.CheckFailed, in.CheckFailed)
 	set(&p.Unevaluated, in.Unevaluated)
+	set(&p.MustHappen, in.MustHappen)
+	set(&p.InvariantHealed, in.InvariantHealed)
 	set(&p.Review, in.Review)
 	if in.Coverage != nil {
 		set(&p.Coverage, in.Coverage.Level)

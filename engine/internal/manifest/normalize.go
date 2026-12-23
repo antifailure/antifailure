@@ -840,6 +840,8 @@ func normalizePolicy(m *schema.Manifest) {
 	level(&p.WorkflowsUnverified, schema.PolicyFail)
 	level(&p.CheckFailed, schema.PolicyFail)
 	level(&p.Unevaluated, schema.PolicyFail)
+	level(&p.MustHappen, schema.PolicyWarn)
+	level(&p.InvariantHealed, schema.PolicyWarn)
 	level(&p.Masking, schema.PolicyFail)
 	level(&p.Cleanup, schema.PolicyFail)
 	level(&p.Review, schema.PolicyWarn)

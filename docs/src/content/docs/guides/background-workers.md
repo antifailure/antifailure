@@ -151,10 +151,11 @@ right outcome for this test, because the invariant below reports it.
 
 ## Why one check at the end is wrong here
 
-Without `timeout`, an invariant is asked once, after the workflows. The
-`submit-job` workflow returns as soon as the page says the job was queued. At
-that moment the worker may not have claimed the job yet. A single check would
-find `queued` and report a violation on a system that is working.
+Without `timeout`, the last word on an invariant is one check, made when the
+workflows have returned. The `submit-job` workflow returns as soon as the page
+says the job was queued. At that moment the worker may not have claimed the job
+yet. A single check would find `queued` and report a violation on a system that
+is working.
 
 `timeout` makes the invariant eventual. The statement is asked every `wait`
 until it returns no rows or `timeout` passes. The

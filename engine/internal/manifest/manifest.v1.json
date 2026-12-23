@@ -88,7 +88,7 @@
       "items": {
         "$ref": "#/$defs/invariant"
       },
-      "description": "Read only statements that must hold after every workflow. They are the assertions a test cannot make from the outside: no orphaned rows, no negative balances, no subscription without a customer."
+      "description": "Read only statements that must hold while the workflows run and after them. They are the assertions a test cannot make from the outside: no orphaned rows, no negative balances, no subscription without a customer."
     },
     "insights": {
       "$ref": "#/$defs/insights"
@@ -1278,7 +1278,7 @@
     },
     "invariant": {
       "title": "Invariant",
-      "description": "One read only statement that must hold after every workflow. Invariants are the assertions a test cannot make from the outside, checked against the database rather than the interface.",
+      "description": "One read only statement that must hold while the workflows run and after them. Invariants are the assertions a test cannot make from the outside, checked against the database rather than the interface.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1310,7 +1310,17 @@
         "timeout": {
           "type": "string",
           "maxLength": 16,
-          "description": "How long, counted from the first check, the invariant may take to hold, as a duration such as 30s or 5m, at most 30m. Setting it makes the invariant eventual: it is checked again after each wait until it returns no rows or the timeout has passed, and a final check is always made at the timeout, so a row that appears in time is seen. Left out, the invariant is checked once after every workflow, exactly as before, and nothing about polling appears in any output. Error policy: a SQL error on a check fails the invariant at once and is never retried; a lost or refused database connection is retried until the timeout; a statement timeout and a write attempt are never retried. The statement is run again and again, so it must be a pure read of data that something else will change, never a statement with side effects."
+          "description": "How long, counted from the first check, the invariant may take to hold, as a duration such as 30s or 5m, at most 30m. Setting it makes the invariant eventual: it is checked again after each wait until it returns no rows or the timeout has passed, and a final check is always made at the timeout, so a row that appears in time is seen. Left out, the invariant is asked during the workflows and once after them. With it, the invariant is asked only after them. Error policy: a SQL error on a check fails the invariant at once and is never retried; a lost or refused database connection is retried until the timeout; a statement timeout and a write attempt are never retried. The statement is run again and again, so it must be a pure read of data that something else will change, never a statement with side effects."
+        },
+        "always": {
+          "type": "boolean",
+          "default": false,
+          "description": "The rule may never be broken, not even for a moment. Every invariant without a timeout is also asked a few times a second while the workflows run. Without always, a break of about two seconds or more that heals is a warning, and a shorter one is not mentioned. With it, one sighting fails the run. It cannot be combined with timeout or must_happen."
+        },
+        "must_happen": {
+          "type": "boolean",
+          "default": false,
+          "description": "Turns the statement around: it selects what the run should have made, such as a refunded order, and the run is told when it never returned a row that was not there before the workflows started. It is asked before, during and after the workflows. What it does to the check is policy.must_happen, a warning by default. With timeout it is asked until the row appears or the timeout has passed."
         }
       }
     },
@@ -2307,6 +2317,26 @@
           ],
           "default": "fail",
           "description": "An invariant that could not be evaluated, or a check that could not run, counts against the change at this level, which defaults to fail; warn records it and exits zero, and ignore drops it."
+        },
+        "must_happen": {
+          "type": "string",
+          "enum": [
+            "ignore",
+            "warn",
+            "fail"
+          ],
+          "default": "warn",
+          "description": "An invariant with must_happen never returned a new row, so the run never did what it says. It defaults to warn, because this is about how far the run got and not about the change."
+        },
+        "invariant_healed": {
+          "type": "string",
+          "enum": [
+            "ignore",
+            "warn",
+            "fail"
+          ],
+          "default": "warn",
+          "description": "An invariant was broken for a while during the workflows and held again after them. It defaults to warn. An invariant with always fails instead, whatever this says."
         },
         "review": {
           "type": "string",

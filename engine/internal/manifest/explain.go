@@ -349,6 +349,12 @@ func Explain(m *schema.Manifest, width int) string {
 	if len(m.Invariants) > 0 {
 		b.WriteString("Invariants\n")
 		for _, inv := range m.Invariants {
+			switch {
+			case inv.MustHappen:
+				inv.Description = "must happen in a run: " + orNone(inv.Description, "no description")
+			case inv.Always:
+				inv.Description = "always: " + orNone(inv.Description, "no description")
+			}
 			fmt.Fprintf(&b, "  %-24s %s\n", inv.Name,
 				value(orNone(inv.Description, "no description"), 27, width))
 		}
@@ -752,6 +758,8 @@ func failingPolicies(p *schema.Policy) string {
 		{"workflows_unverified", p.WorkflowsUnverified},
 		{"check_failed", p.CheckFailed},
 		{"unevaluated", p.Unevaluated},
+		{"must_happen", p.MustHappen},
+		{"invariant_healed", p.InvariantHealed},
 		{"masking", p.Masking},
 		{"cleanup", p.Cleanup},
 		{"review", p.Review},

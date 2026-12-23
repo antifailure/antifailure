@@ -31,9 +31,12 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -71,6 +74,8 @@ type Options struct {
 	Timeout time.Duration
 	// MaxRows is how many violating rows to keep. Zero means DefaultMaxRows.
 	MaxRows int
+	// Redact removes known secrets from what is read. Nil changes nothing.
+	Redact func(string) string
 }
 
 func (o Options) timeout() time.Duration {
@@ -125,8 +130,35 @@ type Result struct {
 	// Note says something about the verdict a reader would otherwise miss. It is
 	// set when a violation was shown, and then the database stopped answering
 	// before the timeout: the rows are still the evidence, and the note says the
-	// last checks could not reach the database. Empty for every other result.
+	// last checks could not reach the database. Combine sets it as well, to say
+	// when the watch saw the rule broken. Empty for every other result.
 	Note string
+	// ids tells one row from another by the whole first column, which Rows may
+	// hold only the beginning of.
+	ids []string
+	// Asked is how many asks were answered during the workflows, and WatchErr
+	// the last reason for one that was not. WatchErr can quote data, as Err can.
+	Asked    int
+	WatchErr error
+	// Healed is what the watch saw during the workflows and the ask after them
+	// did not: rows that broke the rule for a while. Set by Combine only.
+	Healed *Healed
+}
+
+// Healed is a break that was over by the time the workflows had finished.
+type Healed struct {
+	// From and Until are those of the row that stayed broken the longest.
+	From, Until time.Time
+	// Rows is how many rows were broken and then not.
+	Rows int
+	// FromStart is true when that row was already broken as the workflows began.
+	FromStart bool
+	// Unconfirmed is true when the database could not be asked afterwards, so
+	// that Until is only the last time the row was seen.
+	Unconfirmed bool
+	Columns     []string
+	// Evidence is up to DefaultMaxRows of the rows, the longest break first.
+	Evidence [][]string
 }
 
 // Ran reports whether this invariant produced a verdict either way.
@@ -285,6 +317,26 @@ func one(ctx context.Context, conn Conn, inv schema.Invariant, o Options) Result
 	res := Result{Name: inv.Name, Description: inv.Description}
 	timeout := o.timeout()
 
+	d, err := inReadOnly(ctx, conn, inv.Name, timeout, func(ctx context.Context, tx pgx.Tx) error {
+		got, err := query(ctx, tx, bound(inv.SQL, o.maxRows()), o)
+		res.Columns, res.Rows, res.More, res.ids = got.columns, got.rows, got.more, got.ids
+		return err
+	})
+	res.Duration = d
+	if err != nil {
+		res.Columns, res.Rows, res.More, res.ids = nil, nil, false, nil
+		res.Err = err
+		return res
+	}
+	res.Held = len(res.Rows) == 0
+	return res
+}
+
+// inReadOnly runs fn in a read only transaction that is always rolled back, and
+// returns how long it took. Every statement this package sends goes through it.
+func inReadOnly(ctx context.Context, conn Conn, name string, timeout time.Duration,
+	fn func(ctx context.Context, tx pgx.Tx) error,
+) (time.Duration, error) {
 	// Two mechanisms, because one is not reliable on its own.
 	//
 	// statement_timeout is the one that should fire: Postgres cancels the
@@ -310,32 +362,30 @@ func one(ctx context.Context, conn Conn, inv schema.Invariant, o Options) Result
 		IsoLevel:   pgx.RepeatableRead,
 	})
 	if err != nil {
-		res.Duration = time.Since(started)
-		res.Err = fmt.Errorf("invariant %s: opening a read only transaction: %w", inv.Name, err)
-		return res
+		return time.Since(started), fmt.Errorf("invariant %s: opening a read only transaction: %w", name, err)
 	}
 	// Rolled back whichever way this goes. An invariant observes and never
 	// keeps anything, and a read only transaction has nothing to commit.
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	defer func() {
+		_ = tx.Rollback(context.WithoutCancel(ctx))
+		// A session's advisory lock outlives the rollback, and a function can
+		// take one without its name being in the statement. Held on this
+		// connection it would block the application for the whole run.
+		if c, ok := conn.(interface {
+			Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+		}); ok {
+			_, _ = c.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock_all() AS "+StatementMark)
+		}
+	}()
 
 	if _, err := tx.Exec(ctx, "SET LOCAL statement_timeout = "+msLiteral(timeout)); err != nil {
-		res.Duration = time.Since(started)
-		res.Err = fmt.Errorf("invariant %s: setting the statement timeout: %w", inv.Name, err)
-		return res
+		return time.Since(started), fmt.Errorf("invariant %s: setting the statement timeout: %w", name, err)
 	}
 
-	cols, rows, more, err := query(ctx, tx, inv.SQL, o.maxRows())
-	res.Duration = time.Since(started)
-	if err != nil {
-		res.Err = classify(inv.Name, timeout, err, ctx.Err())
-		return res
+	if err := fn(ctx, tx); err != nil {
+		return time.Since(started), classify(name, timeout, err, ctx.Err())
 	}
-
-	res.Columns = cols
-	res.Rows = rows
-	res.More = more
-	res.Held = len(rows) == 0
-	return res
+	return time.Since(started), nil
 }
 
 // bound wraps the statement so Postgres stops producing rows once there are
@@ -358,66 +408,143 @@ func one(ctx context.Context, conn Conn, inv schema.Invariant, o Options) Result
 // TABLE, an inner ORDER BY, and duplicate output column names, which a
 // subquery is allowed to have as long as nothing references them by name.
 func bound(sql string, max int) string {
-	return fmt.Sprintf("SELECT * FROM (%s) AS af_invariant LIMIT %d",
-		strings.TrimSuffix(strings.TrimSpace(sql), ";"), max+1)
+	return fmt.Sprintf("SELECT * FROM %s LIMIT %d", source(sql), max+1)
 }
 
-// query runs the statement and keeps at most max rows.
+// StatementMark is in the text of every statement this package sends, so that
+// what reads the database's own statistics can leave our questions out of the
+// project's traffic.
+const StatementMark = "af_invariant"
+
+// source is the declared statement as something to select from. The newline is
+// what lets a statement end in a line comment without swallowing the bracket.
+func source(sql string) string {
+	return fmt.Sprintf("(%s\n) AS %s", strings.TrimSuffix(strings.TrimSpace(sql), ";"), StatementMark)
+}
+
+// maxCell is how much of one value is read. Enough to recognise a row by, and
+// a text of a million characters stays where it is.
+const maxCell = 200
+
+// The server cuts a value at readCell characters, and lookAhead of those are
+// read only so that a secret near the cut is seen whole and can be redacted.
+const (
+	lookAhead = 256
+	readCell  = 1000 + lookAhead
+)
+
+type answer struct {
+	columns []string
+	rows    [][]string
+	ids     []string
+	more    bool
+}
+
+// query runs a statement that carries its own LIMIT and keeps at most the
+// asked for number of rows.
 //
 // The exact count past the limit is deliberately not known, which is why
 // Result carries More rather than a total: "at least six" is honest, and a
 // number that cost a million rows to compute would not be worth it.
-func query(ctx context.Context, tx pgx.Tx, sql string, max int) ([]string, [][]string, bool, error) {
-	rows, err := tx.Query(ctx, bound(sql, max))
+//
+// Every value is cut by the server, and cleaned and redacted here, so nothing
+// further on has to remember to do it.
+func query(ctx context.Context, tx pgx.Tx, sql string, o Options, args ...any) (answer, error) {
+	var out answer
+	desc, err := tx.Prepare(ctx, "", sql)
 	if err != nil {
-		return nil, nil, false, err
+		return out, err
+	}
+	names, values := make([]string, 0, len(desc.Fields)), make([]string, 0, len(desc.Fields))
+	for i, f := range desc.Fields {
+		out.columns = append(out.columns, Quote(f.Name, maxCell, o.Redact))
+		// Named by position, because a statement may return one name twice.
+		c := fmt.Sprintf("c%d", i+1)
+		names = append(names, c)
+		switch f.DataTypeOID {
+		case pgtype.DateOID, pgtype.TimestampOID, pgtype.TimestamptzOID:
+			values = append(values, c)
+		default:
+			values = append(values, fmt.Sprintf("left(%s::text, %d)", c, readCell))
+		}
+	}
+	if len(names) > 0 {
+		// The last column says which row it is, by all of the first value.
+		sql = fmt.Sprintf("SELECT %s, md5(c1::text) FROM (%s\n) AS %s(%s)",
+			strings.Join(values, ", "), sql, StatementMark, strings.Join(names, ", "))
+	}
+	rows, err := tx.Query(ctx, sql, args...)
+	if err != nil {
+		return answer{}, err
 	}
 	defer rows.Close()
-
-	var cols []string
-	for _, fd := range rows.FieldDescriptions() {
-		cols = append(cols, string(fd.Name))
-	}
-
-	var kept [][]string
 	for rows.Next() {
 		vals, err := rows.Values()
 		if err != nil {
-			return nil, nil, false, err
+			return answer{}, err
 		}
-		kept = append(kept, render(vals))
+		id := ""
+		if n := len(vals); n > 0 {
+			id, _ = vals[n-1].(string)
+			vals = vals[:n-1]
+		}
+		out.ids = append(out.ids, id)
+		out.rows = append(out.rows, render(vals, o.Redact))
 	}
 	// Checked rather than ignored, because a statement_timeout that fires
 	// mid-stream surfaces here rather than from Query.
 	if err := rows.Err(); err != nil {
-		return nil, nil, false, err
+		return answer{}, err
 	}
-
-	more := len(kept) > max
-	if more {
-		kept = kept[:max]
+	if out.more = len(out.rows) > o.maxRows(); out.more {
+		out.rows, out.ids = out.rows[:o.maxRows()], out.ids[:o.maxRows()]
 	}
-	return cols, kept, more, nil
+	return out, nil
 }
 
 // render turns one row into strings for display.
-func render(vals []any) []string {
+func render(vals []any, redact func(string) string) []string {
 	out := make([]string, len(vals))
 	for i, v := range vals {
 		switch t := v.(type) {
 		case nil:
 			out[i] = "NULL"
-		case []byte:
-			out[i] = string(t)
-		case string:
-			out[i] = t
 		case time.Time:
 			out[i] = t.UTC().Format(time.RFC3339)
 		default:
-			out[i] = fmt.Sprintf("%v", t)
+			v := fmt.Sprint(t)
+			if utf8.RuneCountInString(v) < readCell {
+				out[i] = Quote(v, maxCell, redact)
+				continue
+			}
+			// The end of what was read may be the first half of a secret.
+			runes := []rune(Quote(v, readCell, redact))
+			out[i] = Quote(string(runes[:max(0, len(runes)-lookAhead)]), maxCell-1, nil)
+			if !strings.HasSuffix(out[i], "…") {
+				out[i] += "…"
+			}
 		}
 	}
 	return out
+}
+
+// Quote is the one way in for words that came out of the database: a value, a
+// column's name, an error. Control and format characters go, then known
+// secrets, and only then is it cut, so that a cut cannot leave half a secret.
+func Quote(s string, most int, redact func(string) string) string {
+	s = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(s, ""))), " ")
+	if redact != nil {
+		s = redact(s)
+	}
+	if runes := []rune(s); len(runes) > most {
+		s = string(runes[:most]) + "…"
+	}
+	return s
 }
 
 // grace is how long past statement_timeout the context waits.

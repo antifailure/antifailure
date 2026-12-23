@@ -235,10 +235,15 @@ func collectQueries(ctx context.Context, conn *pgx.Conn, limit int) ([]Query, er
 	// Ordered by total time rather than by mean. A query taking two
 	// milliseconds four hundred times is the N+1 worth finding, and ordering
 	// by mean buries it under one slow report nobody runs.
+	//
+	// The engine's own invariants are left out by the alias it puts in each of
+	// them, invariant.StatementMark. Asked again and again while the workflows
+	// run, one of them is otherwise the first statement in the project's report.
 	const query = `
 SELECT COALESCE(queryid, 0), query, calls, total_exec_time, mean_exec_time, rows
 FROM pg_stat_statements
 WHERE query NOT LIKE '%pg_stat_statements%'
+  AND query NOT LIKE '%af_invariant%'
   AND query NOT LIKE 'COMMIT%' AND query NOT LIKE 'BEGIN%'
 ORDER BY total_exec_time DESC
 LIMIT $1`

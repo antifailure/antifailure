@@ -1266,6 +1266,12 @@ type Invariant struct {
 	// Timeout is how long, from the first evaluation, the invariant may take
 	// to hold. Setting it makes the invariant eventual; see the type comment.
 	Timeout string `json:"timeout,omitempty" yaml:"timeout,omitempty"`
+	// Always says the rule may not be broken for a moment, so a break seen
+	// during the workflows counts even when it heals.
+	Always bool `json:"always,omitempty" yaml:"always,omitempty"`
+	// MustHappen turns the statement around: it selects what the run should
+	// have made. See invariant.Expected for what meets it.
+	MustHappen bool `json:"must_happen,omitempty" yaml:"must_happen,omitempty"`
 }
 
 // Insights configures the Postgres native checks.
@@ -1994,6 +2000,14 @@ type Policy struct {
 	// could not run. Defaults to fail: a gap in the run is not a pass. Set warn
 	// to record it and exit zero, or ignore to drop it.
 	Unevaluated PolicyLevel `json:"unevaluated,omitempty" yaml:"unevaluated,omitempty"`
+	// MustHappen is an invariant with must_happen that the run never did.
+	// Defaults to warn: it says how far the run got, and not that the change
+	// broke anything.
+	MustHappen PolicyLevel `json:"must_happen,omitempty" yaml:"must_happen,omitempty"`
+	// InvariantHealed is an invariant that was broken for a while during the
+	// workflows and held again after them. Defaults to warn. One with always
+	// is a broken invariant instead and does not come here.
+	InvariantHealed PolicyLevel `json:"invariant_healed,omitempty" yaml:"invariant_healed,omitempty"`
 	// Review is a finding from the static code reviewer, the LLM-backed lane
 	// that reads the change's added lines for correctness defects. It defaults
 	// to warn rather than fail, because the reviewer is probabilistic and must

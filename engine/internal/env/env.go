@@ -42,6 +42,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/events"
 	"github.com/antifailure/antifailure/engine/internal/golden"
 	"github.com/antifailure/antifailure/engine/internal/hostshell"
+	"github.com/antifailure/antifailure/engine/internal/invariant"
 	"github.com/antifailure/antifailure/engine/internal/journal"
 	"github.com/antifailure/antifailure/engine/internal/lock"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
@@ -217,7 +218,12 @@ type Orchestrator struct {
 	// readDecisions reads the egress log. Nil in production, where Decisions is
 	// used; the tests set it to feed markSynthesized a log or a read failure.
 	readDecisions func(ctx context.Context, limit int) ([]local.Decision, error)
-	sinks         []events.Sink
+
+	// connectInvariants opens a connection for the manifest's invariants. Nil in
+	// production, where it is the environment's own database.
+	connectInvariants invariant.Connector
+
+	sinks []events.Sink
 	// ephemeralTTL, when positive, is the lifetime this orchestrator stamps on
 	// the environment it creates INSTEAD of the manifest's runtime.ttl. It is
 	// set by MarkEphemeral for a throwaway run, af ci above all: a run bounded

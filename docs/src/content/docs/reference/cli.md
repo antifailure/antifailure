@@ -1055,12 +1055,15 @@ An invariant is a SQL query that must return no rows, such as "orders with no
 customer". It catches a flow that looks fine on screen and saves bad data. List
 them under invariants in antifailure.yaml.
 
-'af test' and 'af ci' run them after your workflows. Use this command to run
-them on their own. Each query runs in a read-only transaction with its own time
-limit, so it cannot change data.
+'af test' and 'af ci' ask them while your workflows run, and again after them.
+Use this command to ask them on their own. Each query runs in a read-only
+transaction with its own time limit, so it cannot change data.
 
 If a query returns rows, the rows are printed and the command exits 8. If a
 query could not run, policy.unevaluated decides whether the command fails.
+
+An invariant with must_happen says what a run should have done. There is no run
+here, so the command only says whether such a row is there now.
 
 ```
 af invariants [flags]
