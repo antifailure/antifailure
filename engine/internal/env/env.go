@@ -4249,7 +4249,7 @@ func (o *Orchestrator) runSeed(
 	}
 	cmd.Dir = o.opts.Root
 	cmd.Env = append(os.Environ(), "DATABASE_URL="+candidate.Reveal())
-	out, err := cmd.CombinedOutput()
+	out, err := seedOutput(ctx, cmd)
 	for _, line := range strings.Split(strings.TrimRight(string(out), "\n"), "\n") {
 		if strings.TrimSpace(line) == "" {
 			continue
