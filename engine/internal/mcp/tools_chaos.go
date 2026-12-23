@@ -7,6 +7,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/gate"
+	"github.com/antifailure/antifailure/engine/internal/pgcrash"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -168,7 +169,7 @@ func injectFaults(
 	held, verified := gate.ChaosHolds(out.Run.Findings)
 	native := chaosVerdict(out.Run, held, verified)
 	body := &ResultBody{
-		Findings: boundFindings(out.Run.Findings),
+		Findings: boundFindings(withoutInvariantErrors(out.Run.Findings)),
 		Metrics:  chaosMetrics(out.Run),
 		Evidence: chaosEvidence(out.Run),
 		Detail:   describeChaos(out.Run, held, verified),
@@ -528,6 +529,18 @@ func describeChaos(run *env.ChaosRun, held, verified bool) *chaosDoc {
 	return doc
 }
 
+// withoutInvariantErrors replaces the detail of a finding that quotes what the
+// database said about an invariant.
+func withoutInvariantErrors(in []report.Finding) []report.Finding {
+	out := append([]report.Finding(nil), in...)
+	for i := range out {
+		if out[i].Rule == pgcrash.RuleInvariantUnevaluated {
+			out[i].Detail = "Whether the fault broke this rule is not known: " + invariantErrorWithheld
+		}
+	}
+	return out
+}
+
 // describeInvariants carries the invariant arm across the boundary.
 //
 // Every string is neutralised, because an invariant's name and the error a
@@ -542,6 +555,7 @@ func describeInvariants(invs []report.ChaosInvariant) []chaosInvariantDoc {
 	}
 	out := make([]chaosInvariantDoc, 0, len(invs))
 	for _, i := range invs {
+		i.BeforeError, i.AfterError = invariantNotAsked(i.BeforeError), invariantNotAsked(i.AfterError)
 		out = append(out, chaosInvariantDoc{
 			Name:         neutralize(i.Name, 128),
 			Before:       neutralize(i.BeforeSays(), maxChaosNoteLength),

@@ -1136,9 +1136,7 @@ func checkInvariants(ctx context.Context, p *Project, run runInvariants) (any, *
 			Description: neutralize(r.Description, 300),
 			Held:        r.Held, Violated: r.Violated(),
 			Rows: len(r.Rows), More: r.More,
-			// The error is Postgres's own message about a statement from the
-			// manifest. Bounded and stripped of structure, never quoted whole.
-			Error:      neutralize(r.Error, maxDetailBytes),
+			Error:      invariantNotAsked(r.Error),
 			DurationMS: r.DurationMs,
 			Checks:     r.Attempts, WaitedMS: r.WaitedMs, TimedOut: r.TimedOut,
 		}
@@ -1192,6 +1190,19 @@ func checkInvariants(ctx context.Context, p *Project, run runInvariants) (any, *
 	out.EvidenceNote = "Run af invariants for the same questions with the offending rows " +
 		"printed, which this result withholds."
 	return out, nil
+}
+
+// invariantErrorWithheld stands in for the database's own message. That message
+// is about a statement the change can write, and it can quote a value from the
+// copy of production: a failed cast names the value that failed.
+const invariantErrorWithheld = "the database refused it, and its message can quote data. Read it with af invariants."
+
+// invariantNotAsked says that an invariant has no answer, without the reason.
+func invariantNotAsked(err string) string {
+	if err == "" {
+		return ""
+	}
+	return invariantErrorWithheld
 }
 
 func invariantsUnavailable(err error) string {
