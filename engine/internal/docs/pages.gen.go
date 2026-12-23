@@ -1284,12 +1284,14 @@ clean run: it means nobody looked.
 
 ## Reproducible from the seed
 
-Every choice an exploration makes comes from its seed, and every duration from
-the injected clock. The same seed against the same application takes the same
-path, step for step, and finds the same things.
+Every choice an exploration makes comes from its seed. The same seed against an
+application that answers the same way takes the same path, step for step.
 
-That is the difference between a finding you can act on and one you have to
-take on trust. Each result carries the command that replays it:
+Times are measured on the machine's own clock, so they change from run to run.
+A ` + "`" + `slow_response` + "`" + ` finding can appear in one run and not in the next, and a run
+that reaches its time limit can stop at a different step.
+
+Each result carries the command that replays it:
 
 ` + "`" + "`" + "`" + `
 af explore --only upgrade-a-plan --seed upgrade-a-plan
@@ -13116,14 +13118,14 @@ Related: [egress](/docs/concepts/egress), [personas](/docs/guides/personas),
 `,
 	"guides/invariants.md": `---
 title: Invariants
-description: Statements about your data that must stay true while agents use the application.
+description: Statements about your data that must be true after agents have used the application.
 sidebar:
   order: 11
 ---
 
-An invariant is a read only query that must return no rows, asked of the branch
-while the workflows run, so that a flow which appears to succeed while
-corrupting data is caught by the data rather than by the screen.
+An invariant is a read only query that must return no rows. It is asked of the
+environment's own database after the workflows have finished. It catches a flow
+that looks correct on the screen and leaves wrong data behind.
 
 ` + "`" + "`" + "`" + `yaml
 invariants:
@@ -13146,6 +13148,9 @@ Rows returned means the invariant is violated, and the rows are the evidence.
 After the workflows, in ` + "`" + `af test` + "`" + ` and in ` + "`" + `af ci` + "`" + `, against the environment's own
 branch. The workflows are the part that changes the data, so asking before them
 would be asking about the golden.
+
+They are not asked during the workflows. Data that is wrong for a moment and
+correct again by the end is not reported.
 
 ` + "`" + `af invariants` + "`" + ` asks them on their own, which is what you want while writing
 one, after a migration, or when a run failed and you want to know whether the
@@ -18345,8 +18350,8 @@ So what an environment does with a store's contents is DECLARED per store:
 | --- | --- | --- |
 | ` + "`" + `golden` + "`" + ` | A masked, verified copy that environments branch from | ` + "`" + `source_url_env` + "`" + `, the variable holding production's connection string |
 | ` + "`" + `empty` + "`" + ` | Starts with nothing in it, on purpose | ` + "`" + `because` + "`" + `, in the words of whoever chose it |
-| ` + "`" + `derived` + "`" + ` | Rebuilt from another store once that one is ready | ` + "`" + `from` + "`" + `, naming that store |
-| ` + "`" + `topics_only` + "`" + ` | Topics and consumer groups, with no messages | |
+| ` + "`" + `derived` + "`" + ` | Rebuilt from another store once that one is ready | ` + "`" + `from` + "`" + `, naming that store, and ` + "`" + `rebuild` + "`" + `, with the ` + "`" + `service` + "`" + ` and the ` + "`" + `command` + "`" + ` that build it |
+| ` + "`" + `topics_only` + "`" + ` | Topics and consumer groups, with no messages | ` + "`" + `topics` + "`" + `, with the topics to create |
 
 **There is no default, and a datastore that declares no stance is refused at
 validation.** That is the whole design. An empty store nobody chose and an
@@ -18365,12 +18370,24 @@ denominator rather than outside the fraction.
 
 ## What a stance does today
 
-The ` + "`" + `golden` + "`" + ` stance is brought up: the store is refreshed, masked, verified,
-attested and branched like the primary database. Any other stance is validated,
-carried into the report, and announced at ` + "`" + `af up` + "`" + ` as a store this build did not
-start, by name and by stance. It is said out loud rather than skipped silently,
-because an unimplemented stance that says nothing is the same failure as an
-undeclared empty store wearing a manifest entry.
+` + "`" + `af up` + "`" + ` acts on all four:
+
+- ` + "`" + `golden` + "`" + `: the store is refreshed, masked, verified, attested and branched like
+  the primary database. ` + "`" + `af` + "`" + ` starts it for you.
+- ` + "`" + `empty` + "`" + `: your service starts and nothing is put in it. ` + "`" + `af up` + "`" + ` prints the store's
+  name and your ` + "`" + `because` + "`" + `.
+- ` + "`" + `derived` + "`" + `: your services start, then the ` + "`" + `rebuild` + "`" + ` command runs once in the image
+  of the service it names.
+- ` + "`" + `topics_only` + "`" + `: your services start, then the topics and consumer groups you listed
+  are created. No messages are copied. This works for Kafka. Any other engine is
+  refused.
+
+If a rebuild or a topic command fails, ` + "`" + `af up` + "`" + ` fails.
+
+A store that is not ` + "`" + `golden` + "`" + ` needs a service with the same name in
+` + "`" + `antifailure.yaml` + "`" + `, because that service is what runs it. Without one the file is
+refused. The exception is a store that names a ` + "`" + `provider` + "`" + `: it is accepted, ` + "`" + `af` + "`" + `
+does not start it, and the fidelity report says it could not be checked.
 
 ## What ships
 

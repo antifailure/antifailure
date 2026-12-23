@@ -1,13 +1,13 @@
 ---
 title: Invariants
-description: Statements about your data that must stay true while agents use the application.
+description: Statements about your data that must be true after agents have used the application.
 sidebar:
   order: 11
 ---
 
-An invariant is a read only query that must return no rows, asked of the branch
-while the workflows run, so that a flow which appears to succeed while
-corrupting data is caught by the data rather than by the screen.
+An invariant is a read only query that must return no rows. It is asked of the
+environment's own database after the workflows have finished. It catches a flow
+that looks correct on the screen and leaves wrong data behind.
 
 ```yaml
 invariants:
@@ -30,6 +30,9 @@ Rows returned means the invariant is violated, and the rows are the evidence.
 After the workflows, in `af test` and in `af ci`, against the environment's own
 branch. The workflows are the part that changes the data, so asking before them
 would be asking about the golden.
+
+They are not asked during the workflows. Data that is wrong for a moment and
+correct again by the end is not reported.
 
 `af invariants` asks them on their own, which is what you want while writing
 one, after a migration, or when a run failed and you want to know whether the
