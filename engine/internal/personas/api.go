@@ -87,7 +87,9 @@ type APIOptions struct {
 func NewAPIAdapter(h Hosted, opts APIOptions) *APIAdapter {
 	client := opts.HTTP
 	if client == nil {
-		client = airgap.Client(airgap.SitePersonas, 60*time.Second)
+		// Go sends a header of ours, such as apikey, along to whatever host a
+		// redirect names. The admin token goes to the provider and to nobody else.
+		client = airgap.SameOriginClient(airgap.SitePersonas, 60*time.Second, 0)
 	}
 	return &APIAdapter{hosted: h, http: client, token: opts.Token, sandbox: opts.Sandbox}
 }
@@ -231,7 +233,7 @@ func (a *APIAdapter) do(ctx context.Context, req *http.Request) ([]byte, int, er
 			// account with that address", which is the common case on a
 			// first run.
 			return body, resp.StatusCode, nil
-		case resp.StatusCode >= 400:
+		case resp.StatusCode >= 300:
 			return nil, resp.StatusCode, fmt.Errorf("%s answered %d: %s",
 				a.hosted.Name(), resp.StatusCode, summarise(body))
 		}

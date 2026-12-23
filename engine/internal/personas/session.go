@@ -30,7 +30,7 @@ func VerifyCode(
 	email, code string,
 ) ([]byte, error) {
 	if client == nil {
-		client = airgap.Client(airgap.SitePersonas, 20*time.Second)
+		client = airgap.SameOriginClient(airgap.SitePersonas, 20*time.Second, 5)
 	}
 
 	endpoint := strings.TrimRight(base, "/") + "/auth/v1/verify"
