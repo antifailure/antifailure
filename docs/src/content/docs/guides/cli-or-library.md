@@ -70,6 +70,12 @@ what the tests need in the workflow before `af ci`. Packages from a private
 registry also have to be installed there, because a check is not given your
 registry's token.
 
+A check without `service` runs on the machine that runs Antifailure, as the same
+user. It is not handed the credentials the run uses, but it could read them out
+of the running process. So declare one beside a database only when you trust the
+tests, and every package they load, with that database's address. A check with
+`service` runs inside the environment and cannot reach them.
+
 ## What `af ci` does with checks only
 
 With checks and nothing else, `af ci`:

@@ -656,7 +656,7 @@ describes itself, in the files you use to run it.
 | Migration directories | The migrate command |
 | ` + "`" + `vercel.json` + "`" + ` and ` + "`" + `vercel.ts` + "`" + ` crons and schedules | Scheduled routes, fired with [` + "`" + `af cron run` + "`" + `](/docs/guides/webhooks#scheduled-routes) |
 | ` + "`" + `*.tf` + "`" + ` files | The Terraform root modules, which become [` + "`" + `infrastructure.stacks` + "`" + `](/docs/reference/manifest#infrastructure) |
-| Test scripts, ` + "`" + `go.mod` + "`" + ` with tests, pytest configuration, ` + "`" + `Cargo.toml` + "`" + ` | [Checks](/docs/guides/cli-or-library). Beside a web service, pytest is listed and not drafted |
+| Test scripts, ` + "`" + `go.mod` + "`" + ` with tests, pytest configuration, ` + "`" + `Cargo.toml` + "`" + ` | [Checks](/docs/guides/cli-or-library). Beside a web service they are listed and not drafted |
 
 The dependency list is the one that surprises people. A ` + "`" + `stripe` + "`" + ` dependency
 produces an egress rule for ` + "`" + `api.stripe.com` + "`" + ` in sandbox mode, a ` + "`" + `resend` + "`" + `
@@ -11085,6 +11085,12 @@ and the report tells you which command to run. For any other language, install
 what the tests need in the workflow before ` + "`" + `af ci` + "`" + `. Packages from a private
 registry also have to be installed there, because a check is not given your
 registry's token.
+
+A check without ` + "`" + `service` + "`" + ` runs on the machine that runs Antifailure, as the same
+user. It is not handed the credentials the run uses, but it could read them out
+of the running process. So declare one beside a database only when you trust the
+tests, and every package they load, with that database's address. A check with
+` + "`" + `service` + "`" + ` runs inside the environment and cannot reach them.
 
 ## What ` + "`" + `af ci` + "`" + ` does with checks only
 
