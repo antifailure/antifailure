@@ -99,6 +99,14 @@ func changedProse(ctx context.Context, root, base string) ([]string, bool) {
 		return nil, false
 	}
 
+	// A link anywhere in the tree is another name for some file. What a check or a
+	// service reads through it is not the name that changed, so with one present
+	// the names prove nothing.
+	tree, ok := git("ls-tree", "-r", "-z", "HEAD")
+	if !ok || strings.HasPrefix(tree, "120000 ") || strings.Contains(tree, "\x00120000 ") {
+		return nil, false
+	}
+
 	// ":<old mode> <new mode> <old hash> <new hash> <status>", then the name.
 	fields := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
 	if len(fields)%2 != 0 {
@@ -146,8 +154,10 @@ func mayBeRead(ctx context.Context, e *Env, root string, files []string) bool {
 	} else if d, draftErr := draftManifest(ctx, e, root); draftErr == nil {
 		m = d.Manifest
 	} else {
-		// No manifest and nothing to draft one from: there is nothing to read it.
-		return false
+		// No manifest and no draft. That can mean an empty repository, or that
+		// the application could not be recognised, and the two cannot be told
+		// apart here.
+		return true
 	}
 
 	// Through links, because a service named by a link serves its target.

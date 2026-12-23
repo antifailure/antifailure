@@ -423,6 +423,8 @@ file mode, and a change ` + "`" + `af ci` + "`" + ` cannot read.
 Such a change still runs the full check when something may read it:
 
 - The pull request is not into the repository's default branch.
+- The repository holds a symbolic link, so a file can be read under another name.
+- There is no ` + "`" + `antifailure.yaml` + "`" + `, and ` + "`" + `af ci` + "`" + ` could not work one out.
 - A [check](/docs/guides/cli-or-library) in your manifest has no ` + "`" + `inputs` + "`" + `, or has
   ` + "`" + `inputs` + "`" + ` that match one of the files.
 - The file is in a folder that is a service's ` + "`" + `path` + "`" + ` or build ` + "`" + `context` + "`" + `, because

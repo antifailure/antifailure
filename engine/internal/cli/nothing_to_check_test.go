@@ -284,8 +284,26 @@ func TestNothingToCheck_ProseSomethingMayReadRunsTheCheck(t *testing.T) {
 	}
 
 	bare := changedRepo(t, map[string]string{"README.md": "# r\n"}, map[string]*string{"README.md": to("# s\n")})
-	require.NotEmpty(t, askNothing(bare, prosePR(t, bare, gitOut(t, bare, "rev-parse", "main"))),
-		"no manifest and nothing to draft one from: nothing can read it")
+	require.Empty(t, askNothing(bare, prosePR(t, bare, gitOut(t, bare, "rev-parse", "main"))),
+		"no manifest and no draft: nobody can say what reads it")
+}
+
+// The check names doc.txt, which is a link to the file that changed. By the names
+// alone nothing it reads has changed.
+func TestNothingToCheck_ALinkInTheTreeRunsTheCheck(t *testing.T) {
+	for _, linked := range []bool{false, true} {
+		dir := changedRepo(t, map[string]string{"antifailure.yaml": onlyChecks + "    inputs: [doc.txt]\n",
+			"notes/a.md": "old\n"}, nil)
+		if linked {
+			require.NoError(t, os.Symlink("notes/a.md", filepath.Join(dir, "doc.txt")))
+			gitOut(t, dir, "add", "doc.txt")
+			gitOut(t, dir, "commit", "-q", "-m", "a link")
+		}
+		base := gitOut(t, dir, "rev-parse", "HEAD")
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "notes/a.md"), []byte("new\n"), 0o644))
+		gitOut(t, dir, "commit", "-q", "-am", "change")
+		require.Equal(t, !linked, askNothing(dir, prosePR(t, dir, base)) != "", "linked: %v", linked)
+	}
 }
 
 // The check is on the commit. Code on a branch of one's own and a prose change
