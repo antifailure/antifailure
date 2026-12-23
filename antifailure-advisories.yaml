@@ -1,0 +1,12 @@
+# Known vulnerabilities in our packages that we have decided to live with, for
+# now. af ci reads this file. docs/src/content/docs/concepts/vulnerable-packages.md
+# says how it works.
+allow:
+  - id: GHSA-3v2p-hm54-8qcq
+    package: "@opentelemetry/instrumentation-http"
+    expires: 2027-01-15
+    reason: >
+      agentrail-node 0.4.1 pins the version before the fix. The advisory is about
+      a query string written into a trace, and agentrail-node removes the query
+      before anything is sent, which web/apps/api/test/agentrail.test.ts proves.
+      .npmaudit.yaml has the whole story.

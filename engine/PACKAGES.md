@@ -13,6 +13,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/cmd/loadcp` points engine/internal/load at the hosted control plane's own API, which this product has never done to itself.
 - `engine/cmd/sidecarimage` prints the egress sidecar image's identity and writes its build context.
 - `engine/conformance` holds the suites every provider implementation runs.
+- `engine/internal/advisories` is the security check that finds packages with a known vulnerability in the lockfiles of a repository.
 - `engine/internal/auth` signs a person in from the terminal, keeps the token that `af login` receives, and makes the calls that use it.
 - `engine/internal/build` turns a service's source into a container image, and writes the Dockerfile when the service has none.
 - `engine/internal/canaryleak` is the security check family for sensitive data reaching a response it should not: a secret rendered into a page or a bundle, and personal data surfaced where it does not belong.
@@ -72,6 +73,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/personas` creates the accounts an agent signs in as.
 - `engine/internal/pgcrash` crashes a running Postgres underneath a concurrent write workload and then proves what the recovery did, rather than observing that it finished.
 - `engine/internal/phasetime` records where the time went during a command.
+- `engine/internal/pip` reads the lines of a requirements file the way pip does.
 - `engine/internal/policy` decides what happens to every outbound request.
 - `engine/internal/privatefs/privatefstest` gives tests a folder that every user can read, which is the folder a private file has to be private in.
 - `engine/internal/privatefs` creates files and directories that only the current user can read, and checks whether an existing one is still like that.

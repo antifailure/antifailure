@@ -1,0 +1,5 @@
+module example.com/app
+
+go 1.26.12
+
+require golang.org/x/net v0.17.0

@@ -130,6 +130,7 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"the remaining recordings were not sent, because", "../env/evidence.go", "the remaining recordings were not sent, "},
 		{"the drafted manifest assumed db: postgres", "../cli/draft.go", "the drafted manifest assumed "},
 		{"drafted checks, no environment will be brought up: the", "../cli/draft.go", "drafted checks, no environment will be brought up"},
+		{"Known vulnerabilities: 1 accepted in antifailure-advisories.yaml.", "../advisories/advisories.go", "Known vulnerabilities: "},
 		{"the side-effect base environment is still up; run", "../cli/security.go", "the side-effect base environment is still up"},
 	}
 	used := map[int]bool{}

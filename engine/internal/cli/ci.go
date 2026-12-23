@@ -226,6 +226,13 @@ change.`),
 			// security.Default, to avoid the import cycle.
 			reg.Register(supply.New())
 
+			// Needs only the files, so a run whose environment never starts has it.
+			var vulnerable []report.Finding
+			_ = rec.Run("vulnerable-packages", func() error {
+				vulnerable = vulnerablePackageFindings(ctx, e, gate, &run)
+				return nil
+			})
+
 			// The static code reviewer runs here, before the environment is
 			// brought up, because it reads the diff and not the twin: an
 			// off-by-one, a nil dereference or a new code path with no caller is
@@ -303,6 +310,7 @@ change.`),
 				// added: what the change does to the database, what it reached
 				// for, what its data looked like, what it cost under load, and
 				// what we failed to clean up.
+				run.Findings = append(run.Findings, vulnerable...)
 				run.Findings = append(run.Findings, migration...)
 				run.Findings = append(run.Findings, egressResults...)
 				for _, f := range []*report.Finding{
