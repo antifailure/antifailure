@@ -396,6 +396,60 @@ func TestLeakCheck_NotSweptIsNotClean(t *testing.T) {
 	}
 }
 
+// runElsewhere is the examples this job's machine cannot run, and the workflow
+// that runs each one every night instead. The mobile probe needs an Android
+// emulator, and two of its workflows fail on purpose.
+var runElsewhere = map[string]string{"examples/mobile-probe": "android.yml"}
+
+// notRunNightly says why a workflow does not run an example every night, or
+// nothing when it does: it has to be scheduled, and a step has to bring that
+// example up from its own directory.
+func notRunNightly(t *testing.T, body []byte, dir string) string {
+	t.Helper()
+	var workflow struct {
+		On struct {
+			Schedule []struct {
+				Cron string `yaml:"cron"`
+			} `yaml:"schedule"`
+		} `yaml:"on"`
+		Jobs map[string]struct {
+			Steps []struct {
+				Run string `yaml:"run"`
+				Dir string `yaml:"working-directory"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(body, &workflow); err != nil {
+		t.Fatalf("could not parse the workflow: %v", err)
+	}
+	if len(workflow.On.Schedule) == 0 {
+		return "it has no schedule"
+	}
+	for _, job := range workflow.Jobs {
+		for _, step := range job.Steps {
+			if step.Dir == dir && strings.Contains(step.Run, `af" up`) {
+				return ""
+			}
+		}
+	}
+	return "no step in it brings that example up"
+}
+
+// The exception above can say no.
+func TestAnExampleRunElsewhereHasToBeRunThere(t *testing.T) {
+	const run = "on:\n  schedule:\n    - cron: '1 4 * * *'\njobs:\n  a:\n    steps:\n" +
+		"      - working-directory: examples/phone\n        run: '\"$RUNNER_TEMP/af\" up'\n"
+	for name, c := range map[string]struct{ body, want string }{
+		"scheduled and run": {run, ""},
+		"not scheduled":     {strings.Replace(run, "schedule:\n    - cron: '1 4 * * *'", "push:", 1), "it has no schedule"},
+		"another example":   {strings.Replace(run, "examples/phone", "examples/other", 1), "no step in it brings that example up"},
+	} {
+		if got := notRunNightly(t, []byte(c.body), "examples/phone"); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
 // The nightly corpus is every example, and only examples that exist.
 //
 // Both halves have been wrong at once. The matrix named examples/orders-api and
@@ -461,6 +515,19 @@ func TestTheNightlyCorpusIsEveryExample(t *testing.T) {
 	}
 	for _, m := range found {
 		dir := filepath.ToSlash(filepath.Join("examples", filepath.Base(filepath.Dir(m))))
+		if own, ok := runElsewhere[dir]; ok {
+			if inMatrix[dir] {
+				t.Errorf("%s is in the matrix and is also listed as run by %s", dir, own)
+			}
+			body, err := os.ReadFile(filepath.Join(root, ".github", "workflows", own))
+			if err != nil {
+				t.Fatalf("%s is said to be run by %s: %v", dir, own, err)
+			}
+			if why := notRunNightly(t, body, dir); why != "" {
+				t.Errorf("%s is said to be run nightly by %s, and %s", dir, own, why)
+			}
+			continue
+		}
 		if !inMatrix[dir] {
 			t.Errorf("%s has a manifest and the nightly matrix leaves it out, "+
 				"so nothing has ever run it", dir)

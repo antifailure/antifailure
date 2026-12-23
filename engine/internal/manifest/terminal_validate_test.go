@@ -312,27 +312,27 @@ func TestParse_AcceptsTheSurfaceThisBuildDrives(t *testing.T) {
 // A surface the product knows and this build cannot drive. It is refused, and
 // the refusal names the surfaces the build has rather than the ones the schema
 // allows, because those are different lists and only one of them can help.
+//
+// Every surface has a driver today, so one is taken out of the list for the
+// length of this test. That is also why it is not parallel: Go holds every
+// parallel test until the ones that are not have finished, so nothing else
+// reads the shorter list.
 func TestParse_RefusesASurfaceThisBuildHasNoDriverFor(t *testing.T) {
-	t.Parallel()
-	// android only, since #508 built the iOS driver and DriveableSurfaces now
-	// carries SurfaceIOS. Kept as a loop rather than collapsed to one case: the
-	// next surface to be finished is one entry to move, and the entry that
-	// moves is the evidence the sentence below has to change with it.
-	for _, surface := range []string{"android"} {
-		_, err := parse(t, withPersonas+`workflows:
+	all := schema.DriveableSurfaces
+	t.Cleanup(func() { schema.DriveableSurfaces = all })
+	schema.DriveableSurfaces = []schema.Surface{
+		schema.SurfaceWeb, schema.SurfaceTerminal, schema.SurfaceDesktop, schema.SurfaceIOS}
+
+	_, err := parse(t, withPersonas+`workflows:
   - name: checkout
-    surface: `+surface+`
+    surface: android
     description: Buy one item and see the order confirmed on the screen.
     persona: alice
     expect: ["The order is confirmed."]
 `)
-		msg := messages(problems(t, err))
-		require.Containsf(t, msg, "this build has no driver for it",
-			"surface %q was not refused as undriveable", surface)
-		require.Containsf(t, msg, surface, "the refusal for %q does not name it", surface)
-		require.Containsf(t, msg, "This build drives: web, terminal, desktop, ios.",
-			"the refusal for %q does not say what this build can drive", surface)
-	}
+	msg := messages(problems(t, err))
+	require.Contains(t, msg, `drives "android", and this build has no driver for it`)
+	require.Contains(t, msg, "This build drives: web, terminal, desktop, ios.")
 }
 
 // And a value that is not a surface at all gets a different sentence, because

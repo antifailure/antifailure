@@ -147,9 +147,11 @@ the one you name, it says so when it reads the file.
 
 - `surface: desktop` also needs a [`desktop`](/docs/guides/desktop) block that names the
   application.
+- `surface: ios` and `surface: android` also need a [`mobile`](/docs/guides/mobile) block
+  that names the app.
 - For a command line program, use [`terminal_workflows`](/docs/guides/terminal).
   `surface: terminal` is refused here.
 
 Related: [user flow tests](/docs/concepts/agents), [test users](/docs/guides/personas),
-[desktop workflows](/docs/guides/desktop),
+[desktop workflows](/docs/guides/desktop), [phone apps](/docs/guides/mobile),
 [terminal workflows](/docs/guides/terminal).

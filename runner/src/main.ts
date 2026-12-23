@@ -28,10 +28,10 @@ import { nullSink, socketSink, type LiveSink } from './live.ts';
 import { assertAvailable, type Surface } from './drivers/driver.ts';
 import { runTerminal } from './drivers/terminal.ts';
 import { runDesktop } from './drivers/desktop.ts';
-import { runMobile, type MobilePlatform } from './drivers/mobile.ts';
+import { runMobile, blockedResults, type MobilePlatform } from './drivers/mobile.ts';
 import { iosPlatform, listSimulators, prepareSimulator, iosTargetFor } from './drivers/ios.ts';
 import {
-  androidPlatform, avds, bootEmulator, devices, installApk, toolsPresent,
+  androidPlatform, avds, bootEmulator, devices, installApk, toolsPresent, sdkRoot,
 } from './drivers/android.ts';
 import { parseJobDocument, type JobDocument, type MobileDoc } from './jobdoc.ts';
 
@@ -43,10 +43,13 @@ const exec = promisify(execFile);
 const DEFAULT_APPIUM_SERVER = 'http://127.0.0.1:4723';
 
 /** sdkHint names where the Android SDK was looked for, so a refusal points at
- *  a path somebody can check rather than at a generic phrase. */
+ *  a path somebody can check rather than at a generic phrase.
+ *
+ *  Read from sdkRoot rather than from a second copy of the same rule, because
+ *  a copy is free to drift from the place the SDK is actually looked for, and
+ *  a refusal that names the wrong path sends somebody to the wrong directory. */
 function sdkHint(): string {
-  return process.env['ANDROID_HOME'] ?? process.env['ANDROID_SDK_ROOT']
-    ?? '~/Library/Android/sdk';
+  return sdkRoot();
 }
 
 /** mobilePlatformFor prepares the device and returns the platform the shared
@@ -56,10 +59,9 @@ function sdkHint(): string {
  *  rather than per workflow: booting a simulator and installing an app is slow
  *  and shared, and doing it once keeps it out of every workflow's time budget.
  *
- *  Everything it cannot do is thrown with a reason. A throw out of main is
- *  reported as the runner's own failure and the run is BLOCKED, which is
- *  exactly right: a device that would not boot is not evidence about the
- *  application.
+ *  Everything it cannot do is thrown with a reason, and the caller turns that
+ *  throw into a BLOCKED result for every workflow, which is exactly right: a
+ *  device that would not boot is not evidence about the application.
  */
 async function mobilePlatformFor(
   surface: 'ios' | 'android', doc: MobileDoc | undefined, baseURL?: string,
@@ -107,9 +109,10 @@ async function mobilePlatformFor(
       throw new Error(
         'no Android device or emulator is attached' +
         (available.length === 0
-          ? ', and this machine has no emulator images to boot. Create one with avdmanager.'
+          ? ', and this machine has no emulator images to boot. Create one with avdmanager. ' +
+            'If you already did, set ANDROID_AVD_HOME to the folder it was created in.'
           : `, and this machine has several images to choose from (${available.join(', ')}). ` +
-            'Name one with mobile.avd, or attach a device.'),
+            'Start the one to use, or attach a device.'),
       );
     }
     serial = await bootEmulator(avd);
@@ -120,6 +123,10 @@ async function mobilePlatformFor(
     appPackage: doc.id,
     ...(doc.activity ? { appActivity: doc.activity } : {}),
     ...(doc.app ? { app: doc.app } : {}),
+    // Where the environment is, sent as the AF_BASE_URL intent extra on every
+    // launch. The iOS branch above and the terminal and desktop branches send
+    // the same address for the same reason.
+    ...(baseURL ? { baseURL } : {}),
   });
 }
 
@@ -328,16 +335,42 @@ async function main(): Promise<number> {
         `failures out of zero workflows is not evidence about the application.`,
       );
     }
-    // Accumulated rather than assigned, the same way the desktop branch does
-    // it, so a run that also declared a deploy command keeps both sets of
-    // results instead of the later one erasing the earlier.
-    results = [...results, ...await runMobile({
-      platform: await mobilePlatformFor(surface, doc.mobile, doc.base_url),
-      workflows,
-      serverURL: doc.mobile?.server ?? DEFAULT_APPIUM_SERVER,
-      artifacts: doc.artifacts,
-      live,
-    })];
+    // PREPARATION THAT FAILS BLOCKS EVERY WORKFLOW rather than throwing with
+    // no result document. No emulator, no SDK, a failed boot, a failed
+    // install and a missing mobile.id all arrive here the same way, and a
+    // throw out of main leaves the engine with nothing to report and no
+    // verdict for any workflow. Blocked says what was missing per workflow
+    // and never counts against the application.
+    let platform: MobilePlatform | undefined;
+    let unprepared: string | undefined;
+    try {
+      platform = await mobilePlatformFor(surface, doc.mobile, doc.base_url);
+    } catch (err) {
+      unprepared = err instanceof Error ? err.message : String(err);
+    }
+    if (platform) {
+      // Accumulated rather than assigned, the same way the desktop branch does
+      // it, so a run that also declared a deploy command keeps both sets of
+      // results instead of the later one erasing the earlier.
+      results = [...results, ...await runMobile({
+        platform,
+        workflows,
+        serverURL: doc.mobile?.server ?? DEFAULT_APPIUM_SERVER,
+        artifacts: doc.artifacts,
+        live,
+      })];
+    } else {
+      results = [...results, ...blockedResults({
+        surface,
+        workflows,
+        sink: live,
+        detail:
+          `${unprepared ?? `the ${surface} device could not be prepared`} ` +
+          `Every ${surface} workflow is blocked rather than failed, because a device or ` +
+          `toolchain that could not be prepared is the environment's debt and not ` +
+          `evidence about the application.`,
+      })];
+    }
     driven = true;
   }
   if (surface === 'web') {

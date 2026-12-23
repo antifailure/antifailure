@@ -1,0 +1,92 @@
+version: 1
+name: mobile-probe
+
+# The smallest environment that proves the Android driver end to end: one
+# service the app can talk to, and workflows that pass, fail and prove
+# nothing.
+
+services:
+  - name: api
+    kind: web
+    path: server
+    port: 3000
+    health_path: /health
+    build:
+      strategy: dockerfile
+      context: server
+      dockerfile: server/Dockerfile
+
+# The package the probe app installs as, and the apk the build writes.
+mobile:
+  id: dev.antifailure.probe
+  app: android/build/probe.apk
+
+# The app keeps no accounts, so there is nobody to create and nothing to sign in
+# to before a workflow starts.
+personas:
+  - name: visitor
+    email: visitor@example.test
+    login: none
+
+workflows:
+  # A workflow that signs in and expects what the app shows. PASSES.
+  - name: sign-in
+    surface: android
+    persona: visitor
+    description: Sign in and confirm the greeting.
+    expect:
+      - '"Welcome back"'
+
+  # The app remembers a sign in. Each workflow starts from a fresh copy of it, so
+  # the one above must not be visible here. PASSES.
+  - name: fresh-start
+    surface: android
+    persona: visitor
+    description: Open the app and confirm nobody is signed in yet.
+    expect:
+      - '"You are signed out"'
+
+  # The failure path. Delete Account shows "Something went wrong", so this
+  # expectation FAILS and the report quotes what the app showed instead.
+  - name: delete-account
+    surface: android
+    persona: visitor
+    description: Press Delete Account and confirm the account is gone.
+    expect:
+      - '"The account was deleted"'
+
+  # Nothing on the screen argues either way, so this one is UNVERIFIED. Its
+  # expectation has no quotes, which asks for the meaning and not the words.
+  - name: order-history
+    surface: android
+    persona: visitor
+    description: Open the order history.
+    expect:
+      - Your order history
+
+  # The address handed to the app works, and the sentence comes from the
+  # server, so an app that showed it without asking would be caught.
+  - name: check-connection
+    surface: android
+    persona: visitor
+    description: Press Check Connection and read the message the environment sends.
+    expect:
+      - '"The environment answered the phone"'
+
+  # Open Report crashes the app. The home screen it leaves behind looks healthy,
+  # so this one FAILS on what the device recorded, not on what is showing.
+  - name: open-report
+    surface: android
+    persona: visitor
+    description: Press Open Report and read the report.
+    expect:
+      - '"Your report"'
+
+  # The row asked for is the last of sixty, and is not on the screen until the
+  # list is scrolled to it. PASSES.
+  - name: long-list
+    surface: android
+    persona: visitor
+    description: Press Open Transfers and find the opening balance.
+    expect:
+      - '"Opening balance 100.00"'

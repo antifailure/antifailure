@@ -10,18 +10,20 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseXml, fromIOS, fromAndroid, AxSourceError } from '../src/drivers/axsource.ts';
-import { snapshotFrom, type AxNode } from '../src/drivers/ax.ts';
-import { isPlayable, mobileSnapshot, xpathLiteral, runMobile, recordingName } from '../src/drivers/mobile.ts';
-import { judgeAll } from '../src/workflow.ts';
+import { snapshotFrom, walk, type AxNode } from '../src/drivers/ax.ts';
+import { isPlayable, mobileSnapshot, xpathLiteral, runMobile, recordingName, blockedResults, type MobilePlatform } from '../src/drivers/mobile.ts';
+import { judgeAll, type Workflow } from '../src/workflow.ts';
 import { finalJudgement } from '../src/execute.ts';
 import { driverFor, surfaces } from '../src/drivers/driver.ts';
-import { androidPlatform } from '../src/drivers/android.ts';
+import {
+  androidPlatform, crashIn, launchArgs, loopbackPort, scrollAreas, shellQuote, sdkRoot, defaultSdkRoot,
+} from '../src/drivers/android.ts';
 import { iosPlatform, iosTargetFor } from '../src/drivers/ios.ts';
-import type { WebDriverSession } from '../src/drivers/webdriver.ts';
+import { WebDriverSession as RealSession, type WebDriverSession } from '../src/drivers/webdriver.ts';
 import { readFileSync } from 'node:fs';
 
 // The XML scanner.
@@ -145,17 +147,10 @@ test('iOS static text reaches the snapshot text so an expectation can be judged 
   assert.match(iosSnapshot().text, /Welcome back/);
 });
 
-// Android, against a captured emulator tree.
+// Android.
 
-/** CONSTRUCTED, not captured, and labelled so deliberately.
- *
- *  The iOS fixture above is a real capture. This one is not: the emulator on
- *  the machine this was written on never finished booting, so no real tree was
- *  ever read from a device. It is built from the attribute set UiAutomator2
- *  documents, and it is the reason the android surface is not claimed as
- *  available. Replace it with a real capture in the same change that proves
- *  the surface, because the iOS capture is what found the defects that
- *  invented XML would never have shown. */
+/** A small tree written by hand, for the cases the probe has no control for. The
+ *  trees under fixtures/android are the ones an API 36 emulator returned. */
 const ANDROID_SOURCE = `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
 <hierarchy rotation="0">
   <android.widget.FrameLayout index="0" package="dev.antifailure.probe" class="android.widget.FrameLayout" text="" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focused="false">
@@ -379,14 +374,10 @@ test('a recording is playable only when it actually carries its index', async ()
 
 // The registry and the refusals.
 
-test('the registry knows the android surface, and android is not claimed as available', () => {
+test('both phone surfaces are available, because both have driven a real application', () => {
   assert.deepEqual([...surfaces()].sort(), ['android', 'desktop', 'ios', 'terminal', 'web']);
-  // iOS has been driven end to end against the simulator, so it is available.
   assert.equal(driverFor('ios').available, true);
-  // Android has NOT been driven end to end, so it is not claimed, however
-  // complete its code looks. See the note at the top of driver.ts.
-  assert.equal(driverFor('android').available, false);
-  assert.match(driverFor('android').summary, /NOT yet proven/);
+  assert.equal(driverFor('android').available, true);
 });
 
 test('a mobile run with no Appium server is blocked, never failed', async () => {
@@ -781,4 +772,641 @@ test('a phone screen that loads into something to tap is driven, not judged', as
   } finally {
     server.close();
   }
+});
+
+// The Android launch, its port mapping and its cleanup.
+//
+// `am start` EXITS ZERO WHEN IT FAILS, so none of this can be checked by an
+// exit code. The words are asserted on the arguments adb hands the device,
+// recorded by a stand-in adb on a temporary SDK, because that string is the
+// only description of what the phone is told.
+
+/** The stand-in below is a shell script, which Windows cannot run. */
+const FAKE_ADB = { skip: process.platform === 'win32' ? 'the stand-in adb is a shell script' : false };
+
+/** fakeAdb installs a stand-in adb at a temporary ANDROID_HOME, so the driver
+ *  resolves it the way it resolves a real SDK. Every invocation is recorded
+ *  one argument per line, and each call is closed with a `---` line. */
+function fakeAdb(reply?: string, exitCode = 0): {
+  calls: () => string[][];
+  restore: () => void;
+} {
+  const home = mkdtempSync(join(tmpdir(), 'af-adb-'));
+  const tools = join(home, 'platform-tools');
+  mkdirSync(tools, { recursive: true });
+  const logPath = join(home, 'calls.log');
+  const script = [
+    '#!/bin/sh',
+    `log='${logPath}'`,
+    'for a in "$@"; do printf \'%s\\n\' "$a" >> "$log"; done',
+    'printf \'%s\\n\' "---" >> "$log"',
+    ...(reply === undefined ? [] : [`printf '%s\\n' '${reply}'`]),
+    `exit ${exitCode}`,
+    '',
+  ].join('\n');
+  writeFileSync(join(tools, 'adb'), script, { mode: 0o755 });
+  const before = process.env['ANDROID_HOME'];
+  process.env['ANDROID_HOME'] = home;
+  return {
+    // Without the two questions every launch asks the device first, which of its
+    // apps is the home screen and what time it is.
+    calls: () => {
+      let text: string;
+      try {
+        text = readFileSync(logPath, 'utf8');
+      } catch {
+        // No file means adb was never run, which is its own answer.
+        return [];
+      }
+      return text
+        .split('---')
+        .map((block) => block.split('\n').filter((line) => line.length > 0))
+        .filter((block) => block.length > 0)
+        .filter((block) => !block.includes('android.intent.category.HOME') && !block.includes('date'));
+    },
+    restore: () => {
+      if (before === undefined) delete process.env['ANDROID_HOME'];
+      else process.env['ANDROID_HOME'] = before;
+    },
+  };
+}
+
+const TARGET = {
+  serial: 'emulator-5554',
+  appPackage: 'dev.antifailure.probe',
+  appActivity: '.MainActivity',
+  baseURL: 'http://127.0.0.1:39000',
+};
+/** The same device and app with no environment behind the run. */
+const TARGET_NO_ADDRESS = {
+  serial: 'emulator-5554',
+  appPackage: 'dev.antifailure.probe',
+  appActivity: '.MainActivity',
+};
+
+test('the adb launch names the activity and the address, quoted for the device shell', () => {
+  const args = launchArgs('dev.antifailure.probe/.MainActivity', TARGET.baseURL);
+  assert.deepEqual(args.slice(0, 4), ['shell', 'am', 'start', '-W']);
+  assert.deepEqual(args.slice(4, 8), [
+    '-a', "'android.intent.action.MAIN'",
+    '-c', "'android.intent.category.LAUNCHER'",
+  ]);
+  // -n names the component exactly. Values are single quoted because adb
+  // hands these words to a shell ON THE DEVICE.
+  assert.deepEqual(args.slice(8, 10), ['-n', "'dev.antifailure.probe/.MainActivity'"]);
+  assert.deepEqual(args.slice(10), [
+    '--es', "'AF_BASE_URL'", "'http://127.0.0.1:39000'",
+  ]);
+});
+
+test('a launch with no address sends no extra', () => {
+  assert.ok(!launchArgs('dev.antifailure.probe/.MainActivity').includes('--es'),
+    'an address was sent that the run never gave');
+});
+
+test('with no activity named, the device is asked which one the icon starts', FAKE_ADB, async () => {
+  // Starting by package alone was refused on a real device, because Android only
+  // starts an unnamed activity that declares the DEFAULT category.
+  const adb = fakeAdb('priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\ndev.antifailure.probe/.MainActivity');
+  try {
+    await androidPlatform({ serial: 'emulator-5554', appPackage: 'dev.antifailure.probe' })
+      .restart(recordingSession().session);
+    const made = adb.calls();
+    assert.equal(made.length, 2, JSON.stringify(made));
+    assert.ok(made[0]!.includes('resolve-activity'));
+    const start = made[1]!;
+    assert.equal(start[start.indexOf('-n') + 1], "'dev.antifailure.probe/.MainActivity'");
+    assert.ok(!start.includes('-p'));
+  } finally {
+    adb.restore();
+  }
+});
+
+test('an app that is not on the device is named, with what the device said', FAKE_ADB, async () => {
+  const adb = fakeAdb('No activity found');
+  try {
+    await assert.rejects(
+      () => androidPlatform({ serial: 'emulator-5554', appPackage: 'dev.antifailure.probe' })
+        .restart(recordingSession().session),
+      /dev\.antifailure\.probe has no application to open .*No activity found/s,
+    );
+  } finally {
+    adb.restore();
+  }
+});
+
+test('an adb command that fails says what the device said, not the command line', FAKE_ADB, async () => {
+  const adb = fakeAdb('Security exception: not allowed', 1);
+  try {
+    await assert.rejects(
+      () => androidPlatform(TARGET_NO_ADDRESS).restart(recordingSession().session),
+      (err: Error) => /Security exception: not allowed/.test(err.message)
+        && !err.message.includes('Command failed'),
+    );
+  } finally {
+    adb.restore();
+  }
+});
+
+test('a quote inside a launched value is escaped for the device shell', () => {
+  // A shell inside single quotes cannot hold one, so it is closed, escaped and
+  // reopened. Without this the rest of the address runs as a command.
+  assert.equal(shellQuote("it's"), `'it'\\''s'`);
+  const args = launchArgs('p/A', "http://127.0.0.1:39000/a'b");
+  assert.equal(args[args.length - 1], `'http://127.0.0.1:39000/a'\\''b'`);
+});
+
+test('loopbackPort answers the port an address means on this machine, and nothing else', () => {
+  // On the emulator 127.0.0.1 is the emulator, so only a loopback address has
+  // a port worth mapping back to the host.
+  assert.equal(loopbackPort('http://127.0.0.1:39000'), 39000);
+  assert.equal(loopbackPort('http://localhost:8080/message'), 8080);
+  assert.equal(loopbackPort('http://[::1]:4723'), 4723);
+  // No port written means the protocol's default is being spoken to.
+  assert.equal(loopbackPort('http://127.0.0.1'), 80);
+  assert.equal(loopbackPort('https://localhost'), 443);
+  // An address that reaches this machine by itself needs no mapping.
+  assert.equal(loopbackPort('http://192.168.1.5:3000'), undefined);
+  assert.equal(loopbackPort('http://ledger.example.com'), undefined);
+  assert.equal(loopbackPort(undefined), undefined);
+  assert.equal(loopbackPort('not an address'), undefined);
+});
+
+test('an Android app is relaunched through adb, with the port mapped back first', FAKE_ADB, async () => {
+  const adb = fakeAdb();
+  try {
+    const { session, calls } = recordingSession();
+    await androidPlatform(TARGET).restart(session);
+
+    const made = adb.calls();
+    // The mapping comes before the launch, because the launch is what carries
+    // the address and the app dials it at startup.
+    assert.equal(made.length, 2, JSON.stringify(made));
+    assert.deepEqual(made[0]!.slice(2), ['reverse', 'tcp:39000', 'tcp:39000']);
+    assert.equal(made[1]![2], 'shell');
+    assert.ok(made[1]!.includes('--es'), 'the launch carried no address');
+    assert.ok(made[1]!.includes("'http://127.0.0.1:39000'"));
+
+    // Appium only terminates the app. Activating it would start it with
+    // whatever it was launched with and discard the address, and it also does
+    // not carry the extra.
+    assert.deepEqual(calls.map((c) => c[0]), ['mobile: terminateApp']);
+  } finally {
+    adb.restore();
+  }
+});
+
+test('an Android app on a LAN address is launched with no port mapping', FAKE_ADB, async () => {
+  const adb = fakeAdb();
+  try {
+    const { session } = recordingSession();
+    await androidPlatform({ ...TARGET, baseURL: 'http://192.168.1.5:3000' }).restart(session);
+    const made = adb.calls();
+    assert.equal(made.length, 1, JSON.stringify(made));
+    assert.equal(made[0]![2], 'shell');
+  } finally {
+    adb.restore();
+  }
+});
+
+test('a launch that fails while exiting zero is an error, not a launched app', FAKE_ADB, async () => {
+  // THE TRAP IN `am start`: it prints a line beginning with "Error" and
+  // returns success. Reading only the exit status starts the workflow on
+  // whatever screen was already there.
+  const failure = 'Error: Activity class {dev.antifailure.probe/.MainActivity} does not exist.';
+  const adb = fakeAdb(failure);
+  try {
+    const { session } = recordingSession();
+    await assert.rejects(
+      () => androidPlatform(TARGET_NO_ADDRESS).restart(session),
+      /did not launch: Error: Activity class/,
+    );
+  } finally {
+    adb.restore();
+  }
+});
+
+test('the port mapping is removed once the run is over, and never throws', FAKE_ADB, async () => {
+  const adb = fakeAdb();
+  try {
+    await androidPlatform(TARGET).release?.();
+    const made = adb.calls();
+    assert.equal(made.length, 1, JSON.stringify(made));
+    assert.deepEqual(made[0]!.slice(2), ['reverse', '--remove', 'tcp:39000']);
+  } finally {
+    adb.restore();
+  }
+
+  // A device already gone has no mapping to remove, and the run that produced
+  // verdicts must not fail while tidying up.
+  const broken = fakeAdb('error: device offline', 1);
+  try {
+    await androidPlatform(TARGET).release?.();
+  } finally {
+    broken.restore();
+  }
+
+  // Nothing was mapped, so nothing is removed.
+  const none = fakeAdb();
+  try {
+    await androidPlatform(TARGET_NO_ADDRESS).release?.();
+    assert.equal(none.calls().length, 0, 'an address was unmapped that was never mapped');
+  } finally {
+    none.restore();
+  }
+});
+
+test('a mobile run releases the device once, after the last workflow', async () => {
+  let released = 0;
+  const platform = { ...fixturePhone, release: async () => { released += 1; } };
+  const server = await appium(0, PHONE_LOADING, phoneJournal('transfer.posted'));
+  try {
+    const results = await runMobile({
+      platform,
+      serverURL: server.url,
+      artifacts: mkdtempSync(join(tmpdir(), 'af-mob-')),
+      settle: { budgetMs: 10_000, quietMs: 10 },
+      workflows: [READ_ON_PHONE, { ...READ_ON_PHONE, name: 'read the journal again' }],
+    });
+    assert.equal(results.length, 2);
+    assert.equal(released, 1, `the device was released ${released} times for one run`);
+  } finally {
+    server.close();
+  }
+});
+
+test('a mobile run releases the device even when every workflow failed to start', async () => {
+  let released = 0;
+  const platform = {
+    ...fixturePhone,
+    restart: async () => { throw new Error('the app would not start'); },
+    release: async () => { released += 1; },
+  };
+  const server = await appium(0, PHONE_LOADING, phoneJournal('transfer.posted'));
+  try {
+    const results = await runMobile({
+      platform,
+      serverURL: server.url,
+      artifacts: mkdtempSync(join(tmpdir(), 'af-mob-')),
+      settle: { budgetMs: 100, quietMs: 10 },
+      workflows: [READ_ON_PHONE, { ...READ_ON_PHONE, name: 'read the journal again' }],
+    });
+    assert.equal(results.length, 2);
+    assert.equal(results[0]!.outcome.verdict, 'blocked');
+    assert.equal(released, 1, 'the port mapping was left on the device after a failed run');
+  } finally {
+    server.close();
+  }
+});
+
+test('a run that could not be prepared blocks every workflow, and one with none is still refused', () => {
+  const workflows = [
+    { name: 'first', description: 'Do the first thing.', expect: ['one'] },
+    { name: 'second', description: 'Do the second thing.', expect: ['two'] },
+  ];
+  const results = blockedResults({
+    surface: 'android',
+    workflows,
+    detail: 'no Android device or emulator is attached',
+  });
+  assert.equal(results.length, 2);
+  for (const result of results) {
+    // Blocked, never failed, and never a pass. A missing emulator is the
+    // environment's debt and not evidence about the application.
+    assert.equal(result.outcome.verdict, 'blocked');
+    assert.equal(result.outcome.detail, 'no Android device or emulator is attached');
+    assert.deepEqual(result.steps, []);
+  }
+  // Every workflow is answered for, by name, so the report has a row each.
+  assert.deepEqual(results.map((r) => r.workflow), ['first', 'second']);
+
+  // An empty list is still refused by throwing: zero blocked results out of
+  // zero workflows is the silent green this module guards against.
+  assert.throws(
+    () => blockedResults({ surface: 'android', workflows: [], detail: 'nothing' }),
+    /nothing to judge|no workflows to drive/,
+  );
+});
+
+test('the Android SDK default follows the platform, and the environment wins', () => {
+  // It used to be the macOS path on every system, so a Linux machine that had
+  // installed the SDK the normal way was told the SDK was missing.
+  assert.equal(defaultSdkRoot('darwin', '/Users/ada'), join('/Users/ada', 'Library', 'Android', 'sdk'));
+  assert.equal(defaultSdkRoot('linux', '/home/ada'), join('/home/ada', 'Android', 'Sdk'));
+  assert.equal(defaultSdkRoot('win32', 'C:\\Users\\ada'), join('C:\\Users\\ada', 'AppData', 'Local', 'Android', 'Sdk'));
+
+  const before = { home: process.env['ANDROID_HOME'], root: process.env['ANDROID_SDK_ROOT'] };
+  try {
+    process.env['ANDROID_HOME'] = '/opt/android';
+    assert.equal(sdkRoot(), '/opt/android');
+    delete process.env['ANDROID_HOME'];
+    process.env['ANDROID_SDK_ROOT'] = '/opt/sdk-root';
+    assert.equal(sdkRoot(), '/opt/sdk-root');
+    delete process.env['ANDROID_SDK_ROOT'];
+    assert.equal(sdkRoot(), defaultSdkRoot(process.platform, homedir()));
+  } finally {
+    if (before.home === undefined) delete process.env['ANDROID_HOME'];
+    else process.env['ANDROID_HOME'] = before.home;
+    if (before.root === undefined) delete process.env['ANDROID_SDK_ROOT'];
+    else process.env['ANDROID_SDK_ROOT'] = before.root;
+  }
+});
+
+test('a press sends a JSON object, because a current Appium refuses a POST without one', async () => {
+  // Found on a real emulator: with Appium 4 every press was refused with "HTTP
+  // request body must be a JSON object", so nothing on a phone could be tapped.
+  const { createServer } = await import('node:http');
+  const server = createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      const refused = req.method === 'POST' && !body.startsWith('{');
+      res.writeHead(refused ? 400 : 200, { 'content-type': 'application/json' }).end(JSON.stringify({
+        value: refused
+          ? { error: 'invalid argument', message: 'HTTP request body must be a JSON object' }
+          : req.url === '/session' ? { sessionId: 'fixture' } : null,
+      }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  try {
+    const { port } = server.address() as { port: number };
+    const session = await RealSession.create({ serverURL: `http://127.0.0.1:${port}` }, {}, 5_000);
+    await session.click('button');
+    await session.clear('field');
+  } finally {
+    server.close();
+  }
+});
+
+// What an API 36 emulator returned, from the runs that drove the probe on it.
+const captured = (name: string) =>
+  readFileSync(new URL(`./fixtures/android/${name}.xml`, import.meta.url), 'utf8');
+const seen = (source: string) => mobileSnapshot(fromAndroid(source), { url: 'android://probe', title: 'probe' });
+
+test('an empty Android field that reports its hint as its text reads as empty', () => {
+  assert.match(captured('launch'), /text="Email"[^>]*showing-hint="true"/, 'the capture no longer shows the case');
+  assert.deepEqual(seen(captured('launch')).fields.map((f) => [f.name, f.filled]), [['Email', false]]);
+  assert.deepEqual(seen(captured('typed')).fields.map((f) => [f.name, f.filled]), [['Email', true]]);
+});
+
+test('an Android field with only a hint keeps its name, and what is typed is never on the screen', () => {
+  const bare = captured('typed').replace('content-desc="Email" ', '');
+  assert.notEqual(bare, captured('typed'));
+  const screen = seen(bare);
+  assert.deepEqual(screen.fields.map((f) => [f.name, f.filled]), [['Email', true]]);
+  assert.ok(!screen.text.includes('Núñez'), `typed words counted as the application's: ${screen.text}`);
+});
+
+test('an Android row that can be pressed is a button named by the words inside it', () => {
+  // What a Compose or a React Native button is on a device.
+  const screen = seen(captured('launch'));
+  assert.ok(screen.controls.includes('Check Connection'), JSON.stringify(screen.controls));
+});
+
+test('a control inside a pressable row keeps its own name and is left out of the row', () => {
+  const row = `<hierarchy><a class="android.view.ViewGroup" clickable="true" enabled="true">
+    <b class="android.widget.TextView" text="Order 5" clickable="false" enabled="true"/>
+    <c class="android.view.View" clickable="true" enabled="true"><d class="android.widget.TextView" text="Cancel" clickable="false" enabled="true"/></c>
+    <e class="android.widget.ImageView" content-desc="More" clickable="true" enabled="true"/></a></hierarchy>`;
+  assert.deepEqual(seen(row).controls, ['Order 5', 'Cancel', 'More']);
+});
+
+test('visible Android words are kept beside a description that says something else', () => {
+  const price = '<hierarchy><a class="android.widget.TextView" text="$12.00" content-desc="twelve dollars" enabled="true"/></hierarchy>';
+  assert.equal(seen(price).text, 'twelve dollars\n$12.00');
+  assert.ok(!seen(captured('launch')).text.includes('SIGN IN'), 'a button in capitals was read twice');
+});
+
+test('an Android radio group is one choice', () => {
+  const group = (on: string) => `<hierarchy><g class="android.widget.RadioGroup" enabled="true">
+    <r class="android.widget.RadioButton" text="Monthly" checkable="true" checked="${on}" enabled="true"/>
+    <r class="android.widget.RadioButton" text="Yearly" checkable="true" checked="false" enabled="true"/></g></hierarchy>`;
+  assert.deepEqual(seen(group('true')).fields.map((f) => f.filled), [true, true]);
+  assert.deepEqual(seen(group('false')).fields.map((f) => f.filled), [false, false]);
+});
+
+test('every Android node is found by its place and by what was read there', () => {
+  const refs = [...walk(fromAndroid(captured('launch')))].map(({ node }) => node.ref!);
+  assert.equal(new Set(refs).size, refs.length, 'two nodes share one address');
+  assert.ok(refs.every((ref) => ref.startsWith('/hierarchy')));
+  const email = refs.find((ref) => ref.includes('EditText'))!;
+  assert.match(email, /@content-desc='Email'/);
+  // A field with no description has only its contents to tell it by, and typing
+  // changes those.
+  const bare = captured('typed').replace('content-desc="Email" ', '');
+  const field = [...walk(fromAndroid(bare))].map(({ node }) => node.ref!).find((ref) => ref.includes('EditText'))!;
+  assert.ok(!field.includes('@text'), field);
+  assert.match(refs.find((ref) => ref.includes('LinearLayout') && ref.includes("'Check Connection'"))!,
+    /\.\/\/\*\[normalize-space\(@text\)='Check Connection'/);
+});
+
+test('a scroll stays away from the edge that leaves the application', () => {
+  // The list runs to the bottom of a 1080 by 2400 screen. A swipe from there
+  // opened the recent applications on a real device.
+  const [area] = scrollAreas(captured('list'));
+  assert.ok(area, 'the list was not found');
+  assert.ok(area.top + area.height < 2400 * 0.9, JSON.stringify(area));
+  assert.ok(area.left > 50 && area.left + area.width < 1030, JSON.stringify(area));
+  assert.deepEqual(scrollAreas(captured('launch')), []);
+  assert.deepEqual(scrollAreas(captured('list').replaceAll('android.widget.ListView', 'androidx.viewpager.widget.ViewPager')), []);
+});
+
+const CRASH = `--------- beginning of crash
+FATAL EXCEPTION: main
+Process: dev.antifailure.probe, PID: 6634
+java.lang.RuntimeException: Unable to start activity
+\tat android.app.ActivityThread.performLaunchActivity(ActivityThread.java:3782)
+Caused by: java.lang.RuntimeException: could not draw
+\tat dev.antifailure.probe.MainActivity.draw(MainActivity.java:40)
+Caused by: java.lang.IllegalStateException: the report has no rows
+\tat java.util.Objects.requireNonNull(Objects.java:1)
+\tat dev.antifailure.probe.MainActivity.report(MainActivity.java:12)
+`;
+
+test('a crash is told from the device log, with the cause and the line in the application', () => {
+  assert.equal(crashIn(CRASH, 'dev.antifailure.probe'),
+    'The application crashed: java.lang.IllegalStateException: the report has no rows, ' +
+    'at dev.antifailure.probe.MainActivity.report(MainActivity.java:12). ' +
+    'The recording shows the moment it closed.');
+  // Somebody else's crash, a longer name, and a helper process are not ours.
+  assert.equal(crashIn(CRASH, 'dev.antifailure'), undefined);
+  assert.equal(crashIn(CRASH, 'com.example.ledger'), undefined);
+  assert.equal(crashIn(CRASH.replace('probe, PID', 'probe:sync, PID'), 'dev.antifailure.probe'), undefined);
+  assert.equal(crashIn('', 'dev.antifailure.probe'), undefined);
+  assert.match(crashIn('pid: 1, tid: 1, name: main  >>> dev.antifailure.probe <<<\nuid: 10\nsignal 11 (SIGSEGV), code 1', 'dev.antifailure.probe')!,
+    /crashed in native code: signal 11 \(SIGSEGV\)/);
+});
+
+test('the home screen and another application are told apart from the application', FAKE_ADB, async () => {
+  const adb = fakeAdb('com.google.android.apps.nexuslauncher/.NexusLauncherActivity');
+  try {
+    const platform = androidPlatform(TARGET);
+    await platform.restart(recordingSession().session).catch(() => undefined);
+    assert.equal(platform.away!(captured('launch')), undefined);
+    assert.equal(platform.away!(captured('home')), 'home');
+    assert.equal(platform.away!(captured('home').replaceAll('com.google.android.apps.nexuslauncher', 'com.android.chrome')), 'other');
+  } finally {
+    adb.restore();
+  }
+});
+
+test('an Android screen holding a web page nothing can read says so', () => {
+  const platform = androidPlatform(TARGET);
+  assert.match(platform.unreadable!(captured('webview'))!, /web page/);
+  assert.equal(platform.unreadable!(captured('launch')), undefined);
+});
+
+test('an emulator forgets what this run installed, and a phone is left alone', FAKE_ADB, async () => {
+  const cleared = async (serial: string, app?: string) => {
+    const adb = fakeAdb();
+    try {
+      await androidPlatform({ ...TARGET, serial, ...(app ? { app } : {}) }).restart(recordingSession().session);
+      return adb.calls().some((call) => call.includes('clear'));
+    } finally {
+      adb.restore();
+    }
+  };
+  assert.equal(await cleared('emulator-5554', '/tmp/probe.apk'), true);
+  assert.equal(await cleared('emulator-5554'), false, 'an application this run did not install was erased');
+  assert.equal(await cleared('R5CT123', '/tmp/probe.apk'), false, 'an application on a real phone was erased');
+});
+
+test('with several icons the application is opened by its own, not by a library\'s', FAKE_ADB, async () => {
+  const adb = fakeAdb('dev.antifailure.probe.not/.Chooser');
+  try {
+    const script = join(process.env['ANDROID_HOME']!, 'platform-tools', 'adb');
+    writeFileSync(script, readFileSync(script, 'utf8').replace(/exit 0\n$/, `case "$*" in *query-activities*)
+      echo '  dev.antifailure.probe/leakcanary.internal.LeakLauncherActivity'; echo '  dev.antifailure.probe/.MainActivity';; esac\nexit 0\n`));
+    await androidPlatform({ serial: 'emulator-5554', appPackage: 'dev.antifailure.probe' }).restart(recordingSession().session);
+    const start = adb.calls().at(-1)!;
+    assert.equal(start[start.indexOf('-n') + 1], "'dev.antifailure.probe/.MainActivity'");
+  } finally {
+    adb.restore();
+  }
+});
+
+/** phone answers with one screen per scroll, and records what was found and
+ *  pressed. Enough of a device to drive the loop with no device. */
+async function phone(screens: string[], extra: Partial<MobilePlatform>, workflow: Partial<Workflow> = {}) {
+  const { createServer } = await import('node:http');
+  const found: string[] = [];
+  const at = { screen: 0 };
+  const server = createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      const answer = (value: unknown) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ value }));
+      if (req.url === '/status') return answer({ ready: true });
+      if (req.url === '/session') return answer({ sessionId: 'fixture' });
+      if (req.url!.endsWith('/source')) return answer(screens[Math.min(at.screen, screens.length - 1)]);
+      if (req.url!.endsWith('/element')) { found.push(JSON.parse(body).value); return answer({ ELEMENT: 'e' }); }
+      return answer(null);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  try {
+    const { surface, capabilities, locator, context, record, restart } = fixturePhone;
+    const [result] = await runMobile({
+      platform: { surface, capabilities, locator, context, record, restart, parse: fromAndroid, ...extra },
+      serverURL: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+      artifacts: mkdtempSync(join(tmpdir(), 'af-mob-')),
+      settle: { budgetMs: 100, quietMs: 5 },
+      workflows: [{ name: 'w', description: 'Read the list.', expect: ['"Opening balance"'], ...workflow }],
+    });
+    return { result: result!, found, at };
+  } finally {
+    server.close();
+  }
+}
+const rows = (...texts: string[]) => `<hierarchy><l class="android.widget.ListView" enabled="true">${
+  texts.map((t) => `<r class="android.widget.TextView" text="${t}" enabled="true"/>`).join('')}</l></hierarchy>`;
+
+test('a row below the screen is scrolled to before it is called missing', async () => {
+  const scrolling = async (screens: string[], expect: string[]) => {
+    let screen = 0;
+    const live = { get 0() { return screens[Math.min(screen, screens.length - 1)]!; }, length: 1 } as unknown as string[];
+    const { result } = await phone(live, { further: async () => { screen += 1; return true; } }, { expect });
+    return { result, screen };
+  };
+  const list = [rows('Transfer 1', 'Transfer 2'), rows('Transfer 3'), rows('Opening balance')];
+  const met = await scrolling(list, ['"Opening balance"', '"Transfer 1"']);
+  assert.equal(met.result.outcome.verdict, 'pass', met.result.outcome.detail);
+  assert.equal(met.result.steps.filter((s) => s === 'Scroll down').length, 1);
+
+  // The bottom was reached and it is not there: now it is missing.
+  const missing = await scrolling(list, ['"Closing balance"']);
+  assert.equal(missing.result.outcome.verdict, 'fail');
+  assert.ok(missing.screen < 6, `kept scrolling at the bottom, ${missing.screen} times`);
+
+  // A feed that never ends was not read to the end, so nothing is missing yet.
+  const endless = Array.from({ length: 100 }, (_, i) => rows(`Post ${i}`));
+  const feed = await scrolling(endless, ['"Closing balance"']);
+  assert.equal(feed.result.outcome.verdict, 'blocked', feed.result.outcome.detail);
+  assert.match(feed.result.outcome.detail, /there may be more below/);
+});
+
+test('a screen already showing an error is not scrolled away from', async () => {
+  let scrolled = 0;
+  const { result } = await phone([rows('Something went wrong')], { further: async () => { scrolled += 1; return true; } });
+  assert.equal(result.outcome.verdict, 'fail');
+  assert.equal(scrolled, 0);
+});
+
+test('an application that crashed has failed, even with the right words showing', async () => {
+  const said = 'The application crashed: boom.';
+  const { result } = await phone([rows('Opening balance')], { crashed: async () => said });
+  assert.equal(result.outcome.verdict, 'fail');
+  assert.equal(result.outcome.detail, said);
+});
+
+test('nothing on the home screen is judged or pressed once the application has gone', async () => {
+  const home = rows('Opening balance');
+  const gone = await phone([home], { away: () => 'home', crashed: async () => undefined });
+  assert.equal(gone.result.outcome.verdict, 'unverified', gone.result.outcome.detail);
+  assert.match(gone.result.outcome.detail, /home screen is showing/);
+  assert.deepEqual(gone.found, []);
+  const crashed = await phone([home], { away: () => 'home', crashed: async () => 'The application crashed: boom.' });
+  assert.equal(crashed.result.outcome.verdict, 'fail');
+  // The device's own "keeps stopping" dialog has buttons, and none is pressed.
+  const dialog = await phone([
+    '<hierarchy><b class="android.widget.Button" text="Continue" clickable="true" enabled="true"/></hierarchy>',
+  ], { away: () => 'other', crashed: async () => 'The application crashed: boom.' });
+  assert.equal(dialog.result.outcome.verdict, 'fail');
+  assert.deepEqual(dialog.found, []);
+  // A dialog or a browser the application opened is still part of using it.
+  const other = await phone([home], { away: () => 'other', crashed: async () => undefined });
+  assert.equal(other.result.outcome.verdict, 'pass', other.result.outcome.detail);
+});
+
+test('words missing beside a web page that cannot be read are not a failure', async () => {
+  const { result } = await phone([rows('Terms')], { unreadable: () => 'Part of this screen is a web page.' });
+  assert.equal(result.outcome.verdict, 'unverified');
+  assert.match(result.outcome.detail, /^Part of this screen is a web page\./);
+});
+
+test('a press goes to the node that was read, not to the first with the same words', async () => {
+  const screen = `<hierarchy><t class="android.widget.TextView" text="Continue" enabled="true"/>
+    <b class="android.widget.Button" text="Continue" clickable="true" enabled="true"/></hierarchy>`;
+  const { found } = await phone([screen], {});
+  assert.match(found[0]!, /^\/hierarchy\/\*\[2\]\[@class='android\.widget\.Button'/);
+});
+
+test('the keyboard is put away after typing', async () => {
+  let hidden = 0;
+  const field = '<hierarchy><e class="android.widget.EditText" hint="Email" showing-hint="true" text="Email" enabled="true"/></hierarchy>';
+  await phone([field], { typed: async () => { hidden += 1; } });
+  assert.ok(hidden > 0);
+});
+
+test('the recording is running before the application opens', async () => {
+  // Android records a frame when the screen changes and at no other time. One
+  // run in several kept no recording of a workflow whose first screen was enough.
+  const order: string[] = [];
+  const { result } = await phone([rows('Opening balance')], {
+    record: async () => { order.push('record'); return { stop: async () => { order.push('stop'); return '/tmp/run.mp4'; } }; },
+    restart: async () => { order.push('open'); },
+  });
+  assert.deepEqual(order, ['record', 'open', 'stop']);
+  assert.equal(result.evidence.video, '/tmp/run.mp4');
 });

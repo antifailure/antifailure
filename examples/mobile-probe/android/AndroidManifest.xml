@@ -2,7 +2,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.antifailure.probe">
   <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="36" />
-  <application android:label="Probe" android:theme="@android:style/Theme.Material.Light">
+  <!-- Check Connection asks the environment a question over the network. -->
+  <uses-permission android:name="android.permission.INTERNET" />
+  <!-- Cleartext HTTP is allowed on purpose: an environment a run rehearses is
+       reached over plain HTTP on the host's loopback address, through an adb
+       port forwarding, so there is no certificate to trust and no name to
+       match. This is a probe app built for one run, not a shipped product. -->
+  <application android:label="Probe"
+      android:theme="@android:style/Theme.Material.Light"
+      android:usesCleartextTraffic="true">
     <activity android:name=".MainActivity" android:exported="true">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />

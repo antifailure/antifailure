@@ -2,9 +2,9 @@
 
 The smallest application that can prove a mobile driver end to end, built twice:
 once in SwiftUI for iOS and once in Java for Android. Both halves carry the same
-three controls with the same accessible names, so one workflow sentence drives
-both surfaces and any difference in the verdict is a difference in the driver
-rather than in the application.
+first three controls with the same accessible names, so one workflow sentence
+drives both surfaces and any difference in the verdict is a difference in the
+driver rather than in the application.
 
 It exists because "the driver compiles" is not evidence that the driver works.
 The runner's mobile tests read accessibility trees, which proves the
@@ -13,10 +13,8 @@ app installs and launches, the accessibility tree comes back, a control is found
 by its accessible name, text is typed, a button is pressed, and the verdict is
 what it should be.
 
-The iOS half has been driven this way. The Android half builds and installs and
-has NOT been driven end to end, which is why the `android` surface is not marked
-available in `runner/src/drivers/driver.ts`. Driving it is what that flag is
-waiting on.
+Both halves have been driven this way. The Android half is driven again every
+night, and on every change to the drivers, by `.github/workflows/android.yml`.
 
 ## What it shows
 
@@ -25,6 +23,15 @@ Three controls and two state changes:
 - `Email`, a text field.
 - `Sign In`, which makes `Welcome back` appear.
 - `Delete Account`, which makes `Something went wrong. Please try again.` appear.
+
+The Android half has three more, each for something a real device does that a
+page in a browser does not:
+
+- `Check Connection` shows a sentence from the service in `server/`, which is
+  nowhere in the app. Seeing it proves the app reached the environment.
+- `Open Transfers` opens a list of sixty rows. Android builds only the rows it is
+  showing, so the last one has to be scrolled to.
+- `Open Report` crashes, and leaves a healthy looking home screen behind.
 
 The failure path is the half that is easy to leave out and the half that
 matters. A driver that can only show a workflow passing has proved that it can
@@ -67,33 +74,16 @@ spot, so no key is committed and none has to be found.
 Both scripts find the toolchain rather than assuming a path, and name whatever
 is missing.
 
-## Running a workflow against it
+## Running it
 
-The drivers need an Appium server, which is an external tool in the same way the
-engine binary is. Install it once:
+The [guide](https://antifailure.dev/docs/guides/mobile) says what to install.
+Then, for Android:
 
 ```sh
-npm install -g appium
-appium driver install xcuitest
-appium driver install uiautomator2
-appium server --port 4723
+android/build.sh
+af up
+af test
 ```
 
-Then a job document naming the `ios` or `android` surface drives it. The
-`mobile` block says which device and which application; leaving the device out
-picks the booted simulator, or the attached Android device.
-
-```json
-{
-  "surface": "ios",
-  "artifacts": "/tmp/af",
-  "mobile": { "id": "dev.antifailure.probe", "app": "examples/mobile-probe/ios/build/Probe.app" },
-  "workflows": [
-    { "name": "sign in", "description": "Sign in and see the greeting.", "expect": ["Welcome back"] }
-  ]
-}
-```
-
-The first iOS run on a machine builds WebDriverAgent with `xcodebuild`, which
-takes minutes. Later runs reuse the build and take seconds. The driver's default
-timeout allows for it, because a short one reads exactly like a broken driver.
+`antifailure.yaml` holds the workflows and says beside each one what it should
+answer.

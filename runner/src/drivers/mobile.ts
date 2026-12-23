@@ -16,17 +16,18 @@
 // thing on a web page and in an app, and the report does not have to explain
 // which surface produced which kind of verdict.
 
-import { judgeAll, DeterministicPlanner, freshIdentity, anchored,
+import { judgeAll, DeterministicPlanner, freshIdentity, anchored, failureSentence,
   type Action, type Planner, type Snapshot, type Workflow } from '../workflow.ts';
 import { classify, type Attempt, type Cause } from '../verdict.ts';
 import { finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.ts';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { nullSink, type LiveSink } from '../live.ts';
-import { snapshotFrom, type AxLocation, type AxNode } from './ax.ts';
-import { Patience, withSettling, type SettleOptions } from './settle.ts';
+import { locate, snapshotFrom, type AxLocation, type AxNode } from './ax.ts';
+import { xpathLiteral } from './axsource.ts';
+import { fingerprint, Patience, SETTLE_QUIET_MS, withSettling, type SettleOptions } from './settle.ts';
 import {
-  WebDriverSession, WebDriverUnreachable, ping,
+  WebDriverSession, ping,
   type Locator,
 } from './webdriver.ts';
 
@@ -56,6 +57,28 @@ export interface MobilePlatform {
    *  not theorised: it is exactly what the first end to end run of this
    *  driver did. */
   restart(session: WebDriverSession): Promise<void>;
+  /** Tidy away what typing left over the screen, a keyboard that would take
+   *  the next press meant for the button under it. */
+  typed?(session: WebDriverSession): Promise<void>;
+  /** Scroll the largest thing on this screen that scrolls down, by most of a
+   *  page. False when nothing on it does. For a platform whose tree holds only
+   *  what is showing; one that holds the whole page leaves this out. */
+  further?(session: WebDriverSession, source: string): Promise<boolean>;
+  /** Why part of this screen could not be read, or undefined when all of it
+   *  was. Words missing from a screen like that are not known to be missing. */
+  unreadable?(source: string): string | undefined;
+  /** Whose screen this is when it is not the application's: the device's home
+   *  screen, or something else, such as a system dialog or a browser the
+   *  application opened. Undefined while the application is showing. */
+  away?(source: string): 'home' | 'other' | undefined;
+  /** What the device recorded about the application crashing since restart, as
+   *  a sentence, or undefined when it did not crash. */
+  crashed?(): Promise<string | undefined>;
+  /** Undo whatever restart set up on the device for this run, once, after the
+   *  last workflow. Android maps a loopback port and has to unmap it; iOS has
+   *  nothing to undo and leaves this out. Must never throw: it runs in a
+   *  finally, and a run that produced verdicts must not fail while tidying up. */
+  release?(): Promise<void>;
 }
 
 /** A screen recording in progress. */
@@ -108,6 +131,10 @@ export function mobileSnapshot(root: AxNode, at: AxLocation): Snapshot {
 }
 
 const DEFAULT_MAX_STEPS = 40;
+
+/** The most one screen is scrolled. A feed that never ends has to be given up
+ *  on, and that is said as not finished rather than as not there. */
+const MAX_SCROLLS = 20;
 const DEFAULT_SESSION_TIMEOUT_MS = 600_000;
 
 /** runMobile drives every workflow and returns a result for each, in the same
@@ -134,13 +161,7 @@ export async function runMobile(job: MobileJob): Promise<WorkflowResult[]> {
   // Thrown rather than returned as a blocked result, because there is no
   // workflow to attach a verdict to. main() reports a throw as the runner's
   // own failure and exits non zero, so it can never be read as a pass.
-  if (job.workflows.length === 0) {
-    throw new Error(
-      `the ${job.platform.surface} surface was given no workflows to drive, so there is ` +
-      `nothing to judge. A run that drives nothing is refused rather than reported as passing, ` +
-      `because zero failures out of zero workflows is not evidence about the application.`,
-    );
-  }
+  if (job.workflows.length === 0) throw nothingToDrive(job.platform.surface);
 
   const sink = job.live ?? nullSink();
   const surface = job.platform.surface;
@@ -152,42 +173,90 @@ export async function runMobile(job: MobileJob): Promise<WorkflowResult[]> {
   // A missing Appium server is the runner's own problem and every workflow
   // must be BLOCKED by it, never failed: reporting an application broken
   // because our own tooling was not started is the precise mistake that makes
-  // a report worthless.
+  // a report worthless. The same helper blocks a run whose device or SDK could
+  // not be prepared, which main.ts reports with its own detail.
   const reachable = await ping(job.serverURL);
+  if (!reachable) {
+    return blockedResults({
+      surface,
+      workflows: job.workflows,
+      sink,
+      detail:
+        `No Appium server is listening at ${job.serverURL}, so the ${surface} ` +
+        `surface could not be driven at all. This is the runner's own tooling missing, not ` +
+        `evidence about the application, so it is blocked rather than failed. Start one with ` +
+        `"appium server --port 4723".`,
+    });
+  }
 
   const results: WorkflowResult[] = [];
-  for (const workflow of job.workflows) {
-    results.push(reachable
-      ? await runOneMobile(job, workflow, sink)
-      : unreachable(job, workflow, sink));
+  try {
+    for (const workflow of job.workflows) {
+      results.push(await runOneMobile(job, workflow, sink));
+    }
+  } finally {
+    // Once, after the last workflow, and on the way out of a failure too: the
+    // port mapping belongs to this run, not to a workflow.
+    if (job.platform.release) await job.platform.release();
   }
   return results;
 }
 
-function unreachable(job: MobileJob, workflow: Workflow, sink: LiveSink): WorkflowResult {
-  const started = Date.now();
-  const desc = { id: workflow.name, workflow: workflow.name, surface: job.platform.surface };
-  sink.agent(desc, 'connecting');
-  const attempt: Attempt = {
-    cause: 'runner-failure',
-    detail:
-      `No Appium server is listening at ${job.serverURL}, so the ${job.platform.surface} ` +
-      `surface could not be driven at all. This is the runner's own tooling missing, not ` +
-      `evidence about the application, so it is blocked rather than failed. Start one with ` +
-      `"appium server --port 4723".`,
-    durationMs: Date.now() - started,
-  };
-  const outcome = classify([attempt]);
-  sink.agent(desc, 'error', outcome.verdict);
-  return {
-    workflow: workflow.name,
-    outcome,
-    steps: [],
-    evidence: { console: [], failed: [] },
-    durationMs: Date.now() - started,
-    startedAt: new Date(started).toISOString(),
-    finishedAt: new Date().toISOString(),
-  };
+/** nothingToDrive is the refusal of a run with no workflows.
+ *
+ *  Shared so the loop and the blocked-result helper cannot disagree about it,
+ *  and thrown rather than returned because there is no workflow to attach a
+ *  verdict to. */
+function nothingToDrive(surface: 'ios' | 'android'): Error {
+  return new Error(
+    `the ${surface} surface was given no workflows to drive, so there is ` +
+    `nothing to judge. A run that drives nothing is refused rather than reported as passing, ` +
+    `because zero failures out of zero workflows is not evidence about the application.`,
+  );
+}
+
+/** A run that could not be driven at all, and why. */
+export interface BlockedRun {
+  readonly surface: 'ios' | 'android';
+  readonly workflows: readonly Workflow[];
+  /** What went wrong, in a sentence a person can act on. */
+  readonly detail: string;
+  readonly sink?: LiveSink;
+}
+
+/** blockedResults answers every workflow with a BLOCKED result carrying one
+ *  detail, for a run that never reached a device.
+ *
+ *  The alternative is a throw with no result document. A missing emulator, a
+ *  missing SDK or a failed install is the environment's debt, and every
+ *  workflow has to come back blocked with the reason rather than the run
+ *  producing nothing the engine can report. An empty list is still refused by
+ *  throwing, because zero blocked results out of zero workflows is the silent
+ *  green this module already guards against. */
+export function blockedResults(run: BlockedRun): WorkflowResult[] {
+  if (run.workflows.length === 0) throw nothingToDrive(run.surface);
+  const sink = run.sink ?? nullSink();
+  return run.workflows.map((workflow) => {
+    const started = Date.now();
+    const desc = { id: workflow.name, workflow: workflow.name, surface: run.surface };
+    sink.agent(desc, 'connecting');
+    const attempt: Attempt = {
+      cause: 'runner-failure',
+      detail: run.detail,
+      durationMs: Date.now() - started,
+    };
+    const outcome = classify([attempt]);
+    sink.agent(desc, 'error', outcome.verdict);
+    return {
+      workflow: workflow.name,
+      outcome,
+      steps: [],
+      evidence: { console: [], failed: [] },
+      durationMs: Date.now() - started,
+      startedAt: new Date(started).toISOString(),
+      finishedAt: new Date().toISOString(),
+    };
+  });
 }
 
 async function runOneMobile(
@@ -218,15 +287,18 @@ async function runOneMobile(
       job.sessionTimeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS,
     );
     sink.agent(desc, 'live');
+    // Started after the session exists, so a session that never opened does not
+    // leave a recorder behind, and before the application opens. Android's
+    // recorder writes a frame only when the screen changes, so a workflow that
+    // was satisfied by the first screen could end with nothing recorded, on
+    // some runs and not on others. Opening the application is a change. It also
+    // puts an application that crashes as it opens on the recording.
+    recorder = await platform.record(`${job.artifacts}/${recordingName(workflow.name)}`);
+
     // Every workflow starts from the application's launch state. See the
     // restart docstring on MobilePlatform for what happens without this.
     await platform.restart(session);
     record(`Launch the ${platform.surface} application`, 'launch');
-
-    // Started after the session exists, so the recording covers the run rather
-    // than the session's own startup, and so a session that never opened does
-    // not leave a recorder behind.
-    recorder = await platform.record(`${job.artifacts}/${recordingName(workflow.name)}`);
 
     const history: Action[] = [];
     let stopped: { cause: Cause; detail: string } | undefined;
@@ -236,7 +308,20 @@ async function runOneMobile(
     // passed only because the app happened to finish before the first read.
     // See runner/src/drivers/settle.ts.
     const opened = session;
-    const read = async () => mobileSnapshot(platform.parse(await opened.source()), platform.context());
+    let tree: AxNode | undefined;
+    let source = '';
+    // What has been scrolled past on this screen. It was shown, so it counts
+    // toward what is expected, until something is pressed.
+    let above = '';
+    let scrolls = 0;
+    let showing = '';
+    const read = async () => {
+      source = await onScreen(platform, opened);
+      tree = platform.parse(source);
+      const now = mobileSnapshot(tree, platform.context());
+      showing = fingerprint(now);
+      return above ? { ...now, text: `${above}\n${now.text}` } : now;
+    };
     const patience = new Patience(job.settle);
     let snapshot = (await patience.first(read)).snapshot;
 
@@ -277,7 +362,36 @@ async function runOneMobile(
           snapshot = settled.snapshot;
           continue;
         }
+        // Nothing here moves it forward, and there may be more below. A list
+        // or a long form on Android is only in the tree as far as it shows, so
+        // calling a row missing before scrolling to it would be a false failure.
+        const failing = failureSentence(settled.snapshot.text) !== undefined;
+        if (!failing && scrolls < MAX_SCROLLS && await platform.further?.(session, source)) {
+          await new Promise((resolve) => setTimeout(resolve, SETTLE_QUIET_MS));
+          const was = showing;
+          const seen = above;
+          above = settled.snapshot.text;
+          const next = await read();
+          if (showing !== was) {
+            scrolls += 1;
+            if (scrolls === 1) record('Scroll down');
+            snapshot = next;
+            continue;
+          }
+          above = seen;
+        }
         stopped = withSettling(finalJudgement(workflow, settled.snapshot, action.why, steps), settled);
+        const hidden = failing ? undefined : platform.unreadable?.(source);
+        if (hidden && stopped.cause === 'expectation-not-met') {
+          stopped = { cause: 'page-unreadable', detail: `${hidden} ${stopped.detail}` };
+        }
+        if (scrolls >= MAX_SCROLLS && !failing && stopped.cause !== 'succeeded') {
+          stopped = {
+            cause: 'budget-exhausted',
+            detail: `The screen was scrolled ${MAX_SCROLLS} times and there may be more below, so what was ` +
+              `expected was neither found nor shown to be missing. ${stopped.detail}`,
+          };
+        }
         break;
       }
 
@@ -308,7 +422,19 @@ async function runOneMobile(
         break;
       }
 
-      const element = await session.findElement(platform.locator(target));
+      const kind = action.kind === 'click' ? 'control' : 'field';
+      const find = async () => {
+        const ref = tree && locate(tree, anchored(target), kind)?.ref;
+        return opened.findElement(ref ? { using: 'xpath', value: ref } : platform.locator(target));
+      };
+      let element = await find();
+      if (!element) {
+        // A list that gained a row, or a keyboard that moved the screen, puts
+        // the same control somewhere else. Looked for once more, on the screen
+        // as it is now, before this is called a screen that changed.
+        await read();
+        element = await find();
+      }
       if (!element) {
         // The name was in the snapshot a moment ago and the element is not
         // there now. That is a screen that changed under us, not a fault.
@@ -327,11 +453,14 @@ async function runOneMobile(
         // looks like the application rejecting a correct answer.
         await session.clear(element);
         await session.sendKeys(element, action.value);
+        await platform.typed?.(session);
         record(`Type ${JSON.stringify(action.value)} into ${target}`, 'fill');
       } else {
         await session.click(element);
         record(`Press ${target}`, action.kind === 'check' ? 'check' : 'click');
       }
+      above = '';
+      scrolls = 0;
       snapshot = await read();
     }
 
@@ -347,16 +476,23 @@ async function runOneMobile(
       outcome = withSettling(stepsExhausted(workflow, settled.snapshot, limit, steps), settled);
     }
   } catch (err) {
-    outcome = {
-      cause: err instanceof WebDriverUnreachable ? 'runner-failure' : 'runner-failure',
-      detail: err instanceof Error ? err.message : String(err),
-    };
+    outcome = err instanceof ApplicationGone
+      ? { cause: err.cause, detail: err.message }
+      : { cause: 'runner-failure', detail: err instanceof Error ? err.message : String(err) };
   } finally {
     // Stopped before the session is quit: on both platforms the recorder is a
     // child process writing a file, and quitting the session can take the
     // screen away underneath it.
     if (recorder) video = await recorder.stop();
     if (session) await session.quit();
+  }
+
+  // Asked whatever the verdict was going to be. An application that crashed and
+  // was started again by the system can still be showing the right words, and a
+  // person watching saw it close.
+  if (session && outcome.cause !== 'application-error') {
+    const crash = await platform.crashed?.();
+    if (crash) outcome = { cause: 'application-error', detail: crash };
   }
 
   const attempt: Attempt = {
@@ -375,6 +511,44 @@ async function runOneMobile(
     startedAt: new Date(started).toISOString(),
     finishedAt: new Date().toISOString(),
   };
+}
+
+/** The application is no longer what the screen shows, so nothing on it may be
+ *  read as the application or pressed. */
+class ApplicationGone extends Error {
+  override readonly cause: Cause;
+  constructor(cause: Cause, detail: string) {
+    super(detail);
+    this.name = 'ApplicationGone';
+    this.cause = cause;
+  }
+}
+
+/** onScreen reads the screen, and refuses to hand over one the application has
+ *  left behind.
+ *
+ *  Seen on a real device: an application that crashes leaves the home screen,
+ *  whose icons are buttons called Messages and Phone. Read as the application
+ *  it is a healthy screen that proves nothing, and the agent is offered
+ *  somebody else's icons to press. */
+async function onScreen(platform: MobilePlatform, session: WebDriverSession): Promise<string> {
+  let source = await session.source();
+  let where = platform.away?.(source);
+  if (!where) return source;
+  const crash = await platform.crashed?.();
+  if (crash) throw new ApplicationGone('application-error', crash);
+  if (where === 'home') {
+    // Once more, because one read can land between two screens.
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    source = await session.source();
+    where = platform.away?.(source);
+    if (where === 'home') {
+      throw new ApplicationGone('page-unreadable',
+        'The application closed and the home screen is showing. The device recorded no crash, ' +
+        'so it closed itself, and there is nothing left to compare with what was expected.');
+    }
+  }
+  return source;
 }
 
 /** nameFor resolves the pattern the planner chose back to the exact accessible
@@ -436,21 +610,6 @@ export function recordingName(name: string): string {
   return `${safe(name)}-${tag}`;
 }
 
-/** xpathLiteral quotes a string for an XPath expression.
- *
- *  XPath 1.0 has no escape character inside a string literal, so a name
- *  carrying both a single and a double quote cannot be written as one literal
- *  at all and has to be assembled with concat(). An accessible name is
- *  application text and genuinely contains apostrophes ("Don't save"), so this
- *  is a correctness requirement rather than a nicety: the naive version builds
- *  a malformed expression and the server answers with a syntax error that
- *  reads like the app is missing the control. */
-export function xpathLiteral(value: string): string {
-  if (!value.includes("'")) return `'${value}'`;
-  if (!value.includes('"')) return `"${value}"`;
-  return `concat(${value.split("'").map((part) => `'${part}'`).join(`, "'", `)})`;
-}
-
 /** isPlayable answers whether a QuickTime or MP4 file carries its index.
  *
  *  A container this shape is a sequence of boxes, each a four byte big endian
@@ -489,4 +648,4 @@ export async function isPlayable(path: string): Promise<boolean> {
   return false;
 }
 
-export { judgeAll, anchored };
+export { judgeAll, anchored, xpathLiteral };

@@ -29,7 +29,7 @@ This page is generated from `schemas/manifest.v1.json`. Edit the schema, then ru
 | `insights` | [Insights](#insights) | no | The Postgres native checks that turn a preview environment into a database review. |
 | `invariants` | list of [Invariant](#invariant) | no | Read only statements that must hold after every workflow. They are the assertions a test cannot make from the outside: no orphaned rows, no negative balances, no subscription without a customer. Max items 100. |
 | `load` | [Load](#load) | no | Traffic shaped like production, sent at an environment. |
-| `mobile` | [Mobile application](#mobile-application) | no | Which application the workflows that drive a phone are driven in: every workflow with `surface: ios`. |
+| `mobile` | [Mobile application](#mobile-application) | no | Which application the workflows that drive a phone are driven in: every workflow with `surface: ios` or `surface: android`. |
 | `name` | string | no | A short name for this application, used in environment hostnames and in the control plane. Defaults to the repository directory name. Max length 40, matches `^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`. |
 | `oracle` | [Oracle](#oracle) | no | Deploy a baseline version alongside the candidate, send both the same requests, and report every difference in what came back and in what ended up in the database. |
 | `personas` | list of [Persona](#persona) | no | The accounts agents log in as. Each is created or reconciled in the golden by the authentication adapter, so a persona is a real user of the application rather than a bypass. Max items 50. |
@@ -484,7 +484,7 @@ Where the project's own SQL migrations live, for a project whose migrate command
 
 ## Mobile application
 
-Which application the workflows that drive a phone are driven in: every workflow with `surface: ios`. Declared once rather than per workflow, because a manifest describes one product.
+Which application the workflows that drive a phone are driven in: every workflow with `surface: ios` or `surface: android`. Declared once rather than per workflow, because a manifest describes one product.
 
 Required by a manifest that names a phone surface at all, and refused by one that does not. Without it the run would reach the runner and be refused there, after an environment had been built, because the runner cannot tell which of the applications on a device is the one under test.
 

@@ -202,12 +202,16 @@ async function request(
   base: string, method: string, path: string, body: unknown, timeoutMs: number,
 ): Promise<unknown> {
   const url = `${base}${path}`;
+  // The protocol wants a JSON object on every POST, even one with nothing to
+  // say, such as a click. Appium 3 let a missing one through and Appium 4
+  // refuses it, so every press failed on a phone with a current server.
+  const sent = body ?? (method === 'POST' ? {} : undefined);
   let response: Response;
   try {
     response = await fetch(url, {
       method,
       headers: { 'content-type': 'application/json' },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(sent === undefined ? {} : { body: JSON.stringify(sent) }),
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {

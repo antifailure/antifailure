@@ -187,6 +187,21 @@ export function parseXml(source: string): XmlElement {
   return root;
 }
 
+/** xpathLiteral quotes a string for an XPath expression.
+ *
+ *  XPath 1.0 has no escape character inside a string literal, so a name
+ *  carrying both a single and a double quote cannot be written as one literal
+ *  at all and has to be assembled with concat(). An accessible name is
+ *  application text and genuinely contains apostrophes ("Don't save"), so this
+ *  is a correctness requirement rather than a nicety: the naive version builds
+ *  a malformed expression and the server answers with a syntax error that
+ *  reads like the app is missing the control. */
+export function xpathLiteral(value: string): string {
+  if (!value.includes("'")) return `'${value}'`;
+  if (!value.includes('"')) return `"${value}"`;
+  return `concat(${value.split("'").map((part) => `'${part}'`).join(`, "'", `)})`;
+}
+
 /** truthy reads the string booleans both drivers emit. Absent means false, and
  *  anything other than "true" is false, so a driver that starts emitting "1"
  *  would read as false rather than as true by accident. */
@@ -325,6 +340,7 @@ const ANDROID_ROLES: readonly (readonly [string, string])[] = [
   ['Button', 'button'],
   ['TextView', 'text'],
   ['ImageView', 'image'],
+  ['RadioGroup', 'radiogroup'],
   ['ViewGroup', 'group'],
   ['Layout', 'group'],
   ['RecyclerView', 'group'],
@@ -340,10 +356,11 @@ const ANDROID_ROLES: readonly (readonly [string, string])[] = [
 function androidRole(className: string, clickable: boolean, checkable: boolean): string {
   for (const [suffix, role] of ANDROID_ROLES) {
     if (className.endsWith(suffix)) {
-      // A TextView that is clickable is a button to everyone who uses the
-      // screen, and applications build buttons out of TextViews constantly.
-      // Read what it DOES rather than what it extends.
-      if (role === 'text' && clickable) return 'button';
+      // Anything that only shows or holds something, and can be pressed, is a
+      // button to everyone who uses the screen. Applications build buttons out
+      // of text, icons and rows constantly, and Compose and React Native build
+      // every button that way. Read what it DOES rather than what it extends.
+      if (clickable && (role === 'text' || role === 'image' || role === 'group')) return 'button';
       return role;
     }
   }
@@ -354,36 +371,84 @@ function androidRole(className: string, clickable: boolean, checkable: boolean):
 
 /** fromAndroid turns a UiAutomator2 page source into a normalized tree.
  *
- *  The name is `content-desc` before `text`, which is the Android ordering a
- *  screen reader uses: a content description exists precisely to say what an
- *  element IS when its visible text does not, and TalkBack announces it in
- *  preference to the text. Falling back to `text` is what makes an app that
- *  sets no content descriptions, which is most of them, still drivable. */
+ *  The name is worked out the way TalkBack works it out: the content
+ *  description, then the element's own words, then, for something that can be
+ *  pressed and has neither, the words inside it. The last one is how a Compose
+ *  or a React Native button is named, because its label is a child.
+ *
+ *  Each node carries its `ref`: an XPath to that node and no other, checked
+ *  against what was read there. The element acted on is then the element that
+ *  was read, even when a label beside a field says the same word as the field,
+ *  and a screen that changed in between finds nothing rather than something
+ *  else. */
 export function fromAndroid(source: string): AxNode {
-  return androidNode(parseXml(source));
+  const root = parseXml(source);
+  return androidNode(root, `/${root.tag}`);
 }
 
-function androidNode(el: XmlElement): AxNode {
+/** pressable answers whether a person can act on this element itself, so its
+ *  words belong to it and not to whatever holds it. */
+function pressable(el: XmlElement): boolean {
+  return truthy(el.attrs['clickable']) || truthy(el.attrs['checkable']);
+}
+
+/** wordsInside collects what an unnamed control shows, leaving out any control
+ *  nested in it, which has its own name. */
+function wordsInside(el: XmlElement): string[] {
+  return el.children.filter((child) => !pressable(child)).flatMap((child) => {
+    const own = (child.attrs['content-desc'] ?? '').trim() || (child.attrs['text'] ?? '').trim();
+    return own ? [own] : wordsInside(child);
+  });
+}
+
+function androidNode(el: XmlElement, path: string): AxNode {
   const className = el.attrs['class'] ?? el.tag;
   const clickable = truthy(el.attrs['clickable']);
   const checkable = truthy(el.attrs['checkable']);
   const role = androidRole(className, clickable, checkable);
   const text = (el.attrs['text'] ?? '').trim();
   const desc = (el.attrs['content-desc'] ?? '').trim();
-  const isField = role === 'textbox' || role === 'checkbox' || role === 'radio' || role === 'switch';
+  const typed = role === 'textbox';
+  const chosen = role === 'checkbox' || role === 'radio' || role === 'switch';
+
+  // AN EMPTY FIELD REPORTS ITS HINT AS ITS TEXT, which is the iOS placeholder
+  // defect in Android's spelling. Captured from an API 36 emulator, a field
+  // nobody has touched comes back as
+  //   text="Email" hint="Email" showing-hint="true"
+  // so read literally it is already answered, and the first run on a device
+  // pressed Sign In without typing anything.
+  const contents = truthy(el.attrs['showing-hint']) ? '' : text;
+
+  // A field is never named by what is typed into it. It used to be, when it had
+  // no description, so the name changed under the agent as it typed, and the
+  // typed words then counted as words the application had shown.
+  const name = typed
+    ? desc || (el.attrs['hint'] ?? '').trim()
+    : desc || text || (clickable || checkable ? wordsInside(el).join(' ') : '');
+
+  // Only what identifies it. Its state is left out, because focus and contents
+  // change between being read and being acted on without it being another one.
+  const same = [`@class=${xpathLiteral(className)}`];
+  if (desc) same.push(`@content-desc=${xpathLiteral(el.attrs['content-desc']!)}`);
+  else if (text && !typed) same.push(`@text=${xpathLiteral(el.attrs['text']!)}`);
+  else if (!typed && name) {
+    same.push(...wordsInside(el).map((word) =>
+      `.//*[normalize-space(@text)=${xpathLiteral(word)} or normalize-space(@content-desc)=${xpathLiteral(word)}]`));
+  }
 
   return {
     role,
-    name: desc || text,
-    // An EditText carries what is typed into it in `text`. Its content
-    // description is its label, which is why the two are read separately here:
-    // the name comes from the description and the value from the text, and
-    // collapsing them would make an empty field look answered by its own
-    // label.
-    ...(isField ? { value: text } : {}),
+    name,
+    // Everything else on the screen keeps its visible words beside a
+    // description that says something different, because a workflow expects what
+    // a person sees. A button in capitals says nothing different.
+    ...(typed ? { value: contents }
+      : chosen ? { value: text }
+        : desc && text && text.toLowerCase() !== desc.toLowerCase() ? { value: text } : {}),
     enabled: truthy(el.attrs['enabled']),
     ...(el.attrs['focused'] !== undefined ? { focused: truthy(el.attrs['focused']) } : {}),
     ...(checkable ? { checked: truthy(el.attrs['checked']) } : {}),
-    children: el.children.map(androidNode),
+    ref: `${path}[${same.join(' and ')}]`,
+    children: el.children.map((child, at) => androidNode(child, `${path}/*[${at + 1}]`)),
   };
 }

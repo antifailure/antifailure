@@ -24,7 +24,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { fromAndroid } from './axsource.ts';
-import { isPlayable, xpathLiteral, type MobilePlatform, type Recorder } from './mobile.ts';
+import { xpathLiteral } from './axsource.ts';
+import { isPlayable, type MobilePlatform, type Recorder } from './mobile.ts';
 import type { SurfaceDriver } from './driver.ts';
 import type { AxLocation, AxNode } from './ax.ts';
 import type { Locator, WebDriverSession } from './webdriver.ts';
@@ -32,13 +33,8 @@ import type { Locator, WebDriverSession } from './webdriver.ts';
 const run = promisify(execFile);
 
 export const android: SurfaceDriver = {
-  // false because no run has driven an application with this code end to end,
-  // not because the code is missing. `available` is a claim that a driver HAS
-  // BEEN DRIVEN, and the registry in driver.ts says the same thing; a test
-  // compares the two, because this declaration disagreeing with the registry
-  // is a claim nothing enforces until something reads this one.
   surface: 'android',
-  available: false,
+  available: true,
   summary:
     'Drives an Android app on an emulator or a connected device through its view hierarchy, ' +
     'with Appium\'s UiAutomator2 driver. Needs an Android SDK and an Appium server with the ' +
@@ -55,10 +51,123 @@ export interface AndroidTarget {
   /** The launchable activity. Absent lets the driver resolve it from the
    *  package's manifest, which is what an apk installed out of band needs. */
   readonly appActivity?: string;
+  /** The address of the environment this run rehearses.
+   *
+   *  An app has no way to be told an address from outside it, so it is handed
+   *  one as the intent extra AF_BASE_URL, the same name the terminal, desktop
+   *  and iOS drivers use. Absent launches the app as it was, which is what a
+   *  run with no environment behind it should do. */
+  readonly baseURL?: string;
+}
+
+/** shellQuote quotes one argument value for the shell that runs ON THE DEVICE.
+ *
+ *  adb joins its arguments and hands the result to a shell on the device, so
+ *  a value with a space, a semicolon or an ampersand in it would be split or
+ *  read as a command. Single quotes make the value literal, and the one
+ *  character single quotes cannot contain is closed, escaped and reopened the
+ *  way every POSIX shell spells it. */
+export function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+/** launchArgs is the adb arguments, after `-s serial`, that launch one activity.
+ *
+ *  Exported so a unit test can read the exact words the device will receive.
+ *  `am start` rather than Appium's activateApp, because the extra that carries
+ *  the environment address has to arrive with the launch: activating a running
+ *  app would keep whatever it was started with.
+ *
+ *  The activity is always named with -n. Naming the package alone, with -p,
+ *  looks like it would do and does not: Android only starts an unnamed activity
+ *  that declares the DEFAULT category, and a launcher activity does not, so on
+ *  a real device every launch was refused. */
+export function launchArgs(component: string, baseURL?: string): string[] {
+  return [
+    'shell', 'am', 'start', '-W',
+    '-a', shellQuote('android.intent.action.MAIN'),
+    '-c', shellQuote('android.intent.category.LAUNCHER'),
+    '-n', shellQuote(component),
+    ...(baseURL ? ['--es', shellQuote('AF_BASE_URL'), shellQuote(baseURL)] : []),
+  ];
+}
+
+/** launcherOf is the component a person's tap on the app's icon starts: the one
+ *  the job named, or the one the device's package manager answers with. */
+async function launcherOf(target: AndroidTarget): Promise<string> {
+  if (target.appActivity) return `${target.appPackage}/${target.appActivity}`;
+  const said = await adb(target.serial, [
+    'shell', 'cmd', 'package', 'resolve-activity', '--brief',
+    '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER',
+    shellQuote(target.appPackage),
+  ]);
+  const ours = (text: string) => text.split('\n').map((line) => line.trim())
+    .filter((line) => line.startsWith(`${target.appPackage}/`));
+  const [only] = ours(said);
+  if (only) return only;
+  // More than one icon, and the device answers with its own chooser. A debug
+  // build with LeakCanary in it is the common case. The application's own
+  // screens are preferred to one a library brought.
+  const all = ours(await adb(target.serial, [
+    'shell', 'cmd', 'package', 'query-activities', '--brief',
+    '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER',
+    shellQuote(target.appPackage),
+  ]));
+  const first = all.find((line) => {
+    const name = line.slice(target.appPackage.length + 1);
+    return name.startsWith('.') || name.startsWith(`${target.appPackage}.`);
+  }) ?? all[0];
+  if (first) return first;
+  throw new Error(
+    `${target.appPackage} has no application to open on ${target.serial}. Either it is not ` +
+    `installed, and mobile.app names the apk to install, or mobile.id is not its package ` +
+    `name. The device said: ${said.trim() || 'nothing'}`,
+  );
+}
+
+/** adb runs one adb command against one device and returns everything it said.
+ *  A command that fails throws with what the DEVICE said: Node's own message is
+ *  the command line, which names everything except the reason. */
+async function adb(serial: string, args: readonly string[]): Promise<string> {
+  try {
+    const { stdout, stderr } = await run(adbPath(), ['-s', serial, ...args], { timeout: 60_000 });
+    return `${stdout}\n${stderr}`;
+  } catch (err) {
+    const { stdout = '', stderr = '', message = String(err) } =
+      err as { stdout?: string; stderr?: string; message?: string };
+    const said = `${stdout}\n${stderr}`.trim();
+    throw new Error(said || message);
+  }
+}
+
+/** loopbackPort is the port an address means ON THE HOST, or undefined when
+ *  the address is not the host's own loopback.
+ *
+ *  On an emulator 127.0.0.1 is the emulator, not this machine, so an address
+ *  the runner hands an app would otherwise point at the phone itself. adb
+ *  reverse maps that port back to the host, so the one address works on both
+ *  sides and the app needs no special case. Only a loopback address has a
+ *  port worth mapping: a host name or a LAN address reaches this machine by
+ *  itself. */
+export function loopbackPort(baseURL: string | undefined): number | undefined {
+  if (!baseURL) return undefined;
+  let url: URL;
+  try {
+    url = new URL(baseURL);
+  } catch {
+    return undefined;
+  }
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return undefined;
+  if (url.port) return Number(url.port);
+  // No port written, so the protocol's default is the one being spoken to.
+  return url.protocol === 'https:' ? 443 : 80;
 }
 
 /** androidPlatform is everything the shared mobile loop needs for Android. */
 export function androidPlatform(target: AndroidTarget): MobilePlatform {
+  // Set by restart. The device's own clock, because its log is dated by it.
+  let launchedAt: string | undefined;
+  let home: string | undefined;
   return {
     surface: 'android',
 
@@ -86,13 +195,12 @@ export function androidPlatform(target: AndroidTarget): MobilePlatform {
     },
 
     locator(name: string): Locator {
-      // XPath, matching exactly the two attributes fromAndroid builds a name
-      // out of and in the same order of preference, so the element acted on is
-      // the element that was read. See the same note on the iOS locator.
+      // By name alone. The loop acts on the exact node it read, by its ref, and
+      // this is what is left for a caller that holds only a name.
       const literal = xpathLiteral(name);
       return {
         using: 'xpath',
-        value: `//*[@content-desc=${literal} or @text=${literal}]`,
+        value: `//*[@content-desc=${literal} or @text=${literal} or @hint=${literal}]`,
       };
     },
 
@@ -110,9 +218,168 @@ export function androidPlatform(target: AndroidTarget): MobilePlatform {
       // so without this the second workflow starts on the first one's screen.
       // UiAutomator2 spells the argument `appId`, not `bundleId`.
       await session.execute('mobile: terminateApp', [{ appId: target.appPackage }]);
-      await session.execute('mobile: activateApp', [{ appId: target.appPackage }]);
+      await forget(target);
+      // Mapped before the launch, because the launch is what carries the
+      // address and an app that dials it at startup finds nothing otherwise.
+      const port = loopbackPort(target.baseURL);
+      if (port !== undefined) {
+        await adb(target.serial, ['reverse', `tcp:${port}`, `tcp:${port}`]);
+      }
+      home = (await adb(target.serial, [
+        'shell', 'cmd', 'package', 'resolve-activity', '--brief',
+        '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.HOME',
+      ])).split('\n').map((line) => line.trim()).find((line) => /^[\w.]+\//.test(line))?.split('/')[0];
+      launchedAt = /\d{9,}/.exec(await adb(target.serial, ['shell', 'date', '+%s']))?.[0];
+      await launch(target);
+    },
+
+    async typed(session: WebDriverSession): Promise<void> {
+      // Android's keyboard is not in the tree and is on the screen, so a press
+      // aimed at a button under it lands on a key. A device that has none
+      // showing, or will not hide it, is left as it is.
+      await session.execute('mobile: hideKeyboard').catch(() => undefined);
+    },
+
+    async further(session: WebDriverSession, source: string): Promise<boolean> {
+      for (const area of scrollAreas(source)) {
+        // It answers whether there is more after this, not whether it moved, so
+        // the answer is left to the caller, who reads the screen again.
+        const went = await session.execute('mobile: scrollGesture', [
+          { ...area, direction: 'down', percent: 1 },
+        ]).then(() => true, () => false);
+        if (went) return true;
+      }
+      return false;
+    },
+
+    // A web page is empty in the first read of it and filled in by a later one,
+    // seen on a real device. This is for one that never is.
+    unreadable(source: string): string | undefined {
+      return /\bclass="android\.webkit\.WebView"[^>]*\/>/.test(source)
+        ? 'Part of this screen is a web page, and the device handed over none of what is in it, so ' +
+          'what was expected may be there.'
+        : undefined;
+    },
+
+    away(source: string): 'home' | 'other' | undefined {
+      const owners = new Set([...source.matchAll(/ package="([^"]*)"/g)].map((m) => m[1]));
+      if (owners.size === 0 || owners.has(target.appPackage)) return undefined;
+      return home !== undefined && owners.has(home) ? 'home' : 'other';
+    },
+
+    async crashed(): Promise<string | undefined> {
+      if (launchedAt === undefined) return undefined;
+      const log = await adb(target.serial,
+        ['logcat', '-b', 'crash', '-d', '-v', 'raw', '-T', `${launchedAt}.000`]).catch(() => '');
+      return crashIn(log, target.appPackage);
+    },
+
+    async release(): Promise<void> {
+      // The reverse mapping outlives this run otherwise, and the next run on
+      // the same device would find the port already taken by a dead host. It
+      // is removed here rather than in restart, which runs before every
+      // workflow and must leave the mapping in place for the next one.
+      const port = loopbackPort(target.baseURL);
+      if (port === undefined) return;
+      try {
+        await adb(target.serial, ['reverse', '--remove', `tcp:${port}`]);
+      } catch {
+        // Best effort: a device that has gone away has no mapping left to
+        // remove, and a run that produced its verdicts must not fail here.
+      }
     },
   };
+}
+
+/** scrollAreas is where on this screen a finger can scroll something up and
+ *  down, largest first.
+ *
+ *  Kept away from the edges of whatever scrolls. A list usually runs to the
+ *  bottom of the screen, and a swipe that starts there is Android's own gesture
+ *  for leaving the application: the first scroll on a real device went to the
+ *  list of recent applications. */
+export function scrollAreas(source: string): readonly {
+  left: number; top: number; width: number; height: number;
+}[] {
+  return [...source.matchAll(/<[^>]*\bscrollable="true"[^>]*>/g)]
+    .map(([tag]) => tag)
+    .filter((tag) => !/\bclass="[^"]*(ViewPager|HorizontalScrollView)/.test(tag))
+    .flatMap((tag) => {
+      const at = /\bbounds="\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]"/.exec(tag);
+      if (!at) return [];
+      const [left, top, right, bottom] = at.slice(1).map(Number) as [number, number, number, number];
+      return right > left && bottom > top
+        ? [{
+            left: Math.round(left + (right - left) * 0.1),
+            top: Math.round(top + (bottom - top) * 0.15),
+            width: Math.round((right - left) * 0.8),
+            height: Math.round((bottom - top) * 0.7),
+          }] : [];
+    })
+    .sort((a, b) => b.width * b.height - a.width * a.height);
+}
+
+/** forget erases what the application saved, so a workflow does not start
+ *  signed in as the one before it, the way each web workflow has its own
+ *  browser context.
+ *
+ *  Only on an emulator, and only for an application this run installed. On
+ *  somebody's own phone, or for an application that was already there, what it
+ *  saved is not ours to erase. Erasing also takes back the permissions the
+ *  install granted, so they are granted again. */
+async function forget(target: AndroidTarget): Promise<void> {
+  if (!target.app || !target.serial.startsWith('emulator-')) return;
+  const name = shellQuote(target.appPackage);
+  await adb(target.serial, ['shell', 'pm', 'clear', name]);
+  await adb(target.serial, ['shell',
+    `for p in $(dumpsys package ${name} | grep -oE 'android\\.permission\\.[A-Z_]+' | sort -u); ` +
+    `do pm grant ${name} $p; done >/dev/null 2>&1; true`]);
+}
+
+/** crashIn reads the device's crash log for one application, and says what
+ *  stopped it. Undefined when that application is not in it.
+ *
+ *  Only its main process counts. A helper process of the same application has
+ *  its own name, "com.example:sync", and stopping does not close the screen. */
+export function crashIn(log: string, appPackage: string): string | undefined {
+  const lines = log.split('\n').map((line) => line.trimEnd());
+  const at = lines.findIndex((line) => line.startsWith(`Process: ${appPackage}, PID: `));
+  if (at >= 0) {
+    const next = lines.findIndex((line, i) => i > at && line.startsWith('FATAL EXCEPTION'));
+    const trace = lines.slice(at + 1, next < 0 ? undefined : next);
+    // The last cause is the one that started it.
+    const start = Math.max(0, trace.findLastIndex((line) => line.startsWith('Caused by: ')));
+    const why = (trace[start] ?? '').replace('Caused by: ', '').trim();
+    const frames = trace.slice(start + 1).map((line) => line.trim()).filter((line) => line.startsWith('at '));
+    const frame = frames.find((line) => line.startsWith(`at ${appPackage}.`)) ?? frames[0];
+    return `The application crashed${why ? `: ${why.slice(0, 300)}` : ''}${frame ? `, ${frame}` : ''}. ` +
+      'The recording shows the moment it closed.';
+  }
+  const native = lines.findIndex((line) => line.includes(`>>> ${appPackage} <<<`));
+  if (native < 0) return undefined;
+  const signal = lines.slice(native, native + 6).find((line) => line.startsWith('signal '));
+  return `The application crashed in native code${signal ? `: ${signal}` : ''}. ` +
+    'The recording shows the moment it closed.';
+}
+
+/** launch starts the package on the device, through adb.
+ *
+ *  `am start` can exit zero when it fails, so the exit status is not a verdict:
+ *  it prints a line beginning with "Error" and returns success. Reading only
+ *  the status turns a missing activity into a workflow that starts on whatever
+ *  screen was already there. */
+async function launch(target: AndroidTarget): Promise<void> {
+  const component = await launcherOf(target);
+  const said = await adb(target.serial, launchArgs(component, target.baseURL))
+    .catch((err: unknown) => {
+      throw new Error(`the app on ${target.serial} did not launch: ` +
+        (err instanceof Error ? err.message : String(err)));
+    });
+  const failure = said.split('\n').map((line) => line.trim())
+    .find((line) => line.startsWith('Error'));
+  if (failure) {
+    throw new Error(`the app on ${target.serial} did not launch: ${failure}`);
+  }
 }
 
 /** sdkRoot finds the Android SDK.
@@ -123,7 +390,18 @@ export function androidPlatform(target: AndroidTarget): MobilePlatform {
 export function sdkRoot(): string {
   return process.env['ANDROID_HOME']
     ?? process.env['ANDROID_SDK_ROOT']
-    ?? join(homedir(), 'Library', 'Android', 'sdk');
+    ?? defaultSdkRoot(process.platform, homedir());
+}
+
+/** defaultSdkRoot is where the Android installer puts the SDK, per system.
+ *
+ *  It used to be the macOS path on every system, which is a path that does
+ *  not exist on Linux or Windows, so a machine that had installed the SDK the
+ *  normal way was told the SDK was missing. */
+export function defaultSdkRoot(platform: NodeJS.Platform, home: string): string {
+  if (platform === 'darwin') return join(home, 'Library', 'Android', 'sdk');
+  if (platform === 'win32') return join(home, 'AppData', 'Local', 'Android', 'Sdk');
+  return join(home, 'Android', 'Sdk');
 }
 
 /** adbPath is the adb binary, whether or not the SDK is on PATH.
@@ -163,9 +441,12 @@ export async function devices(): Promise<readonly { serial: string; state: strin
     .sort((a, b) => (a.state === 'device' ? -1 : 0) - (b.state === 'device' ? -1 : 0));
 }
 
-/** avds lists the emulator images this machine can boot. */
+/** avds lists the emulator images this machine can boot. None when the SDK has
+ *  no emulator in it, which is an ordinary install for building only. */
 export async function avds(): Promise<readonly string[]> {
-  const { stdout } = await run(join(sdkRoot(), 'emulator', 'emulator'), ['-list-avds']);
+  const emulator = join(sdkRoot(), 'emulator', 'emulator');
+  if (!await access(emulator).then(() => true, () => false)) return [];
+  const { stdout } = await run(emulator, ['-list-avds']);
   return stdout.split('\n').map((l) => l.trim()).filter(Boolean);
 }
 

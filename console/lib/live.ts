@@ -17,7 +17,7 @@
  * portal makes stays true while a person still gets to watch.
  */
 
-export type Surface = "web" | "terminal" | "desktop" | "ios";
+export type Surface = "web" | "terminal" | "desktop" | "ios" | "android";
 
 export type AgentState = "pending" | "connecting" | "live" | "ended" | "error";
 
@@ -248,7 +248,7 @@ export function reduceAll(events: readonly LiveEvent[], from: LiveState = initia
  *   connecting : the browser or process is still opening. Nothing to show yet.
  *   cast       : a terminal agent. Its output is text and the text is the cast,
  *                so there are no pixels to render and there should not be.
- *   frames     : a pixel surface (web, desktop, ios) that is live and has a
+ *   frames     : a pixel surface (web, desktop, ios, android) that is live and has a
  *                frame. The latest frame is the picture.
  *   ended      : the run is over. The last frame, if any, plus the verdict.
  */

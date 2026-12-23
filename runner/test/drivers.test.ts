@@ -27,9 +27,7 @@ test('the registry knows every surface and which are available', () => {
   assert.equal(driverFor('terminal').available, true);
   assert.equal(driverFor('desktop').available, true);
   assert.equal(driverFor('ios').available, true);
-  // android is implemented and UNPROVEN: no run has driven it, so it is
-  // refused however complete its code looks.
-  assert.equal(driverFor('android').available, false);
+  assert.equal(driverFor('android').available, true);
   // Every surface the type allows has a row. A surface in the union and not in
   // the registry is one driverFor answers undefined for, and assertAvailable
   // would refuse it with "unknown surface" rather than with the sentence
@@ -46,15 +44,19 @@ test('assertAvailable passes a built surface and refuses a scaffolded one loudly
   assertAvailable('terminal');
   assertAvailable('desktop');
   assertAvailable('ios');
+  assertAvailable('android');
   // A surface nobody has driven throws, so a run that targets it fails rather
   // than returning a green verdict that tested nothing.
-  for (const surface of ['android'] as Surface[]) {
-    assert.throws(() => assertAvailable(surface), (err: unknown) => {
-      assert.ok(err instanceof NotImplementedError);
-      assert.equal((err as NotImplementedError).surface, surface);
-      return true;
-    });
-  }
+  // Every surface has been driven today, so the refusal is shown one that says
+  // it has not.
+  const scaffold: SurfaceDriver = { ...driverFor('android'), available: false, summary: 'nobody has driven it' };
+  assert.throws(() => assertAvailable('android', scaffold), (err: unknown) => {
+    assert.ok(err instanceof NotImplementedError);
+    assert.equal((err as NotImplementedError).surface, 'android');
+    assert.match((err as Error).message, /nobody has driven it/);
+    return true;
+  });
+  assert.throws(() => assertAvailable('telepathy' as Surface), /unknown surface/);
 });
 
 test('a driver module and the registry make the same claim about being driveable', () => {
