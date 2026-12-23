@@ -127,10 +127,16 @@ export interface MobileDoc {
   readonly server?: string;
 }
 
-/** parseJobDocument reads the document the engine sent. It parses and nothing
- *  more: every field is optional on the way in, and main.ts is where an absent
- *  one is given its default, so the document reads the same as the engine wrote
- *  it. */
+/** parseJobDocument reads the document the engine sent. Every field is optional on the
+ *  way in, and main.ts is where an absent one is given its default. What a workflow
+ *  expects is the exception: a dozen places read that list, and the engine sends null for
+ *  a workflow that has none, so it is made a list here and nowhere else. */
 export function parseJobDocument(raw: string): JobDocument {
-  return JSON.parse(raw) as JobDocument;
+  const doc = JSON.parse(raw) as JobDocument;
+  const listed = <T extends { readonly expect: readonly string[] }>(all: readonly T[]) => all.map((w) => ({ ...w, expect: w.expect ?? [] }));
+  return {
+    ...doc,
+    ...(doc.workflows ? { workflows: listed(doc.workflows) } : {}),
+    ...(doc.terminal ? { terminal: listed(doc.terminal) } : {}),
+  };
 }

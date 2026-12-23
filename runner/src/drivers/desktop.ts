@@ -36,7 +36,7 @@ import {
   DeterministicPlanner, freshIdentity,
   type Action, type Planner, type Snapshot, type Workflow,
 } from '../workflow.ts';
-import { finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.ts';
+import { finalJudgement, finished, stepsExhausted, type WorkflowResult } from '../execute.ts';
 import { classify, type Attempt, type Cause } from '../verdict.ts';
 import { ModelPlanner } from '../model.ts';
 import { nullSink, type LiveSink } from '../live.ts';
@@ -284,7 +284,7 @@ async function attemptOnce(
 
     switch (action.kind) {
       case 'done':
-        return { cause: 'succeeded', detail: action.why };
+        return finished(workflow, snapshot, action.why, taken);
       case 'stuck': {
         // Not yet a verdict. A planner that finds nothing to press may be
         // looking at a screen that has not finished drawing, and that looks
