@@ -1,4 +1,4 @@
-/* The model: one whole application as four plates over each other, and its sealed copy, drawn like an engineering drawing.
+/* The model: one whole application as four plates over each other, and its closed copy, drawn like an engineering drawing.
    From below: Postgres (every fine cell of `orders` is 1,000 rows, 6,000 cells are 5,999,697 orders), the queue, the service (its code), the pages.
    Three shafts go through all plates: sign in down to `customers`, checkout and the orders page down to `orders`. Requests run on wires through the slots.
    Tops are paper, faces a quiet green, ends deep green, edges ink. Black is what is locked. Only what moves is bright.
@@ -950,7 +950,7 @@ export class Model {
             }
       }
     }
-    // the sealed frame: a black collar round every plate and a post at every corner. Nothing passes it.
+    // the closed frame: a black collar round every plate and a post at every corner. Nothing passes it.
     // It rises from the floor in one piece, and it is thinner on a small screen.
     const wall = S.wall * (1 - S.plan) * (1 - ss(12, 12.6, S.down));
     if (wall > 0 && Q[0][3] > 0) {

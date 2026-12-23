@@ -229,7 +229,7 @@ function Board() {
             <h3>Nothing real gets touched.</h3>
             <p>Stripe is blocked by default. So is every host you did not list.</p>
             <p className="more">
-              <a href={LINKS.egress}>How the firewall works</a>
+              <a href={LINKS.egress}>How blocking works</a>
             </p>
             <Picture className="fig" name="out" />
           </article>
@@ -331,7 +331,7 @@ export function TryIt() {
       <section className="sec try" id="check">
         <div className="head">
           <h2>Try it on your SQL.</h2>
-          <p>It is read in your browser. Nothing is sent.</p>
+          <p>Your SQL stays in your browser.</p>
         </div>
         <div className="pane">
           {/* ph-no-capture keeps the reader's own SQL out of session recordings; see lib/posthog.ts */}

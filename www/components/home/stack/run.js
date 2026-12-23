@@ -16,7 +16,7 @@ export const RUN = {
 export const INSTALL = "curl -fsSL https://antifailure.dev/install.sh | sh";
 
 export const AGENT_PROMPT =
-  "Set up Antifailure in this repository. Install it with `curl -fsSL https://antifailure.dev/install.sh | sh`, then run `af start` and do the one step it names until `af test` passes. Connect its MCP server with `claude mcp add antifailure -- af mcp`. Then rehearse the migrations on this branch and tell me whether it is safe to ship. Docs: https://antifailure.dev/docs";
+  "Set up Antifailure in this repository. Install it with `curl -fsSL https://antifailure.dev/install.sh | sh`, then run `af start` and do the one step it names until `af test` passes. Connect its MCP server with `claude mcp add antifailure -- af mcp`. Then test the migrations on this branch and tell me what they lock, for how long, and what failed. Docs: https://antifailure.dev/docs";
 
 // A copied command is no use on a phone, so the box can also mail it to its reader.
 export const MAILTO = `mailto:?subject=${encodeURIComponent("Install Antifailure")}&body=${encodeURIComponent(

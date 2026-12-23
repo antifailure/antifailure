@@ -42,7 +42,7 @@ const outside = () => corners(OUT.x, S.outY, OUT.z, OUT.s / 2, OUT.s / 2),
 const SEE = {
   both: () => [...tower(0, S.gap), ...tower(COPY, S.gap, ...RING)],
   tower: () => tower(0, S.gap),
-  sealed: () => [...tower(COPY, S.gap, ...RING), ...outside()],
+  blocked: () => [...tower(COPY, S.gap, ...RING), ...outside()],
   desk: () => {
     const y = S.gap * 3;
     return room(COPY - 18, COPY + 18, y, y + 0.5, -10, 10);

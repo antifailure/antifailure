@@ -629,7 +629,7 @@ if (JSON.parse(read("cms-version.json")).revision === 0) {
     "The copy locks. Production keeps running.",
     "It locks orders for at least 9.5 seconds. The limit is 2.",
     "Antifailure ran on about 7,000 Agentrail commits in four weeks.",
-    "It is read in your browser. Nothing is sent.",
+    "Your SQL stays in your browser.",
   ]) {
     assert(
       htmlText.includes(passage) && markdown.includes(passage),

@@ -39,8 +39,8 @@ const RULES = {
   "LINT-001": {
     level: "amber",
     title: "No lock_timeout, so a lock wait becomes an outage",
-    why: "A lock request that is not granted immediately queues, and every query arriving after it queues behind the request rather than behind the table. A four millisecond `ALTER TABLE` blocked behind one long transaction stops all traffic on that table for as long as that transaction runs.",
-    fix: "`SET lock_timeout = '3s'` before the first statement, and have the deploy retry. The statement gives up instead of queueing, which turns a stalled table into a failed migration somebody runs again.",
+    why: "If the table is busy, your statement waits, and every later query waits behind it. A four millisecond `ALTER TABLE` stuck behind one long transaction stops all traffic on that table until the transaction ends.",
+    fix: "`SET lock_timeout = '3s'` before the first statement, and have the deploy retry. The migration then fails quickly if the table is busy, and you can run it again.",
   },
   "LINT-002": {
     level: "red",
@@ -69,7 +69,7 @@ const RULES = {
   "LINT-006": {
     level: "amber",
     title: "Index dropped without CONCURRENTLY",
-    why: "`DROP INDEX` takes an `ACCESS EXCLUSIVE` lock on the table, not on the index alone. The drop itself is instant; the wait for the lock is the whole cost.",
+    why: "`DROP INDEX` locks the whole table with `ACCESS EXCLUSIVE`. The drop is instant, but waiting for the lock can block other queries.",
     fix: "`DROP INDEX CONCURRENTLY`, which takes a `SHARE UPDATE EXCLUSIVE` lock. Like the concurrent build it cannot run inside a transaction.",
   },
   "LINT-007": {
@@ -93,19 +93,19 @@ const RULES = {
   "LINT-010": {
     level: "red",
     title: "Unique constraint that builds its index in place",
-    why: "A unique constraint is an index with a catalogue entry, and `ADD CONSTRAINT` builds that index without `CONCURRENTLY`, under `ACCESS EXCLUSIVE` for the whole build.",
+    why: "`ADD CONSTRAINT` builds a unique index and holds an `ACCESS EXCLUSIVE` lock until it is done.",
     fix: "`CREATE UNIQUE INDEX CONCURRENTLY`, then `ADD CONSTRAINT ... UNIQUE USING INDEX`. Name the index what the constraint should be called: `USING INDEX` renames it.",
   },
   "LINT-011": {
     level: "red",
     title: "Rows changed in the same transaction as the schema",
-    why: "Most migration tools run one file in one transaction, so the lock the schema change took is held until the file commits: for the length of the backfill, not the length of the schema change.",
+    why: "Most migration tools run one file in one transaction, so the lock from the schema change is held until every row change is done.",
     fix: "Put the row change in its own migration after the schema one, and run it in batches with a commit between them.",
   },
   "LINT-012": {
     level: "amber",
     title: "Column renamed while something still reads it",
-    why: "Not backward compatible. Between the migration and the last old instance shutting down, the running application asks for a column that no longer exists, and a rolling deploy guarantees that window. Reports and pipelines that read the old name break too.",
+    why: "During a deploy, the old version of your app still asks for the old name, and those queries fail. Reports and pipelines that use the old name break too.",
     fix: "Add the new column, write to both, migrate readers, drop the old one.",
   },
   "LINT-013": {
@@ -123,20 +123,20 @@ const RULES = {
   "LINT-015": {
     level: "red",
     title: "CLUSTER, which rewrites the table offline",
-    why: "Rewrites the table in index order under `ACCESS EXCLUSIVE`, and the ordering is not maintained afterwards, so the benefit decays and somebody schedules the outage again.",
-    fix: "`pg_repack --order-by`, or an index that covers the query, which is usually cheaper than an ordering that has to be re-established.",
+    why: "Rewrites the table in index order under `ACCESS EXCLUSIVE`. Postgres does not keep that order for new rows, so the benefit fades.",
+    fix: "`pg_repack --order-by`, or an index that covers the query, which usually costs less.",
   },
   "LINT-016": {
     level: "red",
     title: "Table dropped",
-    why: "The rows are gone at commit, and a rolling deploy means old instances are still reading the table until the last one stops.",
-    fix: "Stop the application reading it and deploy that first. Rename the table out of the way next, so a rollback is a rename back, and drop it a release later.",
+    why: "The rows are gone at commit. During a deploy, the old version of your app may still read the table.",
+    fix: "First deploy a version that no longer reads it. Next, rename the table, so you can undo by renaming it back. Drop it one release later.",
   },
   "LINT-017": {
     level: "red",
     title: "Table truncated",
-    why: "`ACCESS EXCLUSIVE`, every row at once, and unlike `DELETE` there is nothing to recover from except rolling back the transaction.",
-    fix: "Decide whether the rows are meant to be gone in production, because a migration reaches production too. Where the table is being reloaded, truncate and reload in one transaction.",
+    why: "Removes every row at once under an `ACCESS EXCLUSIVE` lock. After it commits, only a backup can bring the rows back.",
+    fix: "Check that you want these rows gone in production too. If you are reloading the table, truncate and reload in one transaction.",
   },
 };
 
@@ -629,7 +629,7 @@ function alterColumn(t, ctx, out) {
         level: "amber",
         title: "Column type change that may rewrite the table",
         why: `Whether this rewrites depends on the type \`${col.text}\` has now, and the statement does not say. \`varchar\` to \`text\` does not. \`integer\` to \`text\` does, and then every row is copied under an \`ACCESS EXCLUSIVE\` lock.`,
-        fix: "If it rewrites: add a new column, backfill, switch reads and writes over, drop the old one. A rehearsal answers it, because Postgres itself reports the rewrite.",
+        fix: "If it rewrites: add a new column, backfill, switch reads and writes over, drop the old one. A run on a copy tells you, because Postgres reports the rewrite.",
       });
     else if (KNOWN_TYPES.has(T))
       out.find("LINT-004", {
@@ -675,7 +675,7 @@ function alterColumn(t, ctx, out) {
     (a === "SET" && /^(GENERATED|STORAGE|COMPRESSION)$/.test(b)) ||
     a === "RESTART"
   ) {
-    out.note("A change to the catalogue only. No rows are read or copied.");
+    out.note("No rows are read or copied.");
     return true;
   }
   if (a === "SET" && b === "EXPRESSION") {
@@ -718,7 +718,7 @@ function alterAction(t, ctx, out) {
     const col = name(t, skip(t, b === "COLUMN" ? 2 : 1, IFX));
     if (!col) return false;
     out.note(
-      `The drop does not rewrite the table. This box cannot see your views: if one selects \`${col.text}\`, Postgres refuses without \`CASCADE\`, and with \`CASCADE\` it drops the view too, silently. The rehearsal checks that as \`LINT-013\`.`,
+      `The drop does not rewrite the table. This box cannot see your views: if one selects \`${col.text}\`, Postgres refuses without \`CASCADE\`, and with \`CASCADE\` it drops the view too, silently. Antifailure checks that as \`LINT-013\`.`,
       "unsure",
     );
     out.note(
@@ -1489,7 +1489,7 @@ function read(src) {
       continue;
     }
     if (a === "DO") {
-      cannot("A `DO` block runs code, and this box does not read inside it. A rehearsal runs it.");
+      cannot("A `DO` block runs code, and this box does not read inside it. A run on a copy shows what it does.");
       continue;
     }
     if (a === "CALL" || a === "EXECUTE") {
@@ -1679,7 +1679,7 @@ function read(src) {
                   why: `Both run in one transaction. The rows change first here, so ${where} is taken at the end. If that lock is not granted in time, the whole row change rolls back with it.`,
                 }
               : {
-                  why: `${r.open ? "Both run between the same `BEGIN` and `COMMIT`, so the lock the schema change took is held for the length of the backfill, not the length of the schema change." : RULES["LINT-011"].why} Here that is ${where}.`,
+                  why: `${r.open ? "Both run between the same `BEGIN` and `COMMIT`, so the lock from the schema change is held until every row change is done." : RULES["LINT-011"].why} Here that is ${where}.`,
                 },
           ),
         );

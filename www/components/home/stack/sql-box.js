@@ -59,7 +59,7 @@ const refuses = (s) => s.findings.some((f) => f.id === "LINT-002"); // the state
 function headline(r) {
   const s = r.statements,
     readable = s.length - r.unread;
-  if (!readable) return ["This box could not read that.", "Nothing below is a verdict on it."];
+  if (!readable) return ["This box could not read that.", "So it cannot say whether it is safe."];
   // The locks that last decide the sentence. The ones held for a moment only do when there is nothing worse.
   const lasting = s.filter((x) => x.top >= 5 && !momentary(x)),
     short = !lasting.length,
@@ -183,14 +183,14 @@ const bars = (n = 3) =>
     )
     .join("")}</div>`;
 const yours = () =>
-  `<div class="bx-yours"><h3>Run yours on a copy. It is free.</h3><p>On your own machine and in your CI, with no account.</p><a class="bx-btn bx-btn-main" data-send href="mailto:">Send the command to yourself</a><pre class="bx-get">curl -fsSL <wbr>https://antifailure.dev/install.sh | sh</pre><button class="bx-btn bx-btn-main" type="button" data-copy="${esc(INSTALL)}"><span data-label>Copy install command</span></button><button class="bx-btn bx-agent" type="button" data-copy="${esc(AGENT_PROMPT)}"><span data-label>Copy prompt for a coding agent</span></button><p class="bx-fine"><span class="bx-touch">Share or email it, then run it on your computer. </span><span class="bx-desk">The prompt has your agent install it and rehearse this branch. </span>The installer checks its checksum and never uses sudo. <a class="bx-link" href="${SCRIPT}">Read the script</a></p></div>`;
+  `<div class="bx-yours"><h3>Run yours on a copy. It is free.</h3><p>On your own machine and in your CI, with no account.</p><a class="bx-btn bx-btn-main" data-send href="mailto:">Send the command to yourself</a><pre class="bx-get">curl -fsSL <wbr>https://antifailure.dev/install.sh | sh</pre><button class="bx-btn bx-btn-main" type="button" data-copy="${esc(INSTALL)}"><span data-label>Copy install command</span></button><button class="bx-btn bx-agent" type="button" data-copy="${esc(AGENT_PROMPT)}"><span data-label>Copy prompt for a coding agent</span></button><p class="bx-fine"><span class="bx-touch">Share or email it, then run it on your computer. </span><span class="bx-desk">The prompt tells your agent to install it and test this branch. </span>The installer checks its checksum and never uses sudo. <a class="bx-link" href="${SCRIPT}">Read the script</a></p></div>`;
 function beside(r) {
   const all = r.statements.length > r.unread,
     waits = r.statements.some((s) => s.top >= 5 && !momentary(s));
   if (r.statements.some((s) => isSample(s.sql)))
     return `<aside class="bx-gap"><h3>On a copy, it held for at least 9.5 seconds</h3><p>A recorded run on our demo app, with 5,999,697 orders. The line had passed every test on 5.</p>${bars()}<p>The limit is 2 seconds, so the check failed before the merge.</p>${yours()}</aside>`;
   if (!all && r.statements.some((s) => /MySQL/.test(s.unread)))
-    return `<aside class="bx-gap"><h3>Antifailure is for Postgres</h3><p>It does not rehearse MySQL or MongoDB migrations. If you also run Postgres, paste one of those, or try an example.</p></aside>`;
+    return `<aside class="bx-gap"><h3>Antifailure is for Postgres</h3><p>It does not test MySQL or MongoDB migrations. If you also use Postgres, paste a Postgres migration or try an example.</p></aside>`;
   const title = !all
     ? "This page only reads SQL. A copy runs it."
     : r.statements.some(refuses)
@@ -270,8 +270,9 @@ function mount(el, signal, o = {}) {
   function answer(src, quiet) {
     if (src.length > LONGEST) {
       out.hidden = false;
-      say.textContent = "That is too long for this box.";
-      out.innerHTML = `<div class="bx-found"><div class="bx-found-head"><p class="bx-big">${say.textContent}</p><p>It reads up to ${LONGEST.toLocaleString("en-US")} characters. Paste one migration at a time.</p></div></div>`;
+      const t = "That is too long for this box.";
+      say.textContent = t;
+      out.innerHTML = `<div class="bx-found"><div class="bx-found-head"><p class="bx-big">${t}</p><p>It reads up to ${LONGEST.toLocaleString("en-US")} characters. Paste one migration at a time.</p></div></div>`;
       return false;
     }
     const r = read(src),
