@@ -242,7 +242,7 @@ func TestRoot_NoArgumentsPrintsHelp(t *testing.T) {
 	t.Parallel()
 	got := runCLI(t, t.TempDir(), nil)
 	require.Zero(t, got.code, "af with no arguments is how people find out what it does")
-	require.Contains(t, got.stdout, "af init")
+	require.Contains(t, got.stdout, "af setup")
 	require.Contains(t, got.stdout, "af up")
 }
 
