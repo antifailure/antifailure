@@ -4,13 +4,38 @@
 // transaction that applied it, so a file either applied and is recorded or did
 // neither. A migration that half-applied and was recorded as done is the worst
 // state a schema can be in, because every later deploy believes the work
-// happened.
+// happened. A migration that applied and was NOT recorded is the next worst:
+// the next deploy applies it again, a CREATE fails on what already exists and
+// refuses every deploy after it, and an UPDATE runs twice.
 //
-// The files themselves already open with BEGIN and close with COMMIT, which
-// makes each one runnable by hand against a database with psql when something
-// has gone wrong at three in the morning. The runner wraps that rather than
-// duplicating it: postgres.js sends the whole file as one simple query, and a
-// simple query containing BEGIN and COMMIT is one transaction.
+// THAT SECOND STATE IS WHAT THIS RUNNER USED TO PRODUCE, while this paragraph
+// claimed otherwise. It sent the file, whose own COMMIT made the work
+// permanent, and wrote the record afterwards as a separate statement, so the
+// bootstrap job killed at its timeout, a dropped connection or a cancelled
+// INSERT between the two left the work applied and the file unrecorded.
+//
+// The files open with BEGIN and close with COMMIT, which makes each one
+// runnable by hand against a database with psql when something has gone wrong
+// at three in the morning, and that stays true: the file on disk and its digest
+// are untouched. What the runner SENDS is the file with one statement added,
+// the INSERT that records it, placed immediately before the file's final
+// COMMIT. postgres.js sends that as one simple query, and a simple query
+// containing BEGIN and COMMIT is one transaction, so the record commits with
+// the work or not at all.
+//
+// Why inside the file's own transaction and not inside sql.begin() with the
+// file's BEGIN and COMMIT taken out: that would send a different program from
+// the one a person runs by hand, drop whatever the file's BEGIN says about
+// isolation, and fail open. A COMMIT the stripping missed would commit the
+// work inside the wrapper and leave the record outside it again, silently.
+// Here a COMMIT the reader cannot place is a refusal, before anything is sent.
+//
+// Three files predate the convention and have no BEGIN or COMMIT at all: 0015,
+// 0016 and 0046. For a file like that the record is sent as its last
+// statement. Postgres runs a simple query holding several statements and no
+// transaction control as one implicit transaction, so the same guarantee
+// holds. A file with any other shape of transaction control is refused by name
+// and nothing in it is sent; see recordInside.
 
 import { readdir, readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
@@ -298,6 +323,30 @@ function explainLockTimeout(err: unknown, name: string, lockTimeoutMs: number): 
   )
 }
 
+/**
+ * Turns 25001 into a sentence that says why a file the database refused as a
+ * whole cannot be a migration here.
+ *
+ * CREATE INDEX CONCURRENTLY, VACUUM and their kind refuse to run inside a
+ * transaction block, and a file is always sent as one transaction with its
+ * record. The database's own message names the statement and not the file, and
+ * a file with no BEGIN in it reads as if it had no transaction to be inside.
+ */
+function explainTransactionBlock(err: unknown, name: string): unknown {
+  if (!(err instanceof Error) || (err as { code?: string }).code !== '25001') return err
+  return new Error(
+    `migration ${name} holds a statement that cannot run inside a transaction: ${err.message}.\n` +
+      `\n` +
+      `The runner applies every file and its row in schema_migrations as one\n` +
+      `transaction, so that a file is either applied and recorded or neither, and\n` +
+      `a statement like this would commit on its own and could be applied twice.\n` +
+      `NOTHING WAS APPLIED. Write it in a form that runs in a transaction (CREATE\n` +
+      `INDEX without CONCURRENTLY, for example), or run it by hand and ship a\n` +
+      `migration that only checks it is there.`,
+    { cause: err },
+  )
+}
+
 async function apply(
   sql: postgres.ReservedSql,
   dir: string,
@@ -312,6 +361,17 @@ async function apply(
       applied_at  timestamptz NOT NULL DEFAULT now()
     )`
 
+  // The ledger by schema and name, for the record that runs inside each file.
+  // Inside the transaction a file's own SET LOCAL search_path is in force, so
+  // an unqualified name could reach another table or none. Resolved here, on
+  // the same search_path as the SELECT below, so the record goes to the table
+  // the runner read. format('%I.%I') is Postgres quoting its own identifiers.
+  const [resolved] = await sql<{ ledger: string }[]>`
+    SELECT format('%I.%I', n.nspname, c.relname) AS ledger
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.oid = 'schema_migrations'::regclass`
+  const ledger = resolved!.ledger
+
   const files = (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort()
   const rows = await sql<{ name: string; digest: string }[]>`
     SELECT name, digest FROM schema_migrations`
@@ -319,8 +379,15 @@ async function apply(
 
   const result: MigrateResult = { applied: [], alreadyApplied: [] }
 
+  // Every pending file is read and planned before the first one is sent, so a
+  // file the runner would refuse stops the deploy before anything changes,
+  // rather than after the files in front of it have applied.
+  const pending: { name: string; text: string }[] = []
   for (const name of files) {
     const body = await readFile(path.join(dir, name), 'utf8')
+    // The digest is of the file as read, exactly as it always was, and never
+    // of the text sent with the record in it. Every database that has applied
+    // a file holds this value and refuses the file if it changes.
     const digest = createHash('sha256').update(body).digest('hex')
     const previous = applied.get(name)
 
@@ -339,19 +406,273 @@ async function apply(
       result.alreadyApplied.push(name)
       continue
     }
+    pending.push({ name, text: recordInside(body, name, digest, ledger) })
+  }
 
+  for (const { name, text } of pending) {
     log(`applying ${name}`)
-    // simple() sends the file as one query, which is what lets a single file
-    // contain several statements inside one BEGIN.
+    // simple() sends the file and its record as one query, which is what lets
+    // a single file contain several statements inside one BEGIN, and what
+    // puts the record in the same transaction as the work.
     try {
-      await sql.unsafe(body).simple()
+      await sql.unsafe(text).simple()
     } catch (err) {
-      throw lockTimeoutMs > 0 ? explainLockTimeout(err, name, lockTimeoutMs) : err
+      const explained = explainTransactionBlock(err, name)
+      throw lockTimeoutMs > 0 && explained === err ? explainLockTimeout(err, name, lockTimeoutMs) : explained
     }
-    await sql`
-      INSERT INTO schema_migrations (name, digest) VALUES (${name}, ${digest})`
     result.applied.push(name)
   }
 
   return result
+}
+
+/**
+ * The names the record may carry, which is the shape test/migration-order.test.ts
+ * already demands of every shipped file. The name goes into the sent text as a
+ * literal, so it is held to characters that cannot end one; the digest is hex.
+ */
+const MIGRATION_NAME = /^\d{4}_[a-z0-9_]+\.sql$/
+
+/**
+ * The text the runner sends for one file: the file exactly as read, with the
+ * INSERT that records it inside the file's own transaction.
+ *
+ * Two shapes can be made atomic, and every shipped file is one of them:
+ *
+ *   one transaction    BEGIN (or START TRANSACTION) is the first statement and
+ *                      COMMIT (or END) the last, with no other transaction
+ *                      control between. The record goes immediately before
+ *                      that COMMIT. Everything in front of it keeps its offset,
+ *                      so a position in a database error still points into the
+ *                      file.
+ *   no control at all  0015, 0016 and 0046. The record is appended as the last
+ *                      statement, and Postgres runs a simple query holding no
+ *                      transaction control as one implicit transaction.
+ *
+ * Anything else is refused, naming the file and the lines, before any of it is
+ * sent: a second transaction, work before BEGIN or after COMMIT, a BEGIN never
+ * committed, ROLLBACK, SAVEPOINT, COMMIT AND CHAIN, a SQL-standard function body
+ * whose semicolons this cannot tell from the file's own, and a quote or comment
+ * that never closes.
+ */
+export function recordInside(body: string, name: string, digest: string, ledger = 'schema_migrations'): string {
+  if (!MIGRATION_NAME.test(name)) {
+    throw new Error(
+      `migration file ${JSON.stringify(name)} is not named NNNN_lower_snake_case.sql, so nothing was applied.\n` +
+        `The runner writes the name into the statement that records the file. Rename the file.`,
+    )
+  }
+  if (!/^[0-9a-f]{64}$/.test(digest)) {
+    throw new Error(`the digest of migration ${name} is not a sha256 in hex, so nothing was applied`)
+  }
+
+  const read = statementsOf(body)
+  if (!Array.isArray(read)) {
+    throw new Error(
+      `migration ${name} has ${read.what} starting on line ${read.line} that never closes, so the\n` +
+        `runner cannot tell where its statements end, and nothing in it was applied. Close it.`,
+    )
+  }
+  const atomic = read.find((s) => s.atomic)
+  if (atomic) {
+    throw new Error(
+      `migration ${name} defines a function with a SQL-standard body (BEGIN ATOMIC) on line\n` +
+        `${lineOf(body, atomic.start)}, and nothing in it was applied. Semicolons inside such a body do not\n` +
+        `end a statement, and the runner reads the file's statements to put its record\n` +
+        `inside the file's transaction. Write the body in dollar quotes, AS $$ ... $$.`,
+    )
+  }
+
+  const record = `INSERT INTO ${ledger} (name, digest) VALUES ('${name}', '${digest}');\n`
+  const control = read.filter((s) => transactionKind(s) !== 'work')
+
+  if (control.length === 0) {
+    // The newline ends a line comment the file may finish on, and the
+    // semicolon ends a last statement the file left open.
+    const final = read[read.length - 1]
+    return body + (final && !final.terminated ? '\n;\n' : '\n') + record
+  }
+
+  // Not empty: control holds at least one of them.
+  const first = read[0]!
+  const last = read[read.length - 1]!
+  // BEGIN first, a plain COMMIT last, and those two the only control. AND
+  // CHAIN would open a second transaction the record is not in.
+  if (
+    control.length === 2 &&
+    transactionKind(first) === 'begin' &&
+    /^(COMMIT|END)( WORK| TRANSACTION)?( AND NO CHAIN)?$/.test(last.words.join(' '))
+  ) {
+    return body.slice(0, last.start) + record + body.slice(last.start)
+  }
+
+  // Every piece of transaction control, and the work that sits outside it.
+  const named = new Set(control)
+  if (transactionKind(first) !== 'begin') named.add(first)
+  if (transactionKind(last) !== 'commit') named.add(last)
+  const lines = [...named]
+    .sort((a, b) => a.start - b.start)
+    .map((s) => `  line ${lineOf(body, s.start)}: ${body.slice(s.start).split(/\r?\n|\r/)[0]!.slice(0, 60)}`)
+  throw new Error(
+    `migration ${name} is not one transaction, so the runner cannot record it in the\n` +
+      `transaction that applies it, and nothing in it was applied.\n` +
+      `\n` +
+      `A file the runner can record either opens with BEGIN as its first statement\n` +
+      `and closes with COMMIT as its last, with no other transaction control between\n` +
+      `them, or holds no transaction control at all, and is then run as one\n` +
+      `transaction. In this file:\n` +
+      `${lines.join('\n')}\n` +
+      `Move its statements inside one BEGIN and COMMIT, or split it into one\n` +
+      `migration per transaction.`,
+  )
+}
+
+interface Statement {
+  /** Offset of the statement's first token. */
+  start: number
+  /** Whether a semicolon ended it, rather than the end of the file. */
+  terminated: boolean
+  /** Its leading keywords in upper case, up to the first token that is not one. */
+  words: string[]
+  /** Whether it holds BEGIN ATOMIC, a body whose semicolons do not end it. */
+  atomic: boolean
+}
+
+function transactionKind(s: Statement): 'begin' | 'commit' | 'control' | 'work' {
+  const [a, b] = s.words
+  if (a === 'BEGIN' || (a === 'START' && b === 'TRANSACTION')) return 'begin'
+  if (a === 'COMMIT' && b === 'PREPARED') return 'control'
+  if (a === 'COMMIT' || a === 'END') return 'commit'
+  if (a === 'ROLLBACK' || a === 'ABORT' || a === 'SAVEPOINT' || a === 'RELEASE') return 'control'
+  if (a === 'PREPARE' && b === 'TRANSACTION') return 'control'
+  return 'work'
+}
+
+function lineOf(body: string, offset: number): number {
+  let line = 1
+  for (let i = 0; i < offset; i += 1) if (body.charCodeAt(i) === 10) line += 1
+  return line
+}
+
+const IDENT_START = /[A-Za-z_\u0080-\uffff]/
+const IDENT_CONT = /[A-Za-z0-9_$\u0080-\uffff]/
+const DOLLAR_TAG = /\$(?:[A-Za-z_\u0080-\uffff][A-Za-z0-9_\u0080-\uffff]*)?\$/y
+
+/**
+ * The file's top-level statements, read the way the server's lexer reads
+ * them: a semicolon ends a statement unless it is inside a comment (line or
+ * nested block), a string (standard, with '' doubled, or E'' with backslash
+ * escapes), a quoted name or a dollar-quoted body.
+ *
+ * Only as much as the runner needs: where each statement starts, whether it
+ * was terminated, and its leading keywords. It does not parse SQL, and the
+ * server still decides whether the file is valid. The one place SQL keeps a
+ * semicolon outside all of those is between CREATE RULE's parenthesised
+ * actions, and splitting there changes nothing: a rule's action cannot begin
+ * with BEGIN, COMMIT or any other transaction control.
+ */
+function statementsOf(body: string): Statement[] | { what: string; line: number } {
+  const out: Statement[] = []
+  let cur: (Statement & { wordsDone: boolean; prev: string }) | null = null
+  let i = 0
+  const n = body.length
+  const unclosed = (what: string, at: number) => ({ what, line: lineOf(body, at) })
+
+  while (i < n) {
+    const c = body[i]!
+    const next = body[i + 1]
+
+    if (c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f' || c === '\v') {
+      i += 1
+      continue
+    }
+    if (c === '-' && next === '-') {
+      while (i < n && body[i] !== '\n' && body[i] !== '\r') i += 1
+      continue
+    }
+    if (c === '/' && next === '*') {
+      const at = i
+      let nest = 1
+      i += 2
+      while (i < n && nest > 0) {
+        if (body[i] === '/' && body[i + 1] === '*') {
+          nest += 1
+          i += 2
+        } else if (body[i] === '*' && body[i + 1] === '/') {
+          nest -= 1
+          i += 2
+        } else {
+          i += 1
+        }
+      }
+      if (nest > 0) return unclosed('a block comment', at)
+      continue
+    }
+    if (c === ';') {
+      if (cur) {
+        cur.terminated = true
+        out.push(cur)
+        cur = null
+      }
+      i += 1
+      continue
+    }
+
+    cur ??= { start: i, terminated: false, words: [], atomic: false, wordsDone: false, prev: '' }
+    const s = cur
+    const at = i
+    if (IDENT_START.test(c) && !((c === 'E' || c === 'e') && next === "'")) {
+      let j = i + 1
+      while (j < n && IDENT_CONT.test(body[j]!)) j += 1
+      const word = body.slice(i, j).toUpperCase()
+      if (word === 'ATOMIC' && s.prev === 'BEGIN') s.atomic = true
+      if (!s.wordsDone && s.words.length < 8) s.words.push(word)
+      s.prev = word
+      i = j
+      continue
+    }
+
+    s.wordsDone = true
+    s.prev = ''
+    if (c === "'" || c === 'E' || c === 'e') {
+      // A standard string, or E'...' where a backslash escapes the next
+      // character. Both double a quote to escape it.
+      const escapes = c !== "'"
+      i += escapes ? 2 : 1
+      for (;;) {
+        if (i >= n) return unclosed('a quoted string', at)
+        if (escapes && body[i] === '\\') i += 2
+        else if (body[i] === "'" && body[i + 1] === "'") i += 2
+        else if (body[i] === "'") break
+        else i += 1
+      }
+      i += 1
+    } else if (c === '"') {
+      i += 1
+      for (;;) {
+        if (i >= n) return unclosed('a quoted name', at)
+        if (body[i] === '"' && body[i + 1] === '"') i += 2
+        else if (body[i] === '"') break
+        else i += 1
+      }
+      i += 1
+    } else if (c === '$') {
+      // A tag starts with a letter or an underscore, so $1 is not one.
+      DOLLAR_TAG.lastIndex = i
+      const tag = DOLLAR_TAG.exec(body)
+      if (tag) {
+        const close = body.indexOf(tag[0], i + tag[0].length)
+        if (close < 0) return unclosed(`a dollar-quoted body (${tag[0]})`, at)
+        i = close + tag[0].length
+      } else {
+        // $1, or a dollar sign on its own.
+        i += 1
+        while (i < n && /[0-9]/.test(body[i]!)) i += 1
+      }
+    } else {
+      i += 1
+    }
+  }
+  if (cur) out.push(cur)
+  return out.map(({ start, terminated, words, atomic }) => ({ start, terminated, words, atomic }))
 }
