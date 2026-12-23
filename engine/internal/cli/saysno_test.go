@@ -513,7 +513,7 @@ func saysNoDriveWorkflow(t *testing.T, runner, body string) env.TestReport {
 		"workflows": []any{map[string]any{
 			"name":        "pay_and_confirm",
 			"description": "A customer pays for a basket and sees the order confirmed.",
-			"expect":      []string{"Your order is confirmed. Confirmation number"},
+			"expect":      []string{`"Your order is confirmed. Confirmation number"`},
 			"startPath":   "/",
 		}},
 	}

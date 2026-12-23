@@ -65,7 +65,7 @@ function enrolmentPage(): SiteSession {
 const RUNS: Record<string, (persona: Persona, artifacts: string) => Promise<unknown>> = {
   'a workflow': (persona, artifacts) => run({
     baseURL: BASE, artifacts, personas: [persona], attempts: 1, headless: true,
-    workflows: [{ name: 'checkout', description: 'Check out.', expect: ['Welcome.'], persona: persona.name }],
+    workflows: [{ name: 'checkout', description: 'Check out.', expect: ['"Welcome."'], persona: persona.name }],
     open: async () => enrolmentPage().asSession(),
   }),
   'an exploration': (persona, artifacts) => explore({

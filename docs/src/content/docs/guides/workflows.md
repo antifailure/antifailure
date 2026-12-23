@@ -75,21 +75,23 @@ Write each `expect` line about the page where the workflow ends. A workflow with
 welcome message arrives in the inbox" is checked against
 [the inbox](/docs/guides/inbox).
 
-With no model key, a line without quotes holds in one of two ways:
+**Put the text your page shows in double quotes.** That is the sure way, and it needs no
+model key. With no key, a line without quotes only holds when one whole line or table cell
+of the page says it and nothing else. "The order is shipped" holds on "Order shipped" and
+on "Your order has been shipped". It does not hold on "Order 12 shipped", on "Order
+shipped, pending review" or beside a cell that says "Rejected". One word alone never holds.
 
-- The page shows the phrase itself, and nothing beside it says otherwise. "Not shipped
-  yet", "when your order ships" and "Shipped: No" do not count as "Shipped".
-- One line on the page has the same words in the same order. "The order is shipped"
-  holds on "Order 12 shipped" and on "Your order has been shipped". A number or a "not"
-  in your sentence must be in that line too.
+A line that nothing settles ends as `unverified`. If the page shows an error that was not
+there before the last step, the workflow fails. The report shows you the way out. When the
+page has the sentence with a number, it gives you the line to paste:
 
-Any other line ends as `unverified`, even when all its words are on the page. "The order
-is not cancelled" shares its words with a page that says "Cancelled". The report names
-the line and asks you to quote the text. Words such as `total_cents`, `v1.2.3` and
-`application/json` must appear exactly.
+```
+expect: '"Order 12 Shipped"'
+```
 
-**Quotes are the surest check.** When your app shows an exact message, put it in double
-quotes:
+Check that line before you paste it. It is only what the page showed.
+
+For an exact message:
 
 ```yaml
 expect:

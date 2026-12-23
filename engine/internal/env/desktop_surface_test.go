@@ -42,7 +42,7 @@ func aDesktopWorkflow(name string) schema.Workflow {
 		Description: "Sign in and confirm you land on a signed in screen.",
 		Surface:     schema.SurfaceDesktop,
 		Persona:     "ada",
-		Expect:      []string{"Welcome back"},
+		Expect:      []string{`"Welcome back"`},
 	}
 }
 

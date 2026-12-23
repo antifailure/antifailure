@@ -363,7 +363,7 @@ test('runDesktop passes when the screen shows what the workflow expected', async
     workflows: [{
       name: 'sign in',
       description: 'Sign in and confirm you land on a signed in screen.',
-      expect: ['Welcome back'],
+      expect: ['"Welcome back"'],
       answers: { 'Email address': 'ada@example.test' },
     }],
   });
@@ -389,7 +389,7 @@ test('runDesktop launches an Electron application with the environment address a
     app: { kind: 'electron', executablePath: 'unused' },
     baseURL: 'http://127.0.0.1:39000',
     open: async (app) => { opened = app; return scripted([screen({ text: 'transfer.posted' })]); },
-    workflows: [{ name: 'read', description: 'Read the journal.', expect: ['transfer.posted'] }],
+    workflows: [{ name: 'read', description: 'Read the journal.', expect: ['"transfer.posted"'] }],
   });
   assert.equal(results[0]!.outcome.verdict, 'pass');
   assert.ok(opened, 'open was never called');
@@ -741,7 +741,7 @@ test('runDesktop streams the agent lifecycle and its steps to a watcher', async 
         screen({ text: 'Welcome back' }),
       ]),
       workflows: [{
-        name: 'streamed', description: 'Press Continue.', expect: ['Welcome back'], maxSteps: 4,
+        name: 'streamed', description: 'Press Continue.', expect: ['"Welcome back"'], maxSteps: 4,
       }],
     });
     // close() is what flushes. A desktop run over a scripted surface finishes
@@ -862,7 +862,7 @@ test('the Electron surface drives a real Electron application, and says no when 
       workflows: [{
         name: 'sign in',
         description: 'Sign in and confirm you land on a signed in screen.',
-        expect: ['Welcome back'],
+        expect: ['"Welcome back"'],
         answers: { 'Email address': 'ada@example.test', 'Password': 'correct-horse' },
         maxSteps: 12,
       }],

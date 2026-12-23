@@ -178,7 +178,7 @@ test('run() reports per workflow usage across attempts, and none when there are 
       baseURL: 'http://127.0.0.1:1',
       artifacts,
       workflows: [
-        { name: 'sign in', description: 'Sign in and see the welcome.', expect: ['Welcome.'] },
+        { name: 'sign in', description: 'Sign in and see the welcome.', expect: ['"Welcome."'] },
         { name: 'replay the cassette', description: 'Replay recorded answers.', expect: ['Replayed.'] },
       ],
       personas: [],
@@ -196,7 +196,7 @@ test('run() reports per workflow usage across attempts, and none when there are 
       baseURL: 'http://127.0.0.1:1',
       artifacts,
       workflows: [
-        { name: 'quiet', description: 'No model at all.', expect: ['Already there.'] },
+        { name: 'quiet', description: 'No model at all.', expect: ['"Already there."'] },
       ],
       personas: [],
       attempts: 2,

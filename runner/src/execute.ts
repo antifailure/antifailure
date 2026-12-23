@@ -11,6 +11,7 @@ import { BrowserHost, Session, clipReported } from './browser.ts';
 import { excused } from './barriers.ts';
 import { hideCut } from './ui/inspect.ts';
 import { signIn, credentialsOf, type Persona, type Page } from './login.ts';
+import { closest, toQuote } from './claim.ts';
 import type { InboxSource } from './inbox.ts';
 import {
   DeterministicPlanner, failureSentence, freshIdentity, judgeAll, notFound, observed, undecided, unmatchable,
@@ -585,7 +586,8 @@ export function stepsExhausted(
     'the page it reached does not show what was expected.';
   const judged = finalJudgement(workflow, snapshot, why, taken, before);
   if (judged.cause === 'succeeded' || judged.cause === 'application-error') return judged;
-  return { cause: 'budget-exhausted', detail: judged.detail, taken };
+  // The budget comes first: it is what stopped the run.
+  return { cause: 'budget-exhausted', detail: `${why} ${judged.detail.replace(why, '').trim()}`, taken };
 }
 
 /** LAUNCH_GRACE_MS is how long past the time budget a browser may go on
@@ -709,7 +711,7 @@ export function finalJudgement(
       taken,
     };
   }
-  const judged = judgeAll(workflow.expect, snapshot.text);
+  const judged = judgeAll(workflow.expect, snapshot.text, before);
   // The runner's own limit is blocked and names the control, but only for the step that
   // met it. See barriers.ts.
   const excuse = judged === 'met' ? undefined : excused(snapshot.barriers, failureSentence(snapshot.text), before);
@@ -732,7 +734,7 @@ export function finalJudgement(
       // instead, and leads with them, because the planner's `why` is 183
       // characters on its own and the report's cell keeps 120.
       const said = failureSentence(snapshot.text);
-      const missing = notFound(workflow.expect, snapshot.text);
+      const missing = notFound(workflow.expect, snapshot.text, before);
       return {
         cause: 'expectation-not-met',
         detail: said
@@ -755,7 +757,7 @@ export function finalJudgement(
       // expectation is: it sends somebody to look at a page that may be showing
       // exactly what was asked for.
       const blind = unmatchable(workflow.expect);
-      const unsaid = undecided(workflow.expect, snapshot.text);
+      const unsaid = undecided(workflow.expect, snapshot.text, before);
       const unreadable =
         `Nothing on the page contradicts what was expected, and nothing confirms it either, so ` +
         `this run proved nothing.`;
@@ -798,19 +800,27 @@ export function finalJudgement(
             `${blind.length === 1 ? 'It carries' : 'They carry'} no word this can look for. ` +
             `Quote a string to require it exactly, or write words of three letters or more. ` +
             `${why} ${unreadable}`
-          : unsaid.length > 0
-          // The words are there and the sentence is not, so the advice is about
-          // the sentence, and it leads for the same reason as above.
-          ? `${unsaid.map((e) => JSON.stringify(e)).join(', ')}: the page has these words but does not ` +
-            `say this. Matching words cannot settle it, least of all with a negation or a number in ` +
-            `it. Put the exact text the page should show in double quotes, or set a model key so the ` +
-            `runner can read the page. ${why} ${unreadable}`
-          : `${why} ${unreadable} Set a model key so the runner can read the page, or write an ` +
-            `expectation whose words appear on it.`,
+          : `${unsaid.map((e) => wayOut(e, snapshot.text)).join(' ')} ${why} ${unreadable}`,
         taken,
       };
     }
   }
+}
+
+/** wayOut says what would settle one sentence that nothing on the page settled:
+ *  the line to paste, when the page says it and names the thing by its number,
+ *  and else the closest line, which a person has to read. */
+export function wayOut(expectation: string, text: string): string {
+  const open = `${JSON.stringify(expectation)} was not settled. Without a model key a sentence only counts when a line ` +
+    `or a cell of the page is that sentence and nothing else.`;
+  const line = toQuote(expectation, text);
+  if (line !== undefined) {
+    return `${open} If this line of the page is what you expect, paste it: expect: '"${line.replaceAll("'", "''")}"'. ` +
+      `Check it first, it is only what the page showed.`;
+  }
+  const near = closest(expectation, text);
+  return `${open} Put the exact text you expect in double quotes, or set a model key.` +
+    (near === undefined ? '' : ` The closest line on the page is ${JSON.stringify(near)}, which may say something else.`);
 }
 
 /** reproduction turns what the agent did into steps a person can follow. */

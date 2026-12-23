@@ -16,6 +16,7 @@
 
 import { CONTROL } from './login.ts';
 import type { Page } from './login.ts';
+import { says } from './claim.ts';
 import type { Barrier } from './barriers.ts';
 
 /** What a workflow asks for. */
@@ -524,7 +525,7 @@ const FAILURE_SIGNALS: readonly RegExp[] = [
   /\b(unable|failed) to (reach|connect|load|send|submit)\b/i,
   /\bnetwork error\b/i,
   /\bcheck your connection\b/i,
-  /\b(500|502|503)\b.*\berror\b/i,
+  /\b(500|502|503)\b.{0,200}\berror\b/i,
 ];
 
 /** failureSentence returns the sentence a failure signal matched, or nothing.
@@ -570,9 +571,9 @@ export function failureSentence(text: string): string | undefined {
  * Only the expectations `judge` answered `unmet` for are named, because an
  * unclear one is a different fact and a met one is not missing at all.
  */
-export function notFound(expectations: readonly string[], text: string): string {
+export function notFound(expectations: readonly string[], text: string, before?: string): string {
   if (expectations.length === 0) return 'Nothing was expected.';
-  const missing = expectations.filter((e) => judge(e, text) === 'unmet');
+  const missing = expectations.filter((e) => judge(e, text, before) === 'unmet');
   const names = (missing.length > 0 ? missing : expectations).map(quoteExpectation);
   if (names.length === 1) return `${names[0]} was not found.`;
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} were not found.`;
@@ -625,8 +626,13 @@ function verbatim(expectation: string): string | undefined {
   return quoted?.[1];
 }
 
-/** judge decides one expectation against the page. */
-export function judge(expectation: string, text: string): Judgement {
+/** judge decides one expectation against the page.
+ *
+ * A quoted sentence is on the page or it is not. Any other is met only when the
+ * page says it as a line or a cell of its own, see claim.ts. When it does not and
+ * the page shows a failure, that is the page's answer, unless the failure stood
+ * there before the last step, which is `before`. */
+export function judge(expectation: string, text: string, before?: string): Judgement {
   const exact = verbatim(expectation);
   if (exact !== undefined) {
     // Never `unclear`. The whole point of quoting a sentence is that its
@@ -636,19 +642,9 @@ export function judge(expectation: string, text: string): Judgement {
     return normalize(text).includes(normalize(exact)) ? 'met' : 'unmet';
   }
   if (keywords(expectation).length === 0) return 'unclear';
-
-  // Most of the words being on the page is where the looking starts, not where
-  // it ends. The words of "The order is not cancelled" are all on a page that
-  // says Cancelled. A page that has the words and does not say the sentence is
-  // unclear, even beside a failure banner: it is a sentence nobody read, not
-  // one the page denied.
-  if (mentions(expectation, text)) return says(expectation, text) ? 'met' : 'unclear';
-
-  // The page is showing a failure, which is a real answer rather than an
-  // absence of one.
-  if (FAILURE_SIGNALS.some((p) => p.test(text))) return 'unmet';
-
-  return 'unclear';
+  if (says(expectation, text)) return 'met';
+  const failure = failureSentence(text);
+  return failure !== undefined && failure !== before ? 'unmet' : 'unclear';
 }
 
 /** mentions reports whether two thirds of a sentence's meaningful words are
@@ -666,140 +662,9 @@ export function mentions(sentence: string, text: string): boolean {
   return words.filter((w) => haystack.includes(w)).length / words.length >= 0.66;
 }
 
-/** Words that turn a sentence round. */
-const NEGATION =
-  /(?<![\p{L}\p{N}])(?:not|no|never|without|none|nothing|nobody|neither|nor|cannot|zero)(?![\p{L}\p{N}])|n['’]t(?!\p{L})/iu;
-
-/** Words that make a phrase a condition, a promise or a question when they
- *  stand beside it: "when the order is shipped", "order shipped if you paid".
- *  Looked for beside a phrase and never inside it. */
-const CONDITION =
-  /(?<![\p{L}\p{N}])(?:if|when|whenever|once|until|unless|before|will|would|should|could|might|may be|must|ensure|make sure|check|verify|how|example|e\.g)(?![\p{L}\p{N}])|\?/iu;
-
-/** Words that say it did not happen, or not yet: "shipped: false". */
-const DENIAL =
-  /(?<![\p{L}\p{N}])(?:false|unable|soon|yet|pending|waiting|almost|failed|fails|failure|but|except|instead|previously)(?![\p{L}\p{N}])/iu;
-
-/** A count beside a phrase that says it is not so, or not so for all of them:
- *  "0 orders shipped", "2 of 5 orders shipped", "Backup complete 40%". */
-const PARTLY_BEFORE = /(?:(?:^|\s)0|\bof\s+\d+|\d\/\d+)\s*$/i;
-const PARTLY_AFTER = /^[\s:(]*0(?![\d.,])|(?<![\d.,])\d{1,2}(?:\.\d+)?\s*%/;
-
-/** An answer standing alone in the next cell or line: "Email verified", "No". */
-const REFUSAL = /^(?:no|false|off|never|not(?: \S+){0,2}|failed|pending)[.!]?$/i;
-
-/** Where one thing on a page ends and the next begins: a line, a table cell,
- *  the end of a sentence, or one field of a JSON answer. */
-const BREAK = /[\n\t]|[.!?;](?=\s)|[{}[\]]|,(?=\s*")/g;
-
-/** Words that carry nothing when two sentences are compared word by word. Far
- *  fewer than STOP_WORDS, because "to", "can" and "after" change a meaning. */
-const SILENT = new Set([
-  'the', 'a', 'an', 'is', 'are', 'was', 'were', 'be', 'been', 'has', 'have', 'your', 'my', 'our',
-  'this', 'that', 'there', 'shown', 'visible', 'displayed', 'appears',
-]);
-
-/** "The page shows" in front of what it shows. */
-const LEAD_IN =
-  /^\s*(?:(?:the|this)\s+)?(?:page|screen|terminal|output|window|app)\s+(?:shows?|says|displays|reads|lists)\s+(?:that\s+)?/i;
-
-/** says reports whether the text says a sentence, as far as that can be known
- *  without understanding it.
- *
- * WHY COUNTING WAS NOT ENOUGH. Two thirds of the words used to be a pass. "The
- * order is shipped" passed on "Order 12. Not shipped yet", "The total is 40
- * dollars" on "Total 400 dollars", and "The payment did not fail" on "Payment
- * failed". The word that is missing, or the one standing beside the match, is
- * often the one that matters.
- *
- * So there are two ways to be sure. The page has the phrase itself, whole, and
- * nothing beside it denies it. Or one line of the page is made of the same
- * words in the same order and nothing else, apart from words like "is" and
- * "your" and a reference number, so "Order 12 shipped" says "The order is
- * shipped". A number or a negation in the sentence has to be in the line too.
- *
- * This leans towards unclear on purpose. A healthy page left unverified costs
- * its author a pair of quotes. A broken page that passes costs them the reason
- * they run this at all. */
-function says(expectation: string, text: string): boolean {
-  const claim = expectation.replace(LEAD_IN, '').trim()
-    .replace(/^[^\p{L}\p{N}]+/u, '').replace(/[^\p{L}\p{N}?]+$/u, '');
-  if (claim === '') return false;
-  if (hasPhrase(claim, text)) return true;
-  const wanted = bareWords(claim).join(' ');
-  if (wanted === '') return false;
-  // Every number counts when the sentence has one. A negation always does,
-  // because it is a word like any other here.
-  const numbered = /\d/.test(claim);
-  const lines = text.split(/\n|[.!;](?=\s)/).map((l) => l.trim()).filter((l) => l !== '');
-  return lines.some((line, i) => {
-    if (line.includes('?')) return false;
-    if (/^(?:not|never)$/i.test(lines[i - 1] ?? '') || REFUSAL.test(lines[i + 1] ?? '')) return false;
-    const said = bareWords(line);
-    return (numbered ? said : said.filter((w) => !/^#?\d+$/.test(w) || Number(w) === 0)).join(' ') === wanted;
-  });
-}
-
-/** hasPhrase looks for a phrase as whole words, up to case and whitespace, in
- *  a place where nothing beside it turns it round. One such place is enough. */
-function hasPhrase(claim: string, text: string): boolean {
-  const phrase = claim.replace(/^(?:the|a|an)\s+/i, '');
-  const words = phrase.split(/\s+/);
-  const escaped = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
-  // Whole words, so "paid" is not in "unpaid" and "40" is in neither "400" nor
-  // "1,240" nor "40.50". A page may name the plural of what was asked for.
-  const before = /^\d/.test(phrase)
-    ? '(?<![\\p{L}\\p{N}_-])(?<!\\d[.,])' : '(?<![\\p{L}\\p{N}_])(?<!(?<!\\p{L})(?:non|un|not)-)';
-  const after = phrase.endsWith('?') ? '' : /\d$/.test(phrase)
-    ? '(?![\\p{L}\\p{N}_%]|[.,]\\d)' : '(?:e?s)?(?![\\p{L}\\p{N}_])';
-  // Breaks and matches both run forward, so one pass over each is enough even
-  // for a program that printed megabytes.
-  const breaks = [...text.matchAll(BREAK)].map((m) => m.index);
-  let b = 0;
-  let left = 0;
-  for (const m of text.matchAll(new RegExp(before + escaped + after, 'giu'))) {
-    const end = m.index + m[0].length;
-    while (b < breaks.length && breaks[b]! < m.index) left = breaks[b++]! + 1;
-    let n = b;
-    while (n < breaks.length && breaks[n]! < end) n++;
-    const next = breaks[n];
-    // The mark that ends the sentence is part of it, because a question mark
-    // is the difference between saying something and asking it.
-    const lead = text.slice(left, m.index);
-    const rest = text.slice(end, next === undefined ? text.length : next + 1);
-    if (words.length > 1 && (PARTLY_BEFORE.test(lead) || PARTLY_AFTER.test(rest))) continue;
-    // After a comma a new clause begins, and a condition in it is about
-    // something else: "every action taken, in a log that shows if one changed".
-    if ([lead, rest].some((s) => NEGATION.test(s) || DENIAL.test(s))) continue;
-    if (CONDITION.test(lead) || CONDITION.test(rest.split(',', 1)[0]!)) continue;
-    // A phrase put together from two lines is only one when it is all of both:
-    // "Order" over "Shipped" is, and "Payment" over "Accepted cards" is not. A
-    // long phrase is a wrapped sentence, which nothing spells by accident.
-    if (/[\n\t]/.test(m[0]) && words.length < 5 && /[\p{L}\p{N}]/u.test(lead + rest)) continue;
-    if (/(?:^|[\n\t])\s*(?:not|never)\s*$/i.test(text.slice(Math.max(0, left - 40), left))) continue;
-    if (words.length > 1 && next !== undefined) {
-      const answer = text.slice(next + 1, next + 200).trimStart().split(/[\n\t]/, 1)[0]?.trim() ?? '';
-      if (REFUSAL.test(answer)) continue;
-    }
-    return true;
-  }
-  return false;
-}
-
-/** bareWords splits text into its words, without the ones that say nothing. A
- *  number keeps its sign, currency and percent, which are part of the amount. */
-function bareWords(text: string): string[] {
-  return normalize(text).split(' ')
-    .map((w) => (/\d/.test(w) ? w.replace(/^["'(]+|["'),.:;!?]+$/g, '') : trimPunctuation(w)))
-    .filter((w) => w !== '' && !SILENT.has(w));
-}
-
-/** undecided names the sentences whose words are on the page and which the
- *  page still does not say, so a report can name them rather than blame the
- *  page. */
-export function undecided(expectations: readonly string[], text: string): string[] {
-  return expectations.filter(
-    (e) => verbatim(e) === undefined && judge(e, text) === 'unclear' && mentions(e, text));
+/** undecided names the sentences nothing on the page settled. */
+export function undecided(expectations: readonly string[], text: string, before?: string): string[] {
+  return expectations.filter((e) => judge(e, text, before) === 'unclear');
 }
 
 /** judgeAll combines the expectations.
@@ -808,9 +673,9 @@ export function undecided(expectations: readonly string[], text: string): string
  * worked did not work. One unclear expectation makes the whole thing unclear,
  * because a result that rests on a guess is not a result.
  */
-export function judgeAll(expectations: readonly string[], text: string): Judgement {
+export function judgeAll(expectations: readonly string[], text: string, before?: string): Judgement {
   if (expectations.length === 0) return 'unclear';
-  const judgements = expectations.map((e) => judge(e, text));
+  const judgements = expectations.map((e) => judge(e, text, before));
   if (judgements.includes('unmet')) return 'unmet';
   if (judgements.includes('unclear')) return 'unclear';
   return 'met';

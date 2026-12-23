@@ -35,7 +35,7 @@ test('a workflow document carries no sentinel from its sign in, its pages, its f
     baseURL: BASE,
     artifacts: dir,
     workflows: [{
-      name: 'checkout', description: 'Check out.', expect: ['Welcome.'],
+      name: 'checkout', description: 'Check out.', expect: ['"Welcome."'],
       persona: 'member',
       // A start path that carries a minted value, the way an invitation link
       // does, so the step that opens it names the address with the value in it.
@@ -72,7 +72,7 @@ test('a sign in that does not settle reports its detail with no sentinel in it',
     baseURL: BASE,
     artifacts: dir,
     workflows: [{
-      name: 'checkout', description: 'Check out.', expect: ['Welcome.'],
+      name: 'checkout', description: 'Check out.', expect: ['"Welcome."'],
       persona: 'member', startPath: '/dashboard',
     }],
     personas: [magicPersona()],

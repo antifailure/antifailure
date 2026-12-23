@@ -89,7 +89,7 @@ workflows:
       # A customer with no orders at all, which is the row that exercises the
       # branch where Sum returns null and the view has to answer 0 rather than
       # nothing.
-      - "Alan Turing"
+      - '"Alan Turing"'
       # Katherine's one order is 47500 cents, and that number reaches the page
       # only when the aggregate crossed customers.id to orders.customer_id.
       # Masking rewrites both sides and `link: customer` in masking.yaml is
@@ -97,9 +97,8 @@ workflows:
       # spent, the expectation stops matching, and the run stops passing. That
       # is the failure this example exists to make visible.
       #
-      # In double quotes, because an amount has to be exact. The page is JSON and
-      # never says "spent 47500" in those words, so that sentence without the
-      # quotes would be reported as unverified.
+      # In double quotes, because an amount has to be exact. Without the
+      # quotes a line only counts when the page says it and nothing else beside it.
       - '"47500"'
     tags: [smoke]
 

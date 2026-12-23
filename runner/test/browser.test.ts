@@ -382,7 +382,7 @@ test('it signs in where the form actually is, not where /login would be', { time
         name: 'sign-in-with-a-link',
         description: 'Ask for a sign-in link, follow it, and land signed in.',
         startPath: '/environments',
-        expect: ['Repository'],
+        expect: ['"Repository"'],
       }],
       personas: [{ name: 'owner', email: 'owner@example.test', login: 'magic_link' }],
       inbox: {
@@ -430,7 +430,7 @@ test('no sign-in form anywhere is blocked, and says which paths it tried', { tim
         name: 'sign-in-with-a-link',
         description: 'Ask for a sign-in link.',
         startPath: '/environments',
-        expect: ['Repository'],
+        expect: ['"Repository"'],
       }],
       personas: [{ name: 'owner', email: 'owner@example.test', login: 'magic_link' }],
       inbox: { async list() { return []; } },

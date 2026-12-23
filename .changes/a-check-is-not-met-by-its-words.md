@@ -2,15 +2,19 @@
 
 A workflow could pass on a broken page. An expectation was met when two thirds
 of its words were somewhere on the page, so "The order is not cancelled" passed
-on a page that said "Cancelled", "The total is 40 dollars" passed on "Total 400
-dollars", and "The order is shipped" passed on "Not shipped yet".
+on a page that said "Cancelled", and "The order is shipped" passed on "Not
+shipped yet".
 
-An expectation without quotes now passes only when the page says it: the phrase
-itself with nothing beside it that denies it, or one line made of the same words
-in the same order. Everything else is `unverified`, and the report names the
-sentence and asks for the exact text in double quotes. A number or a "not" in
-the sentence has to be in that line too.
+**What changes for you, if you have no model key.** Most expectations without
+double quotes now end as `unverified` where they used to pass, also on a page that
+is fine. A line without quotes only holds when one whole line or cell of the page
+says it and nothing else. A single word never does. When every workflow ends as
+`unverified`, the run is not a pass.
 
-**Some workflows that passed will now be `unverified`.** None becomes a failure
-because of this change. To get the pass back, put the text the page should show
-in double quotes. A quoted expectation is read exactly as before.
+**What to do.** Put the text your page shows in double quotes, for example
+`'"Order 12 Shipped"'`. The report names each line that nothing settled, and gives
+you the text to paste when the page has it. Check it first. Expectations in
+double quotes are read exactly as before.
+
+If the page shows an error that was not there before the last step, a sentence it
+does not say now fails the workflow. An error that was there before does not.

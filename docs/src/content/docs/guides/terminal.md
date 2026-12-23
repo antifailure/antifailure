@@ -115,8 +115,8 @@ expect:
   - '"Eleven posts are live."'
 ```
 
-Prefer that form for a terminal. An unquoted sentence passes only when the
-screen [says it in the same words](/docs/guides/workflows#say-what-must-be-true),
+Prefer that form for a terminal. An unquoted sentence passes only when
+[one whole line of the screen is that sentence](/docs/guides/workflows#say-what-must-be-true),
 and a program that has not exited is watched for its whole time budget while its
 expectations are not met.
 

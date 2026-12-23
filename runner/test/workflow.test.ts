@@ -247,17 +247,17 @@ test('a quoted expectation is not satisfied by its own words being scattered abo
 // as UNVERIFIED, which exits zero: the expectation could not pass and could not
 // fail, whatever the application did.
 test('an expectation containing a separator is met by the page that shows it', () => {
-  assert.equal(judge('total_cents', '[{"id":1,"total_cents":2599}]'), 'met');
-  assert.equal(judge('order_id', 'Order order_id 42 was placed'), 'met');
-  assert.equal(judge('user-name', 'Your user-name is ada'), 'met');
-  assert.equal(judge('v1.2.3', 'Running release v1.2.3 now'), 'met');
-  assert.equal(judge('application/json', 'Content-Type: application/json'), 'met');
+  assert.equal(mentions('total_cents', '[{"id":1,"total_cents":2599}]'), true);
+  assert.equal(mentions('order_id', 'Order order_id 42 was placed'), true);
+  assert.equal(mentions('user-name', 'Your user-name is ada'), true);
+  assert.equal(mentions('v1.2.3', 'Running release v1.2.3 now'), true);
+  assert.equal(mentions('application/json', 'Content-Type: application/json'), true);
   // This repository's own dogfood manifest was an instance. The workflow
   // a-visitor-finds-the-operator-door expects "Operator sign-in" against the
   // operator portal, whose title is those exact words, and `sign-in` became
   // `signin`, so one of its two keywords could never hit and the workflow read
   // unclear on the page it was written for.
-  assert.equal(judge('Operator sign-in', 'Operator sign-in\nEmail\nPassword'), 'met');
+  assert.equal(mentions('Operator sign-in', 'Operator sign-in\nEmail\nPassword'), true);
   assert.equal(keywords('total_cents').join(','), 'total_cents');
   assert.equal(keywords('Operator sign-in').join(','), 'operator,sign-in');
 });
@@ -278,9 +278,9 @@ test('a separator expectation does not match a different string that lost it', (
 // Asserted one break per cell, because a single sentence carrying several kinds
 // of punctuation would stay green on a mutation that only handled one.
 test('punctuation around a word still does not cost the word', () => {
-  assert.equal(judge('the paid plan.', 'You are on the paid plan'), 'met');
-  assert.equal(judge('(reference)', 'Your reference is 4417'), 'met');
-  assert.equal(judge('subscribed,', 'You are subscribed to the list'), 'met');
+  assert.equal(mentions('the paid plan.', 'You are on the paid plan'), true);
+  assert.equal(mentions('(reference)', 'Your reference is 4417'), true);
+  assert.equal(mentions('subscribed,', 'You are subscribed to the list'), true);
   assert.equal(keywords('the paid plan.').join(','), 'paid,plan');
 });
 

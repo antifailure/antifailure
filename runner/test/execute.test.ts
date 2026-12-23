@@ -163,11 +163,12 @@ test('a long expectation still survives the cell whole', () => {
 // Only an expectation that could NEVER be met earns the front of the cell. One
 // that simply was not met is a different fact, and leading with this sentence
 // on every unverified workflow would change every report in the product.
-test('a workflow whose expectations are all matchable still leads with the planner', () => {
+test('a sentence nothing settled is named first, and is not called impossible', () => {
   const result = finalJudgement(
     { name: 'w', description: 'd', expect: ['total_cents'] }, readablePage, STUCK, []);
   assert.equal(result.cause, 'page-unreadable');
-  assert.ok(result.detail.startsWith(STUCK), `the detail was rewritten: ${result.detail}`);
+  assert.ok(result.detail.startsWith('"total_cents" was not settled.'), result.detail);
+  assert.ok(result.detail.includes(STUCK), result.detail);
   assert.ok(!result.detail.includes('could never match any page'));
 });
 

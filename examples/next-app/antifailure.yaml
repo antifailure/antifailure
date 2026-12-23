@@ -89,11 +89,11 @@ workflows:
     expect:
       # A row, so an empty table is not a pass. The empty state carries none of
       # these words: it says "No customers yet" and then how to find out why.
-      - "Katherine Johnson"
+      - '"Katherine Johnson"'
       # The table's own column headings, so a page that rendered its empty
       # state instead of its table is not one either. The headings have to be there
       # together and in this order, which only the table does.
-      - "Customer Email Orders Spent"
+      - '"Customer Email Orders Spent"'
     tags: [smoke]
 
 # Two goals, and the second one is the point.

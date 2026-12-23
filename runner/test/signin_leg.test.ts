@@ -96,7 +96,7 @@ function jobFor(
     baseURL: BASE,
     artifacts: dir,
     workflows: [{
-      name: 'checkout', description: 'Check out.', expect: ['Welcome.'],
+      name: 'checkout', description: 'Check out.', expect: ['"Welcome."'],
       persona: persona.name, startPath,
     }],
     personas: [persona],
