@@ -302,6 +302,9 @@ type Egress struct {
 	// Surprises are refused hosts nothing in the manifest mentions, which is
 	// usually a dependency somebody added without noticing.
 	Surprises []string
+	// BrowserSurprises are the same for the browser that tests the application:
+	// hosts a page asked for and no rule mentions. No service asked for them.
+	BrowserSurprises []string
 	// Sandbox is how many requests a sandbox rule decided.
 	Sandbox int
 	// Substituted is how many of those had their credential replaced on the

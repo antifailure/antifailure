@@ -54,12 +54,116 @@ personas:
 | `sms_code` | Types the code from the text message. |
 | `totp` | Types the password, then a code from an authenticator secret. |
 | `session` | Skips the sign in page. The environment makes a session. For hosted Supabase. |
+| `google` | Presses your app's Google button. Antifailure answers in Google's place. |
+| `github` | Presses your app's GitHub button. Antifailure answers in GitHub's place. |
+| `oidc` | Presses your app's company login button. Antifailure answers in the issuer's place. |
 
 Emails and texts are read from [the inbox](/docs/guides/inbox), so set your mail or SMS
 provider to `capture` in the [network rules](/docs/concepts/egress).
 
 A workflow always names a test user. For a public page, use one with `login: none`. No
 account is created for it.
+
+### Sign in with Google, GitHub or a company login
+
+Your app may have no password form, only a button such as "Continue with Google".
+Antifailure can test it without a Google account. Inside the environment,
+Antifailure answers at Google's own addresses. Your app runs its normal sign in
+code and needs no test setting.
+
+This example has two people with different roles:
+
+```yaml
+services:
+  - name: web
+    path: .
+    port: 3000
+    env:
+      - name: GOOGLE_CLIENT_ID
+        value: any-value
+      - name: GOOGLE_CLIENT_SECRET
+        value: any-value
+
+auth:
+  adapter: direct
+  table:
+    name: users
+    id: id
+    email: email
+    role: role
+
+personas:
+  - name: owner
+    login: google
+    role: administrator
+  - name: member
+    login: google
+    role: member
+
+workflows:
+  - name: owner-sees-billing
+    description: Open the billing page and see the invoices.
+    persona: owner
+    start_path: /billing
+    expect: ["Invoices"]
+  - name: member-has-no-billing
+    description: Open the billing page and see that it is closed to members.
+    persona: member
+    start_path: /billing
+    expect: ["Only administrators can see billing"]
+```
+
+1. `af up` creates both people in your `users` table, with their roles.
+2. The agent opens your app and presses its Google button.
+3. The browser shows a page called "Antifailure test sign in". It says that it is
+   not Google, and it has one button for each person.
+4. The agent presses `Sign in as owner`. Nothing is typed.
+5. Your app gets a code, changes it for a token, and checks the token's signature
+   against keys made for this environment.
+
+For GitHub, use `login: github`. For a company login that uses OpenID Connect, use
+`login: oidc` and name the issuer exactly as your app is given it:
+
+```yaml
+auth:
+  url: https://login.example.com
+personas:
+  - name: owner
+    login: oidc
+```
+
+With an Auth0 tenant you can set `auth.domain` in place of `auth.url`.
+
+**Nothing reaches the real provider.** Antifailure adds `mock` rules for the
+provider's sign in addresses, and `af explain` shows them. A rule of yours that
+would open one of those addresses is refused when the file is read. If the browser
+arrives at any other page, the workflow stops before anything is typed. To see
+every request and who answered it, run `af net log`.
+
+**Use placeholder credentials.** The client id and secret can be any text. Do not
+put the real ones in the environment.
+
+**Your app still does its own checks.** A code works once, for one app and one
+return address. The state and nonce come back unchanged. If your app does not
+compare them, Antifailure does not hide it.
+
+**Return address.** Your app must ask to come back to the environment. Build that
+address from `AF_PUBLIC_URL`, or from the request. The test sign in page refuses
+any other address and names it.
+
+**Accounts that already exist.** Auth.js refuses a Google sign in for an address
+that has an account and no link to Google. For `google` and `github`, `af up` adds
+that link in the table Auth.js uses. With `oidc` it does not, because the provider's
+name is one you chose.
+
+These do not work yet:
+
+- A button that Google's own script draws, such as One Tap.
+- Clerk, WorkOS, hosted Supabase or Auth0 asking Google for you. They ask from
+  their own servers, which the environment does not contain. For Supabase, use
+  `login: session`.
+- Any response type except `code`.
+- Roles that your app reads from the token. It carries the name and the address.
 
 ### `sign_in_path`
 

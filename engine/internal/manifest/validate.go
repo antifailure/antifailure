@@ -44,6 +44,7 @@ func validate(m *schema.Manifest, doc *yaml.Node, root string) []Problem {
 	v.egress(m)
 	v.personas(m)
 	v.auth(m)
+	v.signIn(m)
 	v.workflows(m)
 	v.terminalWorkflows(m)
 	v.checks(m)

@@ -70,7 +70,7 @@ func (o *Orchestrator) provisionPersonas(
 		// problem with it. Refusing here is what stopped examples/go-api, a
 		// JSON API with no sign in, from ever running its one workflow.
 		if personas.NoAccountNeeded(err, list) {
-			o.progress("no persona signs in, so no accounts were created")
+			o.progress("this application has no users table and no persona needs one, so no accounts were created")
 			return nil, nil
 		}
 		return nil, err
@@ -102,6 +102,16 @@ func (o *Orchestrator) provisionPersonas(
 		}
 		for _, table := range emptied {
 			o.progress(fmt.Sprintf("emptied %s so no real session reaches the branch", table))
+		}
+		// After the emptying, which takes the table of linked accounts with it.
+		for _, account := range result.Accounts {
+			table, err := sql.LinkProvider(ctx, account)
+			if err != nil {
+				return nil, err
+			}
+			if table != "" {
+				o.progress(fmt.Sprintf("linked the persona %s to %s in %s", account.Name, account.Login, table))
+			}
 		}
 	}
 	return result, nil

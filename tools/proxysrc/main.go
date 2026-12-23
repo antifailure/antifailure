@@ -38,6 +38,7 @@ var sources = []string{
 	"pkg/provider/database_route.go",
 	"internal/policy/policy.go",
 	"cmd/af-proxy/main.go",
+	"cmd/af-proxy/browser.go",
 	"cmd/af-proxy/network_gate.go",
 	"cmd/af-proxy/forward.go",
 	"cmd/af-proxy/dial.go",
@@ -62,6 +63,9 @@ var sources = []string{
 	"pkg/livekey/livekey.go",
 	"internal/mockpack/mockpack.go",
 	"internal/mockpack/builtin.go",
+	"internal/signin/config.go",
+	"internal/signin/server.go",
+	"internal/signin/page.go",
 	"internal/mockpack/packs/stripe.json",
 }
 

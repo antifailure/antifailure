@@ -10,6 +10,7 @@
 import type { Message, InboxSource, Match, SessionBundle } from './inbox.ts';
 import { waitFor, EngineOutputError, InboxTimeout } from './inbox.ts';
 import { totpCode, secondsIntoWindow, PERIOD } from './totp.ts';
+import { ownHosts } from './gate.ts';
 
 /** How a persona signs in.
  *
@@ -29,7 +30,12 @@ export type LoginStrategy =
   | 'sms_code'
   | 'totp'
   | 'session'
+  | Provider
   | 'none';
+
+/** Who answers for a persona that signs in somewhere else. The environment answers in
+ *  their place; see engine/internal/signin. */
+export type Provider = 'google' | 'github' | 'oidc';
 
 /** Who is signing in. */
 export interface Persona {
@@ -208,6 +214,29 @@ export const SIGN_IN_PATHS = [
   '/login', '/signin', '/sign-in', '/auth/login', '/users/sign_in', '/',
 ] as const;
 
+/** The application's own button for each provider. A company's is named after the
+ *  company, so for oidc it is any "Sign in with" that is not a known other way in. */
+const WITH = '(?:sign in|log in|login|signin|continue) (?:with|using|via)';
+export const PROVIDER_BUTTON: Readonly<Record<Provider, RegExp>> = {
+  google: new RegExp(`^\\s*${WITH} google(?: account| workspace)?\\s*$`, 'im'),
+  github: new RegExp(`^\\s*${WITH} github(?: account)?\\s*$`, 'im'),
+  oidc: new RegExp(
+    `^\\s*(?:${WITH} (?!(?:google|github|gitlab|apple|facebook|x|twitter|discord|slack|linkedin|e-?mail|phone|password|passkey|a|an|your|magic)\\b).{2,60}`
+    + '|(?:use )?(?:sso|single sign.?on)|(?:company|work|sso) (?:login|log in|sign.?in))\\s*$', 'im'),
+};
+/** A button that says only the provider's name. It is the last thing tried, because
+ *  many pages end in a link to GitHub that signs nobody in. */
+const ONLY_THE_NAME: Readonly<Partial<Record<Provider, RegExp>>> = { google: /^\s*google\s*$/im, github: /^\s*github\s*$/im };
+const PLAIN_SIGN_IN = /^\s*(?:sign in|log in|login)\s*$/im;
+
+/** Where Auth.js draws its own page, after the usual places. */
+const PROVIDER_PATHS = [...SIGN_IN_PATHS, '/auth/signin', '/api/auth/signin'] as const;
+
+/** What every page of the stand in says, and no provider's does. The engine writes it:
+ *  Marker in engine/internal/signin/page.go. */
+const STAND_IN = /Antifailure test sign in/;
+const STAND_IN_STOPPED = /It stopped here\. (.+)/;
+
 /** How long each candidate path gets to show the field before the next is
  *  tried. Six candidates at this budget is under fifteen seconds in the worst
  *  case, which is the case where no sign-in form exists anywhere and the run
@@ -340,6 +369,10 @@ export async function signIn(
     };
   }
 
+  if (persona.login === 'google' || persona.login === 'github' || persona.login === 'oidc') {
+    return signInWithProvider(page, persona, persona.login, options.baseURL, persona.signInPath ?? options.signInPath, timeoutMs);
+  }
+
   // An sms code is asked for by number and everything else by address, so the
   // field that says "this is the sign-in form" differs by strategy.
   const wanted = persona.login === 'sms_code' ? FIELD.phone : FIELD.email;
@@ -378,6 +411,127 @@ export async function signIn(
         ok: false, blocked: true,
         detail: `This persona uses ${persona.login}, which the runner does not know how to drive.`,
       };
+  }
+}
+
+/** offers reports whether the page shows a control with this name, written out or
+ *  only in its label. */
+async function offers(page: Page, control: RegExp, timeoutMs: number): Promise<boolean> {
+  return await page.waitForAny([control], timeoutMs) !== null || await page.has(control, 300);
+}
+
+/** signInWithProvider goes through the application's own redirect sign in, and the
+ *  environment answers where Google, GitHub or the company would.
+ *
+ *  Nothing is typed anywhere on the way. Without a gate the browser could reach the
+ *  real provider, so nothing is even opened, and a page that is not the stand in ends
+ *  the sign in where it stands. */
+async function signInWithProvider(
+  page: Page, persona: Persona, provider: Provider, baseURL: string, first: string | undefined, timeoutMs: number,
+): Promise<LoginResult> {
+  const title = { google: 'Google', github: 'GitHub', oidc: 'the company login' }[provider];
+  const blocked = (detail: string): LoginResult => ({ ok: false, blocked: true, detail });
+  const failed = (detail: string): LoginResult => ({ ok: false, blocked: false, detail, secrets: returnSecrets(page.url()) });
+  if (!ownHosts()) {
+    return blocked(`${persona.name} signs in with ${title}, and this browser does not go through the environment, so it could reach the real one. Nothing was opened.`);
+  }
+  const button = PROVIDER_BUTTON[provider];
+  const atStandIn = async () => STAND_IN.test(await page.text());
+
+  const tried: string[] = [];
+  const name = ONLY_THE_NAME[provider];
+  let named: string | undefined;
+  let found = false;
+  for (const path of first ? [first, ...PROVIDER_PATHS] : PROVIDER_PATHS) {
+    if (tried.includes(path)) continue;
+    tried.push(path);
+    await page.goto(join(baseURL, path));
+    // An application with one door may send people through it by itself.
+    if (await atStandIn()) { found = true; break; }
+    if (!isApp(page.url(), baseURL)) return blocked(strayed(page.url(), persona, title));
+    if (await offers(page, button, PROBE_MS)) { found = true; await page.click(button); break; }
+    if (name && named === undefined && await offers(page, name, 0)) named = path;
+    // A plain "Sign in" leads to the provider, or to the page with its button. Beside a
+    // password it is the button of that form, and there is nothing to send.
+    if (!await offers(page, PLAIN_SIGN_IN, 0) || await page.has(FIELD.password, 300)) continue;
+    await page.click(PLAIN_SIGN_IN);
+    if (await page.waitForAny([STAND_IN, button], PROBE_MS) === null) {
+      if (!isApp(page.url(), baseURL)) return blocked(strayed(page.url(), persona, title));
+      continue;
+    }
+    found = true;
+    break;
+  }
+  if (!found && name && named !== undefined) {
+    await page.goto(join(baseURL, named));
+    if (await offers(page, name, PROBE_MS)) { found = true; await page.click(name); }
+  }
+  if (!found) {
+    return blocked(
+      `No button to sign in with ${title} was found for ${persona.name}. Tried ${tried.join(', ')} on ${baseURL}. `
+      + `If it is on another page, set sign_in_path for this persona.`);
+  }
+
+  // A link with the provider's name may lead to a page of the application's with the
+  // button on it, which is where Auth.js sends people. The second one is pressed too.
+  let arrived = await page.waitForAny([STAND_IN, button], Math.min(timeoutMs, 15_000));
+  if (arrived === button && isApp(page.url(), baseURL)) {
+    await page.click(button);
+    arrived = await page.waitForAny([STAND_IN], Math.min(timeoutMs, 15_000));
+  }
+  if (arrived !== STAND_IN) {
+    return isApp(page.url(), baseURL)
+      ? failed(`The button to sign in with ${title} did not lead there. The last address was ${page.url()}.`)
+      : blocked(strayed(page.url(), persona, title));
+  }
+  const stopped = STAND_IN_STOPPED.exec(await page.text());
+  if (stopped) return blocked(`The test sign in for ${title} could not go on: ${stopped[1]}`);
+  await page.click(new RegExp(`^Sign in as ${persona.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`));
+
+  const deadline = Date.now() + timeoutMs;
+  while (await atStandIn() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+  if (!isApp(page.url(), baseURL)) return blocked(strayed(page.url(), persona, title));
+  const said = await page.waitForAny([...STILL_OUT, ...SIGNED_IN], 3_000);
+  if (said !== null && STILL_OUT.some((p) => p.source === said.source)) {
+    return failed(`The application refused ${persona.name}, who had signed in with ${title}. The last address was ${page.url()}.`);
+  }
+  // Words such as "account" are on many sign in pages too, so the button decides.
+  if (await offers(page, button, 0)) {
+    return failed(`${persona.name} signed in with ${title}, and the application showed its sign in page again. The last address was ${page.url()}.`);
+  }
+  if (said === null && returnSecrets(page.url()).length > 0) {
+    const words = (await page.text()).trim().replace(/\s+/g, ' ').slice(0, 160);
+    return failed(`${persona.name} signed in with ${title}, and the application stopped at the address people come back to. It said: ${words || 'nothing'}`);
+  }
+  return { ok: true, blocked: false, detail: `Signed in as ${persona.name}, with Antifailure answering for ${title}.`, secrets: returnSecrets(page.url()) };
+}
+
+/** isApp reports whether an address is still the environment's. On this machine its
+ *  services share a host and differ by port, and on a cluster each has a name. */
+function isApp(address: string, baseURL: string): boolean {
+  const here = /^(?:localhost|127(?:\.\d+){3}|\[::1\]|.*\.localhost)$/;
+  try {
+    const at = new URL(address).hostname;
+    return at === new URL(baseURL).hostname || ownHosts()?.includes(at) === true || (here.test(at) && here.test(new URL(baseURL).hostname));
+  } catch {
+    return false;
+  }
+}
+
+function strayed(address: string, persona: Persona, title: string): string {
+  let where = 'a page that did not load';
+  try { where = new URL(address).hostname || where; } catch { /* The browser's own error page. */ }
+  return `Signing ${persona.name} in with ${title} led to ${where}, which is not Antifailure's test sign in, so it stopped there. Nothing was typed.`;
+}
+
+/** returnSecrets are the one time values in the address a provider sends people back
+ *  to. The reason an application gives for a refusal is in the same address and stays. */
+function returnSecrets(address: string): string[] {
+  try {
+    const q = new URL(address).searchParams;
+    return ['code', 'state'].map((name) => q.get(name) ?? '').filter((v) => v !== '');
+  } catch {
+    return [];
   }
 }
 

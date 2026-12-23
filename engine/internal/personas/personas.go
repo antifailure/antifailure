@@ -346,13 +346,14 @@ var ErrNoUsersTable = errors.New("no users table could be found")
 // nothing to do in the first place: nowhere to write an account, and no persona
 // that needs one written. Any other error, and any list holding a persona that
 // signs in, is fatal, because then the accounts really are missing and the
-// agents really will be refused.
+// agents really will be refused. A persona that comes from a provider is not one of
+// those: an application with no users table takes the provider's word for them.
 func NoAccountNeeded(err error, list []schema.Persona) bool {
 	if !errors.Is(err, ErrNoUsersTable) {
 		return false
 	}
 	for _, p := range list {
-		if needsAccount(p) {
+		if needsAccount(p) && !SignsInWithProvider(p.Login) {
 			return false
 		}
 	}

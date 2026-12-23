@@ -143,7 +143,7 @@ func (p *proxy) serveEmulated(
 	// an emulated call from a real one without reading the manifest.
 	outbound.Header.Set("X-Antifailure-Emulated", d.Emulator)
 
-	resp, err := p.transport.RoundTrip(outbound)
+	resp, err := p.emulatorTransport().RoundTrip(outbound)
 	if err != nil {
 		rec.Error = err.Error()
 		rec.Status = http.StatusBadGateway

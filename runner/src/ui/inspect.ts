@@ -10,6 +10,7 @@ import { availableParallelism } from 'node:os';
 import { chromium, devices, type CDPSession, type Page as PWPage, type Route } from 'playwright';
 import { Session } from '../browser.ts';
 import { signIn, credentialsOf, type Persona } from '../login.ts';
+import { gateArgs, throughGate } from '../gate.ts';
 import type { InboxSource } from '../inbox.ts';
 import type { Viewport } from '../explore.ts';
 import { reduceURL, scrubReported } from '../observe.ts';
@@ -69,7 +70,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   // are processors fit at once. The application is usually on the same machine.
   const atOnce = Math.max(3, Math.min(10, Math.round(availableParallelism() * 1.25)));
   const fonts = fontEnv();
-  const browser = await chromium.launch({ headless: job.headless ?? true, ...(job.browserArgs ? { args: [...job.browserArgs] } : {}), ...(fonts ? { env: { ...process.env, ...fonts } as Record<string, string> } : {}) });
+  const browser = await chromium.launch({ headless: job.headless ?? true, args: [...gateArgs(), ...(job.browserArgs ?? [])], ...(fonts ? { env: { ...process.env, ...fonts } as Record<string, string> } : {}) });
   try {
     let state: Awaited<ReturnType<Session['signedInState']>> | undefined;
     const persona = doc.persona ? job.personas.find((p) => p.name === doc.persona) : job.personas[0];
@@ -146,7 +147,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     };
     const open = async (o: OpenOptions): Promise<Watched> => {
       const context = await browser.newContext({
-        viewport: { width: o.viewport.width, height: o.viewport.height }, ignoreHTTPSErrors: true,
+        viewport: { width: o.viewport.width, height: o.viewport.height }, ignoreHTTPSErrors: true, ...throughGate(),
         // One of these answers and asks where nothing here can see it.
         serviceWorkers: 'block',
         ...(o.viewport.mobile ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2, userAgent: devices['iPhone 13']!.userAgent } : {}),

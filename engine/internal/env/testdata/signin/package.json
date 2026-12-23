@@ -1,0 +1,10 @@
+{
+  "name": "antifailure-signin-fixture",
+  "private": true,
+  "type": "module",
+  "description": "Two small applications that sign people in with Google, one with openid-client and one with Auth.js.",
+  "dependencies": {
+    "@auth/core": "0.41.3",
+    "openid-client": "6.9.1"
+  }
+}

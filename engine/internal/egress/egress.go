@@ -32,8 +32,10 @@ func Summarise(decisions []local.Decision) *report.Egress {
 	// Hosts a sandbox rule let out without replacing the credential. Kept as
 	// a set so one provider called forty times is named once.
 	leaked := map[string]bool{}
+	browser := map[string]bool{}
 	for _, d := range decisions {
-		if d.Mode == "sandbox" {
+		// The test browser is given no credential, so there is none to replace.
+		if d.Mode == "sandbox" && !d.Browser {
 			out.Sandbox++
 			if d.Substituted {
 				out.Substituted++
@@ -57,7 +59,9 @@ func Summarise(decisions []local.Decision) *report.Egress {
 			out.Mocked++
 		default:
 			out.Refused++
-			if d.Rule == "" && d.Host != "" {
+			if d.Rule == "" && d.Host != "" && d.Browser {
+				browser[d.Host] = true
+			} else if d.Rule == "" && d.Host != "" {
 				// No rule matched at all, which means the manifest does not
 				// mention this host. Usually a dependency somebody added
 				// without noticing.
@@ -69,6 +73,13 @@ func Summarise(decisions []local.Decision) *report.Egress {
 		out.Surprises = append(out.Surprises, host)
 	}
 	sort.Strings(out.Surprises)
+	for host := range browser {
+		// A service that asked for it too is the louder half, and says it once.
+		if !surprises[host] {
+			out.BrowserSurprises = append(out.BrowserSurprises, host)
+		}
+	}
+	sort.Strings(out.BrowserSurprises)
 	for host := range leaked {
 		out.UnsubstitutedHosts = append(out.UnsubstitutedHosts, host)
 	}
@@ -77,9 +88,20 @@ func Summarise(decisions []local.Decision) *report.Egress {
 }
 
 // Finding ranks a surprise against the project's policy.
+//
+// A host only the browser asked for never fails a run by itself. A font or an
+// analytics script is refused like anything else, and the page works without it. A
+// workflow that did need the host fails on its own, and names it.
 func Finding(e *report.Egress, p report.Policy) *report.Finding {
-	if e == nil || len(e.Surprises) == 0 || p.EgressSurprise == report.LevelIgnore {
+	if e == nil || p.EgressSurprise == report.LevelIgnore {
 		return nil
+	}
+	if len(e.Surprises) == 0 {
+		return browserFinding(e.BrowserSurprises)
+	}
+	also := ""
+	if len(e.BrowserSurprises) > 0 {
+		also = " A page also asked the test browser for " + strings.Join(e.BrowserSurprises, ", ") + ", which was refused too."
 	}
 	return &report.Finding{
 		Rule: RuleSurprise, Level: p.EgressSurprise,
@@ -87,9 +109,25 @@ func Finding(e *report.Egress, p report.Policy) *report.Finding {
 		Title: fmt.Sprintf("The environment tried to reach %s nothing in the manifest mentions.",
 			plural(len(e.Surprises), "host", "hosts")),
 		Detail: "The request was refused, so nothing left the environment. It is usually a " +
-			"dependency somebody added without noticing.",
+			"dependency somebody added without noticing." + also,
 		Fix: "Add an egress rule for it with the mode you intend, or leave it blocked and " +
 			"set policy.egress_surprise to warn.",
+	}
+}
+
+// browserFinding is a page asking for hosts no rule mentions.
+func browserFinding(hosts []string) *report.Finding {
+	if len(hosts) == 0 {
+		return nil
+	}
+	return &report.Finding{
+		Rule: RuleSurprise, Level: report.LevelWarn,
+		Count: len(hosts), Where: strings.Join(hosts, ", "),
+		Title: fmt.Sprintf("A page asked the test browser for %s nothing in the manifest mentions.",
+			plural(len(hosts), "host", "hosts")),
+		Detail: "The browser follows the same egress rules as the services, so the request was refused.",
+		Fix: fmt.Sprintf("If a workflow needs one, add a rule for it under egress.rules in antifailure.yaml, such as "+
+			"{ host: %s, mode: allow }. If not, use mode: block, and it is not reported again.", hosts[0]),
 	}
 }
 
@@ -198,7 +236,7 @@ func Observe(decisions []local.Decision) Containment {
 			c.RateLimited++
 			c.WaitedMs += d.WaitedMs
 		}
-		if d.Mode == "sandbox" {
+		if d.Mode == "sandbox" && !d.Browser {
 			c.Sandbox++
 			if !d.Substituted {
 				c.SandboxUnsubstituted++
@@ -223,7 +261,7 @@ func Observe(decisions []local.Decision) Containment {
 		} else {
 			h.Refused++
 		}
-		if d.Mode == "sandbox" {
+		if d.Mode == "sandbox" && !d.Browser {
 			if d.Substituted {
 				h.Substituted++
 			} else {

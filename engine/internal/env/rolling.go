@@ -158,7 +158,7 @@ func (o *Orchestrator) rollingCheck(
 
 	o.progress("driving the previous release's workflows against the migrated branch")
 	report, err := o.driveRunner(ctx, runnerJob{
-		Runner: runner, BaseURL: migrated.url, Artifacts: o.artifactsDir(migrated.envID),
+		Runner: runner, EnvID: migrated.envID, BaseURL: migrated.url, Artifacts: o.artifactsDir(migrated.envID),
 		Workflows: migrated.workflows, Personas: migrated.personas,
 		WorkDir: o.opts.Root, Attempts: 1, Headless: true,
 	})
@@ -254,7 +254,7 @@ func (o *Orchestrator) rollingControl(
 	}
 
 	report, err := o.driveRunner(ctx, runnerJob{
-		Runner: in.runner, BaseURL: base.url, Artifacts: o.artifactsDir(base.envID),
+		Runner: in.runner, EnvID: base.envID, BaseURL: base.url, Artifacts: o.artifactsDir(base.envID),
 		Workflows: base.workflows, Personas: base.personas,
 		WorkDir: o.opts.Root, Attempts: 1, Headless: true,
 	})
