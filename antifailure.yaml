@@ -1127,6 +1127,12 @@ policy:
   # This is an availability smoke with no timing baseline. An observed error
   # rate breach must fail dogfood rather than leave a warning beside success.
   load_regression: fail
+  # The search for leaked keys only warns about these three, or ignores them, for
+  # a project that has not chosen. The check it replaces here failed on all three.
+  security:
+    security.secret_exposure.private_key_in_test: fail
+    security.secret_exposure.public_identifier: fail
+    security.secret_exposure.not_checked: fail
 
 load:
   enabled: true
