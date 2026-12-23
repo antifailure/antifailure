@@ -1,0 +1,32 @@
+
+ RUN  v5.1.2 /work/js
+
+ ❯ v/sum.vtest.ts (2 tests | 1 failed) 20ms
+   × adds two numbers 17ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  v/sum.vtest.ts > adds two numbers
+AssertionError: expected 2 to be 3 // Object.is equality
+
+- Expected
++ Received
+
+- 3
++ 2
+
+ ❯ v/sum.vtest.ts:2:42
+      1| import {test,expect} from 'vitest';
+      2| test('adds two numbers',()=>{expect(1+1).toBe(3)});
+       |                                          ^
+      3| test('ok',()=>{});
+      4|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 1 passed (2)
+   Start at  17:39:56
+   Duration  2.17s (import 48%, transform 43%, tests 5%, worker 4%)
+

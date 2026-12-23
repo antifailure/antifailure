@@ -20,6 +20,8 @@ const allowedExact = [
   'NPM_CONFIG_CACHE', 'PNPM_HOME', 'BUN_INSTALL',
   'CARGO_HOME', 'RUSTUP_HOME', 'RUSTFLAGS',
   'VIRTUAL_ENV', 'PIP_CACHE_DIR',
+  // Where Playwright keeps its browsers. Its own container image sets it.
+  'PLAYWRIGHT_BROWSERS_PATH',
   'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME',
   // The Windows names. They are harmless on other systems, where nothing sets
   // them, and a Windows toolchain cannot start without them.

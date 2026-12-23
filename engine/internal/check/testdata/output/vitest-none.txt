@@ -1,0 +1,8 @@
+
+ RUN  v5.1.2 /work/js
+
+No test files found, exiting with code 0
+
+include: none/*.ts
+exclude:  **/node_modules/**, **/.git/**
+

@@ -1,0 +1,29 @@
+  console.log
+    noise
+
+      at Object.log (j/cart.jtest.js:1:58)
+
+FAIL j/cart.jtest.js
+  ● cart › keeps the total
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 1
+
+      Object {
+    -   "a": 2,
+    +   "a": 1,
+      }
+
+    [0m[31m[1m>[22m[39m[90m 1 |[39m describe([32m'cart'[39m[33m,[39m()[33m=>[39m{test([32m'keeps the total'[39m[33m,[39m()[33m=>[39m{console[33m.[39mlog([32m'noise'[39m)[33m;[39mexpect({a[33m:[39m[35m1[39m})[33m.[39mtoEqual({a[33m:[39m[35m2[39m})})[33m;[39mtest([32m'ok'[39m[33m,[39m()[33m=>[39m{})})[33m;[39m
+     [90m   |[39m                                                                                     [31m[1m^[22m[39m
+     [90m 2 |[39m[0m
+
+      at Object.toEqual (j/cart.jtest.js:1:85)
+
+Test Suites: 1 failed, 1 total
+Tests:       1 failed, 1 passed, 2 total
+Snapshots:   0 total
+Time:        3.969 s
+Ran all test suites.

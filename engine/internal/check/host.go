@@ -80,7 +80,7 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 	if cmd.ProcessState == nil {
 		return outcome{blocked: fmt.Sprintf("could not read the exit status of %s: %v", s.Command, waitErr)}
 	}
-	return outcome{exitCode: cmd.ProcessState.ExitCode(), output: out.String(), seam: out.seam()}
+	return outcome{exitCode: cmd.ProcessState.ExitCode(), signal: signalOf(cmd.ProcessState), output: out.String(), seam: out.seam()}
 }
 
 // resolveCwd turns a check's working directory into a real path inside the

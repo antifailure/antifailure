@@ -1,0 +1,7 @@
+--- FAIL: TestTotal (0.00s)
+    --- FAIL: TestTotal/with_tax (0.00s)
+        a_test.go:3: total is 2, want 3
+FAIL
+FAIL	x/a	0.412s
+ok  	x/b	0.685s
+FAIL
