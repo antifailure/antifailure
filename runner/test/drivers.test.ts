@@ -1153,7 +1153,7 @@ test('never 1: a program that contradicts itself after a silence is failed, not 
   assert.equal(declared!.outcome.verdict, 'fail', declared!.outcome.detail);
   assert.equal(declared!.outcome.cause, 'expectation-not-met', declared!.outcome.detail);
   assert.match(declared!.outcome.detail, /showed "rollback started", which this workflow says the program must never show/);
-  assert.ok(declared!.outcome.reproduction.includes('Must never show: rollback started'),
+  assert.ok(declared!.outcome.reproduction.includes('Must never show: "rollback started"'),
     `the reproduction does not say what must never show: ${declared!.outcome.reproduction.join(' | ')}`);
 
   // The control: the same program with nothing declared is still accepted on
@@ -1625,7 +1625,7 @@ test('a failed terminal workflow carries steps a person can follow', async () =>
       args: [fixture('menu-tui.mjs')],
       screen: { rows: 12, cols: 50 },
       input: ['<down>', '<enter>'],
-      expect: ['"Forty posts are live."'],
+      expect: ['"Forty posts are live."', 'Published'],
     }],
   });
   const outcome = results[0]!.outcome;
@@ -1636,7 +1636,11 @@ test('a failed terminal workflow carries steps a person can follow', async () =>
     `the invocation and the terminal size are missing:\n${how}`);
   assert.match(how, /2\. Press down/);
   assert.match(how, /3\. Press enter/);
-  assert.match(how, /Expected: "Forty posts are live\."/);
+  // Each expectation on its own, because each is judged on its own: joined with
+  // a space these read as the one sentence `"Forty posts are live." Published`.
+  // The quoted one keeps its own quotes rather than gaining escaped ones.
+  assert.ok(outcome.reproduction.includes('Expected: "Forty posts are live.", "Published"'),
+    `the expectations are not listed one by one:\n${how}`);
   assert.match(how, /Got: /);
   // A grid of cells is a picture rather than an instruction, and the report
   // writes one entry per line where its columns would stop lining up. The

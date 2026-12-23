@@ -11,7 +11,8 @@ import { BrowserHost, Session, clipReported } from './browser.ts';
 import { signIn, credentialsOf, type Persona, type Page } from './login.ts';
 import type { InboxSource } from './inbox.ts';
 import {
-  DeterministicPlanner, failureSentence, freshIdentity, judgeAll, notFound, observed, undecidedAdvice, unmatchable,
+  DeterministicPlanner, failureSentence, freshIdentity, judgeAll, listExpectations, notFound, observed,
+  undecidedAdvice, unmatchable,
   type Action, type Identity, type Planner, type Snapshot, type Workflow,
 } from './workflow.ts';
 import { Observation, reduceURL, hideQuoted, scrubReported, type ObservedRequest } from './observe.ts';
@@ -861,7 +862,7 @@ function reproduction(
   return [
     `Bring the environment up with af up, then follow these:`,
     ...steps.map((s, i) => `${i + 1}. ${s}`),
-    `Expected: ${workflow.expect.join(' ')}`,
+    `Expected: ${listExpectations(workflow.expect)}`,
     `Got: ${outcome.detail}`,
   ];
 }
