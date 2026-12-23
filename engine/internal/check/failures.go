@@ -72,7 +72,7 @@ var (
 	tapEscape  = regexp.MustCompile(`\\([\\#])`)
 	notKept    = regexp.MustCompile(`(?m)^\[\.\.\. \d+ bytes not kept \.\.\.\]$`)
 	testNamed  = regexp.MustCompile(`(?i)\b(?:tests?|specs?|jest|vitest|pytest|mocha)\b`)
-	tapSkipped = regexp.MustCompile(`(?i) # (?:SKIP|TODO)\b`)
+	tapSkipped = regexp.MustCompile(`(?i) # (?:skip|todo)\b`)
 )
 
 // plain is text without what a terminal reads and a person does not see.

@@ -64,7 +64,7 @@ func TestFailures_OtherToolsAreLeftToTheTail(t *testing.T) {
 		"/work/a.js\n  1:1  error  Unexpected var  no-var\n\n✖ 3 problems (3 errors, 0 warnings)\n",
 		"src/a.ts(3,1): error TS2322: Type 'string' is not assignable to type 'number'.\n",
 		"PASS j/cart.test.js\n  ● Console\n\n    console.log\n      noise\n",
-		"not ok 4 - later # TODO not written\n",
+		"not ok 4 - later # todo not written\n",
 	} {
 		require.Empty(t, failuresIn(out), "%q", out)
 	}
