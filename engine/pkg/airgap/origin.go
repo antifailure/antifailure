@@ -20,6 +20,11 @@ import (
 // sent to, and at most hops times. Any other redirect is the answer: the caller
 // gets the 3xx itself, and nothing is asked of the place it names. With hops 0
 // every first answer is the answer.
+//
+// Another place is any other scheme, name or port: https instead of http, a
+// second port of the same machine, and localhost beside 127.0.0.1. Names are
+// compared and not the addresses behind them, so this keeps a request at the
+// name it was sent to and does not say what that name leads to.
 func SameOriginClient(site Site, timeout time.Duration, hops int) *http.Client {
 	c := Client(site, timeout)
 	c.CheckRedirect = func(next *http.Request, via []*http.Request) error {
