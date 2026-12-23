@@ -69,7 +69,9 @@ export interface AssertionFacts {
   familyName: string | null
   /** Group claim values, for the group-to-role mapping. */
   groups: string[]
-  /** When this assertion stops being replayable, for the cache. */
+  /** Conditions/@NotOnOrAfter. The assertion is still accepted for the
+   *  connection's clock skew past this, so the replay cache has to remember it
+   *  until this plus the skew, not until this. */
   notOnOrAfter: Date
   /** What the provider says about how long the session may last, when it says
    *  anything. A provider that states a session lifetime is stating policy, and
