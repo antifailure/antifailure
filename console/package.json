@@ -9,7 +9,7 @@
     "build": "next build",
     "test": "ls lib/*.test.ts > /dev/null && node --test lib/*.test.ts test/layout.test.mjs",
     "typecheck": "tsc --noEmit",
-    "test:layout": "node test/layout.mjs && node test/steady.mjs"
+    "test:layout": "node test/layout.mjs && node test/steady.mjs && node test/unread-session.mjs"
   },
   "dependencies": {
     "@antifailure/website": "file:../web/packages/website",
