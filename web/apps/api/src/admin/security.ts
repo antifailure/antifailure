@@ -1138,14 +1138,33 @@ const EXPORT_FIELDS = [
 
 /** One field of one CSV row. RFC 4180 quoting: a field containing a quote, a
  *  comma or a newline is quoted and its quotes are doubled. Written out rather
- *  than reached for from a package, because this is the whole of it. */
+ *  than reached for from a package, because this is the whole of it.
+ *
+ *  EVERY CELL IS TEXT, NEVER A FORMULA. A spreadsheet reads a cell beginning
+ *  with an equals sign, a plus, a minus or an at sign as something to
+ *  evaluate, and RFC 4180 quoting does not change that: the quotes are the
+ *  file's and the formula is the cell's. This file is opened in a spreadsheet
+ *  by the two roles that may export it, and one of its columns is the actor,
+ *  which for a failed sign-in is the address the attempt named. So a field
+ *  that starts with one of those characters is written with a leading
+ *  apostrophe, which every spreadsheet reads as "this is text". Tab and
+ *  carriage return are in the list because a spreadsheet skips them and then
+ *  reads what is behind. A spreadsheet set to split on semicolons, as it is in
+ *  many locales, starts a cell after every semicolon, so the same apostrophe
+ *  goes after a semicolon inside a field when one of those characters follows.
+ *
+ *  The JSON export is untouched and is the one to verify hashes against. Here
+ *  only a value holding one of those characters at the start or after a
+ *  semicolon differs from the chain, by those apostrophes, and no sequence
+ *  number, timestamp, action, hash or detail ever does. */
 function csvField(value: unknown): string {
-  const text =
+  const raw =
     value === null || value === undefined
       ? ''
       : typeof value === 'string'
         ? value
         : JSON.stringify(value)
+  const text = raw.replace(/(^|;)(?=[=+\-@\t\r])/g, "$1'")
   return /["\n\r,]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 
