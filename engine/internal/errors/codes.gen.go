@@ -1987,7 +1987,7 @@ var catalog = map[Code]Entry{
 		Code:      AFMSK008,
 		Area:      "MSK",
 		Message:   "The columns {columns} hold free text and have no masking rule.",
-		NextStep:  "Add a masking rule for each column. If a column never holds personal data, allowlist it.",
+		NextStep:  "Give each column a rule. One you have reviewed and found to hold no personal data takes preserve, with a why that says so.",
 		Docs:      "concepts/masking",
 		Retryable: false,
 		ExitCode:  ExitVerification,
