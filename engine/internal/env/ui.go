@@ -134,7 +134,8 @@ func (o *Orchestrator) inspectUI(
 func refusals(decisions []local.Decision, since time.Time) []uiinspect.Refusal {
 	var out []uiinspect.Refusal
 	for _, d := range decisions {
-		if !d.Allowed && d.Mode == string(schema.ModeBlock) && !d.At.Before(since) {
+		// A host kept from the page did not make the server fail.
+		if !d.Browser && !d.Allowed && d.Mode == string(schema.ModeBlock) && !d.At.Before(since) {
 			out = append(out, uiinspect.Refusal{Host: d.Host, At: d.At})
 		}
 	}

@@ -708,6 +708,30 @@ With ` + "`" + `sandbox` + "`" + `, your app only holds a placeholder. The proxy
 key that ` + "`" + `credential` + "`" + ` names. ` + "`" + `sandbox` + "`" + ` and ` + "`" + `emulate` + "`" + ` need a rule of their own and
 are refused as the default.
 
+## The test browser
+
+The browser that runs your workflows follows the same rules. It opens your
+application directly. Everything else a page asks for goes through the proxy.
+
+A workflow that signs in on another company's page needs a rule for that page:
+
+` + "`" + "`" + "`" + `yaml
+egress:
+  default: block
+  rules:
+    - host: login.example.com
+      mode: allow
+      note: "the sign in page our workflow uses"
+` + "`" + "`" + "`" + `
+
+Without it the workflow fails, and its result names the host and the rule to add.
+A host that a page asked for and no workflow needed, such as a font, is a warning.
+Add it with ` + "`" + `mode: block` + "`" + ` to stop hearing about it.
+
+In ` + "`" + `sandbox` + "`" + ` mode the browser reaches the provider without the sandbox key, because
+your customers' browsers do not have it. The names your services use for each other,
+such as ` + "`" + `http://api:4000` + "`" + `, do not work in a page.
+
 ## Check a rule
 
 ` + "`" + "`" + "`" + `sh
@@ -11453,6 +11477,15 @@ access and nothing more.
 ` + "`" + `af status` + "`" + ` reports the applied size off the pod the cluster is running rather
 than off the spec that was sent, because a runtime that echoed the request back
 would agree with the manifest whether or not anything was applied.
+
+## The test browser
+
+The browser that runs your workflows reaches other sites through the environment's
+sidecar, so it follows the same egress rules as your services. ` + "`" + `af` + "`" + ` opens that path
+with an exec, so its account needs the ` + "`" + `create` + "`" + ` verb on ` + "`" + `pods/exec` + "`" + ` in the
+environment's namespace. Without it the browser reaches your application and nothing
+else, and ` + "`" + `af` + "`" + ` says so while it runs. The report cannot count what the browser
+reached on a cluster, for the reason ` + "`" + `af net log` + "`" + ` cannot show it.
 
 ## Teardown
 

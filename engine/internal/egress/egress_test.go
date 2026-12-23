@@ -164,3 +164,40 @@ func TestObserve_NamesTheHostsNothingLookedInside(t *testing.T) {
 	require.Equal(t, []string{"af.servicebus.windows.net"}, c.StreamHosts,
 		"the broker connected to twice is named once, and the HTTPS host is not named at all")
 }
+
+// The browser's requests are counted with everything else, and judged on their own.
+func TestTheBrowsersHostsAreCountedAndOnlyWarn(t *testing.T) {
+	policy := report.Policy{EgressSurprise: report.LevelFail}
+	decisions := []local.Decision{
+		{Host: "login.example.test", Mode: "allow", Rule: "login.example.test", Allowed: true, Browser: true},
+		{Host: "fonts.example.test", Mode: "block", Browser: true},
+		{Host: "ads.example.test", Mode: "block", Rule: "ads.example.test", Browser: true},
+		{Host: "pay.example.test", Mode: "sandbox", Rule: "pay.example.test", Allowed: true, Browser: true},
+	}
+	e := egress.Summarise(decisions)
+	require.Equal(t, 2, e.Allowed)
+	require.Equal(t, 2, e.Refused)
+	require.Empty(t, e.Surprises)
+	require.Equal(t, []string{"fonts.example.test"}, e.BrowserSurprises)
+	require.Zero(t, e.Unsubstituted, "a browser holds no credential, so none of the application's left with it")
+	require.Zero(t, egress.Observe(decisions).SandboxUnsubstituted)
+
+	f := egress.Finding(e, policy)
+	require.NotNil(t, f)
+	require.Equal(t, report.LevelWarn, f.Level)
+	require.Contains(t, f.Fix, "{ host: fonts.example.test, mode: allow }")
+	require.Nil(t, egress.Finding(e, report.Policy{EgressSurprise: report.LevelIgnore}))
+	run := report.Run{Egress: e, Findings: []report.Finding{*f}}
+	require.Contains(t, run.Markdown(), "Outbound: 2 allowed, 2 refused")
+	require.Contains(t, run.Markdown(), "host: fonts.example.test, mode: allow")
+
+	// A service that asks for the same host is the failure it always was.
+	e = egress.Summarise(append(decisions, local.Decision{Host: "fonts.example.test", Mode: "block"}))
+	require.Equal(t, []string{"fonts.example.test"}, e.Surprises)
+	require.Empty(t, e.BrowserSurprises)
+	require.Equal(t, report.LevelFail, egress.Finding(e, policy).Level)
+
+	// Beside another host of a service's, it is still named.
+	e = egress.Summarise(append(decisions[:4:4], local.Decision{Host: "api.example.test", Mode: "block"}))
+	require.Contains(t, egress.Finding(e, policy).Detail, "asked the test browser for fonts.example.test")
+}

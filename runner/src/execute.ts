@@ -10,6 +10,7 @@ import { availableParallelism } from 'node:os';
 import { BrowserHost, Session, clipReported } from './browser.ts';
 import { signIn, credentialsOf, type Persona, type Page } from './login.ts';
 import type { InboxSource } from './inbox.ts';
+import { refusedSentence } from './gate.ts';
 import {
   DeterministicPlanner, failureSentence, freshIdentity, judgeAll, notFound, observed, unmatchable,
   type Action, type Identity, type Planner, type Snapshot, type Workflow,
@@ -26,7 +27,8 @@ import { concurrencyFor, schedule, type Task } from './pool.ts';
 /** The part of a browser session one attempt uses. Everything a run needs from
  *  Session and nothing more, so a test can hand in a fake browser that has these
  *  four members and nothing else. */
-export type SessionLike = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 'markSignedIn'>;
+export type SessionLike = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 'markSignedIn'>
+  & Partial<Pick<Session, 'refusedHosts'>>;
 
 /** Everything one run needs. */
 export interface Job {
@@ -263,6 +265,8 @@ async function runOne(
   // is scrubbed by everything any attempt's sign in held or minted, including
   // values minted after the attempt's own steps were written.
   const attemptSecrets: string[][] = [];
+  // The hosts the egress rules kept any attempt from.
+  const refused = new Set<string>();
 
   const total = job.attempts ?? 2;
   // The time budget covers the whole workflow, retries included, because it is
@@ -353,6 +357,7 @@ async function runOne(
       });
     } finally {
       if (session) {
+        for (const h of session.refusedHosts?.() ?? []) refused.add(h);
         // Collected before the close, while the session still holds what it reached.
         observed.reached(marks.signedIn ? session.reached() : []);
         evidence = await session.close(artifactName(workflow, assignment, attempt), { interrupted })
@@ -374,7 +379,10 @@ async function runOne(
     }
   }
 
-  const outcome = classify(attempts);
+  const judged = classify(attempts);
+  // A workflow that signs in on an outside page fails on whatever it did not find
+  // there. The reason is the rules, so the result has to say so.
+  const outcome = judged.verdict === 'pass' ? judged : { ...judged, detail: judged.detail + refusedSentence([...refused].sort()) };
   // The agent has a verdict now, so the watcher's pane can settle from live to
   // ended and show it. This is the last event an agent sends.
   sink.agent(desc, 'ended', outcome.verdict);
