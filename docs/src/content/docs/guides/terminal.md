@@ -116,7 +116,7 @@ expect:
 ```
 
 Prefer that form for a terminal. An unquoted sentence passes only when the
-screen [says it in the same words](/docs/guides/workflows#quote-a-sentence-the-page-either-shows-or-does-not),
+screen [says it in the same words](/docs/guides/workflows#say-what-must-be-true),
 and a program that has not exited is watched for its whole time budget while its
 expectations are not met.
 
