@@ -710,6 +710,1307 @@
       ]
     },
     {
+      "name": "a path that can be read under two rules is refused",
+      "egress": {
+        "default": "block",
+        "rules": [
+          {
+            "host": "app.test",
+            "mode": "allow"
+          },
+          {
+            "host": "app.test",
+            "mode": "block",
+            "paths": [
+              "/v1/charges"
+            ]
+          },
+          {
+            "host": "app.test",
+            "mode": "mock",
+            "paths": [
+              "/v1/mail"
+            ],
+            "fixtures": "fixtures/mail"
+          },
+          {
+            "host": "open.test",
+            "mode": "allow",
+            "paths": [
+              "/public",
+              "/bucket//key",
+              "/my%20files",
+              "/a;b"
+            ]
+          },
+          {
+            "host": "tie.test",
+            "mode": "sandbox",
+            "rate_limit": "1/s",
+            "credential": "A"
+          },
+          {
+            "host": "tie.test",
+            "mode": "sandbox",
+            "paths": [
+              "/v1/bulk"
+            ],
+            "rate_limit": "100/s",
+            "credential": "B"
+          },
+          {
+            "host": "rank.test",
+            "mode": "allow",
+            "paths": [
+              "/V1",
+              "/a-long-other-path"
+            ]
+          },
+          {
+            "host": "rank.test",
+            "mode": "block",
+            "paths": [
+              "/v1/charges"
+            ]
+          },
+          {
+            "host": "*.wide.test",
+            "mode": "block",
+            "paths": [
+              "/v1/charges"
+            ]
+          },
+          {
+            "host": "a.wide.test",
+            "mode": "allow",
+            "paths": [
+              "/"
+            ]
+          },
+          {
+            "host": "none.test",
+            "mode": "allow"
+          },
+          {
+            "host": "rival.test",
+            "mode": "allow",
+            "paths": [
+              "/V1",
+              "/a-long%20other-path"
+            ]
+          },
+          {
+            "host": "rival.test",
+            "mode": "block",
+            "paths": [
+              "/v1/charges"
+            ]
+          },
+          {
+            "host": "near.test",
+            "mode": "block",
+            "paths": [
+              "/v1/a%20b",
+              "/v1"
+            ]
+          },
+          {
+            "host": "near.test",
+            "mode": "allow",
+            "paths": [
+              "/V1"
+            ]
+          }
+        ]
+      },
+      "requests": [
+        {
+          "request": {
+            "host": "app.test",
+            "path": "//v1/charges",
+            "string": "GET http://app.test//v1/charges"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path //v1/charges can be read in more than one way, and the readings fall under different rules: the rule for app.test (allow) and the rule for app.test with the path /v1/charges (block). It is refused, because the service may read it another way than the rules do. Send it in its plain form, such as /v1/charges."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 1,
+              "specificity": 1048620,
+              "why": "the host matches exactly and the path is under /v1/charges"
+            },
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "/x/../v1/./charges/1",
+            "string": "GET http://app.test/x/../v1/./charges/1"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path /x/../v1/./charges/1 can be read in more than one way, and the readings fall under different rules: the rule for app.test (allow) and the rule for app.test with the path /v1/charges (block). It is refused, because the service may read it another way than the rules do. Send it in its plain form, such as /v1/charges/1."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 1,
+              "specificity": 1048620,
+              "why": "the host matches exactly and the path is under /v1/charges"
+            },
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "/v1/%63harges",
+            "string": "GET http://app.test/v1/%63harges"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The rule for app.test decided block because the host matches exactly and the path is under /v1/charges."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 1,
+              "specificity": 1048620,
+              "why": "the host matches exactly and the path is under /v1/charges"
+            },
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "/x/%252e%252E/v1/charges",
+            "string": "GET http://app.test/x/%252e%252E/v1/charges"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path /x/%252e%252E/v1/charges can be read in more than one way, and the readings fall under different rules: the rule for app.test (allow) and the rule for app.test with the path /v1/charges (block). It is refused, because the service may read it another way than the rules do. Send it in its plain form, such as /v1/charges."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 1,
+              "specificity": 1048620,
+              "why": "the host matches exactly and the path is under /v1/charges"
+            },
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "/v1\\charges",
+            "string": "GET http://app.test/v1\\charges"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path /v1%5Ccharges can be read in more than one way, and the readings fall under different rules: the rule for app.test (allow) and the rule for app.test with the path /v1/charges (block). It is refused, because the service may read it another way than the rules do. Send it in its plain form, such as /v1/charges."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 1,
+              "specificity": 1048620,
+              "why": "the host matches exactly and the path is under /v1/charges"
+            },
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "/x/..;/v1;a=b/charges;c",
+            "string": "GET http://app.test/x/..;/v1;a=b/charges;c"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path /x/..;/v1;a=b/charges;c can be read in more than one way, and the readings fall under different rules: the rule for app.test (allow) and the rule for app.test with the path /v1/charges (block). It is refused, because the service may read it another way than the rules do. Send it in its plain form, such as /v1/charges."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 1,
+              "specificity": 1048620,
+              "why": "the host matches exactly and the path is under /v1/charges"
+            },
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "/v1//../charges",
+            "string": "GET http://app.test/v1//../charges"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path /v1//../charges can be read in more than one way, and the readings fall under different rules: the rule for app.test (allow) and the rule for app.test with the path /v1/charges (block). It is refused, because the service may read it another way than the rules do. Send it in its plain form, such as /charges."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 1,
+              "specificity": 1048620,
+              "why": "the host matches exactly and the path is under /v1/charges"
+            },
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "/v1//mail",
+            "string": "GET http://app.test/v1//mail"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path /v1//mail can be read in more than one way, and the readings fall under different rules: the rule for app.test (allow) and the rule for app.test with the path /v1/mail (mock). It is refused, because the service may read it another way than the rules do. Send it in its plain form, such as /v1/mail."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 2,
+              "specificity": 1048608,
+              "why": "the host matches exactly and the path is under /v1/mail"
+            },
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "/v1//customers",
+            "string": "GET http://app.test/v1//customers"
+          },
+          "decision": {
+            "mode": "allow",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": true,
+            "reason": "The rule for app.test decided allow because the host matches exactly."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "/caf%C3%A9/100%",
+            "string": "GET http://app.test/caf%C3%A9/100%"
+          },
+          "decision": {
+            "mode": "allow",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": true,
+            "reason": "The rule for app.test decided allow because the host matches exactly."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "open.test",
+            "path": "/public/../private",
+            "string": "GET http://open.test/public/../private"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "open.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path /public/../private can be read in more than one way, and the readings fall under different rules: the rule for open.test with the path /public (allow) and the default (block). It is refused, because the service may read it another way than the rules do. Send it in its plain form, such as /private."
+          },
+          "chain": [
+            {
+              "host": "open.test",
+              "index": 3,
+              "specificity": 1048624,
+              "why": "the host matches exactly and the path is under /public"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "open.test",
+            "path": "/public/a%2Fb",
+            "string": "GET http://open.test/public/a%2Fb"
+          },
+          "decision": {
+            "mode": "allow",
+            "rule_host": "open.test",
+            "matched": true,
+            "allowed": true,
+            "reason": "The rule for open.test decided allow because the host matches exactly and the path is under /public."
+          },
+          "chain": [
+            {
+              "host": "open.test",
+              "index": 3,
+              "specificity": 1048624,
+              "why": "the host matches exactly and the path is under /public"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "open.test",
+            "path": "/bucket//key",
+            "string": "GET http://open.test/bucket//key"
+          },
+          "decision": {
+            "mode": "allow",
+            "rule_host": "open.test",
+            "matched": true,
+            "allowed": true,
+            "reason": "The rule for open.test decided allow because the host matches exactly and the path is under /bucket//key."
+          },
+          "chain": [
+            {
+              "host": "open.test",
+              "index": 3,
+              "specificity": 1048624,
+              "why": "the host matches exactly and the path is under /bucket//key"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "open.test",
+            "path": "/bucket/key",
+            "string": "GET http://open.test/bucket/key"
+          },
+          "decision": {
+            "mode": "block",
+            "matched": false,
+            "allowed": false,
+            "reason": "No rule matches open.test, and the default is block. Add an egress rule for it if the environment should reach it."
+          },
+          "chain": [],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "/v1;a%2Fb/charges",
+            "string": "GET http://app.test/v1;a%2Fb/charges"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path /v1;a%2Fb/charges can be read in more than one way, and the readings fall under different rules: the rule for app.test (allow) and the rule for app.test with the path /v1/charges (block). It is refused, because the service may read it another way than the rules do. Send it in its plain form, such as /v1/charges."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 1,
+              "specificity": 1048620,
+              "why": "the host matches exactly and the path is under /v1/charges"
+            },
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "/v1/charges;%2F..%2Fpublic",
+            "string": "GET http://app.test/v1/charges;%2F..%2Fpublic"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path /v1/charges;%2F..%2Fpublic can be read in more than one way, and the readings fall under different rules: the rule for app.test (allow) and the rule for app.test with the path /v1/charges (block). It is refused, because the service may read it another way than the rules do. Send it in its plain form, such as /v1/charges."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 1,
+              "specificity": 1048620,
+              "why": "the host matches exactly and the path is under /v1/charges"
+            },
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "/v1/q%252Fw/../%2563harges",
+            "string": "GET http://app.test/v1/q%252Fw/../%2563harges"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path /v1/q%252Fw/../%2563harges can be read in more than one way, and the readings fall under different rules: the rule for app.test (allow) and the rule for app.test with the path /v1/charges (block). It is refused, because the service may read it another way than the rules do. Send it in its plain form, such as /v1/q/charges."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 1,
+              "specificity": 1048620,
+              "why": "the host matches exactly and the path is under /v1/charges"
+            },
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "/v1%2Fcharges",
+            "string": "GET http://app.test/v1%2Fcharges"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The rule for app.test decided block because the host matches exactly and the path is under /v1/charges."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 1,
+              "specificity": 1048620,
+              "why": "the host matches exactly and the path is under /v1/charges"
+            },
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "/v1/%25252563harges",
+            "string": "GET http://app.test/v1/%25252563harges"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path /v1/%25252563harges has more readings than can be checked. It is refused, because the service may read it another way than the rules do. Send it in its plain form, such as /v1/%63harges."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "//v1/charges/café \u003cb\u003e\n",
+            "string": "GET http://app.test//v1/charges/café \u003cb\u003e\n"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path //v1/charges/caf%C3%A9%20%3Cb%3E%0A can be read in more than one way, and the readings fall under different rules: the rule for app.test (allow) and the rule for app.test with the path /v1/charges (block). It is refused, because the service may read it another way than the rules do. Send it in its plain form, such as /v1/charges/caf%C3%A9%20%3Cb%3E%0A."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 1,
+              "specificity": 1048620,
+              "why": "the host matches exactly and the path is under /v1/charges"
+            },
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "/%EF%BB%BF/%FF%C3/x",
+            "string": "GET http://app.test/%EF%BB%BF/%FF%C3/x"
+          },
+          "decision": {
+            "mode": "allow",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": true,
+            "reason": "The rule for app.test decided allow because the host matches exactly."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "open.test",
+            "path": "/public/..;%2Fpublic/private",
+            "string": "GET http://open.test/public/..;%2Fpublic/private"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "open.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path /public/..;%2Fpublic/private can be read in more than one way, and the readings fall under different rules: the rule for open.test with the path /public (allow) and the default (block). It is refused, because the service may read it another way than the rules do. Send it in its plain form, such as /private."
+          },
+          "chain": [
+            {
+              "host": "open.test",
+              "index": 3,
+              "specificity": 1048624,
+              "why": "the host matches exactly and the path is under /public"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "open.test",
+            "path": "/my files/1",
+            "string": "GET http://open.test/my files/1"
+          },
+          "decision": {
+            "mode": "allow",
+            "rule_host": "open.test",
+            "matched": true,
+            "allowed": true,
+            "reason": "The rule for open.test decided allow because the host matches exactly and the path is under /my files."
+          },
+          "chain": [
+            {
+              "host": "open.test",
+              "index": 3,
+              "specificity": 1048624,
+              "why": "the host matches exactly and the path is under /my files"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "open.test",
+            "path": "/my%20files",
+            "string": "GET http://open.test/my%20files"
+          },
+          "decision": {
+            "mode": "allow",
+            "rule_host": "open.test",
+            "matched": true,
+            "allowed": true,
+            "reason": "The rule for open.test decided allow because the host matches exactly and the path is under /my files."
+          },
+          "chain": [
+            {
+              "host": "open.test",
+              "index": 3,
+              "specificity": 1048624,
+              "why": "the host matches exactly and the path is under /my files"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "tie.test",
+            "path": "/v1/bulk/../charges",
+            "string": "GET http://tie.test/v1/bulk/../charges"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "tie.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path /v1/bulk/../charges can be read in more than one way, and the readings fall under different rules: the rule for tie.test with the path /v1/bulk (sandbox) and the rule for tie.test (sandbox). It is refused, because the service may read it another way than the rules do. Send it in its plain form, such as /v1/charges."
+          },
+          "chain": [
+            {
+              "host": "tie.test",
+              "index": 5,
+              "specificity": 1048608,
+              "why": "the host matches exactly and the path is under /v1/bulk"
+            },
+            {
+              "host": "tie.test",
+              "index": 4,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "tie.test",
+            "path": "/v1/bulk//a",
+            "string": "GET http://tie.test/v1/bulk//a"
+          },
+          "decision": {
+            "mode": "sandbox",
+            "rule_host": "tie.test",
+            "rate_limit": "100/s",
+            "credential": "B",
+            "matched": true,
+            "allowed": true,
+            "reason": "The rule for tie.test decided sandbox because the host matches exactly and the path is under /v1/bulk."
+          },
+          "chain": [
+            {
+              "host": "tie.test",
+              "index": 5,
+              "specificity": 1048608,
+              "why": "the host matches exactly and the path is under /v1/bulk"
+            },
+            {
+              "host": "tie.test",
+              "index": 4,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "tie.test",
+            "path": "/V1/bulk",
+            "string": "GET http://tie.test/V1/bulk"
+          },
+          "decision": {
+            "mode": "sandbox",
+            "rule_host": "tie.test",
+            "rate_limit": "1/s",
+            "credential": "A",
+            "matched": true,
+            "allowed": true,
+            "reason": "The rule for tie.test decided sandbox because the host matches exactly."
+          },
+          "chain": [
+            {
+              "host": "tie.test",
+              "index": 4,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "/V1/Charges/1",
+            "string": "GET http://app.test/V1/Charges/1"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path /V1/Charges/1 differs only in letter case from /v1/charges, which the rule for app.test sets to block. It is refused, because many services do not tell the two apart. If they are different paths there, name this one in a rule of its own."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "//V1/%43harges",
+            "string": "GET http://app.test//V1/%43harges"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path //V1/%43harges differs only in letter case from /v1/charges, which the rule for app.test sets to block. It is refused, because many services do not tell the two apart. If they are different paths there, name this one in a rule of its own."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "/v1/charges%3Fa=b",
+            "string": "GET http://app.test/v1/charges%3Fa=b"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path /v1/charges%3Fa=b can be read in more than one way, and the readings fall under different rules: the rule for app.test (allow) and the rule for app.test with the path /v1/charges (block). It is refused, because the service may read it another way than the rules do. Send it in its plain form, such as /v1/charges."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 1,
+              "specificity": 1048620,
+              "why": "the host matches exactly and the path is under /v1/charges"
+            },
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "/v1/charges%2523",
+            "string": "GET http://app.test/v1/charges%2523"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path /v1/charges%2523 can be read in more than one way, and the readings fall under different rules: the rule for app.test (allow) and the rule for app.test with the path /v1/charges (block). It is refused, because the service may read it another way than the rules do. Send it in its plain form, such as /v1/charges."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 1,
+              "specificity": 1048620,
+              "why": "the host matches exactly and the path is under /v1/charges"
+            },
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "//host/v1/charges",
+            "string": "GET http://app.test//host/v1/charges"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path //host/v1/charges can be read in more than one way, and the readings fall under different rules: the rule for app.test (allow) and the rule for app.test with the path /v1/charges (block). It is refused, because the service may read it another way than the rules do. Send it in its plain form, such as /host/v1/charges."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 1,
+              "specificity": 1048620,
+              "why": "the host matches exactly and the path is under /v1/charges"
+            },
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "/\\host\\v1/charges",
+            "string": "GET http://app.test/\\host\\v1/charges"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path /%5Chost%5Cv1/charges can be read in more than one way, and the readings fall under different rules: the rule for app.test (allow) and the rule for app.test with the path /v1/charges (block). It is refused, because the service may read it another way than the rules do. Send it in its plain form, such as /host/v1/charges."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 1,
+              "specificity": 1048620,
+              "why": "the host matches exactly and the path is under /v1/charges"
+            },
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "/v1;%2Fx/charges",
+            "string": "GET http://app.test/v1;%2Fx/charges"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path /v1;%2Fx/charges can be read in more than one way, and the readings fall under different rules: the rule for app.test (allow) and the rule for app.test with the path /v1/charges (block). It is refused, because the service may read it another way than the rules do. Send it in its plain form, such as /v1/charges."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 1,
+              "specificity": 1048620,
+              "why": "the host matches exactly and the path is under /v1/charges"
+            },
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "open.test",
+            "path": "/Public/x",
+            "string": "GET http://open.test/Public/x"
+          },
+          "decision": {
+            "mode": "block",
+            "matched": false,
+            "allowed": false,
+            "reason": "No rule matches open.test, and the default is block. Add an egress rule for it if the environment should reach it."
+          },
+          "chain": [],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "open.test",
+            "path": "/bucket/key/%41",
+            "string": "GET http://open.test/bucket/key/%41"
+          },
+          "decision": {
+            "mode": "block",
+            "matched": false,
+            "allowed": false,
+            "reason": "No rule matches open.test, and the default is block. Add an egress rule for it if the environment should reach it."
+          },
+          "chain": [],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "open.test",
+            "path": "/a/%41",
+            "string": "GET http://open.test/a/%41"
+          },
+          "decision": {
+            "mode": "block",
+            "matched": false,
+            "allowed": false,
+            "reason": "No rule matches open.test, and the default is block. Add an egress rule for it if the environment should reach it."
+          },
+          "chain": [],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "open.test",
+            "path": "/a;b",
+            "string": "GET http://open.test/a;b"
+          },
+          "decision": {
+            "mode": "allow",
+            "rule_host": "open.test",
+            "matched": true,
+            "allowed": true,
+            "reason": "The rule for open.test decided allow because the host matches exactly and the path is under /a;b."
+          },
+          "chain": [
+            {
+              "host": "open.test",
+              "index": 3,
+              "specificity": 1048624,
+              "why": "the host matches exactly and the path is under /a;b"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "rank.test",
+            "path": "/V1/charges",
+            "string": "GET http://rank.test/V1/charges"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "rank.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path /V1/charges differs only in letter case from /v1/charges, which the rule for rank.test sets to block. It is refused, because many services do not tell the two apart. If they are different paths there, name this one in a rule of its own."
+          },
+          "chain": [
+            {
+              "host": "rank.test",
+              "index": 6,
+              "specificity": 1048648,
+              "why": "the host matches exactly and the path is under /V1"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "rank.test",
+            "path": "/V1/customers",
+            "string": "GET http://rank.test/V1/customers"
+          },
+          "decision": {
+            "mode": "allow",
+            "rule_host": "rank.test",
+            "matched": true,
+            "allowed": true,
+            "reason": "The rule for rank.test decided allow because the host matches exactly and the path is under /V1."
+          },
+          "chain": [
+            {
+              "host": "rank.test",
+              "index": 6,
+              "specificity": 1048648,
+              "why": "the host matches exactly and the path is under /V1"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "a.wide.test",
+            "path": "/V1/charges",
+            "string": "GET http://a.wide.test/V1/charges"
+          },
+          "decision": {
+            "mode": "allow",
+            "rule_host": "a.wide.test",
+            "matched": true,
+            "allowed": true,
+            "reason": "The rule for a.wide.test decided allow because the host matches exactly and the path is under /."
+          },
+          "chain": [
+            {
+              "host": "a.wide.test",
+              "index": 9,
+              "specificity": 1048580,
+              "why": "the host matches exactly and the path is under /"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "b.wide.test",
+            "path": "/v1//charges",
+            "string": "GET http://b.wide.test/v1//charges"
+          },
+          "decision": {
+            "mode": "block",
+            "matched": false,
+            "allowed": false,
+            "reason": "No rule matches b.wide.test, and the default is block. Add an egress rule for it if the environment should reach it."
+          },
+          "chain": [
+            {
+              "host": "*.wide.test",
+              "index": 8,
+              "specificity": 4150,
+              "why": "the host ends in .wide.test and the path is under /v1/charges"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "none.test",
+            "path": "/a/%25252541",
+            "string": "GET http://none.test/a/%25252541"
+          },
+          "decision": {
+            "mode": "allow",
+            "rule_host": "none.test",
+            "matched": true,
+            "allowed": true,
+            "reason": "The rule for none.test decided allow because the host matches exactly."
+          },
+          "chain": [
+            {
+              "host": "none.test",
+              "index": 10,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": false
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "/%2e//0/v1/charges",
+            "string": "GET http://app.test/%2e//0/v1/charges"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path /%2e//0/v1/charges can be read in more than one way, and the readings fall under different rules: the rule for app.test (allow) and the rule for app.test with the path /v1/charges (block). It is refused, because the service may read it another way than the rules do. Send it in its plain form, such as /0/v1/charges."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 1,
+              "specificity": 1048620,
+              "why": "the host matches exactly and the path is under /v1/charges"
+            },
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "app.test",
+            "path": "/v1/mail/../Charges",
+            "string": "GET http://app.test/v1/mail/../Charges"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "app.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path /v1/mail/../Charges can be read in more than one way, and the readings fall under different rules: the rule for app.test with the path /v1/mail (mock) and the rule for app.test (block). It is refused, because the service may read it another way than the rules do. Send it in its plain form, such as /v1/Charges."
+          },
+          "chain": [
+            {
+              "host": "app.test",
+              "index": 2,
+              "specificity": 1048608,
+              "why": "the host matches exactly and the path is under /v1/mail"
+            },
+            {
+              "host": "app.test",
+              "index": 0,
+              "specificity": 1048576,
+              "why": "the host matches exactly"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "rival.test",
+            "path": "/V1/charges",
+            "string": "GET http://rival.test/V1/charges"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "rival.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path /V1/charges differs only in letter case from /v1/charges, which the rule for rival.test sets to block. It is refused, because many services do not tell the two apart. If they are different paths there, name this one in a rule of its own."
+          },
+          "chain": [
+            {
+              "host": "rival.test",
+              "index": 11,
+              "specificity": 1048656,
+              "why": "the host matches exactly and the path is under /V1"
+            }
+          ],
+          "inspects_host": true
+        },
+        {
+          "request": {
+            "host": "near.test",
+            "path": "/V1/A%20b",
+            "string": "GET http://near.test/V1/A%20b"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "near.test",
+            "matched": true,
+            "allowed": false,
+            "reason": "The path /V1/A%20b differs only in letter case from /v1/a%20b, which the rule for near.test sets to block. It is refused, because many services do not tell the two apart. If they are different paths there, name this one in a rule of its own."
+          },
+          "chain": [
+            {
+              "host": "near.test",
+              "index": 14,
+              "specificity": 1048588,
+              "why": "the host matches exactly and the path is under /V1"
+            }
+          ],
+          "inspects_host": true
+        }
+      ]
+    },
+    {
       "name": "methods and ports narrow a rule",
       "egress": {
         "default": "block",

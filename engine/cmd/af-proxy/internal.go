@@ -73,7 +73,7 @@ func (p *proxy) serveInternal(
 	// as well: an internal NAME that resolves to something outside the
 	// environment is refused by the dialer, which is the property that keeps
 	// this from being a way around the policy.
-	resp, err := p.transport.RoundTrip(outbound)
+	resp, err := roundTrip(p.transport, outbound)
 	if err != nil {
 		rec.Error = err.Error()
 		rec.Status = http.StatusBadGateway

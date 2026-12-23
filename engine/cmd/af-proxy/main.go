@@ -25,6 +25,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -561,7 +562,11 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // is visible to whoever reads it rather than silently assumed away.
 func (p *proxy) serveConnect(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
-	host, port := splitHostPort(r.Host, 443)
+	host, port, _, ok := p.sentHost(r.Host, 443, true, http.MethodConnect, "proxy")
+	if !ok {
+		http.Error(w, unclearHost, http.StatusBadRequest)
+		return
+	}
 
 	// Inside the environment, so not egress. The same reasoning as the plain
 	// path, and the tunnel is opened without reading inside it: an internal
@@ -635,7 +640,19 @@ func (p *proxy) serveConnect(w http.ResponseWriter, r *http.Request) {
 		rec.Status = http.StatusOK
 		rec.Duration = time.Since(started).String()
 		p.emit(rec)
-		p.inspectTLS(client, buffered.Reader, host)
+		// The tunnel can be to a plain port, as a websocket client opens one for ws, and
+		// then there is no handshake in it. Its requests are decided like any other.
+		d := door{host: host, port: port, via: "proxy"}
+		isTLS, isH2C, err := opening(client, buffered.Reader, 30*time.Second)
+		switch {
+		case err != nil:
+		case isTLS:
+			p.inspectTLS(client, buffered.Reader, host, port)
+		case isH2C:
+			p.serveTransparentH2C(client, buffered.Reader, d)
+		default:
+			p.serveRequests(client, buffered.Reader, d)
+		}
 		return
 	}
 
@@ -745,7 +762,25 @@ func (p *proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			http.StatusBadRequest)
 		return
 	}
-	host, port := splitHostPort(r.URL.Host, 80)
+	// The scheme says which port is dialed and whether with TLS, so it says which one is
+	// judged.
+	port, isTLS := 80, r.URL.Scheme == "https"
+	if isTLS {
+		port = 443
+	}
+	// Both before the question whether the host is inside, which an empty name would
+	// answer with yes.
+	path, ok := p.sentPath(r, policy.QuotePath(r.URL.Host), port, isTLS, "proxy")
+	if !ok {
+		http.Error(w, opaqueAddress, http.StatusBadRequest)
+		return
+	}
+	host, port, header, ok := p.sentHost(r.URL.Host, port, isTLS, r.Method, "proxy")
+	if !ok {
+		http.Error(w, unclearHost, http.StatusBadRequest)
+		return
+	}
+	r.Host, r.URL.Host = header, header
 
 	// A request for something inside the environment is not egress, whichever
 	// door it arrived through.
@@ -765,12 +800,12 @@ func (p *proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req := policy.Request{Host: host, Port: port, Method: r.Method, Path: r.URL.Path, TLS: false}
+	req := policy.Request{Host: host, Port: port, Method: r.Method, Path: path, TLS: isTLS}
 	d := p.engine.Evaluate(req)
 
 	rec := record{
 		Event: "decision", Method: r.Method, Host: host, Port: port, Path: r.URL.Path,
-		Mode: string(d.Mode), Rule: d.RuleHost, Reason: d.Reason(), Allowed: d.Allowed(),
+		TLS: isTLS, Mode: string(d.Mode), Rule: d.RuleHost, Reason: d.Reason(), Allowed: d.Allowed(),
 		Via: "proxy",
 	}
 
@@ -779,7 +814,7 @@ func (p *proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	// production must not leave an environment running unreviewed code against
 	// a copy of production data, and which HTTP library the application chose
 	// has nothing to do with that.
-	if found, scanErr := p.tripwire(r, host); scanErr != nil {
+	if found, scanErr := p.liveCredentials(r, host); scanErr != nil {
 		rec.Status = http.StatusForbidden
 		rec.Allowed = false
 		rec.Reason = "Credential inspection could not complete: " + scanErr.Error()
@@ -800,8 +835,7 @@ func (p *proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	switch d.Mode {
-	case schema.ModeCapture, schema.ModeMock, schema.ModeEmulate, schema.ModeSynth:
+	if _, ok := insideModes[d.Mode]; ok {
 		p.serveInsideTheEnvironment(w, r, req, d, &rec, started)
 		return
 	}
@@ -839,7 +873,7 @@ func (p *proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// p.transport rather than http.DefaultTransport, because the address
 	// guard hangs off its dialer and the default one has no guard at all.
-	resp, err := p.transport.RoundTrip(outbound)
+	resp, err := roundTrip(p.transport, outbound)
 	if err != nil {
 		rec.Error = err.Error()
 		rec.Status = http.StatusBadGateway
@@ -925,16 +959,7 @@ func (p *proxy) serveInsideTheEnvironment(
 	}
 	defer func() { _ = conn.Close() }()
 
-	switch d.Mode {
-	case schema.ModeCapture:
-		p.capture(conn, r, preq, d, rec)
-	case schema.ModeMock:
-		p.serveMock(conn, r, host, rec)
-	case schema.ModeEmulate:
-		p.serveEmulated(conn, r, host, d, rec)
-	case schema.ModeSynth:
-		p.serveSynth(conn, r, host, rec)
-	}
+	insideModes[d.Mode](p, conn, r, preq, d, rec)
 	rec.Duration = time.Since(started).String()
 	p.emit(*rec)
 }
@@ -974,14 +999,104 @@ func schemeOf(r policy.Request) string {
 	return "http"
 }
 
-func splitHostPort(hostport string, fallback int) (string, int) {
-	if h, p, err := net.SplitHostPort(hostport); err == nil {
-		if n, convErr := strconv.Atoi(p); convErr == nil {
-			return h, n
-		}
-		return h, fallback
+// sentHost is the host and port a client named, and the Host header to send: one name for
+// the policy, the dial and the service. Every way into the proxy goes through here.
+//
+// net/http maps a name with other letters than ASCII before it dials, so a fullwidth
+// letter or an ideographic full stop would be judged as one name and dialed as another.
+// So only a plain name or address passes, and the rest is refused and logged before the
+// policy is asked. A browser sends the plain form itself.
+func (p *proxy) sentHost(named string, port int, isTLS bool, method, via string) (string, int, string, bool) {
+	host, sentPort, header, ok := plainHost(named, port)
+	if !ok {
+		p.emit(record{
+			Event: "decision", Method: method, Host: policy.QuotePath(named), Port: port, TLS: isTLS,
+			Mode: string(schema.ModeBlock), Reason: unclearHost, Status: http.StatusBadRequest, Via: via,
+		})
 	}
-	return hostport, fallback
+	return host, sentPort, header, ok
+}
+
+const unclearHost = "Antifailure could not tell which host this request was for. Name it as a plain host name or an " +
+	"address, and write a name with other letters in its xn-- form."
+
+// plainHost splits a host from its port, and reports false for anything that is not a
+// plain host name, an IPv4 address or an IPv6 address in brackets. The host comes in its one
+// form: small letters, no brackets, and not the dot a full name may end in. Whatever picks
+// a credential or a fixture by the host compares it as it is. The header has both parts as
+// they are to be sent.
+func plainHost(named string, port int) (host string, sentPort int, header string, ok bool) {
+	named = strings.ToLower(named)
+	rest := ""
+	if strings.HasPrefix(named, "[") {
+		end := strings.IndexByte(named, ']')
+		if end < 0 {
+			return "", port, "", false
+		}
+		host, rest = named[1:end], named[end+1:]
+		ip, err := netip.ParseAddr(host)
+		if err != nil || !ip.Is6() || ip.Zone() != "" {
+			return "", port, "", false
+		}
+		host = ip.String()
+		header = "[" + host + "]"
+	} else {
+		host = named
+		if i := strings.IndexByte(named, ':'); i >= 0 {
+			host, rest = named[:i], named[i:]
+		}
+		host = strings.TrimSuffix(host, ".")
+		if !plainName(host) {
+			return "", port, "", false
+		}
+		header = host
+	}
+	if rest == "" || rest == ":" {
+		return host, port, header, true
+	}
+	n, err := strconv.ParseUint(strings.TrimPrefix(rest, ":"), 10, 16)
+	if err != nil || n == 0 || rest[0] != ':' {
+		return "", port, "", false
+	}
+	return host, int(n), header + rest, true
+}
+
+// plainName reports whether a name in small letters is made of ordinary labels. One that ends in a number
+// has to be an IPv4 address, because some resolvers read 127.1 or 0x7f.1 as one.
+func plainName(name string) bool {
+	if len(name) > 253 {
+		return false
+	}
+	last := ""
+	for _, label := range strings.Split(name, ".") {
+		if label == "" || len(label) > 63 {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '_' {
+				return false
+			}
+		}
+		last = label
+	}
+	digits, set := last, "0123456789"
+	if strings.HasPrefix(last, "0x") {
+		digits, set = last[2:], "0123456789abcdef"
+	}
+	if strings.Trim(digits, set) == "" {
+		_, err := netip.ParseAddr(name)
+		return err == nil
+	}
+	return true
+}
+
+// urlHost is a host that sentHost let through, as it stands in an address.
+func urlHost(host string) string {
+	if strings.Contains(host, ":") {
+		return "[" + host + "]"
+	}
+	return host
 }
 
 // This socket is inside the sidecar filesystem, not its shared network namespace.

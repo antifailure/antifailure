@@ -9,6 +9,7 @@ package egress
 
 import (
 	"fmt"
+	"net/http"
 	"sort"
 	"strings"
 
@@ -32,7 +33,13 @@ func Summarise(decisions []local.Decision) *report.Egress {
 	// Hosts a sandbox rule let out without replacing the credential. Kept as
 	// a set so one provider called forty times is named once.
 	leaked := map[string]bool{}
+	sockets := map[string]bool{}
 	for _, d := range decisions {
+		// The sidecar passes this answer on for a websocket and for nothing else.
+		if d.Allowed && d.Status == http.StatusSwitchingProtocols {
+			out.Sockets++
+			sockets[d.Host] = true
+		}
 		if d.Mode == "sandbox" {
 			out.Sandbox++
 			if d.Substituted {
@@ -73,6 +80,10 @@ func Summarise(decisions []local.Decision) *report.Egress {
 		out.UnsubstitutedHosts = append(out.UnsubstitutedHosts, host)
 	}
 	sort.Strings(out.UnsubstitutedHosts)
+	for host := range sockets {
+		out.SocketHosts = append(out.SocketHosts, host)
+	}
+	sort.Strings(out.SocketHosts)
 	return out
 }
 
