@@ -40,6 +40,8 @@ import {
   noVerdictsReason,
   recentRunSummary,
   reproductionText,
+  runForReport,
+  runMayStillArrive,
   runIsInFlight,
 } from "@/lib/runshapes";
 
@@ -389,7 +391,18 @@ type PrReport = {
  * the person who has to act on it. It needs no run row to exist, which is the
  * whole point: the demo repositories report here without ever writing one.
  */
-function PullRequestReport({ pr, commit }: { pr: number; commit: string | null }) {
+function PullRequestReport({
+  pr,
+  commit,
+  listed,
+  onClose,
+}: {
+  pr: number;
+  commit: string | null;
+  /** The runs list, for the time before the check has named its environment. */
+  listed: readonly Run[];
+  onClose: () => void;
+}) {
   const report = useApi<PrReport | null>(
     () => query("runs.report", { pr, ...(commit ? { commit } : {}) }),
     [pr, commit],
@@ -401,12 +414,15 @@ function PullRequestReport({ pr, commit }: { pr: number; commit: string | null }
     <Loaded state={report} skeleton={<CardSkeleton count={2} />}>
       {(r) =>
         r === null ? (
-          <Card title="Report">
-            <Empty title="No report yet">
-              No run has reported on pull request #{pr} yet. The report appears here when one
-              does.
-            </Empty>
-          </Card>
+          <div className="space-y-6">
+            <Card title="Report">
+              <Empty title="No report yet">
+                No run has reported on pull request #{pr} yet. The report appears here when one
+                does.
+              </Empty>
+            </Card>
+            <ReportRun pr={pr} report={null} listed={listed} onClose={onClose} />
+          </div>
         ) : (
           <div className="space-y-6">
             <Card title="Report" note={`Commit ${r.headSha.slice(0, 7)}`}>
@@ -451,6 +467,12 @@ function PullRequestReport({ pr, commit }: { pr: number; commit: string | null }
                 </Empty>
               </Card>
             )}
+            <ReportRun
+              pr={pr}
+              report={{ envId: r.envId, pending, finishedAt: r.finishedAt }}
+              listed={listed}
+              onClose={onClose}
+            />
           </div>
         )
       }
@@ -458,6 +480,63 @@ function PullRequestReport({ pr, commit }: { pr: number; commit: string | null }
   );
 }
 
+/**
+ * The run a check's report is about, under the report.
+ *
+ * Asked by the environment the report names, one row, rather than picked out of
+ * the runs list by pull request number: that number is only unique within a
+ * repository, and the list is only the newest fifty. A check names its
+ * environment when it finishes, so until then the list is all there is and the
+ * run in it is shown, live, as it always was. The report's own poll brings the
+ * envId in, and a new envId is a new query.
+ */
+function ReportRun({
+  pr,
+  report,
+  listed,
+  onClose,
+}: {
+  pr: number;
+  report: { envId: string | null; pending: boolean; finishedAt: string | null } | null;
+  listed: readonly Run[];
+  onClose: () => void;
+}) {
+  const envId = report?.envId ?? null;
+  const latest = useApi<{ runs: Run[] }>(
+    () =>
+      envId === null
+        ? Promise.resolve({ runs: [] })
+        : query<{ runs: Run[] }>("runs.recent", { envId, limit: 1 }),
+    [envId],
+  );
+  // The report can arrive a moment before the run's own events have been
+  // written into a row, so a run that is missing right after the check finished
+  // is asked for again.
+  useInterval(
+    latest.data?.runs.length === 0 && runMayStillArrive(report, Date.now()),
+    POLL_MS,
+    latest.reload,
+  );
+  return (
+    <Loaded state={latest} skeleton={<CardSkeleton count={1} />}>
+      {(page) => {
+        const choice = runForReport(report, page.runs, listed, pr);
+        return choice.kind === "run" ? (
+          <Detail runId={choice.runId} onClose={onClose} />
+        ) : report === null ? null : (
+          <Card title="Run">
+            <Empty title="No run to show">
+              {choice.reason}{" "}
+              <a className="underline underline-offset-2" href="/runs">
+                All runs
+              </a>
+            </Empty>
+          </Card>
+        );
+      }}
+    </Loaded>
+  );
+}
 
 /**
  * Starting a run against an environment that is already up.
@@ -658,10 +737,10 @@ function Runs() {
   const router = useRouter();
   const selected = params.get("run");
   // The Details link on a GitHub check arrives as ?pr=<number>&commit=<sha>.
-  // Runs are keyed to environments and environments to pull requests, so the
-  // newest run for that pull request is the one the check is about. Before
-  // this the link carried only the commit, this page read only `run`, and
-  // every click from GitHub landed on the list below.
+  // The report for that commit names its environment, and the run shown under
+  // it is that environment's, found by PullRequestReport. Not the list below:
+  // it is only the newest fifty runs, and a pull request number is only unique
+  // inside one repository.
   const prParam = params.get("pr");
   const prNumber = prParam !== null && /^\d+$/.test(prParam) ? Number(prParam) : null;
   const commit = params.get("commit");
@@ -680,8 +759,6 @@ function Runs() {
   );
   const rows = state.data ?? [];
 
-  const forPullRequest =
-    prNumber === null ? null : rows.find((run) => run.pull_request === prNumber) ?? null;
   // The same rule as the detail, over the list: ask again only while a row on
   // it can still change. A list of finished runs is a list that will not move,
   // and polling one is a request every six seconds forever on a tab somebody
@@ -705,10 +782,12 @@ function Runs() {
     return (
       <Page title="Run" lede={`The results for pull request #${prNumber}.`}>
         <div className="space-y-6">
-          <PullRequestReport pr={prNumber} commit={commit} />
-          {forPullRequest ? (
-            <Detail runId={forPullRequest.id} onClose={() => router.push("/runs")} />
-          ) : null}
+          <PullRequestReport
+            pr={prNumber}
+            commit={commit}
+            listed={rows}
+            onClose={() => router.push("/runs")}
+          />
         </div>
       </Page>
     );

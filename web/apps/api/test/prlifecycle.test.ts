@@ -563,6 +563,15 @@ describe(
       assert.equal(body.counts.failed, 1)
       assert.equal(body.environment, `env-${head.slice(0, 6)}`)
 
+      // The check's Details link carries the commit, and the console opens the
+      // run under the report by the envId this answers, so it has to be that
+      // commit's environment.
+      const forCommit = unwrap<{ headSha: string; envId: string | null }>(
+        await callProcedure(h, member, 'runs.report', 'query', { pr: 78, commit: head }),
+      )
+      assert.equal(forCommit.headSha, head)
+      assert.equal(forCommit.envId, `env-${head.slice(0, 6)}`)
+
       // A pull request nobody reported reads back as null rather than as the
       // newest other pull request's report.
       const none = unwrap<unknown>(
