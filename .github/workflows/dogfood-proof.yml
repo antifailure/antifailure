@@ -49,6 +49,10 @@ jobs:
           - migration-opens-tenants
           - runner-flaky-is-a-pass
           - runner-crash-hides-a-failure
+          - engine-golden-is-cut-short
+          - engine-audit-reaches-no-sink
+          - edition-community-binary-has-paid-code
+          - edition-tools-need-the-paid-folder
     uses: ./.github/workflows/dogfood.yml
     with:
       plant: ${{ matrix.plant }}

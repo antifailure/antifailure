@@ -1,0 +1,110 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// ci.yml and the checks in antifailure.yaml run the same suites for as long as
+// both exist. A setting raised in one of them alone would let the other pass
+// with less.
+func TestTheSuitesRunWhatCIRuns(t *testing.T) {
+	read := func(name string) string {
+		raw, err := os.ReadFile(name)
+		require.NoError(t, err)
+		return string(raw)
+	}
+	ci, manifest := read("../../.github/workflows/ci.yml"), read("../../antifailure.yaml")
+	lint, edition := read("suites/lint.sh"), read("suites/edition.sh")
+
+	want := regexp.MustCompile(`(?m)^version=(v[0-9.]+)$`).FindStringSubmatch(lint)
+	require.NotNil(t, want, "lint.sh names the linter's version")
+	versions := regexp.MustCompile(`(?s)golangci/golangci-lint-action@[^\n]*\n\s+with:\n\s+version: (v[0-9.]+)`).FindAllStringSubmatch(ci, -1)
+	require.NotEmpty(t, versions)
+	for _, v := range versions {
+		require.Equal(t, want[1], v[1], "lint.sh and ci.yml use one linter")
+	}
+
+	// In two parts, because the search below reads this file too.
+	paid := "antifailure/antifailure" + "/ee"
+	for _, both := range []struct{ line, script string }{
+		{"grep -rn --include='*.go' '" + paid + "' engine tools", edition},
+		{"grep -E 'antifailure/(antifailure/)?ee/'", edition},
+		{"gofmt -l engine tools", lint},
+	} {
+		require.Contains(t, ci, both.line)
+		require.Contains(t, both.script, both.line)
+	}
+	require.Contains(t, ci, "cd tools && go test ./... -count=1 -timeout 5m")
+	require.Contains(t, manifest, "args: [test, ./..., -count=1, -timeout, 5m]")
+}
+
+// The edition check says clean only when it searched and found nothing. It used
+// to say so for a binary full of paid code, because head closed the pipe that
+// grep was still writing to.
+func TestTheEditionCheckSaysCleanOnlyWhenItLooked(t *testing.T) {
+	const paid = "github.com/antifailure/antifailure" + "/ee/engine/license"
+	bash, err := exec.LookPath("bash")
+	require.NoError(t, err)
+	script, err := os.ReadFile("suites/edition.sh")
+	require.NoError(t, err)
+
+	for name, tc := range map[string]struct {
+		strings string // the strings program, empty for none installed
+		grep    string // a grep in place of the real one
+		source  string
+		green   bool
+		says    string
+	}{
+		"none":                {strings: "echo main.main", green: true, says: "no enterprise symbols"},
+		"one match":           {strings: "echo main.main; echo " + paid, says: "contains enterprise package paths"},
+		"5000 matches":        {strings: `i=0; while [ $i -lt 5000 ]; do echo "` + paid + `/$i/a/longer/path/to/fill/the/pipe"; i=$((i+1)); done`, says: "contains enterprise package paths"},
+		"no strings program":  {says: "was not searched"},
+		"strings fails":       {strings: "echo main.main; exit 3", says: "was not searched"},
+		"strings is empty":    {strings: "exit 0", says: "was not searched"},
+		"grep fails":          {strings: "echo main.main", grep: `case "$1" in -E) exit 2 ;; *) exit 1 ;; esac`, says: "the community binary was not searched"},
+		"an import":           {strings: "echo main.main", source: "import \"" + paid + "\"\n", says: "imports ee"},
+		"an import, and more": {strings: "echo " + paid, source: "import \"" + paid + "\"\n", says: "contains enterprise package paths"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, bin := t.TempDir(), t.TempDir()
+			write := func(path, body string, mode os.FileMode) {
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+				require.NoError(t, os.WriteFile(path, []byte(body), mode))
+			}
+			// Only these programs, so that none is what the machine has.
+			for _, tool := range []string{"dirname", "grep", "mktemp", "rm", "head"} {
+				if tool == "grep" && tc.grep != "" {
+					continue
+				}
+				at, err := exec.LookPath(tool)
+				require.NoError(t, err)
+				require.NoError(t, os.Symlink(at, filepath.Join(bin, tool)))
+			}
+			sh := "#!" + bash + "\n"
+			write(filepath.Join(bin, "go"), sh+`while [ "$1" != -o ]; do shift; done; echo binary > "$2"`+"\n", 0o755)
+			if tc.strings != "" {
+				write(filepath.Join(bin, "strings"), sh+tc.strings+"\n", 0o755)
+			}
+			if tc.grep != "" {
+				write(filepath.Join(bin, "grep"), sh+tc.grep+"\n", 0o755)
+			}
+			write(filepath.Join(root, "engine", "cmd", "af", "main.go"), "package main\n"+tc.source, 0o644)
+			write(filepath.Join(root, "tools", "tool.go"), "package tools\n", 0o644)
+			write(filepath.Join(root, "tools", "dogfood", "suites", "edition.sh"), string(script), 0o755)
+
+			cmd := exec.Command(bash, filepath.Join(root, "tools", "dogfood", "suites", "edition.sh"))
+			cmd.Env = []string{"PATH=" + bin, "TMPDIR=" + t.TempDir()}
+			out, err := cmd.CombinedOutput()
+			require.Equal(t, tc.green, err == nil, string(out))
+			require.Contains(t, string(out), tc.says)
+			require.Less(t, strings.Count(string(out), "\n"), 12, "the reason stays inside the report")
+		})
+	}
+}

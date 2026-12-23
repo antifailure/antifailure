@@ -1149,6 +1149,29 @@ checks:
     beside: true
     timeout: 5m
 
+  # The Go checks of ci.yml that need no engine test server. The scripts are in
+  # tools/dogfood/suites, because each is more than one command.
+  - name: go-lint
+    description: The engine and the gates are formatted, vetted and linted.
+    command: tools/dogfood/suites/lint.sh
+    beside: true
+    timeout: 15m
+
+  - name: gate-tests
+    description: The gates' own tests pass.
+    command: go
+    # Without -count=1 the cache answers for files these read outside tools/.
+    args: [test, ./..., -count=1, -timeout, 5m]
+    cwd: tools
+    beside: true
+    timeout: 10m
+
+  - name: edition-boundary
+    description: The community edition carries nothing of the paid one.
+    command: tools/dogfood/suites/edition.sh
+    beside: true
+    timeout: 10m
+
 policy:
   # This is an availability smoke with no timing baseline. An observed error
   # rate breach must fail dogfood rather than leave a warning beside success.
