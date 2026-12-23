@@ -169,7 +169,7 @@ const notesAt = (g, ph) => {
       [OUT.x - OUT.s / 2, S.outY, OUT.z - OUT.s / 2],
       { side: "top" },
     );
-    n("copy", "<b>The copy</b><span>no route out</span>", [COPY + RING[0], 3 * S.gap, -RING[1]], {
+    n("copy", "<b>The copy</b><span>closed network</span>", [COPY + RING[0], 3 * S.gap, -RING[1]], {
       side: "top",
       end: "r",
     });

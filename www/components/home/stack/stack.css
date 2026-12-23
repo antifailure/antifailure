@@ -44,7 +44,8 @@
     --head: 61px;
   }
 }
-.hm :where(h1, h2, h3, p, ol, ul, dl, dd, figure, blockquote) {
+/* The SQL box sets its own spacing, and this rule is as strong as its rules, so it leaves the box alone. */
+.hm :where(h1, h2, h3, p, ol, ul, dl, dd, figure, blockquote):where(:not(.bx *)) {
   margin: 0px;
   padding: 0px;
   font-weight: 400;
@@ -1681,7 +1682,7 @@
   }
 }
 .hm [data-box] {
-  --bx-radius-small: 999px;
+  --bx-radius-small: 0px;
 }
 .hm .bx-bar :is(.bx-go, .bx-btn, .bx-pick > button) {
   height: 44px;
@@ -2221,4 +2222,13 @@
   .hm .first .go {
     padding-inline: 14px;
   }
+}
+/* The answer of the SQL box fills the pane: the dark side starts at the line above it and ends at the pane's edge. */
+.hm .bx-answer {
+  margin-top: 0;
+  gap: 0;
+  align-items: stretch;
+}
+.hm .bx-found {
+  padding-bottom: 8px;
 }
