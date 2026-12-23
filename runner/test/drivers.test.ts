@@ -1534,7 +1534,15 @@ test('a finished terminal workflow leaves no handle open behind it', async () =>
   // never exited: CI killed it at its timeout. Counted as handles rather than
   // inferred from a hang, one workflow that exits and one that is stopped.
   const pipes = () => process.getActiveResourcesInfo().filter((r) => r === 'PipeWrap' || r === 'TTYWrap').length;
-  const before = pipes();
+  // A test before this one may still be closing its own. Counted too early, one
+  // that goes meanwhile reads as a difference, or hides one that was left open.
+  let before = pipes();
+  for (let same = 0; same < 10; ) {
+    await new Promise((r) => setTimeout(r, 100));
+    const now = pipes();
+    same = now === before ? same + 1 : 0;
+    before = now;
+  }
   await runTerminal({
     workflows: [
       { name: 'exits', command: execPath, args: ['-e', 'process.stdout.write("bye\\n")'],
