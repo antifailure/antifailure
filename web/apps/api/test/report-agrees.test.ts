@@ -4,7 +4,7 @@
 // engine/internal/cli writes them and fails when they are old.
 
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { decodeReport } from '../src/github/lifecycle.ts'
 import { ACCEPTED_TITLE, checkOutputFor } from '../src/github/render.ts'
@@ -48,6 +48,19 @@ for (const row of reports) {
     assert.equal(title, ACCEPTED_TITLE)
   })
 }
+
+// The comment's first line and the title of the check, side by side, for a person
+// to read. AF_WRITE_TABLE=1 writes the file again.
+test('the table of comment and check is the one that was read', () => {
+  const lines = reports.map((r) => {
+    const { title, green } = hosted(r.report)
+    return `| ${r.name} | ${r.heading} | ${title} | ${green ? 'yes' : 'no'} |`
+  })
+  const text = ['| policy, run | the comment says | the check says | merges |', '| --- | --- | --- | --- |', ...lines, ''].join('\n')
+  const table = new URL('./fixtures/engine-reports/conclusions-table.md', import.meta.url)
+  if (process.env.AF_WRITE_TABLE) writeFileSync(table, text)
+  assert.equal(text, readFileSync(table, 'utf8').replaceAll('\r\n', '\n'))
+})
 
 test('the check holds a change that the engine calls ready only for a flaky workflow', () => {
   const held = reports.filter((r) => r.heading === 'Ready to merge' && !hosted(r.report).green).map((r) => r.name)

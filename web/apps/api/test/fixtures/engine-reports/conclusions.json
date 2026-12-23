@@ -1,5 +1,115 @@
 [
  {
+  "name": "fail, a leaked key beside a passing check",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "leaked_key",
+     "Level": "fail",
+     "Title": "",
+     "Detail": "",
+     "Fix": "",
+     "Count": 0,
+     "Where": ""
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "fail, a leaked key in a prose change",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "leaked_key",
+     "Level": "fail",
+     "Title": "",
+     "Detail": "",
+     "Fix": "",
+     "Count": 0,
+     "Where": ""
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "fail",
+    "unevaluated": "fail"
+   },
+   "Skipped": "",
+   "nothing_to_check": "why",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
   "name": "fail, a note a healthy run has",
   "heading": "Ready to merge",
   "fails": false,
@@ -2507,6 +2617,116 @@
     "unevaluated": "fail"
    },
    "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, a leaked key beside a passing check",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "leaked_key",
+     "Level": "fail",
+     "Title": "",
+     "Detail": "",
+     "Fix": "",
+     "Count": 0,
+     "Where": ""
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "warn, a leaked key in a prose change",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "leaked_key",
+     "Level": "fail",
+     "Title": "",
+     "Detail": "",
+     "Fix": "",
+     "Count": 0,
+     "Where": ""
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "warn",
+    "unevaluated": "warn"
+   },
+   "Skipped": "",
+   "nothing_to_check": "why",
    "Duration": "",
    "DocsBase": "",
    "drafted": false,
@@ -5024,6 +5244,116 @@
     "unevaluated": "warn"
    },
    "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, a leaked key beside a passing check",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": [
+    {
+     "Name": "unit",
+     "Verdict": "pass",
+     "Detail": "",
+     "Command": "",
+     "Service": "",
+     "DurationMs": 0,
+     "ExitCode": 0,
+     "Cached": false,
+     "CachedAgo": "",
+     "CachedSHA": ""
+    }
+   ],
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "leaked_key",
+     "Level": "fail",
+     "Title": "",
+     "Detail": "",
+     "Fix": "",
+     "Count": 0,
+     "Where": ""
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "Duration": "",
+   "DocsBase": "",
+   "drafted": false,
+   "empty_source": false
+  }
+ },
+ {
+  "name": "ignore, a leaked key in a prose change",
+  "heading": "Not ready to merge",
+  "fails": true,
+  "report": {
+   "Environment": "",
+   "URL": "",
+   "Branch": "",
+   "Commit": "",
+   "Golden": "",
+   "Workflows": null,
+   "Checks": null,
+   "Exploration": null,
+   "AccessProbe": null,
+   "Declared": 0,
+   "Invariants": null,
+   "Findings": [
+    {
+     "Rule": "leaked_key",
+     "Level": "fail",
+     "Title": "",
+     "Detail": "",
+     "Fix": "",
+     "Count": 0,
+     "Where": ""
+    }
+   ],
+   "Migration": null,
+   "Load": null,
+   "Egress": null,
+   "Verification": null,
+   "Cleanup": null,
+   "Insights": null,
+   "Chaos": null,
+   "InterfaceInspected": false,
+   "Notes": null,
+   "conclusion": {
+    "answer": "not_ready",
+    "check_failed": "ignore",
+    "unevaluated": "ignore"
+   },
+   "Skipped": "",
+   "nothing_to_check": "why",
    "Duration": "",
    "DocsBase": "",
    "drafted": false,

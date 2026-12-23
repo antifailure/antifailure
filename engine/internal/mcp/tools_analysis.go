@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -973,7 +974,7 @@ func changeSummary(profile *change.Profile, doc *changePlanDoc) string {
 		profile.Files, plural(profile.Files, "path", "paths"),
 		orUnnamed(doc.Base), orUnnamed(doc.Head))
 
-	var willRun, gaps []string
+	willRun, gaps := slices.Clone(profile.OwnChecks), []string(nil)
 	for _, s := range doc.Plan {
 		if s.WillRun {
 			willRun = append(willRun, s.Check)
