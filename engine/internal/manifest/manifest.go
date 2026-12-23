@@ -425,6 +425,7 @@ func unknownFieldProblems(err error, doc *yaml.Node) []Problem {
 		return nil
 	}
 	out := make([]Problem, 0, min(len(te.Errors), maxProblems))
+	used := map[*yaml.Node]bool{}
 	for _, msg := range te.Errors {
 		if len(out) >= maxProblems {
 			out = append(out, Problem{
@@ -433,6 +434,10 @@ func unknownFieldProblems(err error, doc *yaml.Node) []Problem {
 				Hint: "Fix these first; the rest are often the same mistake repeated.",
 			})
 			break
+		}
+		if p, ok := typeProblem(msg, doc, used); ok {
+			out = append(out, p)
+			continue
 		}
 		p := Problem{Message: cleanOne(msg)}
 		if l, ok := parseLine(msg); ok {
