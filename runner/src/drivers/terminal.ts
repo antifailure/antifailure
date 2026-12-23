@@ -30,6 +30,9 @@
 import { spawn } from 'node:child_process';
 import { closeSync, constants, openSync } from 'node:fs';
 import { failureSentence, firstShown, judgeAll, meetsAll, notFound, observed } from '../workflow.ts';
+import { ExpectationReader, contradiction, openQuestions, proof } from '../expect.ts';
+import type { Complete, ModelConfig } from '../model.ts';
+import { UsageMeter } from '../usage.ts';
 import { classify, type Attempt, type Cause } from '../verdict.ts';
 import { nullSink, type LiveSink } from '../live.ts';
 import { openScreen, type Screen } from './screen.ts';
@@ -83,6 +86,9 @@ export interface TerminalJob {
    *  puts the running environment's address here, so a command line tool under
    *  test talks to the rehearsal environment rather than to nothing. */
   readonly env?: Readonly<Record<string, string>>;
+  /** model reads the expectations against what the program showed. */
+  readonly model?: ModelConfig;
+  readonly complete?: Complete;
 }
 
 const DEFAULT_MAX_MS = 30_000;
@@ -215,6 +221,41 @@ interface Outcome {
   readonly cause: Cause;
   readonly detail: string;
   readonly output: string;
+  /** final is set when what must never show was shown. Nothing read afterwards
+   *  changes that. */
+  readonly final?: boolean;
+}
+
+/** What a terminal that hides bytes leaves unknown. See `rendered`. */
+const UNSEEN =
+  'Every expectation appeared and nothing it must never show was seen, but this terminal reports the screen as drawn rather than every byte the program wrote, so text drawn and then overwritten on the same line never reaches the driver and whether the program showed what it must never show could not be observed.';
+
+/** reread lets a model decide the expectations on everything a program showed.
+ *
+ * Only where the words had decided them. A budget that ran out, a program that
+ * could not start and something that must never show stay what they were. A
+ * program that failed and did not show what was expected stays a failure of
+ * the application, and one that showed it passes however it exited, as it does
+ * without a model. */
+async function reread(
+  workflow: TerminalWorkflow, driven: Outcome, reader: ExpectationReader | undefined,
+): Promise<Outcome> {
+  const byWords: readonly Cause[] = ['succeeded', 'page-unreadable', 'application-error', 'expectation-not-met'];
+  if (!reader || driven.final || !byWords.includes(driven.cause)) return driven;
+  const reading = await reader.read(workflow.expect, driven.output);
+  if (reading.judgement === 'met') {
+    if (workflow.never?.length && workflow.screen && rendered()) {
+      return { ...driven, cause: 'runner-failure', detail: UNSEEN };
+    }
+    return { ...driven, cause: 'succeeded', detail: proof(reading) };
+  }
+  const told = reading.judgement === 'unmet' ? contradiction(reading) : openQuestions(reading);
+  if (driven.cause === 'application-error') return { ...driven, detail: `${driven.detail} ${told}`.trim() };
+  if (reading.judgement === 'unclear') return { ...driven, cause: 'page-unreadable', detail: told };
+  return {
+    ...driven, cause: 'expectation-not-met',
+    detail: told || unmetDetail(workflow.expect, driven.output, workflow.screen ? 'screen' : 'output', driven.output),
+  };
 }
 
 async function runOneTerminal(
@@ -233,9 +274,13 @@ async function runOneTerminal(
   record(`Run ${invocation}`, 'spawn');
 
   const cwd = workflow.cwd ?? job.cwd;
-  const outcome = workflow.screen
+  const meter = new UsageMeter();
+  const reader = job.model
+    ? new ExpectationReader(job.model, job.complete, meter, undefined, 'terminal') : undefined;
+  const driven = workflow.screen
     ? await driveOnAScreen(workflow, workflow.screen, cwd, job.env, sink, desc, record)
     : await driveThroughAPipe(workflow, cwd, job.env, sink, desc, record);
+  const outcome = await reread(workflow, driven, reader);
 
   const attempt: Attempt = {
     cause: outcome.cause,
@@ -244,6 +289,7 @@ async function runOneTerminal(
   };
   const classified = classify([attempt]);
   sink.agent(desc, 'ended', classified.verdict);
+  const usage = meter.snapshot();
   return {
     workflow: workflow.name,
     // The reproduction is filled in here for the same reason the web driver
@@ -260,6 +306,7 @@ async function runOneTerminal(
     durationMs: Date.now() - started,
     startedAt: new Date(started).toISOString(),
     finishedAt: new Date().toISOString(),
+    ...(usage ? { usage } : {}),
   };
 }
 
@@ -387,7 +434,7 @@ function driveThroughAPipe(
         stopGroup(child);
         const forbidden = firstShown(workflow.never, output);
         settle(forbidden !== undefined
-          ? { cause: 'expectation-not-met', detail: shownDetail(forbidden, 'output'), output }
+          ? { cause: 'expectation-not-met', detail: shownDetail(forbidden, 'output'), output, final: true }
           : {
             cause: 'budget-exhausted',
             detail: `The program printed more than ${MAX_OUTPUT_CHARS} characters of output and was stopped. ` +
@@ -411,7 +458,7 @@ function driveThroughAPipe(
       // nothing the program could have printed afterwards would take it back.
       const forbidden = firstShown(workflow.never, output);
       if (forbidden !== undefined) {
-        settle({ cause: 'expectation-not-met', detail: shownDetail(forbidden, 'output'), output });
+        settle({ cause: 'expectation-not-met', detail: shownDetail(forbidden, 'output'), output, final: true });
         return;
       }
       settle({
@@ -459,7 +506,7 @@ function driveThroughAPipe(
       // it promised never to print did not do what the workflow says.
       const forbidden = firstShown(workflow.never, output);
       if (forbidden !== undefined) {
-        settle({ cause: 'expectation-not-met', detail: shownDetail(forbidden, 'output'), output });
+        settle({ cause: 'expectation-not-met', detail: shownDetail(forbidden, 'output'), output, final: true });
         return;
       }
       const verdict = judgeAll(workflow.expect, output);
@@ -935,7 +982,7 @@ async function driveOnAScreen(
   // is a failure whatever else is true, including a budget that ran out: what
   // was seen was seen.
   if (forbidden !== undefined) {
-    return { cause: 'expectation-not-met', detail: shownDetail(forbidden, 'screen'), output: transcript };
+    return { cause: 'expectation-not-met', detail: shownDetail(forbidden, 'screen'), output: transcript, final: true };
   }
   const verdict = judgeAll(workflow.expect, transcript);
   if (verdict === 'met' && watching && ranOutOfTime) {
@@ -955,7 +1002,7 @@ async function driveOnAScreen(
     // as nothing forbidden was shown. See `rendered` for the measurement.
     return {
       cause: 'runner-failure',
-      detail: `Every expectation appeared and nothing it must never show was seen, but this terminal reports the screen as drawn rather than every byte the program wrote, so text drawn and then overwritten on the same line never reaches the driver and whether the program showed what it must never show could not be observed.`,
+      detail: UNSEEN,
       output: transcript,
     };
   }

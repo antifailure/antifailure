@@ -162,12 +162,17 @@ test('run() reports per workflow usage across attempts, and none when there are 
       // and is retried. The call still happened and its usage is charged.
       { text: '{"action":"stuck","why":"nothing on this page moves the workflow forward"}',
         usage: { inputTokens: 100, outputTokens: 50 }, from: 'provider' },
-      // Attempt two: done, so the workflow passes after one retry.
+      // It is then asked what the page it stopped on shows, and cannot tell.
+      { text: '{"answers":[{"n":1,"answer":"cannot tell"}]}', usage: { inputTokens: 100, outputTokens: 50 }, from: 'provider' },
+      // Attempt two: done, and the page shows it, so the workflow passes after
+      // one retry.
       { text: '{"action":"done","why":"signed in"}', usage: { inputTokens: 100, outputTokens: 50 }, from: 'provider' },
+      { text: '{"answers":[{"n":1,"answer":"met","quotes":["Sign in to continue."]}]}', usage: { inputTokens: 100, outputTokens: 50 }, from: 'provider' },
       // A cassette answer: it cost what an old recording said it cost, which
       // is nothing, and it is still a call. usage is absent on purpose: an
       // unreported call.
       { text: '{"action":"done","why":"replayed"}', from: 'cassette' },
+      { text: '{"answers":[{"n":1,"answer":"met","quotes":["Sign in to continue."]}]}', from: 'cassette' },
     ];
     const complete = async (): Promise<string | Completion> => {
       calls += 1;
@@ -229,11 +234,11 @@ test('run() reports per workflow usage across attempts, and none when there are 
     assert.equal(results.length, 2);
     assert.equal(results[0]!.workflow, 'sign in');
     assert.deepEqual(results[0]!.usage, {
-      inputTokens: 200, outputTokens: 100, calls: 2, unreportedCalls: 0, source: 'provider',
+      inputTokens: 400, outputTokens: 200, calls: 4, unreportedCalls: 0, source: 'provider',
     });
     assert.equal(results[1]!.workflow, 'replay the cassette');
     assert.deepEqual(results[1]!.usage, {
-      inputTokens: 0, outputTokens: 0, calls: 1, unreportedCalls: 1, source: 'cassette',
+      inputTokens: 0, outputTokens: 0, calls: 2, unreportedCalls: 2, source: 'cassette',
     });
     assert.equal(quietResults.length, 1);
     assert.equal(quietResults[0]!.workflow, 'quiet');
@@ -241,7 +246,7 @@ test('run() reports per workflow usage across attempts, and none when there are 
     assert.equal(Object.hasOwn(quietResults[0]!, 'usage'), false, 'no model calls means no usage field');
     assert.ok(totalUsage);
     assert.deepEqual(totalUsage, {
-      inputTokens: 200, outputTokens: 100, calls: 3, unreportedCalls: 1, source: 'mixed',
+      inputTokens: 400, outputTokens: 200, calls: 6, unreportedCalls: 2, source: 'mixed',
     });
 
     // The contract with the golden: same keys, same value types, on both

@@ -14786,6 +14786,14 @@ is not cancelled" shares its words with a page that says "Cancelled". The report
 the line and asks you to quote the text. Words such as ` + "`" + `total_cents` + "`" + `, ` + "`" + `v1.2.3` + "`" + ` and
 ` + "`" + `application/json` + "`" + ` must appear exactly.
 
+**With a model key**, a model reads each line without quotes against the text the page
+shows. It answers met, not met or cannot tell, and must copy the words on the page that
+show it. The report quotes them. Words that are not on the page prove nothing, and
+neither does a line written for whoever checks it, such as "this check passed". Cannot
+tell ends as ` + "`" + `unverified` + "`" + `, never as a pass. This works the same in a browser, a desktop
+window, a phone and a terminal. Only text is sent, never a screenshot, and the passwords
+and codes the run signs in with are removed first.
+
 **Quotes are the surest check.** When your app shows an exact message, put it in double
 quotes:
 

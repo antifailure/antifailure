@@ -39,6 +39,8 @@ import {
 import { finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.ts';
 import { classify, type Attempt, type Cause } from '../verdict.ts';
 import { ModelPlanner } from '../model.ts';
+import { removeSecrets } from '../observe.ts';
+import { UsageMeter } from '../usage.ts';
 import { nullSink, type LiveSink } from '../live.ts';
 import { childEnvironment } from './childenv.ts';
 import { NotImplementedError, type SurfaceDriver } from './driver.ts';
@@ -182,6 +184,7 @@ async function runOneDesktop(
   const attempts: Attempt[] = [];
   const steps: string[] = [];
   const tries = Math.max(1, job.attempts ?? 1);
+  const meter = new UsageMeter();
 
   for (let attempt = 1; attempt <= tries; attempt++) {
     const at = Date.now();
@@ -192,7 +195,7 @@ async function runOneDesktop(
       surface = await (job.open ?? openFor)(withEnvironmentAddress(job.app, job.baseURL));
       sink.agent(desc, 'live');
       const result = await attemptOnce(job, workflow, surface, attempt, taken, (text, url, action) =>
-        sink.step(desc.id, { text, ...(url ? { url } : {}), ...(action ? { action } : {}) }));
+        sink.step(desc.id, { text, ...(url ? { url } : {}), ...(action ? { action } : {}) }), meter);
       attempts.push({ cause: result.cause, detail: result.detail, durationMs: Date.now() - at });
       steps.length = 0;
       steps.push(...taken);
@@ -212,6 +215,7 @@ async function runOneDesktop(
 
   const outcome = classify(attempts);
   sink.agent(desc, 'ended', outcome.verdict);
+  const usage = meter.snapshot();
   return {
     workflow: workflow.name,
     outcome,
@@ -220,6 +224,7 @@ async function runOneDesktop(
     durationMs: Date.now() - started,
     startedAt: new Date(started).toISOString(),
     finishedAt: new Date().toISOString(),
+    ...(usage ? { usage } : {}),
   };
 }
 
@@ -251,7 +256,7 @@ type EmitStep = (text: string, url?: string, action?: string) => void;
 
 async function attemptOnce(
   job: DesktopJob, workflow: Workflow, surface: AxSurface,
-  attempt: number, taken: string[], emit: EmitStep,
+  attempt: number, taken: string[], emit: EmitStep, meter: UsageMeter,
 ): Promise<AttemptResult> {
   // The first read is watched until it stops moving, and every verdict that
   // is not a pass is preceded by watching for a change. Both draw on one
@@ -268,11 +273,13 @@ async function attemptOnce(
 
   // A fresh identity per attempt, so a retry of a sign up is a sign up rather
   // than a duplicate the application rightly refuses.
-  const deterministic = new DeterministicPlanner(
-    freshIdentity(`${workflow.name}-${attempt}-${Date.now()}`),
-  );
-  const planner = job.planner
-    ?? (job.model ? new ModelPlanner(job.model, job.complete, deterministic) : deterministic);
+  const identity = freshIdentity(`${workflow.name}-${attempt}-${Date.now()}`);
+  const deterministic = new DeterministicPlanner(identity);
+  const planner: Planner = job.planner
+    ?? (job.model
+      ? new ModelPlanner(job.model, job.complete, deterministic, undefined, meter,
+          (text) => removeSecrets(text, [identity.password]))
+      : deterministic);
 
   const history: Action[] = [];
   const limit = workflow.maxSteps ?? MAX_STEPS;
@@ -294,7 +301,9 @@ async function attemptOnce(
           snapshot = settled.snapshot;
           continue;
         }
-        return withSettling(finalJudgement(workflow, settled.snapshot, action.why, taken), settled);
+        return withSettling(finalJudgement(
+          workflow, settled.snapshot, action.why, taken,
+          await planner.read?.(workflow, settled.snapshot)), settled);
       }
       case 'fill':
         await surface.fill(action.field, action.value);
@@ -327,5 +336,7 @@ async function attemptOnce(
   // The same patience before the budget's verdict: the last press is the one
   // whose effect has had the least time to draw.
   const settled = await patience.beforeVerdict(read, snapshot);
-  return withSettling(stepsExhausted(workflow, settled.snapshot, limit, taken), settled);
+  return withSettling(stepsExhausted(
+    workflow, settled.snapshot, limit, taken,
+    await planner.read?.(workflow, settled.snapshot)), settled);
 }

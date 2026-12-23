@@ -145,9 +145,9 @@ test('a bare string answer reports an unreported call to the meter', async () =>
   // A string answer carries no usage figures. The call still happened, so it
   // is counted as unreported at zero tokens rather than as a free call.
   const meter = new UsageMeter();
-  const planner = new ModelPlanner(config, answering('{"action":"done","why":"x"}'), undefined, undefined, meter);
+  const planner = new ModelPlanner(config, answering('{"action":"stuck","why":"x"}'), undefined, undefined, meter);
   const action = await planner.next(workflow, snapshot, []);
-  assert.equal(action.kind, 'done');
+  assert.equal(action.kind, 'stuck');
   const usage = meter.snapshot();
   assert.ok(usage);
   assert.equal(usage.calls, 1);

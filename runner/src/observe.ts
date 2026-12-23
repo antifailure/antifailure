@@ -356,7 +356,7 @@ function scrubTokens(text: string, secrets: readonly string[]): string {
 /** removeSecrets replaces every secret in text, longest first, in its raw and
  *  its percent encoded form, matched case insensitively. A secret shorter than
  *  the minimum is not a secret worth hiding, so it is skipped. */
-function removeSecrets(text: string, secrets: readonly string[]): string {
+export function removeSecrets(text: string, secrets: readonly string[]): string {
   const forms = new Set<string>();
   for (const full of secrets) {
     // A secret that ends in punctuation is also removed without it, when enough

@@ -16,6 +16,7 @@
 
 import { CONTROL } from './login.ts';
 import type { Page } from './login.ts';
+import type { Reading } from './expect.ts';
 
 /** What a workflow asks for. */
 export interface Workflow {
@@ -131,6 +132,9 @@ export interface Snapshot {
 /** Decides what to do next. */
 export interface Planner {
   next(workflow: Workflow, snapshot: Snapshot, history: readonly Action[]): Promise<Action>;
+  /** read decides the expectations against a page, for a planner that can do
+   *  better than comparing words. */
+  read?(workflow: Workflow, snapshot: Snapshot): Promise<Reading>;
 }
 
 /** Values a deterministic planner types into fields.
@@ -618,6 +622,11 @@ function quoteExpectation(expectation: string): string {
 function verbatim(expectation: string): string | undefined {
   const quoted = /^\s*"([\s\S]+)"\s*$/.exec(expectation);
   return quoted?.[1];
+}
+
+/** isQuoted reports whether an expectation asks for a string exactly. */
+export function isQuoted(expectation: string): boolean {
+  return verbatim(expectation) !== undefined;
 }
 
 /** judge decides one expectation against the page. */
