@@ -357,12 +357,14 @@ async function main(): Promise<number> {
         workflows,
         serverURL: doc.mobile?.server ?? DEFAULT_APPIUM_SERVER,
         artifacts: doc.artifacts,
+        personas,
         live,
       })];
     } else {
       results = [...results, ...blockedResults({
         surface,
         workflows,
+        personas,
         sink: live,
         detail:
           `${unprepared ?? `the ${surface} device could not be prepared`} ` +

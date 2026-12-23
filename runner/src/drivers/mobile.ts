@@ -18,11 +18,15 @@
 
 import { judgeAll, DeterministicPlanner, freshIdentity, anchored, failureSentence,
   type Action, type Planner, type Snapshot, type Workflow } from '../workflow.ts';
-import { classify, type Attempt, type Cause } from '../verdict.ts';
+import { classify, type Cause } from '../verdict.ts';
 import { finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.ts';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { nullSink, type LiveSink } from '../live.ts';
+import { clipReported } from '../browser.ts';
+import { credentialsOf, type Persona } from '../login.ts';
+import { scrubReported } from '../observe.ts';
+import { hideCut } from '../ui/inspect.ts';
 import { locate, snapshotFrom, type AxLocation, type AxNode } from './ax.ts';
 import { xpathLiteral } from './axsource.ts';
 import { fingerprint, Patience, SETTLE_QUIET_MS, withSettling, type SettleOptions } from './settle.ts';
@@ -72,8 +76,9 @@ export interface MobilePlatform {
    *  application opened. Undefined while the application is showing. */
   away?(source: string): 'home' | 'other' | undefined;
   /** What the device recorded about the application crashing since restart, as
-   *  a sentence, or undefined when it did not crash. */
-  crashed?(): Promise<string | undefined>;
+   *  a sentence, or undefined when it did not crash. Anything it shortens has to
+   *  go through `say` first, which takes out what must not be reported. */
+  crashed?(say: Say): Promise<string | undefined>;
   /** Undo whatever restart set up on the device for this run, once, after the
    *  last workflow. Android maps a loopback port and has to unmap it; iOS has
    *  nothing to undo and leaves this out. Must never throw: it runs in a
@@ -96,6 +101,9 @@ export interface MobileJob {
   /** Where evidence is written. */
   readonly artifacts: string;
   readonly live?: LiveSink;
+  /** The run's people. A phone run signs in as nobody by itself, but what an
+   *  application shows, throws or logs can hold their passwords. */
+  readonly personas?: readonly Persona[];
   readonly planner?: Planner;
   /** How long session creation may take. The first iOS session on a machine
    *  builds WebDriverAgent with xcodebuild, which is minutes, not seconds. */
@@ -180,6 +188,7 @@ export async function runMobile(job: MobileJob): Promise<WorkflowResult[]> {
     return blockedResults({
       surface,
       workflows: job.workflows,
+      ...(job.personas ? { personas: job.personas } : {}),
       sink,
       detail:
         `No Appium server is listening at ${job.serverURL}, so the ${surface} ` +
@@ -215,12 +224,66 @@ function nothingToDrive(surface: 'ios' | 'android'): Error {
   );
 }
 
+/** Say is what every piece of text goes through before it is reported. */
+export type Say = (text: string) => string;
+
+/** sayer cleans a text and then takes out every secret the workflow could have
+ *  typed: the people's credentials, the card and password this run makes up, and
+ *  an answer the manifest gives for a field that asks for one. Characters nobody
+ *  can see go first, because one in the middle of a password hides it from a
+ *  search for the password. hideCut is the second line, for a text something
+ *  else had already cut. */
+export function sayer(workflow: Workflow, personas: readonly Persona[] = []): Say {
+  const identity = freshIdentity(workflow.name);
+  const secrets = [
+    ...personas.flatMap((persona) => credentialsOf(persona)),
+    identity.password, identity.card,
+    ...Object.entries(workflow.answers ?? {})
+      .filter(([field]) => /pass|secret|token|code|pin\b|card|cvc|cvv|key/i.test(field))
+      .map(([, answer]) => answer),
+  ];
+  return (text) => hideCut(scrubReported(
+    text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u200b\u2060\ufeff]/g, ''), secrets), secrets);
+}
+
+/** judged reaches the verdict on what the screen really says and words it from
+ *  what may be reported. The sentences quote the screen and cut it short, and a
+ *  cut through a password leaves a piece no search for it can find, so the screen
+ *  they quote has had its secrets taken out already. */
+function judged(
+  judge: (snapshot: Snapshot) => { cause: Cause; detail: string }, snapshot: Snapshot, say: Say,
+): { cause: Cause; detail: string } {
+  const real = judge(snapshot);
+  const told = judge({ ...snapshot, text: say(snapshot.text) });
+  return told.cause === real.cause ? told : real;
+}
+
+/** phoneResult is the one place a phone workflow's result is put together, so no
+ *  text gets into a report by a way round the redaction. The length is cut here
+ *  too, after it. */
+function phoneResult(raw: {
+  readonly workflow: Workflow; readonly cause: Cause; readonly detail: string;
+  readonly steps: readonly string[]; readonly started: number; readonly video?: string | undefined;
+}, say: Say): WorkflowResult {
+  const durationMs = Date.now() - raw.started;
+  return {
+    workflow: raw.workflow.name,
+    outcome: classify([{ cause: raw.cause, detail: clipReported(say(raw.detail)), durationMs }]),
+    steps: raw.steps.map(say),
+    evidence: { console: [], failed: [], ...(raw.video ? { video: raw.video } : {}) },
+    durationMs,
+    startedAt: new Date(raw.started).toISOString(),
+    finishedAt: new Date().toISOString(),
+  };
+}
+
 /** A run that could not be driven at all, and why. */
 export interface BlockedRun {
   readonly surface: 'ios' | 'android';
   readonly workflows: readonly Workflow[];
   /** What went wrong, in a sentence a person can act on. */
   readonly detail: string;
+  readonly personas?: readonly Persona[];
   readonly sink?: LiveSink;
 }
 
@@ -240,22 +303,11 @@ export function blockedResults(run: BlockedRun): WorkflowResult[] {
     const started = Date.now();
     const desc = { id: workflow.name, workflow: workflow.name, surface: run.surface };
     sink.agent(desc, 'connecting');
-    const attempt: Attempt = {
-      cause: 'runner-failure',
-      detail: run.detail,
-      durationMs: Date.now() - started,
-    };
-    const outcome = classify([attempt]);
-    sink.agent(desc, 'error', outcome.verdict);
-    return {
-      workflow: workflow.name,
-      outcome,
-      steps: [],
-      evidence: { console: [], failed: [] },
-      durationMs: Date.now() - started,
-      startedAt: new Date(started).toISOString(),
-      finishedAt: new Date().toISOString(),
-    };
+    const result = phoneResult(
+      { workflow, cause: 'runner-failure', detail: run.detail, steps: [], started },
+      sayer(workflow, run.personas));
+    sink.agent(desc, 'error', result.outcome.verdict);
+    return result;
   });
 }
 
@@ -266,7 +318,10 @@ async function runOneMobile(
   const platform = job.platform;
   const desc = { id: workflow.name, workflow: workflow.name, surface: platform.surface };
   const steps: string[] = [];
-  const record = (text: string, action?: string) => {
+  const say = sayer(workflow, job.personas);
+  // Before it is kept or streamed, because somebody may be watching.
+  const record = (raw: string, action?: string) => {
+    const text = say(raw);
     steps.push(text);
     sink.step(desc.id, { text, ...(action ? { action } : {}) });
   };
@@ -316,7 +371,7 @@ async function runOneMobile(
     let scrolls = 0;
     let showing = '';
     const read = async () => {
-      source = await onScreen(platform, opened);
+      source = await onScreen(platform, opened, say);
       tree = platform.parse(source);
       const now = mobileSnapshot(tree, platform.context());
       showing = fingerprint(now);
@@ -334,7 +389,7 @@ async function runOneMobile(
         // was looking for are on the screen, and finalJudgement is what
         // decides whether that is a pass, so both surfaces reach a verdict
         // through exactly one function.
-        stopped = finalJudgement(workflow, snapshot, action.why, steps);
+        stopped = judged((seen) => finalJudgement(workflow, seen, action.why, steps), snapshot, say);
         break;
       }
       if (action.kind === 'stuck') {
@@ -380,7 +435,7 @@ async function runOneMobile(
           }
           above = seen;
         }
-        stopped = withSettling(finalJudgement(workflow, settled.snapshot, action.why, steps), settled);
+        stopped = withSettling(judged((seen) => finalJudgement(workflow, seen, action.why, steps), settled.snapshot, say), settled);
         const hidden = failing ? undefined : platform.unreadable?.(source);
         if (hidden && stopped.cause === 'expectation-not-met') {
           stopped = { cause: 'page-unreadable', detail: `${hidden} ${stopped.detail}` };
@@ -473,7 +528,7 @@ async function runOneMobile(
       // miss a workflow that succeeded on its final press. The loop's last
       // read is that read, and it gets the same patience as any verdict.
       const settled = await patience.beforeVerdict(read, snapshot);
-      outcome = withSettling(stepsExhausted(workflow, settled.snapshot, limit, steps), settled);
+      outcome = withSettling(judged((seen) => stepsExhausted(workflow, seen, limit, steps), settled.snapshot, say), settled);
     }
   } catch (err) {
     outcome = err instanceof ApplicationGone
@@ -491,26 +546,13 @@ async function runOneMobile(
   // was started again by the system can still be showing the right words, and a
   // person watching saw it close.
   if (session && outcome.cause !== 'application-error') {
-    const crash = await platform.crashed?.();
+    const crash = await platform.crashed?.(say);
     if (crash) outcome = { cause: 'application-error', detail: crash };
   }
 
-  const attempt: Attempt = {
-    cause: outcome.cause,
-    detail: outcome.detail,
-    durationMs: Date.now() - started,
-  };
-  const classified = classify([attempt]);
-  sink.agent(desc, 'ended', classified.verdict);
-  return {
-    workflow: workflow.name,
-    outcome: classified,
-    steps,
-    evidence: { console: [], failed: [], ...(video ? { video } : {}) },
-    durationMs: Date.now() - started,
-    startedAt: new Date(started).toISOString(),
-    finishedAt: new Date().toISOString(),
-  };
+  const result = phoneResult({ workflow, ...outcome, steps, started, video }, say);
+  sink.agent(desc, 'ended', result.outcome.verdict);
+  return result;
 }
 
 /** The application is no longer what the screen shows, so nothing on it may be
@@ -531,11 +573,11 @@ class ApplicationGone extends Error {
  *  whose icons are buttons called Messages and Phone. Read as the application
  *  it is a healthy screen that proves nothing, and the agent is offered
  *  somebody else's icons to press. */
-async function onScreen(platform: MobilePlatform, session: WebDriverSession): Promise<string> {
+async function onScreen(platform: MobilePlatform, session: WebDriverSession, say: Say): Promise<string> {
   let source = await session.source();
   let where = platform.away?.(source);
   if (!where) return source;
-  const crash = await platform.crashed?.();
+  const crash = await platform.crashed?.(say);
   if (crash) throw new ApplicationGone('application-error', crash);
   if (where === 'home') {
     // Once more, because one read can land between two screens.

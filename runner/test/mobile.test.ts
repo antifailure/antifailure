@@ -15,8 +15,10 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseXml, fromIOS, fromAndroid, AxSourceError } from '../src/drivers/axsource.ts';
 import { snapshotFrom, walk, type AxNode } from '../src/drivers/ax.ts';
-import { isPlayable, mobileSnapshot, xpathLiteral, runMobile, recordingName, blockedResults, type MobilePlatform } from '../src/drivers/mobile.ts';
+import { isPlayable, mobileSnapshot, xpathLiteral, runMobile, recordingName, blockedResults, type MobileJob, type MobilePlatform, type Say } from '../src/drivers/mobile.ts';
 import { judgeAll, type Workflow } from '../src/workflow.ts';
+import { MAX_LINE_CHARS } from '../src/browser.ts';
+import { nullSink } from '../src/live.ts';
 import { finalJudgement } from '../src/execute.ts';
 import { driverFor, surfaces } from '../src/drivers/driver.ts';
 import {
@@ -1212,6 +1214,7 @@ test('a scroll stays away from the edge that leaves the application', () => {
   assert.deepEqual(scrollAreas(captured('list').replaceAll('android.widget.ListView', 'androidx.viewpager.widget.ViewPager')), []);
 });
 
+const asIs = (text: string) => text;
 const CRASH = `--------- beginning of crash
 FATAL EXCEPTION: main
 Process: dev.antifailure.probe, PID: 6634
@@ -1225,16 +1228,16 @@ Caused by: java.lang.IllegalStateException: the report has no rows
 `;
 
 test('a crash is told from the device log, with the cause and the line in the application', () => {
-  assert.equal(crashIn(CRASH, 'dev.antifailure.probe'),
+  assert.equal(crashIn(CRASH, 'dev.antifailure.probe', asIs),
     'The application crashed: java.lang.IllegalStateException: the report has no rows, ' +
     'at dev.antifailure.probe.MainActivity.report(MainActivity.java:12). ' +
     'The recording shows the moment it closed.');
   // Somebody else's crash, a longer name, and a helper process are not ours.
-  assert.equal(crashIn(CRASH, 'dev.antifailure'), undefined);
-  assert.equal(crashIn(CRASH, 'com.example.ledger'), undefined);
-  assert.equal(crashIn(CRASH.replace('probe, PID', 'probe:sync, PID'), 'dev.antifailure.probe'), undefined);
-  assert.equal(crashIn('', 'dev.antifailure.probe'), undefined);
-  assert.match(crashIn('pid: 1, tid: 1, name: main  >>> dev.antifailure.probe <<<\nuid: 10\nsignal 11 (SIGSEGV), code 1', 'dev.antifailure.probe')!,
+  assert.equal(crashIn(CRASH, 'dev.antifailure', asIs), undefined);
+  assert.equal(crashIn(CRASH, 'com.example.ledger', asIs), undefined);
+  assert.equal(crashIn(CRASH.replace('probe, PID', 'probe:sync, PID'), 'dev.antifailure.probe', asIs), undefined);
+  assert.equal(crashIn('', 'dev.antifailure.probe', asIs), undefined);
+  assert.match(crashIn('pid: 1, tid: 1, name: main  >>> dev.antifailure.probe <<<\nuid: 10\nsignal 11 (SIGSEGV), code 1', 'dev.antifailure.probe', asIs)!,
     /crashed in native code: signal 11 \(SIGSEGV\)/);
 });
 
@@ -1288,7 +1291,8 @@ test('with several icons the application is opened by its own, not by a library\
 
 /** phone answers with one screen per scroll, and records what was found and
  *  pressed. Enough of a device to drive the loop with no device. */
-async function phone(screens: string[], extra: Partial<MobilePlatform>, workflow: Partial<Workflow> = {}) {
+async function phone(screens: string[], extra: Partial<MobilePlatform>, workflow: Partial<Workflow> = {},
+  more: Partial<MobileJob> = {}) {
   const { createServer } = await import('node:http');
   const found: string[] = [];
   const at = { screen: 0 };
@@ -1312,6 +1316,7 @@ async function phone(screens: string[], extra: Partial<MobilePlatform>, workflow
       serverURL: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
       artifacts: mkdtempSync(join(tmpdir(), 'af-mob-')),
       settle: { budgetMs: 100, quietMs: 5 },
+      ...more,
       workflows: [{ name: 'w', description: 'Read the list.', expect: ['"Opening balance"'], ...workflow }],
     });
     return { result: result!, found, at };
@@ -1409,4 +1414,111 @@ test('the recording is running before the application opens', async () => {
   });
   assert.deepEqual(order, ['record', 'open', 'stop']);
   assert.equal(result.evidence.video, '/tmp/run.mp4');
+});
+
+// What an application throws, logs or shows can be what somebody typed. The
+// whole result, and what a watcher was sent, is searched for any five characters
+// of the password in a row. hideCut lets a short beginning of one through, so
+// only a text that is redacted before it is shortened passes this.
+const PASSWORD = 'correct-horse-battery-staple';
+const ADA = { name: 'ada', email: 'ada@ledger.example', password: PASSWORD, login: 'password' as const };
+const leaked = (reported: unknown): string[] => {
+  const text = JSON.stringify(reported).toLowerCase();
+  const pieces = Array.from({ length: PASSWORD.length - 4 }, (_, i) => PASSWORD.slice(i, i + 5));
+  return pieces.filter((piece) => text.includes(piece));
+};
+const crashing = (log: string) => ({
+  crashed: async (say: Say) => crashIn(log, 'dev.antifailure.probe', say),
+});
+const thrown = (message: string) => CRASH.replace('the report has no rows', message);
+
+test('a password in a crash is taken out before the message is shortened', async () => {
+  for (const [name, log] of [
+    ['whole', thrown(`refused ${PASSWORD} for ada`)],
+    // Every place the cut can fall inside it.
+    ...Array.from({ length: PASSWORD.length }, (_, i) =>
+      [`cut after ${i + 1}`, thrown('x'.repeat(300 - 'java.lang.IllegalStateException: '.length - i - 1) + PASSWORD)] as const),
+    ['with an invisible character in it', thrown(`refused correct-horse\u200b-battery-staple`)],
+    ['in the line in the application', CRASH.replace('MainActivity.report(', `MainActivity.${PASSWORD}(`)],
+    ['in the native log', `>>> dev.antifailure.probe <<<\nsignal 6 (SIGABRT), Abort message: '${PASSWORD}'`],
+  ] as const) {
+    const { result } = await phone([rows('Opening balance')], crashing(log), {}, { personas: [ADA] });
+    assert.equal(result.outcome.verdict, 'fail', name);
+    assert.match(result.outcome.detail, /^The application crashed/, name);
+    assert.deepEqual(leaked(result), [], `${name}: ${result.outcome.detail}`);
+  }
+});
+
+test('a crash message is still shortened, and still says what it can', async () => {
+  const { result } = await phone([rows('x')], crashing(thrown('y'.repeat(900))), {}, { personas: [ADA] });
+  assert.ok(result.outcome.detail.length < 600, String(result.outcome.detail.length));
+  assert.match(result.outcome.detail, /MainActivity\.report/);
+});
+
+test('a password on the screen is taken out before the screen is quoted', async () => {
+  // Every place the 160 characters quoted from a healthy screen can end in it.
+  for (let at = 157 - PASSWORD.length; at <= 157; at += 1) {
+    const { result } = await phone([rows('z'.repeat(at) + PASSWORD)], {}, {}, { personas: [ADA] });
+    assert.equal(result.outcome.verdict, 'fail');
+    assert.deepEqual(leaked(result), [], `at ${at}: ${result.outcome.detail}`);
+  }
+  const error = await phone([rows(`Something went wrong ${'z'.repeat(260)}${PASSWORD}`)], {}, {}, { personas: [ADA] });
+  assert.match(error.result.outcome.detail, /Something went wrong/);
+  assert.deepEqual(leaked(error.result), []);
+});
+
+test('an expectation is judged on what the screen really says', async () => {
+  const { result } = await phone([rows('Signed in as ada@ledger.example')], {},
+    { expect: ['"Signed in as ada@ledger.example"'] }, { personas: [ADA] });
+  assert.equal(result.outcome.verdict, 'pass', result.outcome.detail);
+});
+
+test('a password that is typed is in no step, kept or watched', async () => {
+  const field = '<hierarchy><e class="android.widget.EditText" hint="Password" showing-hint="true" text="Password" enabled="true"/></hierarchy>';
+  const watched: unknown[] = [];
+  const live = { ...nullSink(), step: (...sent: unknown[]) => { watched.push(sent); } };
+  const answered = await phone([field], {}, { answers: { Password: PASSWORD } }, { live });
+  assert.ok(answered.result.steps.some((step) => step.includes('into Password')), JSON.stringify(answered.result.steps));
+  assert.deepEqual(leaked([answered.result, watched]), []);
+  const made = await phone([field], {}, {}, { live });
+  assert.ok(!JSON.stringify([made.result, watched]).includes('Antifailure-w-1!'), JSON.stringify(made.result.steps));
+});
+
+test('what a phone tool says is redacted when nothing could be driven', async () => {
+  const detail = `could not install: ${PASSWORD}`;
+  const blocked = blockedResults({ surface: 'ios', detail, personas: [ADA], workflows: [READ_ON_PHONE] });
+  assert.equal(blocked[0]!.outcome.verdict, 'blocked');
+  assert.deepEqual(leaked(blocked), []);
+  const broken = await phone([rows('x')], { restart: async () => { throw new Error(detail); } }, {}, { personas: [ADA] });
+  assert.equal(broken.result.outcome.verdict, 'blocked');
+  assert.deepEqual(leaked(broken.result), []);
+});
+
+test('an answer that is not from Appium is redacted before it is shortened', async () => {
+  const { createServer } = await import('node:http');
+  // A proxy's page, with every place the cut can fall inside the password.
+  let fill = 0;
+  const server = createServer((req, res) => {
+    if (req.url === '/status') { res.writeHead(200).end('{"value":{"ready":true}}'); return; }
+    res.writeHead(502).end('p'.repeat(fill) + PASSWORD + 'q'.repeat(100));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  try {
+    const { surface, capabilities, locator, context, record, restart } = fixturePhone;
+    const lead = 'POST /session answered 502 with: ';
+    for (let inside = 1; inside <= PASSWORD.length; inside += 1) {
+      fill = MAX_LINE_CHARS - lead.length - inside;
+      const results = await runMobile({
+        platform: { surface, capabilities, locator, context, record, restart, parse: fromAndroid },
+        serverURL: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+        artifacts: mkdtempSync(join(tmpdir(), 'af-mob-')), personas: [ADA], workflows: [READ_ON_PHONE],
+      });
+      const { detail } = results[0]!.outcome;
+      assert.ok(detail.startsWith(lead), detail.slice(0, 80));
+      assert.match(detail, /more characters\)$/);
+      assert.deepEqual(leaked(results), [], `${inside} characters before the cut`);
+    }
+  } finally {
+    server.close();
+  }
 });

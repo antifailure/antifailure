@@ -25,7 +25,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { fromAndroid } from './axsource.ts';
 import { xpathLiteral } from './axsource.ts';
-import { isPlayable, type MobilePlatform, type Recorder } from './mobile.ts';
+import { isPlayable, type MobilePlatform, type Recorder, type Say } from './mobile.ts';
 import type { SurfaceDriver } from './driver.ts';
 import type { AxLocation, AxNode } from './ax.ts';
 import type { Locator, WebDriverSession } from './webdriver.ts';
@@ -267,11 +267,11 @@ export function androidPlatform(target: AndroidTarget): MobilePlatform {
       return home !== undefined && owners.has(home) ? 'home' : 'other';
     },
 
-    async crashed(): Promise<string | undefined> {
+    async crashed(say: Say): Promise<string | undefined> {
       if (launchedAt === undefined) return undefined;
       const log = await adb(target.serial,
         ['logcat', '-b', 'crash', '-d', '-v', 'raw', '-T', `${launchedAt}.000`]).catch(() => '');
-      return crashIn(log, target.appPackage);
+      return crashIn(log, target.appPackage, say);
     },
 
     async release(): Promise<void> {
@@ -339,9 +339,12 @@ async function forget(target: AndroidTarget): Promise<void> {
 /** crashIn reads the device's crash log for one application, and says what
  *  stopped it. Undefined when that application is not in it.
  *
+ *  The message is whatever the application put in it, which can be what somebody
+ *  typed, so it goes through `say` whole and is shortened after that.
+ *
  *  Only its main process counts. A helper process of the same application has
  *  its own name, "com.example:sync", and stopping does not close the screen. */
-export function crashIn(log: string, appPackage: string): string | undefined {
+export function crashIn(log: string, appPackage: string, say: Say): string | undefined {
   const lines = log.split('\n').map((line) => line.trimEnd());
   const at = lines.findIndex((line) => line.startsWith(`Process: ${appPackage}, PID: `));
   if (at >= 0) {
@@ -352,7 +355,7 @@ export function crashIn(log: string, appPackage: string): string | undefined {
     const why = (trace[start] ?? '').replace('Caused by: ', '').trim();
     const frames = trace.slice(start + 1).map((line) => line.trim()).filter((line) => line.startsWith('at '));
     const frame = frames.find((line) => line.startsWith(`at ${appPackage}.`)) ?? frames[0];
-    return `The application crashed${why ? `: ${why.slice(0, 300)}` : ''}${frame ? `, ${frame}` : ''}. ` +
+    return `The application crashed${why ? `: ${say(why).slice(0, 300)}` : ''}${frame ? `, ${frame}` : ''}. ` +
       'The recording shows the moment it closed.';
   }
   const native = lines.findIndex((line) => line.includes(`>>> ${appPackage} <<<`));

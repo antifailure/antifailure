@@ -225,9 +225,10 @@ async function request(
   } catch {
     // A body that is not JSON is a server that is not a WebDriver server, or
     // one that died mid response. Either way the text itself is the most
-    // useful thing to report.
+    // useful thing to report. Whole, because it is shortened where the result is
+    // put together, after the secrets are out of it.
     throw new WebDriverError(
-      'invalid response', `${method} ${path} answered ${response.status} with: ${text.slice(0, 500)}`,
+      'invalid response', `${method} ${path} answered ${response.status} with: ${text}`,
       response.status,
     );
   }
