@@ -305,7 +305,7 @@ func (r *Runner) excerpt(o outcome) string {
 	if r.splitsSecret(o) {
 		return "[output withheld: a secret straddled the part of the output that was not kept]"
 	}
-	return excerptOf(r.scrub(o.output))
+	return excerptOf(r.clean(o.output))
 }
 
 // failures is the failing tests the output names, read from the whole redacted
@@ -314,14 +314,22 @@ func (r *Runner) failures(o outcome) string {
 	if r.splitsSecret(o) {
 		return ""
 	}
-	return failuresIn(r.scrub(o.output))
+	// Once more at the end: undoing the escapes of a test name can put a value
+	// together that was not whole in the output.
+	return r.scrub(failuresIn(r.clean(o.output)))
 }
 
 // splitsSecret reports that the dropped middle of the capture cut a secret in
 // two, so nothing of the output may be shown.
 func (r *Runner) splitsSecret(o outcome) bool {
-	return o.seam != "" && r.scrub(o.seam) != o.seam
+	seam := plain(o.seam)
+	return seam != "" && r.scrub(seam) != seam
 }
+
+// clean takes the colours out of a command's output and then redacts it. In the
+// other order a value with a colour code inside is not recognised, and is whole
+// again once the code is gone.
+func (r *Runner) clean(s string) string { return r.scrub(plain(s)) }
 
 // scrub removes private key blocks, then whatever the injected redactor
 // recognises. The key pass goes first because a key's body is many lines long

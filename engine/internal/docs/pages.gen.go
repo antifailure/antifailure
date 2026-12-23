@@ -8935,6 +8935,10 @@ printed text.
 decides whether it passed. A project with nothing but checks brings no
 environment up, so there is no Docker, no database and nothing to tear down.
 
+When a test suite fails, the report names the tests that broke and shows their
+messages. A suite that exits without an error but says it ran no tests is
+reported as blocked, because it proved nothing.
+
 ## A Go library
 
 ` + "`" + "`" + "`" + `yaml

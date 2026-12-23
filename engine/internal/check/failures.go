@@ -63,7 +63,9 @@ var failureMarks = []failureMark{
 }
 
 var (
-	ansiColour = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+	// Every control sequence and every other control character that prints
+	// nothing, not only colours: any of them can stand inside a value.
+	ansiColour = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]`)
 	stackFrame = regexp.MustCompile(`^\s*(?:at |❯ )`)
 	tapField   = regexp.MustCompile(`^\s*(?:code|name|stack|expected|actual|operator):`)
 	tapParent  = regexp.MustCompile(`^\d+ subtests? failed$`)
@@ -73,6 +75,9 @@ var (
 	tapSkipped = regexp.MustCompile(`(?i) # (?:SKIP|TODO)\b`)
 )
 
+// plain is text without what a terminal reads and a person does not see.
+func plain(s string) string { return ansiColour.ReplaceAllString(s, "") }
+
 type failure struct {
 	name    string
 	message []string
@@ -81,7 +86,7 @@ type failure struct {
 // failuresIn is the failing tests that output names, each with the start of its
 // message, or empty when it names none. The text must already be redacted.
 func failuresIn(output string) string {
-	lines := strings.Split(ansiColour.ReplaceAllString(output, ""), "\n")
+	lines := strings.Split(plain(output), "\n")
 	for i := range lines {
 		lines[i] = strings.TrimRight(lines[i], " \t\r")
 	}
@@ -235,7 +240,7 @@ var (
 // otherwise read as a suite that passed. One output can hold several summaries,
 // one for each package, and it is empty only when all of them are.
 func ranNoTests(output string) bool {
-	text := ansiColour.ReplaceAllString(output, "")
+	text := plain(output)
 	summaries, ran := 0, 0
 	for _, m := range nodeCount.FindAllStringSubmatch(text, -1) {
 		n, _ := strconv.Atoi(m[2])
