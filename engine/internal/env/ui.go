@@ -51,7 +51,7 @@ func (o *Orchestrator) inspects(opts TestOptions) (bool, []coverage.Route) {
 		return false, nil
 	}
 	docs := o.workflowDocs(nil)
-	routes := coverage.Enumerate(o.opts.Root, o.opts.Manifest, coverage.DefaultDetectors()...).OpenedRoutes()
+	routes := coverage.Enumerate(o.opts.Root, o.opts.Manifest, coverage.DefaultDetectors()...).Routes
 	if len(docs) > 0 {
 		return surfaceFor(docs, o.terminalDocs(nil)) == "" || surfaceFor(docs, o.terminalDocs(nil)) == "web", routes
 	}
@@ -148,26 +148,26 @@ func refusals(decisions []local.Decision, since time.Time) []uiinspect.Refusal {
 // requests and stops the database, so anything measured after it would be a
 // measurement of what it did.
 func (o *Orchestrator) InspectInterface(ctx context.Context, opts TestOptions) (*uiinspect.Report, []report.Finding, error) {
-	inspect, routes := o.inspects(opts)
+	inspect, _ := o.inspects(opts)
 	if !inspect {
 		return nil, nil, nil
 	}
-	o.progress("mapping every flow from the change outward")
-	rep, err := o.runInspection(ctx, opts, routes)
-	// Once, here, so that a terminal, a pull request and an agent asking over
-	// MCP are all handed the same clean words.
-	rep.Redact(o.opts.Redactor.String)
-	return rep, uiinspect.Findings(rep, o.opts.Manifest.UI, report.Configure(o.opts.Manifest.Policy)), err
+	return o.inspectApps(ctx, func(ctx context.Context, service string, routes []coverage.Route) (*uiinspect.Report, error) {
+		return o.runInspection(ctx, opts, service, routes)
+	})
 }
 
-func (o *Orchestrator) runInspection(ctx context.Context, opts TestOptions, routes []coverage.Route) (*uiinspect.Report, error) {
+// runInspection inspects one web service, or the one a run opens when it has no name.
+func (o *Orchestrator) runInspection(
+	ctx context.Context, opts TestOptions, service string, routes []coverage.Route,
+) (*uiinspect.Report, error) {
 	status, err := o.Status(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if status.URL == "" {
-		return nil, aferrors.Coded(aferrors.AFAGT001,
-			"detail", "nothing is running for this branch; bring it up with 'af up' first")
+	address, signIn, err := whereToInspect(status, service, routes)
+	if err != nil {
+		return nil, err
 	}
 	provisioned, err := o.ProvisionPersonas(ctx)
 	if err != nil {
@@ -178,7 +178,7 @@ func (o *Orchestrator) runInspection(ctx context.Context, opts TestOptions, rout
 		return nil, err
 	}
 	return o.inspectUI(ctx, opts.RunnerPath, documentFor(runnerJob{
-		BaseURL: status.URL, Artifacts: artifacts, Personas: o.personaDocs(provisioned),
+		BaseURL: address, Artifacts: artifacts, Personas: signIn(o.personaDocs(provisioned)),
 		WorkDir: o.opts.Root, Headless: !opts.Headed,
 	}, selfPath()), routes)
 }

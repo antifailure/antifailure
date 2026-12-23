@@ -54,6 +54,13 @@ type Finding struct {
 
 // Report is the `ui` field of the runner's result document.
 type Report struct {
+	// Service is the web service that was inspected, and empty for the first one.
+	Service string `json:"service,omitempty"`
+	// NotOpened names each web service the inspection did not open, and why.
+	NotOpened []string `json:"not_opened,omitempty"`
+	// Also are the inspections of the project's other web services. See Join.
+	Also []*Report `json:"also,omitempty"`
+
 	Seed       string    `json:"seed"`
 	Persona    string    `json:"persona"`
 	Verdict    string    `json:"verdict"`
@@ -97,7 +104,7 @@ func Decode(raw json.RawMessage) (*Report, error) {
 		return nil, err
 	}
 	out := Report(*doc.plain)
-	out.Findings = nil
+	out.Findings, out.Also, out.NotOpened, out.Service = nil, nil, nil, ""
 	unread := 0
 	for _, r := range doc.Findings {
 		var f Finding
@@ -157,6 +164,10 @@ func (r *Report) Redact(clean func(string) string) {
 			list[i] = clean(list[i])
 		}
 	}
+	for _, other := range r.Also {
+		other.Redact(clean)
+	}
+	all(r.NotOpened)
 	r.Detail, r.Walks.Ended = clean(r.Detail), clean(r.Walks.Ended)
 	all(r.Missing)
 	all(r.Pages)
@@ -398,6 +409,12 @@ func Unfinished(r *Report) []string {
 			out = append(out, m)
 		}
 	}
+	for i := range out {
+		out[i] = r.said(out[i])
+	}
+	for _, other := range r.Also {
+		out = append(out, Unfinished(other)...)
+	}
 	return out
 }
 
@@ -405,11 +422,29 @@ func Unfinished(r *Report) []string {
 // It names what was not reached beside what was, so the line cannot be read as
 // more than it is.
 func Summary(r *Report, cfg *schema.UI) string {
-	if r.Verdict == "skipped" || r.Verdict == "blocked" {
-		return "Interface: " + r.Detail
+	return strings.Join(Summaries(r, cfg), " ")
+}
+
+// Summaries is that line for each web service. A run keeps them apart, so that one
+// which finished says nothing for another which did not.
+func Summaries(r *Report, cfg *schema.UI) []string {
+	out := []string{summaryOf(r, cfg)}
+	for _, other := range r.Also {
+		out = append(out, Summaries(other, cfg)...)
 	}
-	s := fmt.Sprintf("Interface: %d screens, %d flows and %d longer walks, up to %d steps from ",
-		r.Map.States, len(r.Map.Flows), r.Walks.Taken, r.Walks.Longest)
+	return out
+}
+
+func summaryOf(r *Report, cfg *schema.UI) string {
+	name := "Interface"
+	if r.Service != "" {
+		name = "Interface of " + r.Service
+	}
+	if r.Verdict == "skipped" || r.Verdict == "blocked" {
+		return name + ": " + r.Detail
+	}
+	s := fmt.Sprintf("%s: %d screens, %d flows and %d longer walks, up to %d steps from ",
+		name, r.Map.States, len(r.Map.Flows), r.Walks.Taken, r.Walks.Longest)
 	switch {
 	case len(r.Changed) == 0:
 		s += "the start page."

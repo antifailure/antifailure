@@ -521,16 +521,18 @@ from exercised. A workflow may or may not get anywhere from its start path.
 
 ## Projects with more than one web service
 
-A run opens one web service, the first one in ` + "`" + `antifailure.yaml` + "`" + `. If that service
-has no address, the run says so and does not open another in its place.
+Workflows, explorations and the load run open one web service, the first one in
+` + "`" + `antifailure.yaml` + "`" + `. If that service has no address, the run says so and does not open
+another in its place. The [interface inspection](/docs/concepts/interface) opens every web
+service the change can reach, and what it opens is not counted here.
 
 Each route belongs to the web service that serves it. That is read from the
 service's ` + "`" + `path` + "`" + ` and from what its Dockerfile copies, and there is nothing to
 configure. Two services that each have a ` + "`" + `/pricing` + "`" + ` have two routes.
 
-The share is counted over the routes a run can reach:
+The share is counted over the routes they can reach:
 
-- the routes of the service it opens,
+- the routes of that first service,
 - the routes that cannot be tied to one service, whose folders the report names,
 - every cron, wherever it is declared.
 
@@ -561,7 +563,9 @@ policy:
     min_ratio: 0.8
 ` + "`" + "`" + "`" + `
 
-With no ` + "`" + `min_ratio` + "`" + ` the section is shown and nothing is raised.
+With no ` + "`" + `min_ratio` + "`" + ` the section is shown and nothing is raised. With one, and no route
+found in the service the workflows open, there is no share to compare, so the report
+says that it could not tell if the change is ready to merge.
 
 ## Production traffic
 
@@ -1694,6 +1698,18 @@ source files in the diff are followed through their imports to the pages that us
 them, so a change to a button reaches every page that shows it. A changed page that
 no link leads to is listed as not reached. In another framework, or when only a
 stylesheet changed, it has no changed pages to put first.
+
+**It opens the application you changed.** With more than one web service in
+` + "`" + `antifailure.yaml` + "`" + `, each one the change can reach is opened. One is left out only when
+every changed file belongs elsewhere and nothing in it uses one of them, and the
+report names it with the reason. A file that nothing assigns to a service, such as a
+shared package, opens them all. So does a migration, ` + "`" + `antifailure.yaml` + "`" + ` and any file it
+names, ` + "`" + `.dockerignore` + "`" + `, a Dockerfile, and a file that cannot be read. When every service
+has a Dockerfile that can be read in full and none of them copies the changed file, only
+the first web service is opened. A web
+service with no page in its code is taken to be an API and is not opened, unless it is
+the first one. A persona signs in to another service than the first only when its
+` + "`" + `sign_in_path` + "`" + ` is a page there. Each service opened has the full ` + "`" + `ui.duration` + "`" + `.
 
 **It maps every flow.** A state is a place somebody can stand: a page, an open
 dialog, a chosen tab, the third step of a form. Every control in every state is

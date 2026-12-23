@@ -24,6 +24,18 @@ them, so a change to a button reaches every page that shows it. A changed page t
 no link leads to is listed as not reached. In another framework, or when only a
 stylesheet changed, it has no changed pages to put first.
 
+**It opens the application you changed.** With more than one web service in
+`antifailure.yaml`, each one the change can reach is opened. One is left out only when
+every changed file belongs elsewhere and nothing in it uses one of them, and the
+report names it with the reason. A file that nothing assigns to a service, such as a
+shared package, opens them all. So does a migration, `antifailure.yaml` and any file it
+names, `.dockerignore`, a Dockerfile, and a file that cannot be read. When every service
+has a Dockerfile that can be read in full and none of them copies the changed file, only
+the first web service is opened. A web
+service with no page in its code is taken to be an API and is not opened, unless it is
+the first one. A persona signs in to another service than the first only when its
+`sign_in_path` is a page there. Each service opened has the full `ui.duration`.
+
 **It maps every flow.** A state is a place somebody can stand: a page, an open
 dialog, a chosen tab, the third step of a form. Every control in every state is
 used once, and forms are really submitted, both filled in and empty. Orders 17

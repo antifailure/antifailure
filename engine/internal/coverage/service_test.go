@@ -58,7 +58,7 @@ func TestTwoWebServicesKeepTheirOwnPages(t *testing.T) {
 	require.Equal(t, "shop", inv.Opened)
 
 	var opened []string
-	for _, r := range inv.OpenedRoutes() {
+	for _, r := range inv.RoutesOf(inv.Opened) {
 		opened = append(opened, r.Source)
 	}
 	require.ElementsMatch(t, []string{"apps/shop/app/page.tsx", "apps/shop/app/pricing/page.tsx", "apps/shop/app/cart/page.tsx"}, opened)
@@ -74,7 +74,7 @@ func TestTwoWebServicesKeepTheirOwnPages(t *testing.T) {
 	require.Equal(t, 1, rep.Exercised)
 	require.InDelta(t, 1.0/3, rep.Ratio, 0.001)
 	require.Equal(t, 3, rep.ByKind[0].Total)
-	require.Contains(t, rep.Notes, "The 3 routes of site are not counted, because a run opens shop")
+	require.Contains(t, rep.Notes, "The 3 routes of site are not counted, because the workflows open shop")
 	for _, r := range rep.Routes {
 		require.Equal(t, r.Service == "shop" && r.Pattern == "/pricing", r.Status == StatusExercised, "%s %s", r.Service, r.Pattern)
 	}
@@ -109,7 +109,7 @@ func TestTheDockerfileSaysWhichPagesAServiceHas(t *testing.T) {
 	require.Equal(t, apart, served(inv))
 	require.Contains(t, strings.Join(inv.Notes, "\n"), note)
 	var opened []string
-	for _, r := range inv.OpenedRoutes() {
+	for _, r := range inv.RoutesOf(inv.Opened) {
 		opened = append(opened, r.Service+" "+r.Pattern)
 	}
 	require.ElementsMatch(t, []string{"api /", "api /runs", " /try"}, opened, "a page nobody claims is opened with every service")
@@ -165,7 +165,7 @@ func TestOneWebServiceHasEveryPage(t *testing.T) {
 		m := &schema.Manifest{Services: []schema.Service{{Name: "jobs", Path: "console"}, web("web", dir, nil)}}
 		inv := Enumerate(root, m, DefaultDetectors()...)
 		require.Equal(t, []string{"web /", "web /pricing", "web /runs"}, served(inv), dir)
-		require.Equal(t, inv.Routes, inv.OpenedRoutes(), dir)
+		require.Equal(t, inv.Routes, inv.RoutesOf(inv.Opened), dir)
 		require.Equal(t, before.Notes, inv.Notes, dir)
 		visits := []Visit{{Method: "GET", Path: "/pricing", Observed: true}, {Method: "GET", Path: "/runs", Observed: true}}
 		require.Equal(t, Compute(before, visits, Options{}).Exercised, Compute(inv, visits, Options{}).Exercised, dir)
@@ -203,14 +203,14 @@ func TestAnotherServiceDoesNotLowerTheShare(t *testing.T) {
 	require.Equal(t, 5, other.Total)
 	require.Equal(t, 2, other.Exercised)
 	require.True(t, other.BelowMinimum)
-	require.Contains(t, other.Notes, "The 2 routes of shop are not counted, because a run opens site")
+	require.Contains(t, other.Notes, "The 2 routes of shop are not counted, because the workflows open site")
 	require.Equal(t, 4, compute(shop, web("site", "site", nil), nightly).Total)
 
 	none := compute(web("api", "api", nil), shop, web("site", "site", nil), web("lab", "lab", nil))
 	require.Zero(t, none.Total)
 	require.False(t, none.BelowMinimum)
-	require.Contains(t, none.Notes, "The 1 route of lab is not counted, because a run opens api")
-	require.Contains(t, none.Notes, "no route was found in the service a run opens, so no coverage ratio can be stated")
+	require.Contains(t, none.Notes, "The 1 route of lab is not counted, because the workflows open api")
+	require.Contains(t, none.Notes, "no route was found in the service the workflows open, so no coverage ratio can be stated")
 }
 
 // Whoever opens a pull request writes the Dockerfile, .dockerignore and what they link

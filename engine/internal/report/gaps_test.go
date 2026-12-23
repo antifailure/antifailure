@@ -120,7 +120,11 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"the migrations were not rehearsed, because --no-rehearsal was given", "../env/insights.go", "the migrations were not rehearsed, because --no-rehearsal was given"},
 		{"code review skipped: no model key configured. Set one", "../cli/review.go", "code review skipped: no model key configured"},
 		{`the authz security family was not run: this edition does not license "x".`, "../cli/security.go", "the %s security family was not run: this edition does not license "},
-		{"Interface: 20 screens, 108 flows", "../uiinspect/uiinspect.go", "Interface: %d screens, "},
+		{"Interface: 20 screens, 108 flows", "../uiinspect/uiinspect.go", "%s: %d screens, "},
+		{"Interface of my-site: 20 screens, 108 flows", "../uiinspect/uiinspect.go", `"Interface of " + r.Service`},
+		{"The pages of site were not opened: the change does not reach it.", "../uiinspect/apps.go", `"the change does not reach it"`},
+		{"The pages of site were not opened: every changed file belongs elsewhere or is in no image.", "../uiinspect/apps.go", `"every changed file belongs elsewhere or is in no image"`},
+		{"The pages of site were not opened: no page of it was found in the code.", "../env/ui_apps.go", "The pages of %s were not opened: %s."},
 		{"Interface: / answers with application/json rather than a page, so there is no interface to inspect.", "../../../runner/src/ui/inspect.ts", "rather than a page, so there is no interface to inspect."},
 		{"personalities: 4 built in used across the run", "../env/test.go", "personalities: %d built in used"},
 		{"load ran at the same time as the agents, so its latency", "../cli/ciload.go", "load ran at the same time as the agents, "},
@@ -156,6 +160,12 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		"the security router could not read the change, so no security check ran: x",
 		"the authz security family could not complete, so it reached no verdict: x",
 		"the interface was not inspected: x",
+		"part of the interface was not inspected: api: x",
+		"Interface of site: The inspection stopped: the browser closed 0 defects and 0 smaller things in 0 states",
+		"Interface of site: The inspection stopped: 20 screens, 4 flows",
+		"Interface of site: / answers with application/json rather than a page, so there is no interface to inspect.",
+		"The pages of site were not opened: something else.",
+		"The pages of site were not opened: x: the change does not reach it. Or so",
 		"Interface: The inspection stopped: the browser closed 0 defects and 0 smaller things in 0 states",
 		"the database checks did not run: connection refused",
 		"the baseline at x could not be read, so queries and plans are not compared",
@@ -301,24 +311,49 @@ func TestTheInterfaceNoteIsEscapedOnce(t *testing.T) {
 	t.Parallel()
 	src, err := os.ReadFile("../cli/ciinterface.go")
 	require.NoError(t, err)
-	require.Contains(t, string(src), "report.AsText(e.Redactor.String(uiinspect.Summary(", "the note arrives another way now")
+	require.Contains(t, string(src), "report.AsText(e.Redactor.String(s))", "the note arrives another way now")
 
-	summary := "Interface: 2 screens, 1 flows and 0 longer walks. Never reached: /a_b, /<b>, /@octocat, /[id], /a&b, https://x.test, www.x.test."
-	line := "- " + AsText(summary) + "\n"
-	require.Contains(t, with(func(r *Run) { r.Notes = []string{AsText(summary)} }).Markdown(), line)
-	require.Contains(t, with(func(r *Run) { r.Notes = []string{summary} }).Markdown(), line, "and one that was not escaped is")
+	for _, name := range []string{"Interface", "Interface of my_site"} {
+		summary := name + ": 2 screens, 1 flows and 0 longer walks. Never reached: /a_b, /<b>, /@octocat, /[id], /a&b, https://x.test, www.x.test."
+		line := "- " + AsText(summary) + "\n"
+		require.Contains(t, with(func(r *Run) { r.Notes = []string{AsText(summary)} }).Markdown(), line)
+		require.Contains(t, with(func(r *Run) { r.Notes = []string{summary} }).Markdown(), line, "and one that was not escaped is")
+	}
 }
 
 // A run never opens a second web service for its share of routes, so naming the one it
 // left out is a normal limit and not a check that did not run.
 func TestAServiceLeftOutOfTheShareIsNoGap(t *testing.T) {
 	t.Parallel()
-	const note = "The 3 routes of site are not counted, because a run opens shop"
+	const note = "The 3 routes of site are not counted, because the workflows open shop"
 	r := with(func(r *Run) {
 		r.Coverage = &coverage.Report{Total: 1, Exercised: 1, Ratio: 1, Notes: []string{note}}
 	})
 	require.Contains(t, r.Markdown(), note)
 	for _, g := range r.gaps() {
 		require.True(t, g.expected(), "%+v", g)
+	}
+}
+
+// A project that asked for a share and got none has not been told that it passed.
+func TestAMinimumWithNothingToMeasureIsNoPass(t *testing.T) {
+	t.Parallel()
+	policy := Policy{Coverage: LevelFail, CoverageMinRatio: 0.8}
+	run := func(c *coverage.Report, p Policy) string {
+		return with(func(r *Run) {
+			r.Coverage, r.Findings, r.Unfinished = c, CoverageFindings(c, p), CoverageUnfinished(c, p)
+		}).Markdown()
+	}
+	none := &coverage.Report{Notes: []string{"no route was found in the service the workflows open, so no coverage ratio can be stated"}}
+	body := run(none, policy)
+	require.Contains(t, body, "Could not tell if this is ready to merge")
+	require.Contains(t, body, "The minimum share of routes (80%) could not be checked")
+	for name, ready := range map[string]string{
+		"nobody asked for one": run(none, Policy{Coverage: LevelFail}),
+		"it is turned off":     run(none, Policy{Coverage: LevelIgnore, CoverageMinRatio: 0.8}),
+		"it is met":            run(&coverage.Report{Total: 1, Exercised: 1, Ratio: 1}, policy),
+		"no coverage was made": run(nil, policy),
+	} {
+		require.Contains(t, ready, "### Antifailure: Ready to merge", name)
 	}
 }

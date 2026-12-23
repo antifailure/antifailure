@@ -649,7 +649,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		_ = rec.Run("interface", func() error {
 			ui, findings, uErr := o.InspectInterface(ctx, opts)
 			if uErr != nil {
-				report.Notes = append(report.Notes, "the interface was not inspected: "+o.opts.Redactor.String(uErr.Error()))
+				report.Notes = append(report.Notes, uiinspect.NotInspected(ui)+o.opts.Redactor.String(uErr.Error()))
 			}
 			report.UI, report.UIFindings = ui, findings
 			return uErr

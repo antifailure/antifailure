@@ -112,8 +112,13 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^the migrations were not rehearsed, because --no-rehearsal was given`), "the person who started the run turned it off"},
 	{regexp.MustCompile(`^code review skipped: no model key configured`), "the project has not set the review up"},
 	{regexp.MustCompile(`^the \S+ security family was not run: this edition does not license `), "the check is not part of this edition"},
-	{regexp.MustCompile(`^Interface: \d+ screens, `), "the inspection finished, and this is its size"},
+	{regexp.MustCompile(`^Interface(?: of \S+)?: \d+ screens, `), "the inspection finished, and this is its size"},
+	// Only of the first service. Another one is opened because its code has pages, so
+	// an answer that is no page means that nobody saw them.
 	{regexp.MustCompile(`^Interface: .* rather than a page, so there is no interface to inspect\.$`), "the application has no pages"},
+	{regexp.MustCompile(`^The pages of \S+ were not opened: the change does not reach it\.$`), "every changed file is known to belong elsewhere"},
+	{regexp.MustCompile(`^The pages of \S+ were not opened: every changed file belongs elsewhere or is in no image\.$`), "every Dockerfile was read in full, and none holds the rest"},
+	{regexp.MustCompile(`^The pages of \S+ were not opened: no page of it was found in the code\.$`), "the service is an API, as far as its code says"},
 	{regexp.MustCompile(`^personalities: \d+ built in used`), "it describes how the workflows were driven"},
 	{regexp.MustCompile(`^load ran at the same time as the agents, `), "both were measured, and this says how they affect each other"},
 	{regexp.MustCompile(`^a model invented \d+ responses outside any workflow's run`), "no answer in this report depends on them"},
@@ -135,9 +140,9 @@ func noteKind(note string) gapKind {
 	return gapNote
 }
 
-// interfaceNote opens the one note that reaches this package already written
-// with AsText, because it quotes the names of pages.
-const interfaceNote = "Interface: "
+// interfaceNote opens the notes that reach this package already written with
+// AsText, because they quote the names of pages. There is one for each web service.
+var interfaceNote = regexp.MustCompile(`^Interface(?: of \S+)?: `)
 
 var undoText = strings.NewReplacer(
 	"&amp;", "&", "&lt;", "<", "&gt;", ">", `\\`, `\`, `\*`, "*", `\_`, "_",
@@ -146,7 +151,7 @@ var undoText = strings.NewReplacer(
 
 // plainNote is a note on one line, without the escaping it may have arrived with.
 func plainNote(note string) string {
-	if strings.HasPrefix(note, interfaceNote) {
+	if interfaceNote.MatchString(note) {
 		note = undoText.Replace(note)
 	}
 	return strings.Join(strings.Fields(note), " ")

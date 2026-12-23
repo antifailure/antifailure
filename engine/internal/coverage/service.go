@@ -25,6 +25,74 @@ import (
 // copies into the image, less what .dockerignore keeps out. There is no setting
 // for it.
 
+// Sources is what each web service of a project is built from.
+type Sources struct {
+	services []schema.Service
+	contents []imageContents
+	// others are the services that serve no page, such as a worker.
+	others []schema.Service
+	root   string
+}
+
+// SourcesOf reads it. With one web service there is nothing to tell apart, and its
+// Dockerfile is not read.
+func SourcesOf(root string, m *schema.Manifest) Sources {
+	b := Sources{root: root}
+	for _, svc := range m.Services {
+		if svc.Kind == schema.ServiceWeb {
+			b.services = append(b.services, svc)
+		} else if !svc.IsHTTPCron() {
+			b.others = append(b.others, svc)
+		}
+	}
+	b.contents = make([]imageContents, len(b.services))
+	if len(b.services) > 1 {
+		for i, svc := range b.services {
+			b.contents[i] = contentsOf(root, svc)
+		}
+	}
+	return b
+}
+
+// Built reports whether a file is part of a web service. sure is false when neither
+// its folder nor its Dockerfile can say so.
+func (b Sources) Built(service, file string) (in, sure bool) {
+	for i, svc := range b.services {
+		if svc.Name != service {
+			continue
+		}
+		if dir := cleanDir(svc.Path); dir != "." && holds(dir, file) {
+			return true, true
+		}
+		got := b.contents[i].has(file)
+		return got == yes, got != maybe
+	}
+	return false, false
+}
+
+// InNoImage reports a file that no service of the project is built from. It is known
+// only when each of them has a Dockerfile that was read in full. A ready image cannot
+// be looked into, and without a Dockerfile a build can take in the whole repository.
+func (b Sources) InNoImage(file string) bool {
+	check := func(svc schema.Service, c imageContents) bool {
+		if dir := cleanDir(svc.Path); dir != "." && holds(dir, file) {
+			return false
+		}
+		return c.read && c.has(file) == no
+	}
+	for i, svc := range b.services {
+		if !check(svc, b.contents[i]) {
+			return false
+		}
+	}
+	for _, svc := range b.others {
+		if !check(svc, contentsOf(b.root, svc)) {
+			return false
+		}
+	}
+	return true
+}
+
 // assignServices names the web service of each route. With one web service there is
 // nothing to tell apart, and every route is that one's, wherever its file lies. With
 // more, a route that nothing ties to exactly one of them keeps no name and counts
@@ -33,18 +101,8 @@ func assignServices(root string, m *schema.Manifest, routes []Route) (assigned [
 	if m == nil {
 		return routes, nil
 	}
-	var sites []schema.Service
-	for _, svc := range m.Services {
-		if svc.Kind == schema.ServiceWeb {
-			sites = append(sites, svc)
-		}
-	}
-	contents := make([]imageContents, len(sites))
-	if len(sites) > 1 {
-		for i, svc := range sites {
-			contents[i] = contentsOf(root, svc)
-		}
-	}
+	built := SourcesOf(root, m)
+	sites := built.services
 	open := map[string]bool{}
 	total := 0
 	for _, r := range routes {
@@ -55,7 +113,7 @@ func assignServices(root string, m *schema.Manifest, routes []Route) (assigned [
 		case len(sites) == 1:
 			r.Service = sites[0].Name
 		case len(sites) > 1:
-			r.Service = serviceOf(sites, contents, r.Source)
+			r.Service = built.serviceOf(r.Source)
 			if r.Service == "" {
 				dir, _, _ := strings.Cut(r.Source, "/")
 				open[dir+"/"] = true
@@ -90,11 +148,11 @@ const manifestSourcePrefix = "manifest:"
 
 // serviceOf names the web service that serves a source file, and nothing when it may
 // be more than one of them, or none.
-func serviceOf(services []schema.Service, contents []imageContents, source string) string {
+func (b Sources) serviceOf(source string) string {
 	// The service's own folder says it most plainly, and the deepest one wins: an
 	// application at the top of a repository does not own the one in apps/site.
 	name, deepest := "", 0
-	for _, svc := range services {
+	for _, svc := range b.services {
 		if dir := cleanDir(svc.Path); dir != "." && holds(dir, source) && len(dir) > deepest {
 			name, deepest = svc.Name, len(dir)
 		}
@@ -102,8 +160,8 @@ func serviceOf(services []schema.Service, contents []imageContents, source strin
 	if name != "" {
 		return name
 	}
-	for i, svc := range services {
-		switch contents[i].has(source) {
+	for i, svc := range b.services {
+		switch b.contents[i].has(source) {
 		case maybe:
 			return ""
 		case yes:
@@ -137,6 +195,8 @@ type imageContents struct {
 	// unknown means that this cannot be worked out, and every question is answered
 	// with maybe.
 	unknown bool
+	// read means that a Dockerfile was read in full.
+	read    bool
 	context string
 	copied  []string
 	ignore  *build.Ignore
@@ -193,7 +253,7 @@ func contentsOf(root string, svc schema.Service) imageContents {
 	if cleanDir(svc.Path) == "." && svc.Path != "" {
 		return unknown
 	}
-	body, err := readInside(root, file)
+	body, err := ReadInside(root, file)
 	if err != nil {
 		if os.IsNotExist(err) && svc.Path != "" && (svc.Build == nil || svc.Build.Dockerfile == "") {
 			return imageContents{}
@@ -213,7 +273,7 @@ func contentsOf(root string, svc schema.Service) imageContents {
 		}
 	}
 	// The builder reads .dockerignore from the context, the same as Docker.
-	ignored, err := readInside(root, path.Join(context, ".dockerignore"))
+	ignored, err := ReadInside(root, path.Join(context, ".dockerignore"))
 	if err != nil && !os.IsNotExist(err) {
 		return unknown
 	}
@@ -221,14 +281,14 @@ func contentsOf(root string, svc schema.Service) imageContents {
 	if err != nil {
 		return unknown
 	}
-	return imageContents{context: context, copied: copied, ignore: ig}
+	return imageContents{read: true, context: context, copied: copied, ignore: ig}
 }
 
-// readInside reads a file of the project. A name that leaves the project, a link that
+// ReadInside reads a file of the project. A name that leaves the project, a link that
 // leads out of it and a file over the limit are refused. Whoever opens a pull request
 // chooses all three. A link to nothing is refused too, because it is not the same as
 // having no such file.
-func readInside(root, rel string) ([]byte, error) {
+func ReadInside(root, rel string) ([]byte, error) {
 	if !fs.ValidPath(rel) {
 		return nil, errOutsideRoot
 	}
@@ -330,21 +390,21 @@ func (inv Inventory) counted() (routes []Route, notes []string) {
 		if others[name] == 1 {
 			verb = "is"
 		}
-		notes = append(notes, fmt.Sprintf("The %s of %s %s not counted, because a run opens %s",
+		notes = append(notes, fmt.Sprintf("The %s of %s %s not counted, because the workflows open %s",
 			countOf(others[name], "route"), name, verb, inv.Opened))
 	}
 	return routes, notes
 }
 
-// OpenedRoutes are the routes that can be at the address a run opens: those of the
-// opened service, and those whose service is not known.
-func (inv Inventory) OpenedRoutes() []Route {
-	if inv.Opened == "" {
+// RoutesOf are the routes that can be at the address of a service: its own, and those
+// whose service is not known.
+func (inv Inventory) RoutesOf(service string) []Route {
+	if service == "" {
 		return inv.Routes
 	}
 	out := make([]Route, 0, len(inv.Routes))
 	for _, r := range inv.Routes {
-		if r.Service == "" || r.Service == inv.Opened {
+		if r.Service == "" || r.Service == service {
 			out = append(out, r)
 		}
 	}

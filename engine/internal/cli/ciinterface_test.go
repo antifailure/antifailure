@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -156,4 +157,58 @@ func TestEarlyInterface_SaysWhatItLeftBehindAndWhatItCouldNotRead(t *testing.T) 
 	require.NotContains(t, run.Cleanup.Pending[1], "hunter2")
 	require.NotNil(t, cleanupFinding(run.Cleanup, report.Policy{Cleanup: report.LevelWarn}),
 		"an environment left behind is one, whichever it was")
+}
+
+// One web service that could not be opened must not hide what was found in the other,
+// or that a third was left out.
+func TestAnInspectionOfSeveralAppsSaysWhatItDidNotOpen(t *testing.T) {
+	var run report.Run
+	interfaceResult{
+		err: errors.New("api: no address"),
+		report: &uiinspect.Report{Verdict: "pass", NotOpened: []string{"The pages of admin were not opened: the change does not reach it."},
+			Also: []*uiinspect.Report{{Service: "shop", Verdict: "blocked", Detail: "It has no page."}}},
+	}.apply(withRedactor(), &run, nil)
+	require.Contains(t, run.Notes, "part of the interface was not inspected: api: no address")
+	require.True(t, strings.HasPrefix(run.Notes[1], "Interface: 0 screens"), run.Notes[1])
+	require.Contains(t, run.Notes, "Interface of shop: It has no page.", "a note of its own")
+	require.Contains(t, run.Notes, "The pages of admin were not opened: the change does not reach it.")
+	require.True(t, run.InterfaceInspected)
+
+	run = report.Run{}
+	interfaceResult{err: errors.New("no")}.apply(withRedactor(), &run, nil)
+	require.Equal(t, []string{"the interface was not inspected: no"}, run.Notes)
+	require.False(t, run.InterfaceInspected)
+}
+
+// The change touches a page of the second web service alone, and nobody could look at
+// it. The first one was rightly left out, and that must not read as a finished run.
+func TestAPageNobodyOpenedIsNeverReadyToMerge(t *testing.T) {
+	const ready = "### Antifailure: Ready to merge"
+	body := func(rep *uiinspect.Report, err error, unevaluated report.Level) string {
+		policy := report.Configure(nil)
+		policy.Unevaluated = unevaluated
+		if rep != nil {
+			rep.Service, rep.NotOpened = "site", []string{"The pages of shop were not opened: " + uiinspect.NotReached + "."}
+		}
+		run := report.Run{Declared: 1, Workflows: []report.Workflow{{Name: "buy", Verdict: "pass"}}}
+		found := interfaceResult{report: rep, findings: uiinspect.Findings(rep, nil, policy), err: err}.apply(withRedactor(), &run, nil)
+		run.Findings = append(run.Findings, found...)
+		return run.Markdown()
+	}
+	// The setting that hides a check without a result cannot make the run ready either.
+	for _, level := range []report.Level{report.LevelFail, report.LevelWarn, report.LevelIgnore} {
+		require.Contains(t, body(&uiinspect.Report{Verdict: "pass"}, nil, level), ready, "it was looked at")
+		for name, c := range map[string]struct {
+			rep *uiinspect.Report
+			err error
+		}{
+			"it has no address":      {nil, errors.New("site: site has no address, so it could not be opened")},
+			"it did not answer":      {&uiinspect.Report{Verdict: "blocked", Detail: "The inspection stopped: net::ERR_CONNECTION_REFUSED"}, nil},
+			"it answered with data":  {&uiinspect.Report{Verdict: "skipped", Detail: "/ answers with application/json rather than a page, so there is no interface to inspect."}, nil},
+			"the time ran out":       {&uiinspect.Report{Verdict: "pass", Missing: []string{"The time ran out before 12 of 40 checks."}}, nil},
+			"a check did not finish": {&uiinspect.Report{Verdict: "pass", Missing: []string{"Did not finish /pricing on phone."}}, nil},
+		} {
+			require.NotContains(t, body(c.rep, c.err, level), ready, "%s, %s", name, level)
+		}
+	}
 }

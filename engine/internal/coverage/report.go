@@ -304,7 +304,7 @@ func Compute(inv Inventory, visits []Visit, opts Options) Report {
 		notes = append(notes, opts.ProfileNote)
 	}
 	if n == 0 && len(notCounted) > 0 {
-		notes = append(notes, "no route was found in the service a run opens, so no coverage ratio can be stated")
+		notes = append(notes, "no route was found in the service the workflows open, so no coverage ratio can be stated")
 	} else if n == 0 {
 		notes = append(notes, "the inventory is empty, so no coverage ratio can be stated")
 	}

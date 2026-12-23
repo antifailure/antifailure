@@ -35,16 +35,18 @@ from exercised. A workflow may or may not get anywhere from its start path.
 
 ## Projects with more than one web service
 
-A run opens one web service, the first one in `antifailure.yaml`. If that service
-has no address, the run says so and does not open another in its place.
+Workflows, explorations and the load run open one web service, the first one in
+`antifailure.yaml`. If that service has no address, the run says so and does not open
+another in its place. The [interface inspection](/docs/concepts/interface) opens every web
+service the change can reach, and what it opens is not counted here.
 
 Each route belongs to the web service that serves it. That is read from the
 service's `path` and from what its Dockerfile copies, and there is nothing to
 configure. Two services that each have a `/pricing` have two routes.
 
-The share is counted over the routes a run can reach:
+The share is counted over the routes they can reach:
 
-- the routes of the service it opens,
+- the routes of that first service,
 - the routes that cannot be tied to one service, whose folders the report names,
 - every cron, wherever it is declared.
 
@@ -75,7 +77,9 @@ policy:
     min_ratio: 0.8
 ```
 
-With no `min_ratio` the section is shown and nothing is raised.
+With no `min_ratio` the section is shown and nothing is raised. With one, and no route
+found in the service the workflows open, there is no share to compare, so the report
+says that it could not tell if the change is ready to merge.
 
 ## Production traffic
 
