@@ -370,12 +370,18 @@ async function samlAcs(c: Context, options: SsoOptions): Promise<Response> {
 
   // 5. Replay. Before provisioning, so a replayed assertion is refused
   // whatever provisioning would have done with it.
+  //
+  // Remembered until the assertion stops being ACCEPTED, which is not its
+  // NotOnOrAfter: readAssertion allows the connection's clock skew past that,
+  // so the row's expiry is NotOnOrAfter plus that skew, and the sweep keeps
+  // it a margin longer still (see sweepOrg). A used assertion therefore
+  // stays single use for as long as the check above would take it.
   const { fresh } = await rememberAssertion(
     options.pool,
     connection.orgId,
     connection.id,
     facts.id,
-    facts.notOnOrAfter,
+    new Date(facts.notOnOrAfter.getTime() + connection.clockSkewSeconds * 1000),
   )
   if (!fresh) {
     return c.json(

@@ -6899,9 +6899,11 @@ wrong:
   directions. Configurable per connection.
 - **The recipient and ` + "`" + `InResponseTo` + "`" + `.** A response answering a request nobody
   made is refused, and so is one answering a different request.
-- **Replay.** Each assertion identifier is remembered until it expires, using a
-  unique constraint rather than a read followed by a write, so two requests
-  racing with the same assertion cannot both get through.
+- **Replay.** Each assertion identifier is remembered for as long as the
+  validity window could accept the assertion, clock tolerance included, and a
+  margin past that, using a unique constraint rather than a read followed by a
+  write, so two requests racing with the same assertion cannot both get
+  through.
 
 ## Connecting OIDC
 
