@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
@@ -168,4 +170,21 @@ func TestTheChangeIsReadBeforeTheEnvironmentComesUp(t *testing.T) {
 	read, up := strings.Index(string(src), "o.ReadChange(ctx)"), strings.Index(string(src), "o.Up(ctx)")
 	require.Positive(t, read)
 	require.Less(t, read, up)
+}
+
+// Without a manifest one is drafted before the change is read. A file written
+// by that would make an unchanged pull request look like a change.
+func TestDraftingAManifestWritesNothingIntoTheCheckout(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "package.json"), []byte(`{"name":"shop","scripts":{"start":"next start","test":"node --test"},"dependencies":{"next":"15.0.0"}}`), 0o600))
+	list := func() []string {
+		var out []string
+		require.NoError(t, filepath.WalkDir(root, func(p string, _ os.DirEntry, err error) error { out = append(out, p); return err }))
+		return out
+	}
+	before := list()
+	e := &Env{Clock: clock.New(), WorkDir: root}
+	_, err := draftManifest(context.Background(), e, root)
+	require.NoError(t, err)
+	require.Equal(t, before, list())
 }

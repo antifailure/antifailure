@@ -67,9 +67,15 @@ claim about your own visitors.
 
 A defect the change can reach fails it. A defect on a page the change does not
 reach was there before, so it is a warning, and so is anything smaller than a
-defect. When nothing at all differs from the base, no page is reached. When files
-changed and none can be tied to a page, or the change could not be read, a defect
-still fails the check, and the report says that it may be older than the change.
+defect. When files changed and none can be tied to a page, or the change could not
+be read, a defect still fails the check, and the report says that it may be older
+than the change.
+
+When no file that git tracks differs from the base, and there is no new one, no
+page is reached. In a pipeline this needs the name of the branch the change goes
+to. GitHub gives it for a pull request, in `GITHUB_BASE_REF`. In any other pipeline
+set that variable to the target branch and fetch the branch. Without it the base
+would be a guess, and defects count as they do for any other change.
 
 An inspection that could not run is reported as one, and never as a clean pass.
 

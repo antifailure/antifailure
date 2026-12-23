@@ -207,18 +207,66 @@ func TestTheChangeIsReadBeforeTheRunLeavesFilesBehind(t *testing.T) {
 	require.Empty(t, c.extent().loose, "with a commit in it, they are not all that differs")
 }
 
-// What is known of the change has to arrive in the report, or everything above
-// is true and nothing comes of it.
-func TestTheReportOfAnInspectionCarriesWhatIsKnownOfTheChange(t *testing.T) {
+// inspected is what an inspection reports of the change, with a runner that
+// always finds one defect.
+func inspected(t *testing.T, o *Orchestrator) *uiinspect.Report {
+	t.Helper()
 	if _, err := exec.LookPath("node"); err != nil {
 		require.False(t, inCI(os.Getenv), "node is missing, and in CI that is no reason to skip")
 		t.Skip("node is not installed")
 	}
 	runner := filepath.Join(t.TempDir(), "runner.ts")
 	require.NoError(t, os.WriteFile(runner, []byte(`console.log(JSON.stringify({ ui: { verdict: "fail", findings: [{ kind: "text_clipped", severity: "defect", url: "/a" }] } }))`), 0o600))
-	level := func(c checkout) (*uiinspect.Report, report.Level) {
-		rep, err := c.orchestrator().inspectUI(context.Background(), runner, jobDocument{Artifacts: t.TempDir()}, nil)
+	rep, err := o.inspectUI(context.Background(), runner, jobDocument{Artifacts: t.TempDir()}, nil)
+	require.NoError(t, err)
+	return rep
+}
+
+// The interface is inspected in an environment of its own, or in place after
+// the project's checks. Both have to go by what was read at the start.
+func TestBothWaysOfInspectingGoByWhatWasReadAtTheStart(t *testing.T) {
+	ways := func(o *Orchestrator) map[string]*Orchestrator {
+		side, err := o.interfaceOrchestrator("golden")
 		require.NoError(t, err)
+		return map[string]*Orchestrator{"in place": o, "in an environment of its own": side}
+	}
+	t.Run("a file written during the run", func(t *testing.T) {
+		c := pullRequest(t)
+		o := c.orchestrator()
+		o.ReadChange(context.Background())
+		c.write("package-lock.json", "{}")
+		for name, way := range ways(o) {
+			require.True(t, inspected(t, way).NoChange, name)
+		}
+	})
+	t.Run("an edit that was there before", func(t *testing.T) {
+		c := pullRequest(t)
+		c.write("server/app.py", "three\n")
+		o := c.orchestrator()
+		o.ReadChange(context.Background())
+		c.git("checkout", "-q", "--", ".")
+		for name, way := range ways(o) {
+			rep := inspected(t, way)
+			require.False(t, rep.NoChange, name)
+			require.Equal(t, "server/app.py", rep.Loose, name)
+		}
+	})
+}
+
+// af test never reads the change at the start, so it reads it when it inspects,
+// and a file left behind by then counts against it.
+func TestWithoutAReadingAtTheStartTheInspectionReadsForItself(t *testing.T) {
+	c := pullRequest(t)
+	require.True(t, inspected(t, c.orchestrator()).NoChange)
+	c.write("left-behind", "x")
+	require.False(t, inspected(t, c.orchestrator()).NoChange)
+}
+
+// What is known of the change has to arrive in the report, or everything above
+// is true and nothing comes of it.
+func TestTheReportOfAnInspectionCarriesWhatIsKnownOfTheChange(t *testing.T) {
+	level := func(c checkout) (*uiinspect.Report, report.Level) {
+		rep := inspected(t, c.orchestrator())
 		return rep, uiinspect.Findings(rep, nil, report.Configure(nil))[0].Level
 	}
 
