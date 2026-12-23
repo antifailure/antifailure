@@ -340,9 +340,9 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
         if (Date.now() > until) { not.push(work[i]!.name); return; }
         await within(until, unhurried.run(LONGER, () => made(work[i]!, PATIENT))).then((r) => keepOne(i, r), (e: unknown) => {
           if (gone(i, e)) return;
+          if (e instanceof NotLooked) { got[i] = [...e.saw]; stuck.push({ i, e }); return; }
           missing.push(`Did not finish ${work[i]!.name}: ${why(e)}`);
           // Whatever the reason, there is no answer, and no answer is not a pass.
-          if (e instanceof NotLooked) { got[i] = [...e.saw]; stuck.push({ i, e }); return; }
           not.push(`${work[i]!.name} (${why(e)})`);
         });
       });
@@ -374,7 +374,12 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
       }
       // In the order they were asked for, whichever finished first.
       found.push(...got.flat().map((f): Found => ({ ...f, ...mark() })));
-      for (const { i, e } of stuck) if (!answered(e.failed, found, work[i]!.at)) not.push(`${work[i]!.name} (${e.message})`);
+      // Judged when everything about the page is known, because what was in the way
+      // is found by another check.
+      for (const { i, e } of stuck) {
+        if (answered(e.failed, found, work[i]!.at)) { missing.push(...e.failed); continue; }
+        missing.push(`Did not finish ${work[i]!.name}: ${e.message}`); not.push(`${work[i]!.name} (${e.message})`);
+      }
       return not;
     };
     unfinished.push(...await judge([...full.flatMap(checksOf), ...coreOnly.flatMap(checksOf).filter((w) => w.core)], stop));
