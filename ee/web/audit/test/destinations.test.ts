@@ -844,6 +844,12 @@ describe('the customer destination rule', () => {
     'https://localhost/ingest',
     'https://collector.local/ingest',
     'https://collector/ingest',
+    // A name ending in a dot is the same name, written fully qualified, and a
+    // resolver answers it the same way, so the rules about names refuse it too.
+    'https://localhost./ingest',
+    'https://collector.local./ingest',
+    'https://app.localhost./ingest',
+    'https://collector./ingest',
     'not a url',
   ]
   const accepted = [
@@ -853,6 +859,8 @@ describe('the customer destination rule', () => {
     'https://172.32.0.1/ingest',
     'https://[2606:4700:4700::1111]/ingest',
     'https://[::ffff:8.8.8.8]/ingest',
+    // A public name written absolutely is still a public name.
+    'https://http-inputs-acme.splunkcloud.com./services/collector',
   ]
   for (const url of refused) {
     it(`refuses ${url}`, () => {
