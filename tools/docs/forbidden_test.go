@@ -189,6 +189,41 @@ func TestScanningNothingIsAnError(t *testing.T) {
 	}
 }
 
+// One target that is not there, beside one that is. The scan dropped the missing
+// one and reported the other, which is what a renamed documentation directory
+// would look like from the outside: the same green line, counting only the
+// README and the examples.
+func TestAMissingTargetIsNotSkippedBecauseAnotherExists(t *testing.T) {
+	gone := filepath.Join(t.TempDir(), "renamed-away")
+	got := scan(t, nil, write(t, "Nothing wrong here.\n"), gone)
+	if got.code == 0 {
+		t.Fatalf("a scan with a target that does not exist reported success:\n%s", got.output)
+	}
+	if !strings.Contains(got.output, gone) || !strings.Contains(got.output, "looking in the wrong place") {
+		t.Errorf("did not name the missing target and what is wrong with it:\n%s", got.output)
+	}
+}
+
+// A directory that is there and holds no document. It printed "0 documents, 0
+// forbidden tokens" and exited 0, alone or beside a target that had some.
+func TestATargetWithNoDocumentsInItIsNotAPass(t *testing.T) {
+	empty := t.TempDir()
+	for name, targets := range map[string][]string{
+		"alone":              {empty},
+		"beside a real page": {write(t, "Nothing wrong here.\n"), empty},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := scan(t, nil, targets...)
+			if got.code == 0 {
+				t.Fatalf("a target holding no document reported success:\n%s", got.output)
+			}
+			if !strings.Contains(got.output, empty) || !strings.Contains(got.output, "read nothing there") {
+				t.Errorf("did not name the empty target and say nothing was read:\n%s", got.output)
+			}
+		})
+	}
+}
+
 // The repository itself passes. This is the gate, and it runs here as well as
 // in CI so that a page added with a forbidden token fails before it is pushed.
 func TestTheRepositoryHasNoForbiddenTokens(t *testing.T) {

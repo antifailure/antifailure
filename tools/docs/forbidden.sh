@@ -39,12 +39,18 @@ else
   )
 fi
 
-present=()
+# Every target has to be there. This dropped the ones that were not and only
+# refused when none was left, so the day the documentation directory is renamed
+# the scan would go on reading the README and the examples and report the same
+# green line with a smaller number in it.
+absent=0
 for t in "${targets[@]}"; do
-  [ -e "$t" ] && present+=("$t")
+  if [ ! -e "$t" ]; then
+    echo "forbidden: $t does not exist, so this check is looking in the wrong place. If the documentation moved, change the path in tools/docs/forbidden.sh; if you passed the path, correct it." >&2
+    absent=$((absent + 1))
+  fi
 done
-if [ "${#present[@]}" -eq 0 ]; then
-  echo "forbidden: none of the scan targets exist, so this check is looking in the wrong place" >&2
+if [ "$absent" -gt 0 ]; then
   exit 1
 fi
 
@@ -119,9 +125,29 @@ report() {
 # under node_modules, and this scan is about the documentation this project
 # ships. Left in, the first JavaScript example turned a clean run into 98
 # documents and five problems, none of them ours.
-files=$(find "${present[@]}" \
-  \( -type d \( -name node_modules -o -name .next -o -name dist -o -name vendor \) -prune \) -o \
-  -type f \( -name '*.md' -o -name '*.mdx' \) -print | sort)
+#
+# A target that holds no document is refused, one target at a time, for the
+# same reason a missing one is. A directory that exists and has nothing in it
+# to read printed "0 documents, 0 forbidden tokens" and exited 0, and a
+# documentation directory emptied by a move would have hidden behind the
+# documents the other targets still hold.
+files=""
+for t in "${targets[@]}"; do
+  found=$(find "$t" \
+    \( -type d \( -name node_modules -o -name .next -o -name dist -o -name vendor \) -prune \) -o \
+    -type f \( -name '*.md' -o -name '*.mdx' \) -print)
+  if [ -z "$found" ]; then
+    echo "forbidden: $t holds no .md or .mdx file, so this check is looking in the wrong place and read nothing there. Point it at where the documents are." >&2
+    absent=$((absent + 1))
+    continue
+  fi
+  files="$files$found
+"
+done
+if [ "$absent" -gt 0 ]; then
+  exit 1
+fi
+files=$(printf '%s' "$files" | sort -u)
 count=$(printf '%s\n' "$files" | grep -c . || true)
 
 for rule in "${rules[@]}"; do
