@@ -1287,7 +1287,8 @@ func (o *Orchestrator) MaskApply(ctx context.Context) (masking.Result, error) {
 	}
 	res, err := exec.Apply(ctx, conn, plan)
 	var interrupted *masking.InterruptedError
-	if aferrors.As(err, &interrupted) {
+	var masked *masking.AfterRewriteError
+	if aferrors.As(err, &interrupted) || aferrors.As(err, &masked) {
 		return res, applyFailure(err)
 	}
 	return res, err
@@ -1318,11 +1319,21 @@ func maskingFailure(err error, advice string) error {
 // interrupted af mask apply say to do next.
 const (
 	interruptedRefresh = "The golden candidate is discarded, and running the refresh again starts from a fresh copy of the source"
+	failedAfterApply   = "Every table of this branch is already masked: recreate it before masking again, with 'af down' and then 'af up', because masking a value that is already masked changes it"
 	interruptedApply   = "This branch is now partly masked: recreate it before masking again, with 'af down' and then 'af up', because masking a value that is already masked changes it"
 )
 
 // applyFailure codes an error out of the executor for af mask apply.
-func applyFailure(err error) error { return maskingFailure(err, interruptedApply) }
+//
+// A run that failed after its last table left a branch that is masked, so its
+// error says that as well: the remedy in it is for the next branch.
+func applyFailure(err error) error {
+	var masked *masking.AfterRewriteError
+	if aferrors.As(err, &masked) {
+		return aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error()+". "+failedAfterApply)
+	}
+	return maskingFailure(err, interruptedApply)
+}
 
 // MaskVerify reads the environment's branch back and reports what still looks
 // real.
