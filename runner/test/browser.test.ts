@@ -8,7 +8,8 @@ import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { chromium } from 'playwright';
-import { Session, artifactPath, locate } from '../src/browser.ts';
+import { Session, artifactPath } from '../src/browser.ts';
+import { findField } from '../src/fields.ts';
 import { run, type WorkflowResult } from '../src/execute.ts';
 import { explore, type Goal } from '../src/explore.ts';
 import { exitCodeFor } from '../src/verdict.ts';
@@ -1614,7 +1615,12 @@ test('the session bounds captured bodies by declared length and by truncation', 
   }
 });
 
-test('locate watches exact and loose labels at once and prefers the exact one', { timeout: 60_000 }, async () => {
+test('a field is looked for by exact and loose labels at once, and the exact one wins', { timeout: 60_000 }, async () => {
+  const locate = async (...[page, wanted, ms]: [Parameters<typeof findField>[0], RegExp, number]) => {
+    const found = await findField(page, wanted, 'type', ms);
+    if (typeof found === 'string') assert.fail(found);
+    return found;
+  };
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();

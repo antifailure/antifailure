@@ -12830,6 +12830,17 @@ provider to ` + "`" + `capture` + "`" + ` in the [network rules](/docs/concepts/
 A workflow always names a test user. For a public page, use one with ` + "`" + `login: none` + "`" + `. No
 account is created for it.
 
+### How a sign in is judged
+
+A field is found by its label, its placeholder, its title or its ` + "`" + `name` + "`" + `. An
+address field counts as a sign in form when it sits with a password field or
+with a button such as *Sign in* or *Continue*.
+
+While that form is on the page, the user is not signed in, and what the page
+says that is new is quoted as the refusal. Once the form is gone, the page is read
+for a signed in state, a refusal, or a request for a code. A page that says none
+of these counts as signed in after a few seconds, and the step says so.
+
 ### ` + "`" + `sign_in_path` + "`" + `
 
 The agent looks for a sign in form where the workflow starts, then in the usual places. If

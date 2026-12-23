@@ -10,29 +10,15 @@ import {
 } from 'playwright';
 import type { Request as PWRequest, Response as PWResponse } from 'playwright';
 import * as nodePath from 'node:path';
-import type { Page } from './login.ts';
+import type { Landed, Page } from './login.ts';
 import type { Snapshot } from './workflow.ts';
 import type { SessionBundle } from './inbox.ts';
 import { applySessionBundle } from './sessionstore.ts';
+import { buttonsBeside, FIELDS, findField, nameOf, onField, readFields } from './fields.ts';
 import { FramePump, type LiveSink } from './live.ts';
 import { retryNetworkChange } from './navigate.ts';
 import { ReachedLog } from './observe.ts';
 
-/** The same pattern with its anchors taken off.
- *
- * The patterns in FIELD are anchored on purpose: an unanchored /email/ matches
- * the newsletter box on a marketing page and /email address/ almost never
- * does. What anchoring also excludes, and nobody noticed until this
- * repository's own console was driven, is a field whose label carries its own
- * hint text. A wrapping label computes ONE accessible name out of everything
- * inside it, so
- *
- *     <label>Email address <input> We send a link that signs you in.</label>
- *
- * is named "Email address We send a link that signs you in.", the anchored
- * pattern matches nothing at all, and the fill times out after ten seconds
- * with an error naming the regex and not the reason.
- */
 // artifactPath names a workflow's evidence file inside the artifacts directory.
 // It joins with the platform's own separator, because the engine hands this
 // runner a native directory and prints the path it gets back: a forward slash
@@ -41,44 +27,6 @@ import { ReachedLog } from './observe.ts';
 // platform can hold it to Windows' rules.
 export function artifactPath(dir: string, file: string, path: typeof nodePath = nodePath): string {
   return path.join(dir, file);
-}
-
-function unanchored(field: RegExp): RegExp {
-  return new RegExp(field.source.replace(/^\^/, '').replace(/\$$/, ''), field.flags);
-}
-
-/**
- * The field with exactly this accessible name, or failing that the one whose
- * name merely contains it.
- *
- * The exact match is waited for rather than counted, because a page that
- * renders its form after a fetch has no fields at all for the first few
- * hundred milliseconds, and counting would fall through to the loose pattern
- * every time on exactly the applications where precision matters most.
- */
-export async function locate(pw: PWPage, field: RegExp, timeoutMs: number) {
-  const exact = pw.getByLabel(field).first();
-  const loose = pw.getByLabel(unanchored(field)).first();
-  const deadline = Date.now() + timeoutMs;
-  // How long a visible loose match gives the exact one to appear before it is
-  // chosen. Long enough for a page that renders both a moment apart, short
-  // enough that a field that only loosely matches is not billed as slow.
-  const graceMs = 250;
-  let looseSeenAt: number | undefined;
-  for (;;) {
-    if (await exact.isVisible().catch(() => false)) return exact;
-    if (await loose.isVisible().catch(() => false)) {
-      if (looseSeenAt === undefined) looseSeenAt = Date.now();
-      if (Date.now() - looseSeenAt >= graceMs) return loose;
-    } else {
-      looseSeenAt = undefined;
-    }
-    if (Date.now() >= deadline) {
-      if (await exact.isVisible().catch(() => false)) return exact;
-      return loose;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
 }
 
 /** How long a page gets to finish rendering before anything reads it.
@@ -433,6 +381,9 @@ export class Session {
    *  undefined until the first goto. See snapshot's own field for why this
    *  exists at all. */
   #lastStatus: number | undefined;
+  /** The document the main frame is showing. A new object for each one, so a
+   *  caller can tell a page that was answered again from the same page. */
+  #document: Landed | undefined;
   readonly #artifacts: string;
   /** The width and height of the window, so a live frame can name its own
    *  dimensions without asking the page on every shot. */
@@ -697,6 +648,7 @@ export class Session {
       if (!req.isNavigationRequest()) return;
       if (req.frame() !== this.#page.mainFrame()) return;
       this.#lastStatus = resp.status();
+      this.#document = { url: resp.url(), status: resp.status() };
     } catch {
       // A response that raced teardown says nothing about the document.
     }
@@ -838,27 +790,38 @@ export class Session {
         await settled(pw);
       },
       async fill(field: RegExp, value: string) {
-        // Three seconds to prefer the exact name, then ten for whichever
-        // locator that settled on. The loose pattern matches everything the
-        // exact one does, so the first wait buys precision rather than
-        // reachability and does not need to be long.
-        await (await locate(pw, field, 3_000)).fill(value, { timeout: 10_000 });
+        await onField(pw, field, 'type', (found, timeout) => found.fill(value, { timeout }));
       },
       async check(field: RegExp) {
         // A checkbox and a radio are not filled, they are chosen, and `fill`
         // on either throws. Separated here rather than branched inside `fill`
         // because the caller already knows which it wants: a planner that
         // decided to tick an acknowledgment has not decided to type into it.
-        await (await locate(pw, field, 3_000)).check({ timeout: 10_000 });
+        await onField(pw, field, 'choose', async (found, timeout) => {
+          // A dropdown is chosen too, by its first real option: the first one
+          // with a value, since an empty one is the "Choose..." placeholder the
+          // browser counts as no answer.
+          const values = await found.evaluate((el) => (el.tagName !== 'SELECT' ? undefined
+            : [...(el as HTMLSelectElement).options]
+              .filter((o) => !o.disabled && o.value !== '').map((o) => o.value)));
+          if (values === undefined) {
+            await found.check({ timeout });
+            return;
+          }
+          if (values.length === 0) throw new Error(`The dropdown ${field.source} offers no option to choose.`);
+          await found.selectOption(values[0]!, { timeout });
+        });
       },
       async has(field: RegExp, timeoutMs: number) {
-        const half = Math.max(250, Math.floor(timeoutMs / 2));
-        try {
-          await (await locate(pw, field, half)).waitFor({ state: 'visible', timeout: half });
-          return true;
-        } catch {
-          return false;
-        }
+        // Whether it is there, not whether it can be typed into yet: a form
+        // that is disabled until its script has loaded is still the form.
+        return typeof (await findField(pw, field, 'type', timeoutMs, { enabled: false })) !== 'string';
+      },
+      async beside(field: RegExp, control: RegExp) {
+        const found = await findField(pw, field, 'type', 0, { enabled: false });
+        if (typeof found === 'string') return false;
+        const names = await found.evaluate(buttonsBeside).catch(() => []);
+        return names.some((name) => control.test(name));
       },
       async click(control: RegExp) {
         // noWaitAfter, because the wait after a press is settled and quiet
@@ -920,6 +883,9 @@ export class Session {
       async text() {
         return pw.locator('body').innerText().catch(() => '');
       },
+      document() {
+        return self.#document;
+      },
       url() {
         return pw.url();
       },
@@ -951,74 +917,13 @@ export class Session {
     // Again here and not only after a navigation, because a press that starts
     // a client side transition changes the page without one.
     await settled(pw);
-    const fields = await pw.evaluate(() => {
-      // Read in the page rather than through many round trips, because a form
-      // with thirty fields would otherwise cost thirty messages.
-      const named = (el: Element): string => {
-        const label = el.getAttribute('aria-label');
-        if (label) return label;
-        const id = el.getAttribute('id');
-        if (id) {
-          const forLabel = document.querySelector(`label[for="${CSS.escape(id)}"]`);
-          if (forLabel?.textContent) return forLabel.textContent.trim();
-        }
-        const wrapping = el.closest('label');
-        if (wrapping?.textContent) return wrapping.textContent.trim();
-        return el.getAttribute('placeholder') ?? el.getAttribute('name') ?? '';
-      };
-      // A checkbox and a radio carry a `value` whether or not anybody chose
-      // them: an unticked <input type=checkbox> reads "on" and an unchosen
-      // radio reads whatever the markup gave it. So `filled: !!input.value`
-      // was TRUE for every one of them, always, and a planner that skips
-      // filled fields skipped every acknowledgment and every option group on
-      // every page. That is the reason this repository's own careers form
-      // could not be completed by its own agent: the required "I understand
-      // there is no salary" box and the role radios all reported themselves
-      // as already answered.
-      //
-      // A radio is answered when its GROUP has a chosen member rather than
-      // when this particular option is the chosen one. Reported per option it
-      // would send a planner to tick the second role after the first, which
-      // in a radio group means changing its mind rather than making progress.
-      const chosenInGroup = (input: HTMLInputElement): boolean => {
-        const scope = input.form ?? document;
-        if (!input.name) return input.checked;
-        return Array.from(
-          scope.querySelectorAll<HTMLInputElement>(
-            `input[type="radio"][name="${CSS.escape(input.name)}"]`),
-        ).some((option) => option.checked);
-      };
-      const answered = (input: HTMLInputElement): boolean => {
-        if (input.type === 'checkbox') return input.checked;
-        if (input.type === 'radio') return chosenInGroup(input);
-        return !!input.value;
-      };
-      const out: {
-        name: string; type: string; filled: boolean; required: boolean;
-      }[] = [];
-      for (const el of document.querySelectorAll('input, textarea, select')) {
-        const input = el as HTMLInputElement;
-        if (input.type === 'hidden' || input.disabled) continue;
-        // A field the browser will not let anybody interact with is not a
-        // field. The honeypot on this repository's own careers form is the
-        // case: it is a labelled text input inside a `hidden` div, so it
-        // reported itself as ordinary here, and a planner that filled it
-        // would either time out against an invisible element or, worse,
-        // succeed and be refused by the server as a bot.
-        if (typeof input.checkVisibility === 'function' && !input.checkVisibility()) continue;
-        const name = named(el);
-        if (!name) continue;
-        out.push({
-          name,
-          type: input.type || el.tagName.toLowerCase(),
-          filled: answered(input),
-          required: input.required,
-        });
-      }
-      return out;
-    }).catch(() => [] as {
-      name: string; type: string; filled: boolean; required: boolean;
-    }[]);
+    // In one read rather than through many round trips, because a form with
+    // thirty fields would otherwise cost thirty messages.
+    const fields = (await pw.locator(FIELDS).evaluateAll(readFields).catch(() => []))
+      .filter((field) => field.visible && field.enabled && nameOf(field) !== '')
+      .map((field) => ({
+        name: nameOf(field), type: field.type, filled: field.filled, required: field.required,
+      }));
 
     const interactive = await pw.evaluate(() => {
       const out: string[] = [];
