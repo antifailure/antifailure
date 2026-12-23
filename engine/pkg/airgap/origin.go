@@ -36,6 +36,15 @@ func SameOriginClient(site Site, timeout time.Duration, hops int) *http.Client {
 	return c
 }
 
+// LeadsInside reports whether an answer is a redirect to another address at the
+// same place, which SameOriginClient would follow. One to the address that was
+// asked is a loop and leads nowhere.
+func LeadsInside(r *http.Response) bool {
+	to, err := r.Location()
+	return r.StatusCode/100 == 3 && err == nil && sameOrigin(to, r.Request.URL) &&
+		to.RequestURI() != r.Request.URL.RequestURI()
+}
+
 func sameOrigin(a, b *url.URL) bool {
 	return strings.EqualFold(a.Scheme, b.Scheme) &&
 		strings.EqualFold(a.Hostname(), b.Hostname()) && portOf(a) == portOf(b)
