@@ -29,18 +29,17 @@
 // No dependency: Node has a WebSocket client built in, and the DevTools
 // protocol is JSON over it, the same approach as tools/preview/shots.mjs.
 
-import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
-import os from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { connect, findBrowser, launch, sleep } from "./browser.mjs";
+import { sendFile } from "./export.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-// AF_LAYOUT_OUT and AF_LAYOUT_LAUNCH_MS exist for layout.test.mjs, which drives
-// this script against a fake browser to prove a failed launch ends the run.
+// AF_LAYOUT_OUT exists for layout.test.mjs, which drives this script against a
+// fake browser to prove a failed launch ends the run.
 const out = process.env.AF_LAYOUT_OUT ? path.resolve(process.env.AF_LAYOUT_OUT) : path.resolve(here, "..", "out");
-const LAUNCH_MS = Number(process.env.AF_LAYOUT_LAUNCH_MS) || 20_000;
 const fixture = JSON.parse(readFileSync(path.join(here, "layout-fixture.json"), "utf8"));
 
 // Phone widths stack the table; 640 is the first width it is a table again and
@@ -57,29 +56,6 @@ function fail(message) {
 // The origin: the export, and a control plane that answers with the fixture.
 // ---------------------------------------------------------------------------
 
-const TYPES = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript",
-  ".css": "text/css",
-  ".json": "application/json",
-  ".txt": "text/plain; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".woff2": "font/woff2",
-  ".png": "image/png",
-  ".ico": "image/x-icon",
-};
-
-function fileFor(pathname) {
-  const clean = path.normalize(decodeURIComponent(pathname)).replace(/^([/\\])+/, "");
-  const candidates = [clean, `${clean}.html`, path.join(clean, "index.html")];
-  for (const candidate of candidates) {
-    const full = path.join(out, candidate);
-    if (!full.startsWith(out)) return null;
-    if (existsSync(full) && statSync(full).isFile()) return full;
-  }
-  return null;
-}
-
 function serve() {
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://fixture");
@@ -95,142 +71,10 @@ function serve() {
       res.end(JSON.stringify({ result: { data } }));
       return;
     }
-    const file = fileFor(url.pathname);
-    if (file === null) {
-      res.statusCode = 404;
-      res.end("not found");
-      return;
-    }
-    res.setHeader("content-type", TYPES[path.extname(file)] ?? "application/octet-stream");
-    res.end(readFileSync(file));
+    sendFile(out, url.pathname, res);
   });
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
-
-// ---------------------------------------------------------------------------
-// The browser
-// ---------------------------------------------------------------------------
-
-/** A Chrome to drive: named, on PATH, or the newest one Playwright cached. */
-function findBrowser() {
-  if (process.env.AF_CHROME) return process.env.AF_CHROME;
-  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
-    for (const name of ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"]) {
-      const full = path.join(dir, name);
-      if (existsSync(full)) return full;
-    }
-  }
-  const caches = [
-    path.join(os.homedir(), "Library", "Caches", "ms-playwright"),
-    path.join(os.homedir(), ".cache", "ms-playwright"),
-  ];
-  for (const cache of caches) {
-    if (!existsSync(cache)) continue;
-    const builds = readdirSync(cache)
-      .filter((name) => /^chromium-\d+$/.test(name))
-      .sort((a, b) => Number(b.split("-")[1]) - Number(a.split("-")[1]));
-    for (const build of builds) {
-      for (const tail of [
-        ["chrome-mac-arm64", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"],
-        ["chrome-mac", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"],
-        ["chrome-linux64", "chrome"],
-        ["chrome-linux", "chrome"],
-      ]) {
-        const full = path.join(cache, build, ...tail);
-        if (existsSync(full)) return full;
-      }
-    }
-  }
-  return null;
-}
-
-async function launch(binary) {
-  const profile = mkdtempSync(path.join(os.tmpdir(), "af-console-layout-"));
-  const child = spawn(
-    binary,
-    [
-      "--headless=new",
-      "--remote-debugging-port=0",
-      `--user-data-dir=${profile}`,
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--no-sandbox",
-      "--hide-scrollbars",
-      "about:blank",
-    ],
-    { stdio: ["ignore", "ignore", "pipe"] },
-  );
-  // Waits for the process to be gone before removing its profile, because a
-  // browser still flushing into the directory makes the removal fail.
-  async function close() {
-    if (child.exitCode === null && child.signalCode === null) {
-      const gone = new Promise((resolve) => child.once("exit", resolve));
-      child.kill("SIGKILL");
-      await gone;
-    }
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
-  }
-  let endpoint;
-  try {
-    endpoint = await new Promise((resolve, reject) => {
-      let seen = "";
-      const timer = setTimeout(
-        () => reject(new Error(`the browser never announced a debugging port: ${seen.slice(-400)}`)),
-        LAUNCH_MS,
-      );
-      child.stderr.on("data", (chunk) => {
-        seen += chunk.toString();
-        const match = seen.match(/DevTools listening on (ws:\/\/\S+)/);
-        if (match) {
-          clearTimeout(timer);
-          resolve(match[1]);
-        }
-      });
-      child.on("exit", (code) => {
-        clearTimeout(timer);
-        reject(new Error(`the browser exited with ${code}: ${seen.slice(-400)}`));
-      });
-    });
-  } catch (error) {
-    // A browser that never announced a port is still running and still holds
-    // its stderr pipe open. Left alive, it kept the whole script alive after
-    // the failure was printed, and the www job sat silent until its own
-    // timeout cancelled it, which reads as a slow job rather than a refusal.
-    await close();
-    throw error;
-  }
-  return { endpoint, close };
-}
-
-function connect(url) {
-  return new Promise((resolve, reject) => {
-    const socket = new WebSocket(url);
-    const pending = new Map();
-    let nextId = 1;
-    socket.addEventListener("message", (event) => {
-      const message = JSON.parse(event.data);
-      if (message.id === undefined) return;
-      const waiting = pending.get(message.id);
-      if (!waiting) return;
-      pending.delete(message.id);
-      if (message.error) waiting.reject(new Error(message.error.message));
-      else waiting.resolve(message.result);
-    });
-    socket.addEventListener("error", () => reject(new Error("the browser socket failed")));
-    socket.addEventListener("open", () =>
-      resolve({
-        send(method, params = {}, sessionId) {
-          const id = nextId++;
-          socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-          return new Promise((ok, bad) => pending.set(id, { resolve: ok, reject: bad }));
-        },
-        close: () => socket.close(),
-      }),
-    );
-  });
-}
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------------------------------------------------------------------------
 // The measurement, run inside the page.

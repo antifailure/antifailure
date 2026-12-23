@@ -158,6 +158,31 @@ body {
   }
 }
 
+/*
+ * A page opens from the top down. What follows a placeholder, in its own card
+ * and in every card after it, is not shown until the placeholder has its
+ * answer, so it appears where it stays instead of being pushed there.
+ * Placeholder in components/ui.tsx says why, and gives up holding after a while.
+ *
+ * The transition is what keeps this away from anything somebody has already
+ * seen. A section that was on screen turns hidden only after the delay, which
+ * is far longer than a placeholder holds, so it never does. A section that was
+ * never drawn has nothing to change from and is hidden at once, and showing one
+ * is immediate because the delay goes away with the rule.
+ */
+.af-sections [data-placeholder="holds"] ~ *,
+.af-sections :has([data-placeholder="holds"]) ~ * {
+  visibility: hidden;
+  transition: visibility 0s 600s;
+}
+
+/* A dialog is on top of the page and moves with nothing in it. One opened from
+   the address while the page behind it loads would otherwise make that page
+   inert and show nothing. */
+.af-sections dialog[open] {
+  visibility: visible;
+}
+
 /* Numbers in a table have to line up, and proportional digits do not. */
 .tnum {
   font-variant-numeric: tabular-nums;

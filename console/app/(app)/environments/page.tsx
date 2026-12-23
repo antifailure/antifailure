@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ago, when } from "@/lib/format";
 import { mutate, query, useApi, usePages } from "@/lib/api";
@@ -10,8 +10,10 @@ import { useSessionContext } from "@/components/session";
 import { More } from "@/components/pagination";
 import {
   Badge,
+  Bar,
   Button,
   Card,
+  CardSkeleton,
   CellLink,
   Confirm,
   Empty,
@@ -19,6 +21,7 @@ import {
   LinkButton,
   Loaded,
   Page,
+  Placeholder,
   Row,
   Table,
   TableSkeleton,
@@ -66,6 +69,72 @@ interface Environment {
 }
 
 
+/** One heading and its value, in the grid the environment's facts are set in. */
+function Fact({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt className="text-[11px] uppercase tracking-[0.08em] text-dim">{name}</dt>
+      <dd className="mt-1 text-[13px] text-ink">{children}</dd>
+    </div>
+  );
+}
+
+const FACTS = "grid gap-x-8 gap-y-4 px-4 py-4 sm:grid-cols-2";
+
+function TearDown({ children }: { children: ReactNode }) {
+  return (
+    <div className="border-t border-rule px-4 py-3">
+      <p className="text-[12.5px] leading-5 text-muted">
+        Tearing down marks the environment. The engine holding the
+        containers reads that and does the removing, so this asks
+        rather than reaches.
+      </p>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * The wait for one environment, at the height of the answer.
+ *
+ * This card opens above a list somebody is already looking at, when they press
+ * a row in it. A shorter placeholder pushed that list down a second time when
+ * the answer landed. The headings are known before it does, so they are here,
+ * and the teardown block keeps the place its sentence will need.
+ */
+function DetailSkeleton({ teardown }: { teardown: boolean }) {
+  return (
+    <Placeholder>
+      <dl className={FACTS}>
+        {["Repository", "Branch", "Pull request", "Runtime", "Golden", "Created", "Updated", "Expires", "State", "Preview"].map((name) => (
+          <Fact key={name} name={name}>
+            <span className="flex h-[1lh] items-center">
+              <Bar className="h-3 w-[46%]" />
+            </span>
+          </Fact>
+        ))}
+      </dl>
+      {teardown ? (
+        <div className="relative">
+          <div className="invisible">
+            <TearDown>
+              <div className="mt-3">
+                <Button variant="danger">Request teardown</Button>
+              </div>
+            </TearDown>
+          </div>
+          <div className="absolute inset-0 border-t border-rule px-4 py-4">
+            <Bar className="h-3 w-[72%]" />
+          </div>
+        </div>
+      ) : null}
+      <span className="sr-only" role="status">
+        Loading
+      </span>
+    </Placeholder>
+  );
+}
+
 function Detail({ envId, onClose }: { envId: string; onClose: () => void }) {
   const session = useSessionContext();
   const state = useApi<Environment>(() => query("environments.get", { envId }), [envId]);
@@ -74,6 +143,7 @@ function Detail({ envId, onClose }: { envId: string; onClose: () => void }) {
   const [confirming, setConfirming] = useState(false);
 
   const csrf = session.data?.csrfToken ?? "";
+  const mayTearDown = may(session.data?.role, "environments.teardown");
 
   async function teardown() {
     setBusy(true);
@@ -95,10 +165,10 @@ function Detail({ envId, onClose }: { envId: string; onClose: () => void }) {
       note="One environment, as the control plane last heard about it."
       actions={<Button onClick={onClose}>Close</Button>}
     >
-      <Loaded state={state} skeleton={<TableSkeleton rows={4} cols={2} />}>
+      <Loaded state={state} skeleton={<DetailSkeleton teardown={mayTearDown} />}>
         {(env) => (
           <>
-            <dl className="grid gap-x-8 gap-y-4 px-4 py-4 sm:grid-cols-2">
+            <dl className={FACTS}>
               {[
                 ["Repository", env.repository],
                 ["Branch", env.branch],
@@ -109,40 +179,26 @@ function Detail({ envId, onClose }: { envId: string; onClose: () => void }) {
                 ["Updated", `${when(env.updated_at)} (${ago(env.updated_at)})`],
                 ["Expires", env.expires_at ? when(env.expires_at) : "no expiry set"],
               ].map(([k, v]) => (
-                <div key={k}>
-                  <dt className="text-[11px] uppercase tracking-[0.08em] text-dim">{k}</dt>
-                  <dd className="mt-1 text-[13px] text-ink">{v}</dd>
-                </div>
+                <Fact key={k} name={k!}>{v}</Fact>
               ))}
-              <div>
-                <dt className="text-[11px] uppercase tracking-[0.08em] text-dim">State</dt>
-                <dd className="mt-1">
-                  <Badge tone={toneFor(env.state)}>{env.state.replace("_", " ")}</Badge>
-                </dd>
-              </div>
+              <Fact name="State">
+                <Badge tone={toneFor(env.state)}>{env.state.replace("_", " ")}</Badge>
+              </Fact>
               {env.preview_url ? (
-                <div>
-                  <dt className="text-[11px] uppercase tracking-[0.08em] text-dim">Preview</dt>
-                  <dd className="mt-1 truncate text-[13px]">
-                    <a
-                      className="text-ink underline decoration-[rgba(16,16,16,0.25)] underline-offset-4 hover:decoration-ink"
-                      href={env.preview_url}
-                      rel="noreferrer noopener"
-                    >
-                      {env.preview_url}
-                    </a>
-                  </dd>
-                </div>
+                <Fact name="Preview">
+                  <a
+                    className="block truncate underline decoration-[rgba(16,16,16,0.25)] underline-offset-4 hover:decoration-ink"
+                    href={env.preview_url}
+                    rel="noreferrer noopener"
+                  >
+                    {env.preview_url}
+                  </a>
+                </Fact>
               ) : null}
             </dl>
 
-            {env.state !== "torn_down" && may(session.data?.role, "environments.teardown") ? (
-              <div className="border-t border-rule px-4 py-3">
-                <p className="text-[12.5px] leading-5 text-muted">
-                  Tearing down marks the environment. The engine holding the
-                  containers reads that and does the removing, so this asks
-                  rather than reaches.
-                </p>
+            {env.state !== "torn_down" && mayTearDown ? (
+              <TearDown>
                 {error && !confirming ? (
                   <p role="alert" className="mt-2 text-[12.5px] text-fail">
                     {error}
@@ -153,7 +209,7 @@ function Detail({ envId, onClose }: { envId: string; onClose: () => void }) {
                     {busy ? "Requesting" : "Request teardown"}
                   </Button>
                 </div>
-              </div>
+              </TearDown>
             ) : null}
             <Confirm
               open={confirming}
@@ -204,12 +260,21 @@ const statusTone: Record<Tone, string> = {
  * every repository has the file, because at that point there is nothing to
  * get connected about.
  *
- * Nothing here loads visibly. The list is secondary to the form under it, and
- * a skeleton for a card that usually does not render would be a flash on
- * every visit. It appears when it has something to say.
+ * It is above everything else and usually has nothing to say, and nobody knows
+ * which until it has answered. It used to wait in silence, so when it did have
+ * something to say the whole page was pushed down by its height. Now the wait
+ * is one plain card where the first card of the page will be, whichever that
+ * turns out to be.
  */
 function Connecting() {
   const state = useApi<RepositorySetup[]>(() => query("repositories.setup"), []);
+  if (state.status === "loading") {
+    return (
+      <div className="mb-6">
+        <CardSkeleton count={1} />
+      </div>
+    );
+  }
   if (state.status !== "ready" || !stillConnecting(state.data)) return null;
   return (
     <div className="mb-6">
