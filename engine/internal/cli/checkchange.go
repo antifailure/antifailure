@@ -142,6 +142,8 @@ type copyTarget interface {
 	RunChecks(context.Context, []string) ([]check.Result, error)
 	RunChaos(context.Context, report.Policy) (*env.ChaosRun, error)
 	Decisions(context.Context, int) ([]local.Decision, error)
+	BrowserNotes() []string
+	BrowserUnwatched() []string
 	Thresholds() (float64, float64)
 	ReportPhases(context.Context, string, []phasetime.Timing)
 }
@@ -374,8 +376,9 @@ func runPhases(
 		// which dies before the workflows still knows how many it was supposed to
 		// run. Reading it later would put it behind exactly the failures it exists
 		// to describe.
-		Declared: declaredWorkflows(m),
-		Drafted:  opts.drafted != nil,
+		Declared:        declaredWorkflows(m),
+		AccessNotTested: accessNotTested(m),
+		Drafted:         opts.drafted != nil,
 	}}
 	run := &out.Run
 	gate := report.Configure(m.Policy)
@@ -894,6 +897,7 @@ func runPhases(
 				}
 				if len(ds) > 0 {
 					run.Egress = summariseEgress(ds)
+					run.Egress.BrowserUnwatched = o.BrowserUnwatched()
 				}
 			}
 
@@ -954,10 +958,12 @@ func runPhases(
 			if len(egressResults) == 0 {
 				egressResults = append(egressResults, unreadEgress(clean(dErr.Error()), gate))
 			}
-		} else if len(ds) > 0 {
+		} else if unwatched := o.BrowserUnwatched(); len(ds) > 0 || len(unwatched) > 0 {
 			run.Egress = summariseEgress(ds)
+			run.Egress.BrowserUnwatched = unwatched
 		}
 	}
+	run.Notes = browserNotes(run.Notes, o.BrowserNotes(), o.BrowserUnwatched())
 
 	finish()
 	return out
