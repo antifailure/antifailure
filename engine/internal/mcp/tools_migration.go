@@ -324,7 +324,7 @@ func migrationSummary(
 
 	if withheld > 0 {
 		fmt.Fprintf(&b,
-			"%d %s had their detail withheld because it quotes the candidate branch, "+
+			"%d %s had their detail withheld because it can quote the candidate branch, "+
 				"which is untrusted input; read those with af insights. ",
 			withheld, plural(withheld, "finding", "findings"))
 	}
