@@ -7,6 +7,7 @@ import { find } from '../src/ui/control.ts';
 import { judgeUnderFailure, runCondition, type NetworkCondition, type PageState } from '../src/ui/conditions.ts';
 import { newLines, saysEmpty, saysFailure, saysLoading, saysSuccess } from '../src/ui/words.ts';
 import { probe } from '../src/ui/probe.ts';
+import { holdsStill } from '../src/ui/shift.ts';
 
 let browser: Browser;
 let broken: DefectApp;
@@ -64,7 +65,11 @@ describe('what a page does while nobody reads its console', { concurrency: 5 }, 
   });
   const inline = async (html: string) => { const p = await open(); try { await p.pw.route('http://app.test/', (r) => r.fulfill({ contentType: 'text/html', body: `<!doctype html><body>${html}` })); await p.pw.goto('http://app.test/'); await p.pw.waitForTimeout(700); return await p.watch.take(); } finally { await p.close(); } };
   test('a hydration failure is named as one', async () => assert.deepEqual(kinds(await inline('<script>setTimeout(()=>{throw new Error("Minified React error #418; visit react.dev")})</script>')), ['hydration_mismatch']));
-  test('a page that jumps', async () => assert.deepEqual(kinds(await inline('<div id="a"></div><div style="height:500px;background:#ccc">Read me</div><script>setTimeout(()=>{a.style.height="400px"},200)</script>')), ['layout_shift']));
+  test('a page that jumps', async () => {
+    const html = '<!doctype html><body><div id="a"></div><div style="height:500px;background:#ccc">Read me</div><script>setTimeout(()=>{a.style.height="400px"},200)</script>';
+    const r = await holdsStill({ seed: 's', state: { id: 'a', place: '/', url: 'http://app.test/', start: 'http://app.test/', title: '', path: [] }, open: async () => { const p = await open(); await p.pw.route('http://app.test/', (x) => x.fulfill({ contentType: 'text/html', body: html })); return p; } });
+    assert.deepEqual(kinds(r), ['layout_shift']);
+  });
 });
 
 test('the judge, on plain readings', () => {

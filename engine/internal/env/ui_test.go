@@ -9,6 +9,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/antifailure/antifailure/engine/internal/change"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 func ask(t *testing.T, gate *outageDoc, token, path string) int {
@@ -94,4 +97,34 @@ func TestADatabaseThatWillNotStartIsReported(t *testing.T) {
 	require.Equal(t, http.StatusOK, ask(t, gate, gate.Token, "/break"))
 	require.Equal(t, http.StatusInternalServerError, ask(t, gate, gate.Token, "/mend"))
 	require.Error(t, stop())
+}
+
+func TestAChangeCutShortCannotSayWhatItReaches(t *testing.T) {
+	some := []change.File{{Path: "README.md"}}
+	for name, tc := range map[string]struct {
+		files     []change.File
+		truncated bool
+		err       error
+		read      bool
+	}{
+		"whole": {some, false, nil, true}, "cut short": {some, true, nil, false},
+		"empty": {nil, false, nil, false}, "unreadable": {some, false, errors.New("no base"), false},
+	} {
+		_, read := changedPaths(tc.files, tc.truncated, tc.err)
+		require.Equal(t, tc.read, read, name)
+	}
+}
+
+// The manifest is all it is given, so a refused host cannot get in. One that is
+// only covered by a pattern is a name the application made, and is not written.
+func TestOnlyHostsTheManifestNamesMayBeRepeated(t *testing.T) {
+	rules := func(hosts ...string) *schema.Manifest {
+		e := &schema.Egress{}
+		for _, h := range hosts {
+			e.Rules = append(e.Rules, schema.EgressRule{Host: h, Mode: schema.ModeBlock})
+		}
+		return &schema.Manifest{Egress: e}
+	}
+	require.Equal(t, []string{"api.github.com", "api.stripe.com"}, namedHosts(rules("api.stripe.com", "*.example.com", "api.github.com", "api.stripe.com")))
+	require.Empty(t, namedHosts(&schema.Manifest{}))
 }

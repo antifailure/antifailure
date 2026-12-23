@@ -118,7 +118,19 @@ export async function inBatches<T, R>(items: readonly T[], size: number, act: (t
   return out;
 }
 
-export interface SweepRun { readonly open: () => Promise<Watched>; readonly url: string; readonly seed: string; readonly maxControls?: number; readonly enter?: (pw: PWPage) => Promise<void> }
+/** within gives a piece of work until a moment and no longer. What it left open is
+ *  closed with the browser. */
+export async function within<T>(until: number, act: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new OutOfTime()), Math.max(0, until - Date.now())); });
+  try { return await Promise.race([act, late]); } finally { clearTimeout(timer); }
+}
+export class OutOfTime extends Error { constructor() { super('the time for it ran out'); } }
+
+export interface SweepRun { readonly open: () => Promise<Watched>; readonly url: string; readonly seed: string; readonly maxControls?: number; readonly enter?: (pw: PWPage) => Promise<void>;
+  /** followed are the links known to lead somewhere, because the map took them.
+   *  A menu of twenty is on every page, and is not pressed again on each. */
+  readonly followed?: ReadonlySet<string> }
 
 export async function sweep(o: SweepRun): Promise<Reading> {
   const observations: UIObservation[] = [];
@@ -131,12 +143,13 @@ export async function sweep(o: SweepRun): Promise<Reading> {
 
   const found = await visit(async ({ pw }) => ({ controls: await listControls(pw), searches: await searchBoxes(pw) }));
   const safe = found.controls.filter((c) => {
+    if (c.role === 'link' && o.followed?.has(c.name)) return false;
     if (!destructive(c.name)) return true;
     missing.push(`Did not press "${c.name}" on ${o.url}: it looks like it destroys state.`);
     return false;
   });
   const cap = o.maxControls ?? 25;
-  const chosen = safe.filter((c) => !c.away).slice(0, cap);
+  const chosen = safe.filter((c) => !c.away).slice(0, cap); let tried = 0;
   if (safe.length > cap) missing.push(`Only the first ${cap} of ${safe.length} controls on ${o.url} were pressed.`);
 
   await inBatches(chosen, 4, async (c) => {
@@ -145,6 +158,7 @@ export async function sweep(o: SweepRun): Promise<Reading> {
     // empty: a form that refuses to send moves the focus, and that is an answer.
     if (!c.state) {
       try {
+        tried++;
         const dead = await visit(async ({ pw }) => {
           // Found before the watching begins, because finding it leaves a mark.
           const it = await at(pw);
@@ -165,6 +179,7 @@ export async function sweep(o: SweepRun): Promise<Reading> {
     try {
       // By hand, and for a form from the keyboard as well: a button that ignores
       // a second press says nothing about a second Enter.
+      tried++;
       for (const how of c.form ? ['press', 'enter'] as const : ['press'] as const) if (await visit(async ({ pw }) => {
         if (c.form) await fillForm(pw, o.seed);
         const posts = trackPosts(pw);
@@ -266,7 +281,7 @@ export async function sweep(o: SweepRun): Promise<Reading> {
       }
     } catch (e) { missing.push(`Could not try the search on ${o.url}: ${why(e)}`); }
   }
-  return { observations, missing };
+  return { observations, missing, tried };
 }
 
 const SEARCH = 'input[type=search], [role=searchbox], input[name*="search" i], input[placeholder*="search" i], input[aria-label*="search" i]';

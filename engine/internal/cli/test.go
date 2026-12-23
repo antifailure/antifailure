@@ -420,7 +420,7 @@ func failure(report *env.TestReport) error {
 		return aferrors.Coded(aferrors.AFAGT002, "workflow", firstFailing(report))
 	}
 	if f := report.UIFailed(); f != nil && report.InvariantsViolated() == 0 {
-		return aferrors.Coded(aferrors.AFAGT026, "check", "the interface", "detail", f.Title+". "+f.Detail)
+		return gateError(*f)
 	}
 	name := firstViolated(report)
 	detail := "the statement returned rows"

@@ -70,6 +70,9 @@ export interface UIObservation {
 export interface Reading {
   readonly observations: readonly UIObservation[];
   readonly missing: readonly string[];
+  /** tried is how many presses it made, to tell one that failed from a check that
+   *  has not looked. */
+  readonly tried?: number;
 }
 
 /** Opens a fresh page in a fresh context that is already signed in, with the
@@ -100,6 +103,9 @@ export interface UIFinding extends UIObservation {
   readonly condition?: Condition;
   readonly users?: UserRate;
   readonly reproduction: readonly string[];
+  /** extra is true for what only the time left over found. Another machine
+   *  might not have, so it is shown and does not decide the verdict. */
+  readonly extra?: boolean;
 }
 
 /** The `ui` field of the job document. */
@@ -110,6 +116,15 @@ export interface UIJobDoc {
   /** changed are the routes the change under review touches. They are looked at
    *  first and the walks begin there. Absent means nobody said. */
   readonly changed?: readonly string[];
+  /** everywhere is true when the change reaches the application and cannot be tied
+   *  to pages. Every place on the map then decides. */
+  readonly everywhere?: boolean;
+  /** hosts are the ones the manifest names, and the only ones an error may be
+   *  reported as naming. */
+  readonly hosts?: readonly string[];
+  /** hostKey hashes the host names an error holds, so that the engine can ask for
+   *  one it knows. It is made for one run and is never reported. */
+  readonly hostKey?: string;
   /** routes is every route the code declares, to name the ones nobody reached. */
   readonly routes?: readonly string[];
   readonly maxPages?: number;
@@ -119,6 +134,8 @@ export interface UIJobDoc {
   readonly stepsPerUser?: number;
   readonly viewports?: readonly Viewport[];
   readonly conditions?: readonly Condition[];
+  /** maxMs is when the time left over ends. What decides the verdict may go past
+   *  it, and is stopped at three times as long. */
   readonly maxMs?: number;
   /** outage is where to ask the engine to stop the real database and to start
    *  it again. Absent when the runtime cannot, and the report says so. */
@@ -129,17 +146,29 @@ export interface UIJobDoc {
 export interface UIReport {
   readonly seed: string;
   readonly persona: string;
-  /** fail when any defect was found, blocked when no page could be read, and
-   *  skipped when what answers is data rather than a page. */
+  /** fail when the work that is always done found a defect, blocked when it could
+   *  not be finished, and skipped when what answers is data rather than a page. */
   readonly verdict: 'pass' | 'fail' | 'blocked' | 'skipped';
   readonly detail: string;
   readonly findings: readonly UIFinding[];
   readonly pages: readonly string[];
   readonly conditions: readonly Condition[];
   readonly users: number;
-  readonly map: { readonly states: number; readonly transitions: number; readonly flows: readonly string[]; readonly unreached: readonly string[]; readonly refused: readonly string[] };
+  readonly map: { readonly states: number; readonly transitions: number; readonly flows: readonly string[]; readonly unreached: readonly string[]; readonly refused: readonly string[];
+    /** linked is every place a read page links to. opened and notOpened add up to it. */
+    readonly linked: number; readonly opened: number; readonly notOpened: readonly { readonly why: string; readonly places: number }[] };
   /** walks says how far past the map the run went before its budget ended. */
   readonly walks: { readonly taken: number; readonly longest: number; readonly unseen: number; readonly ended: string };
+  /** unfinished names what the verdict needs and does not have. Anything in it
+   *  means the change was not judged, whatever else was found. */
+  readonly unfinished: readonly string[];
+  /** leftOut says in one sentence what the time left over did not reach. */
+  readonly leftOut: string;
+  /** coreOnly are the places that decide and were given the core checks alone,
+   *  because the full set goes to the nearest. */
+  readonly coreOnly: readonly string[];
   readonly missing: readonly string[];
+  /** decidedMs is how long the work that decides the verdict took. */
+  readonly decidedMs: number;
   readonly durationMs: number;
 }

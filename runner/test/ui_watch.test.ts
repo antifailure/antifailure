@@ -60,7 +60,7 @@ test('a file this machine lost is not a finding, nor is what the page did withou
       await pw.goto(`${base}/shop`); await pw.waitForTimeout(300); const first = await kinds();
       await pw.evaluate(() => { setTimeout(() => { throw new Error('still without its file'); }, 0); }); await pw.waitForTimeout(200); const still = await kinds();
       lose = false; await pw.goto(`${base}/shop`); await pw.waitForTimeout(300);
-      return { first, still, next: await kinds() };
+      return { first, still, next: await kinds(), lost: w.lost };
     } finally { await c.close(); }
   };
   const machine = await visit('internetdisconnected');
@@ -69,4 +69,55 @@ test('a file this machine lost is not a finding, nor is what the page did withou
   assert.deepEqual(machine.still, { kinds: [], missing: [] }, 'said once, and the page is still without its file');
   assert.deepEqual(machine.next, { kinds: ['uncaught_error'], missing: [] }, 'the next load has its file and is judged');
   assert.deepEqual((await visit('connectionreset')).first.kinds, ['script_failed', 'server_error', 'uncaught_error']);
+  assert.equal(machine.lost, true, 'a check that opened another page since is still done again');
 });
+
+test('a script the server cut off is a defect, and one this machine lost is not', async () => {
+  const lose = async (how: 'connectionreset' | 'internetdisconnected') => {
+    const c = await browser.newContext(); const pw = await c.newPage(); const w = await Watch.attach(c, pw);
+    try {
+      await c.route('**/late', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>x</title><link rel="icon" href="data:,"><p>Activity</p><script src="/app.js"></script>' }));
+      await c.route('**/app.js', (r) => r.abort(how));
+      await pw.goto(`${base}/late`); return (await w.take()).observations.map((o) => o.kind);
+    } finally { await c.close(); }
+  };
+  assert.deepEqual(await lose('connectionreset'), ['script_failed']);
+  assert.deepEqual(await lose('internetdisconnected'), []);
+});
+
+// Each page does something wrong and leads on at once. The browser is slowed
+// down, so that what it did is heard of when the next page is already there.
+test('what a page did is laid at that page and not at the next one', { timeout: 60_000 }, async () => {
+  const c = await browser.newContext(); const pw = await c.newPage(); const w = await Watch.attach(c, pw);
+  const page = (script: string) => `<!doctype html><title>x</title><link rel="icon" href="data:,"><p>Page</p><script>${script}</script>`;
+  const next = "history.pushState(0,'','/next')";
+  const pages: Record<string, string> = {
+    '/asks-too-much': `for(let i=0;i<30;i++)fetch('/api/feed?'+i);${next}`,
+    '/fails-late': `fetch('/api/broken',{method:'POST'});${next}`,
+    '/throws': `setTimeout(()=>{${next};setTimeout(()=>{},0)},0);throw new Error('mine')`,
+  };
+  try {
+    await c.route('**/*', async (r) => {
+      const at = new URL(r.request().url()).pathname;
+      if (at === '/api/broken') { await new Promise((ok) => setTimeout(ok, 400)); return r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":{"message":"GitHub did not\\nanswer."}}' }); }
+      return at.startsWith('/api') ? r.fulfill({ contentType: 'application/json', body: '[]' }) : r.fulfill({ contentType: 'text/html', body: page(pages[at] ?? '') });
+    });
+    await (await c.newCDPSession(pw)).send('Emulation.setCPUThrottlingRate', { rate: 6 });
+    const before = Date.now(); const got = [];
+    for (const at of Object.keys(pages)) { await pw.goto(base + at); await pw.waitForTimeout(1_500); got.push(...(await w.take()).observations); }
+    assert.deepEqual(got.map((o) => [o.kind, new URL(o.url).pathname]), [['request_storm', '/asks-too-much'], ['server_error', '/fails-late'], ['uncaught_error', '/throws']]);
+    const { said, started, at } = got[1]!.measured as Record<string, number | string>;
+    assert.equal(said, 'GitHub, did not answer');
+    assert.ok(started !== undefined, 'the browser gives a start'); assert.ok(Number(started) >= before && Number(started) <= Number(at) - 300, `${before} ${started} ${at}`);
+  } finally { await c.close(); }
+});
+
+test('one page asking, then another, is not one page asking too much', async () => {
+  const c = await browser.newContext(); const pw = await c.newPage(); const w = await Watch.attach(c, pw);
+  try {
+    await c.route('**/*', (r) => (r.request().url().includes('/api') ? r.fulfill({ contentType: 'application/json', body: '[]' }) : r.fulfill({ contentType: 'text/html', body: "<!doctype html><title>x</title><link rel=\"icon\" href=\"data:,\"><script>for(let i=0;i<10;i++)fetch('/api/feed?'+i)</script>" })));
+    for (const at of ['/a', '/b']) { await pw.goto(base + at); await pw.waitForTimeout(200); }
+    assert.deepEqual((await w.take()).observations, []);
+  } finally { await c.close(); }
+});
+

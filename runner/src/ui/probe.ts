@@ -429,8 +429,11 @@ function inPage(o: { readonly touch: boolean; readonly geometryOnly: boolean }):
       // contents has that problem reported already, by what sticks out.
       if (innerWidth > screen.width * 1.5 && !/width\s*=\s*device-width|initial-scale/i.test(meta)) push('not_sized_for_phones', document.body, { pageWidth: innerWidth, phoneWidth: screen.width });
       else if (/user-scalable\s*=\s*(?:no|0)|maximum-scale\s*=\s*1(?:\.0*)?(?![\d.])/i.test(meta)) push('zoom_locked', document.body, { viewport: meta.slice(0, 120) });
+      // Something still fading in is on its way, and one that never ends is not.
+      const arriving = document.getAnimations().filter((a) => a.playState === 'running' && Number.isFinite(Number(a.effect?.getComputedTiming().endTime ?? Infinity))).map((a) => (a.effect as KeyframeEffect).target);
       for (const e of document.querySelectorAll<HTMLElement>('button, a[href], [role=button]')) {
         if (!e.checkVisibility() || e.checkVisibility({ opacityProperty: true }) || e.closest('[aria-hidden=true], [inert]')) continue;
+        if (arriving.some((t) => t?.contains(e))) continue;
         const r = e.getBoundingClientRect(); const name = nameOf(e);
         // Skip links wait for the keyboard, off the page.
         if (r.width >= 16 && r.height >= 16 && r.right > 0 && r.bottom > 0 && name && !/^skip/i.test(name)) { push('hidden_until_hover', e, {}); break; }

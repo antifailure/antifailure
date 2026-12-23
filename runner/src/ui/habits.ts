@@ -22,7 +22,7 @@ const FIELD = 'textarea, input:not([type]), input[type=text], input[type=email],
 const nameOf = (e: Element) => ((e as HTMLInputElement).labels?.[0]?.textContent ?? e.getAttribute('aria-label') ?? (e as HTMLInputElement).placeholder ?? e.getAttribute('name') ?? 'a field').replace(/\s+/g, ' ').trim().slice(0, 60);
 
 export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewport'] }): Promise<Reading> {
-  const observations: UIObservation[] = []; const missing: string[] = [];
+  const observations: UIObservation[] = []; const missing: string[] = []; let tried = 0;
   const url = o.state.url;
   const add = (kind: UIKind, control: string, detail: string, fix: string, measured: UIObservation['measured'] = {}, severity: UIObservation['severity'] = UI_KINDS[kind]) =>
     observations.push({ kind, severity, url, control: control || 'the page', confidence: 'high', detail, fix, measured });
@@ -31,7 +31,7 @@ export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewpor
     try { await first?.(p); if (!await goTo(p.pw, o.state, o.seed)) return undefined; return await act(p); } finally { await p.close(); }
   };
   const jobs: Promise<void>[] = [];
-  const attempt = (what: string, act: () => Promise<unknown>) => { jobs.push((async () => { try { await act(); } catch (e) { missing.push(`Could not check ${what} on ${o.state.place}: ${(e instanceof Error ? e.message : String(e)).split('\n')[0]}`); } })()); };
+  const attempt = (what: string, act: () => Promise<unknown>) => { tried++; jobs.push((async () => { try { await act(); } catch (e) { missing.push(`Could not check ${what} on ${o.state.place}: ${(e instanceof Error ? e.message : String(e)).split('\n')[0]}`); } })()); };
 
   const about = await at(async ({ pw }) => ({ ...(await pw.evaluate((FIELD) => {
     const vis = (e: Element) => e.checkVisibility({ visibilityProperty: true });
@@ -425,5 +425,5 @@ export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewpor
   });
 
   await Promise.all(jobs);
-  return { observations, missing };
+  return { observations, missing, tried };
 }

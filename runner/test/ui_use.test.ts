@@ -18,7 +18,7 @@ async function on(html: string) {
     const v = o.viewport ?? LAPTOP;
     const c = await browser.newContext({ viewport: { width: v.width, height: v.height }, isMobile: v.mobile, hasTouch: v.mobile });
     const pw = await c.newPage();
-    await pw.route('http://app.test/**', async (r) => { const u = new URL(r.request().url()); if (u.pathname.startsWith('/did/')) { touched.push(u.pathname.slice(5)); await r.fulfill({ body: '' }); return; } await r.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"></head><body>${html}<script>const did=x=>fetch('/did/'+x)</script></body></html>` }); });
+    await pw.route('http://app.test/**', async (r) => { const u = new URL(r.request().url()); if (u.pathname.startsWith('/slow/')) { await new Promise((ok) => setTimeout(ok, 450)); await r.fulfill({ body: '' }); return; } if (u.pathname.startsWith('/did/')) { touched.push(u.pathname.slice(5)); await r.fulfill({ body: '' }); return; } await r.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"></head><body>${html}<script>const did=x=>fetch('/did/'+x)</script></body></html>` }); });
     return { pw, watch: await Watch.attach(c, pw), close: () => c.close() };
   };
   const state = { id: 'x', place: '/', url: 'http://app.test/', title: '', path: [], start: 'http://app.test/' };
@@ -61,4 +61,17 @@ test('a message that goes too soon, and a page that only drew itself again', asy
   const [soon, redrawn, fair] = await Promise.all([shown(400), shown(15), shown(9_000)]);
   assert.ok(soon.kinds.includes('message_too_brief'), soon.kinds.join());
   assert.ok(!redrawn.kinds.includes('message_too_brief'), redrawn.kinds.join()); assert.ok(!fair.kinds.includes('message_too_brief'), fair.kinds.join());
+});
+
+test('a message that is gone at once, and what is not a message', async () => {
+  const says = (then: string) => `<button onclick="${then}">Rotate the key</button><div id="o"></div>`;
+  const lines = (n: number) => Array.from({ length: n }, (_, i) => `<p>Line ${'abcdefgh'[i]} of a whole page of words</p>`).join('');
+  const [brief, waited, redrawn] = await Promise.all([
+    on(says("o.textContent='Copy your new key now';setTimeout(()=>{o.textContent=''},450)")),
+    on(says("o.textContent='We are changing it for you';fetch('/slow/a').then(()=>{o.textContent=''})")),
+    on(says(`o.innerHTML='${lines(7)}';setTimeout(()=>{o.innerHTML=''},450)`)),
+  ]);
+  assert.ok(brief.kinds.includes('message_too_brief'), brief.kinds.join());
+  assert.ok(!waited.kinds.includes('message_too_brief'), 'it stayed for as long as the answer took');
+  assert.ok(!redrawn.kinds.includes('message_too_brief'), 'the page drew itself and failed again');
 });

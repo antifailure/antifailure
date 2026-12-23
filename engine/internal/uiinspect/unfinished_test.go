@@ -9,23 +9,19 @@ import (
 
 func TestUnfinishedIsWhatWasPlannedAndHasNoAnswer(t *testing.T) {
 	require.Empty(t, Unfinished(nil))
-	require.Empty(t, Unfinished(&Report{Verdict: "pass", Detail: "0 defects", Missing: []string{
+	require.Empty(t, Unfinished(&Report{Verdict: "pass", Detail: "0 defects", LeftOut: "The time left over did not reach 3 of 40 further checks.", Missing: []string{
 		`Did not press "Sign out" on /: it looks like it destroys state`,
 	}}), "a limit of a finished inspection")
 
-	late := "The time ran out before 3 of 40 checks, starting with zoom."
-	broke := "Did not finish the walk through /plan: the page closed"
-	require.Equal(t, []string{late, broke}, Unfinished(&Report{Verdict: "pass", Missing: []string{late, broke}}))
-
 	// A defect keeps the verdict at fail, and then nothing else says it stopped.
-	require.Len(t, Unfinished(&Report{Verdict: "fail", Detail: "The inspection stopped: the browser closed 1 defect"}), 1)
+	require.Equal(t, []string{"The inspection of the interface did not get to: using /plan, /plan on phone"},
+		Unfinished(&Report{Verdict: "fail", Unfinished: []string{"using /plan", "/plan on phone"}}))
+	require.Contains(t, Unfinished(&Report{Unfinished: []string{"a", "b", "c", "d", "e", "f", "g"}})[0], "e, and 2 more")
 }
 
-// The runner writes these sentences, so a new wording there has to fail here.
-func TestTheRunnerStillWritesTheSentencesUnfinishedReads(t *testing.T) {
+// The runner fills these fields, so a new name there has to fail here.
+func TestTheRunnerStillFillsTheFieldsUnfinishedReads(t *testing.T) {
 	src, err := os.ReadFile("../../../runner/src/ui/inspect.ts")
 	require.NoError(t, err)
-	for _, s := range append([]string{inspectionStopped}, cutShort...) {
-		require.Contains(t, string(src), "`"+s)
-	}
+	require.Contains(t, string(src), "unfinished: skipped ? [] : unfinished.map(say), leftOut: say(leftOut)")
 }

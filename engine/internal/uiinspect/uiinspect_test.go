@@ -57,6 +57,29 @@ func TestAnInspectionThatDidNotHappenIsNotAPass(t *testing.T) {
 	require.Empty(t, levels(&uiinspect.Report{Verdict: "skipped"}, nil, nil), "an application with no pages owes nobody an interface")
 }
 
+// The runner found one defect and was stopped before the rest. The defect is
+// accepted, on another page, or real, and in none of these was the change judged.
+func TestAnInspectionStoppedBeforeItsEndIsNotAPass(t *testing.T) {
+	r, err := uiinspect.Decode([]byte(`{"verdict":"fail","detail":"Too slow.","unfinished":["using /b"],"changed":[],"findings":[{"kind":"text_clipped","severity":"defect","url":"/a"}]}`))
+	require.NoError(t, err)
+	require.False(t, r.Inspected())
+	accepted := &schema.UI{Ignore: []schema.UIIgnore{{Kind: "text_clipped", Reason: "a marquee"}}}
+	require.Equal(t, map[string]report.Level{"ui.unverified ": report.LevelFail}, levels(r, accepted, nil))
+	require.Equal(t, map[string]report.Level{"ui.unverified ": report.LevelFail, "ui.text_clipped /a": report.LevelFail}, levels(r, nil, nil), "what was seen is still said")
+	r.Unfinished = nil
+	require.True(t, r.Inspected())
+	require.Empty(t, levels(r, accepted, nil), "the control: finished, it passes")
+}
+
+// Another machine might not have had the time to find it, so it is shown and
+// the check does not turn on it.
+func TestWhatOnlyTheTimeLeftOverFoundIsAWarning(t *testing.T) {
+	r, err := uiinspect.Decode([]byte(`{"verdict":"pass","findings":[{"kind":"dead_control","severity":"defect","url":"/a","extra":true,"detail":"It is dead."},{"kind":"dead_control","severity":"defect","url":"/b"}]}`))
+	require.NoError(t, err)
+	require.Equal(t, map[string]report.Level{"ui.dead_control /a": report.LevelWarn, "ui.dead_control /b": report.LevelFail}, levels(r, nil, nil))
+	require.Contains(t, uiinspect.Findings(r, nil, report.Configure(nil))[0].Detail, "does not fail this one")
+}
+
 func TestAnAcceptedFindingIsQuietAndCounted(t *testing.T) {
 	r := &uiinspect.Report{Verdict: "fail", Findings: []uiinspect.Finding{finding("text_clipped", "defect", "/a"), finding("text_clipped", "defect", "/b")}}
 	cfg := &schema.UI{Ignore: []schema.UIIgnore{{Kind: "text_clipped", Path: "/a", Reason: "a marquee"}}}
@@ -78,7 +101,7 @@ func TestOneUnreadableFindingDoesNotTakeTheOthers(t *testing.T) {
 func TestNoFieldCarriesASecretAddress(t *testing.T) {
 	const link = "http://127.0.0.1:4000/callback?token=s3cr3t-value"
 	q := func(s string) string { return `"` + s + `"` }
-	raw := `{"verdict":"fail","detail":` + q(link) + `,"pages":[` + q(link) + `],"missing":[` + q(link) + `],
+	raw := `{"verdict":"fail","detail":` + q(link) + `,"pages":[` + q(link) + `],"missing":[` + q(link) + `],"unfinished":[` + q(link) + `],"leftOut":` + q(link) + `,
 	  "map":{"flows":[` + q(link) + `],"unreached":[` + q(link) + `],"refused":[` + q(link) + `]},"walks":{"ended":` + q(link) + `},
 	  "findings":[{"kind":"x","url":` + q(link) + `,"control":` + q(link) + `,"condition":` + q(link) + `,"detail":` + q(link) + `,"fix":` + q(link) + `,
 	    "viewports":[` + q(link) + `],"reproduction":[` + q(link) + `],"measured":{"walk":` + q(link) + `,"n":3,"nested":{"a":` + q(link) + `}}}]}`
@@ -186,13 +209,13 @@ func TestAnErrorWhileACallWasKeptInSaysSo(t *testing.T) {
 // report is compared whole, so a field added later and forgotten is found.
 func TestNoFieldKeepsASecret(t *testing.T) {
 	const secret = "hunter2-hunter2"
-	r, err := uiinspect.Decode([]byte(`{"verdict":"fail","detail":"S","missing":["S"],"pages":["S"],"map":{"flows":["S"],"unreached":["S"],"refused":["S"]},"walks":{"ended":"S"},"findings":[{"kind":"dead_control","severity":"defect","url":"/S","control":"S","condition":"S","detail":"S","fix":"S","measured":{"action":"S"},"reproduction":["S"]}]}`))
+	r, err := uiinspect.Decode([]byte(`{"verdict":"fail","detail":"S","missing":["S"],"unfinished":["S"],"leftOut":"S","coreOnly":["S"],"pages":["S"],"map":{"flows":["S"],"unreached":["S"],"refused":["S"]},"walks":{"ended":"S"},"findings":[{"kind":"dead_control","severity":"defect","url":"/S","control":"S","condition":"S","detail":"S","fix":"S","measured":{"action":"S"},"reproduction":["S"]}]}`))
 	require.NoError(t, err)
 	fill := func(string) string { return secret }
 	r.Redact(fill)
 	before, err := json.Marshal(r)
 	require.NoError(t, err)
-	require.Equal(t, 14, strings.Count(string(before), secret), "the control: every field was reached")
+	require.Equal(t, 17, strings.Count(string(before), secret), "the control: every field was reached")
 	r.Redact(func(s string) string { return strings.ReplaceAll(s, secret, "[redacted]") })
 	after, err := json.Marshal(r)
 	require.NoError(t, err)
@@ -208,4 +231,13 @@ func TestNoFieldKeepsASecret(t *testing.T) {
 	require.Contains(t, said(), secret, "the control: the host is in the words")
 	r.Redact(func(s string) string { return strings.ReplaceAll(s, secret, "[redacted]") })
 	require.NotContains(t, said(), secret)
+}
+
+func TestTheSummaryCountsEveryLinkedPlace(t *testing.T) {
+	var r uiinspect.Report
+	require.NoError(t, json.Unmarshal([]byte(`{"verdict":"pass","map":{"states":3,"linked":5,"opened":3,"notOpened":[{"why":"nobody can see their link","places":1},{"why":"their link does nothing","places":1}]}}`), &r))
+	require.Contains(t, uiinspect.Summary(&r, nil), "Linked places: 5, opened 3, not opened 2 (1 because nobody can see their link, 1 because their link does nothing).")
+	require.NotContains(t, uiinspect.Summary(&r, nil), "add up")
+	r.Map.Linked = 6
+	require.Contains(t, uiinspect.Summary(&r, nil), "do not add up: 1 are unexplained")
 }
