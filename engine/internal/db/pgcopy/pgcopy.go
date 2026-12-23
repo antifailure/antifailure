@@ -344,10 +344,10 @@ func tooOld(name string, have, want int) error {
 // CopyWith copies a source database into a target, narrowed by opts.
 //
 // The subprocess environment is constructed explicitly rather than inherited,
-// so that the workstation's own credentials cannot reach the child, and the
-// connection strings go through flags the child reads rather than being echoed,
-// with PGCONNECT_TIMEOUT set so that an unreachable source fails rather than
-// hangs.
+// so that the workstation's own credentials cannot reach the child, and each
+// connection string reaches its child with the password in that environment and
+// the rest on the command line (toolCommand), with PGCONNECT_TIMEOUT set so
+// that an unreachable source fails rather than hangs.
 func CopyWith(ctx context.Context, source, target secrets.Value, opts CopyOptions) error {
 	// The roles the source's policies and grants name have to exist in the
 	// target before the restore runs, or every CREATE POLICY in the dump fails,
@@ -429,12 +429,8 @@ func copyThroughPipe(ctx context.Context, source, target secrets.Value, opts Cop
 		return err
 	}
 
-	dump := exec.CommandContext(ctx, dumpPath, append(dumpArgs(opts), "--dbname="+source.Reveal())...)
-	dump.Env = []string{"PGCONNECT_TIMEOUT=30"}
-
-	restore := exec.CommandContext(ctx, restorePath,
-		append(restoreArgs(), "--dbname="+target.Reveal())...)
-	restore.Env = []string{"PGCONNECT_TIMEOUT=30"}
+	dump := toolCommand(ctx, dumpPath, source, dumpArgs(opts)...)
+	restore := toolCommand(ctx, restorePath, target, restoreArgs()...)
 
 	// runPipeline waits for both sides of the pipe and reports whichever
 	// fails first. Waiting for the dump first hangs when pg_restore exits
@@ -591,9 +587,7 @@ func DumpArchive(ctx context.Context, source secrets.Value, opts CopyOptions) (*
 	}
 	a := &Archive{Path: filepath.Join(dir, "source.dump"), dir: dir, restorePath: restorePath}
 
-	dump := exec.CommandContext(ctx, dumpPath,
-		append(dumpArgs(opts), "--file="+a.Path, "--dbname="+source.Reveal())...)
-	dump.Env = []string{"PGCONNECT_TIMEOUT=30"}
+	dump := toolCommand(ctx, dumpPath, source, append(dumpArgs(opts), "--file="+a.Path)...)
 	var dumpErr strings.Builder
 	dump.Stderr = &dumpErr
 	if err := phasetime.Stage(ctx, "dump", dump.Run); err != nil {
@@ -629,13 +623,13 @@ func RestoreArchive(ctx context.Context, source, target secrets.Value, a *Archiv
 			return fmt.Errorf("pgcopy: write the filtered table of contents: %w", err)
 		}
 
-		restore := exec.CommandContext(ctx, a.restorePath,
+		restore := toolCommand(ctx, a.restorePath, target,
 			append(restoreArgs(),
 				"--jobs="+strconv.Itoa(restoreJobs()),
-				"--use-list="+toc,
-				"--dbname="+target.Reveal(),
-				a.Path)...)
-		restore.Env = []string{"PGCONNECT_TIMEOUT=30"}
+				"--use-list="+toc)...)
+		// The archive is the one argument that is not an option, so it stays
+		// last, after the database.
+		restore.Args = append(restore.Args, a.Path)
 		var restoreErr strings.Builder
 		restore.Stderr = &restoreErr
 		if err := restore.Run(); err != nil {
@@ -723,12 +717,8 @@ func CopyTableData(ctx context.Context, source, target secrets.Value, tables []s
 	for _, t := range tables {
 		args = append(args, "--table="+t)
 	}
-	dump := exec.CommandContext(ctx, dumpPath, append(args, "--dbname="+source.Reveal())...)
-	dump.Env = []string{"PGCONNECT_TIMEOUT=30"}
-
-	restore := exec.CommandContext(ctx, restorePath,
-		append(restoreArgs(), "--data-only", "--dbname="+target.Reveal())...)
-	restore.Env = []string{"PGCONNECT_TIMEOUT=30"}
+	dump := toolCommand(ctx, dumpPath, source, args...)
+	restore := toolCommand(ctx, restorePath, target, append(restoreArgs(), "--data-only")...)
 
 	// runPipeline waits for both sides of the pipe and reports whichever
 	// fails first. Waiting for the dump first hangs when pg_restore exits
@@ -790,13 +780,11 @@ func DumpTo(ctx context.Context, source secrets.Value, w io.Writer) error {
 	if want > 0 && dumpMajor < want {
 		return tooOld("pg_dump", dumpMajor, want)
 	}
-	cmd := exec.CommandContext(ctx, dumpPath,
+	cmd := toolCommand(ctx, dumpPath, source,
 		"--format=custom",
 		"--no-owner", "--no-privileges", "--no-acl",
 		"--quote-all-identifiers",
-		"--dbname="+source.Reveal(),
 	)
-	cmd.Env = []string{"PGCONNECT_TIMEOUT=30"}
 	cmd.Stdout = w
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -817,12 +805,10 @@ func RestoreFrom(ctx context.Context, target secrets.Value, r io.Reader) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, restorePath,
+	cmd := toolCommand(ctx, restorePath, target,
 		"--no-owner", "--no-privileges",
 		"--exit-on-error",
-		"--dbname="+target.Reveal(),
 	)
-	cmd.Env = []string{"PGCONNECT_TIMEOUT=30"}
 	cmd.Stdin = r
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
