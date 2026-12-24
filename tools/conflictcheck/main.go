@@ -38,6 +38,7 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -81,6 +82,91 @@ type finding struct {
 	text string
 }
 
+// result is what the walk found AND what it managed to look at. The second
+// half is the point, for the reason tools/scanrepo gives at length: no finding
+// only means no unresolved merge when files is not zero and unreadable is
+// empty. This tool printed "0 files, no unresolved merge" for a root that held
+// nothing, and the same sentence for a file carrying all three markers that it
+// could not open.
+type result struct {
+	findings []finding
+	// files is how many regular files were read to their end.
+	files int
+	// unreadable is every path the walk could not look at, with the reason. A
+	// directory here takes its whole subtree with it.
+	unreadable []string
+	// unlooked is the same paths relative to the root, slash separated, so an
+	// exemption can be matched against them.
+	unlooked []string
+	// used is every exempt path that did carry a marker.
+	used map[string]bool
+}
+
+// refused is the decision, split out from the printing so that a test can
+// reach it. Four ways to refuse: a marker, a stale exemption, a path that
+// could not be read, and a walk that read nothing at all. A file that could
+// not be read and a walk that read nothing used to print the sentence a clean
+// tree prints.
+func refused(res result, stale []string) bool {
+	return len(res.findings) > 0 || len(stale) > 0 || len(res.unreadable) > 0 || res.files == 0
+}
+
+// missed records a path the walk could not look at, with the reason.
+func (res *result) missed(path, rel string, err error) {
+	res.unreadable = append(res.unreadable, fmt.Sprintf("%s (%v)", path, err))
+	res.unlooked = append(res.unlooked, rel)
+}
+
+// relTo is path relative to root, slash separated. When there is no relative
+// form it is the path as given, which matches no exemption and so leaves every
+// row to be judged on what was read.
+func relTo(root, path string) string {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return path
+	}
+	return filepath.ToSlash(rel)
+}
+
+// read examines one file to its end and adds what it found to res: its
+// markers, and either one more file read or one more path missed.
+//
+// It takes a reader rather than opening the file itself, so that a test can
+// hand it a read that fails partway through, which no file on a working disk
+// does on request.
+func (res *result) read(r io.Reader, path, rel string, exempt map[string]string) {
+	s := bufio.NewScanner(r)
+	// One byte past the size bound. The scanner gives up with ErrTooLong when
+	// a line fills its whole buffer, and it checks that before it reads again,
+	// so with a limit of exactly maxFile a file of exactly maxFile bytes and no
+	// newline stops one read short of its end. The bound lets that file
+	// through, so the buffer has to be able to hold all of it.
+	s.Buffer(make([]byte, 0, 64*1024), maxFile+1)
+	n := 0
+	var found []finding
+	for s.Scan() {
+		n++
+		line := s.Text()
+		if !isMarker(line) {
+			continue
+		}
+		if _, ok := exempt[rel]; ok {
+			res.used[rel] = true
+			continue
+		}
+		found = append(found, finding{path: rel, line: n, text: line})
+	}
+	// A read that stopped early is a file whose tail was never examined,
+	// and the loop above ends the same way for that as for the last line.
+	// The markers it did see before stopping are still reported.
+	if err := s.Err(); err != nil {
+		res.missed(path, rel, err)
+	} else {
+		res.files++
+	}
+	res.findings = append(res.findings, found...)
+}
+
 func main() {
 	root := "."
 	if len(os.Args) > 1 {
@@ -93,13 +179,65 @@ func main() {
 		os.Exit(1)
 	}
 
-	var findings []finding
-	files := 0
-	used := map[string]bool{}
+	res := scan(root, exempt)
+	stale := staleExemptions(exempt, res)
 
-	err = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+	if !refused(res, stale) {
+		fmt.Printf("conflictcheck: %d files, no unresolved merge, %d exemptions all still needed\n",
+			res.files, len(exempt))
+		return
+	}
+
+	for _, f := range res.findings {
+		fmt.Printf("%s:%d carries a merge conflict marker\n    %s\n", f.path, f.line, f.text)
+	}
+	for _, p := range stale {
+		fmt.Printf("%s is exempt in %s and carries no marker, so the row can go\n", p, exemptionFile)
+	}
+	if len(res.findings) > 0 {
+		fmt.Printf("\nconflictcheck: %d files, %d unresolved merge markers\n", res.files, len(res.findings))
+		fmt.Printf("Finish the merge. If both sides were meant to survive, the resolution is the\n")
+		fmt.Printf("union of them, and neither git nor the compiler can tell you that: diff the\n")
+		fmt.Printf("result against BOTH parents rather than reading it.\n")
+	}
+	// The two ways of having looked at less than the tree, reported separately
+	// because they send somebody to different places.
+	if res.files == 0 {
+		fmt.Fprintf(os.Stderr,
+			"conflictcheck: read 0 files under %s, so this check is looking in the wrong place "+
+				"rather than at a tree with no unfinished merge. Point it at the repository root.\n", root)
+	}
+	if len(res.unreadable) > 0 {
+		fmt.Fprintf(os.Stderr,
+			"conflictcheck: read %d files and could not look at %d more:\n", res.files, len(res.unreadable))
+		for _, u := range res.unreadable {
+			fmt.Fprintf(os.Stderr, "  %s\n", u)
+		}
+		fmt.Fprintf(os.Stderr,
+			"\nA conflict marker in one of those would not have been found. Make them readable "+
+				"and run this again, or add the directory to skipDirs with a reason.\n")
+	}
+	os.Exit(1)
+}
+
+// scan walks a tree and reports every conflict marker in it, along with what
+// it was able to read.
+//
+// The walk continues past a path it cannot read rather than stopping, so the
+// refusal lists every path that was missed instead of only the first. Every
+// one of those is recorded and main refuses on the list. A failed stat and a
+// failed open each used to end in a bare `return nil`, and a read that stopped
+// early was never asked why, so a file never examined, or examined only in
+// part, sat inside a tree reported clean.
+func scan(root string, exempt map[string]string) result {
+	res := result{used: map[string]bool{}}
+
+	// WalkDir hands every failure to the callback and the callback records it
+	// and carries on, so there is no error left for the walk itself to return.
+	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
-			return err
+			res.missed(path, relTo(root, path), err)
+			return nil
 		}
 		if d.IsDir() {
 			if skipDirs[d.Name()] {
@@ -108,73 +246,65 @@ func main() {
 			return nil
 		}
 		info, err := d.Info()
-		if err != nil || info.Size() > maxFile || !info.Mode().IsRegular() {
+		if err != nil {
+			res.missed(path, relTo(root, path), err)
+			return nil
+		}
+		// Not failures: a socket, a device or a symlink has nothing in it to
+		// read, and the size bound is a decision rather than an accident.
+		if info.Size() > maxFile || !info.Mode().IsRegular() {
 			return nil
 		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
+			res.missed(path, path, err)
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
 
 		f, err := os.Open(path)
 		if err != nil {
+			res.missed(path, rel, err)
 			return nil
 		}
 		defer func() { _ = f.Close() }()
 
-		files++
-		s := bufio.NewScanner(f)
-		s.Buffer(make([]byte, 0, 64*1024), maxFile)
-		n := 0
-		for s.Scan() {
-			n++
-			line := s.Text()
-			if !isMarker(line) {
-				continue
-			}
-			if _, ok := exempt[rel]; ok {
-				used[rel] = true
-				continue
-			}
-			findings = append(findings, finding{path: rel, line: n, text: line})
-		}
+		res.read(f, path, rel, exempt)
 		return nil
 	})
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "conflictcheck: %v\n", err)
-		os.Exit(1)
-	}
+	sort.Strings(res.unreadable)
+	return res
+}
 
-	// A row that no longer matches anything is dead, and dead rows in an
-	// exemption file read as protection that is not there.
+// staleExemptions are the rows that matched nothing. A row that no longer
+// matches anything is dead, and dead rows in an exemption file read as
+// protection that is not there.
+//
+// A row for a path the walk could not look at, or one inside a directory it
+// could not enter, is left out: its file was never read, so it is neither
+// proven stale nor proven needed, and "the row can go" would be advice to
+// delete a row that may still be needed. The unreadable path refuses the run
+// on its own.
+func staleExemptions(exempt map[string]string, res result) []string {
 	var stale []string
 	for path := range exempt {
-		if !used[path] {
+		if !res.used[path] && !unlooked(path, res.unlooked) {
 			stale = append(stale, path)
 		}
 	}
 	sort.Strings(stale)
+	return stale
+}
 
-	if len(findings) == 0 && len(stale) == 0 {
-		fmt.Printf("conflictcheck: %d files, no unresolved merge, %d exemptions all still needed\n",
-			files, len(exempt))
-		return
+// unlooked reports whether path is one of the paths the walk could not look
+// at, or lies under one of them.
+func unlooked(path string, missed []string) bool {
+	for _, m := range missed {
+		if m == "." || path == m || strings.HasPrefix(path, m+"/") {
+			return true
+		}
 	}
-
-	for _, f := range findings {
-		fmt.Printf("%s:%d carries a merge conflict marker\n    %s\n", f.path, f.line, f.text)
-	}
-	for _, p := range stale {
-		fmt.Printf("%s is exempt in %s and carries no marker, so the row can go\n", p, exemptionFile)
-	}
-	if len(findings) > 0 {
-		fmt.Printf("\nconflictcheck: %d files, %d unresolved merge markers\n", files, len(findings))
-		fmt.Printf("Finish the merge. If both sides were meant to survive, the resolution is the\n")
-		fmt.Printf("union of them, and neither git nor the compiler can tell you that: diff the\n")
-		fmt.Printf("result against BOTH parents rather than reading it.\n")
-	}
-	os.Exit(1)
+	return false
 }
 
 func isMarker(line string) bool {
