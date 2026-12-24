@@ -771,10 +771,12 @@ export async function syncMembership(
   }
 
   return pool.withTenant({ orgId: input.orgId }, async (db) => {
+    // A member from SSO or SCIM has no GitHub login. GitHub cannot say anything
+    // about them, so a sync leaves them as they are.
     const current = await db.execute<{ user_id: string; github_login: string; role: Role; source: string }>(sql`
       SELECT m.user_id, u.github_login, m.role, m.source
       FROM members m JOIN users u ON u.id = m.user_id
-      WHERE m.org_id = ${input.orgId}`)
+      WHERE m.org_id = ${input.orgId} AND u.github_login IS NOT NULL`)
 
     const report: SyncReport = { added: [], removed: [], changed: [] }
     const byLogin = new Map(current.map((m) => [m.github_login.toLowerCase(), m]))
