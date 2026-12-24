@@ -184,6 +184,80 @@ func TestParseDotEnv_DoesNotQuoteAWholeSecretInAnError(t *testing.T) {
 	require.Less(t, len(err.Error()), 120)
 }
 
+// A line that does not parse is quoted in the error only as far as a name that
+// a separator ends: the line number and that name say where to look, and no
+// value, token or connection string on the line is in the error, since a file
+// that does not parse registers nothing with the redactor.
+func TestParseDotEnv_QuotesOnlyTheNameOfALineItCannotParse(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, file string
+		secrets    []string
+		says       []string
+	}{
+		{
+			name:    "a colon where the equals sign goes",
+			file:    "OK=1\nDB_PASSWORD: Hunter2pw\n",
+			secrets: []string{"Hunter2pw"},
+			says:    []string{"line 2", `"DB_PASSWORD"`},
+		},
+		{
+			name:    "a space where the equals sign goes",
+			file:    "export API_TOKEN Zk4Wq8Tn\n",
+			secrets: []string{"Zk4Wq8Tn"},
+			says:    []string{"line 1", `"API_TOKEN"`},
+		},
+		{
+			name:    "a connection string on a line by itself",
+			file:    "postgres://ad:Hunter2pw@db.example.test:5432/app?sslmode=require\n",
+			secrets: []string{"Hunter2pw", "ad:"},
+			says:    []string{"line 1", `"postgres"`},
+		},
+		{
+			name:    "a header pasted with its credential",
+			file:    "X_API_KEY: Rm9Lx2Vd=\n",
+			secrets: []string{"Rm9Lx2Vd"},
+			says:    []string{"line 1", `"X_API_KEY"`},
+		},
+		{
+			name:    "a short token on a line by itself",
+			file:    "OK=1\nAKZ3Q7WN5RT2MD8XLB4C\n",
+			secrets: []string{"AKZ3Q7WN5RT2MD8XLB4C", "AKZ3"},
+			says:    []string{"line 2"},
+		},
+		{
+			name:    "a long token on a line by itself",
+			file:    "tok_" + strings.Repeat("Qv7Lm2Xr9P", 4) + "\n",
+			secrets: []string{"tok_Qv7L"},
+			says:    []string{"line 1"},
+		},
+		{
+			name:    "a token with padding where the name goes",
+			file:    "9f86d081884c7d659a2f==\n",
+			secrets: []string{"9f86d081884c7d659a2f", "9f86"},
+			says:    []string{"line 1"},
+		},
+		{
+			name:    "nothing at the start that could be a name",
+			file:    "{\"password\": \"Hunter2pw\"}\n",
+			secrets: []string{"Hunter2pw", "password"},
+			says:    []string{"line 1"},
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := secrets.ParseDotEnv(strings.NewReader(c.file))
+			require.Error(t, err)
+			for _, s := range c.secrets {
+				require.NotContains(t, err.Error(), s)
+			}
+			for _, s := range c.says {
+				require.Contains(t, err.Error(), s, "the error no longer says where to look")
+			}
+		})
+	}
+}
+
 func TestDotEnvSource_AMissingFileIsNotAnError(t *testing.T) {
 	t.Parallel()
 	// Most repositories have no .env, and a first run must not fail on it.

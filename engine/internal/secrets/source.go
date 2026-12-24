@@ -352,12 +352,12 @@ func ParseDotEnv(r io.Reader) (map[string]string, error) {
 			// Named rather than skipped. A line nobody can parse in a file of
 			// secrets is worth stopping for: silently ignoring it is how a
 			// variable is "set" and absent at the same time.
-			return nil, fmt.Errorf("line %d is not NAME=value: %q", line, truncate(text))
+			return nil, fmt.Errorf("line %d is not NAME=value%s", line, begins(text))
 		}
 
 		name := strings.TrimSpace(text[:eq])
 		if !validName(name) {
-			return nil, fmt.Errorf("line %d has %q as a name, which is not a variable name", line, truncate(name))
+			return nil, fmt.Errorf("line %d has a name that is not a variable name%s", line, begins(name))
 		}
 
 		value := strings.TrimSpace(text[eq+1:])
@@ -421,16 +421,32 @@ func validName(s string) bool {
 	return true
 }
 
-// truncate keeps an error message from quoting an entire secret.
+// begins says how a line that did not parse starts, for the end of an error
+// message, and quotes no more of it than could be a variable name.
 //
-// The line that failed to parse might be a private key, and an error message is
-// the one place a value is guaranteed to be printed.
-func truncate(s string) string {
+// The line that failed to parse might hold a credential, and an error message
+// is the one place a value is guaranteed to be printed, before the redactor
+// knows any value of the file. So it quotes only a leading run of characters a
+// name can hold, and only when another character ends that run within twenty
+// four: "DB_PASSWORD: ..." is quoted as "DB_PASSWORD". A line that is nothing
+// but name characters, or whose run reaches twenty four, is a token as often
+// as a name and is not quoted at all, and neither is a line that does not
+// begin with a name. The line number is always given.
+func begins(s string) string {
 	const limit = 24
-	if len(s) <= limit {
-		return s
+	end := 0
+	for end < len(s) && end < limit && isNameByte(s[end]) {
+		end++
 	}
-	return s[:limit] + "..."
+	if end == 0 || end == len(s) || end == limit {
+		return ". None of it is quoted, because it may hold a secret"
+	}
+	return fmt.Sprintf(". It begins %q, and the rest is not quoted because it may hold a secret", s[:end])
+}
+
+// isNameByte reports whether c can appear in a variable name.
+func isNameByte(c byte) bool {
+	return c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
 }
 
 // ---------------------------------------------------------------------------
