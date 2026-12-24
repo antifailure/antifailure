@@ -207,3 +207,36 @@ test('provider credential formats are removed from plain text before local persi
   await sdk.run({text:credentials.join(' ')},async()=>true,{runId:'one'});
   const saved=await readFile(join(directory,'one.json'),'utf8');for(const credential of credentials)assert.ok(!saved.includes(credential));
 });
+
+test('credentials in a form-encoded body are removed as they are from a JSON one',async t=>{
+  // An OAuth token request is sent as a form, and its answer often comes back
+  // as one. Its credential fields are redacted the same way as in an object,
+  // in JSON text or in a URL's query.
+  const server=createServer((_req,res)=>{res.setHeader('content-type','application/x-www-form-urlencoded');res.end('access_token=at-unique-9f8e7d&refresh_token=rt-unique-1a2b3c&token_type=bearer&expires_in=3600');});
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>new Promise<void>(resolve=>server.close(()=>resolve())));
+  const url=`http://127.0.0.1:${(server.address() as {port:number}).port}/oauth/token`;
+  const {sdk,directory}=await fixture(t,{content:['input','output','http:token']});
+  const body='grant_type=password&username=alice&password=form-unique-pass&client_secret=cs-unique-value&user%5Bpassword%5D=nested-unique-pass&scope=read';
+  await sdk.run({},()=>captureHTTP(sdk,'token',url,{method:'POST',body}),{runId:'one'});
+  const bytes=await readFile(join(directory,'one.json'),'utf8');
+  for(const secret of ['form-unique-pass','cs-unique-value','nested-unique-pass','at-unique-9f8e7d','rt-unique-1a2b3c'])assert.ok(!bytes.includes(secret),secret);
+  // What is not a credential is kept, so the exchange still says what it was.
+  for(const kept of ['grant_type=password','username=alice','scope=read','token_type=bearer'])assert.ok(bytes.includes(kept),kept);
+});
+
+test('a credential in a form pair is removed whatever surrounds it, and JSON text stays JSON',async t=>{
+  const {sdk,directory}=await fixture(t);
+  const sig='X-Amz-'+'Signature';
+  await sdk.run({
+    sql:"UPDATE users SET password='sql-unique-pw' WHERE id=1",
+    apostrophe:"grant_type=password&password=it's-unique-apos",
+    fragment:'https://app.example.test/cb?state=s#access_token=frag-unique-tok&token_type=bearer',
+    indexed:'password[0]=idx-unique-pw&credentials[0][v]=nested-unique-cred',
+    signed:`/upload?${sig}=sig-unique-abc&part=1`,
+    json:'{"log":"sent password=esc-unique-pw\\" x","credentials":{"user":"u","pass":"cred-unique-pass"}}',
+  },async()=>true,{runId:'one'});
+  const saved=await readFile(join(directory,'one.json'),'utf8');
+  for(const secret of ['sql-unique-pw','unique-apos','frag-unique-tok','idx-unique-pw','nested-unique-cred','sig-unique-abc','esc-unique-pw','cred-unique-pass'])assert.ok(!saved.includes(secret),secret);
+  for(const kept of ['grant_type=password','state=s','token_type=bearer','part=1','WHERE id=1'])assert.ok(saved.includes(kept),kept);
+});
