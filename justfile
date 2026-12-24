@@ -1121,7 +1121,17 @@ fmt:
 
 fmt-check:
     #!/usr/bin/env bash
-    unformatted=$(gofmt -l engine tools)
+    # gofmt failing is a failure here, and it was not. It exits non-zero on a
+    # file it cannot parse and lists nothing for that file, so an empty list
+    # from a gofmt that had stopped read as "formatted". ci.yml's Format step
+    # runs under `bash -e` and stops on the same thing, so a syntax error in a
+    # file this machine never compiles, keyring_windows.go on a Mac, was green
+    # here and red there.
+    if ! unformatted=$(gofmt -l engine tools); then
+      echo "gofmt could not read every file, so nothing here was checked for formatting."
+      echo "Fix what it reports above, then run: just fmt-check"
+      exit 1
+    fi
     if [ -n "$unformatted" ]; then
       echo "These files are not formatted. Run: just fmt"
       echo "$unformatted"
