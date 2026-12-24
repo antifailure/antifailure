@@ -36,7 +36,7 @@ import type { InboxSource } from './inbox.ts';
 import { systemClock, type Clock } from './clock.ts';
 import { Seeded } from './random.ts';
 import {
-  freshIdentity, identityValueFor, judge, keywords,
+  chosen, freshIdentity, identityValueFor, judge, keywords,
   type Identity, type Snapshot,
 } from './workflow.ts';
 import { classify, type Attempt, type Cause, type Outcome } from './verdict.ts';
@@ -422,6 +422,10 @@ export class Explorer {
 
     for (const field of snapshot.fields) {
       if (field.filled) continue;
+      // A checkbox named "Email me updates" matches the email rule, and typing
+      // into a checkbox, a radio or a dropdown throws. The throw was reported
+      // as a control the application did not let a person reach.
+      if (chosen(field.type)) continue;
       const key = `${url}|${field.name}`;
       if (this.#filled.has(key)) continue;
       const value = identityValueFor(field.name, this.#identity);
