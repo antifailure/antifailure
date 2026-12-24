@@ -98,6 +98,40 @@ describe('SCIM provisioning', { skip: hasDatabase ? false : 'no Postgres at AF_T
     assert.equal(response.headers.get('etag'), 'W/"2"', 'the version did not move')
   })
 
+  it('created then renamed to something that is not an address: refused, and nothing is written', async () => {
+    // userName is what links this account to the person signing in. Creating
+    // a user refuses one with no address in it, and a rename refuses the same
+    // thing, so the account keeps an address that sign-ins and later
+    // directory updates are matched to.
+    const created = await createUser('renamed')
+
+    const byPatch = await h.scim(acme.token, `/scim/v2/Users/${created.id}`, {
+      method: 'PATCH',
+      body: patch([{ op: 'replace', path: 'userName', value: 'renamed' }]),
+    })
+    assert.equal((await expect(byPatch, 400)).scimType, 'invalidValue')
+
+    const byPut = await h.scim(acme.token, `/scim/v2/Users/${created.id}`, {
+      method: 'PUT',
+      body: user('renamed'),
+    })
+    assert.equal((await expect(byPut, 400)).scimType, 'invalidValue')
+
+    const read = await expect(await h.scim(acme.token, `/scim/v2/Users/${created.id}`), 200)
+    assert.equal(read.userName, address('renamed'), 'a refused rename changed the resource')
+    assert.ok(
+      (await members(acme.orgId)).includes(address('renamed')),
+      'a refused rename changed the address of the account behind the resource',
+    )
+
+    // A rename to another address is still an ordinary update.
+    const moved = await h.scim(acme.token, `/scim/v2/Users/${created.id}`, {
+      method: 'PATCH',
+      body: patch([{ op: 'replace', path: 'userName', value: address('renamed.again') }]),
+    })
+    assert.equal((await expect(moved, 200)).userName, address('renamed.again'))
+  })
+
   it('updated then created: a PATCH for somebody who is not here is a 404 and creates nothing', async () => {
     const ghost = '00000000-0000-4000-8000-000000000000'
     const response = await h.scim(acme.token, `/scim/v2/Users/${ghost}`, {

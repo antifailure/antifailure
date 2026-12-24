@@ -263,13 +263,7 @@ export async function createUser(
   seats: number | null,
 ): Promise<UserRecord> {
   const userName = input.userName.trim().toLowerCase()
-  if (!userName.includes('@')) {
-    throw new ScimError(
-      400,
-      'userName must be an email address: it is what links this account to a person signing in.',
-      'invalidValue',
-    )
-  }
+  requireAddress(userName)
   const active = input.active ?? true
 
   return pool.withTenant({ orgId: caller.orgId }, async (db) => {
@@ -325,6 +319,16 @@ export async function createUser(
   })
 }
 
+/** Refuses a userName that is not an address, wherever one comes from. */
+function requireAddress(userName: string): void {
+  if (userName.includes('@')) return
+  throw new ScimError(
+    400,
+    'userName must be an email address: it is what links this account to a person signing in.',
+    'invalidValue',
+  )
+}
+
 export interface UserUpdate extends Partial<UserInput> {}
 
 export async function updateUser(
@@ -347,6 +351,9 @@ export async function updateUser(
 
     const userName = update.userName?.trim().toLowerCase() ?? (before.user_name as string)
     if (userName !== before.user_name) {
+      // The rule a create is held to, on the other way a userName arrives, so
+      // the account's address stays one a sign-in can be matched to.
+      requireAddress(userName)
       const clash = await db.execute<{ id: string }>(
         sql`SELECT id FROM scim_resources WHERE user_name = ${userName} AND id <> ${id}`,
       )
