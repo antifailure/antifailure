@@ -14,6 +14,7 @@
 // it is a cross-tenant read waiting for the next borrower.
 
 import postgres from 'postgres'
+import { endLostTransactions } from './lost-connection.ts'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import { sql as rawSql } from 'drizzle-orm'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
@@ -321,7 +322,7 @@ export interface Pool {
 }
 
 export function createPool(options: PoolOptions): Pool {
-  const sql = postgres(options.url, {
+  const sql = endLostTransactions(postgres(options.url, {
     max: options.max ?? 10,
     connect_timeout: options.connectTimeoutSeconds ?? 10,
     idle_timeout: 30,
@@ -329,7 +330,7 @@ export function createPool(options: PoolOptions): Pool {
     // statement that produced it and statements here carry session tokens.
     onnotice: options.onNotice ?? (() => {}),
     prepare: false, // PgBouncer in transaction mode cannot carry prepared statements.
-  })
+  }))
 
   const root = drizzle(sql, { schema })
   const statementTimeout = (options.statementTimeoutSeconds ?? 15) * 1000
