@@ -30,6 +30,7 @@ import type { Clock } from './clock.ts'
 import type { RateLimiter } from './ratelimit.ts'
 import type { Analytics } from './analytics/record.ts'
 import { durationBucket, runKind, runtimeClass, verdictValue } from './analytics/normalize.ts'
+import { storable } from './storable.ts'
 import { isWorkloadEvent, projectWorkloadEvent } from './workloads/projection.ts'
 
 /** The event types the control plane understands. An event of any other type
@@ -293,7 +294,11 @@ export async function ingest(
   const outcomes: EventOutcome[] = []
 
   await pool.withTenant({ orgId: engine.orgId }, async (db) => {
-    for (const event of events) {
+    for (const sent of events) {
+      // Before anything reads it. The batch is one transaction, so one character
+      // the database refuses would undo every event in it, and the engine would
+      // send the same batch again before any newer one.
+      const event = storable(sent)
       const problem = validate(event, clock)
       if (problem) {
         outcomes.push({ id: event.id ?? '(no id)', status: 'rejected', reason: problem })
@@ -1156,7 +1161,10 @@ function wholeBigNumber(value: unknown): number | null {
  * and parses it again.
  *
  * A string that is not JSON is stored as null rather than thrown, because one
- * malformed field must not discard the row it is attached to.
+ * malformed field must not discard the row it is attached to. Neither may one
+ * character: inside a string it is still an escape, which storable() cannot see
+ * from outside, so it looks at the document. Only one that holds such a
+ * character is written again. Any other is stored as it was sent, to the digit.
  */
 function jsonDocument(value: unknown): string | null {
   if (value === null || value === undefined) return null
@@ -1164,11 +1172,12 @@ function jsonDocument(value: unknown): string | null {
     const trimmed = value.trim()
     if (trimmed.length === 0) return null
     try {
-      JSON.parse(trimmed)
+      const document: unknown = JSON.parse(trimmed)
+      const kept = storable(document)
+      return kept === document ? trimmed : JSON.stringify(kept)
     } catch {
       return null
     }
-    return trimmed
   }
   if (typeof value !== 'object') return null
   try {
