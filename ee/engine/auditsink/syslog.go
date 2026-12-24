@@ -35,6 +35,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strings"
@@ -103,7 +104,7 @@ type Syslog struct {
 	// from its creation path, which are different goroutines in a run that
 	// tears one environment down while bringing another up.
 	mu   sync.Mutex
-	conn net.Conn
+	conn *heldConn
 }
 
 // NewSyslog builds a TLS syslog sink, or reports what it is missing.
@@ -204,13 +205,15 @@ func (s *Syslog) Name() string { return "syslog over TLS at " + s.cfg.Address }
 //
 // The retry is one attempt on a fresh connection and no more, and the case it
 // exists for is the ordinary one rather than an exotic failure: this holds a
-// connection open between entries, a receiver or anything in front of it closes
-// idle connections, and the first write after that closure fails on a socket
-// that was fine when it was opened. Retrying that once is the difference
-// between forwarding everything and forwarding everything except the entry
-// after each idle period. A second retry would be a receiver that is actually
-// down, and waiting through two more dial timeouts on a teardown is a cost with
-// nothing to buy.
+// connection open between entries, and a receiver or anything in front of it
+// closes idle connections. A connection closed that way is noticed before the
+// entry is written, see hungUp, because the write itself usually succeeds into
+// a socket nobody is reading. The retry is for what is left: a write that does
+// fail on a connection that was fine when it was opened. Between them that is
+// the difference between forwarding everything and forwarding everything
+// except the entry after each idle period. A second retry would be a receiver
+// that is actually down, and waiting through two more dial timeouts on a
+// teardown is a cost with nothing to buy.
 func (s *Syslog) Write(ctx context.Context, entry extension.AuditEntry) error {
 	if !permitted(ctx) {
 		return nil
@@ -289,13 +292,17 @@ func (s *Syslog) send(ctx context.Context, frame []byte) (reused bool, err error
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if s.conn != nil && s.conn.hungUp() {
+		_ = s.conn.Close()
+		s.conn = nil
+	}
 	reused = s.conn != nil
 	if s.conn == nil {
 		conn, dialErr := s.connect(ctx)
 		if dialErr != nil {
 			return false, dialErr
 		}
-		s.conn = conn
+		s.conn = hold(conn)
 	}
 
 	deadline := time.Now().Add(syslogWriteTimeout)
@@ -309,6 +316,47 @@ func (s *Syslog) send(ctx context.Context, frame []byte) (reused bool, err error
 		return reused, err
 	}
 	return reused, nil
+}
+
+// heldConn is a connection this sink keeps between entries, with somebody
+// listening on it.
+//
+// A write cannot be relied on to say that the receiver has gone. When the far
+// side of a TCP connection closes, the local kernel goes on accepting bytes for
+// it: the write carrying the next entry returns success, the receiver answers
+// with a reset, and the failure is delivered to the write after that one. A
+// receiver, or the load balancer in front of it, that closes idle connections
+// therefore took the first entry after every quiet period and reported nothing,
+// and the retry in Write never ran because nothing had failed yet.
+//
+// What a closed connection does say at once is that there is nothing left to
+// read. So one read waits on it for as long as it is held, and ends when the
+// connection does. It has no deadline to get wrong: a close that came while
+// the sink was idle has been heard long before the next entry, however busy the
+// machine is at that moment. Anything a receiver sends is read and dropped,
+// because this protocol has no words for it.
+type heldConn struct {
+	net.Conn
+	ended chan struct{}
+}
+
+func hold(conn net.Conn) *heldConn {
+	h := &heldConn{Conn: conn, ended: make(chan struct{})}
+	go func() {
+		defer close(h.ended)
+		_, _ = io.Copy(io.Discard, conn)
+	}()
+	return h
+}
+
+// hungUp reports whether the receiver has closed the connection.
+func (h *heldConn) hungUp() bool {
+	select {
+	case <-h.ended:
+		return true
+	default:
+		return false
+	}
 }
 
 // connect opens the TLS connection.
