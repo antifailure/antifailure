@@ -162,6 +162,7 @@ func NewWebhook(cfg WebhookConfig) (*Webhook, error) {
 	if w.client == nil {
 		w.client = airgap.Client(airgap.SiteAuditSink, webhookTimeout)
 	}
+	w.client = answeredAsGiven(w.client)
 	if w.sleep == nil {
 		w.sleep = time.Sleep
 	}
@@ -299,6 +300,38 @@ func (w *Webhook) spool(body []byte) error {
 	// instant the command exits. An unsynced write in a container that is about
 	// to be deleted is a write that did not happen.
 	return f.Sync()
+}
+
+// answeredAsGiven returns a copy of a client that hands a redirect back as the
+// answer it is, rather than following it.
+//
+// A redirect is not a delivery, and following one made it read as one. An
+// access proxy or a single sign on gateway in front of a destination answers a
+// request it will not pass on with a redirect to its own sign in page, and
+// net/http follows a 301, 302 or 303 for a POST or a PUT with a GET that
+// carries no body. The page answers 200, the sink read that as the entry
+// accepted, and nothing was retried or spooled: a hole in the stream with no
+// file to replay and no line to say so. A 307 or a 308 keeps the method and the
+// body instead, and returned as the answer it is, it keeps the entry and the
+// extra header, an Authorization header included, on the https address the
+// webhook was configured with.
+//
+// No redirect is followed, not even one to the same host over https, which is
+// the rule the control plane's audit stream already keeps. The address an
+// entry goes to is the one an operator configured, and the webhook holds the
+// entry in its dead letter file meanwhile, so a receiver that has moved costs a
+// change of configuration rather than an entry.
+//
+// With the redirect returned, it is a status outside 200 to 299 like any
+// other, which both sinks already report, retry where they retry, and spool
+// where they spool. A copy rather than the caller's client changed in place,
+// because an injected client belongs to whoever injected it.
+func answeredAsGiven(c *http.Client) *http.Client {
+	held := *c
+	held.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return &held
 }
 
 // intPow is the backoff multiplier, in integers, because math.Pow on a
