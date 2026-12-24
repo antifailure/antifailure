@@ -301,6 +301,54 @@ describe('SCIM provisioning', { skip: hasDatabase ? false : 'no Postgres at AF_T
     assert.equal(body.startIndex, 1)
   })
 
+  it('finds a user by userName whatever case the directory holds it in', async () => {
+    // The lookup a provider makes before it creates anybody. The store keeps
+    // userName trimmed and in lower case, and a directory keeps whatever
+    // somebody typed into it. Finding the person here is what lets the
+    // provider link its record to ours, so that its later updates and a
+    // deactivation reach this account.
+    await createUser('mixed.case')
+    const asTheDirectoryHasIt = address('mixed.case').toUpperCase()
+
+    for (const asked of [asTheDirectoryHasIt, `${asTheDirectoryHasIt} `]) {
+      const found = await h.scim(
+        acme.token,
+        `/scim/v2/Users?filter=${encodeURIComponent(`userName eq "${asked}"`)}`,
+      )
+      assert.equal(found.status, 200)
+      const body = (await found.json()) as Record<string, any>
+      assert.equal(
+        body.totalResults, 1,
+        `a user who exists is found by their own userName as ${JSON.stringify(asked)}`,
+      )
+      assert.equal(body.Resources[0].userName, address('mixed.case'))
+    }
+
+    // `ne` is the same comparison turned over, and has to agree with it.
+    const others = await h.scim(
+      acme.token,
+      `/scim/v2/Users?count=200&filter=${encodeURIComponent(`userName ne "${asTheDirectoryHasIt}"`)}`,
+    )
+    const rest = (await others.json()) as Record<string, any>
+    assert.ok(
+      !(rest.Resources as { userName: string }[]).some((r) => r.userName === address('mixed.case')),
+      'a filter for everybody but one person returned that person',
+    )
+
+    // An identifier the directory chose is compared exactly, as it always was.
+    const created = await createUser('exact', { externalId: 'Case-Sensitive-Id' })
+    const wrongCase = await h.scim(
+      acme.token,
+      `/scim/v2/Users?filter=${encodeURIComponent('externalId eq "case-sensitive-id"')}`,
+    )
+    assert.equal(((await wrongCase.json()) as Record<string, unknown>).totalResults, 0)
+    const rightCase = await h.scim(
+      acme.token,
+      `/scim/v2/Users?filter=${encodeURIComponent('externalId eq "Case-Sensitive-Id"')}`,
+    )
+    assert.equal(((await rightCase.json()) as Record<string, any>).Resources[0].id, created.id)
+  })
+
   it('refuses a filter it cannot answer instead of returning everything', async () => {
     // A dropped filter is the worst outcome: a provider asking "who has this
     // userName" and receiving every user will create a duplicate of everybody.
