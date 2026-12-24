@@ -1376,30 +1376,34 @@ func TestRejectionProblem_OneCheck(t *testing.T) {
 	}
 	example := "bad-output-value"
 
-	problem := masking.RejectionProblemForTest(tbl, "col", "free_text", checks, 1, 5, &example)
+	problem := masking.RejectionProblemForTest("free_text", checks, 1, 5, &example)
 
 	require.Contains(t, problem, "chk_one")
 	require.Contains(t, problem, "col > 0")
 	require.Contains(t, problem, "rejects", "singular check should use 'rejects'")
 	require.Contains(t, problem, "bad-output-value")
-	require.Contains(t, problem, "test.col")
+	require.NotContains(t, problem, "test.col",
+		"the sentence named its column, and every renderer names it again in front")
 	require.Contains(t, problem, "1 of 5 sampled values")
+
+	// As af mask plan and a refused refresh show it: the column, once.
+	shown := masking.DescribeProblems([]masking.Assignment{{
+		Table: tbl, Column: tbl.Columns[0], Problem: problem,
+	}})
+	require.Equal(t, 1, strings.Count(shown, "public.test.col"), shown)
+	require.True(t, strings.HasPrefix(shown, "public.test.col: the rule's transform free_text"), shown)
 }
 
 // TestRejectionProblem_TwoChecks tests the grammar for two checks:
 // "reject" (plural verb).
 func TestRejectionProblem_TwoChecks(t *testing.T) {
-	tbl := masking.Table{
-		Schema: "public", Name: "test",
-		Columns: []masking.ColumnInfo{{Name: "col", Type: "text"}},
-	}
 	checks := []masking.Check{
 		{Name: "chk_one", Definition: "CHECK (col > 0)"},
 		{Name: "chk_two", Definition: "CHECK (col < 100)"},
 	}
 	example := "bad-output-value"
 
-	problem := masking.RejectionProblemForTest(tbl, "col", "free_text", checks, 3, 10, &example)
+	problem := masking.RejectionProblemForTest("free_text", checks, 3, 10, &example)
 
 	require.Contains(t, problem, "chk_one")
 	require.Contains(t, problem, "col > 0")
@@ -1407,7 +1411,7 @@ func TestRejectionProblem_TwoChecks(t *testing.T) {
 	require.Contains(t, problem, "col < 100")
 	require.Contains(t, problem, "reject", "plural checks should use 'reject'")
 	require.Contains(t, problem, "bad-output-value")
-	require.Contains(t, problem, "test.col")
+	require.NotContains(t, problem, "test.col", "the renderer names the column, not the sentence")
 	require.Contains(t, problem, "3 of 10 sampled values")
 }
 
