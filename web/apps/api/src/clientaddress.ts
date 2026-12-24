@@ -37,6 +37,8 @@
 // is not a trusted hop, because a caller who reaches the inner one directly
 // gets to write the entry the count attributes to the outer one.
 
+import { isIP } from 'node:net'
+
 /** What a deployment gets when it does not say: one proxy, the ingress. */
 export const DEFAULT_TRUSTED_PROXY_HOPS = 1
 
@@ -132,11 +134,16 @@ export function clientIP(
 }
 
 function looksLikeAddress(value: string): boolean {
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(value)) {
-    return value.split('.').every((octet) => Number(octet) <= 255)
-  }
-  // Deliberately shape rather than grammar: Postgres does the real parsing,
-  // and this only has to keep a header value that is plainly not an address
-  // out of the statement.
-  return /^[0-9a-fA-F:]+$/.test(value) && value.includes(':')
+  // The grammar and not the shape. This used to accept anything made of hex
+  // digits and colons and refuse anything else with a colon in it, and both
+  // halves were wrong. "dead:beef" is hex and colons and is not an address, so
+  // it reached the inet column and came back a 22P02. And ::ffff:198.51.100.4
+  // is an address with dots in it, the form a proxy listening for both
+  // families writes for every IPv4 peer, so every IPv4 client behind such a
+  // proxy was read as nobody and shared the one "unknown" bucket.
+  //
+  // A scoped address is refused although it parses. The part after the percent
+  // sign names an interface on the machine that wrote it, which is not where a
+  // client is, and Postgres refuses it on an inet column too.
+  return isIP(value) !== 0 && !value.includes('%')
 }
