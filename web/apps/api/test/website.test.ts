@@ -67,6 +67,19 @@ describe('the website draft and publication boundary', { skip: hasDb ? false : '
     assert.deepEqual(publicRow[0]!.document, changed('B'))
   })
 
+  test('a text that cannot be stored is refused in words, and the draft stays as it was', async () => {
+    await owner.caller.saveDraft({ document: changed('A'), expectedRevision: 0, requestId: randomUUID() })
+    for (const text of ['A \u0000', 'A \ud83d']) {
+      await assert.rejects(
+        () => owner.caller.saveDraft({ document: changed(text), expectedRevision: 1, requestId: randomUUID() }),
+        { code: 'BAD_REQUEST', message: /Take it out and send it again/ },
+      )
+    }
+    const kept = await owner.caller.get()
+    assert.equal(kept.draftRevision, 1)
+    assert.equal(kept.document.fields['hero.heading'], 'A')
+  })
+
   test('B then stale A preserves B and rejects the late older edit', async () => {
     await owner.caller.saveDraft({ document: changed('B'), expectedRevision: 0, requestId: randomUUID() })
     await assert.rejects(() => owner.caller.saveDraft({ document: changed('A'), expectedRevision: 0, requestId: randomUUID() }), { code: 'CONFLICT' })

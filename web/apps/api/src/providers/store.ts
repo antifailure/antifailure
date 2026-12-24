@@ -27,6 +27,9 @@ import {
 
 export class ProviderKeyError extends Error {}
 
+/** What provider_budgets.cap_usd holds, a numeric(12, 4), in whole dollars. */
+export const LARGEST_CAP_USD = 99_999_999
+
 /**
  * Who may store, rotate, remove or cap a provider key.
  *
@@ -449,6 +452,9 @@ export async function setBudget(
   },
 ): Promise<Budget> {
   if (!(input.capUsd >= 0)) throw new ProviderKeyError('A cap cannot be negative.')
+  if (input.capUsd > LARGEST_CAP_USD) {
+    throw new ProviderKeyError(`The largest cap is ${LARGEST_CAP_USD.toLocaleString('en-US')} US dollars.`)
+  }
   const period = periodOf(clock.now())
 
   return pool.withTenant({ orgId: input.orgId, userId: input.actorUserId ?? undefined }, async (db) => {
