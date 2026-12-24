@@ -110,6 +110,29 @@ function bin(name: string, dir?: string): string {
 }
 
 /**
+ * A connection for one of the Postgres tools: the address without its password,
+ * for the command line, and the password in the environment.
+ *
+ * So the password is in neither the tool's arguments nor the error Node writes
+ * when a tool fails, which quotes the command it ran.
+ *
+ * libpq reads PGPASSWORD when the address carries no password. --no-password
+ * still means what it did, which is that nothing may prompt: it forbids asking
+ * for a password, not being given one.
+ */
+function connectionFor(url: string): { url: string; env: NodeJS.ProcessEnv } {
+  const address = new URL(url)
+  // Decoded, because an address spells its password percent encoded and the
+  // environment variable is read exactly as it stands.
+  const password = decodeURIComponent(address.password)
+  address.password = ''
+  return {
+    url: address.toString(),
+    env: password ? { ...process.env, PGPASSWORD: password } : process.env,
+  }
+}
+
+/**
  * Finds a client at least as new as the server, when the one on PATH is not.
  *
  * This is not a convenience. Debian and Ubuntu install every Postgres client
@@ -319,21 +342,21 @@ export async function backup(options: BackupOptions): Promise<BackupResult> {
 
     // Custom format, so a restore can be parallel and selective. Owners are
     // dumped; the restore decides whether to apply them.
-    await run(bin('pg_dump', binDir), [
-      '--format=custom',
-      '--no-password',
-      `--file=${dumpPath}`,
-      options.adminUrl,
-    ])
+    const source = connectionFor(options.adminUrl)
+    await run(
+      bin('pg_dump', binDir),
+      ['--format=custom', '--no-password', `--file=${dumpPath}`, source.url],
+      { env: source.env },
+    )
 
     // Roles are cluster-level and are NOT in the dump above. Without this file
     // a restore into a fresh cluster has no antifailure_app, every GRANT fails,
     // and the application cannot connect to the database it just restored.
-    const { stdout: roles } = await run(bin('pg_dumpall', binDir), [
-      '--roles-only',
-      '--no-password',
-      `--dbname=${options.adminUrl}`,
-    ])
+    const { stdout: roles } = await run(
+      bin('pg_dumpall', binDir),
+      ['--roles-only', '--no-password', `--dbname=${source.url}`],
+      { env: source.env },
+    )
     await writeFile(rolesPath, roles, 'utf8')
 
     const { size } = await stat(dumpPath)
@@ -698,12 +721,12 @@ export async function restore(options: RestoreOptions): Promise<RestoreResult> {
 
   const targetUrl = urlFor(options.adminUrl, options.targetDatabase)
   try {
-    await run(bin('pg_restore', binDir), [
-      '--no-password',
-      '--exit-on-error',
-      `--dbname=${targetUrl}`,
-      options.dumpPath,
-    ])
+    const target = connectionFor(targetUrl)
+    await run(
+      bin('pg_restore', binDir),
+      ['--no-password', '--exit-on-error', `--dbname=${target.url}`, options.dumpPath],
+      { env: target.env },
+    )
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     problems.push(`pg_restore: ${message}`)
