@@ -252,6 +252,10 @@ func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result
 		res.Duration = e.clock.Since(started)
 		return res, err
 	}
+	if err := e.refreshMaterializedViews(ctx, conn, plan, res.Rows); err != nil {
+		res.Duration = e.clock.Since(started)
+		return res, err
+	}
 	res.Duration = e.clock.Since(started)
 	return res, nil
 }
