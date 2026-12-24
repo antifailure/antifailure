@@ -54,6 +54,55 @@ func repo(t *testing.T, files map[string]string) string {
 	return dir
 }
 
+// TestMain takes the caller's repository out of the suite before a test runs.
+//
+// git hands its location to what it starts: GIT_DIR to a hook or a
+// `rebase --exec` command run from a linked worktree, and GIT_INDEX_FILE to a
+// pre-commit hook anywhere. A suite started from one of those ran every
+// fixture's `git add -A` against the repository it was started from, which
+// staged the fixture's files into that repository's index and staged every
+// file it tracks for deletion, and the gate under test listed that index
+// instead of the fixture's. The names are the ones
+// `git rev-parse --local-env-vars` prints.
+//
+// The global and system configuration files are left alone here. The git
+// helper seals them for the fixtures, and TestThisRepositoryPasses reads the
+// real checkout, which git opens, when it belongs to another user, only
+// because the machine's own configuration lists it in safe.directory.
+//
+// What it clears from callerEnv is put back for TestThisRepositoryPasses
+// alone: in a pre-commit hook GIT_INDEX_FILE is the index being committed,
+// which is the one the gate is there to check, and configuration given on
+// the command line can be what lets git open a checkout owned by another
+// user.
+func TestMain(m *testing.M) {
+	for _, name := range callerEnv {
+		if value, ok := os.LookupEnv(name); ok {
+			saved[name] = value
+		}
+	}
+	for _, name := range []string{
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS",
+		"GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE",
+		"GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE",
+		"GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
+		"GIT_SHALLOW_FILE", "GIT_COMMON_DIR",
+	} {
+		if err := os.Unsetenv(name); err != nil {
+			fmt.Fprintf(os.Stderr, "defercheck: could not clear %s, so a fixture could reach the repository the suite was started from: %v\n", name, err)
+			os.Exit(1)
+		}
+	}
+	os.Exit(m.Run())
+}
+
+// callerEnv names what TestThisRepositoryPasses gets back of the caller's
+// git environment, and saved holds the values TestMain found.
+var (
+	callerEnv = []string{"GIT_INDEX_FILE", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}
+	saved     = map[string]string{}
+)
+
 func git(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
@@ -399,6 +448,9 @@ func TestAnEmptyIndexIsAnError(t *testing.T) {
 // not fire on 2875 real files, and that every row in the exemptions still
 // excuses something.
 func TestThisRepositoryPasses(t *testing.T) {
+	for name, value := range saved {
+		t.Setenv(name, value)
+	}
 	out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
 	if err != nil {
 		t.Fatalf("git cannot say where this repository is, so this test checked nothing: %v", err)
