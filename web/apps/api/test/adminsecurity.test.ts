@@ -32,7 +32,7 @@ import { appRouter } from '../src/routers/index.ts'
 import { adminSignIn, hashPassword } from '../src/admin/session.ts'
 import { type AdminRole } from '../src/admin/permissions.ts'
 import { createAdminPool, type AdminPool } from '@antifailure/db'
-import { available, startApi, seedOrg, adminUrl, type ApiHarness, type Org } from './harness.ts'
+import { available, startApi, seedOrg, dropOrg, adminUrl, type ApiHarness, type Org } from './harness.ts'
 
 const hasDb = await available()
 
@@ -131,6 +131,50 @@ describe('security and governance', { skip: hasDb ? false : 'no Postgres at AF_T
   // -------------------------------------------------------------------------
 
   describe('the credential inventory', () => {
+    test('paging the inventory shows every credential, including ones created inside one millisecond', async () => {
+      // A bulk import is what the cursor's own comment names, and it is the
+      // case the cursor lost. It was built through a JavaScript date, which
+      // holds milliseconds, so it pointed just before the row it was taken
+      // from and the next page began after everything else in that
+      // millisecond. A credential that is never listed is one nobody revokes.
+      //
+      // Bound as text and cast in the statement, because this suite's own
+      // client would round a timestamp parameter to the millisecond.
+      const imported = await seedOrg(h.admin, 'bulk-import')
+      const expected: string[] = []
+      for (const [i, micro] of ['000200', '000500', '000800'].entries()) {
+        const [row] = await h.admin<{ id: string }[]>`
+          INSERT INTO engine_tokens (org_id, name, token_hash, prefix, created_at)
+          VALUES (${imported.orgId}, ${`imported-${i}`}, ${Buffer.from(`${imported.slug}-${i}`)},
+                  'af_import000', ${`2026-04-01 08:00:00.${micro}+00`}::text::timestamptz)
+          RETURNING id`
+        expected.push(row!.id)
+      }
+
+      try {
+        const { caller } = await callerFor('security')
+        const seen: string[] = []
+        let cursor: string | null | undefined = null
+        for (let guard = 0; guard < 6; guard++) {
+          const page = await caller.admin.security.credentials({
+            orgId: imported.orgId, kind: 'engine_token', state: 'live', limit: 1, cursor,
+          })
+          seen.push(...page.rows.map((r) => r.id))
+          cursor = page.nextCursor
+          if (cursor === null) break
+        }
+        assert.deepEqual(
+          seen.slice().sort(),
+          expected.slice().sort(),
+          'a credential created in the same millisecond as another was never listed',
+        )
+      } finally {
+        // Its credentials go with it, so a database this suite runs against
+        // again does not collect them in front of the ones other tests look for.
+        await dropOrg(h.admin, imported.orgId)
+      }
+    })
+
     test('a live token, an expired one and a revoked one are told apart', async () => {
       // Three rows differing only in the two columns that decide the state, so
       // a route that reported all three the same would have to get all three
