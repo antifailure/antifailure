@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { randomUUID, createHash } from 'node:crypto'
 import { applyPartitions } from '@antifailure/db'
 import { MAX_BATCH } from '../src/ingest.ts'
+import { storable } from '../src/storable.ts'
 import {
   available, startApi, seedOrg, dropOrg, type ApiHarness, type Org,
 } from './harness.ts'
@@ -283,6 +284,38 @@ describe('event ingestion', { skip: hasDatabase ? false : 'no Postgres at AF_TES
       SELECT count(*) AS n FROM events
       WHERE org_id = ${org.orgId} AND idempotency_key IN (${good.id as string}, ${alsoGood.id as string})`
     assert.equal(Number(row!.n), 2, 'the good events were not stored')
+  })
+
+  it('stores an event that quotes a character the database refuses, and the events around it', async () => {
+    // What a container printed, as an engine passes it on: a zero character,
+    // and what is left of an emoji that was cut in the middle.
+    const odd = event({
+      type: 'environment.failed',
+      sequence: 241,
+      payload: { message: 'migrate said \u0000 and stopped', tail: ['paid \ud83d', 'done \ud83d\ude00'] },
+    })
+    const after = event({ sequence: 242 })
+    const res = await send([event({ sequence: 240 }), odd, after])
+    assert.equal(res.status, 202, JSON.stringify(res.body))
+    assert.equal(res.body.accepted, 3, 'one character took the events around it along')
+
+    const [row] = await h.admin<{ payload: unknown }[]>`
+      SELECT payload FROM events WHERE org_id = ${org.orgId} AND idempotency_key = ${odd.id as string}`
+    assert.deepEqual(row?.payload, {
+      message: 'migrate said \ufffd and stopped',
+      tail: ['paid \ufffd', 'done \ud83d\ude00'],
+    })
+    // The same batch again is still the same batch.
+    assert.equal((await send([odd])).body.duplicates, 1)
+  })
+
+  it('leaves everything else as it was sent, however deep it goes', async () => {
+    let deep: unknown = 'the end'
+    for (let i = 0; i < 4_000; i++) deep = [deep]
+    const res = await send([event({ sequence: 243, payload: { deep } })])
+    assert.equal(res.status, 202, JSON.stringify(res.body))
+    const sent = { a: 'done \ud83d\ude00', b: [1, null, true] }
+    assert.equal(storable(sent), sent, 'a value with no such character is the same value')
   })
 
   it('rejects a timestamp from a machine with a wrong clock', async () => {

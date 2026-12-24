@@ -308,6 +308,44 @@ describe('the golden, run and verdict projections', {
     assert.deepEqual(shown[0].reproduction, ['sign in as buyer', 'add an item', 'pay'])
   })
 
+  it('a verdict that quotes a zero character is shown, and only that character is replaced', async () => {
+    const id = envId('oddverdict')
+    projected((await send([
+      event('verdict.recorded', id, 3, {
+        run_id: `run_${randomUUID().slice(0, 8)}`,
+        workflow: 'checkout',
+        value: 'fail',
+        summary: 'the page said \u0000 instead of a price',
+        // The document is in a string, as an engine sends it, so the character
+        // is an escape in there and not a character.
+        reproduction: JSON.stringify(['sign in as buyer', 'read "\u0000"']),
+      }),
+    ])).body, 1)
+
+    const rows = await runsFor(id)
+    const shown = data(
+      await callProcedure(h, admin, 'runs.verdicts', 'query', { runId: rows[0].id })) as any[]
+    assert.equal(shown[0].value, 'fail')
+    assert.equal(shown[0].summary, 'the page said \ufffd instead of a price')
+    assert.deepEqual(shown[0].reproduction, ['sign in as buyer', 'read "\ufffd"'])
+  })
+
+  it('a document with an emoji written as an escape is stored to the digit', async () => {
+    const id = envId('digits')
+    projected((await send([
+      event('verdict.recorded', id, 3, {
+        run_id: `run_${randomUUID().slice(0, 8)}`,
+        workflow: 'checkout',
+        value: 'pass',
+        reproduction: '["paid \\ud83d\\ude00", 9007199254740993]',
+      }),
+    ])).body, 1)
+    const [row] = await h.admin<{ text: string }[]>`
+      SELECT v.reproduction::text AS text FROM verdicts v JOIN runs r ON r.id = v.run_id
+      JOIN environments e ON e.id = r.environment_id WHERE e.env_id = ${id}`
+    assert.equal(row?.text, '["paid \ud83d\ude00", 9007199254740993]')
+  })
+
   it('a run and its verdicts reach the list the console actually renders', async () => {
     const id = envId('console')
     const runId = `run_${randomUUID().slice(0, 8)}`
