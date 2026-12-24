@@ -375,14 +375,64 @@ func splitURL(raw string) (host, path, query string, err error) {
 	if err != nil {
 		return "", "", "", err
 	}
-	path = parsed.EscapedPath()
-	if path == "" {
+	// Query parameters are sorted by name, and Encode does that.
+	return parsed.Host, canonicalPath(parsed), parsed.Query().Encode(), nil
+}
+
+// canonicalPath is the path as the signature spells it: every segment encoded
+// outside letters, digits and - . _ ~, in upper case hexadecimal, and the
+// separators left alone.
+//
+// Not the path as the URL spells it. A URL may carry $ & + , : ; = and @ in a
+// path as they are, and net/url writes them that way, but S3 hashes the key it
+// read off the request line encoded again by the rule above, so each of those
+// is three characters in the string it signs. Hashed as the URL wrote them, an
+// object key holding any one of them was signed as a different request from the
+// one the store checked, and the store answered 403. The audit archive met
+// this: every key starts with the operator's prefix, and a prefix laid out for
+// a partitioned query, such as source=antifailure, holds an equals sign.
+//
+// Each segment is decoded first, because the address may already carry escapes,
+// and encoding an escape a second time signs a path the store never computes.
+// Encoded once is the rule for S3. The other services encode the path twice,
+// which makes no difference at /, and every other service signed here is called
+// at the root of its endpoint.
+func canonicalPath(parsed *url.URL) string {
+	escaped := parsed.EscapedPath()
+	if escaped == "" {
 		// An empty path canonicalises to "/", and signing "" produces a
 		// signature the service does not agree with.
-		path = "/"
+		return "/"
 	}
-	// Query parameters are sorted by name, and Encode does that.
-	return parsed.Host, path, parsed.Query().Encode(), nil
+	segments := strings.Split(escaped, "/")
+	for i, segment := range segments {
+		raw, err := url.PathUnescape(segment)
+		if err != nil {
+			raw = segment
+		}
+		segments[i] = uriEncode(raw)
+	}
+	return strings.Join(segments, "/")
+}
+
+// uriEncode percent encodes every byte outside the unreserved set, in upper
+// case hexadecimal, which is the one spelling the signature accepts.
+func uriEncode(s string) string {
+	const hexDigits = "0123456789ABCDEF"
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case 'A' <= c && c <= 'Z', 'a' <= c && c <= 'z', '0' <= c && c <= '9',
+			c == '-', c == '.', c == '_', c == '~':
+			b.WriteByte(c)
+		default:
+			b.WriteByte('%')
+			b.WriteByte(hexDigits[c>>4])
+			b.WriteByte(hexDigits[c&0x0f])
+		}
+	}
+	return b.String()
 }
 
 func sha256Hex(b []byte) string {
