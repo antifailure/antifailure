@@ -13,11 +13,3 @@ export const TocIcon = (props) => (
     <path d="M0 10.5H6" stroke="currentColor" />
   </svg>
 );
-
-export const RssIcon = (props) => (
-  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" {...props}>
-    <path d="M2.5 2.5a11 11 0 0 1 11 11" stroke="currentColor" strokeWidth="1.4" />
-    <path d="M2.5 7a6.5 6.5 0 0 1 6.5 6.5" stroke="currentColor" strokeWidth="1.4" />
-    <circle cx="3.5" cy="12.5" r="1.25" fill="currentColor" />
-  </svg>
-);

@@ -93,7 +93,7 @@
   --sl-sidebar-width: 18rem;
   /* 4rem of site header plus the documentation bar below it. Both numbers are
      measured, not guessed; see the breakpoints at the foot of this file. */
-  --sl-nav-height: 7.95rem;
+  --sl-nav-height: 10.2rem;
   --sl-line-height: 1.7;
   --sl-text-code: 0.9em;
 
@@ -621,17 +621,39 @@ html.af-cms-editing .cms-doc-block iframe { pointer-events: none; }
    to as well, or everything Starlight offsets by it sits half a bar low. */
 @media (max-width: 79.99rem) {
   :root {
-    --sl-nav-height: 7.45rem;
+    --sl-nav-height: 9.7rem;
   }
 }
 
 @media (max-width: 50rem) {
   :root {
     --sl-text-h1: 2rem;
-    --sl-nav-height: 7.35rem;
+    --sl-nav-height: 9.6rem;
   }
   .sl-markdown-content .sl-heading-wrapper.level-h2,
   .sl-markdown-content > h2 {
     padding-top: 1.25rem;
   }
+}
+
+/* The site's banner and menus above the documentation. */
+.af-banner { background: oklch(0.96 0.026 158); border-bottom: 1px solid oklch(0.17 0.012 160); }
+.af-banner a { display: flex; align-items: center; justify-content: center; gap: 0.6em; height: 35px; color: #000; font-size: 14px; font-weight: 500; text-decoration: none; }
+.af-banner span { text-decoration: underline; text-decoration-color: oklch(0.6 0.19 143); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.af-menu { position: relative; }
+.af-menu summary { display: flex; align-items: center; height: 40px; padding-inline: 10px; color: #000; font-size: 15px; list-style: none; cursor: pointer; }
+.af-menu summary::-webkit-details-marker { display: none; }
+.af-menu summary::after { content: ""; width: 6px; height: 6px; margin: -3px 0 0 9px; border: solid currentcolor; border-width: 0 1.4px 1.4px 0; opacity: 0.5; rotate: 45deg; }
+.af-drop { position: absolute; top: 48px; left: 0; display: flex; gap: 28px; padding: 20px 24px; border: 1px solid #0b0f0d; background: #fff; }
+.af-drop > div { width: 270px; }
+.af-drop p { margin: 0 0 6px; color: #5c635f; font-size: 13px; }
+.af-drop a { display: block; padding: 7px 0; color: #000; text-decoration: none; }
+.af-drop b { display: block; font-size: 15px; font-weight: 500; }
+.af-drop span { color: #5c635f; font-size: 14px; }
+.af-drop a:hover b { text-decoration: underline; text-underline-offset: 4px; }
+.af-drop span { display: block; line-height: 1.4; }
+@media (max-width: 75rem) {
+  /* A menu that opened under its own name ran off the side of a tablet, so all three open at the edge of the page. */
+  .af-menu { position: static; }
+  .af-drop { top: 100%; left: 20px; max-width: calc(100% - 40px); }
 }

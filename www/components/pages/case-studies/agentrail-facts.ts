@@ -1,11 +1,11 @@
 export const STATS = [
   {
     value: "~7,000",
-    label: "commits Antifailure ran across in four weeks",
+    label: "code changes tested in four weeks",
   },
   {
     value: "4 of 4",
-    label: "problems from the first monorepo run fixed and released the same day",
+    label: "problems from the first run fixed the same day",
   },
   {
     value: "54 days",
@@ -27,15 +27,15 @@ export const SOURCE_NOTE =
 
 export const NEXT_REQUESTS: [string, string][] = [
   [
-    "Databases inside a VPC",
-    "Agentrail has not yet confirmed that cloning works for a database inside a VPC.",
+    "Databases on a private network",
+    "Agentrail has not yet confirmed that copying works for a database inside a private cloud network.",
   ],
   [
     "GDPR",
     "Required before Agentrail uses Antifailure at larger scale.",
   ],
   [
-    "On-premises deployment",
+    "Running it on their own servers",
     "Requested for the same reason.",
   ],
 ];
@@ -51,19 +51,19 @@ export const PROFILE = {
 } as const;
 
 export const INTRO =
-  "Agentrail analyzes real AI agent traffic and finds where agents fail to use a product. It ships an open source package and a closed source version of the same product, joined by an injector module, and every migration has to merge across both.";
+  "Agentrail analyzes real AI agent traffic and finds where agents fail to use a product. It ships two versions of the same product, one open source and one not, and every database change has to work in both.";
 
 export const STARTING_POINT = [
   {
-    title: "Two codebases, one set of migrations",
-    body: "A migration written for the open source package also has to be correct in the closed source version.",
+    title: "Two versions, one set of database changes",
+    body: "A database change written for the open source version also has to be right in the closed source one.",
   },
   {
     title: "Nothing ran them together",
-    body: "A change that is correct in one codebase can still be wrong in the other. A normal test run checks each one alone.",
+    body: "A change that is right in one can still be wrong in the other. A normal test run checks each one alone.",
   },
   {
-    title: "Volume",
+    title: "A lot of changes",
     body: "Antifailure ran across about 7,000 Agentrail commits in four weeks.",
   },
 ] as const;
@@ -71,21 +71,21 @@ export const STARTING_POINT = [
 export const WHY_IT_WORKED = [
   {
     title: "Tested on a copy",
-    body: "Migrations ran on a temporary copy of the app, away from production.",
+    body: "Database changes ran on a temporary copy of the app, away from the real one.",
   },
   {
     title: "Caught before shipping",
-    body: "It found migration merge errors between the open source package and the closed source version. They were found on the copy, before the changes shipped.",
+    body: "It found errors where the database changes of the two versions did not fit together. They were found on the copy, before the changes shipped.",
   },
   {
     title: "Fixed the same day",
-    body: "The first run on Agentrail's pnpm monorepo failed on four problems in Antifailure itself. All four were fixed and released as v1.10.0 the same day, November 20, 2026.",
+    body: "The first run on Agentrail's full code failed on four problems in Antifailure itself. All four were fixed and released as v1.10.0 the same day, November 20, 2026.",
   },
 ] as const;
 
 export const ROLLOUT = [
   "Pilot started on October 21, 2026",
-  "First run on the pnpm monorepo on November 20, 2026",
+  "First run on their full code on November 20, 2026",
   "Four problems reported, fixed and released the same day",
   "Paying customer on December 14, 2026",
 ] as const;

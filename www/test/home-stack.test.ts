@@ -136,7 +136,7 @@ describe('the home page', () => {
     // [data-pic] is what makes StackMotion download three.js
     for (const file of ['sections.tsx', 'Shot.tsx']) assert.doesNotMatch(source(STACK + file), /data-pic=/)
     const names = [...source(`${STACK}Shot.tsx`).matchAll(/^  (\w+): \d+,$/gm)].map((m) => m[1]!)
-    assert.equal(names.length, 23)
+    assert.equal(names.length, 68)
     for (const name of names)
       for (const width of [720, 1400]) assert.ok(existsSync(here(`public/home/drawings/${name}-${width}.webp`)), `${name}-${width}`)
   })

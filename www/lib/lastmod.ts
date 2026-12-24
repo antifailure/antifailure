@@ -60,11 +60,8 @@ function sourcesFor(routePath: string): string[] {
   } else if (routePath === "/product") {
     candidates.push("app/product/page.tsx", "components/pages/product");
   } else if (routePath.startsWith("/solutions/")) {
-    // One data file and one template serve all four use cases, and each
-    // has its own plate file, so the vertical's plates and the shared
-    // content are what can date it.
+    // One data file and one template serve all four use cases.
     candidates.push(
-      `components/pages/solutions/plates/${routePath.slice("/solutions/".length)}.jsx`,
       "components/pages/solutions/data.js",
       "components/pages/solutions/vertical.jsx",
       "app/solutions/[slug]/page.tsx",
@@ -98,7 +95,6 @@ function sourcesFor(routePath: string): string[] {
       "app/blog/page.tsx",
       "lib/blog.ts",
       "components/pages/blog/blog-index.jsx",
-      "components/pages/blog/blog-header.jsx",
     );
   } else if (routePath === "/changelog") {
     // The controls as well, because this list is written by hand and a file
@@ -117,7 +113,7 @@ function sourcesFor(routePath: string): string[] {
     // the page even when no www file changed.
     candidates.push("app/security/page.tsx", "components/pages/security/security.jsx", "../SECURITY.md");
   } else if (routePath === "/about") {
-    candidates.push("app/about/page.tsx", "components/pages/about");
+    candidates.push("app/about/page.tsx");
   } else if (routePath === "/careers") {
     candidates.push("app/careers/page.tsx", "components/pages/careers");
   } else if (routePath === "/contact") {
