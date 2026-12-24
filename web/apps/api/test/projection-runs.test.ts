@@ -340,6 +340,37 @@ describe('the golden, run and verdict projections', {
     assert.equal(detail.env_id, id)
   })
 
+  // The question a check's Details link asks. The console opens the run under a
+  // pull request's report by the environment the report names, one row, so
+  // that row has to be that environment's newest run even when another
+  // environment of the same pull request number ran after it.
+  it('runs.recent by environment answers that environment\'s newest run, not a newer one of the same pull request number', async () => {
+    const mine = envId('pr-mine')
+    const other = envId('pr-other')
+    const older = `run_${randomUUID().slice(0, 8)}`
+    const newer = `run_${randomUUID().slice(0, 8)}`
+    projected((await send([
+      event('environment.ready', mine, 1, { ttl_seconds: 3600, pull_request: 11 }),
+      event('run.started', mine, 2, { run_id: older }),
+    ])).body, 2)
+    h.clock.advance(1_000)
+    projected((await send([
+      event('run.started', mine, 3, { run_id: newer }),
+    ])).body, 1)
+    h.clock.advance(1_000)
+    projected((await send([
+      event('environment.ready', other, 1, { ttl_seconds: 3600, pull_request: 11 }),
+      event('run.started', other, 2, { run_id: `run_${randomUUID().slice(0, 8)}` }),
+    ])).body, 2)
+
+    const shown = data(
+      await callProcedure(h, admin, 'runs.recent', 'query', { envId: mine, limit: 1 })).runs as any[]
+    assert.equal(shown.length, 1)
+    assert.equal(shown[0].env_id, mine, 'the run under the report belongs to another environment')
+    const ids = (await runsFor(mine)).sort((a, b) => a.started_at - b.started_at).map((r) => r.id)
+    assert.equal(shown[0].id, ids[ids.length - 1], 'the environment\'s newest run is not the one answered')
+  })
+
   it('a run that verified nothing reports zero proved and zero failing, so the list cannot call it passing', async () => {
     // THE LIE THIS FIXES. The list coloured a row green and wrote "N passing"
     // whenever no verdict was failing. A run whose verdicts are all `blocked`
