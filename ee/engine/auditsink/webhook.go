@@ -255,7 +255,7 @@ func (w *Webhook) post(ctx context.Context, body []byte) error {
 
 	resp, err := w.client.Do(req)
 	if err != nil {
-		return err
+		return unanswered(err)
 	}
 	// Drained and closed, so the connection is reused for the next entry rather
 	// than a new one being opened per action.
