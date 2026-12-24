@@ -277,6 +277,9 @@ const (
 	AFDET010 Code = "AF-DET-010"
 	// The diff at {path} could not be read: {detail}
 	AFDET011 Code = "AF-DET-011"
+	// The changed files could not be read: {dir} is not inside a Git
+	// repository.
+	AFDET012 Code = "AF-DET-012"
 
 	// Dynamic security checks
 	// The security check {rule} found a vulnerability in your app and
@@ -1537,7 +1540,7 @@ var catalog = map[Code]Entry{
 		Code:      AFDET010,
 		Area:      "DET",
 		Message:   "The changed files between {base} and {head} could not be read: {detail}",
-		NextStep:  "Fetch the base branch, then run 'af change' again. In a GitHub Actions job, set 'fetch-depth: 0' on the checkout step.",
+		NextStep:  "Pass the branch this change is going into with 'af change --base <branch>'. In a GitHub Actions job, fetch that branch first by setting 'fetch-depth: 0' on the checkout step.",
 		Docs:      "concepts/change-analysis",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -1547,6 +1550,15 @@ var catalog = map[Code]Entry{
 		Area:      "DET",
 		Message:   "The diff at {path} could not be read: {detail}",
 		NextStep:  "Create the file with 'git diff --unified=0 base...head'. Only git's unified diff format is supported.",
+		Docs:      "concepts/change-analysis",
+		Retryable: false,
+		ExitCode:  ExitConfiguration,
+	},
+	AFDET012: {
+		Code:      AFDET012,
+		Area:      "DET",
+		Message:   "The changed files could not be read: {dir} is not inside a Git repository.",
+		NextStep:  "Run 'af change' from inside the repository's checkout, or pass a diff you already have with 'af change --diff <file>'.",
 		Docs:      "concepts/change-analysis",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
