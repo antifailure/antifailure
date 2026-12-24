@@ -71,6 +71,25 @@ export function requestIdIn(body: unknown): string | null {
   return null;
 }
 
+/**
+ * How long a refusal asked the caller to wait, in whole seconds.
+ *
+ * The control plane's rate limiter answers 429 with both a `retryAfterSeconds`
+ * field in the JSON body and a `retry-after` header, so the body is read first
+ * and the header is the fallback for a body that is not JSON. Null when
+ * neither carries a positive number, so a caller never shows "wait about 0
+ * seconds" or an HTTP date read as a count.
+ */
+export function retryAfterIn(body: unknown, header: string | null): number | null {
+  const fromBody = record(body) ? body.retryAfterSeconds : undefined;
+  if (typeof fromBody === "number" && Number.isFinite(fromBody) && fromBody > 0) return Math.ceil(fromBody);
+  if (header !== null && /^\s*\d+\s*$/.test(header)) {
+    const seconds = Number.parseInt(header, 10);
+    if (seconds > 0) return seconds;
+  }
+  return null;
+}
+
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -86,12 +105,24 @@ export class ApiError extends Error {
    * reached the control plane, or when a response carried none.
    */
   readonly requestId: string | null;
-  constructor(message: string, status: number, code: string, requestId: string | null = null) {
+  /**
+   * How long the control plane asked for before the next attempt, from a
+   * rate-limited answer. Null for every other refusal.
+   */
+  readonly retryAfterSeconds: number | null;
+  constructor(
+    message: string,
+    status: number,
+    code: string,
+    requestId: string | null = null,
+    retryAfterSeconds: number | null = null,
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.requestId = requestId;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -102,6 +133,38 @@ function incompleteResponse(status: number, requestId: string | null = null): Ap
     "INVALID_RESPONSE",
     requestId,
   );
+}
+
+/**
+ * The error a refused response becomes, for every request the console makes.
+ *
+ * Here rather than in lib/api.ts so a test can hand it the exact response the
+ * control plane sends. The rate limit's wait was first attached in api.ts,
+ * where no test could reach it, and dropping it again would have put the form
+ * back to "Try again" with every test still passing.
+ */
+export async function readError(res: Response): Promise<ApiError> {
+  let message = `Antifailure answered with status ${res.status}.`;
+  let code = "UNKNOWN";
+  // The header is set on every response by the same middleware that mints the
+  // id, so it is the fallback for a body that carries none or is not JSON.
+  let requestId = res.headers.get("x-request-id");
+  let body: unknown = null;
+  try {
+    body = await res.json();
+    const parsed = body as {
+      error?: { message?: string; data?: { code?: string } } | string;
+    };
+    if (typeof parsed.error === "string") message = parsed.error;
+    else if (parsed.error?.message) message = parsed.error.message;
+    if (typeof parsed.error === "object" && parsed.error?.data?.code) code = parsed.error.data.code;
+    requestId = requestIdIn(body) ?? requestId;
+  } catch {
+    // A body that is not JSON tells us nothing the status has not already
+    // said. Keep the status message rather than inventing a better one.
+  }
+  const retryAfter = res.status === 429 ? retryAfterIn(body, res.headers.get("retry-after")) : null;
+  return new ApiError(message, res.status, code, requestId, retryAfter);
 }
 
 /** Parsing and envelope validation are shared by queries and mutations. */

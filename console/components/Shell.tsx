@@ -21,6 +21,7 @@ import {
   LogoMark,
 } from "@/components/icons";
 import { rest, type Session } from "@/lib/api";
+import { sendFailure } from "@/lib/signin-errors";
 import { useSessionContext } from "@/components/session";
 import { may, mayReadAnalytics } from "@/lib/roles";
 import { Button, Field, Lede, LinkButton, Standalone, inputClass, NavLink } from "@/components/ui";
@@ -135,6 +136,28 @@ function EmailSignIn({ signupsOpen }: { signupsOpen: boolean }) {
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Seconds Send stays disabled after the control plane said to wait. A rate
+  // limit answered with an immediate second press only keeps the limit closed.
+  const [wait, setWait] = useState(0);
+  const field = useRef<HTMLInputElement>(null);
+  const refocus = useRef(false);
+
+  useEffect(() => {
+    if (wait <= 0) return;
+    const timer = setTimeout(() => {
+      setWait(0);
+      setError(null);
+    }, wait * 1000);
+    return () => clearTimeout(timer);
+  }, [wait]);
+
+  // Back from "Check your mail" with the address still in the field, so a
+  // typo is one correction away rather than a page reload.
+  useEffect(() => {
+    if (sent || !refocus.current) return;
+    refocus.current = false;
+    field.current?.focus();
+  }, [sent]);
 
   async function send(event: FormEvent) {
     event.preventDefault();
@@ -147,10 +170,12 @@ function EmailSignIn({ signupsOpen }: { signupsOpen: boolean }) {
         body: back ? { email, redirect_to: back } : { email },
       });
       setSent(true);
-    } catch {
-      // Ours, not theirs. Telling somebody their link is on the way when it
-      // is not is the one answer worth distinguishing.
-      setError("Could not send a link just now. Try again.");
+    } catch (e) {
+      // lib/signin-errors.ts says which of three sentences, and none of them
+      // says anything about the address.
+      const failure = sendFailure(e);
+      setError(failure.message);
+      setWait(failure.waitSeconds);
     } finally {
       setBusy(false);
     }
@@ -158,13 +183,25 @@ function EmailSignIn({ signupsOpen }: { signupsOpen: boolean }) {
 
   if (sent) {
     return (
-      <p
-        role="status"
-        className="mt-6 rounded-lg border border-rule bg-card px-3.5 py-3 text-[13px] leading-6 text-muted"
-      >
-        Check your mail. If {email} has an account here, a sign-in link is on its way. It works
-        for fifteen minutes.
-      </p>
+      <div className="mt-6">
+        <p
+          role="status"
+          className="rounded-lg border border-rule bg-card px-3.5 py-3 text-[13px] leading-6 text-muted"
+        >
+          Check your mail. If {email} has an account here, a sign-in link is on its way. It works
+          for fifteen minutes.
+        </p>
+        <div className="mt-4">
+          <Button
+            onClick={() => {
+              refocus.current = true;
+              setSent(false);
+            }}
+          >
+            Use a different address
+          </Button>
+        </div>
+      </div>
     );
   }
 
@@ -198,12 +235,13 @@ function EmailSignIn({ signupsOpen }: { signupsOpen: boolean }) {
             required
             autoComplete="email"
             placeholder="you@example.com"
+            ref={field}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
           />
         </Field>
         <div className="mt-4">
-          <Button type="submit" variant="secondary" busy={busy} disabled={email.trim() === ""}>
+          <Button type="submit" variant="secondary" busy={busy} disabled={email.trim() === "" || wait > 0}>
             {busy ? "Sending a link" : "Send a sign-in link"}
           </Button>
         </div>
