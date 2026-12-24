@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +14,139 @@ import (
 
 func agentReplayOrchestrator(p *Project) (*env.Orchestrator, error) {
 	return env.New(env.Options{Root: p.Root, Manifest: p.Manifest, Branch: "agent-replay", Secrets: secrets.NewChain(), Getenv: func(string) string { return "" }})
+}
+
+// maxReplayReasons is how many reasons an incident is not ready one call
+// repeats. An incident carries up to two for every boundary that captured
+// nothing, so the list grows with the incident while the page of boundaries
+// beside it stays at fifty.
+const maxReplayReasons = 100
+
+// maxReplayTokenBytes is the longest reason an incident is not ready, or
+// capture time, this tool repeats.
+//
+// It is twice the longest name the import accepts, not the name limit itself,
+// because a reason the SDK writes about one boundary carries that boundary's
+// kind and name after a code of its own. identity_transformed:database:
+// followed by a name of 128 bytes is 158 bytes, and a bound at the name limit
+// would withhold that reason from an incident the SDK wrote correctly.
+const maxReplayTokenBytes = 256
+
+// replayTokenPattern is what a field of a stored incident has to look like to
+// be repeated.
+//
+// It is the alphabet the import already holds a boundary's name and version
+// to, with the plus sign a timestamp's zone can carry. Every reason an
+// incident is not ready is a code in that alphabet too, whether the SDK wrote
+// it or Missing derived it. There is no space in it, so a value cannot be a
+// sentence.
+var replayTokenPattern = regexp.MustCompile(`^[A-Za-z0-9_.:+-]{1,` + strconv.Itoa(maxReplayTokenBytes) + `}$`)
+
+// replayToken repeats a field of a stored incident only if it is a token.
+//
+// The store is a directory inside the checkout and this tool reads whatever
+// file is in it. An incident that came through the import had its names
+// checked; one that the candidate branch committed under the state directory
+// did not, and its reasons and timestamps are free text either way. So each
+// field is checked here, where it leaves, and replaced when it is not what
+// the field can hold.
+func replayToken(s string) string {
+	if s == "" {
+		return ""
+	}
+	cleaned := neutralize(s, maxReplayTokenBytes)
+	if replayTokenPattern.MatchString(cleaned) {
+		return cleaned
+	}
+	return withheldName
+}
+
+// Fields with a fixed shape are held to that shape rather than to the token
+// alphabet, the same shapes the import checks: a kind is one of five words, a
+// status one of two, a key a SHA-256 digest, a trace id 32 hexadecimal
+// characters, a name or a version the import's own name pattern, and a
+// capture time an RFC 3339 timestamp. Only the reasons, which are codes with
+// a boundary's kind and name after them, need the wider token.
+var (
+	replayNamePattern    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$`)
+	replayDigestPattern  = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	replayTraceIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
+)
+
+// replayField repeats a field of a stored incident only when it has its shape.
+func replayField(s string, ok func(string) bool) string {
+	if s == "" {
+		return ""
+	}
+	if ok(s) {
+		return s
+	}
+	return withheldName
+}
+
+func replayKind(s string) string {
+	return replayField(s, func(v string) bool {
+		switch v {
+		case "model", "tool", "http", "database", "effect":
+			return true
+		}
+		return false
+	})
+}
+
+func replayStatus(s string) string {
+	return replayField(s, func(v string) bool { return v == "complete" || v == "incomplete" })
+}
+
+func replayName(s string) string { return replayField(s, replayNamePattern.MatchString) }
+
+func replayDigest(s string) string { return replayField(s, replayDigestPattern.MatchString) }
+
+func replayTraceID(s string) string { return replayField(s, replayTraceIDPattern.MatchString) }
+
+func replayTime(s string) string {
+	return replayField(s, func(v string) bool {
+		if len(v) > 64 || !replayTokenPattern.MatchString(v) {
+			return false
+		}
+		_, err := time.Parse(time.RFC3339Nano, v)
+		return err == nil
+	})
+}
+
+// replayReasons checks each reason and stops at the bound.
+func replayReasons(in []string) []string {
+	out := make([]string, 0, min(len(in), maxReplayReasons))
+	for _, reason := range in {
+		if len(out) == maxReplayReasons {
+			break
+		}
+		out = append(out, replayToken(reason))
+	}
+	return out
+}
+
+// replayResultBody is what a finished replay attempt reports.
+//
+// Bodies stay in the local attempt, not in an unbounded tool response. The
+// issues are the engine's own codes and sentences, but some of the sentences
+// quote the candidate, among them the issues its replay endpoint reported
+// about itself and the host of a request it made that was never recorded.
+// They are scrubbed and bounded like any other text an application wrote.
+func replayResultBody(scenarioID string, report *replay.Report) *ResultBody {
+	issues := make([]string, 0, len(report.Issues))
+	for _, issue := range report.Issues {
+		issues = append(issues, safeText(issue, 300))
+	}
+	return &ResultBody{
+		Summary: "The saved agent replay is " + report.Verdict + ". Read the local attempt for full evidence.",
+		Detail: map[string]any{
+			"attempt_id": report.ID, "scenario_id": scenarioID, "verdict": report.Verdict,
+			"issues":              issues,
+			"baseline_reproduced": report.Baseline.Assertion, "candidate_assertion": report.Candidate.Assertion,
+			"baseline_torn_down": report.Baseline.TornDown, "candidate_torn_down": report.Candidate.TornDown,
+		},
+	}
 }
 
 func newInspectAgentIncidentTool(p *Project) *Tool {
@@ -57,13 +191,14 @@ func newInspectAgentIncidentTool(p *Project) *Tool {
 			end := min(offset+50, len(incident.Exchanges))
 			items := make([]map[string]any, 0, end-offset)
 			for _, exchange := range incident.Exchanges[offset:end] {
-				items = append(items, map[string]any{"seq": exchange.Seq, "kind": exchange.Kind, "name": exchange.Name, "version": exchange.Version, "key": exchange.Key, "captured_at": exchange.CapturedAt, "has_response": len(exchange.Response) > 0})
+				items = append(items, map[string]any{"seq": exchange.Seq, "kind": replayKind(exchange.Kind), "name": replayName(exchange.Name), "version": replayName(exchange.Version), "key": replayDigest(exchange.Key), "captured_at": replayTime(exchange.CapturedAt), "has_response": len(exchange.Response) > 0})
 			}
 			next := ""
 			if end < len(incident.Exchanges) {
 				next = strconv.Itoa(end)
 			}
-			return map[string]any{"incident_id": id, "trace_id": incident.TraceID, "status": incident.Status, "missing": incident.Missing(), "boundaries": items, "next_cursor": next}, nil
+			missing := incident.Missing()
+			return map[string]any{"incident_id": id, "trace_id": replayTraceID(incident.TraceID), "status": replayStatus(incident.Status), "missing": replayReasons(missing), "missing_total": len(missing), "boundaries": items, "next_cursor": next}, nil
 		}}
 }
 
@@ -101,8 +236,7 @@ func newReplayAgentIncidentTool(p *Project, engine *Engine) *Tool {
 				if native == "inconclusive" {
 					native = "unverified"
 				}
-				// Bodies stay in the local attempt, not in an unbounded tool response.
-				return native, &ResultBody{Summary: "The saved agent replay is " + report.Verdict + ". Read the local attempt for full evidence.", Detail: map[string]any{"attempt_id": report.ID, "scenario_id": id, "verdict": report.Verdict, "issues": report.Issues, "baseline_reproduced": report.Baseline.Assertion, "candidate_assertion": report.Candidate.Assertion, "baseline_torn_down": report.Baseline.TornDown, "candidate_torn_down": report.Candidate.TornDown}}, nil
+				return native, replayResultBody(id, report), nil
 			})
 		}}
 }
