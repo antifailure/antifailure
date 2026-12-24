@@ -22,7 +22,7 @@ import { PERMISSIONS, PERMISSION_DESCRIPTIONS, ROLES, ROLE_PERMISSIONS, rolesWit
 import { DEFAULT_PLAN } from '../limits.ts'
 import { checkQuotaWithEntitlements, resolveEntitlements } from '../entitlements.ts'
 import { capsFor, costAttribution, environmentHoursSince } from '../costs.ts'
-import { syncMembership, SignInError } from '../auth/signin.ts'
+import { syncMembershipWithIds, SignInError } from '../auth/signin.ts'
 import { GitHubError } from '../auth/github.ts'
 import {
   createEnvironment,
@@ -1124,7 +1124,7 @@ const membersRouter = router({
       })
     }
     try {
-      const report = await syncMembership(c.pool, c.clock, c.github, {
+      const { report, addedUserIds } = await syncMembershipWithIds(c.pool, c.clock, c.github, {
         orgId: c.actor.orgId,
         installationId: Number(installation.installation_id),
         orgLogin: installation.account_login,
@@ -1139,20 +1139,24 @@ const membersRouter = router({
       // because syncMembership maps GitHub's two roles onto this application's
       // four and the mapping is its decision, not this route's. Reading it back
       // means the chart shows what was actually written.
-      if (report.added.length > 0) {
+      //
+      // Matched on the account id, not the login. The sync matches people by
+      // GitHub id, so a member it keeps can hold the same login as somebody it
+      // has just added, and matching by login counted the kept one as joining
+      // again with their own role.
+      if (addedUserIds.length > 0) {
         // Read whole and filtered here rather than with a WHERE over the list.
         // A JavaScript array interpolated into a tag is a TUPLE to Postgres,
         // not an array, so `= ANY(${logins})` compiled to `= ANY(($1, $2))`
         // and every sync answered 500. The membership of one organization is
         // small and this route has already read it once, so filtering in
         // memory costs nothing and cannot get the shape wrong.
-        const added = new Set(report.added.map((l) => l.toLowerCase()))
+        const added = new Set(addedUserIds)
         await c.pool.withTenant(c.tenant, async (db) => {
-          const members = await db.execute<{ role: string; login: string }>(sql`
-            SELECT m.role, lower(u.github_login) AS login
-            FROM members m JOIN users u ON u.id = m.user_id`)
+          const members = await db.execute<{ role: string; user_id: string }>(sql`
+            SELECT m.role, m.user_id FROM members m`)
           for (const row of members) {
-            if (!added.has(row.login)) continue
+            if (!added.has(row.user_id)) continue
             await c.analytics.record(db, {
               name: 'identity.member_joined',
               occurredAt: c.clock.now(),
