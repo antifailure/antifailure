@@ -2452,7 +2452,7 @@ Masking replaces the values that identify a person with made up ones. It keeps
 what your app depends on: formats, lengths, joins and unique values. Your tests
 then run on realistic data that belongs to nobody.
 
-Masking only changes the copy. Antifailure reads your production database once
+Masking only changes the copy. Antifailure copies your production database once
 with ` + "`" + `pg_dump` + "`" + ` and never writes to it. After masking,
 [a scan](/docs/concepts/verification) looks for personal data that is left. The
 scan cannot recognize names or street addresses, so your rules have to cover
@@ -2589,14 +2589,14 @@ This is what happens to a column that neither you nor a built in rule covers:
 
 | Column | What happens |
 | --- | --- |
-| Text that can be null | Emptied with ` + "`" + `nullify` + "`" + `, or hashed if it must be unique. |
+| ` + "`" + `text` + "`" + `, ` + "`" + `varchar` + "`" + ` or ` + "`" + `char` + "`" + ` that can be null | Emptied with ` + "`" + `nullify` + "`" + `, or hashed if it must be unique. |
 | Text that cannot be null | Copied unchanged, and counted. |
 | JSON | Replaced with empty JSON. |
 | A list of text | Each element is replaced with generated text. |
 | ` + "`" + `bytea` + "`" + ` | Emptied, or hashed if it must be unique or cannot be null. |
 | Enums, and references such as ` + "`" + `regclass` + "`" + ` | Kept. |
 | Numbers, dates, booleans, UUIDs | Kept, and not counted. |
-| Anything else, such as ` + "`" + `inet` + "`" + ` or a list of numbers | Copied unchanged, and counted. |
+| Anything else, such as ` + "`" + `citext` + "`" + `, ` + "`" + `inet` + "`" + ` or a list of numbers | Copied unchanged and counted, even when it can be null. |
 
 The draft from ` + "`" + `af mask init` + "`" + ` already has a rule for text that cannot be null, which
 replaces it with generated text. To keep readable text, use ` + "`" + `free_text` + "`" + `. To keep the real value, use ` + "`" + `preserve` + "`" + ` with
@@ -28369,14 +28369,33 @@ before anything runs.
 
 ## Check constraints
 
-A transform has to satisfy the constraints the column already has.
+A transform has to satisfy the constraints the column already has. ` + "`" + `af mask
+plan` + "`" + ` runs each rule's transform on values sampled from the column and asks the
+database whether the column's CHECK constraints accept what it wrote, and a rule
+whose output is rejected stops the plan. Here ` + "`" + `string_fpe` + "`" + ` was given a status
+column limited to three words:
 
 ` + "`" + "`" + "`" + `
-AF-MSK-004 Masking orders.total would break the check constraint
-orders_total_positive.
-  Next: Choose a format preserving transform for orders.total that satisfies
-  orders_total_positive.
+Problems
+  fail public.orders.status: public.orders.status: the rule's transform string_fpe writes values the CHECK constraint orders_status_known (CHECK ((status = ANY (ARRAY['new'::text, 'paid'::text, 'shipped'::text])))) rejects (1 of 1 sampled values). Change the transform, or keep the column with preserve.
+
+This plan will not be run. A masking run that fails partway leaves a table
+neither real nor safe, with nothing to say which rows are which.
+AF-MSK-010 Masking could not run: public.orders.status: public.orders.status:
+           the rule's transform string_fpe writes values the CHECK constraint
+           orders_status_known (CHECK ((status = ANY (ARRAY['new'::text,
+           'paid'::text, 'shipped'::text])))) rejects (1 of 1 sampled values).
+           Change the transform, or keep the column with preserve.
+  Next: Fix each problem listed above. Give the column a rule that preserves it,
+        or change the table so masking can address a row in it. Once 'af up' has
+        created an environment, 'af mask plan' shows what happens to every
+        column.
+  More: https://antifailure.dev/docs/concepts/masking
 ` + "`" + "`" + "`" + `
+
+The sampled values are counted and never printed. When the plan cannot test a
+constraint it refuses the rule all the same and says so, and ` + "`" + `satisfies_checks:
+true` + "`" + ` on the rule is how you record that you confirmed its output passes.
 
 ` + "`" + `numeric_noise` + "`" + ` keeps a number's sign and scale and will satisfy most range
 checks. ` + "`" + `int_fpe` + "`" + ` keeps the digit count and sign. A check constraint that
@@ -28406,11 +28425,24 @@ column for the same reason ` + "`" + `nullify` + "`" + ` is the default for uncl
 
 ## Uniqueness
 
+` + "`" + `af mask plan` + "`" + ` refuses a transform that does not preserve uniqueness on a column
+that a unique constraint or index covers on its own, before anything runs. Here ` + "`" + `name` + "`" + ` was given
+` + "`" + `users.email` + "`" + `:
+
 ` + "`" + "`" + "`" + `
-AF-MSK-007 Masking users.email produced duplicate values, which the unique
-constraint users_email_key does not allow.
-  Next: Use a transform that keeps values unique, such as email or uuid_remap,
-  for users.email.
+Problems
+  fail public.users.email: name does not preserve uniqueness and this column has a unique constraint, so the update would fail partway through and leave the table half masked
+
+This plan will not be run. A masking run that fails partway leaves a table
+neither real nor safe, with nothing to say which rows are which.
+AF-MSK-010 Masking could not run: public.users.email: name does not preserve
+           uniqueness and this column has a unique constraint, so the update
+           would fail partway through and leave the table half masked
+  Next: Fix each problem listed above. Give the column a rule that preserves it,
+        or change the table so masking can address a row in it. Once 'af up' has
+        created an environment, 'af mask plan' shows what happens to every
+        column.
+  More: https://antifailure.dev/docs/concepts/masking
 ` + "`" + "`" + "`" + `
 
 <!-- unique:start -->
