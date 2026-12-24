@@ -207,7 +207,11 @@ export function checkCustomerDestination(raw: string): string | null {
       'credentials in it is kept by every proxy log between here and the collector.'
     )
   }
-  const host = url.hostname.toLowerCase()
+  // Without the dots a name may end in. `localhost.` is localhost to every
+  // resolver and `collector.` is the single label `collector`, so the rules
+  // below judge a fully qualified name exactly as they judge the same name
+  // written without its final dot.
+  const host = url.hostname.toLowerCase().replace(/\.+$/, '')
   const literal = addressRefusal(host)
   if (literal) return literal
   if (host.endsWith('.local') || host.endsWith('.localhost') || host === 'localhost') {
