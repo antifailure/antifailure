@@ -7,9 +7,13 @@ sidebar:
 
 **Alert:** `database-connections`. **Severity 2.**
 
-Production runs `GP_Standard_D2ds_v4`, whose `max_connections` is 859. Postgres
-holds 15 of those back, so the application may open 844 and this fires above
-675.
+Production runs `B_Standard_B2s`, whose `max_connections` is 429 by Azure's
+documented series (step 7 of the [production page](/docs/self-hosting/production)
+reads it from the server). Postgres holds 15 of those back, so the application
+may open 414 and this fires above 331 once the rule has been applied from these
+settings. A deploy applies only the container app, so a rule last applied while
+production ran `GP_Standard_D2ds_v4` still says 675, which this server can
+never reach. The rule's description in the portal names the number it holds.
 
 ## The denominator is not `max_connections`
 

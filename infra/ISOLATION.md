@@ -224,8 +224,9 @@ percent on the fourth of the month is the one worth acting on.
 prints a projected monthly bill; `--budget N` makes it refuse. Every price in
 that file was read from the Azure retail prices API on the date recorded there.
 The control plane stack projects **30.47 USD a month** for staging and
-**353.04** for production, the difference being almost entirely
-`high_availability`, which forces a General Purpose SKU and then runs two of it.
+**107.35** for production, most of the difference being the larger database.
+With `high_availability` production projects 353.04, because it forces a
+General Purpose SKU and then runs two of it.
 
 A resource the estimator cannot price is reported `UNKNOWN` and suppresses the
 total. This is deliberate: an estimator that silently prices what it does not

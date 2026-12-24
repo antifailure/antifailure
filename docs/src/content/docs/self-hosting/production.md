@@ -16,8 +16,8 @@ is not repeated.
 
 `infra/terraform/stacks/control-plane/production.tfvars` is the whole
 configuration and every value in it says why it differs from staging. One apply
-produces the resource group, a zone redundant Postgres with geo redundant
-backups, the Key Vault, the bootstrap and maintenance jobs, the application on
+produces the resource group, a Postgres server with geo redundant backups, the
+Key Vault, the bootstrap and maintenance jobs, the application on
 two replicas, the DNS records for `app.antifailure.dev`, the managed
 certificate, the custom domain binding, and ten alert rules with an action
 group.
@@ -137,11 +137,13 @@ go run ./tools/cost estimate --plan plan.json --pricing infra/pricing.yaml --bud
 terraform apply plan.tfplan
 ```
 
-The estimate is **353.04 USD a month**, and 310.10 of it is the database.
-`high_availability` forces a General Purpose SKU and then runs two of them. That
-is the decision to look at twice before applying, because it cannot be undone
-cheaply: high availability can be turned off later, but `geo_redundant_backup`
-is fixed when the server is created.
+The estimate is **107.35 USD a month**, and 64.41 of it is the database, one
+`B_Standard_B2s`. With `high_availability` it is 353.04, because high
+availability forces a General Purpose SKU and then runs two of them, and the
+database alone is 310.10. `production.tfvars` says what that buys and which two
+lines turn it on. That is the decision to look at twice before applying, and of
+the database's settings it is the one that can change later, at the price of a
+restart; `geo_redundant_backup` is fixed when the server is created.
 
 **The apply may need running twice.** The Key Vault Secrets Officer grant is
 created in the same apply that writes the first secrets, and Azure RBAC takes a
@@ -207,7 +209,8 @@ documented handling for an Azure managed certificate.
 Two numbers were derived rather than read, and both are quiet if wrong.
 
 ```sh
-# The connection alert's denominator. Expect 859 for GP_Standard_D2ds_v4.
+# The connection alert's denominator. Expect 429 for B_Standard_B2s, or 859
+# for GP_Standard_D2ds_v4.
 az postgres flexible-server parameter show \
   -g af-cp-prod-centralus -s afcpprod-pg -n max_connections \
   --query "{value:value,default:defaultValue}" -o json

@@ -30964,8 +30964,8 @@ is not repeated.
 
 ` + "`" + `infra/terraform/stacks/control-plane/production.tfvars` + "`" + ` is the whole
 configuration and every value in it says why it differs from staging. One apply
-produces the resource group, a zone redundant Postgres with geo redundant
-backups, the Key Vault, the bootstrap and maintenance jobs, the application on
+produces the resource group, a Postgres server with geo redundant backups, the
+Key Vault, the bootstrap and maintenance jobs, the application on
 two replicas, the DNS records for ` + "`" + `app.antifailure.dev` + "`" + `, the managed
 certificate, the custom domain binding, and ten alert rules with an action
 group.
@@ -31085,11 +31085,13 @@ go run ./tools/cost estimate --plan plan.json --pricing infra/pricing.yaml --bud
 terraform apply plan.tfplan
 ` + "`" + "`" + "`" + `
 
-The estimate is **353.04 USD a month**, and 310.10 of it is the database.
-` + "`" + `high_availability` + "`" + ` forces a General Purpose SKU and then runs two of them. That
-is the decision to look at twice before applying, because it cannot be undone
-cheaply: high availability can be turned off later, but ` + "`" + `geo_redundant_backup` + "`" + `
-is fixed when the server is created.
+The estimate is **107.35 USD a month**, and 64.41 of it is the database, one
+` + "`" + `B_Standard_B2s` + "`" + `. With ` + "`" + `high_availability` + "`" + ` it is 353.04, because high
+availability forces a General Purpose SKU and then runs two of them, and the
+database alone is 310.10. ` + "`" + `production.tfvars` + "`" + ` says what that buys and which two
+lines turn it on. That is the decision to look at twice before applying, and of
+the database's settings it is the one that can change later, at the price of a
+restart; ` + "`" + `geo_redundant_backup` + "`" + ` is fixed when the server is created.
 
 **The apply may need running twice.** The Key Vault Secrets Officer grant is
 created in the same apply that writes the first secrets, and Azure RBAC takes a
@@ -31155,7 +31157,8 @@ documented handling for an Azure managed certificate.
 Two numbers were derived rather than read, and both are quiet if wrong.
 
 ` + "`" + "`" + "`" + `sh
-# The connection alert's denominator. Expect 859 for GP_Standard_D2ds_v4.
+# The connection alert's denominator. Expect 429 for B_Standard_B2s, or 859
+# for GP_Standard_D2ds_v4.
 az postgres flexible-server parameter show \
   -g af-cp-prod-centralus -s afcpprod-pg -n max_connections \
   --query "{value:value,default:defaultValue}" -o json
@@ -32904,9 +32907,13 @@ sidebar:
 
 **Alert:** ` + "`" + `database-connections` + "`" + `. **Severity 2.**
 
-Production runs ` + "`" + `GP_Standard_D2ds_v4` + "`" + `, whose ` + "`" + `max_connections` + "`" + ` is 859. Postgres
-holds 15 of those back, so the application may open 844 and this fires above
-675.
+Production runs ` + "`" + `B_Standard_B2s` + "`" + `, whose ` + "`" + `max_connections` + "`" + ` is 429 by Azure's
+documented series (step 7 of the [production page](/docs/self-hosting/production)
+reads it from the server). Postgres holds 15 of those back, so the application
+may open 414 and this fires above 331 once the rule has been applied from these
+settings. A deploy applies only the container app, so a rule last applied while
+production ran ` + "`" + `GP_Standard_D2ds_v4` + "`" + ` still says 675, which this server can
+never reach. The rule's description in the portal names the number it holds.
 
 ## The denominator is not ` + "`" + `max_connections` + "`" + `
 
@@ -33046,9 +33053,17 @@ should be left alone.
 
 ## Before making the server bigger
 
-` + "`" + `GP_Standard_D2ds_v4` + "`" + ` is the only General Purpose SKU this subscription's
-` + "`" + `bonfire-sku-allowlist` + "`" + ` permits, so there is no larger size available without a
-policy exemption. That is worth knowing before spending an hour planning one.
+Production runs ` + "`" + `B_Standard_B2s` + "`" + `, which is burstable: it earns CPU credit while
+it is quiet and spends it under load, and a server out of credit runs at its
+baseline share of two cores. That share is below this alert's 80 percent, so a
+server out of credit can be slow without this alert firing, and nothing else here
+watches the credit. When the database is slow, the portal's CPU credits
+remaining metric says whether a long busy stretch used it up, whether this
+alert is firing or not.
+
+` + "`" + `GP_Standard_D2ds_v4` + "`" + ` is the only larger SKU this subscription's
+` + "`" + `bonfire-sku-allowlist` + "`" + ` permits, and nothing is larger than it without a policy
+exemption. That is worth knowing before spending an hour planning one.
 
 Scaling compute on a flexible server is a restart, and with high availability
 it is a failover. Neither is free and neither fixes a missing index.
@@ -33149,28 +33164,30 @@ It is here even though the production assessment did not ask for it, because
 without it the first news of a dead database arrives as a wave of 5xx, and
 whoever reads that page starts by looking at the application.
 
-## What it means in production, which has high availability
+## What it means in production, which has no standby
 
-Production runs zone redundant high availability: a second server, in a second
-availability zone, kept in synchronous replication. A zone failure is a failover
-that takes tens of seconds and needs nobody. So this alert firing and then
-clearing on its own within a few minutes is the standby doing exactly what it is
-paid for, and the thing to do afterwards is read the failover in the portal
-rather than act.
+Production runs one server, a ` + "`" + `B_Standard_B2s` + "`" + `, with ` + "`" + `high_availability = false` + "`" + `
+in ` + "`" + `production.tfvars` + "`" + `, which says why and what turning it on costs. There is
+no second server to fail over to. When this alert fires, the control plane is
+down until the server answers again, whatever the application's own health
+says, and no failover is coming.
 
-This alert **staying** on is different. Check the server before the application:
+If it clears on its own within a few minutes, Azure restarted the server, which
+it does after a host failure or a maintenance event; read the server's activity
+log in the portal afterwards to see which. If it **stays** on, check the server
+before the application:
 
 ` + "`" + "`" + "`" + `sh
 az postgres flexible-server show -g af-cp-prod-centralus -n afcpprod-pg \
   --query "{state:state,ha:highAvailability,zone:availabilityZone}" -o json
 ` + "`" + "`" + "`" + `
 
-## What high availability does not protect against
+## What protects the data
 
-The standby has the same rows. A bad migration, a ` + "`" + `DROP TABLE` + "`" + ` or a corrupting
-defect reaches it instantly. The thing that protects against those is point in
-time recovery, which production holds for 35 days at a five minute recovery
-point objective, and the restore procedure is on the
+Point in time recovery, which production holds for 35 days at a five minute
+recovery point objective, with backups that leave the region. It is also what
+protects against a bad migration, a ` + "`" + `DROP TABLE` + "`" + ` or a corrupting defect, which a
+standby would not: a standby has the same rows. The restore procedure is on the
 [operations page](/docs/self-hosting/operations).
 
 **Read that page before restoring anything.** A restore that appears to succeed
@@ -33182,8 +33199,10 @@ database that exited 3 must not be served from.
 
 ## What not to do
 
-**Do not fail over by hand while the alert is firing.** Azure is already doing
-it, and a manual failover on top of an automatic one is two.
+**Do not restart the server by hand while Azure reports it restarting.** A
+restart on top of one in progress is two, and the second waits for the first.
+With high availability turned on, the same goes for a manual failover: Azure is
+already doing it.
 
 **Do not restore over the live database.** The tool refuses; do not work around
 the refusal. Restore beside it and switch.
