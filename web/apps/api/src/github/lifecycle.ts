@@ -45,6 +45,7 @@ import {
   shortSha,
   type TeardownState,
 } from './render.ts'
+import { storable } from '../storable.ts'
 import { trimTrailingSlashes } from '../trailingslash.ts'
 import {
   checkShapeFor,
@@ -1243,14 +1244,15 @@ export async function recordReport(
       UPDATE pr_generations
       SET state = ${state}::pr_generation_state,
           detail = ${decoded.headline},
-          env_id = ${decoded.environment},
-          verdict = ${JSON.stringify({
+          env_id = ${storable(decoded.environment)},
+          verdict = ${JSON.stringify(storable({
             counts: decoded.counts,
             environment: decoded.environment,
             url: decoded.url,
             duration: decoded.duration,
+            // Cut first: the cut can go through the middle of an emoji.
             markdown: (incoming.markdown ?? '').slice(0, 60_000),
-          })}::jsonb,
+          }))}::jsonb,
           finished_at = ${now.toISOString()},
           updated_at = ${now.toISOString()},
           -- SPENT BY EXPIRY, not by clearing the hash. Clearing it is what a

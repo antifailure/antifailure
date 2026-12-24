@@ -193,6 +193,7 @@ import {
 } from './failures.ts'
 import { apiNotFound } from './notfound.ts'
 import { engagedReason } from './admin/controls.ts'
+import { storable } from './storable.ts'
 import { trimTrailingSlashes } from './trailingslash.ts'
 import {
   HOSTED_ACCESS_MESSAGE,
@@ -3437,7 +3438,7 @@ export function createServer(options: ServerOptions) {
     if (outcome === null) {
       return c.json({ error: 'The body needs an outcome of "done" or "failed".' }, 400)
     }
-    const detail = typeof body.detail === 'string' ? body.detail.slice(0, 2000) : null
+    const detail = typeof body.detail === 'string' ? storable(body.detail.slice(0, 2000)) : null
 
     const acknowledged = await options.pool.withTenant({ orgId: engine.orgId }, (db) =>
       acknowledgeCommand(db, {
