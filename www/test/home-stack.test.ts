@@ -141,6 +141,25 @@ describe('the home page', () => {
       for (const width of [720, 1400]) assert.ok(existsSync(here(`public/home/drawings/${name}-${width}.webp`)), `${name}-${width}`)
   })
 
+  it('answers three questions in the example chat, with tools that exist and code that is explained', () => {
+    const chat = source(`${STACK}AgentChat.tsx`)
+    const talks = chat.slice(chat.indexOf('const TALKS'), chat.indexOf('/** One thing the agent did'))
+    assert.equal([...talks.matchAll(/^    ask: "/gm)].length, 3)
+    const tools = [...chat.matchAll(/(?:tool="|, ")([a-z]+(?:_[a-z]+)+)"/g)].map((m) => m[1]!)
+    assert.equal(tools.length, 4)
+    const server = ['explore', 'lifecycle', 'load', 'migration'].map((part) => source(`../engine/internal/mcp/tools_${part}.go`)).join('')
+    for (const tool of tools) assert.match(server, new RegExp(`Name:\\s+"${tool}"`))
+    assert.equal([...talks.matchAll(/(?:was|now): \{ code: "[^"]+", means: "[^"]+" \}/g)].length, 6)
+  })
+
+  it('leads from the logo of each customer to its website', () => {
+    const sections = source(`${STACK}sections.tsx`)
+    for (const [site, logo] of [['https://www.agentrail.co', 'agentrail-logo.svg'], ['https://heedeo.com', 'heedeo-logo.png']]) {
+      assert.match(sections, new RegExp(`<a href="${site}"[^>]*>\\s*<img src="/customers/${logo}"`))
+      assert.ok(existsSync(here(`public/customers/${logo}`)))
+    }
+  })
+
   it('asks for a demo first, on every page that asks for something', () => {
     // the filled button is the one to press; "go line" is the quiet one beside it
     const filled = (path: string) =>
