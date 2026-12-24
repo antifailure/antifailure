@@ -165,6 +165,10 @@ func injectFaults(
 
 	eng.Phase(ctx, runID, "reading what the recovery did")
 
+	// In a copy, because whoever ran it may still read what it found.
+	safe := *out.Run
+	safe.Findings = safeChaosFindings(safe.Findings)
+	out.Run = &safe
 	held, verified := gate.ChaosHolds(out.Run.Findings)
 	native := chaosVerdict(out.Run, held, verified)
 	body := &ResultBody{
@@ -176,6 +180,46 @@ func injectFaults(
 	body.Summary = chaosSummary(out.Run, held, verified, native, hypothesis)
 	return native, body, nil
 }
+
+// safeChaosFindings neutralises what a chaos finding quotes. Clipping it is left to
+// boundFindings.
+//
+// When a fault would not go in or would not come out, its finding quotes the
+// error, and many of those errors carry what a command run on a terminal
+// inside the candidate environment printed: its lines end in a carriage return
+// and a line feed, and the container decides what else is in it. The
+// durability proof's findings quote what pg_controldata printed and what the
+// database answered in the same way. describeChaos neutralises the fault's
+// error in the detail, and the findings beside it must not carry the same text
+// with its line breaks and terminal escapes intact, because they are the part
+// of the result a reader starts with.
+//
+// The other text fields are neutralised too. The manifest already holds a
+// fault's name, which Where carries, to lower case letters, digits and
+// hyphens, and the titles and fixes are the engine's own sentences, so for
+// them this is the backstop for the day one starts to quote something. The
+// rule and the level are the engine's own and are what a caller branches on,
+// so they pass untouched.
+func safeChaosFindings(in []report.Finding) []report.Finding {
+	out := make([]report.Finding, 0, len(in))
+	for _, f := range in {
+		out = append(out, report.Finding{
+			Rule: f.Rule, Level: f.Level, Count: f.Count,
+			Title: neutralizeWhole(f.Title), Detail: neutralizeWhole(f.Detail),
+			Fix: neutralizeWhole(f.Fix), Where: neutralizeWhole(f.Where),
+		})
+	}
+	return out
+}
+
+// neutralizeWhole neutralises s and leaves clipping it to boundFindings.
+//
+// neutralize never makes a string longer, so a bound of the string's own length
+// never cuts it. Clipping here too would clip twice: when the first cut steps
+// back off a character of more than one byte, the second falls inside the
+// first one's marker, and a long message from a container ends in
+// "[ [truncated]" instead of "[truncated]".
+func neutralizeWhole(s string) string { return neutralize(s, len(s)) }
 
 // chaosCannotRun names the reason this project cannot be broken on purpose, or
 // returns empty.
