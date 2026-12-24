@@ -108,6 +108,101 @@ describe('the analytics catalog is closed', () => {
     assert.deepEqual(wrong, [])
   })
 
+  it('refuses an event id with a control character before it reaches a statement', async () => {
+    // The id is the one value in the row no catalog entry vets, and from the
+    // site beacon it comes from outside. Postgres refuses a NUL in a text
+    // value, so it is refused before the insert, as a rejection, and `failed`
+    // stays the outcome that says the database or a producer is broken. A
+    // rejection never touches the database, which is what the throwing handle
+    // proves.
+    const untouched = {
+      transaction: async () => {
+        throw new Error('record() opened a transaction for an event it should have refused')
+      },
+      execute: async () => {
+        throw new Error('record() ran a statement for an event it should have refused')
+      },
+    }
+    const counted: string[] = []
+    const analytics = createAnalytics({
+      secret: TEST_ANALYTICS_SECRET,
+      clock: new FakeClock(),
+      counters: {
+        events: { inc: (labels) => { counted.push(labels.outcome ?? '') } },
+        rejections: { inc: (labels) => { counted.push(labels.reason ?? '') } },
+      },
+    })
+
+    // Both ends of the range, and the tab and line break a log splits on.
+    for (const eventId of ['a\u0000b', 'tab\tseparated', 'line one\nline two', 'unit\u001fseparator', 'del\u007f']) {
+      counted.length = 0
+      const outcome = await analytics.record(untouched as never, {
+        name: 'site.page_viewed',
+        eventId,
+        occurredAt: new Date('2026-06-30T00:00:00Z'),
+        session: 'a-session-identifier',
+        payload: { route: 'home', source: 'direct', entry: true },
+      })
+      assert.equal(outcome.status, 'rejected', `an id holding ${JSON.stringify(eventId)} was not refused`)
+      assert.equal(outcome.status === 'rejected' && outcome.problem.reason, 'bad_envelope')
+      assert.deepEqual(counted, ['bad_envelope', 'rejected'])
+      // Never quotes the value, the rule every rejection here keeps: the id is
+      // one nobody vetted, and the detail goes back to whoever called record().
+      assert.ok(outcome.status === 'rejected' && !outcome.problem.detail.includes(eventId))
+    }
+  })
+
+  it('still records the event ids producers send, and the printable characters beside the range', async () => {
+    // The refusal is a class of character rather than a shape, so what the
+    // site and the control plane actually send has to keep landing: the
+    // beacon's 32 hex characters, a generated UUID, and the teardown id built
+    // from an environment and an instant. A space and a tilde sit on either
+    // side of the refused range, so a bound that slipped by one fails here.
+    let inserts = 0
+    const writes = {
+      transaction: async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn({
+          execute: async () => {
+            inserts++
+            return { count: 1 }
+          },
+        }),
+      execute: async () => {
+        throw new Error('record() ran the insert outside a nested transaction')
+      },
+    }
+    const counted: string[] = []
+    const analytics = createAnalytics({
+      secret: TEST_ANALYTICS_SECRET,
+      clock: new FakeClock(),
+      counters: {
+        events: { inc: (labels) => { counted.push(labels.outcome ?? '') } },
+        rejections: { inc: (labels) => { counted.push(labels.reason ?? '') } },
+      },
+    })
+
+    for (const eventId of [
+      '0123456789abcdef0123456789abcdef',
+      '6f1c2a9e-3b4d-4c5e-8f60-718293a4b5c6',
+      'env-down:6f1c2a9e-3b4d-4c5e-8f60-718293a4b5c6:1782777600000',
+      'a space',
+      'tilde~',
+    ]) {
+      counted.length = 0
+      inserts = 0
+      const outcome = await analytics.record(writes as never, {
+        name: 'site.page_viewed',
+        eventId,
+        occurredAt: new Date('2026-06-30T00:00:00Z'),
+        session: 'a-session-identifier',
+        payload: { route: 'home', source: 'direct', entry: true },
+      })
+      assert.equal(outcome.status, 'recorded', `an id holding ${JSON.stringify(eventId)} was refused`)
+      assert.equal(inserts, 1)
+      assert.deepEqual(counted, ['recorded'])
+    }
+  })
+
   it('refuses a surrogate secret of the wrong length rather than hashing with a short key', () => {
     assert.throws(() => surrogateSecretFrom('abc'), /64 hex characters/)
     assert.equal(surrogateSecretFrom(undefined), null)
@@ -428,6 +523,37 @@ describe('the analytics stream', { skip: hasDatabase ? false : 'no Postgres at A
       payload: { route: 'home', source: 'direct', entry: true },
     })
     assert.equal(outcome.status === 'rejected' && outcome.problem.reason, 'organization_forbidden')
+  })
+
+  it('answers a beacon whose event id holds a NUL as a refusal, never as a database failure', async () => {
+    // The premise first: the database refuses this value outright, so an id
+    // that reached the insert could only fail there, and that failure is the
+    // one the `failed` series exists to report.
+    await assert.rejects(h.admin`SELECT ${'a\u0000b'}::text`, (err: unknown) => {
+      assert.equal(codeOf(err), '22021')
+      return true
+    })
+
+    // Through the site beacon's public route. The answer is a rejection, so
+    // the response and the graph both say the event was refused and nothing
+    // says the database broke.
+    const res = await h.fetch('/v1/site/events', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'https://www.test' },
+      body: JSON.stringify({
+        events: [
+          {
+            id: `nul-${randomUUID()}\u0000`,
+            name: 'site.page_viewed',
+            at: h.clock.now().toISOString(),
+            session: 'a-browsing-session-identifier',
+            payload: { route: 'home', source: 'direct', entry: true },
+          },
+        ],
+      }),
+    })
+    assert.equal(res.status, 207, 'a refused event was not reported as a partial batch')
+    assert.deepEqual(await res.json(), { recorded: 0, duplicates: 0, rejected: 1, failed: 0 })
   })
 
   // -------------------------------------------------------------------------
