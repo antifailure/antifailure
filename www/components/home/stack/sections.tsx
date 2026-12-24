@@ -382,7 +382,7 @@ export function TryIt() {
   );
 }
 
-const FITS: { name: string; text: string; shot: ShotName; alt: string; with: [string, string | null][] }[] = [
+const FITS: { name: string; text: string; shot: ShotName; alt: string; with: [string, string][] }[] = [
   {
     name: "Your GitHub",
     text: "Every change passes the gate before it joins your app. Our GitHub App sets it up for you.",
@@ -395,7 +395,7 @@ const FITS: { name: string; text: string; shot: ShotName; alt: string; with: [st
     text: "The one you already use can run the tests itself, and fix what it broke.",
     shot: "agent",
     alt: "An AI agent at a desk, writing code.",
-    with: [["Claude Code", "claude"], ["Cursor", "cursor"], ["Gemini", "googlegemini"], ["Codex", null], ["VS Code", null]],
+    with: [["Claude Code", "claude"], ["Cursor", "cursor"], ["Gemini", "googlegemini"], ["Codex", "codex"], ["VS Code", "visualstudiocode"]],
   },
   {
     name: "Your database",
@@ -428,7 +428,7 @@ export function WorksWith() {
                     <ul>
                       {tools.map(([tool, file]) => (
                         <li key={tool}>
-                          {file && <img src={`/home/tools/${file}.svg`} width={18} height={18} alt="" loading="lazy" />}
+                          <img src={`/home/tools/${file}.svg`} width={18} height={18} alt="" loading="lazy" />
                           {tool}
                         </li>
                       ))}

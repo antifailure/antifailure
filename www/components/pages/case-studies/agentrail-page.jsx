@@ -10,7 +10,8 @@ import {
   WHY_IT_WORKED,
 } from '@/components/pages/case-studies/agentrail-facts';
 import { Figures, Said } from '@/components/pages/case-studies/case-studies-page';
-import { Go, Points, Section, StackPage, Top } from '@/components/stack/kit';
+import { Shot } from '@/components/home/stack/Shot';
+import { Board, Cell, Go, Points, Section, StackPage, Top } from '@/components/stack/kit';
 
 const FACTS = [
   ['Industry', PROFILE.industry],
@@ -18,12 +19,31 @@ const FACTS = [
   ['Customer since', PROFILE.customerSince],
 ];
 
-const points = (items) => items.map(({ title, body }) => ({ title, text: body }));
+/** A part of the story: what happened on one side, a drawing of it on the other. */
+const Told = ({ items, shot, alt }) => (
+  <Board>
+    <div className="two told">
+      <Cell>
+        <dl className="tools">
+          {items.map(({ title, body }) => (
+            <div key={title}>
+              <dt>{title}</dt>
+              <dd>{body}</dd>
+            </div>
+          ))}
+        </dl>
+      </Cell>
+      <Cell>
+        <Shot name={shot} alt={alt} sizes="(max-width: 860px) 88vw, 700px" />
+      </Cell>
+    </div>
+  </Board>
+);
 
 const AgentrailPage = () => (
   <StackPage>
     <Top
-      title="How Agentrail ran Antifailure across about 7,000 commits in four weeks"
+      title="How Agentrail tested about 7,000 code changes in four weeks"
       lead={INTRO}
       actions={
         <Go line to="/case-studies">
@@ -54,23 +74,23 @@ const AgentrailPage = () => (
     </Section>
     <Section
       id="the-starting-point"
-      title="The starting point"
-      lead="Two codebases share one set of migrations, and nothing in a normal test run puts them together."
+      title="The problem"
+      lead="They have two versions of one product that share the same database changes. No test ran the two together."
     >
-      <Points items={points(STARTING_POINT)} />
+      <Told items={STARTING_POINT} shot="caseTwo" alt="Two versions of a product, one open and one closed, share the same database." />
     </Section>
     <Section
       tint
       id="why-antifailure-worked"
-      title="Why Antifailure worked"
-      lead="Antifailure builds a temporary copy of the app for each change and runs the migrations there."
+      title="What Antifailure did"
+      lead="It made a copy of the app for each change and tried the database changes there."
     >
-      <Points items={points(WHY_IT_WORKED)} />
+      <Told items={WHY_IT_WORKED} shot="caseFound" alt="An agent takes one bad block out of a wall of good ones." />
     </Section>
     <Section
       className="ask-us"
       id="how-the-rollout-went"
-      title="How the rollout went"
+      title="How it went"
     >
       <div>
         <p className="part-lead">From first pilot to paying customer in 54 days.</p>
@@ -82,6 +102,7 @@ const AgentrailPage = () => (
           ))}
         </ol>
         <p className="part-note">Agentrail said the first setup took longer than it should.</p>
+        <Shot name="caseRoad" alt="A path with a flag at each step, ending at a check mark." sizes="(max-width: 860px) 88vw, 900px" />
       </div>
     </Section>
     <Section

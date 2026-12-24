@@ -1,7 +1,7 @@
 import { NextStep } from '@/components/home/stack/sections';
 import { NEXT_REQUESTS, QUOTE, SPOKESPERSON, STATS } from '@/components/pages/case-studies/agentrail-facts';
 import AgentrailWordmark from '@/components/pages/case-studies/agentrail-wordmark';
-import { Points, Section, StackPage, Top } from '@/components/stack/kit';
+import { Board, Fit, Points, Section, StackPage, Top } from '@/components/stack/kit';
 
 const STORY = '/case-studies/agentrail';
 
@@ -42,13 +42,36 @@ export const Figures = () => (
 const CaseStudiesPage = () => (
   <StackPage>
     <Top
-      title="Teams that test the change before it ships"
-      lead="How engineering teams use Antifailure on their own repositories, with the numbers they gave us and the problems they ran into along the way."
-    />
-    <Said title="Why Agentrail tests its migrations before they ship" quote={QUOTE}>
+      title="See what it caught for a real team."
+      lead="What went well, what went wrong and what they still want from us, in their own numbers."
+    >
+      <Board>
+        <div className="two">
+          <Fit
+            first
+            title="Agentrail"
+            text="They try their changes on Antifailure first. It caught mistakes between two versions of their product before they shipped."
+            shot="caseFound"
+            alt="An agent takes one bad block out of a wall of good ones."
+            more="Read their story"
+            href={STORY}
+          />
+          <Fit
+            first
+            title="Yours could be next."
+            text="Bring a recent change and see what we find in it. We write the story only if you want us to."
+            shot="caseShelf"
+            alt="An agent beside a shelf of folders. One of them is green."
+            more="Book a demo"
+            href="/request-demo"
+          />
+        </div>
+      </Board>
+    </Top>
+    <Said title="Agentrail" quote={QUOTE}>
       <div className="who">
         <p>
-          <a href={STORY}>Read the Agentrail case study</a>
+          <a href={STORY}>Read their story</a>
         </p>
         <AgentrailWordmark className="h-[22px] w-auto" />
       </div>
@@ -59,7 +82,7 @@ const CaseStudiesPage = () => (
     <Section
       id="next-requests"
       title="What they asked for next"
-      lead="Databases inside a VPC, GDPR and on-premises deployment. Three open requests, each in the case study."
+      lead="Three requests that are still open."
     >
       <Points items={NEXT_REQUESTS.map(([title, text]) => ({ title, text }))} />
     </Section>

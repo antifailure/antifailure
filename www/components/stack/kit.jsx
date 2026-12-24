@@ -1,8 +1,10 @@
 import Link from 'next/link';
 
+import { Shot } from '@/components/home/stack/Shot';
 import { StackMotion } from '@/components/home/stack/StackMotion';
 import '@/components/home/stack/stack.css';
 import '@/components/stack/kit.css';
+import '@/components/pages/request-demo/demo.css';
 
 /*
  * The home page's look for the other pages. Colors, type, panes, buttons and
@@ -30,7 +32,7 @@ export const Go = ({ to, line = false, children, ...props }) =>
   );
 
 /** The first screen of a page: what it is about, one sentence and what to do. */
-export const Top = ({ title, lead, actions = null, id = undefined, children = null }) => (
+export const Top = ({ title, lead, actions = /** @type {import('react').ReactNode} */ (null), id = /** @type {string | undefined} */ (undefined), children = /** @type {import('react').ReactNode} */ (null) }) => (
   <section className="ptop">
     <div className="ptop-head">
       <h1 id={id}>{title}</h1>
@@ -65,6 +67,22 @@ export const Cell = ({ mode = '', good = false, title = '', text = '', children 
   </article>
 );
 
+/** One cell of a board with its drawing beside the text, as on the home page. */
+export const Fit = ({ id = /** @type {string | undefined} */ (undefined), title, text, shot, alt = '', more = '', href = '', first = false }) => (
+  <article className="cell fit" id={id}>
+    <div>
+      <h3>{title}</h3>
+      <p className="cell-text">{text}</p>
+      {more && (
+        <p className="more">
+          <a href={href}>{more}</a>
+        </p>
+      )}
+    </div>
+    <Shot name={shot} alt={alt} first={first} sizes="(max-width: 860px) 88vw, 460px" />
+  </article>
+);
+
 /** Rows of a name and what it is. */
 export const Spec = ({ rows }) => (
   <ul className="spec">
@@ -96,3 +114,18 @@ export const Points = ({ items }) => (
     ))}
   </dl>
 );
+
+/** Words on one side and a form on the other, as on the demo page. The form brings its own fields. */
+export const Ask = ({ id = /** @type {string | undefined} */ (undefined), first = false, title, lead, children, form }) => {
+  const Heading = first ? 'h1' : 'h2';
+  return (
+    <section className="demo ask" id={id}>
+      <div className="demo-words">
+        <Heading>{title}</Heading>
+        <p className="lead">{lead}</p>
+        {children}
+      </div>
+      <div className="demo-form">{form}</div>
+    </section>
+  );
+};

@@ -138,3 +138,32 @@ details[open] .chevron {
     font-size: 16px;
   }
 }
+
+/* everything older, one press away */
+.fold > summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 56px;
+  margin-bottom: 40px;
+  border: 1px solid #0c0d0d;
+  color: #0c0d0d;
+  font-size: 17px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  list-style: none;
+  cursor: pointer;
+}
+.fold > summary::-webkit-details-marker {
+  display: none;
+}
+.fold > summary:hover {
+  background: #e4f6ea;
+}
+.fold > summary:focus-visible {
+  outline: 3px solid #0c0d0d;
+  outline-offset: 3px;
+}
+.fold[open] > summary {
+  display: none;
+}

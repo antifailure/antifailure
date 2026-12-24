@@ -9,10 +9,10 @@
 .hm .demo li b { color: var(--pg-ink); font-weight: 500; }
 .hm .demo-form { padding: 24px var(--side) 28px; border-top: 1px solid var(--pg-ink); background: var(--pg-mint); }
 .hm .demo-form :is(form, [role="status"]) { padding: clamp(20px, 2.4vw, 36px); border: 1px solid var(--pg-ink); }
-.hm .demo-form form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 14px; }
+.hm .demo:not(.ask) .demo-form form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 14px; }
 .hm .demo-form label { color: var(--pg-ink); font-size: 15px; }
-.hm .demo-form :is(input:not([type="checkbox"]), select) { height: 50px; border-color: var(--pg-ink-3); font-size: 17px; }
-.hm .demo-form :is(input:not([type="checkbox"]), select):is(:hover, :focus) { border-color: var(--pg-ink); }
+.hm .demo-form :is(input:not([type="checkbox"], [type="radio"]), select) { height: 50px; border-color: var(--pg-ink-3); font-size: 17px; }
+.hm .demo-form :is(input:not([type="checkbox"], [type="radio"]), select):is(:hover, :focus) { border-color: var(--pg-ink); }
 .hm .demo-form button[type="submit"] { height: 52px; font-size: 17px; }
 .hm .demo-more { margin-top: 16px; color: oklch(0.36 0.02 160); font-size: 15px; line-height: 1.5; }
 .hm .demo-more a { color: var(--pg-ink); }
@@ -22,7 +22,7 @@
 .hm .demo-quote figcaption { margin-top: 8px; color: var(--pg-ink-2); font-size: 15px; }
 @media (max-width: 860px) {
   /* the two names share a row on a phone; everything after them needs the full width */
-  .hm .demo-form form > *:nth-child(n + 3) { grid-column: 1 / -1; }
+  .hm .demo:not(.ask) .demo-form form > *:nth-child(n + 3) { grid-column: 1 / -1; }
 }
 @media (min-width: 861px) {
   .hm .demo { grid-template: "words form" 1fr "quote form" auto / minmax(0, 1fr) minmax(0, 1fr); }
@@ -34,3 +34,15 @@
 }
 .hm .demo-form [role="status"] p { margin-top: 14px; }
 .hm .demo-form [role="status"] a { color: var(--pg-ink); }
+/* the same layout for the other forms: contact and careers */
+.hm .ask { scroll-margin-top: 64px; }
+.hm .ask h2 { max-width: 11em; font-size: clamp(38px, 4.6vw, 80px); letter-spacing: -0.05em; line-height: 1; }
+.hm .ask textarea { border-color: var(--pg-ink-3); font-size: 17px; }
+.hm .ask-list.ask-list { display: block; margin-top: 28px; }
+.hm .ask-list.ask-list > div { display: block; padding-block: 13px; border-top: 1px solid var(--pg-line-2); font-size: 17px; line-height: 1.42; }
+.hm .ask-list dt { font-weight: 500; }
+.hm .ask-list dd { color: var(--pg-ink-2); overflow-wrap: anywhere; }
+.hm .ask-list a { color: var(--pg-ink); text-decoration: underline; text-underline-offset: 4px; }
+@media (min-width: 861px) {
+  .hm .ask { grid-template: "words form" 1fr / minmax(0, 1fr) minmax(0, 1fr); }
+}
