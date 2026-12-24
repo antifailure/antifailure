@@ -528,7 +528,7 @@ async function applyEnvironment(
 
   const sequence = event.sequence ?? 0
   const payload = event.payload ?? {}
-  const previewUrl = text(payload.preview_url, 2048)
+  const previewUrl = webAddress(payload.preview_url, 2048)
   const runtime = text(payload.runtime, 200)
   const golden = text(payload.golden_version, 200)
   const branch = text(payload.branch, 255)
@@ -1229,6 +1229,38 @@ function text(value: unknown, max: number): string | null {
   const trimmed = value.trim()
   if (trimmed.length === 0 || trimmed.length > max) return null
   return trimmed
+}
+
+/**
+ * An http or https address, bounded, or null.
+ *
+ * For preview_url, which the console renders as a link on the environments
+ * page and on the operators' twin page, so it is held to http and https and
+ * not to a length alone. Parsed with the URL parser a browser uses for a link
+ * rather than matched by hand, so a tab inside the scheme or a control
+ * character in front of it cannot make this and the browser read two
+ * different schemes.
+ * The scheme has to be followed by "//" and a host as well: the console
+ * renders the link on its own pages, and the browser reads text without them
+ * against that page, as a path on the console's site, where the parser with
+ * no base reads a different host. With them, every reader takes it as the
+ * same absolute address, and the parser refuses an http or https address
+ * with no host. Kept as it was sent, not as the parser rewrites it.
+ *
+ * Null like any field the column cannot hold, never a rejection: a rejected
+ * event is not stored, so its environment would not advance, and the row
+ * keeps the last address that was good.
+ */
+export function webAddress(value: unknown, max: number): string | null {
+  const address = text(value, max)
+  if (address === null) return null
+  if (!/^https?:\/\//i.test(address)) return null
+  try {
+    const { protocol } = new URL(address)
+    return protocol === 'http:' || protocol === 'https:' ? address : null
+  } catch {
+    return null
+  }
 }
 
 /**
