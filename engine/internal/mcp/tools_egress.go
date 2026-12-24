@@ -242,12 +242,19 @@ func inspectEgress(
 	doc := describeContainment(c)
 	out.Containment = &doc
 
+	// Each finding's Where is rebuilt from the hosts themselves rather than
+	// cleaned as the joined string the egress package wrote. A host is the
+	// application's to choose, and one with a comma in it would split into
+	// pieces that each pass as a name.
+	summary := egress.Summarise(decisions)
 	if f := egress.CredentialFinding(c); f != nil {
+		f.Where = safeHostList(summary.UnsubstitutedHosts)
 		findings = append(findings, *f)
 	}
 	// The same surprise detection af ci uses, ranked by the same manifest
 	// policy, so the two cannot disagree about what counts as a surprise.
-	if f := egress.Finding(egress.Summarise(decisions), p.Gate); f != nil {
+	if f := egress.Finding(summary, p.Gate); f != nil {
+		f.Where = safeHostList(summary.Surprises)
 		findings = append(findings, *f)
 	}
 	out.Findings = boundFindings(findings)
@@ -271,6 +278,18 @@ func inspectEgress(
 			"this summary is built from."
 	}
 	return out, nil
+}
+
+// safeHostList writes a list of hosts as one line, for a finding's Where and
+// for the summary: each one checked, each named once, and no more of them than
+// the list of hosts itself shows.
+func safeHostList(hosts []string) string {
+	shown, more := safeHosts(hosts, maxHostsReported)
+	line := strings.Join(shown, ", ")
+	if more > 0 {
+		line += fmt.Sprintf(" and %d more", more)
+	}
+	return line
 }
 
 // unavailableReason turns an observation failure into one sentence, without
@@ -328,10 +347,12 @@ func describeContainment(c egress.Containment) containmentDoc {
 		Decisions: c.Total, Allowed: c.Allowed, Refused: c.Refused,
 		Captured: c.Captured, Mocked: c.Mocked, Sandbox: c.Sandbox,
 		Substituted: c.Substituted, Unsubstituted: c.SandboxUnsubstituted,
-		HostOnly: c.HostOnly, Stream: c.Stream, StreamHosts: c.StreamHosts,
+		HostOnly: c.HostOnly, Stream: c.Stream,
 		RateLimited: c.RateLimited, HeldMs: c.WaitedMs,
 		HostsTotal: len(c.Hosts),
 	}
+	var more int
+	doc.StreamHosts, more = safeHosts(c.StreamHosts, maxHostsReported)
 	hosts := c.Hosts
 	if len(hosts) > maxHostsReported {
 		hosts = hosts[:maxHostsReported]
@@ -341,9 +362,14 @@ func describeContainment(c egress.Containment) containmentDoc {
 				"host that carried an unreplaced credential comes first, then any the "+
 				"manifest does not declare.", len(c.Hosts), maxHostsReported)
 	}
+	if more > 0 {
+		doc.Note = strings.TrimSpace(doc.Note + fmt.Sprintf(
+			" %d hosts were decided without inspection and the first %d are listed, in "+
+				"name order.", len(c.StreamHosts), len(doc.StreamHosts)))
+	}
 	for _, h := range hosts {
 		doc.Hosts = append(doc.Hosts, hostDoc{
-			Host: h.Host, Modes: h.Modes, Requests: h.Requests,
+			Host: safeHost(h.Host), Modes: h.Modes, Requests: h.Requests,
 			Allowed: h.Allowed, Refused: h.Refused,
 			Substituted: h.Substituted, Unsubstituted: h.Unsubstituted,
 			Declared: h.Declared,
@@ -394,10 +420,13 @@ func egressSummary(c egress.Containment, fail, warn, read int) string {
 		// much was not inspected and the names say what. A twin whose broker
 		// traffic was never read is a twin with a blind spot somebody should
 		// be able to point at.
+		//
+		// The same checked and bounded list the document carries, so the
+		// sentence read first cannot repeat a name the list withheld.
 		fmt.Fprintf(&b,
 			"%d of those were not HTTP at all: %s were decided on the name in the TLS "+
 				"handshake and nothing inside those connections was read, or could be. ",
-			c.Stream, strings.Join(c.StreamHosts, ", "))
+			c.Stream, safeHostList(c.StreamHosts))
 	}
 	if fail == 0 && warn == 0 {
 		b.WriteString("Nothing the project's policy treats as a problem.")
