@@ -9,11 +9,9 @@
 .wh-by { display: flex; gap: 14px; }
 .wh-by > i { position: relative; display: flex; align-items: center; gap: 5px; color: var(--pg-ink); font-size: 15px; font-style: normal; letter-spacing: -0.01em; }
 .wh-by .tl-mark { width: 15px; height: 15px; }
-/* crossed out once the next one takes its place */
-.wh-by > i::after { content: ""; position: absolute; left: -3px; right: -3px; top: 52%; height: 2px; background: oklch(0.63 0.2 38); transform: scaleX(0); transform-origin: 0 50%; transition: transform 260ms var(--out); }
-.wh-by[data-done] > i::after { transform: none; }
-.wh-by[data-done] > i:nth-child(2)::after { transition-delay: 50ms; }
-.wh-by[data-done] > i:nth-child(3)::after { transition-delay: 100ms; }
+/* a tool that had its turn steps back */
+.wh-by > i { transition: opacity 450ms; }
+.wh-by[data-done] > i { opacity: 0.5; }
 .wh-list button:hover { background: oklch(0.978 0.016 155); }
 .wh-list button[aria-pressed="true"] { background: var(--pg-mint); }
 .wh-list .us b { font-size: clamp(23px, 1.85vw, 32px); letter-spacing: -0.04em; line-height: 1.15; }
@@ -21,23 +19,45 @@
 .wh-list .us[aria-pressed="true"] span { color: var(--pg-ink); }
 .wh-list button:focus-visible { outline: 3px solid var(--pg-ink); outline-offset: -5px; }
 .wh figure { display: flex; flex-direction: column; min-width: 0; margin: 0; padding: clamp(16px, 1.5vw, 28px) var(--in); border-bottom: 1px solid var(--pg-ink); background: var(--pg-mint); }
-.wh figcaption { font-size: 17px; }
+.wh figcaption { font-size: clamp(20px, 1.75vw, 30px); letter-spacing: -0.03em; line-height: 1.2; }
 .wh figcaption b { font-weight: 500; }
+.wh figcaption em { font-style: normal; box-shadow: inset 0 -0.14em oklch(0.8 0.025 155); }
+.wh figure:has(ul[data-all]) em { box-shadow: inset 0 -0.14em var(--pg-mark); }
 .wh-app { width: 100%; max-width: 860px; margin: auto; padding-block: 8px; }
 /* the five drawings lie on each other. The one without color is always there, so a part only gains or loses its color. */
 .wh-app { display: grid; }
-.wh-app > div { grid-area: 1 / 1; opacity: 0; transition: opacity 260ms linear; }
+.wh-app > div { grid-area: 1 / 1; opacity: 0; transition: opacity 450ms ease; }
 .wh-app > div[data-on],
 .wh-app > div:nth-child(4) { opacity: 1; }
 .wh-app > div:nth-child(4) { order: -1; }
 .wh-list button,
-.wh figure li { transition: background-color 220ms var(--out), color 220ms var(--out); }
+.wh figure li { transition: background-color 450ms, color 450ms; }
 .wh figure ul { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 8px; }
 .wh figure li { display: flex; align-items: center; gap: 8px; color: var(--pg-ink-2); font-size: clamp(16px, 1.3vw, 20px); }
 .wh figure li[data-on] { color: var(--pg-ink); font-weight: 500; }
-.hm .wh figure li:not([data-on]) .tried { background: oklch(0.86 0.02 155); }
+.hm .wh figure li:not([data-on]) .tried { background: oklch(0.8 0.025 155); }
 @media (max-width: 860px) {
   .wh figure { order: -1; }
+}
+/* it holds still while scrolling goes through the tools: .stay is taller than the section by the length of that scroll.
+   A window lower than the board shows its end, so the last tool is always on the screen. On a phone, where the menu
+   scrolls away, the board stands at the top. */
+@media (prefers-reduced-motion: no-preference) and (scripting: enabled) and (min-width: 861px) and (min-height: 640px),
+  (prefers-reduced-motion: no-preference) and (scripting: enabled) and (max-width: 600px) and (min-height: 600px),
+  (prefers-reduced-motion: no-preference) and (scripting: enabled) and (max-width: 860px) and (min-height: 920px) {
+  .hm.stay::after { content: ""; display: block; height: 150vh; }
+  .hm.stay > section { position: sticky; top: min(0px, calc(100svh - 20px - var(--wh-end, 0px))); }
+}
+@media (max-width: 860px) {
+  .hm.stay > section { top: calc(20px - var(--wh-top, 20px)); }
+}
+/* a phone says what the chosen tool does above the picture, so the whole list fits under it */
+.hm .wh .wh-does { display: none; }
+@media (max-width: 600px) {
+  .wh .wh-say { display: none; }
+  .wh-list button { min-height: 48px; }
+  .wh figcaption b { display: block; }
+  .hm .wh .wh-does { display: block; min-height: 2.7em; margin-top: 6px; color: var(--pg-ink-2); font-size: 16px; line-height: 1.35; }
 }
 @media (max-width: 420px) {
   .wh figure li { flex-direction: column; gap: 4px; }
@@ -93,7 +113,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .wh-app > div,
-  .wh-by > i::after,
+  .wh-by > i,
   .wh-list button,
   .wh figure li { transition: none; }
 }

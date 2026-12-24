@@ -2,12 +2,16 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import LINKS from "@/constants/links";
 import { SPOKESPERSON } from "@/components/pages/case-studies/agentrail-facts";
-import { Board, Cell, Go, Section, Spec } from "@/components/stack/kit";
+import { Board, Go, Section, Spec } from "@/components/stack/kit";
 import { Explain, Watch } from "@/components/home/bridge/Explain";
+import { AgentChat } from "./AgentChat";
 import { CopyCommand } from "./CopyCommand";
 import { SqlBox } from "./SqlBox";
 import { Tools } from "./Tools";
+import { Tried } from "./Tried";
 import { Whole } from "./Whole";
+import { InOrder } from "./InOrder";
+import { Scene, type SceneName } from "./Scene";
 import { Shot, type ShotName } from "./Shot";
 import { INSTALL } from "./run.js";
 import "./sql-box.css";
@@ -15,7 +19,8 @@ import "./stack.css";
 
 /*
  * The home page, section by section, as plain HTML from the server. The
- * drawings are images; only the SQL box ([data-box]) needs a script. Every
+ * drawings are images; only the SQL box ([data-box]) and the questions under
+ * the chat need a script. Every
  * block has to make sense to somebody who reads only that block.
  */
 
@@ -25,15 +30,6 @@ const STEPS: { title: string; text: string; pic?: ShotName }[] = [
   { title: "We try your change there.", text: "If something breaks, only the copy breaks.", pic: "tried" },
   { title: "You see what broke.", text: "One message on GitHub, with a way to fix it." },
 ];
-
-/** A check mark or a cross in a circle, for something that was tried. */
-function Tried({ bad }: { bad?: boolean }) {
-  return (
-    <svg className={bad ? "tried bad" : "tried"} viewBox="0 0 16 16" role="img" aria-label={bad ? "Failed" : "Worked"}>
-      <path d={bad ? "M4 4l8 8M12 4l-8 8" : "M3 8.5l3.3 3.3L13 4.8"} />
-    </svg>
-  );
-}
 
 function Result({ bad, children }: { bad?: boolean; children: ReactNode }) {
   return (
@@ -87,12 +83,16 @@ export function FirstScreen() {
             </div>
             <div className="trust">
               <p>Trusted by</p>
-              <img src="/customers/agentrail-wordmark.svg" width={143} height={30} alt="Agentrail" />
-              <img src="/customers/heedeo-logo.png" width={124} height={38} alt="Heedeo" />
+              <a href="https://www.agentrail.co" target="_blank" rel="noopener">
+                <img src="/customers/agentrail-logo.svg" width={197} height={32} alt="Agentrail" />
+              </a>
+              <a href="https://heedeo.com" target="_blank" rel="noopener">
+                <img src="/customers/heedeo-logo.png" width={124} height={38} alt="Heedeo" />
+              </a>
             </div>
           </div>
         </div>
-        <ol className="steps4" aria-label="How it works">
+        <InOrder className="steps4" label="How it works">
           {STEPS.map(({ title, text, pic }, i) => (
             <li key={title}>
               <h2>
@@ -122,7 +122,7 @@ export function FirstScreen() {
               )}
             </li>
           ))}
-        </ol>
+        </InOrder>
       </section>
     </div>
   );
@@ -138,7 +138,7 @@ const MISSED: [string, string][] = [
 
 export function WhyNow() {
   return (
-    <div className="hm in">
+    <div className="hm in stay">
       <Section
         id="why"
         title="Other tools test part of your app. We test it all together."
@@ -166,13 +166,14 @@ export function WhyNow() {
   );
 }
 
-const PARTS: { name: string; text: string; more: string; href: string; pic: ShotName }[] = [
+const PARTS: { name: string; text: string; more: string; href: string; pic: SceneName; alt: string }[] = [
   {
     name: "Your pages",
     text: "AI agents sign in, click around and buy things, like a customer would. You get a video of what went wrong.",
     more: "How agents test",
     href: LINKS.agents,
     pic: "pages",
+    alt: "A robot beside a shop page. The green button to buy works.",
   },
   {
     name: "Your code",
@@ -180,6 +181,7 @@ const PARTS: { name: string; text: string; more: string; href: string; pic: Shot
     more: "What we look for",
     href: LINKS.securityChecks,
     pic: "code",
+    alt: "A robot beside a page of code with a key that somebody left in it.",
   },
   {
     name: "Your speed",
@@ -187,6 +189,7 @@ const PARTS: { name: string; text: string; more: string; href: string; pic: Shot
     more: "How speed is tested",
     href: LINKS.load,
     pic: "speed",
+    alt: "A robot and a crowd in front of three towers. One is much taller than the others.",
   },
   {
     name: "Your data",
@@ -194,6 +197,7 @@ const PARTS: { name: string; text: string; more: string; href: string; pic: Shot
     more: "How data changes are tested",
     href: LINKS.insights,
     pic: "data",
+    alt: "A robot beside a table of blocks that gets a new green column.",
   },
 ];
 
@@ -208,16 +212,18 @@ export function Parts() {
         <Board>
           {[PARTS.slice(0, 2), PARTS.slice(2)].map((row) => (
             <div className="two" key={row[0]!.name}>
-              {row.map(({ name, text, more, href, pic }) => (
+              {row.map(({ name, text, more, href, pic, alt }) => (
                 <article className="cell fit" key={name}>
                   <div>
-                    <h3>{name}</h3>
+                    <h3>
+                      {name} <Tried />
+                    </h3>
                     <p className="cell-text">{text}</p>
                     <p className="more">
                       <a href={href}>{more}</a>
                     </p>
                   </div>
-                  <Shot name={pic} sizes="(max-width: 860px) 88vw, 460px" />
+                  <Scene name={pic} alt={alt} />
                 </article>
               ))}
             </div>
@@ -245,44 +251,6 @@ export function OneTool() {
   );
 }
 
-const TESTERS: { name: string; text: string; more: string; href: string; shot: ShotName; alt: string }[] = [
-  {
-    name: "Tell an agent what to do.",
-    text: "“Invite a friend.” It does that on every change.",
-    more: "How to write a task",
-    href: LINKS.agents,
-    shot: "task",
-    alt: "An agent stands beside a web page with a form and a button.",
-  },
-  {
-    name: "Or let it look around.",
-    text: "It shows you where people get stuck.",
-    more: "How exploring works",
-    href: LINKS.exploration,
-    shot: "maze",
-    alt: "An agent finds its way through a maze to a green flag.",
-  },
-  {
-    name: "Then send a crowd.",
-    text: "Simulated people try it on old phones.",
-    more: "What the crowd finds",
-    href: LINKS.interface,
-    shot: "crowd",
-    alt: "A crowd of people with phones in front of a page of your app.",
-  },
-];
-
-/** One thing the agent did: whether it worked, what it was, and the tool it called. */
-function Call({ bad, tool, children }: { bad?: boolean; tool: string; children: ReactNode }) {
-  return (
-    <li className={bad ? "call bad" : "call"}>
-      <Tried bad={bad} />
-      <span>{children}</span>
-      <code>{tool}</code>
-    </li>
-  );
-}
-
 export function Agents() {
   return (
     <div className="hm in">
@@ -292,65 +260,7 @@ export function Agents() {
         title="AI writes your code. Let AI test it too."
         lead="Your coding agent can check its own work before it asks you to look. Other agents then use the app and try to break it."
       >
-        <Board>
-          <div className="two lean">
-            <Cell
-              title="Your coding agent checks first."
-              text="Connect Claude Code, Cursor or Codex once. It finds what broke and fixes it."
-            >
-              <Shot name="machine" alt="Code changes go into a machine with the Antifailure logo. One is turned away with a cross, the others leave with a check mark." sizes="(max-width: 860px) 88vw, 520px" />
-              <p className="more">
-                <a href={LINKS.mcp}>Connect your agent</a>
-              </p>
-            </Cell>
-            <figure className="chat">
-              <figcaption>
-                Example chat
-              </figcaption>
-              <ol>
-                <li className="you">Is this change safe to ship?</li>
-                <Call tool="start_environment">Copied your app</Call>
-                <Call bad tool="rehearse_migration_safety">
-                  Tried the change. <b>Checkout stops.</b>
-                </Call>
-                <li>Not yet. I’ll do it in small steps, so nobody has to wait.</li>
-                <li className="edit">
-                  <p>
-                    Edited <b>orders.sql</b>
-                  </p>
-                  <code>
-                    <del>ALTER COLUMN total_cents TYPE bigint;</del>
-                    <ins>ADD COLUMN total_cents_new bigint;</ins>
-                  </code>
-                </li>
-                <Call tool="rehearse_migration_safety">
-                  Tried it again. <b>Safe to ship.</b>
-                </Call>
-              </ol>
-              <div className="type" aria-hidden="true">
-                <span>Ask your agent</span>
-                <svg viewBox="0 0 32 32">
-                  <circle cx="16" cy="16" r="16" />
-                  <path d="M16 23V10M10 15.5L16 9.5l6 6" />
-                </svg>
-              </div>
-            </figure>
-          </div>
-          <div className="three">
-            {TESTERS.map(({ name, text, more, href, shot, alt }) => (
-              <article className="cell tester" key={name}>
-                <div>
-                  <h3>{name}</h3>
-                  <p className="cell-text">{text}</p>
-                  <p className="more">
-                    <a href={href}>{more}</a>
-                  </p>
-                </div>
-                <Shot name={shot} alt={alt} sizes="(max-width: 860px) 88vw, 300px" />
-              </article>
-            ))}
-          </div>
-        </Board>
+        <AgentChat />
       </Section>
     </div>
   );
@@ -368,9 +278,8 @@ export function TryIt() {
               is one of them. It stays in your browser.
             </p>
           </div>
-          <Shot
-            name="queue"
-            sizes="(max-width: 860px) 92vw, 720px"
+          <Scene
+            name="line"
             alt="A long line of customers waiting at a closed door. The orders table is behind it."
           />
         </div>
@@ -382,7 +291,7 @@ export function TryIt() {
   );
 }
 
-const FITS: { name: string; text: string; shot: ShotName; alt: string; with: [string, string][] }[] = [
+const FITS: { name: string; text: string; shot: SceneName; alt: string; with: [string, string][] }[] = [
   {
     name: "Your GitHub",
     text: "Every change passes the gate before it joins your app. Our GitHub App sets it up for you.",
@@ -401,7 +310,7 @@ const FITS: { name: string; text: string; shot: ShotName; alt: string; with: [st
     name: "Your database",
     text: "Your real data goes in. A safe copy with made-up names comes out.",
     shot: "database",
-    alt: "Data moving from one database into a copy of it, changing color on the way.",
+    alt: "A white database, and its finished green copy beside it.",
     with: [["Postgres", "postgresql"], ["ClickHouse", "clickhouse"], ["MySQL", "mysql"], ["Supabase", "supabase"], ["Prisma", "prisma"], ["Drizzle", "drizzle"], ["Rails", "rubyonrails"], ["Django", "django"]],
   },
   {
@@ -434,7 +343,7 @@ export function WorksWith() {
                       ))}
                     </ul>
                   </div>
-                  <Shot name={shot} alt={alt} sizes="(max-width: 860px) 88vw, 460px" />
+                  <Scene name={shot} alt={alt} />
                 </article>
               ))}
             </div>
@@ -470,9 +379,8 @@ export function Cost() {
         <div className="head">
           <h2>Cheaper than one bad release.</h2>
           <p>Start free on your own machines. Pay when the whole team needs it.</p>
-          <Shot
-            name="cheaper"
-            sizes="(max-width: 860px) 88vw, 400px"
+          <Scene
+            name="pile"
             alt="A small stack of money next to a huge pile of broken blocks."
           />
         </div>

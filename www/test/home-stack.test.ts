@@ -136,9 +136,34 @@ describe('the home page', () => {
     // [data-pic] is what makes StackMotion download three.js
     for (const file of ['sections.tsx', 'Shot.tsx']) assert.doesNotMatch(source(STACK + file), /data-pic=/)
     const names = [...source(`${STACK}Shot.tsx`).matchAll(/^  (\w+): \d+,$/gm)].map((m) => m[1]!)
-    assert.equal(names.length, 68)
+    assert.equal(names.length, 78)
     for (const name of names)
       for (const width of [720, 1400]) assert.ok(existsSync(here(`public/home/drawings/${name}-${width}.webp`)), `${name}-${width}`)
+  })
+
+  it('has three questions under the chat, and no word there that only an engineer knows', () => {
+    const chat = source(`${STACK}AgentChat.tsx`)
+    assert.equal([...chat.matchAll(/^    ask: "/gm)].length, 3)
+    const words = [...chat.matchAll(/(?:ask|title|text|result|doing|said): "([^"]+)"/g)].map((m) => m[1]!)
+    assert.ok(words.length > 60)
+    for (const text of words) assert.doesNotMatch(text, /_|migration|deploy|rehearse|schema|query|latency|\bship\b/i, text)
+  })
+
+  it('leads from the logo of each customer to its website', () => {
+    const sections = source(`${STACK}sections.tsx`)
+    for (const [site, logo] of [['https://www.agentrail.co', 'agentrail-logo.svg'], ['https://heedeo.com', 'heedeo-logo.png']])
+      assert.match(sections, new RegExp(`<a href="${site}"[^>]*>\\s*<img src="/customers/${logo}"`))
+    assert.ok(existsSync(here('public/customers/agentrail-logo.svg')))
+  })
+
+  it('ships the drawings that move', () => {
+    const names = [...source(`${STACK}Scene.tsx`).matchAll(/^  (\w+): (\d+),/gm)]
+    assert.equal(names.length, 10)
+    for (const [, name, height] of names) {
+      const svg = source(`public/home/scenes/${name}.svg`)
+      assert.match(svg, new RegExp(`^<svg [^>]*height="${height}"`))
+      assert.doesNotMatch(svg, /<script|\son\w+=/)
+    }
   })
 
   it('asks for a demo first, on every page that asks for something', () => {

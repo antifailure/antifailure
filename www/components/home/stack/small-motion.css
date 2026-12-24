@@ -1,0 +1,154 @@
+/* Small, quiet movements. Each one plays once, when somebody gets to it, and then stands still: Scene.tsx marks the
+   element "wait", then "go". One thing moves in a drawing, and nothing bounces. */
+.hm { --soft: cubic-bezier(0.25, 0.6, 0.25, 1); }
+.hm .scene { display: grid; }
+.hm .scene > * { grid-area: 1 / 1; width: 100%; height: auto; }
+.hm .scene > svg { display: block; overflow: visible; }
+.hm .scene:is([data-live="yes"], [data-play="wait"]:not([data-live])) > img { opacity: 0; }
+
+/* blocks come down one after another. --n is the place in the order */
+.scene[data-play="wait"] .drop { opacity: 0; }
+.scene[data-play="go"] .drop { animation: sm-drop 650ms calc(var(--late, 0ms) + 200ms + var(--n) * 55ms) var(--soft) backwards; }
+@keyframes sm-drop { from { opacity: 0; transform: translateY(-110px); } }
+
+/* customers walk up, and then the door comes down in front of them */
+.scene[data-play="wait"] .shut { transform: translateY(-100%); }
+.scene[data-play="wait"] .walk { transform: translate(var(--far, -100px), var(--low, 35px)); }
+.scene[data-play="go"] .walk { animation: sm-walk 1400ms calc(var(--late, 0ms) + var(--n) * 60ms) var(--soft) backwards; }
+.scene[data-move="speed"][data-play="go"] .walk { animation-name: sm-arrive; }
+.scene[data-play="go"] .shut { animation: sm-shut 1300ms 700ms cubic-bezier(0.45, 0, 0.35, 1) backwards; }
+.scene .shut { transform-box: fill-box; }
+@keyframes sm-walk { from { transform: translate(var(--far, -100px), var(--low, 35px)); } }
+@keyframes sm-arrive { from { opacity: 0; transform: translate(-58px, 20px); } }
+@keyframes sm-shut { from { transform: translateY(-100%); } }
+
+/* Two boards of four boxes. On a wide screen their drawings start together and take turns, 1 to 4: --late is when a
+   box has its turn, and it is tinted for that long. On a phone each box starts when it is reached. */
+.hm.in .fit > .scene { width: 100%; height: auto; max-width: 300px; margin-inline: auto; }
+.hm.in .fit > .scene:is([data-move="github"], [data-move="database"]) { max-width: 350px; }
+.hm.in .fit > .scene:is([data-move="machines"], [data-move="agent"]) { max-width: 316px; }
+@media (min-width: 1181px) and (max-width: 1380px) { .hm.in .fit > .scene.scene { max-width: 246px; } }
+@media (min-width: 600px) and (max-width: 860px) { .hm.in .fit > .scene.scene { max-width: 270px; } }
+@media (max-width: 599px) { .hm.in .fit > .scene.scene { max-width: 232px; } }
+#parts .fit { --late: 2000ms; --end: 4300ms; }
+#fits .fit { --late: 200ms; }
+@media (min-width: 861px) {
+  #parts .fit { --end: 7000ms; }
+  #parts .two > :nth-child(2) { --late: 3000ms; }
+  #parts .two + .two > :nth-child(1) { --late: 4000ms; }
+  #parts .two + .two > :nth-child(2) { --late: 5000ms; }
+  #fits .two > :nth-child(2) { --late: 1400ms; }
+  #fits .two + .two > :nth-child(1) { --late: 2600ms; }
+  #fits .two + .two > :nth-child(2) { --late: 4600ms; }
+  .fit:has(.scene[data-play="go"]) { animation: sm-turn 1500ms var(--late) ease-in-out; }
+}
+@keyframes sm-turn { 25%, 70% { background-color: var(--pg-mint); } }
+
+/* four robots say hi together in the middle, step aside together, and then each shows its part. At the end every name
+   has its check, and all four blink */
+.hm #parts h3 .tried { display: inline-block; margin-left: 4px; vertical-align: 0.08em; }
+.fit:has(.scene[data-play="wait"]) .tried { opacity: 0; }
+.fit:has(.scene[data-play="go"]) h3 .tried { animation: sm-show 400ms calc(var(--late) + 1500ms) backwards; }
+.scene :is(.eyes, .found) { transform-box: fill-box; transform-origin: 50% 50%; }
+.scene .arm { transform-box: fill-box; transform-origin: 50% 12%; }
+.scene[data-play="wait"] :is(.base, .lit, .found, .fill, .line, .join) { opacity: 0; }
+.scene[data-play="wait"] .bot { transform: translate(339px, -119px); }
+.scene[data-play="go"] .bot { animation: sm-aside 800ms 1250ms cubic-bezier(0.45, 0, 0.35, 1) backwards; }
+.scene[data-play="go"] .arm { animation: sm-hey 1200ms 150ms ease-in-out; }
+.scene[data-play="go"] .eyes { animation: sm-blink 260ms var(--end); }
+.scene[data-play="go"] .base { animation: sm-rise 500ms var(--late) var(--soft) backwards; }
+.scene[data-move="speed"] { --far: -58px; --low: 20px; }
+.scene[data-play="wait"] .point { transform: translate(120px, 190px); }
+.scene[data-play="go"] .point { animation: sm-point 1100ms calc(var(--late) + 250ms) var(--soft) backwards; }
+.scene[data-play="go"] .lit { animation: sm-show 400ms calc(var(--late) + 1150ms) backwards; }
+.scene[data-play="go"] .scan { animation: sm-scan 1300ms calc(var(--late) + 250ms) ease-in-out; }
+.scene[data-play="go"] .found { animation: sm-found 500ms calc(var(--late) + 1150ms) var(--soft) backwards; }
+@keyframes sm-aside { from { transform: translate(339px, -119px); } }
+@keyframes sm-hey {
+  0%, 100% { transform: none; }
+  30%, 70% { transform: rotate(155deg); }
+  50% { transform: rotate(122deg); }
+}
+@keyframes sm-rise { from { opacity: 0; transform: translateY(26px); } }
+@keyframes sm-point { from { transform: translate(120px, 190px); } }
+@keyframes sm-show { from { opacity: 0; } }
+@keyframes sm-scan {
+  0% { opacity: 0; transform: none; }
+  15%, 80% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(225px); }
+}
+@keyframes sm-found { from { opacity: 0; transform: scale(0.8); } }
+@keyframes sm-blink { 50% { transform: scaleY(0.12); } }
+
+/* what you have: a change goes through the gate and joins the line, code gets written, blocks move from one database
+   into its copy, servers stack up */
+.scene[data-play="wait"] .pass { transform: translate(-652px, 228px); }
+.scene[data-play="go"] .pass { animation: sm-pass 1500ms var(--late) cubic-bezier(0.4, 0, 0.4, 1) backwards; }
+.scene[data-play="go"] .join { animation: sm-join 700ms calc(var(--late) + 1450ms) var(--soft) backwards; }
+.scene[data-play="go"] .line { animation: sm-show 350ms calc(var(--late) + 200ms + var(--n) * 260ms) backwards; }
+.scene[data-play="go"] .type { animation: sm-type 260ms calc(var(--late) + 100ms) 6 ease-in-out; }
+.scene[data-play="go"] .flow { animation: sm-air 2300ms var(--late), sm-flow 460ms var(--late) 5 linear; }
+.scene[data-play="go"] .fill { animation: sm-show 700ms calc(var(--late) + var(--n) * 650ms) backwards; }
+@keyframes sm-pass { from { transform: translate(-652px, 228px); } }
+@keyframes sm-join { from { opacity: 0; transform: translate(-151px, -135px); } }
+@keyframes sm-type { 50% { transform: translateY(12px); } }
+@keyframes sm-air { 0%, 100% { opacity: 0; } 12%, 85% { opacity: 1; } }
+@keyframes sm-flow { from { transform: translate(var(--x), var(--y)); } }
+
+/* the robot on "Explain like I'm 5" stands in the button from head to feet. It waves and says hi: once, and when
+   somebody points at it */
+.hello { position: relative; flex: none; align-self: flex-end; width: 32px; margin-top: -14px; }
+.hm .hello svg { display: block; width: 100%; height: auto; overflow: visible; }
+.hello .arm { transform-box: fill-box; transform-origin: 50% 12%; }
+.hello .eyes { transform-box: fill-box; transform-origin: 50% 50%; }
+.hello i { position: absolute; left: 82%; bottom: calc(100% - 9px); padding: 2px 9px 3px; border: 1px solid var(--pg-ink); border-radius: 11px 11px 11px 2px; background: var(--pg-paper); color: var(--pg-ink); font-size: 14px; font-style: normal; font-weight: 500; line-height: 1.15; letter-spacing: 0; opacity: 0; transform-origin: 0 100%; pointer-events: none; }
+@media (max-width: 599px) {
+  .hm .front .acts { row-gap: 24px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hello .arm { animation: sm-wave 2000ms 700ms ease-in-out; }
+  .hello .eyes { animation: sm-blink 260ms 2900ms; }
+  .hello i { animation: sm-hi 2900ms 900ms; }
+}
+/* the first greeting stays in the list, or it would play again when the pointer leaves */
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  .go:hover .hello .arm { animation: sm-wave 2000ms 700ms ease-in-out, sm-wave-again 1800ms ease-in-out; }
+  .go:hover .hello i { animation: sm-hi 2900ms 900ms, sm-hi-again 300ms var(--soft) forwards; }
+}
+@keyframes sm-wave {
+  0%, 100% { transform: none; }
+  25%, 55% { transform: rotate(158deg); }
+  40%, 72% { transform: rotate(125deg); }
+}
+@keyframes sm-wave-again {
+  0%, 100% { transform: none; }
+  25%, 55% { transform: rotate(158deg); }
+  40%, 72% { transform: rotate(125deg); }
+}
+@keyframes sm-hi {
+  0% { opacity: 0; transform: scale(0.6); }
+  12%, 88% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: none; }
+}
+@keyframes sm-hi-again {
+  from { opacity: 0; transform: scale(0.6); }
+  to { opacity: 1; transform: none; }
+}
+
+/* the four steps on the first screen, in order: the one whose turn it is stands in front (InOrder.tsx) */
+.hm .steps4 > li { position: relative; transition: background-color 500ms; }
+.hm .steps4 > li > * { transition: opacity 500ms; }
+.hm .steps4 h2 { -webkit-text-stroke: 0 currentcolor; transition: opacity 500ms, -webkit-text-stroke-width 500ms; }
+.hm .steps4[data-order] > li:not([data-now]) > * { opacity: 0.42; }
+.hm .steps4 > li[data-now] { background: var(--pg-paper); }
+.hm .steps4 > li[data-now] h2 { -webkit-text-stroke-width: 0.028em; }
+.hm .steps4 > li::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 4px; background: var(--pg-mark); transform: scaleX(0); transform-origin: 0 50%; }
+.hm .steps4 > li[data-now]::before { transform: none; }
+@media (min-width: 600px) {
+  .hm .steps4 > li[data-now]::before { animation: sm-fill 2000ms linear; }
+}
+@keyframes sm-fill { from { transform: scaleX(0); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .scene *, .hello * { animation: none !important; }
+}

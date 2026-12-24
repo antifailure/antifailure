@@ -1428,9 +1428,6 @@
 .hm .chat .type span {
   color: var(--pg-ink-2);
 }
-.hm .chat b {
-  font-weight: 500;
-}
 .hm .chat ol {
   display: flex;
   flex: 1;
@@ -1445,51 +1442,10 @@
   border-radius: 18px 18px 4px;
   background: oklch(0.89 0.065 152);
 }
-.hm .chat code {
-  font-family: var(--pg-mono);
-  font-size: 14px;
-}
 .hm .chat .call {
   display: flex;
   align-items: center;
   gap: 10px;
-}
-.hm .chat .bad b {
-  color: oklch(0.5 0.18 33);
-}
-.hm .chat .call code {
-  overflow: hidden;
-  margin-left: auto;
-  color: var(--pg-ink-2);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.hm .chat .edit {
-  background: var(--pg-paper);
-  border: 1px solid var(--pg-line-2);
-  border-radius: 8px;
-  overflow: hidden;
-}
-.hm .chat .edit p {
-  padding: 6px 14px;
-  font-size: 15px;
-}
-.hm .chat :is(del, ins) {
-  display: block;
-  padding: 3px 14px;
-  text-decoration: none;
-}
-.hm .chat del {
-  background: oklch(0.93 0.04 30);
-}
-.hm .chat ins {
-  background: oklch(0.93 0.06 150);
-}
-.hm .chat del::before {
-  content: "\2212\00a0";
-}
-.hm .chat ins::before {
-  content: "+\00a0";
 }
 .hm .chat .type {
   background: var(--pg-paper);
@@ -1527,17 +1483,6 @@
   .hm .chat figcaption {
     position: static;
     padding: 14px var(--in) 0;
-  }
-  .hm .chat .call {
-    flex-wrap: wrap;
-    row-gap: 0;
-  }
-  .hm .chat .call span {
-    flex: 1;
-  }
-  .hm .chat .call code {
-    flex-basis: 100%;
-    padding-left: 30px;
   }
 }
 @media (min-width: 1200px) {
@@ -1795,9 +1740,6 @@
     max-width: 440px;
     margin-inline: 0;
   }
-  .hm .chat .call code {
-    letter-spacing: -0.04em;
-  }
 }
 @media (min-width: 861px) and (max-width: 1199px) {
   .hm .tester > .shot {
@@ -1830,10 +1772,17 @@
 }
 .hm .front .trust img {
   width: auto;
-  height: 17px;
+  height: 20px;
   filter: grayscale(1) brightness(0);
 }
-.hm .front .trust img + img {
+.hm .front .trust a {
+  display: block;
+  transition: opacity 150ms;
+}
+.hm .front .trust a:hover {
+  opacity: 0.6;
+}
+.hm .front .trust a + a img {
   height: 25px;
 }
 @media (min-width: 560px) {
@@ -1849,51 +1798,24 @@
     border-left: 1px solid var(--pg-line-2);
   }
 }
-/* "Explain like I'm 5" speaks up once, when the page opens, and is quiet from then on */
 .hm .front .go.simple {
   gap: 8px;
   background: oklch(0.93 0.05 153);
 }
-.hm .front .go.simple img {
-  width: auto;
-  height: 24px;
-}
 .hm .front .go.simple:hover {
   background: var(--pg-mark);
 }
-@media (prefers-reduced-motion: no-preference) {
-  .hm .front .go.simple {
-    animation: hm-hello 5s 700ms var(--out) 1 backwards;
-  }
-}
-@keyframes hm-hello {
-  0% {
-    transform: none;
-    background: oklch(0.93 0.05 153);
-  }
-  5% {
-    transform: translateY(-9px) rotate(-1.5deg);
-    background: var(--pg-mark);
-  }
-  10% {
-    transform: none;
-  }
-  14% {
-    transform: translateY(-4px);
-  }
-  18%,
-  80% {
-    transform: none;
-    background: var(--pg-mark);
-  }
-  100% {
-    background: oklch(0.93 0.05 153);
-  }
-}
-/* the three buttons keep to one line beside the steps, and the first two on the smallest phones */
+/* the three buttons keep to one line beside the steps, robot and all, and the first two on the smallest phones */
 @media (min-width: 1100px) and (max-width: 1260px) {
-  .hm .front .go.simple img {
-    display: none;
+  .hm .front .acts {
+    gap: 5px;
+  }
+  .hm .front .go {
+    padding-inline: 10px;
+    font-size: 14px !important;
+  }
+  .hm .front .go.simple {
+    gap: 5px;
   }
 }
 @media (max-width: 359px) {

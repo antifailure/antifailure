@@ -70,6 +70,17 @@ const SIZE = {
   conLock: 952,
   secLetter: 788,
   secMail: 911,
+  // the steps of the three tests under the example chat
+  appCopy: 975,
+  updateFrozen: 1096,
+  updateFixed: 1096,
+  updateSafe: 1096,
+  payStuck: 1093,
+  payFixed: 1093,
+  payDone: 1093,
+  crowdStuck: 1071,
+  crowdFixed: 1071,
+  crowdFlows: 1071,
 } as const;
 
 export type ShotName = keyof typeof SIZE;

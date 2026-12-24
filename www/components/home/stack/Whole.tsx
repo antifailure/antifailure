@@ -47,79 +47,95 @@ const TOOLS: { name: string; does: string; by: [string, string][]; checks: strin
 ];
 const US = TOOLS.length - 1;
 
-const REST = 1300; // how long each tool stays for somebody who has stopped scrolling
+const REST = 2200; // how long each tool stays where the section cannot hold still
+const TURN = 0.18; // the share of the scrolling that belongs to each tool; Antifailure gets what is left
+
+/** Where the section stands while it holds still, how much scrolling it takes, and how much of that is behind. */
+function hold(section: HTMLElement) {
+  const style = getComputedStyle(section);
+  const around = section.parentElement!.getBoundingClientRect();
+  const length = around.height - section.offsetHeight;
+  if (style.position !== "sticky" || length < 200) return null;
+  const top = parseFloat(style.top) || 0;
+  return { length, start: around.top - top, done: (top - around.top) / length };
+}
 
 /**
- * The stack on one side, the app on the other: what the chosen tool checks is in color. Scrolling goes through the
- * tools one by one and back again, and ends with the one that checks everything. Somebody who stops gets the rest at
- * reading speed, and a press on a tool holds it until the next scroll. With reduced motion only a press changes it.
+ * The stack on one side, the app on the other: what the chosen tool checks is in color. The section holds still while
+ * scrolling goes through the tools one by one and back again (.stay in whole.css), so nobody scrolls past the answer:
+ * they check a part, Antifailure checks all of it. A press on a tool goes to its place in the scrolling. A window too
+ * small to hold it plays the tools at reading speed, and with reduced motion only a press changes it.
  */
 export function Whole() {
   const [shown, setAt] = useState(US);
-  const figure = useRef<HTMLElement>(null);
+  const board = useRef<HTMLDivElement>(null);
+  const still = useRef(false);
   const held = useRef(false);
+  const now = useRef(US);
   useEffect(() => {
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const el = figure.current!;
-    let now = US;
-    let at = US; // where it is between two tools: it follows the scroll with the ease of the tools section below
-    let went = 0; // how far standing still has taken it
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      still.current = true;
+      return;
+    }
+    const el = board.current!;
+    const section = el.closest("section")!;
     let changed = 0;
-    let scrolled = performance.now();
-    let turn = scrollY; // where the scroll last turned round
     let raf = 0;
-    let last = 0;
+    const show = (next: number, time: number) => {
+      if (next === now.current) return;
+      now.current = next;
+      changed = time;
+      setAt(next);
+    };
     const tick = (time: number) => {
       raf = 0;
-      const dt = Math.min(0.05, (time - last) / 1000);
-      last = time;
-      if (held.current) return;
+      const at = hold(section);
+      if (at) return show(at.done >= TURN * US ? US : Math.max(0, Math.floor(at.done / TURN)), time);
       const box = el.getBoundingClientRect();
-      const middle = (box.top + box.bottom) / 2 / innerHeight;
-      const byScroll = Math.min(US, Math.max(0, Math.floor(((0.8 - middle) / 0.36) * TOOLS.length)));
-      const whole = box.top >= 0 && box.bottom <= innerHeight + 20;
-      if (whole && !document.hidden && time - scrolled > REST && time - changed > REST) went = Math.min(US, now + 1);
-      const to = Math.max(byScroll, went);
-      // out of sight below it starts over; near the top it is already with the last one, however fast somebody came
-      if (box.top > innerHeight) at = went = 0;
-      else if (middle < 0.3) at = US;
-      else at += (to - at) * (1 - Math.exp(-dt * 7));
-      if (Math.abs(to - at) < 0.02) at = to;
-      const next = Math.round(at);
-      if (next !== now) {
-        now = next;
-        changed = time;
-        setAt(next);
-      }
-      if (box.top <= innerHeight && box.bottom > 0 && (at !== to || (whole && now < US))) raf = requestAnimationFrame(tick);
-    };
-    const wake = () => {
-      if (raf) return;
-      last = performance.now();
-      raf = requestAnimationFrame(tick);
-    };
-    const scroll = () => {
-      scrolled = performance.now();
-      held.current = false;
-      if (scrollY > turn) turn = scrollY;
-      else if (turn - scrollY > 60) {
-        went = 0;
-        turn = scrollY;
-      }
+      if (box.top > innerHeight || box.bottom < 0) held.current = false; // a press counts until the board is out of sight
+      if (held.current) return;
+      if (box.top > innerHeight) return show(0, time);
+      if (box.bottom < 0 || now.current === US) return;
+      if (box.top < innerHeight * 0.6 && time - changed > REST && !document.hidden) show(now.current + 1, time);
       wake();
     };
-    wake();
-    addEventListener("scroll", scroll, { passive: true });
+    const wake = () => {
+      raf ||= requestAnimationFrame(tick);
+    };
+    const measure = () => {
+      const box = el.getBoundingClientRect();
+      const from = section.getBoundingClientRect().top;
+      section.style.setProperty("--wh-top", `${Math.round(box.top - from)}px`);
+      section.style.setProperty("--wh-end", `${Math.round(box.bottom - from)}px`);
+      wake();
+    };
+    const size = new ResizeObserver(measure);
+    size.observe(section);
+    addEventListener("scroll", wake, { passive: true });
     addEventListener("resize", wake);
     return () => {
       cancelAnimationFrame(raf);
-      removeEventListener("scroll", scroll);
+      size.disconnect();
+      removeEventListener("scroll", wake);
       removeEventListener("resize", wake);
     };
   }, []);
-  const { name, checks } = TOOLS[shown]!;
+  const press = (i: number) => {
+    const at = still.current ? null : hold(board.current!.closest("section")!);
+    if (!at) {
+      held.current = true;
+      now.current = i;
+      setAt(i);
+      return;
+    }
+    const share = i === US ? (1 + TURN * US) / 2 : TURN * (i + 0.5);
+    // while it holds still nothing on the screen moves, so there is nothing to scroll smoothly
+    const inside = at.done >= 0 && at.done <= 1;
+    scrollTo({ top: scrollY + at.start + share * at.length, behavior: inside ? "instant" : "smooth" });
+  };
+  const { name, does, checks } = TOOLS[shown]!;
   return (
-    <div className="wh">
+    <div className="wh" ref={board}>
       <div className="wh-list" role="group" aria-label="What each tool checks">
         {TOOLS.map((tool, i) => (
           <button
@@ -127,10 +143,7 @@ export function Whole() {
             type="button"
             className={i === US ? "us" : undefined}
             aria-pressed={i === shown}
-            onClick={() => {
-              held.current = true;
-              setAt(i);
-            }}
+            onClick={() => press(i)}
           >
             <span className="wh-top">
               <b>{tool.name}</b>
@@ -145,14 +158,18 @@ export function Whole() {
                 </span>
               )}
             </span>
-            <span>{tool.does}</span>
+            <span className="wh-say">{tool.does}</span>
           </button>
         ))}
       </div>
-      <figure ref={figure}>
+      <figure>
         <figcaption data-cms-skip>
-          What <b>{shown === US ? name : name.toLowerCase()}</b> {shown === US ? "checks, all together" : name.endsWith("s") ? "check" : "checks"}
+          <b>{name}</b> {name.endsWith("s") ? "check" : "checks"}{" "}
+          <em>{shown === US ? "all 4 parts, together" : `${checks.length} of 4 parts`}</em>
         </figcaption>
+        <p className="wh-does" data-cms-skip>
+          {does}
+        </p>
         <div className="wh-app">
           {TOOLS.map((tool, i) => (
             <div key={tool.name} data-on={i === shown || undefined}>
@@ -164,7 +181,7 @@ export function Whole() {
           {PARTS.map((part) => (
             <li key={part} data-on={checks.includes(part) || undefined}>
               <svg className="tried" viewBox="0 0 16 16" role="img" aria-label={checks.includes(part) ? "Checked" : "Not checked"}>
-                <path d={checks.includes(part) ? "M3 8.5l3.3 3.3L13 4.8" : "M4 8h8"} />
+                <path d={checks.includes(part) ? "M3 8.5l3.3 3.3L13 4.8" : "M4.5 4.5l7 7M11.5 4.5l-7 7"} />
               </svg>
               {part}
             </li>

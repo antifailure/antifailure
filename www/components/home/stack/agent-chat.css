@@ -1,0 +1,213 @@
+/* The chat with the three questions, and the boxes around it that show the test. What a box says otherwise stays in
+   its place underneath, so nothing on the page moves when a question is asked. */
+.hm .chat .talks {
+  display: grid;
+  flex: 1;
+}
+.hm .chat .talks > ol {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.hm [data-asked] .chat .before,
+.hm [data-asked] .cell:not(.step) > :not(.step) {
+  visibility: hidden;
+}
+.hm .chat figcaption button {
+  margin-left: 14px;
+  color: var(--pg-ink);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+
+/* an answer is four short lines, each there once its step begins */
+.hm .chat .talks > ol {
+  justify-content: flex-start;
+  gap: clamp(12px, 1.2vw, 18px);
+  padding-block: 14px 26px;
+  font-size: 19px;
+}
+.hm .chat .you {
+  margin-bottom: 4px;
+  font-size: 16px;
+}
+.hm .chat .call {
+  gap: 12px;
+}
+.hm .chat .now .call {
+  animation: ask-line 280ms var(--out) backwards;
+}
+/* it keeps its place, so no line moves when the next one comes */
+.hm .chat .now .call[data-later] {
+  visibility: hidden;
+  animation: none;
+}
+.hm .chat .bad span {
+  color: oklch(0.5 0.18 33);
+}
+.hm .chat .call:nth-child(5) .tried + span {
+  font-weight: 500;
+}
+@keyframes ask-line {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.hm .busy {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--pg-ink-3);
+  border-radius: 50%;
+}
+
+.hm .chat .type[data-typing] {
+  border-color: var(--pg-ink);
+}
+.hm .chat .type[data-typing] span {
+  color: var(--pg-ink);
+}
+.hm .chat .type {
+  margin-bottom: 8px;
+  padding-block: 3px;
+}
+.hm .chat .asks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 var(--in) 14px;
+}
+.hm .chat .asks button {
+  flex: 1 1 auto;
+  min-height: 34px;
+  padding: 4px 14px;
+  border: 1px solid var(--pg-line-2);
+  border-radius: 12px;
+  background: var(--pg-paper);
+  color: var(--pg-ink);
+  font: inherit;
+  font-size: 15px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms, border-color 150ms;
+}
+.hm .chat .asks button:hover {
+  border-color: var(--pg-ink);
+}
+.hm .chat .asks button[aria-pressed="true"] {
+  border-color: var(--pg-ink);
+  background: oklch(0.89 0.065 152);
+}
+.hm .chat :is(.asks, figcaption) button:focus-visible {
+  outline: 2px solid var(--pg-ink);
+  outline-offset: 2px;
+}
+.hm .chat .said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* under each other on a phone, so each keeps its whole question */
+@media (max-width: 599px) {
+  .hm .chat .asks {
+    flex-direction: column;
+  }
+  .hm .chat .asks button {
+    min-height: 44px;
+  }
+}
+
+/* a box as one step of the test */
+.hm :is(.lean, .three) > .cell {
+  position: relative;
+}
+.hm.in .cell.step {
+  position: absolute;
+  inset: 0;
+  align-self: stretch;
+  border: 0;
+  background: var(--pg-paper);
+  transition: background-color 250ms;
+  animation: ask-box 250ms var(--out) backwards;
+}
+.hm.in .cell.step[data-state="now"] {
+  background: oklch(0.955 0.035 155);
+}
+@keyframes ask-box {
+  from {
+    opacity: 0;
+  }
+}
+.hm .step .result {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  font-size: 16px;
+}
+.hm .step[data-state="done"] .result {
+  font-weight: 500;
+}
+.hm .step[data-state="done"] .result.bad {
+  color: oklch(0.5 0.18 33);
+}
+.hm .step[data-state="now"] .busy {
+  border-color: var(--pg-ink);
+}
+.hm .step .art {
+  position: relative;
+  min-width: 0;
+}
+.hm .step .art .shot {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+/* the color comes in from the left for as long as the step takes */
+.hm .step .art .shot.lit {
+  position: absolute;
+  inset: 0;
+  filter: none;
+  opacity: 1;
+  clip-path: inset(0 100% 0 0);
+  transition: clip-path linear;
+  transition-duration: inherit;
+}
+.hm .step:not([data-state="next"]) .art .shot.lit {
+  clip-path: inset(0);
+}
+.hm .lean .step .art {
+  flex: 1 1 0;
+  min-height: 0;
+  margin-top: 12px;
+}
+.hm .three .step .art {
+  height: 100%;
+  min-height: 0;
+}
+@media (max-width: 1199px) {
+  .hm.in .three .cell.step {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+}
+@media (min-width: 1200px) {
+  .hm.in .three .cell.step {
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hm .chat .now .call,
+  .hm.in .cell.step {
+    animation: none !important;
+  }
+  .hm .step .art .shot.lit {
+    transition: none;
+  }
+}
