@@ -577,6 +577,12 @@ func (b *DockerBuilder) stream(r io.Reader, progress func(string)) ([]string, er
 // blocks that terminate it and writing the new entries in their place. Copying
 // every entry through a fresh writer would be correct and would also copy a
 // gigabyte of context to add four hundred bytes.
+//
+// So only the new entries are built, and the stored archive is read where it
+// lies, followed by them. It used to be written into a new buffer first, which
+// was the copy this is here to avoid, and the buffer then grew to take the
+// entries: a 32 MiB context allocated 100 MiB to gain one Dockerfile, on every
+// attempt the builder made.
 func (c *Context) tarWith(extra map[string]string) io.Reader {
 	if len(extra) == 0 {
 		return c.Tar()
@@ -587,7 +593,6 @@ func (c *Context) tarWith(extra map[string]string) io.Reader {
 		body = body[:len(body)-terminator]
 	}
 	var buf bytes.Buffer
-	buf.Write(body)
 	tw := tar.NewWriter(&buf)
 	for _, name := range sortedKeys(extra) {
 		content := extra[name]
@@ -608,7 +613,7 @@ func (c *Context) tarWith(extra map[string]string) io.Reader {
 	if err := tw.Close(); err != nil {
 		return failingReader{err}
 	}
-	return bytes.NewReader(buf.Bytes())
+	return io.MultiReader(bytes.NewReader(body), &buf)
 }
 
 type failingReader struct{ err error }
