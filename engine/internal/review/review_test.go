@@ -115,6 +115,8 @@ func TestReview_EmptyReviewIsNoFindingAndNoError(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, res.Findings, "an empty array is the model looking and finding nothing")
 	require.Empty(t, res.Notes, "an empty review is not a note; it is the common clean outcome")
+	require.True(t, res.Answered, "the model was asked and its answer was read, so this is a clean bill")
+	require.False(t, res.Incomplete)
 }
 
 func TestReview_AChangeWithNoAddedLinesMakesNoModelCall(t *testing.T) {
@@ -127,6 +129,8 @@ func TestReview_AChangeWithNoAddedLinesMakesNoModelCall(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, client.called, "with nothing to review the model is never called, so nothing is spent")
 	require.Empty(t, res.Findings)
+	require.False(t, res.Answered, "a model that was never asked did not review anything")
+	require.False(t, res.Incomplete, "nothing was attempted, so nothing failed")
 }
 
 func TestReview_AModelErrorIsReturnedNotSwallowed(t *testing.T) {
@@ -137,6 +141,8 @@ func TestReview_AModelErrorIsReturnedNotSwallowed(t *testing.T) {
 		report.LevelWarn, DefaultCaps)
 	require.Error(t, err, "a call that failed is an error the collector turns into a note, never a clean pass")
 	require.Empty(t, res.Findings)
+	require.True(t, res.Incomplete, "a failed call is a review that did not finish")
+	require.False(t, res.Answered, "a failed call never answered")
 }
 
 func TestReview_AnUnreadableResponseIsANoteNotAFinding(t *testing.T) {
@@ -149,6 +155,8 @@ func TestReview_AnUnreadableResponseIsANoteNotAFinding(t *testing.T) {
 	require.Empty(t, res.Findings, "nothing readable came back, so no finding is invented")
 	require.Len(t, res.Notes, 1)
 	require.Contains(t, res.Notes[0], "not the expected JSON")
+	require.True(t, res.Incomplete, "an unreadable answer is a review that did not finish")
+	require.False(t, res.Answered, "an unreadable answer is not a clean bill")
 }
 
 func TestReview_OneMalformedEntryDoesNotBlankTheRest(t *testing.T) {
@@ -356,6 +364,9 @@ func TestProviderClient_ANon2xxIsAnErrorAndNeverEchoesTheKey(t *testing.T) {
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), key, "the key must never reach an error a person reads")
 	require.Contains(t, err.Error(), "401")
+	var status *StatusError
+	require.ErrorAs(t, err, &status, "a non-2xx is typed, so a caller can name the status without the provider's text")
+	require.Equal(t, http.StatusUnauthorized, status.Status)
 }
 
 func TestProviderClient_A200ThatIsNotACompletionIsUnreadable(t *testing.T) {
@@ -494,6 +505,43 @@ func TestReview_AFindingOnAContextLineIsDropped(t *testing.T) {
 	require.Len(t, res.Findings, 1, "the context-line finding is dropped, the added-line one stands")
 	require.Equal(t, "a.go:5", res.Findings[0].Where)
 	require.Equal(t, "a real defect on an added line", res.Findings[0].Title)
+}
+
+// Every finding the model returned can be dropped, and that answer must not
+// read like a model that found nothing. The result says how many were left
+// out and why, in counts, never in the dropped entries' own words.
+func TestReview_FindingsThatWereAllDroppedAreNotedNotSilent(t *testing.T) {
+	t.Parallel()
+	content := "one\ntwo\nthree\nfour\nfive\n"
+	reader := fakeFileReader{content: map[string]string{"a.go": content}}
+	client := &fakeClient{reply: `[
+		{"category":"correctness","file":"a.go","line":2,"title":"secret-looking words on a context line"},
+		{"category":"correctness","file":"a.go","line":3,"title":"another on a context line"},
+		{"category":"correctness","file":"never-sent.go","line":1,"title":"a file it was not shown"},
+		{"category":"correctness","file":"","title":"no file at all"}
+	]`}
+
+	res, err := Review(context.Background(), client, reader,
+		[]change.File{codeFile("a.go", change.AddedLine{N: 5, Text: "five"})},
+		report.LevelWarn, DefaultCaps)
+	require.NoError(t, err)
+	require.Empty(t, res.Findings)
+	require.True(t, res.Answered)
+	require.Contains(t, res.Notes,
+		"the code reviewer's model returned findings that were left out: 1 named no file or title; "+
+			"1 named a file it was not shown; 2 sat on a line the change did not add")
+	for _, n := range res.Notes {
+		require.NotContains(t, n, "secret-looking", "a dropped entry's words reached a note")
+	}
+
+	clean := &fakeClient{reply: `[]`}
+	res, err = Review(context.Background(), clean, reader,
+		[]change.File{codeFile("a.go", change.AddedLine{N: 5, Text: "five"})},
+		report.LevelWarn, DefaultCaps)
+	require.NoError(t, err)
+	for _, n := range res.Notes {
+		require.NotContains(t, n, "left out", "an empty answer has nothing left out")
+	}
 }
 
 // TestReview_ContentThatCannotBeReadFallsBackToAddedLinesWithANote proves a file
