@@ -874,6 +874,24 @@ async function revokeCredentials(deps: DeletionDeps, orgId: string): Promise<boo
   return deps.pool.withTenant({ orgId }, async (db) => {
     const now = deps.clock.now().toISOString()
 
+    // The claim comes first, for the reason stopWork gives, and here the
+    // other caller is the owner rather than a second resumer.
+    //
+    // The uninstall above is a network call, so an owner calling the
+    // deletion off can commit while it is in flight. Because the claim is
+    // made before anything is revoked, a deletion that has been called off
+    // matches nothing here, and no engine token, provider key or session of
+    // the organization, which is live again, is taken away.
+    const marked = await db.execute<{ id: string }>(sql`
+      UPDATE organization_deletions
+      SET credentials_revoked_at = ${now}, installations_revoked = ${removed}, updated_at = ${now}
+      WHERE org_id = ${orgId}::uuid AND credentials_revoked_at IS NULL
+        AND subscription_cancelled_at IS NOT NULL
+        AND (entitlement_ends_at IS NULL OR entitlement_ends_at <= ${now})
+        AND purged_at IS NULL AND cancelled_at IS NULL
+      RETURNING id`)
+    if (marked.length === 0) return false
+
     const tokens = await db.execute<{ id: string }>(sql`
       UPDATE engine_tokens SET revoked_at = ${now} WHERE revoked_at IS NULL RETURNING id`)
     const keys = await db.execute<{ id: string }>(sql`
@@ -885,17 +903,13 @@ async function revokeCredentials(deps: DeletionDeps, orgId: string): Promise<boo
       UPDATE github_installations SET suspended_at = ${now}, updated_at = ${now}
       WHERE suspended_at IS NULL`)
 
-    const marked = await db.execute<{ id: string }>(sql`
+    // Counted by the caller that holds the claim, which is the only one that
+    // did the work.
+    await db.execute(sql`
       UPDATE organization_deletions
-      SET credentials_revoked_at = ${now}, engine_tokens_revoked = ${tokens.length},
-          provider_keys_revoked = ${keys.length}, sessions_revoked = ${sessions.length},
-          installations_revoked = ${removed}, updated_at = ${now}
-      WHERE org_id = ${orgId}::uuid AND credentials_revoked_at IS NULL
-        AND subscription_cancelled_at IS NOT NULL
-        AND (entitlement_ends_at IS NULL OR entitlement_ends_at <= ${now})
-        AND purged_at IS NULL AND cancelled_at IS NULL
-      RETURNING id`)
-    if (marked.length === 0) return false
+      SET engine_tokens_revoked = ${tokens.length}, provider_keys_revoked = ${keys.length},
+          sessions_revoked = ${sessions.length}, updated_at = ${now}
+      WHERE id = ${marked[0]!.id}::uuid`)
 
     await appendAudit(db, {
       orgId,
