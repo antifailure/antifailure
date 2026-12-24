@@ -17,6 +17,7 @@ package webhook
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -315,17 +316,42 @@ func signGitHub(body []byte, secret string, _ time.Time) map[string]string {
 
 // signSvix produces the headers Svix uses, which Resend and several others
 // send.
+//
+// The scheme is HMAC-SHA256 over "id.timestamp.body", keyed with the decoded
+// secret and written in base64 after "v1,". It used to be written in hex and
+// keyed with the text of the secret, which is Stripe's arithmetic and not
+// Svix's, so an application verifying with Svix's library or Resend's SDK
+// refused every event this produced, and the flow waiting on the delivery
+// receipt never finished.
 func signSvix(body []byte, secret string, now time.Time) map[string]string {
 	id := "msg_afmock"
 	ts := strconv.FormatInt(now.Unix(), 10)
-	mac := hmac.New(sha256.New, []byte(secret))
+	mac := hmac.New(sha256.New, svixKey(secret))
 	mac.Write([]byte(id + "." + ts + "."))
 	mac.Write(body)
 	return map[string]string{
 		"svix-id":        id,
 		"svix-timestamp": ts,
-		"svix-signature": "v1," + hex.EncodeToString(mac.Sum(nil)),
+		"svix-signature": "v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil)),
 	}
+}
+
+// svixKey is the key Svix's library signs and verifies with: the secret with
+// its whsec_ prefix removed, decoded as standard base64. The secret this
+// environment derives is whsec_ and thirty two hex characters, which decodes,
+// and so does one Resend issues.
+//
+// A secret that does not decode is used as its own bytes. Resend never issues
+// one; it appears only when somebody chooses the value by hand, and Svix's
+// libraries do not agree about what it means: the Go one refuses it, and the
+// Python one drops the characters it cannot read and decodes what is left when
+// it can. No one key would satisfy all of them, so this takes the simplest.
+func svixKey(secret string) []byte {
+	key, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(secret, "whsec_"))
+	if err != nil {
+		return []byte(secret)
+	}
+	return key
 }
 
 // Verify checks a signature the way an application would.
