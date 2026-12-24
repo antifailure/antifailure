@@ -19,12 +19,13 @@ const timestamp = (value: Date | string) => new Date(value).toISOString()
 const AI_RESERVATION = 40_000
 
 /** Database diagnostics never become operator copy. Expected conflicts retain
- * their helpful message; failures leave the entire audited transaction rolled back. */
+ * their helpful message; failures leave the entire audited transaction rolled back.
+ * What went wrong travels as the cause, which the log reads and no answer shows. */
 async function websiteCall<T>(fn: () => Promise<T>): Promise<T> {
   try { return await fn() }
   catch (error) {
     if (error instanceof TRPCError) throw error
-    throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'The website could not be updated. Your last saved version is safe. Please try again.' })
+    throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'The website could not be updated. Your last saved version is safe. Please try again.', cause: error })
   }
 }
 
