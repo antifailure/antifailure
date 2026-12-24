@@ -4,9 +4,11 @@ import LINKS from "@/constants/links";
 import { SPOKESPERSON } from "@/components/pages/case-studies/agentrail-facts";
 import { Board, Cell, Go, Section, Spec } from "@/components/stack/kit";
 import { Explain, Watch } from "@/components/home/bridge/Explain";
+import { AgentChat } from "./AgentChat";
 import { CopyCommand } from "./CopyCommand";
 import { SqlBox } from "./SqlBox";
 import { Tools } from "./Tools";
+import { Tried } from "./Tried";
 import { Whole } from "./Whole";
 import { Shot, type ShotName } from "./Shot";
 import { INSTALL } from "./run.js";
@@ -25,15 +27,6 @@ const STEPS: { title: string; text: string; pic?: ShotName }[] = [
   { title: "We try your change there.", text: "If something breaks, only the copy breaks.", pic: "tried" },
   { title: "You see what broke.", text: "One message on GitHub, with a way to fix it." },
 ];
-
-/** A check mark or a cross in a circle, for something that was tried. */
-function Tried({ bad }: { bad?: boolean }) {
-  return (
-    <svg className={bad ? "tried bad" : "tried"} viewBox="0 0 16 16" role="img" aria-label={bad ? "Failed" : "Worked"}>
-      <path d={bad ? "M4 4l8 8M12 4l-8 8" : "M3 8.5l3.3 3.3L13 4.8"} />
-    </svg>
-  );
-}
 
 function Result({ bad, children }: { bad?: boolean; children: ReactNode }) {
   return (
@@ -87,8 +80,12 @@ export function FirstScreen() {
             </div>
             <div className="trust">
               <p>Trusted by</p>
-              <img src="/customers/agentrail-wordmark.svg" width={143} height={30} alt="Agentrail" />
-              <img src="/customers/heedeo-logo.png" width={124} height={38} alt="Heedeo" />
+              <a href="https://www.agentrail.co" target="_blank" rel="noopener">
+                <img src="/customers/agentrail-logo.svg" width={197} height={32} alt="Agentrail" />
+              </a>
+              <a href="https://heedeo.com" target="_blank" rel="noopener">
+                <img src="/customers/heedeo-logo.png" width={124} height={38} alt="Heedeo" />
+              </a>
             </div>
           </div>
         </div>
@@ -272,17 +269,6 @@ const TESTERS: { name: string; text: string; more: string; href: string; shot: S
   },
 ];
 
-/** One thing the agent did: whether it worked, what it was, and the tool it called. */
-function Call({ bad, tool, children }: { bad?: boolean; tool: string; children: ReactNode }) {
-  return (
-    <li className={bad ? "call bad" : "call"}>
-      <Tried bad={bad} />
-      <span>{children}</span>
-      <code>{tool}</code>
-    </li>
-  );
-}
-
 export function Agents() {
   return (
     <div className="hm in">
@@ -303,38 +289,7 @@ export function Agents() {
                 <a href={LINKS.mcp}>Connect your agent</a>
               </p>
             </Cell>
-            <figure className="chat">
-              <figcaption>
-                Example chat
-              </figcaption>
-              <ol>
-                <li className="you">Is this change safe to ship?</li>
-                <Call tool="start_environment">Copied your app</Call>
-                <Call bad tool="rehearse_migration_safety">
-                  Tried the change. <b>Checkout stops.</b>
-                </Call>
-                <li>Not yet. I’ll do it in small steps, so nobody has to wait.</li>
-                <li className="edit">
-                  <p>
-                    Edited <b>orders.sql</b>
-                  </p>
-                  <code>
-                    <del>ALTER COLUMN total_cents TYPE bigint;</del>
-                    <ins>ADD COLUMN total_cents_new bigint;</ins>
-                  </code>
-                </li>
-                <Call tool="rehearse_migration_safety">
-                  Tried it again. <b>Safe to ship.</b>
-                </Call>
-              </ol>
-              <div className="type" aria-hidden="true">
-                <span>Ask your agent</span>
-                <svg viewBox="0 0 32 32">
-                  <circle cx="16" cy="16" r="16" />
-                  <path d="M16 23V10M10 15.5L16 9.5l6 6" />
-                </svg>
-              </div>
-            </figure>
+            <AgentChat />
           </div>
           <div className="three">
             {TESTERS.map(({ name, text, more, href, shot, alt }) => (

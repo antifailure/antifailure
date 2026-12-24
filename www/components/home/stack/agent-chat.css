@@ -1,0 +1,104 @@
+/* the three answers lie on each other, so the board keeps its size whichever one is shown */
+.hm .chat .talks {
+  display: grid;
+  flex: 1;
+}
+.hm .chat .talks > ol {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.hm .chat .talks > ol:not([data-shown]) {
+  visibility: hidden;
+}
+
+/* what a line of code means, in plain words beside it */
+.hm .chat :is(del, ins) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  column-gap: 16px;
+}
+.hm .chat .edit small {
+  font-size: 15px;
+}
+.hm .chat :is(del, ins) code {
+  overflow-wrap: anywhere;
+}
+.hm .chat del code::before {
+  content: "\2212\00a0";
+}
+.hm .chat ins code::before {
+  content: "+\00a0";
+}
+
+.hm .chat .type {
+  margin-bottom: 8px;
+}
+.hm .chat .asks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 var(--in) 16px;
+}
+.hm .chat .asks button {
+  flex: 1 1 auto;
+  min-height: 36px;
+  padding: 5px 14px;
+  border: 1px solid var(--pg-line-2);
+  border-radius: 12px;
+  background: var(--pg-paper);
+  color: var(--pg-ink);
+  font: inherit;
+  font-size: 15px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms, border-color 150ms;
+}
+.hm .chat .asks button:hover {
+  border-color: var(--pg-ink);
+}
+.hm .chat .asks button[aria-pressed="true"] {
+  border-color: var(--pg-ink);
+  background: oklch(0.89 0.065 152);
+}
+.hm .chat .asks button:focus-visible {
+  outline: 2px solid var(--pg-ink);
+  outline-offset: 2px;
+}
+.hm .chat .said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+@media (max-width: 599px) {
+  .hm .chat .asks {
+    flex-direction: column;
+  }
+  .hm .chat .asks button {
+    min-height: 44px;
+  }
+}
+
+/* a press plays the answer line by line. Two names for one movement, so the same question can play twice in a row. */
+@media (prefers-reduced-motion: no-preference) {
+  .hm .chat ol[data-play] > li {
+    animation: chat-a 260ms var(--out) backwards;
+  }
+  .hm .chat ol[data-play="b"] > li {
+    animation-name: chat-b;
+  }
+  .hm .chat ol[data-play] > :nth-child(2) { animation-delay: 250ms; }
+  .hm .chat ol[data-play] > :nth-child(3) { animation-delay: 700ms; }
+  .hm .chat ol[data-play] > :nth-child(4) { animation-delay: 1200ms; }
+  .hm .chat ol[data-play] > :nth-child(5) { animation-delay: 1600ms; }
+  .hm .chat ol[data-play] > :nth-child(6) { animation-delay: 2200ms; }
+}
+@keyframes chat-a {
+  from { opacity: 0; transform: translateY(6px); }
+}
+@keyframes chat-b {
+  from { opacity: 0; transform: translateY(6px); }
+}

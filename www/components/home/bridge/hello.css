@@ -1,0 +1,43 @@
+/* the robot on "Explain like I'm 5" stands in the button from head to feet. It waves and says hi: once, and when
+   somebody points at it */
+.hello { position: relative; flex: none; align-self: flex-end; width: 32px; margin-top: -14px; }
+.hm .hello svg { display: block; width: 100%; height: auto; overflow: visible; }
+.hello .arm { transform-box: fill-box; transform-origin: 50% 12%; }
+.hello .eyes { transform-box: fill-box; transform-origin: 50% 50%; }
+.hello i { position: absolute; left: 82%; bottom: calc(100% - 9px); padding: 2px 9px 3px; border: 1px solid var(--pg-ink); border-radius: 11px 11px 11px 2px; background: var(--pg-paper); color: var(--pg-ink); font-size: 14px; font-style: normal; font-weight: 500; line-height: 1.15; letter-spacing: 0; opacity: 0; transform-origin: 0 100%; pointer-events: none; }
+@media (max-width: 599px) {
+  .hm .front .acts { row-gap: 24px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hello .arm { animation: hello-wave 2000ms 700ms ease-in-out; }
+  .hello .eyes { animation: hello-blink 260ms 2900ms; }
+  .hello i { animation: hello-hi 2900ms 900ms; }
+}
+/* the first greeting stays in the list, or it would play again when the pointer leaves */
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  .go:hover .hello .arm { animation: hello-wave 2000ms 700ms ease-in-out, hello-wave-again 1800ms ease-in-out; }
+  .go:hover .hello i { animation: hello-hi 2900ms 900ms, hello-hi-again 300ms cubic-bezier(0.25, 0.6, 0.25, 1) forwards; }
+}
+@keyframes hello-wave {
+  0%, 100% { transform: none; }
+  25%, 55% { transform: rotate(158deg); }
+  40%, 72% { transform: rotate(125deg); }
+}
+@keyframes hello-wave-again {
+  0%, 100% { transform: none; }
+  25%, 55% { transform: rotate(158deg); }
+  40%, 72% { transform: rotate(125deg); }
+}
+@keyframes hello-hi {
+  0% { opacity: 0; transform: scale(0.6); }
+  12%, 88% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: none; }
+}
+@keyframes hello-hi-again {
+  from { opacity: 0; transform: scale(0.6); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes hello-blink { 50% { transform: scaleY(0.12); } }
+@media (prefers-reduced-motion: reduce) {
+  .hello * { animation: none !important; }
+}
