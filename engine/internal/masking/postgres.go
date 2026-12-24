@@ -92,9 +92,15 @@ func (postgresDialect) Unaddressable(t Table) string {
 // A table with no primary key is addressed by ctid, the physical row
 // identifier, which is only meaningful inside the transaction that read it.
 // That is why such a table cannot be resumed.
+//
+// A ctid names a row only inside one table, and a partitioned table or an
+// inheritance parent is read and rewritten through the parent: two partitions
+// each hold a row at (0,1). So the address is the table the row lives in and
+// the ctid there, as one value, "tableoid/ctid", which is what keeps one
+// statement to one row.
 func (postgresDialect) RowKey(tp TablePlan) []string {
 	if len(tp.OrderBy) == 0 {
-		return []string{"ctid::text"}
+		return []string{"tableoid::text || '/' || ctid::text"}
 	}
 	out := make([]string, len(tp.OrderBy))
 	for i, k := range tp.OrderBy {
@@ -204,7 +210,7 @@ func (d postgresDialect) SelectChunk(tp TablePlan, after []string) Query {
 }
 
 // Update rewrites the planned columns of one row, addressed by its whole
-// primary key, or by ctid when it has none.
+// primary key, or by the table it lives in and its ctid when it has none.
 //
 // The address is the first parameters, one per key column, and the masked
 // values follow in the plan's column order. ctid is compared as a tid, which is
@@ -236,7 +242,10 @@ func (d postgresDialect) Update(tp TablePlan) Statement {
 		sets = append(sets, fmt.Sprintf("%s = %s", quoteIdent(c.Column.Name), placeholder))
 	}
 
-	where := "ctid = " + d.Placeholder(1) + "::tid"
+	// Both halves of the address are compared as what they are, so the row is
+	// still found by a TID scan.
+	where := "tableoid = split_part(" + d.Placeholder(1) + ", '/', 1)::oid AND ctid = split_part(" +
+		d.Placeholder(1) + ", '/', 2)::tid"
 	if len(tp.OrderBy) > 0 {
 		where = d.keyColumns(tp) + " = " + d.keyParameters(tp, 1)
 	}
