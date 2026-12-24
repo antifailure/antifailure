@@ -17,7 +17,7 @@ import {
 import { Observation, reduceURL, hideQuoted, scrubReported, type ObservedRequest } from './observe.ts';
 import type { Observed } from './observe.ts';
 import { classify, failingAttempt, type Attempt, type Cause, type Outcome } from './verdict.ts';
-import { ModelPlanner } from './model.ts';
+import { forTask, ModelPlanner } from './model.ts';
 import { UsageMeter, type Usage } from './usage.ts';
 import { agentsFor, traits, type Assignment, type ResolvedDiversity } from './personality.ts';
 import { nullSink, type LiveSink } from './live.ts';
@@ -528,7 +528,7 @@ async function attemptOnce(
   // personality with no key runs exactly as a neutral run does today.
   const planner = job.planner
     ?? (job.model
-      ? new ModelPlanner(job.model, job.complete, deterministic, assignment, meter)
+      ? new ModelPlanner(forTask(job.model, workflow), job.complete, deterministic, assignment, meter)
       : deterministic);
 
   const history: Action[] = [];

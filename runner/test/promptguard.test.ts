@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { callModel, prompt, type ModelConfig } from '../src/model.ts';
+import { answerOf, callModel, prompt, type ModelConfig } from '../src/model.ts';
 import { PromptGuard } from '../src/promptguard.ts';
 import { run } from '../src/execute.ts';
 import { runDesktop } from '../src/drivers/desktop.ts';
@@ -54,7 +54,7 @@ test('a value cut in two at the end of a clipped page is hidden', () => {
 
 test('an address keeps its shape and loses its values', () => {
   const hide = (text: string) => new PromptGuard().hide(text).text;
-  assert.equal(hide('on http://app/orders?token=abc&page=2, titled'), 'on http://app/orders?token=[hidden-1]&page=[hidden-2] titled');
+  assert.equal(hide('on http://app/orders?token=abc&page=2, titled'), 'on http://app/orders?token=[hidden-1]&page=[hidden-2], titled');
   assert.equal(hide('go to /reset?code=99#access_token=zz'), 'go to /reset?code=[hidden-1]#access_token=[hidden-2]');
   assert.equal(hide('https://ada:pw@app.example.test/x'), 'https://[hidden-2]@app.example.test/x');
   assert.equal(hide('http://app/v/0123456789abcdef0123456789abcdef/edit'), 'http://app/v/[hidden-1]/edit');
@@ -406,6 +406,96 @@ test('a name that is not on the page is reported with its mark', async () => {
   assert.equal(action.kind, 'stuck');
   assert.match(action.why, /asked to press "Delete \[hidden-1\]", which is not on this page/);
   assert.ok(!action.why.includes(PASSWORD));
+});
+
+test('what the task itself says can be typed, and no other value can', async () => {
+  const LINK = 'https://shop.example.test/sale?from=mail';
+  const typed: string[] = [];
+  const page = { url: 'http://app/', title: '', controls: ['Shorten'], submits: ['Shorten'], unnamed: 0, text: `Signed in with ${PASSWORD}`,
+    fields: [{ name: 'Link', type: 'text', filled: false, required: false }] };
+  const surface = {
+    async snapshot() { return page; }, async fill(_: unknown, value: string) { typed.push(value); },
+    async check() {}, async click() {}, async close() {},
+  };
+  const answers = (sent: string) => {
+    const link = /Shorten (\S+)/.exec(sent)![1]!;
+    const word = /Signed in with (\S+)/.exec(sent)![1]!;
+    assert.ok(!sent.includes(PASSWORD) && !sent.includes('from=mail'), 'the control: the model sees neither');
+    return JSON.stringify({ action: 'fill', target: 'Link', value: typed.length === 0 ? link : word, why: 'x' });
+  };
+  const workflows = [{ name: 'w', description: `Shorten ${LINK} for me.`, expect: ['Nothing says this'], maxSteps: 2 }];
+  const guard = guarding(PASSWORD);
+  await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' }, model: config, attempts: 1, settle: { budgetMs: 0 }, workflows,
+    complete: guard.wrap(async (sent) => answers(sent)), open: async () => surface as unknown as AxSurface,
+  });
+  assert.equal(typed[0], LINK);
+  assert.match(typed[1]!, /^\[hidden-\d+\]$/, 'a page could otherwise have the password typed into a field');
+
+  // The same through a browser, whose workflows are carried out elsewhere.
+  typed.length = 0;
+  await run({
+    baseURL: BASE, artifacts: mkdtempSync(join(tmpdir(), 'af-guard-')), attempts: 1, model: config, personas: [], workflows,
+    complete: guard.wrap(async (sent) => answers(sent)),
+    open: async () => {
+      const session = new SiteSession({ pages: { start: { url: `${BASE}/`, text: '' } } }).asSession();
+      const real = session.page();
+      return Object.assign(session, { page: () => ({ ...real, async fill(_: unknown, value: string) { typed.push(value); } }), snapshot: async () => page });
+    },
+  });
+  assert.equal(typed[0], LINK);
+});
+
+// What an honest model does with a task: it types the words that follow `after`, as
+// it sees them, without the punctuation of the sentence, which it sees as well.
+const typing = async (task: string, after: string, field: string, known: string[] = [], type = 'text') => {
+  const guard = guarding(...known);
+  const sent = `The task: ${task}\n\nFields you can fill (by exact name):\n- ${field} (${type})`;
+  const answer = answerOf(await guard.wrap(async (text) => {
+    const words = /^The task: (.*)$/m.exec(text)![1]!;
+    return JSON.stringify({ action: 'fill', target: field, value: words.slice(words.indexOf(after) + after.length).split(/ (?:as|in|now|for|and|into)\b|\s?[,)](?:\s|$)/)[0]!.replace(/[.,;:!?)]+$/, ''), why: 'x' });
+  })(sent, { ...config, task }));
+  return (JSON.parse(answer.text) as { value: string }).value;
+};
+
+test('what the task says is typed letter for letter, without the full stop of the sentence', async () => {
+  const LINK = 'https://shop.example.test/sale?from=mail';
+  for (const task of [`Shorten ${LINK} for me.`, `Shorten ${LINK}.`, `Shorten ${LINK}, then copy the short one.`, `Shorten the link (${LINK}) and copy it.`]) assert.equal(await typing(task, task.includes('(') ? '(' : 'Shorten ', 'Long link'), LINK, task);
+  assert.equal(await typing('Paste https://shop.example.test/sale?from=mail&to=shop.', 'Paste ', 'Anything'), 'https://shop.example.test/sale?from=mail&to=shop');
+  assert.equal(await typing('Paste https://shop.example.test/orders/1234567.', 'Paste ', 'Anything'), 'https://shop.example.test/orders/1234567');
+  assert.equal(await typing(`Paste https://shop.example.test/in?next=/welcome/${PASSWORD}/start now`, 'Paste ', 'Link', [PASSWORD]), `https://shop.example.test/in?next=/welcome/${PASSWORD}/start`);
+  assert.equal(await typing('Set a new password: Correct-Horse-2026.', 'password: ', 'New password'), 'Correct-Horse-2026');
+  assert.equal(await typing('Type a$&b.*c$1(x"y\\\\z as the old password', 'Type ', 'Old password', ['a$&b.*c$1(x"y\\\\z']), 'a$&b.*c$1(x"y\\\\z');
+});
+
+test('a password the task says is typed where one belongs, and nowhere else', async () => {
+  const old = `Type ${PASSWORD} as the old password`;
+  for (const field of ['Current password', 'Passphrase', 'API key', 'Webhook secret']) assert.equal(await typing(old, 'Type ', field, [PASSWORD]), PASSWORD, field);
+  assert.equal(await typing(old, 'Type ', 'Kennwort', [PASSWORD], 'password'), PASSWORD, 'its kind says it too');
+  for (const field of ['Comment', 'Display name', 'Keyword', 'Discount']) assert.equal(await typing(old, 'Type ', field, [PASSWORD]), '[hidden-1]', `${field}: a comment on the page could have asked for it`);
+  for (const address of ['postgres://app:letmein@db.example.test/shop', 'https://demo:letmein@shop.example.test/feed.xml']) {
+    const task = `Connect ${address} as a source`; 
+    for (const field of ['Connection string', 'Database URL', 'Feed address']) assert.equal(await typing(task, 'Connect ', field), address, field);
+    assert.ok(!(await typing(task, 'Connect ', 'Comment')).includes('letmein'), 'not even inside of its address');
+  }
+});
+
+test('what the task says is still kept from the model when a page prints it', async () => {
+  const config_ = (task: string) => ({ ...config, task }); const seen: string[] = [];
+  const guard = guarding(); const ask = guard.wrap(async (text) => { seen.push(text); return '{}'; });
+  await ask('Saved. Correct-Horse-2026 is in use.', config_('Set the webhook secret: Correct-Horse-2026 and save it'));
+  await ask('User app, password letmein', config_('Connect postgres://app:letmein@db.example.test/shop as a source'));
+  assert.ok(!seen.join().includes('Correct-Horse-2026') && !seen.join().includes('letmein'), seen.join('\n'));
+  // An ordinary word after "password:" stays one on every other page.
+  await ask('Your confirmation is on its way.', config_('Change the password: confirmation comes by mail'));
+  assert.match(seen.at(-1)!, /Your confirmation is/);
+});
+
+test('a mark from an earlier step stands for nothing now', async () => {
+  let seen = '';
+  const answer = answerOf(await guarding(PASSWORD).wrap(async (text) => { seen = text; return JSON.stringify({ action: 'fill', target: 'Password', value: '[hidden-1]', why: 'x' }); })(
+    `What you have already done:\nfill: typed [hidden-1] and [hidden-2]\nVisible text: ${PASSWORD}`, { ...config, task: `Sign in with ${PASSWORD}` }));
+  assert.match(seen, /typed \[hidden\] and \[hidden\]\nVisible text: \[hidden-1\]$/); assert.equal((JSON.parse(answer.text) as { value: string }).value, PASSWORD);
 });
 
 test('the guard is the only way to the provider from the entry point', () => {

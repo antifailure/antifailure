@@ -38,7 +38,7 @@ import {
 } from '../workflow.ts';
 import { finalJudgement, stepsExhausted, type WorkflowResult } from '../execute.ts';
 import { classify, failingAttempt, type Attempt, type Cause } from '../verdict.ts';
-import { ModelPlanner } from '../model.ts';
+import { forTask, ModelPlanner } from '../model.ts';
 import { nullSink, type LiveSink } from '../live.ts';
 import { childEnvironment } from './childenv.ts';
 import { NotImplementedError, type SurfaceDriver } from './driver.ts';
@@ -278,7 +278,7 @@ async function attemptOnce(
   job.learned?.([identity.password]);
   const deterministic = new DeterministicPlanner(identity);
   const planner = job.planner
-    ?? (job.model ? new ModelPlanner(job.model, job.complete, deterministic) : deterministic);
+    ?? (job.model ? new ModelPlanner(forTask(job.model, workflow), job.complete, deterministic) : deterministic);
 
   const history: Action[] = [];
   const limit = workflow.maxSteps ?? MAX_STEPS;
