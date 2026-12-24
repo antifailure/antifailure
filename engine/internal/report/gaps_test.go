@@ -110,6 +110,7 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"every lock timing here was measured against this branch's own row counts, and", "../insights/volume.go", "every lock timing here was measured against this branch's own row counts"},
 		{"the AccessExclusiveLock held on public.orders for 3.1s could not be put against production's row count, because", "../insights/volume.go", "the %s held on %s for %s could not be put against production's "},
 		{"no ledger table was found on the branch under a or b, so", "../insights/rehearsal.go", "no ledger table was found on the branch under "},
+		{"no lock was seen in 7 reads of pg_locks while these migrations ran", "../insights/rehearsal.go", "no lock was seen in %d %s of pg_locks while "},
 		{"Rails migrations are Ruby and only", "../insights/migrations.go", "Rails migrations are Ruby"},
 		{"Django migrations are Python and only", "../insights/migrations.go", "Django migrations are Python"},
 		{"Alembic revisions are Python, so", "../insights/migrations.go", "Alembic revisions are Python"},
@@ -307,4 +308,16 @@ func TestTheInterfaceNoteIsEscapedOnce(t *testing.T) {
 	line := "- " + AsText(summary) + "\n"
 	require.Contains(t, with(func(r *Run) { r.Notes = []string{AsText(summary)} }).Markdown(), line)
 	require.Contains(t, with(func(r *Run) { r.Notes = []string{summary} }).Markdown(), line, "and one that was not escaped is")
+}
+
+// A short lock in a project's own migrate command cannot be seen on any run.
+// Locks that could not be read are something else: that check did not work.
+func TestLocksThatCouldNotBeReadAreAGap(t *testing.T) {
+	t.Parallel()
+	for _, note := range []string{
+		"the locks these migrations took were not observed, because pg_locks could not be read while they ran (x); no table",
+		"the locks of 1 of 2 migrations were not all observed, because pg_locks could not be read before their COMMIT (x)",
+	} {
+		require.Equal(t, gapNote, noteKind(note), note)
+	}
 }

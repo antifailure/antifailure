@@ -2,10 +2,12 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/gate"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/report"
 )
@@ -41,6 +43,90 @@ func TestNativeVerdict_ARehearsalThatRanAndFoundNothingIsAPass(t *testing.T) {
 	require.Equal(t, report.VerdictPass, nativeVerdict(insights.Full{
 		Rehearsal: &insights.Rehearsal{Tool: insights.ToolPrisma},
 	}, nil))
+}
+
+// A rehearsal shaped like 0052's in this repository once the sampler looks
+// before COMMIT: two tables in ACCESS EXCLUSIVE for about as long as the
+// transaction ran, both far under the project's warn threshold. The policy
+// leaves locks that short out of the report's table, and the metric called
+// longest_lock_held_ms read that filtered list, so it said 0 for a run whose
+// locks were seen and timed.
+func shortLockRehearsal() insights.Full {
+	return insights.Full{Rehearsal: &insights.Rehearsal{
+		Tool: insights.ToolSQLDir, Applier: "sql", TotalMS: 73.24,
+		Pending: []insights.Migration{{Name: "0052_the_evidence_nothing_uploaded.sql"}},
+		Locks: []insights.LockHold{
+			{Table: "organizations", Mode: "AccessExclusiveLock", HeldMS: 61.5},
+			{Table: "artifacts", Mode: "AccessExclusiveLock", HeldMS: 58.25},
+		},
+	}}
+}
+
+func metricNamed(t *testing.T, metrics []Metric, name string) Metric {
+	t.Helper()
+	for _, m := range metrics {
+		if m.Name == name {
+			return m
+		}
+	}
+	require.FailNowf(t, "metric missing", "%s is not among %+v", name, metrics)
+	return Metric{}
+}
+
+func TestMigrationMetrics_TheLongestLockIsTheLongestSeenNotTheLongestReported(t *testing.T) {
+	t.Parallel()
+	p := report.Policy{LockWarnMS: 500, LockFailMS: 2000}
+	full := shortLockRehearsal()
+	_, m := gate.MigrationFindings(full, p)
+	metrics := migrationMetrics(full, m, p)
+
+	require.Equal(t, 2.0, metricNamed(t, metrics, "tables_locked").Value)
+	longest := metricNamed(t, metrics, "longest_lock_held_ms")
+	require.Equal(t, 61.5, longest.Value,
+		"two tables were locked for about 60ms each, and the longest of them is not 0")
+	require.False(t, longest.Breached)
+
+	summary := migrationSummary(full, m, nil, report.VerdictPass, 0, nil, "")
+	require.Contains(t, summary, "The longest lock was held on organizations for at least 62ms.")
+}
+
+func TestMigrationMetrics_LocksNothingCouldSeeAreNotReportedAsNone(t *testing.T) {
+	t.Parallel()
+	p := report.Policy{LockWarnMS: 500, LockFailMS: 2000}
+	unseen := "the locks these migrations took were not observed, because they ran for 73ms " +
+		"and pg_locks is read every 250ms, so no read landed while they ran"
+	full := insights.Full{
+		Rehearsal: &insights.Rehearsal{
+			Tool: insights.ToolPrisma, Applier: "container", TotalMS: 73.24,
+			Pending:          []insights.Migration{{Name: "20261219_add_uploads"}},
+			LocksNotObserved: true, Missing: []string{unseen},
+		},
+		Missing: []string{unseen},
+	}
+	_, m := gate.MigrationFindings(full, p)
+	metrics := migrationMetrics(full, m, p)
+
+	for _, name := range []string{"tables_locked", "longest_lock_held_ms"} {
+		metric := metricNamed(t, metrics, name)
+		require.Zero(t, metric.Value)
+		require.True(t, metric.NotObserved, "%s is 0 because nothing looked, and has to say so", name)
+		body, err := json.Marshal(metric)
+		require.NoError(t, err)
+		require.Contains(t, string(body), `"not_observed":true`)
+	}
+	require.False(t, metricNamed(t, metrics, "lint_findings").NotObserved)
+
+	summary := migrationSummary(full, m, nil, report.VerdictPass, 0, nil, "")
+	require.Contains(t, summary, "No lock was observed, which is not the same as none being taken")
+	require.Contains(t, safeMigration(m).Notes[0], "were not observed",
+		"the reason reaches the caller in the detail's notes")
+
+	// A rehearsal that saw its locks carries no such field at all.
+	seen := shortLockRehearsal()
+	_, m = gate.MigrationFindings(seen, p)
+	body, err := json.Marshal(migrationMetrics(seen, m, p))
+	require.NoError(t, err)
+	require.NotContains(t, string(body), "not_observed")
 }
 
 func TestNativeVerdict_AFindingStillDecidesOverABlockedFlag(t *testing.T) {
@@ -150,4 +236,21 @@ func TestMigrationRehearsal_ALockedTableThatIsNotANameIsNowhereInTheResult(t *te
 		"The longest lock was held on "+withheldName+" for at least 4000ms.")
 	require.Equal(t, report.VerdictFail, native,
 		"withholding the name must not soften the verdict the lock earned")
+}
+
+// A lock seen only before a COMMIT is there, and nobody knows for how long.
+func TestMigrationMetrics_ALockTooShortToTimeIsNotZeroMilliseconds(t *testing.T) {
+	t.Parallel()
+	full := insights.Full{Rehearsal: &insights.Rehearsal{
+		Pending: []insights.Migration{{Name: "001_quick.sql"}},
+		Locks:   []insights.LockHold{{Table: "orders", Mode: "AccessExclusiveLock"}},
+	}}
+	policy := report.Configure(nil)
+	findings, m := gate.MigrationFindings(full, policy)
+	metrics := migrationMetrics(full, m, policy)
+	require.True(t, metricNamed(t, metrics, "longest_lock_held_ms").NotObserved)
+	require.False(t, metricNamed(t, metrics, "tables_locked").NotObserved)
+	require.InDelta(t, 1.0, metricNamed(t, metrics, "tables_locked").Value, 0)
+	summary := migrationSummary(full, m, findings, report.VerdictPass, 0, nil, "")
+	require.Contains(t, summary, "1 table was locked, too briefly to time.")
 }
