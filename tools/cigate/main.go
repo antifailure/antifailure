@@ -54,8 +54,10 @@
 // to main and on a pull request. It does not run on tags. So the run this waits
 // for is the one the commit already had when it landed on main, found by
 // `head_sha`, and it is normally complete before the tag is pushed at all. This
-// command deliberately does not filter by event or by branch, because doing so
-// would discard the only run that exists.
+// command deliberately does not filter by branch, because doing so would
+// discard the only run that exists. It does ask for push runs only, because
+// that run is one: (*api).runs says why the request names the event, and
+// decide checks the event again on every run it reads.
 package main
 
 import (
@@ -249,8 +251,25 @@ type api struct {
 	http  *http.Client
 }
 
+// runs reads the push runs on a commit, and asks for push runs by name.
+//
+// THE FILTER IS NOT A TIDYING UP. This reads one page, and without it the page
+// is every run of every workflow that carries this head sha, newest first. A
+// scheduled run, a run one workflow starts when another finishes, and a
+// Dependabot update run all carry the sha of whatever main's head was at the
+// time, so they pile up on a commit for as long as it stays the head. Once a
+// hundred of them are newer than CI's own push run, that run is on a second
+// page nobody reads: decide sees no run for the commit, waits out the whole
+// budget and refuses a green commit as one CI never reached a conclusion on.
+// On this repository a head collects a hundred of them in four to seven days.
+// Three heads of main that stayed put longer than that carried between 323 and
+// 462 runs each, and the first page of every one held no CI push run. Asked for
+// push runs, each returned eight to eleven, its green CI run among them.
+//
+// decide keeps its own check of the event, so a run this filter should have
+// left out and did not is still not a verdict.
 func (a *api) runs(sha string) ([]run, error) {
-	url := fmt.Sprintf("%s/repos/%s/actions/runs?head_sha=%s&per_page=100", a.base, a.repo, sha)
+	url := fmt.Sprintf("%s/repos/%s/actions/runs?head_sha=%s&event=push&per_page=100", a.base, a.repo, sha)
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil, fatal{err}
