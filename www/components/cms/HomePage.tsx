@@ -7,6 +7,7 @@ import {
   OneTool,
   Parts,
   TryIt,
+  WhyNow,
   WorksWith,
 } from "@/components/home/stack/sections";
 import { StackMotion } from "@/components/home/stack/StackMotion";
@@ -24,6 +25,7 @@ import type { SourceSection } from "./SectionGroup";
  */
 const SOURCE_SECTIONS: SourceSection[] = [
   { id: "top", label: "First screen", group: "page", content: <FirstScreen /> },
+  { id: "why", label: "Why Antifailure", group: "page", content: <WhyNow /> },
   { id: "parts", label: "What gets tested", group: "page", content: <Parts /> },
   { id: "tools", label: "One tool", group: "page", content: <OneTool /> },
   { id: "agents", label: "Agents", group: "page", content: <Agents /> },

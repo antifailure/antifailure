@@ -7,6 +7,7 @@ import { Explain, Watch } from "@/components/home/bridge/Explain";
 import { CopyCommand } from "./CopyCommand";
 import { SqlBox } from "./SqlBox";
 import { Tools } from "./Tools";
+import { Whole } from "./Whole";
 import { Shot, type ShotName } from "./Shot";
 import { INSTALL } from "./run.js";
 import "./sql-box.css";
@@ -123,6 +124,44 @@ export function FirstScreen() {
           ))}
         </ol>
       </section>
+    </div>
+  );
+}
+
+/** What gets past a stack where every tool is green, and why. */
+const MISSED: [string, string][] = [
+  ["Updates that freeze your app", "Quick on a small test database. Not on yours."],
+  ["Pages that get slow", "Fine for one user. Not for everyone at once."],
+  ["Data that breaks a page", "Old accounts and odd names are rarely in a test."],
+  ["Bugs nobody thought of", "A test checks only what somebody wrote down."],
+];
+
+export function WhyNow() {
+  return (
+    <div className="hm in">
+      <Section
+        id="why"
+        title="Other tools test part of your app. We test it all together."
+        lead="Each part can pass alone and still break with the others. Antifailure runs them all at once, the way your customers do, before you ship."
+      >
+        <Board>
+          <Whole />
+          <div className="missed">
+            <h3>What breaks only when everything runs together</h3>
+            <ul>
+              {MISSED.map(([name, why]) => (
+                <li key={name}>
+                  <Tried />
+                  <div>
+                    <b>{name}</b>
+                    <p>{why}</p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </Board>
+      </Section>
     </div>
   );
 }
