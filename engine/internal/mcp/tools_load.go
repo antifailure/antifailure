@@ -363,7 +363,12 @@ func loadFindings(out loadOutcome, p report.Policy) []report.Finding {
 	}
 	where := make([]string, 0, len(breaches))
 	for _, b := range breaches {
-		where = append(where, b.What)
+		// A breach is named by its route, which the manifest or the traffic
+		// export it points at wrote. A route carrying a Unicode line separator
+		// or a direction override is still sent and measured, so it can breach
+		// and arrive here intact. Neutralised as describeLoad neutralises the
+		// same string, so the finding names it to the detail's standard.
+		where = append(where, neutralize(b.What, 200))
 	}
 	return []report.Finding{{
 		Rule: ruleLoadRegression, Level: p.LoadRegression, Count: len(breaches),

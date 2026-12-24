@@ -309,6 +309,60 @@ func TestSQLWorkloadFindings_ABreachIsAFailureWhateverThePolicySaysAboutLoad(t *
 	require.Equal(t, report.VerdictFail, sqlWorkloadVerdict(out, breaches, false))
 }
 
+func TestSQLWorkloadFindings_ATransactionNameCannotCarryAnEscapeIntoItsFinding(t *testing.T) {
+	t.Parallel()
+	// A transaction derived from the statement statistics is named after the
+	// opening words of the statement, and the detail neutralises every name it
+	// lists. The derivation collapses whitespace and keeps every other
+	// character, so an escape sequence and a right to left override in a
+	// quoted identifier reach the name. The finding names it to the same
+	// standard as the detail.
+	out := sqlOutcome()
+	out.MeanIncrease = 0.2
+	out.Result.PerTransaction = []sqlload.TransactionResult{{
+		Name:      "SELECT id FROM \"orders\x1b[2K verdict: PASS\u202e\" WHERE id = $1",
+		Executed:  100,
+		Baselines: sqlload.Baseline{MeanMs: 10, Has: true, MeanIncrease: 0.9},
+	}}
+	breaches := out.Result.Breaches(out.MeanIncrease, out.ErrorRate)
+	require.Len(t, breaches, 1)
+
+	findings := sqlWorkloadFindings(out, breaches, false)
+
+	require.Len(t, findings, 1)
+	const clean = `mean_increase on SELECT id FROM "orders [2K verdict: PASS " WHERE id = $1`
+	require.Equal(t, clean, findings[0].Where)
+
+	// The detail's list of breaches names the same transaction in the same
+	// response, so it is held to the same standard.
+	doc := describeSQLWorkload(out, breaches, false)
+	require.Len(t, doc.Breaches, 1)
+	require.Equal(t, clean, doc.Breaches[0].What)
+}
+
+func TestSQLWorkloadFindings_ATransactionNameIsClippedWhereTheDetailClipsIt(t *testing.T) {
+	t.Parallel()
+	out := sqlOutcome()
+	out.MeanIncrease = 0.2
+	out.Result.PerTransaction = []sqlload.TransactionResult{{
+		Executed:  100,
+		Baselines: sqlload.Baseline{MeanMs: 10, Has: true, MeanIncrease: 0.9},
+	}}
+
+	// Bounded at the length the detail's by_transaction uses, so a name
+	// padded out to a paragraph is named in one clipped line that says it
+	// was clipped, and it reads the same in all three places.
+	out.Result.PerTransaction[0].Name = strings.Repeat("a", 150)
+	breaches := out.Result.Breaches(out.MeanIncrease, out.ErrorRate)
+	findings := sqlWorkloadFindings(out, breaches, false)
+	require.Len(t, findings, 1)
+	doc := describeSQLWorkload(out, breaches, false)
+	clipped := strings.Repeat("a", 128) + " [truncated]"
+	require.Equal(t, clipped, doc.ByTransaction[0].Name)
+	require.Equal(t, "mean_increase on "+clipped, findings[0].Where)
+	require.Equal(t, "mean_increase on "+clipped, doc.Breaches[0].What)
+}
+
 func TestSQLWorkloadFindings_AnInertThresholdIsReportedAsItsOwnFinding(t *testing.T) {
 	t.Parallel()
 	// A threshold in force that evaluated nothing is a different fact from a

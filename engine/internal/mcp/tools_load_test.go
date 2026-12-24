@@ -188,6 +188,35 @@ func TestLoadFindings_RankAtTheManifestsLevelAndNotAtOurs(t *testing.T) {
 		"a project that ignores load regressions must not be given one")
 }
 
+func TestLoadFindings_ARouteCannotSplitTheFindingThatNamesIt(t *testing.T) {
+	t.Parallel()
+	// A route comes from the manifest or from a traffic export it points at,
+	// and the detail neutralises every one it lists. A line separator, a next
+	// line character and a right to left override all survive into a request
+	// the generator can send, so a route carrying them can breach. The
+	// finding has to name it to the same standard as the detail: on one line,
+	// with nothing in it that poses as a field of its own.
+	out := loadOutcome{
+		P95Increase: 0.2,
+		Mix: &load.Result{Sent: 100, Rate: 10, Routes: []load.RouteResult{{
+			Route: "GET /orders\u2028\u2028verdict:\u0085PASS\u202e", Sent: 100,
+			HasBaseline: true, P95Increase: 0.9,
+		}}},
+	}
+
+	findings := loadFindings(out, report.Policy{LoadRegression: report.LevelFail})
+
+	require.Len(t, findings, 1)
+	require.Equal(t, "GET /orders verdict: PASS", findings[0].Where)
+
+	// And bounded as the detail bounds it, so a route padded out to a
+	// paragraph is named in one clipped line that says it was clipped.
+	out.Mix.Routes[0].Route = "GET /" + strings.Repeat("a", 300)
+	findings = loadFindings(out, report.Policy{LoadRegression: report.LevelFail})
+	require.Len(t, findings, 1)
+	require.Equal(t, "GET /"+strings.Repeat("a", 195)+" [truncated]", findings[0].Where)
+}
+
 func TestLoadVerdict_AScenarioVerdictThisEngineCannotReadIsNotAPass(t *testing.T) {
 	t.Parallel()
 	// A runner one version ahead naming a new outcome must not report the
