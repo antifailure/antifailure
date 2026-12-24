@@ -254,6 +254,37 @@ describe('event ingestion', { skip: hasDatabase ? false : 'no Postgres at AF_TES
     assert.match(rejected.reason, /occurredAt/, 'the rejection should say what was wrong')
   })
 
+  it('reports an entry that is not an event and keeps the rest of the batch', async () => {
+    const good = event({ sequence: 210 })
+    const alsoGood = event({ sequence: 211 })
+    const noType = { id: randomUUID(), type: 5, occurredAt: h.clock.now().toISOString() }
+
+    // A sender with a bug puts all of these in the same array as its good
+    // events, and a sender that keeps a failed batch sends the array again for
+    // as long as the answer is a failure.
+    const res = await send([good, null, 'not an event', 7, noType, alsoGood])
+    assert.equal(res.status, 207, `the batch was answered ${res.status}: ${JSON.stringify(res.body)}`)
+    assert.equal(res.body.accepted, 2)
+    assert.equal(res.body.rejected, 4)
+    assert.deepEqual(
+      res.body.outcomes.map((o: any) => [o.id, o.status]),
+      [
+        [good.id, 'accepted'],
+        ['(no id)', 'rejected'],
+        ['(no id)', 'rejected'],
+        ['(no id)', 'rejected'],
+        [noType.id, 'rejected'],
+        [alsoGood.id, 'accepted'],
+      ],
+      'each entry is answered in the place it was sent',
+    )
+
+    const [row] = await h.admin<{ n: string }[]>`
+      SELECT count(*) AS n FROM events
+      WHERE org_id = ${org.orgId} AND idempotency_key IN (${good.id as string}, ${alsoGood.id as string})`
+    assert.equal(Number(row!.n), 2, 'the good events were not stored')
+  })
+
   it('rejects a timestamp from a machine with a wrong clock', async () => {
     const future = new Date(h.clock.now().getTime() + 3 * 24 * 60 * 60 * 1000).toISOString()
     const res = await send([event({ occurredAt: future })])
