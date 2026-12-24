@@ -12,7 +12,7 @@
 //
 // Keys are generated at run time. Nothing here is committed.
 
-import { describe, it } from 'node:test'
+import { describe, it, mock } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHmac, createSign, generateKeyPairSync, createHash } from 'node:crypto'
 import { TokenRefused, verifyIdToken, type Jwk } from '../src/oidc/jwt.ts'
@@ -24,6 +24,7 @@ import {
   completeLogin,
   discover,
   exchangeCode,
+  fetchJwks,
 } from '../src/oidc/flow.ts'
 
 const ISSUER = 'https://idp.test'
@@ -411,5 +412,111 @@ describe('the token exchange', () => {
       fetch: behaving,
     })
     assert.equal(verified.sub, 'user-1')
+  })
+})
+
+describe('a provider that answers badly', () => {
+  // The headers arriving is not the answer arriving. A sign-in waits for the
+  // whole answer within the deadline, and takes no more of it than an identity
+  // provider ever sends.
+  const exchange = (doFetch: typeof fetch) =>
+    exchangeCode({
+      endpoints: { tokenEndpoint: 'https://idp.test/token' },
+      clientId: CLIENT_ID,
+      clientSecret: 'shh',
+      redirectUri: 'https://antifailure.test/cb',
+      code: 'c',
+      codeVerifier: 'v',
+      fetch: doFetch,
+      timeoutMs: 10_000,
+    })
+
+  /** A body that starts and never finishes. */
+  const stalled: typeof fetch = (async () =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"id_token":'))
+        },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )) as never
+
+  const oversized = (document: Record<string, unknown>): typeof fetch =>
+    (async () =>
+      new Response(JSON.stringify({ ...document, padding: 'x'.repeat(2 * 1024 * 1024) }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })) as never
+
+  /** One turn of the event loop, which is not a timer and is not mocked. */
+  const turn = () => new Promise<void>((resolve) => setImmediate(resolve))
+
+  async function settledAfterDeadline(pending: Promise<unknown>): Promise<unknown> {
+    const outcome = pending.then(() => 'answered', (err: unknown) => err)
+    await turn()
+    mock.timers.tick(10_000)
+    return Promise.race([outcome, turn().then(turn).then(() => 'still waiting')])
+  }
+
+  it('gives up on a token response whose body never finishes', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    try {
+      const result = await settledAfterDeadline(exchange(stalled))
+      assert.ok(
+        result instanceof TokenRefused && result.reason === 'timeout',
+        `ten seconds after the headers arrived the exchange was ${String(result)}`,
+      )
+    } finally {
+      mock.timers.reset()
+    }
+  })
+
+  it('gives up on a key set whose body never finishes', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    try {
+      const result = await settledAfterDeadline(fetchJwks('https://idp.test/keys', stalled, 10_000))
+      assert.ok(
+        result instanceof TokenRefused && result.reason === 'timeout',
+        `ten seconds after the headers arrived the key set read was ${String(result)}`,
+      )
+    } finally {
+      mock.timers.reset()
+    }
+  })
+
+  it('refuses a token response far larger than any token response', async () => {
+    await assert.rejects(
+      () => exchange(oversized({ id_token: 'x.y.z' })),
+      (err: unknown) => err instanceof TokenRefused && err.reason === 'too_large',
+    )
+  })
+
+  it('refuses a key set far larger than any key set', async () => {
+    await assert.rejects(
+      () => fetchJwks('https://idp.test/keys', oversized({ keys: [] })),
+      (err: unknown) => err instanceof TokenRefused && err.reason === 'too_large',
+    )
+  })
+
+  it('reads a key set and a token response that start with a byte order mark', async () => {
+    const withMark = (document: Record<string, unknown>): typeof fetch =>
+      (async () =>
+        new Response(
+          Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(document))]),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )) as never
+    assert.deepEqual(await fetchJwks('https://idp.test/keys', withMark({ keys: [] })), [])
+    const tokens = await exchange(withMark({ id_token: 'x.y.z', token_type: 'Bearer' }))
+    assert.equal(tokens.idToken, 'x.y.z')
+  })
+
+  it('refuses a key set that is not JSON with a sentence, not a parse error', async () => {
+    const html: typeof fetch = (async () =>
+      new Response('<html>Sign in</html>', { status: 200 })) as never
+    await assert.rejects(
+      () => fetchJwks('https://idp.test/keys', html),
+      (err: unknown) => err instanceof TokenRefused && err.reason === 'jwks',
+    )
   })
 })
