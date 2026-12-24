@@ -60,6 +60,10 @@ cat > "$WORK/bin/curl" <<'FAKE'
 [ "${LIVE:-}" != silent ] || exit 7
 r="$(cat "$STATE/serving")"; c="$RED"
 [ "$r" != "$R_GOOD" ] || c="$GOOD"
+if [ -n "${UNNAMED:-}" ] && [ "$r" = "$R_GOOD" ]; then
+  [ "$UNNAMED" = empty ] && printf '{"ready":true,"version":"dev","commit":""}' || printf '{"ready":true}'
+  exit 0
+fi
 [ "${LIVE:-}" != newer ] || c=1111111111111111111111111111111111111111
 if [ "${SICK:-}" = yes ] && [ "$r" = "$R_GOOD" ]; then exit 22; fi
 printf '{"ready":true,"commit":"%s"}' "$c"
@@ -86,6 +90,11 @@ case_is "an earlier commit that failed CI is not gone back to" 1 "$R_RED" "faile
 case_is "an earlier commit whose run was superseded is" 1 "$R_GOOD" "Production was rolled back" VERDICT=cancelled
 case_is "a verdict that cannot be read moves nothing" 1 "$R_RED" "could not be read" GH_FAILS=yes
 case_is "an unhealthy earlier revision asks for a person" 1 "$R_GOOD" "needs a person now" SICK=yes
+# An earlier revision built with an empty AF_COMMIT names no commit. Traffic did
+# move and it is serving, so that is a rollback, as it was before the gate began
+# refusing such answers for a deploy.
+case_is "an earlier revision that names an empty commit is rolled back to" 1 "$R_GOOD" "Production was rolled back" UNNAMED=empty
+case_is "an earlier revision that names no commit at all is rolled back to" 1 "$R_GOOD" "Production was rolled back" UNNAMED=absent
 
 # decide_is <name> <wanted> <jobs> [VAR=value...]
 decide_is() {
@@ -114,6 +123,6 @@ decide_is "a pushed commit with that subject protects nothing" "$yes" "$bad" LAS
 decide_is "an origin that names no commit is an error, not a no" error "$bad" LIVE=silent
 decide_is "GitHub not answering is an error, not a no" error "$bad" GH_FAILS=yes
 
-[ "$checked" -eq 25 ] || { echo "FAIL ran $checked checks, not 25"; exit 1; }
+[ "$checked" -eq 27 ] || { echo "FAIL ran $checked checks, not 27"; exit 1; }
 [ "$failed" -eq 0 ] || { echo "$failed of $checked failed"; exit 1; }
 echo "rollback: $checked checks passed"
