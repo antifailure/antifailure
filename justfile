@@ -1120,7 +1120,17 @@ fmt:
 
 fmt-check:
     #!/usr/bin/env bash
-    unformatted=$(gofmt -l engine tools)
+    # gofmt failing is a failure here, and it was not. It exits non-zero on a
+    # file it cannot parse and lists nothing for that file, so an empty list
+    # from a gofmt that had stopped read as "formatted". ci.yml's Format step
+    # runs under `bash -e` and stops on the same thing, so a syntax error in a
+    # file this machine never compiles, keyring_windows.go on a Mac, was green
+    # here and red there.
+    if ! unformatted=$(gofmt -l engine tools); then
+      echo "gofmt could not read every file, so nothing here was checked for formatting."
+      echo "Fix what it reports above, then run: just fmt-check"
+      exit 1
+    fi
     if [ -n "$unformatted" ]; then
       echo "These files are not formatted. Run: just fmt"
       echo "$unformatted"
@@ -1215,7 +1225,10 @@ attribution:
       range="${base}..HEAD"
     else
       echo "origin/main is not here, so this checks HEAD alone. Fetch it to check the branch."
-      range="HEAD~0..HEAD"
+      # HEAD^! is HEAD without its parents, which is HEAD alone. This read
+      # HEAD~0..HEAD, and HEAD~0 is HEAD: a range from a commit to itself holds
+      # nothing, so the sentence above was printed and no commit was read.
+      range="HEAD^!"
     fi
     go run ./tools/prmerge -check-attribution "$range"
 
@@ -1966,6 +1979,23 @@ typecheck:
       return 1
     }
 
+    # What a project has to write before tsc can read it.
+    #
+    # www imports lib/cms-snapshot.generated.json, which git ignores and which
+    # www's own `npm run typecheck` writes before it runs tsc. This recipe ran
+    # tsc alone. In a fresh clone or a new worktree that is four TS2307 errors
+    # about a module that was never going to be there, in the recipe somebody
+    # runs after editing TypeScript, for a reason that has nothing to do with
+    # the edit. It passed only in a tree where an earlier build had left the
+    # file behind, and there it was checking against whatever that build wrote.
+    # With no published URL in the environment the script writes the defaults
+    # in the code and asks the network nothing.
+    generated_first() {
+      case "$1" in
+        www) node www/scripts/cms-snapshot.mjs ;;
+      esac
+    }
+
     checked=0
     excused=0
     while IFS= read -r cfg; do
@@ -1982,6 +2012,7 @@ typecheck:
       # recipe an agent is most likely to trust after editing TypeScript, so a
       # drifted install was typechecked against the wrong versions and passed.
       go run ./tools/installcheck . "$root" || npm --prefix "$root" ci --no-audit --no-fund --silent
+      generated_first "$dir"
       npx --prefix "$root" tsc --noEmit -p "$cfg"
       checked=$((checked + 1))
     done < <(find . -name tsconfig.json \
