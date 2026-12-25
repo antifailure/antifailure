@@ -65,7 +65,15 @@ func (o *Orchestrator) learnSecrets(ctx context.Context, people []personaDoc) {
 func (o *Orchestrator) learn(name, value string) {
 	for _, v := range append([]string{value}, passwordsIn(value)...) {
 		v = strings.TrimSpace(v)
-		if v == "" || o.opts.Redactor.Register(v) {
+		if v == "" {
+			continue
+		}
+		if o.opts.Redactor.Register(v) {
+			// A browser writes the name of a host in small letters, and a key can be
+			// a part of that name.
+			if low := strings.ToLower(v); low != v && !strings.ContainsFunc(v, notInAHost) {
+				o.opts.Redactor.Register(low)
+			}
 			continue
 		}
 		// The redactor refuses what is shorter than twelve characters, because it
@@ -79,6 +87,11 @@ func (o *Orchestrator) learn(name, value string) {
 			o.short = append(o.short, v)
 		}
 	}
+}
+
+// notInAHost is a character that no name of a host has.
+func notInAHost(r rune) bool {
+	return !strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.", r)
 }
 
 // sayUnhidden names, once, a value that will not be hidden.

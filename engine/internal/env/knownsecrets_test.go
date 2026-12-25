@@ -259,9 +259,18 @@ func TestWhatTheApplicationSentStaysAsItIsForTheKeyCheckAndIsNeverPrinted(t *tes
 
 // A page can ask for a host whose name holds a key, and the report names that host.
 func TestASecretInTheNameOfARefusedHostIsNotPrinted(t *testing.T) {
-	o := leakOrchestrator(t, secrets.NewChain(secrets.NewProvidedSource("test", map[string]string{"SIGNING": plantedKey})))
+	// A browser writes the host in small letters, whatever the key looks like.
+	for name, key := range map[string]string{"as it is": plantedKey, "in small letters": "Zq9-Made-Up-Mixed-Value"} {
+		t.Run(name, func(t *testing.T) { refusedHostHolds(t, key) })
+	}
+}
+
+func refusedHostHolds(t *testing.T, key string) {
+	t.Helper()
+	o := leakOrchestrator(t, secrets.NewChain(secrets.NewProvidedSource("test", map[string]string{"SIGNING": key})))
 	o.learnSecrets(context.Background(), nil)
-	host := plantedKey + ".intake.example.test"
+	seen := strings.ToLower(key)
+	host := seen + ".intake.example.test"
 	o.readDecisions = func(context.Context, int) ([]local.Decision, error) {
 		return []local.Decision{refusedBy(host, "")}, nil
 	}
@@ -276,12 +285,12 @@ func TestASecretInTheNameOfARefusedHostIsNotPrinted(t *testing.T) {
 	rep, err := o.explored(context.Background(), filed)
 	require.NoError(t, err)
 	require.Regexp(t, "^The setup has a gap", rep.Explorations[0].Outcome.Detail, "the control: the host is spoken of")
-	require.NotContains(t, rep.Explorations[0].Outcome.Detail, plantedKey)
+	require.NotContains(t, rep.Explorations[0].Outcome.Detail, seen)
 
 	report := ended("fail", "expectation-not-met", asked)
 	o.explainAndHide(context.Background(), "", report)
 	require.Regexp(t, "^The setup has a gap", report.Results[0].Outcome.Detail, "the control: the host is spoken of")
 	whole, err := json.Marshal(report)
 	require.NoError(t, err)
-	require.NotContains(t, string(whole), plantedKey, "not in the list of refused hosts either")
+	require.NotContains(t, string(whole), seen, "not in the list of refused hosts either")
 }
