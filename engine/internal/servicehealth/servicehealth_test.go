@@ -1,0 +1,608 @@
+package servicehealth
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/antifailure/antifailure/engine/internal/redact"
+	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
+)
+
+var t0 = time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+
+func at(seconds float64) time.Time { return t0.Add(time.Duration(seconds * float64(time.Second))) }
+
+type logLine struct {
+	at   float64
+	text string
+}
+
+// fake is a runtime whose state a test changes between looks.
+type fake struct {
+	clock    float64
+	in       []provider.ServiceInstance
+	logs     map[string][]logLine
+	previous map[string][]logLine
+	listErr  error
+	logErr   map[string]error
+}
+
+func newFake(in ...provider.ServiceInstance) *fake {
+	return &fake{in: in, logs: map[string][]logLine{}, previous: map[string][]logLine{}, logErr: map[string]error{}}
+}
+
+func (f *fake) now() time.Time { return at(f.clock) }
+
+func (f *fake) ServiceInstances(context.Context, string) ([]provider.ServiceInstance, error) {
+	return f.in, f.listErr
+}
+
+func (f *fake) ServiceLog(_ context.Context, _ string, in provider.ServiceInstance, ended bool,
+	pos provider.LogPosition, line func(time.Time, string) error,
+) (provider.LogPosition, error) {
+	if err := f.logErr[in.ID]; err != nil {
+		return pos, err
+	}
+	from := f.logs
+	if ended && in.Running {
+		from = f.previous
+	}
+	for _, l := range from[in.ID] {
+		if at(l.at).After(pos.Out) {
+			pos.Out = at(l.at)
+			if err := line(at(l.at), l.text); err != nil {
+				return pos, err
+			}
+		}
+	}
+	return pos, nil
+}
+
+func running(service, kind string) provider.ServiceInstance {
+	return provider.ServiceInstance{Service: service, Kind: kind, ID: service, Name: service, Running: true, StartedAt: t0}
+}
+
+func ended(service, kind string, code int, when float64) provider.ServiceInstance {
+	in := running(service, kind)
+	in.Running = false
+	in.Ended = &provider.ServiceEnd{ExitCode: code, StartedAt: t0, At: at(when)}
+	return in
+}
+
+func restarted(service, kind string, code, times int, when float64) provider.ServiceInstance {
+	in := ended(service, kind, code, when)
+	in.Running, in.Restarts = true, times
+	return in
+}
+
+// story is a service that runs at the first look and is then what became of it.
+func story(t *testing.T, after provider.ServiceInstance, lines ...logLine) Reading {
+	t.Helper()
+	f := newFake(running(after.Service, after.Kind))
+	w := Watch(f, "env", f.now, redact.New())
+	w.Look(context.Background(), Repeated)
+	f.clock, f.in = 30, []provider.ServiceInstance{after}
+	f.logs[after.ID] = lines
+	w.Look(context.Background(), Repeated)
+	return w.Reading()
+}
+
+func rules(r Reading) []string {
+	out := []string{}
+	for _, e := range r.Events {
+		out = append(out, e.Rule)
+	}
+	return out
+}
+
+func TestHowAServiceEnded(t *testing.T) {
+	oom := func(code int) provider.ServiceInstance {
+		in := ended("s", "worker", code, 5)
+		in.Ended.OutOfMemory = true
+		return in
+	}
+	for name, c := range map[string]struct {
+		in   provider.ServiceInstance
+		want []string
+	}{
+		"exit 1":                     {ended("s", "worker", 1, 5), []string{RuleCrashed}},
+		"a segmentation fault":       {ended("s", "web", 139, 5), []string{RuleCrashed}},
+		"exit 0 of a worker":         {ended("s", "worker", 0, 5), []string{RuleStopped}},
+		"exit 0 of a web service":    {ended("s", "web", 0, 5), []string{RuleStopped}},
+		"exit 0 of a cron job":       {ended("s", "cron", 0, 5), []string{}},
+		"exit 3 of a cron job":       {ended("s", "cron", 3, 5), []string{RuleCrashed}},
+		"killed and not back":        {ended("s", "worker", 137, 5), []string{RuleStopped}},
+		"told to stop and not back":  {ended("s", "web", 143, 5), []string{RuleStopped}},
+		"a cron job that was killed": {ended("s", "cron", 137, 5), []string{}},
+		"killed for its memory":      {oom(137), []string{RuleOutOfMemory}},
+		"out of memory and exit 1":   {oom(1), []string{RuleOutOfMemory}},
+		"started again after a 1":    {restarted("s", "worker", 1, 2, 5), []string{RuleCrashed}},
+		"started again after a 143":  {restarted("s", "worker", 143, 1, 5), []string{}},
+		"still running":              {running("s", "worker"), []string{}},
+	} {
+		t.Run(name, func(t *testing.T) { require.Equal(t, c.want, rules(story(t, c.in))) })
+	}
+}
+
+func TestTheOrderThingsHappenIn(t *testing.T) {
+	ctx := context.Background()
+	t.Run("ended before anybody looked", func(t *testing.T) {
+		f := newFake(ended("s", "worker", 1, 1))
+		f.logs["s"] = []logLine{{0.5, "no queue"}}
+		w := Watch(f, "env", f.now, redact.New())
+		w.Look(ctx, Repeated)
+		w.Look(ctx, Repeated)
+		r := w.Reading()
+		require.Equal(t, []string{RuleCrashed}, rules(r), "one end is one event, however often it is seen")
+		require.Equal(t, []string{"no queue"}, r.Events[0].Lines)
+	})
+	t.Run("restarted while the environment came up", func(t *testing.T) {
+		f := newFake(restarted("s", "worker", 1, 3, 1))
+		w := Watch(f, "env", f.now, redact.New())
+		w.Look(ctx, Repeated)
+		w.Look(ctx, Repeated)
+		require.Empty(t, w.Reading().Events)
+		f.in = []provider.ServiceInstance{restarted("s", "worker", 1, 5, 9)}
+		w.Look(ctx, Repeated)
+		require.Equal(t, 2, w.Reading().Events[0].Restarts, "only the restarts since the start")
+	})
+	t.Run("what it wrote before the start is not judged", func(t *testing.T) {
+		f := newFake(running("s", "web"))
+		f.logs["s"] = []logLine{{1, "[FATAL] warming up"}, {2, "panic: early"}}
+		w := Watch(f, "env", f.now, redact.New())
+		w.Look(ctx, Repeated)
+		f.logs["s"] = append(f.logs["s"], logLine{3, "goroutine 1 [running]:"})
+		w.Look(ctx, Repeated)
+		require.Empty(t, w.Reading().Events)
+		f.logs["s"] = append(f.logs["s"], logLine{4, "[FATAL] for real"})
+		w.Look(ctx, Repeated)
+		w.Look(ctx, Repeated)
+		require.Equal(t, []string{RuleLogged}, rules(w.Reading()), "and a line is read once")
+	})
+	t.Run("a crash and its trace on two sides of a look", func(t *testing.T) {
+		f := newFake(running("s", "web"))
+		w := Watch(f, "env", f.now, redact.New())
+		w.Look(ctx, Repeated)
+		f.logs["s"] = []logLine{{1, "panic: late"}}
+		w.Look(ctx, Repeated)
+		f.logs["s"] = append(f.logs["s"], logLine{2, "goroutine 1 [running]:"})
+		w.Look(ctx, Repeated)
+		require.Equal(t, []string{"panic: late"}, w.Reading().Events[0].Lines)
+	})
+	t.Run("the run before a restart is read for its last lines", func(t *testing.T) {
+		f := newFake(running("s", "worker"))
+		w := Watch(f, "env", f.now, redact.New())
+		w.Look(ctx, Repeated)
+		f.in = []provider.ServiceInstance{restarted("s", "worker", 2, 1, 5)}
+		f.previous["s"] = []logLine{{4.9, "panic: gone"}, {4.95, "goroutine 1 [running]:"}}
+		f.logs["s"] = []logLine{{6, "hello again"}, {7, "[FATAL] later"}}
+		w.Look(ctx, Repeated)
+		r := w.Reading()
+		require.Equal(t, []string{RuleLogged, RuleCrashed, RuleLogged}, rules(r))
+		require.Equal(t, []string{"panic: gone", "goroutine 1 [running]:"}, r.Events[1].Lines)
+		require.Zero(t, r.Events[0].Count, "the end tells it")
+		require.Equal(t, 1, r.Events[2].Count)
+	})
+	t.Run("seen after it ended and before it was started again", func(t *testing.T) {
+		f := newFake(running("s", "worker"))
+		w := Watch(f, "env", f.now, redact.New())
+		w.Look(ctx, Repeated)
+		f.in = []provider.ServiceInstance{ended("s", "worker", 1, 5)}
+		w.Look(ctx, Repeated)
+		f.in = []provider.ServiceInstance{restarted("s", "worker", 1, 1, 5)}
+		f.previous["s"] = []logLine{{4.9, "[FATAL] read late"}}
+		w.Look(ctx, Repeated)
+		r := w.Reading()
+		require.Equal(t, []string{RuleCrashed, RuleLogged}, rules(r), "one end")
+		require.Equal(t, 1, r.Events[0].Restarts)
+	})
+	t.Run("a logged crash long before the end is its own", func(t *testing.T) {
+		r := story(t, ended("s", "worker", 1, 20), logLine{3, "[FATAL] one"})
+		require.Equal(t, 1, r.Events[0].Count)
+		found, _ := Findings(r, nil, gate(report.LevelFail))
+		require.Len(t, found, 2)
+	})
+	t.Run("a crash that ended with 0 is still told", func(t *testing.T) {
+		found, notes := Findings(story(t, ended("s", "worker", 0, 5), logLine{4.9, "uncaughtException: no"}), nil, gate(report.LevelFail))
+		require.Len(t, found, 1)
+		require.Equal(t, RuleLogged, found[0].Rule)
+		require.Len(t, notes, 1)
+	})
+}
+
+func TestWhatCouldNotBeReadIsSaid(t *testing.T) {
+	ctx := context.Background()
+	f := newFake(running("a", "web"), running("b", "worker"))
+	f.logErr["a"] = errors.New("gone")
+	w := Watch(f, "env", f.now, redact.New())
+	w.Look(ctx, Repeated)
+	f.in[1] = ended("b", "worker", 1, 5)
+	w.Look(ctx, Repeated)
+	r := w.Reading()
+	require.Len(t, r.Unread, 1, "said once")
+	require.Contains(t, r.Unread[0].What, "The log of the a service could not be read")
+	require.Equal(t, "gone", r.Unread[0].Why)
+	require.Equal(t, []string{RuleCrashed}, rules(r), "one log does not hide another service")
+
+	broken := newFake()
+	broken.listErr = errors.New("no daemon")
+	w = Watch(broken, "env", broken.now, redact.New())
+	w.Look(ctx, Repeated)
+	require.Contains(t, w.Reading().Unread[0].Why, "no daemon")
+	broken.listErr, broken.in = nil, []provider.ServiceInstance{restarted("s", "worker", 1, 4, 1)}
+	w.Look(ctx, Repeated)
+	require.Empty(t, w.Reading().Events, "the first look that works is the start")
+}
+
+func TestAHugeLogIsCutAndReadOn(t *testing.T) {
+	f := newFake(running("s", "web"))
+	w := Watch(f, "env", f.now, redact.New())
+	w.limit = 1 << 20
+	w.Look(context.Background(), Repeated)
+	big := strings.Repeat("x", 1<<18)
+	for i := range 5 {
+		f.logs["s"] = append(f.logs["s"], logLine{float64(i + 1), big})
+	}
+	f.logs["s"] = append(f.logs["s"], logLine{70, "[FATAL] at the end"})
+	w.Look(context.Background(), Repeated)
+	require.Empty(t, w.Reading().Events)
+	require.Contains(t, w.Reading().Unread[0].Why, "more than 1 MB")
+	w.Look(context.Background(), Repeated)
+	require.Equal(t, []string{RuleLogged}, rules(w.Reading()))
+}
+
+func TestComparedWithTheBase(t *testing.T) {
+	died := func() Reading { return story(t, ended("s", "worker", 1, 5), logLine{4, "bye"}) }
+	logged := func(line string) Reading { return story(t, running("s", "web"), logLine{4, line}) }
+	quiet := Reading{Watched: time.Minute}
+	alone := died()
+	alone.Events[0].Part = Alone
+	both := died()
+	both.Events = append(both.Events, alone.Events[0])
+	loaded := died()
+	loaded.Events[0].Part = Loaded
+
+	for name, c := range map[string]struct {
+		change Reading
+		base   *Reading
+		level  report.Level
+		says   string
+	}{
+		"the base kept running":      {died(), &quiet, report.LevelFail, "The base branch did not do this."},
+		"no base":                    {died(), nil, report.LevelFail, "was not measured"},
+		"a base not watched as long": {died(), &Reading{Watched: 2 * time.Second}, report.LevelFail, "watched for only 2s"},
+		"the base dies too":          {died(), ptr(died()), report.LevelWarn, "as it does on the base branch"},
+		"a new line":                 {logged("[FATAL] a"), ptr(logged("[FATAL] b")), report.LevelFail, "did not do this"},
+		"the same line with other numbers": {logged("[FATAL] job 17 at 0xc000 failed"),
+			ptr(logged("[FATAL] job 4 at 0xd1 failed")), report.LevelWarn, "as it does on the base branch"},
+		"a base whose log was not read":     {logged("[FATAL] a"), &Reading{Watched: time.Minute, Unread: []Unread{{Service: "s"}}}, report.LevelWarn, "could not be read"},
+		"a base nobody could list":          {logged("[FATAL] a"), &Reading{Watched: time.Minute, Unread: []Unread{{}}}, report.LevelWarn, "could not be read"},
+		"another service's log on the base": {logged("[FATAL] a"), &Reading{Watched: time.Minute, Unread: []Unread{{Service: "other"}}}, report.LevelFail, "did not do this"},
+		"a part the base does not get":      {alone, &quiet, report.LevelWarn, "was not driven through that part"},
+		"while load ran beside it":          {loaded, &quiet, report.LevelWarn, "Load was running at the time"},
+		"in a repeated part and in another": {both, &quiet, report.LevelFail, "did not do this"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			found, notes := Findings(c.change, c.base, gate(report.LevelFail))
+			require.Len(t, found, 1)
+			require.Empty(t, notes)
+			require.Equal(t, c.level, found[0].Level)
+			require.Contains(t, found[0].Title+" "+found[0].Detail, c.says)
+			require.True(t, found[0].FromPage, "a log line is not markup")
+			require.Equal(t, "s", found[0].Where)
+		})
+	}
+
+	found, notes := Findings(died(), nil, gate(report.LevelIgnore))
+	require.Empty(t, found)
+	require.Empty(t, notes)
+	found, _ = Findings(died(), nil, gate(report.LevelWarn))
+	require.Equal(t, report.LevelWarn, found[0].Level)
+}
+
+func TestAServiceThatFinished(t *testing.T) {
+	quiet := &Reading{Watched: time.Minute}
+	stopped := func(kind string) Reading { return story(t, ended("s", kind, 0, 5)) }
+	for name, c := range map[string]struct {
+		kind            string
+		base            *Reading
+		findings, notes int
+	}{
+		"a worker the base keeps running":        {"worker", quiet, 1, 0},
+		"a worker with nothing to compare":       {"worker", nil, 0, 1},
+		"a worker that finishes on the base too": {"worker", ptr(stopped("worker")), 0, 1},
+		"a web service with nothing to compare":  {"web", nil, 1, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			found, notes := Findings(stopped(c.kind), c.base, gate(report.LevelFail))
+			require.Len(t, found, c.findings)
+			require.Len(t, notes, c.notes)
+		})
+	}
+}
+
+func TestTheReportStaysShort(t *testing.T) {
+	var lines []logLine
+	for i := range 40 {
+		lines = append(lines, logLine{float64(i) / 10, "[FATAL] " + strings.Repeat(string(rune('a'+i%20)), 300)})
+	}
+	found, _ := Findings(story(t, running("s", "web"), lines...), nil, gate(report.LevelFail))
+	require.Len(t, found, 1)
+	require.Equal(t, 40, found[0].Count)
+	require.Less(t, len([]rune(found[0].Detail)), 500)
+}
+
+func TestAKilledServiceThatIsReplacedIsNothing(t *testing.T) {
+	ctx := context.Background()
+	f := newFake(running("s", "worker"))
+	w := Watch(f, "env", f.now, redact.New())
+	w.Look(ctx, Repeated)
+	f.in = []provider.ServiceInstance{ended("s", "worker", 137, 5)}
+	w.Look(ctx, Repeated)
+	require.Equal(t, []string{RuleStopped}, rules(w.Reading()))
+	found, _ := Findings(w.Reading(), &Reading{Watched: time.Minute}, gate(report.LevelFail))
+	require.Contains(t, found[0].Title, "was killed (exit code 137) and did not come back")
+	require.Contains(t, found[0].Detail, "at its memory limit ends with this code too")
+	require.Equal(t, report.LevelFail, found[0].Level)
+
+	f.in = []provider.ServiceInstance{restarted("s", "worker", 137, 1, 5)}
+	w.Look(ctx, Repeated)
+	require.Empty(t, w.Reading().Events, "started again in place")
+
+	other := running("s", "worker")
+	other.ID = "s2"
+	f.in = []provider.ServiceInstance{ended("s", "worker", 143, 9), other}
+	w.Look(ctx, Repeated)
+	require.Empty(t, w.Reading().Events, "another copy took its place")
+}
+
+// A pod that ends again between the listing and the read has lost the log of the
+// run before. The end is known and its reason is not.
+func TestAnEndWithoutItsLogIsComparedByWhatIsKnown(t *testing.T) {
+	gone := func(code int) Reading {
+		f := newFake(running("s", "worker"))
+		w := Watch(f, "env", f.now, redact.New())
+		w.Look(context.Background(), Repeated)
+		f.clock, f.in = 30, []provider.ServiceInstance{ended("s", "worker", code, 5)}
+		f.logErr["s"] = provider.ErrRunGone
+		w.Look(context.Background(), Repeated)
+		return w.Reading()
+	}
+	known := story(t, ended("s", "worker", 1, 5), logLine{4, "Error: no queue"})
+	require.Empty(t, gone(1).Unread, "an end that was seen is not something nobody looked at")
+	for name, c := range map[string]struct {
+		change, base Reading
+		level        report.Level
+	}{
+		"the change's reason is not known": {gone(1), known, report.LevelWarn},
+		"the base's reason is not known":   {known, gone(1), report.LevelWarn},
+		"another exit code":                {gone(2), known, report.LevelFail},
+		"the base does not end":            {gone(1), Reading{Watched: time.Minute}, report.LevelFail},
+	} {
+		t.Run(name, func(t *testing.T) {
+			found, _ := Findings(c.change, &c.base, gate(report.LevelFail))
+			require.Len(t, found, 1)
+			require.Equal(t, c.level, found[0].Level)
+		})
+	}
+}
+
+// What a service that ends does to the check, in each part of the run.
+func TestAnEndIsBlamedOnlyWhereTheBaseWasAsked(t *testing.T) {
+	quiet := &Reading{Watched: time.Minute}
+	same := story(t, ended("s", "worker", 1, 5), logLine{4, "Error: a"})
+	for name, c := range map[string]struct {
+		part       Part
+		base       *Reading
+		level      report.Level
+		notChecked bool
+	}{
+		"1 the base went through it and did not end": {Repeated, quiet, report.LevelFail, false},
+		"2 the base ended the same way":              {Repeated, &same, report.LevelWarn, false},
+		"2 the same way, in a part of its own":       {Alone, &same, report.LevelWarn, false},
+		"3 the base was not driven through it":       {Alone, quiet, report.LevelWarn, true},
+		"3 the base did not get the load":            {Loaded, quiet, report.LevelWarn, true},
+		"4 no base, in the workflows":                {Repeated, nil, report.LevelFail, false},
+		"4 no base, in the workflows with load":      {Loaded, nil, report.LevelFail, false},
+		"4 no base, in load or a check after them":   {Alone, nil, report.LevelWarn, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := story(t, ended("s", "worker", 1, 5), logLine{4, "Error: a"})
+			r.Events[0].Part = c.part
+			found, _ := Findings(r, c.base, gate(report.LevelFail))
+			require.Len(t, found, 1)
+			require.Equal(t, c.level, found[0].Level)
+			require.Equal(t, c.notChecked, found[0].NotChecked)
+		})
+	}
+	logged := story(t, running("s", "web"), logLine{4, "[FATAL] a"})
+	for _, part := range []Part{Loaded, Alone} {
+		logged.Events[0].Part = part
+		found, _ := Findings(logged, quiet, gate(report.LevelFail))
+		require.Equal(t, report.LevelWarn, found[0].Level)
+		require.False(t, found[0].NotChecked, "a logged crash there is a warning and no more")
+	}
+}
+
+func TestACopyThatIsGoneIsSaid(t *testing.T) {
+	ctx := context.Background()
+	f := newFake(running("s", "web"))
+	w := Watch(f, "env", f.now, redact.New())
+	w.Look(ctx, Repeated)
+	other := running("s", "web")
+	other.ID = "s2"
+	f.in = []provider.ServiceInstance{other}
+	f.logs["s2"] = []logLine{{3, "[FATAL] in the new one"}}
+	w.Look(ctx, Repeated)
+	r := w.Reading()
+	require.Len(t, r.Unread, 1)
+	require.Contains(t, r.Unread[0].What, "removed or replaced")
+	require.Equal(t, []string{RuleLogged}, rules(r), "the new copy is followed from its first line")
+}
+
+func TestANewWayToCrashIsNotTheOldOne(t *testing.T) {
+	dies := func(code int, line string) Reading {
+		return story(t, ended("s", "worker", code, 5), logLine{1, "started"}, logLine{4, line})
+	}
+	base := dies(1, "Error: no queue")
+	for name, c := range map[string]struct {
+		change Reading
+		level  report.Level
+	}{
+		"the same":           {dies(1, "Error: no queue"), report.LevelWarn},
+		"another reason":     {dies(1, "TypeError: x is not a function"), report.LevelFail},
+		"another exit code":  {dies(2, "Error: no queue"), report.LevelFail},
+		"no reason it gives": {dies(1, "bye"), report.LevelFail},
+	} {
+		t.Run(name, func(t *testing.T) {
+			found, _ := Findings(c.change, &base, gate(report.LevelFail))
+			require.Len(t, found, 1)
+			require.Equal(t, c.level, found[0].Level)
+		})
+	}
+}
+
+// The change crashes as the base does, and once more during the security checks.
+// The second is dropped only when a finding that fails the check tells it.
+func TestAnOldCrashDoesNotHideOneTheBaseNeverSaw(t *testing.T) {
+	r := story(t, ended("s", "worker", 1, 5), logLine{4, "Error: a"})
+	base := story(t, ended("s", "worker", 1, 5), logLine{4, "Error: a"})
+	other := story(t, ended("s", "worker", 1, 5), logLine{4, "Error: b"}).Events[0]
+	other.Part = Alone
+	r.Events = append(r.Events, other)
+	found, _ := Findings(r, &base, gate(report.LevelFail))
+	require.Len(t, found, 2)
+}
+
+func TestACrashLoopIsOneEvent(t *testing.T) {
+	var lines []logLine
+	for i := range 5000 {
+		lines = append(lines, logLine{float64(i) / 1000, "[FATAL] job " + strconv.Itoa(i) + " failed"})
+	}
+	r := story(t, running("s", "web"), lines...)
+	require.Len(t, r.Events, 1)
+	require.Equal(t, 5000, r.Events[0].Count)
+	require.Len(t, r.Events[0].Lines, 1)
+
+	lines = nil
+	for i := range 500 {
+		lines = append(lines, logLine{float64(i) / 1000, "[FATAL] " + strings.Repeat("ab"[i%2:i%2+1], i/2+1)})
+	}
+	r = story(t, running("s", "web"), lines...)
+	require.Len(t, r.Events, eventLimit)
+	require.Contains(t, r.Unread[0].What, "Not every crash")
+
+	r = story(t, ended("s", "web", 1, 5), lines...)
+	require.Contains(t, rules(r), RuleCrashed, "the limit is on what it logs, and an end is always kept")
+}
+
+func TestWhatNobodyLookedAtFollowsUnevaluated(t *testing.T) {
+	r := Reading{Unread: []Unread{{Service: "s", What: "The log of the s service could not be read", Why: "gone"}}}
+	for _, level := range []report.Level{report.LevelFail, report.LevelWarn} {
+		found, _ := Findings(r, nil, report.Policy{ServiceCrash: report.LevelFail, Unevaluated: level})
+		require.Len(t, found, 1)
+		require.Equal(t, level, found[0].Level)
+		require.True(t, found[0].NotChecked)
+		require.Equal(t, RuleNotChecked, found[0].Rule)
+	}
+	found, notes := Findings(r, nil, report.Policy{ServiceCrash: report.LevelFail, Unevaluated: report.LevelIgnore})
+	require.Empty(t, found)
+	require.Len(t, notes, 1, "accepted, and still said")
+	require.Contains(t, notes[0], "The log of the s service could not be read")
+}
+
+const secret = "hunter2-not-a-real-one"
+
+// kept is every word a reading would hand to a report.
+func kept(r Reading) string {
+	var b strings.Builder
+	for _, e := range r.Events {
+		b.WriteString(strings.Join(e.Lines, "\n") + "\n" + e.Signature + "\n")
+	}
+	for _, u := range r.Unread {
+		b.WriteString(u.Why + "\n")
+	}
+	return b.String()
+}
+
+func TestNoSecretIsKept(t *testing.T) {
+	const body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj"
+	const three = "first-line-of-it-4711\nsecond-line-of-it-0815\nthird-line-of-it-2323"
+	for name, c := range map[string]struct {
+		lines []string
+		never []string
+	}{
+		"split by a colour code":  {[]string{"token hunter2-\x1b[31mnot-a-\x1b[0mreal-one"}, []string{"hunter2", "real-one"}},
+		"split by a control byte": {[]string{"token hunter2-\x00not-a-\u200breal-one"}, []string{"hunter2", "real-one"}},
+		"a whole private key": {[]string{"-----BEGIN PRIVATE KEY-----", body, "c2hvcnQgbGFzdA==", "-----END PRIVATE KEY-----"},
+			[]string{body, "c2hvcnQ"}},
+		"a private key behind a logger's words": {[]string{"INFO -----BEGIN RSA PRIVATE KEY-----", "INFO " + body, "INFO c2hvcnQgbGFzdA==",
+			"INFO -----END RSA PRIVATE KEY-----"}, []string{body, "c2hvcnQ"}},
+		"a private key with no end":         {[]string{"-----BEGIN PRIVATE KEY-----", body, "c2hvcnQgbGFzdA=="}, []string{body, "c2hvcnQ"}},
+		"the end of a private key":          {[]string{body, "c2hvcnQgbGFzdA==", "-----END PRIVATE KEY-----"}, []string{body, "c2hvcnQ"}},
+		"the middle of a private key":       {[]string{body, body}, []string{body}},
+		"a registered value of three lines": {strings.Split(three, "\n"), []string{"first-line", "second-line", "third-line"}},
+		"across the cut of a long line":     {[]string{strings.Repeat("x", lineLimit-10) + secret}, []string{"hunter2"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			red := redact.New()
+			require.True(t, red.Register(secret))
+			require.True(t, red.Register(three))
+			f := newFake(running("s", "worker"))
+			w := Watch(f, "env", f.now, red)
+			w.Look(context.Background(), Repeated)
+			lines := []logLine{{1, "started"}}
+			for i, l := range c.lines {
+				lines = append(lines, logLine{2 + float64(i)/10, l})
+			}
+			f.logs["s"] = append(lines, logLine{4, "TypeError: x is not a function"})
+			f.in = []provider.ServiceInstance{ended("s", "worker", 1, 5)}
+			w.Look(context.Background(), Repeated)
+
+			// Everything that is held, and not only what an end shows.
+			all := kept(w.Reading()) + strings.Join(w.tracks["s"].tail, "\n")
+			for _, never := range c.never {
+				require.NotContains(t, all, never)
+			}
+			require.Contains(t, all, "started")
+			if name != "a private key with no end" {
+				require.Contains(t, w.Reading().Events[0].Lines, "TypeError: x is not a function", "the useful line")
+			}
+		})
+	}
+}
+
+// A key that never ends takes the text of what follows, and not the crash.
+func TestAKeyThatNeverEndsHidesNoCrash(t *testing.T) {
+	r := story(t, running("s", "web"), logLine{1, "-----BEGIN PRIVATE KEY-----"}, logLine{2, "[FATAL] no queue"})
+	require.Equal(t, []string{RuleLogged}, rules(r))
+	require.Equal(t, []string{redact.KeyMarker}, r.Events[0].Lines)
+}
+
+func TestAnOrdinaryTraceArrivesWhole(t *testing.T) {
+	trace := []string{
+		"/app/worker.js:12", "TypeError: Cannot read properties of undefined (reading 'id')",
+		"    at handle (/app/worker.js:12:19)", "    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)",
+		"    at async run (/app/worker.js:30:5)",
+	}
+	var lines []logLine
+	for i, l := range trace {
+		lines = append(lines, logLine{4 + float64(i)/100, l})
+	}
+	r := story(t, ended("s", "worker", 1, 5), lines...)
+	require.Equal(t, trace[1], r.Events[0].Lines[0], "the reason comes first")
+	require.ElementsMatch(t, trace, r.Events[0].Lines)
+}
+
+func gate(crash report.Level) report.Policy {
+	return report.Policy{ServiceCrash: crash, Unevaluated: report.LevelFail}
+}
+
+func ptr(r Reading) *Reading { return &r }

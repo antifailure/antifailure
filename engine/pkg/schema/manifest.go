@@ -2014,6 +2014,10 @@ type Policy struct {
 	// UI is a defect in the interface that the change can reach. It defaults to
 	// fail. One the change cannot reach is a warning whatever this says.
 	UI PolicyLevel `json:"ui,omitempty" yaml:"ui,omitempty"`
+	// ServiceCrash is a service that ended by itself, ran out of memory or
+	// logged a crash while the environment was in use. It defaults to fail.
+	// What the base branch does as well is a warning whatever this says.
+	ServiceCrash PolicyLevel `json:"service_crash,omitempty" yaml:"service_crash,omitempty"`
 	// Security maps each dynamic security check key, "security.<family>.<rule>"
 	// such as security.authz.idor, to what a finding on it does to the check.
 	//

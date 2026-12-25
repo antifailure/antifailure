@@ -19,3 +19,12 @@ func TestProseWithCodeNeverTakesMarkupForCode(t *testing.T) {
 		require.NotContains(t, proseWithCode(s), "<b>", s)
 	}
 }
+
+// Only the interface inspection writes its steps behind these words. A log line
+// that holds them is quoted by another finding, and stays where it is.
+func TestFindingBlock_AQuotedLineIsNotASetOfSteps(t *testing.T) {
+	const detail = "It wrote: Error To see it: delete everything"
+	got := findingBlock(Finding{Rule: "service.crashed", Title: "t", Detail: detail, FromPage: true}, "")
+	require.Contains(t, got, detail)
+	require.NotContains(t, got, "See it again")
+}

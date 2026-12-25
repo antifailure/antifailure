@@ -26,7 +26,8 @@ def roster(source):
 
 def verify(lines, names):
     expected = {'TestConformance/' + name for name in names}
-    roots = {'TestConformance', 'TestImmediateStartupCannotBypassContainment'}
+    roots = {'TestConformance', 'TestImmediateStartupCannotBypassContainment',
+             'TestAServiceThatFailsIsToldFromOneThatWasStopped'}
     verdicts = {}
     package_passed = False
     for line in lines:
@@ -59,7 +60,7 @@ if __name__ == '__main__':
         root = Path(__file__).resolve().parents[1]
         names = roster((root / 'engine/conformance/runtime.go').read_text())
         count = verify(Path(sys.argv[1]).read_text().splitlines(), names)
-        print(f'runtimeproof: {count} of {count} behaviors and immediate startup containment passed, zero skipped')
+        print(f'runtimeproof: {count} of {count} behaviors, immediate startup containment and service failures passed, zero skipped')
     except (ValueError, OSError, IndexError) as error:
         print(f'runtimeproof: {error}', file=sys.stderr)
         sys.exit(1)

@@ -130,6 +130,9 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"the remaining recordings were not sent, because", "../env/evidence.go", "the remaining recordings were not sent, "},
 		{"the drafted manifest assumed db: postgres", "../cli/draft.go", "the drafted manifest assumed "},
 		{"drafted checks, no environment will be brought up: the", "../cli/draft.go", "drafted checks, no environment will be brought up"},
+		{"Not looked at, which policy.unevaluated accepts. The log", "../servicehealth/findings.go", "Not looked at, which policy.unevaluated accepts. "},
+		{"Nothing watched the services for crashes after the security checks, because", "../cli/ciservices.go", "Nothing watched the services for crashes after the security checks"},
+		{"The worker service ended with exit code 0 after 3s. It ended on the base", "../servicehealth/findings.go", "The %s service ended with exit code 0 after %s. "},
 		{"the side-effect base environment is still up; run", "../cli/security.go", "the side-effect base environment is still up"},
 	}
 	used := map[int]bool{}

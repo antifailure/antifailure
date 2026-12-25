@@ -30,6 +30,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/security/injection"
 	"github.com/antifailure/antifailure/engine/internal/security/sideeffect"
 	"github.com/antifailure/antifailure/engine/internal/security/ssrf"
+	"github.com/antifailure/antifailure/engine/internal/servicehealth"
 	"github.com/antifailure/antifailure/engine/internal/supply"
 	"github.com/antifailure/antifailure/engine/internal/verify"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -190,6 +191,8 @@ change.`),
 			// What the inspection of the interface found, with its levels.
 			var uiResults []report.Finding
 			var egressResults []report.Finding
+			// The services that crashed, or logged a crash, while in use.
+			var serviceResults []report.Finding
 			// The security families' findings, run against the twin while it is
 			// up and appended in finish in one line, exactly as migration is.
 			var securityResults []report.Finding
@@ -335,6 +338,7 @@ change.`),
 				// exit code and the pull request comment.
 				run.Findings = append(run.Findings, chaosResults...)
 				run.Findings = append(run.Findings, uiResults...)
+				run.Findings = append(run.Findings, serviceResults...)
 				run.Findings = append(run.Findings, checkFindings(run, gate)...)
 				run.Duration = e.Clock.Since(started).Round(time.Second).String()
 				phases := rec.Timings()
@@ -383,6 +387,11 @@ change.`),
 				finish()
 				return upErr
 			}
+
+			// What becomes of the services from here on. Each look is told what the
+			// base twin gets of the part of the run before it.
+			services := o.WatchServices(ctx)
+			defer services.Close()
 
 			// Decided once, here, so the paths below cannot disagree about
 			// whether load runs and where it runs.
@@ -433,11 +442,13 @@ change.`),
 			// no producer into a live check. Off entirely when no fixtures are
 			// declared, which is every manifest that has not opted in.
 			if env.HasAccessProbes(m) {
+				services.Look(ctx, servicehealth.Repeated)
 				_ = rec.Run("access-probes", func() error {
 					e.Out.Section("Probing declared access objects")
 					accessProbeConfigured(ctx, o, env.AccessProbeOptions{RunnerPath: runner}, e.Redactor.String, &run)
 					return nil
 				})
+				services.Look(ctx, servicehealth.Alone)
 			}
 
 			e.Out.Section("Running workflows")
@@ -484,6 +495,7 @@ change.`),
 				run.Notes = append(run.Notes, test.Notes...)
 				run.Invariants = append(run.Invariants, reportInvariants(test.Invariants)...)
 			}
+			services.Look(ctx, partOfAgents(concurrentLoad))
 			run.Checks = append(run.Checks, runCIChecks(ctx, e, o, &run)...)
 
 			// Joined here, after the agents have returned and before anything
@@ -517,6 +529,10 @@ change.`),
 					return nil
 				})
 			}
+			held := &heldBaseline{changeReader: o}
+			if early != nil {
+				held.changeReader = early
+			}
 			// Read the complete decision stream after load, while the sidecar is
 			// still running. A bounded or early snapshot can report a clean run
 			// despite outbound behavior that occurred under load.
@@ -540,14 +556,15 @@ change.`),
 				// still up: the active families drive it and the readers read what
 				// the run captured above. Their findings are folded into the verdict
 				// by the one append line in finish. Empty registry, empty result.
-				var reader changeReader = o
-				if early != nil {
-					reader = early
-				}
-				securityResults = securityFindings(ctx, e, reader, reg, gate, &run, m, decisions, branch,
+				securityResults = securityFindings(ctx, e, held, reg, gate, &run, m, decisions, branch,
 					runner, ciRunTTL(timeout, m))
 				return nil
 			})
+
+			// The last look, before anything stops a service on purpose. Nothing
+			// watches the services after it.
+			services.Look(ctx, servicehealth.Alone)
+			serviceResults = held.serviceFindings(e, &run, services.Reading(), gate)
 
 			// The interface, unless it was inspected in an environment of its own.
 			// Here it comes after everything that measures an environment nothing

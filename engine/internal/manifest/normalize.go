@@ -843,6 +843,7 @@ func normalizePolicy(m *schema.Manifest) {
 	level(&p.Masking, schema.PolicyFail)
 	level(&p.Cleanup, schema.PolicyFail)
 	level(&p.Review, schema.PolicyWarn)
+	level(&p.ServiceCrash, schema.PolicyFail)
 	if p.Coverage != nil {
 		level(&p.Coverage.Level, schema.PolicyWarn)
 	}

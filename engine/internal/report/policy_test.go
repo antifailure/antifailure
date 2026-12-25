@@ -164,6 +164,13 @@ func TestConfigure_ReviewCanBeRaised(t *testing.T) {
 	require.Equal(t, report.LevelFail, p.Review)
 }
 
+func TestConfigure_ACrashFailsUnlessTheManifestSaysOtherwise(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, report.LevelFail, report.Configure(nil).ServiceCrash)
+	require.Equal(t, report.LevelWarn,
+		report.Configure(&schema.Policy{ServiceCrash: schema.PolicyWarn}).ServiceCrash)
+}
+
 func TestConfigure_TheManifestOverridesEveryLevel(t *testing.T) {
 	t.Parallel()
 	p := report.Configure(&schema.Policy{
