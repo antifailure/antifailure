@@ -119,8 +119,15 @@ Each finding shows the table's row count. It also has a fixed identifier such as
 | **Table dropped** | The rows are gone, and instances of the old release may still read the table. | Deploy code that stops reading it. Then rename the table, and drop it a release later. |
 | **Table truncated** | Removes every row at once under an `ACCESS EXCLUSIVE` lock. | Check that you want this in production. To reload a table, truncate and load in one transaction. |
 
-**The check runs each file in a transaction**, so a migration that uses `CONCURRENTLY`
-fails here today. Use `--no-rehearsal` for that change. A rule fires on a table of any
+**The check runs each file in a transaction.** A statement that Postgres refuses there, such
+as `CREATE INDEX CONCURRENTLY`, runs on its own. It still fails inside a `BEGIN` of your own
+file, and in a Drizzle migration, because Drizzle runs everything in one transaction. Two
+cases pass here and can fail in your deploy: Prisma before 7.4, and Flyway without `mixed`.
+Both need such a statement to be alone in its file.
+
+The check refuses statements that can change more of the server than this copy, and says so:
+`ALTER SYSTEM`, creating or dropping a database, and `ALTER DATABASE` for anything other than
+a setting on the database it runs in. A rule fires on a table of any
 size. Safe changes, such as `varchar` to `text`, are not reported.
 
 The `lock_timeout` rule fires once per migration run. A timeout set on the role or
@@ -131,10 +138,13 @@ taken. `ALTER ROLE` and `ALTER DATABASE` do not cover the migration that runs th
 
 During a deploy, your previous release runs against the new schema for a while. If it
 still reads a column you dropped, those requests fail. Antifailure builds the previous
-release, runs it on the migrated branch, and runs its workflows. This works for SQL
-migrations. For Rails, Django, Alembic and Knex the new migrations are not applied yet. The
-result is then `blocked`, and the report lists it as something nobody could check. It does
-not say ready to merge. A failure looks like this:
+release and starts it on a copy of the database, with the schema it was deployed on. It opens
+the first page of each workflow, applies your new migrations while the release runs, and then
+runs its workflows. For Rails, Django, Alembic and Knex, the service's `migrate` command
+applies them.
+
+If the new migrations could not be applied, the result is `blocked`. The report then lists it
+as something nobody could check, and does not say ready to merge. A failure looks like this:
 
 ```
 Rolling deploy compatibility:
@@ -231,7 +241,7 @@ A full read of a table smaller than `large_table_rows` is not reported.
 | --- | --- | --- |
 | Prisma | `prisma/migrations/<name>/migration.sql` | `_prisma_migrations.migration_name` |
 | Supabase CLI | `supabase/migrations/*.sql` | `supabase_migrations.schema_migrations.version` |
-| Drizzle | the directory beside `meta/_journal.json` | not matched yet, so every migration is treated as new |
+| Drizzle | the directory beside `meta/_journal.json` | the newest `created_at` in `drizzle.__drizzle_migrations`, or the table `drizzle.config` names |
 | Flyway | `db/migration`, `sql`, or `src/main/resources/db/migration` | `flyway_schema_history.version` |
 | A plain SQL directory | `migrations`, `db/migrations`, `sql/migrations`, or any directory of numbered files such as `0042_add_index.sql` | `schema_migrations` or `migrations` |
 | A directory you set | `database.migrations.dir` | `database.migrations.table`, or the same two tables |
