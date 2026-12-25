@@ -95,13 +95,20 @@ setup() {
 own_runner() { (cd "$tree/runner" && npm ci --no-audit --no-fund && npx playwright install chromium); }
 
 # check runs one engine once and leaves what it said in $1. The rest is how to
-# call the engine. af ci adds its report to the job's summary, where one about
-# planted bugs would read as one about the change.
+# call the engine.
+#
+# It is told nothing about the run on GitHub it is in, only the commit and the
+# branch to compare with. af ci would add its report to the job's summary, where
+# one about planted bugs would read as one about the change. And it refuses to run
+# for a fork, which is right for a repository and not for this judge: the job has
+# no secret, and an engine from a fork has to be judged like any other.
 golden=""
 check() {
-  local to="$1" code=0 started=$SECONDS; shift
+  local to="$1" code=0 started=$SECONDS commit="${GITHUB_SHA:-}"; shift
   mkdir -p "$to"
-  (cd "$tree" && unset GITHUB_STEP_SUMMARY GITHUB_EVENT_PATH && export GITHUB_BASE_REF=main &&
+  # shellcheck disable=SC2046
+  (cd "$tree" && unset $(compgen -e | grep -E '^(GITHUB|RUNNER|ACTIONS)_') &&
+    export GITHUB_BASE_REF=main GITHUB_SHA="$commit" &&
     { [ -n "$golden" ] || "$@" golden refresh --no-color; } &&
     "$@" ci --no-color --runner "$runner/src/main.ts" --report "$to/report.md" --report-json "$to/report.json") \
     > "$to/log" 2>&1 || code=$?

@@ -248,6 +248,62 @@ func TestWhatCountsAsAChangeToTheEngine(t *testing.T) {
 	}
 }
 
+// The engine is told nothing about the run it is in. With half of what GitHub
+// sets, af saw a pull request whose event it could not read and refused to run,
+// on the first real pull request this judged (run 51749097946).
+func TestTheEngineIsNotToldAboutGitHub(t *testing.T) {
+	script, err := filepath.Abs("last-release.sh")
+	require.NoError(t, err)
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "work", "tree"), 0o755))
+	fake := filepath.Join(dir, "af")
+	require.NoError(t, os.WriteFile(fake, []byte("#!/bin/sh\necho \"== $1\"; env\n"), 0o755))
+	to := filepath.Join(dir, "out")
+	said, _, err := shell(t, dir, "runner=/r bash "+script+" check "+to+" "+fake,
+		"AF_LAST_RELEASE_WORK="+filepath.Join(dir, "work"), "GITHUB_SHA=abc", "AF_ADMIN_DATABASE_URL=kept",
+		"CI=true", "GITHUB_ACTIONS=true", "GITHUB_EVENT_NAME=pull_request", "GITHUB_EVENT_PATH=/event.json",
+		"GITHUB_HEAD_REF=theirs", "GITHUB_BASE_REF=own", "GITHUB_REF=refs/pull/1/merge", "GITHUB_REPOSITORY=a/b",
+		"GITHUB_RUN_ID=1", "GITHUB_ACTOR=x", "RUNNER_NAME=r", "ACTIONS_ID_TOKEN_REQUEST_URL=u")
+	require.NoError(t, err, said)
+	log, err := os.ReadFile(filepath.Join(to, "log"))
+	require.NoError(t, err)
+	for _, part := range []string{"== golden", "== ci"} {
+		_, after, ok := strings.Cut(string(log), part+"\n")
+		require.True(t, ok, "%s did not run:\n%s", part, log)
+		seen, _, _ := strings.Cut(after, "== ")
+		var github []string
+		for _, line := range strings.Split(seen, "\n") {
+			if strings.HasPrefix(line, "GITHUB_") || strings.HasPrefix(line, "RUNNER_") || strings.HasPrefix(line, "ACTIONS_") {
+				github = append(github, line)
+			}
+		}
+		require.ElementsMatch(t, []string{"GITHUB_SHA=abc", "GITHUB_BASE_REF=main"}, github, part)
+		require.Contains(t, seen, "AF_ADMIN_DATABASE_URL=kept")
+	}
+}
+
+// Outside GitHub there is nothing to take away, and the search for what to take
+// away then finds nothing, which is a failure to grep. The engine has to run.
+func TestTheEngineRunsWithNothingToHide(t *testing.T) {
+	script, err := filepath.Abs("last-release.sh")
+	require.NoError(t, err)
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "work", "tree"), 0o755))
+	fake := filepath.Join(dir, "af")
+	require.NoError(t, os.WriteFile(fake, []byte("#!/bin/sh\necho \"ran $1\"\n"), 0o755))
+	to := filepath.Join(dir, "out")
+	// An environment of its own, because the test itself may run on GitHub.
+	said, _, err := shell(t, dir, `env -i PATH="$PATH" HOME="$HOME" AF_LAST_RELEASE_WORK=`+filepath.Join(dir, "work")+
+		` runner=/r bash `+script+` check `+to+` `+fake)
+	require.NoError(t, err, said)
+	log, err := os.ReadFile(filepath.Join(to, "log"))
+	require.NoError(t, err)
+	require.Equal(t, "ran golden\nran ci\n", string(log))
+	exit, err := os.ReadFile(filepath.Join(to, "exit"))
+	require.NoError(t, err)
+	require.Equal(t, "0\n", string(exit))
+}
+
 func TestTheNightComparesWithTheOldestDailyBuild(t *testing.T) {
 	script, err := filepath.Abs("last-release.sh")
 	require.NoError(t, err)
