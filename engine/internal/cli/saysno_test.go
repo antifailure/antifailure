@@ -89,7 +89,7 @@ func saysNoClasses() []saysNoClass {
 	return []saysNoClass{
 		{
 			ID:     "masking_leaks_a_real_value",
-			Break:  "a masking rule that does not cover the column holding real addresses",
+			Break:  "a masking rule that keeps the column holding real addresses",
 			Expect: "not verified, with the column named in the comment",
 			Prove:  proveMaskingLeakIsNamed,
 		},
@@ -232,8 +232,10 @@ ANALYZE;
 // missed.
 //
 // The break is a rule file, which is the way this actually happens: somebody
-// writes a rule for `email`, the column is called `contact`, the plan runs
-// clean, the golden looks masked, and every address in it is real.
+// keeps `contact` because the name sounds harmless, the plan runs clean, the
+// golden looks masked, and every address in it is real. A rule that only misses
+// the column used to be enough. A column no rule names is replaced now, and the
+// first pass here holds it to that.
 func proveMaskingLeakIsNamed(t *testing.T) bool {
 	conn, _, done, ok := saysNoDatabase(t, "maskingleak")
 	if !ok {
@@ -245,9 +247,9 @@ func proveMaskingLeakIsNamed(t *testing.T) bool {
 	_, err := conn.Exec(ctx, saysNoCustomers)
 	require.NoError(t, err)
 
-	// BROKEN. One rule, for a column this table does not have.
+	// BROKEN. One rule, and it keeps a column of real addresses.
 	broken := saysNoMaskAndVerify(t, ctx, conn, masking.Rule{
-		Column: "email", Transform: "email", Why: "addresses are personal",
+		Column: "contact", Transform: "preserve", Why: "how to reach the shop",
 	})
 	require.False(t, broken.Clean,
 		"the scan read back a column of real addresses and called the branch clean")
@@ -265,6 +267,14 @@ func proveMaskingLeakIsNamed(t *testing.T) bool {
 	require.Contains(t, comment, "`masking`")
 	require.Error(t, ciExit(run))
 	t.Logf("verbatim, the break:\n%s", saysNoHeadlineAndFindings(run))
+
+	// A rule that misses the column leaks nothing any more.
+	missed := saysNoMaskAndVerify(t, ctx, conn, masking.Rule{
+		Column: "email", Transform: "email", Why: "addresses are personal",
+	})
+	require.True(t, missed.Clean, "a column no rule names was copied: %v", missed.Findings)
+	_, err = conn.Exec(ctx, "TRUNCATE customers; "+strings.SplitN(saysNoCustomers, ");\n", 2)[1])
+	require.NoError(t, err)
 
 	// RESTORED. The same code, the same database, one rule that matches.
 	restored := saysNoMaskAndVerify(t, ctx, conn, masking.Rule{

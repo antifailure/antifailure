@@ -122,3 +122,48 @@ CREATE UNIQUE INDEX ON u (a, b); CREATE UNIQUE INDEX ON u (lower(c)); CREATE IND
 	}
 	require.Equal(t, map[string]bool{"a": true, "b": true, "c": true, "d": false, "e": false}, got)
 }
+
+// A rewrite rule swallows the update without an error, and the table was
+// reported as masked with every row still real.
+func TestApply_ARowTheUpdateDoesNotReachStopsTheRun(t *testing.T) {
+	conn, done := openLiveDatabase(t, `CREATE TABLE swallowed (id int PRIMARY KEY, word text NOT NULL);
+INSERT INTO swallowed SELECT i, 'Zanzibar ' || i FROM generate_series(1, 5) i;
+CREATE RULE keep AS ON UPDATE TO swallowed DO INSTEAD NOTHING;`)
+	defer done()
+	ctx := context.Background()
+	tables, err := masking.ReadCatalog(ctx, conn)
+	require.NoError(t, err)
+	var mine []masking.Table
+	for _, tb := range tables {
+		if tb.Name == "swallowed" {
+			mine = append(mine, tb)
+		}
+	}
+	rs, err := masking.NewRuleSet(nil)
+	require.NoError(t, err)
+	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New()})
+	require.NoError(t, err)
+	_, err = exec.Apply(ctx, conn, masking.BuildPlan(mine, rs.Assign(mine), "test"))
+	require.ErrorContains(t, err, "changed no row")
+	require.NotContains(t, err.Error(), "Zanzibar")
+}
+
+func TestReadCatalog_KnowsAConstraintNobodyValidated(t *testing.T) {
+	conn, done := openLiveDatabase(t, `CREATE TABLE p (id text PRIMARY KEY); CREATE TABLE c (p_id text NOT NULL, q_id text NOT NULL REFERENCES p (id));
+ALTER TABLE c ADD CONSTRAINT loose FOREIGN KEY (p_id) REFERENCES p (id) NOT VALID;`)
+	defer done()
+	tables, err := masking.ReadCatalog(context.Background(), conn)
+	require.NoError(t, err)
+	child, parent := map[string]bool{}, map[string]bool{}
+	for _, tb := range tables {
+		for _, r := range tb.References {
+			child[r.ChildColumns[0]] = r.NotValid
+		}
+		for _, r := range tb.ReferencedBy {
+			parent[r.ChildColumns[0]] = r.NotValid
+		}
+	}
+	want := map[string]bool{"p_id": true, "q_id": false}
+	require.Equal(t, want, child)
+	require.Equal(t, want, parent)
+}
