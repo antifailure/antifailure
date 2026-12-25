@@ -281,5 +281,7 @@ func TestASecretInTheNameOfARefusedHostIsNotPrinted(t *testing.T) {
 	report := ended("fail", "expectation-not-met", asked)
 	o.explainAndHide(context.Background(), "", report)
 	require.Regexp(t, "^The setup has a gap", report.Results[0].Outcome.Detail, "the control: the host is spoken of")
-	require.NotContains(t, report.Results[0].Outcome.Detail, plantedKey)
+	whole, err := json.Marshal(report)
+	require.NoError(t, err)
+	require.NotContains(t, string(whole), plantedKey, "not in the list of refused hosts either")
 }
