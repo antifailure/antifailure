@@ -202,7 +202,7 @@ func LoadWithSource(path string) (*schema.Manifest, []byte, error) {
 	// of memory. One byte past the limit is enough for Parse to refuse it.
 	f, err := os.Open(path) //nolint:gosec // the path is chosen by the user, which is the point
 	if err != nil {
-		return nil, fmt.Errorf("manifest: read %s: %w", path, err)
+		return nil, nil, fmt.Errorf("manifest: read %s: %w", path, err)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, MaxSize+1))
 	_ = f.Close()
