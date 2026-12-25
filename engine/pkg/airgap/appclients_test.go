@@ -1,11 +1,13 @@
 package airgap_test
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -18,13 +20,15 @@ import (
 // The engine runs on somebody's own machine or in their CI, outside the
 // environment's network rules. An address that the code under test answers is
 // asked with airgap.SameOriginClient, which needs no line here. A new client
-// that is not on this list fails, so whoever adds one decides which it is.
+// that is not on this list fails, so whoever adds one decides which it is. A file
+// that makes more than one for a site has the number at the end, as in " x2".
 var anywhere = map[string]string{
+	"engine/internal/security/injection/injection.go Client(the injection prober)": "ASKS THE APP. It gets SameOriginClient with the next change to that file",
 	"engine/conformance/runtime.go Transport(SiteConformance)":                     "asks containers this suite started from images it names itself",
 	"engine/internal/auth/device.go Client(SiteDeviceAuth)":                        "asks the control plane, and refuses a redirect away from https",
 	"engine/internal/cli/model.go Client(SiteModelProbe)":                          "asks the model provider the person configured",
 	"engine/internal/cli/updates.go Transport(SiteReleaseCheck)":                   "asks GitHub for releases, which redirects to its storage, and refuses a redirect away from https",
-	"engine/internal/controlplane/client.go Client(SiteControlPlane)":              "asks the control plane, with a redirect rule of its own",
+	"engine/internal/controlplane/client.go Client(SiteControlPlane) x2":           "asks the control plane, with a redirect rule of its own",
 	"engine/internal/controlplane/oidc.go Client(SiteControlPlaneID)":              "asks the control plane, with the same rule",
 	"engine/internal/db/dblab/client.go Client(SiteDBLab)":                         "asks the database provider's own API",
 	"engine/internal/db/neon/client.go Client(SiteNeon)":                           "asks the database provider's own API",
@@ -39,7 +43,6 @@ var anywhere = map[string]string{
 	"engine/internal/model/probe.go Client(SiteModelProbe)":                        "asks the model provider the person configured",
 	"engine/internal/review/client.go Client(SiteReviewer)":                        "asks the model provider the person configured",
 	"engine/internal/runtime/local/seed.go Transport(SiteEmulatorSeeding)":         "every request goes through the environment's own gateway, so its network rules hold",
-	"engine/internal/security/injection/injection.go Client(the injection prober)": "ASKS THE APP. It gets SameOriginClient with the next change to that file",
 	"engine/internal/telemetry/otlpjson.go Client(SiteTelemetry)":                  "asks the collector the person configured",
 	"ee/engine/auditsink/objectstore.go Client(SiteAuditSink)":                     "asks the storage the person configured",
 	"ee/engine/auditsink/webhook.go Client(SiteAuditSink)":                         "asks the address the person configured",
@@ -56,6 +59,32 @@ func clientsIn(t *testing.T, path string, src any) []string {
 	t.Helper()
 	file, err := parser.ParseFile(token.NewFileSet(), path, src, parser.SkipObjectResolution)
 	require.NoError(t, err)
+	// The name the file gives the package, so that an import under another name
+	// is seen. One with a dot has no name to look for and is refused.
+	name := ""
+	for _, imp := range file.Imports {
+		at, err := strconv.Unquote(imp.Path.Value)
+		require.NoError(t, err)
+		if at != "github.com/antifailure/antifailure/engine/pkg/airgap" {
+			continue
+		}
+		name = "airgap"
+		if imp.Name != nil {
+			name = imp.Name.Name
+		}
+		require.NotEqual(t, ".", name, "%s imports airgap with a dot, so its clients cannot be seen", path)
+	}
+	if name == "" {
+		return nil
+	}
+	isAirgap := func(e ast.Expr, fn string) bool {
+		sel, ok := e.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != fn {
+			return false
+		}
+		pkg, ok := sel.X.(*ast.Ident)
+		return ok && pkg.Name == name
+	}
 	sites := map[string]string{}
 	var out []string
 	ast.Inspect(file, func(n ast.Node) bool {
@@ -86,15 +115,6 @@ func clientsIn(t *testing.T, path string, src any) []string {
 	return out
 }
 
-func isAirgap(e ast.Expr, name string) bool {
-	sel, ok := e.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != name {
-		return false
-	}
-	pkg, ok := sel.X.(*ast.Ident)
-	return ok && pkg.Name == "airgap"
-}
-
 func TestEveryClientThatFollowsRedirectsAnywhereIsListed(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
@@ -115,8 +135,15 @@ func TestEveryClientThatFollowsRedirectsAnywhereIsListed(t *testing.T) {
 			if err != nil {
 				return err
 			}
+			made := map[string]int{}
 			for _, c := range clientsIn(t, p, nil) {
+				made[c]++
+			}
+			for c, n := range made {
 				key := filepath.ToSlash(rel) + " " + c
+				if n > 1 {
+					key += fmt.Sprintf(" x%d", n)
+				}
 				if anywhere[key] == "" {
 					unlisted = append(unlisted, key)
 				}
@@ -137,12 +164,14 @@ func TestEveryClientThatFollowsRedirectsAnywhereIsListed(t *testing.T) {
 func TestTheListSeesEveryWayAClientIsWritten(t *testing.T) {
 	t.Parallel()
 	const src = `package p
-const mine = airgap.Site("the new probe")
-var a = airgap.Client(airgap.SiteOracle, time.Second)
-var b = &http.Client{Transport: airgap.Transport(mine)}
-func f(s airgap.Site) { airgap.Client(s, 0).Get("http://app") }
-var safe = airgap.SameOriginClient(airgap.SiteOracle, time.Second, 0)
+import guard "github.com/antifailure/antifailure/engine/pkg/airgap"
+const mine = guard.Site("the new probe")
+var a, a2 = guard.Client(guard.SiteOracle, time.Second), guard.Client(guard.SiteOracle, 0)
+var b = &http.Client{Transport: guard.Transport(mine)}
+func f(s guard.Site) { guard.Client(s, 0).Get("http://app") }
+var safe = guard.SameOriginClient(guard.SiteOracle, time.Second, 0)
 `
-	require.Equal(t, []string{"Client(SiteOracle)", "Transport(the new probe)", "Client(a site this test cannot read)"},
-		clientsIn(t, "invented.go", src))
+	want := []string{"Client(SiteOracle)", "Client(SiteOracle)", "Transport(the new probe)", "Client(a site this test cannot read)"}
+	require.Equal(t, want, clientsIn(t, "invented.go", src))
+	require.Equal(t, want, clientsIn(t, "invented.go", strings.NewReplacer("import guard ", "import ", "guard.", "airgap.").Replace(src)))
 }
