@@ -18,6 +18,7 @@ import { applySessionBundle } from './sessionstore.ts';
 import { FramePump, type LiveSink } from './live.ts';
 import { retryNetworkChange } from './navigate.ts';
 import { ReachedLog } from './observe.ts';
+import { Barriers, UnusableControl, spoken, untypable } from './barriers.ts';
 
 /** The same pattern with its anchors taken off.
  *
@@ -438,6 +439,8 @@ export class Session {
   /** The width and height of the window, so a live frame can name its own
    *  dimensions without asking the page on every shot. */
   readonly #viewport: { readonly width: number; readonly height: number };
+  /** What this session met and could not use. See barriers.ts. */
+  readonly #barriers: Barriers;
   /** The live frame pump, running only when somebody is watching. Undefined
    *  when no live sink was given, which is the ordinary case and costs nothing. */
   #pump: FramePump | undefined;
@@ -452,6 +455,7 @@ export class Session {
     this.#page = page;
     this.#artifacts = artifacts;
     this.#viewport = viewport;
+    this.#barriers = new Barriers(context, page);
   }
 
   /** open starts a browser with recording on.
@@ -779,6 +783,11 @@ export class Session {
     this.#reached.clear();
   }
 
+  /** scrubWith gives the session what must stay out of the texts it reports. */
+  scrubWith(scrub: (text: string) => string): void {
+    this.#barriers.scrubWith(scrub);
+  }
+
   /** reach performs a GET of url within this session's own context, carrying
    *  exactly the cookies the browser holds, and returns the response status and
    *  a bounded body. It is what the access-probe pass reads an ownership-scoped
@@ -829,6 +838,7 @@ export class Session {
     const self = this;
     return {
       async goto(url: string) {
+        self.#barriers.began('open');
         const response = await retryNetworkChange(() => pw.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 }));
         // The status of the document itself, not of every request the page
         // goes on to make. This is what tells a health check answering
@@ -840,13 +850,20 @@ export class Session {
         await settled(pw);
       },
       async fill(field: RegExp, value: string) {
+        self.#barriers.began('type');
         // Three seconds to prefer the exact name, then ten for whichever
         // locator that settled on. The loose pattern matches everything the
         // exact one does, so the first wait buys precision rather than
         // reachability and does not need to be long.
-        await (await locate(pw, field, 3_000)).fill(value, { timeout: 10_000 });
+        const input = await locate(pw, field, 3_000);
+        await input.fill(value, { timeout: 10_000 }).catch(async (err: unknown) => {
+          if (!untypable(err)) throw err;
+          const type = await input.evaluate((e) => (e as HTMLInputElement).type || e.tagName.toLowerCase());
+          throw new UnusableControl(type, spoken(field));
+        });
       },
       async check(field: RegExp) {
+        self.#barriers.began('press');
         // A checkbox and a radio are not filled, they are chosen, and `fill`
         // on either throws. Separated here rather than branched inside `fill`
         // because the caller already knows which it wants: a planner that
@@ -888,6 +905,7 @@ export class Session {
           await pw.getByText(control).first().click({ timeout: 10_000, noWaitAfter: true });
         };
         const from = pw.url();
+        self.#barriers.began('press');
         await press();
         // A navigation first, which is a new document and the one thing
         // `settled` still answers honestly, then the page's own rerender.
@@ -1079,6 +1097,7 @@ export class Session {
     // The rendered text of a page the run observed, kept for a leak family to
     // scan by shape, deduped and bounded like the response bodies.
     this.#keep(this.#dom, MAX_DOM, text);
+    const barriers = await this.#barriers.standing();
     return {
       url: pw.url(),
       title: await pw.title().catch(unlessSilent('')),
@@ -1088,6 +1107,7 @@ export class Session {
       unnamed: interactive.unnamed,
       text,
       status: this.#lastStatus,
+      ...(barriers.length > 0 ? { barriers } : {}),
     };
   }
 

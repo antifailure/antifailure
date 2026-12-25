@@ -170,9 +170,7 @@ func runWorkflows(
 	// second answer to one question.
 	run := report.Run{Declared: len(p.Manifest.Workflows)}
 	for _, w := range rep.Results {
-		run.Workflows = append(run.Workflows, report.Workflow{
-			Name: w.Workflow, Verdict: w.Outcome.Verdict, Detail: w.Outcome.Detail,
-		})
+		run.Workflows = append(run.Workflows, w.ForReport())
 	}
 	// The checks are judged by the same verdict as the workflows, which is what
 	// af test and af ci do. Their output is untrusted, so only the verdict and
@@ -198,6 +196,10 @@ func runWorkflows(
 		findings = append(findings, *f)
 	}
 	if f := unevaluatedFinding(run, p.Gate); f != nil {
+		findings = append(findings, *f)
+	}
+	if f := report.BlockedWorkflowFinding(run, p.Gate); f != nil {
+		f.Where = neutralize(f.Where, 128)
 		findings = append(findings, *f)
 	}
 	// What the inspection of the interface found, already ranked by the policy.

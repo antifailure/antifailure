@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { run, type Job } from '../src/execute.ts';
+import { finaliseWorkflowResult, run, type Job } from '../src/execute.ts';
 import { explore, type ExploreJob, type Goal } from '../src/explore.ts';
 import { BASE, SiteSession, everyString, inboxFor, magicPersona } from './site_fake.ts';
 
@@ -145,5 +145,21 @@ test('an exploration document carries no sentinel, and reports the requests made
     assertNoSentinel(x, 'the exploration');
   } finally {
     rmSync(artifacts, { recursive: true, force: true });
+  }
+});
+
+// A sentence is cut at 297 characters where it is found, before anything is taken out of it.
+test('the beginning of a password that was cut short is taken out at the end, and a word that starts alike stays', () => {
+  const password = 'testing  the horse';
+  const said = (rest: string) => `The page shows an error. It says: "${rest}`;
+  const finalised = (detail: string) => finaliseWorkflowResult({
+    workflow: { name: 'w', description: 'Go.', expect: ['"x"'] },
+    outcome: { verdict: 'fail', cause: 'expectation-not-met', detail, attempts: [{ cause: 'expectation-not-met', detail, durationMs: 1 }], reproduction: [] },
+    steps: ['Open /testing/the/page'], evidence: { console: [], failed: [] }, durationMs: 1, startedAt: '', finishedAt: '', observed: {},
+  }, [password]);
+  for (const end of ['testing  the...', 'testing the ho"', 'testing th', 'testing the horse is wrong"']) {
+    const out = JSON.stringify(finalised(said(`The word is ${end}`)));
+    assert.doesNotMatch(out, /testing +th/, end);
+    assert.match(out, /\/testing\/the\/page/);
   }
 });
