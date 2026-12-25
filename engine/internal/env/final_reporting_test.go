@@ -37,6 +37,21 @@ func (s *finalReportSink) Deliver(_ context.Context, e events.Event) error {
 // before the engine learned that the application used a synthesized response.
 func finalReportingRun(t *testing.T, synthesized bool) (*TestReport, []events.Event) {
 	t.Helper()
+	o, runner := standInRun(t, synthesized, "", &schema.Manifest{Name: "reporting", Workflows: []schema.Workflow{{Name: "checkout"}}})
+	sink := &finalReportSink{}
+	o.AddSink(sink)
+	report, err := o.Test(t.Context(), TestOptions{RunnerPath: runner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report, sink.events
+}
+
+// standInRun is an orchestrator whose Docker and whose runner are stand-ins.
+// during is shell that the runner executes before it answers, which is the time
+// the workflows take.
+func standInRun(t *testing.T, synthesized bool, during string, m *schema.Manifest) (*Orchestrator, string) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the stand-in runner is a shell script")
 	}
@@ -67,24 +82,18 @@ func finalReportingRun(t *testing.T, synthesized bool) (*TestReport, []events.Ev
 	}
 	bin := t.TempDir()
 	document := `{"passed":1,"results":[{"workflow":"checkout","outcome":{"verdict":"pass"},"startedAt":"2026-09-04T12:00:00Z","finishedAt":"2026-09-04T12:00:02Z"}]}`
-	if err := os.WriteFile(filepath.Join(bin, "node"), []byte("#!/bin/sh\ncat > /dev/null\nprintf '%s' '"+document+"'\n"), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "node"), []byte("#!/bin/sh\ncat > /dev/null\n"+during+"\nprintf '%s' '"+document+"'\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	o, err := New(Options{
 		Root: root, Branch: "final-report", Getenv: func(string) string { return "" },
-		Manifest: &schema.Manifest{Name: "reporting", Workflows: []schema.Workflow{{Name: "checkout"}}},
+		Manifest: m,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sink := &finalReportSink{}
-	o.AddSink(sink)
-	report, err := o.Test(t.Context(), TestOptions{RunnerPath: runner})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return report, sink.events
+	return o, runner
 }
 
 func TestReportingUsesTheFinalWorkflowVerdict(t *testing.T) {

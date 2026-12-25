@@ -38,6 +38,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/invariant"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -360,6 +361,9 @@ func Verify(ctx context.Context, opts Options) (Result, error) {
 	if err := Prepare(ctx, opts.URL, opts.Workload); err != nil {
 		return res, err
 	}
+	// What a run must do is not a rule a fault can break.
+	opts.Invariants = invariant.Rules(opts.Invariants)
+
 	// The manifest's invariants are asked here, before anything is broken and
 	// before the writers start. An invariant that was already violated is not
 	// something this fault did, and a run that asked only afterwards could not

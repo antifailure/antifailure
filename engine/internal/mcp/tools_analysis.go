@@ -11,6 +11,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/invariant"
 	"github.com/antifailure/antifailure/engine/internal/oracle"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -519,6 +520,10 @@ type declaredInvariantDoc struct {
 	// Description is the manifest's own sentence. The SQL is not reproduced.
 	Description string `json:"description,omitempty"`
 	SQLWithheld bool   `json:"sql_withheld"`
+	// MustHappen says the statement selects what a run must have done, and
+	// Always that a break counts even when it heals.
+	MustHappen bool `json:"must_happen,omitempty"`
+	Always     bool `json:"always,omitempty"`
 }
 
 func describeConfiguration(p *Project, section string) *configurationDoc {
@@ -588,7 +593,7 @@ func describeConfiguration(p *Project, section string) *configurationDoc {
 			out.Invariants = append(out.Invariants, declaredInvariantDoc{
 				Name:        neutralize(inv.Name, maxIdentifierBytes),
 				Description: neutralize(inv.Description, 300),
-				SQLWithheld: true,
+				SQLWithheld: true, MustHappen: inv.MustHappen, Always: inv.Always,
 			})
 		}
 	}
@@ -748,6 +753,8 @@ func describePolicyConfig(p report.Policy) *policyDoc {
 			{Rule: "coverage", Level: string(p.Coverage)},
 			{Rule: "check_failed", Level: string(p.CheckFailed)},
 			{Rule: "unevaluated", Level: string(p.Unevaluated)},
+			{Rule: "must_happen", Level: string(p.MustHappen)},
+			{Rule: "invariant_healed", Level: string(p.InvariantHealed)},
 		},
 	}
 }
@@ -1107,7 +1114,7 @@ type invariantResultDoc struct {
 func checkInvariants(ctx context.Context, p *Project, run runInvariants) (any, *Fault) {
 	out := invariantsResult{
 		Kind: "invariant_check", Results: []invariantResultDoc{},
-		Declared: len(p.Manifest.Invariants), RowsWithheld: true,
+		Declared: len(invariant.Rules(p.Manifest.Invariants)), RowsWithheld: true,
 	}
 
 	if out.Declared == 0 {
@@ -1118,6 +1125,11 @@ func checkInvariants(ctx context.Context, p *Project, run runInvariants) (any, *
 		out.Summary = "This project declares no invariants, so nothing was asked of the " +
 			"data and this says nothing about it. Add an invariants block to " +
 			"antifailure.yaml: a read only statement that must return no rows."
+		if n := len(invariant.MustHappen(p.Manifest.Invariants)); n > 0 {
+			out.Summary = fmt.Sprintf("This project declares no invariant that must hold, so nothing was "+
+				"asked of the data. It declares %d with must_happen, which only a run can answer: use "+
+				"run_browser_workflows.", n)
+		}
 		return out, nil
 	}
 

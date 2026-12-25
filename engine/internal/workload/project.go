@@ -329,7 +329,8 @@ func runWorkflows(ctx context.Context, opts Options, res *Result) {
 		settle(res, opts, orFailure(err), "", "")
 		return
 	}
-	nativeOf(res, out)
+	// The copy leaves this machine, so it goes without the rows the watch saw.
+	nativeOf(res, out.WithoutWatchedRows())
 	projectWorkflows(res, opts, out)
 	settle(res, opts, err, workflowVerdict(out), workflowDetail(out))
 }
@@ -386,13 +387,15 @@ func workflowVerdict(out *env.TestReport) string {
 		return VerdictBlocked
 	}
 	switch {
-	case out.Failed > 0 || out.InvariantsViolated() > 0:
+	// The same question af test asks, so that one run cannot be red in one
+	// place and green in the other.
+	case out.AnyFailed():
 		return VerdictFail
 	case out.Flaky > 0:
 		return VerdictFlaky
 	case out.Blocked > 0:
 		return VerdictBlocked
-	case out.Unverified > 0:
+	case out.Unverified > 0 || out.InvariantsBlocked() > 0:
 		return VerdictUnverified
 	}
 	return VerdictPass
@@ -406,6 +409,9 @@ func workflowDetail(out *env.TestReport) string {
 		if r.Outcome.Verdict == VerdictFail {
 			return named(r.Workflow, r.Outcome.Detail)
 		}
+	}
+	if f := out.InvariantsFailed(); f != nil {
+		return f.Title
 	}
 	return ""
 }

@@ -26,6 +26,8 @@ type TestJSON struct {
 	Duration   string                `json:"duration"`
 	Results    []env.WorkflowResult  `json:"results"`
 	Invariants []env.InvariantResult `json:"invariants,omitempty"`
+	// MustHappen is what the run was meant to do at least once.
+	MustHappen []env.MustHappenResult `json:"mustHappen,omitempty"`
 	// Phases is where the time went during the run, one entry per phase.
 	// Always an array, never null, so a consumer can read it without a check.
 	Phases []phasetime.Timing `json:"phases"`
@@ -127,6 +129,7 @@ keep them on this machine.`),
 					Duration:   rep.Duration.Round(time.Millisecond).String(),
 					Results:    rep.Results,
 					Invariants: rep.Invariants,
+					MustHappen: rep.MustHappen,
 					Checks:     rep.Checks,
 					Phases:     phasesOrEmpty(rep.Phases),
 					Usage:      rep.Usage,
@@ -171,6 +174,7 @@ keep them on this machine.`),
 			}
 
 			printInvariants(e, rep)
+			printMustHappen(e, rep)
 			printInterface(e, rep)
 
 			// What the run noticed that belongs to no single workflow. A
@@ -336,9 +340,25 @@ func printInvariants(e *Env, report *env.TestReport) {
 			}
 			e.Out.Status(e.Out.S(StyleAccent, SymbolSkip), inv.Name, text)
 			e.Out.Printf("      %s\n", e.Out.Wrap(inv.Error, 6))
+			if inv.WatchError != "" {
+				e.Out.Printf("      %s\n", e.Out.Wrap("While the workflows ran: "+inv.WatchError, 6))
+			}
+			if inv.Healed != nil {
+				e.Out.Printf("      %s\n", e.Out.Wrap("It was "+inv.Healed.Text()+".", 6))
+				printRows(e, inv.Healed.Columns, inv.Healed.Evidence)
+			}
+		case inv.Held && inv.Healed != nil:
+			e.Out.Status(e.Out.S(StyleWarn, SymbolWarn), inv.Name, inv.Healed.Text())
+			if inv.Description != "" {
+				e.Out.Printf("      %s\n", e.Out.Wrap(inv.Description, 6))
+			}
+			printRows(e, inv.Healed.Columns, inv.Healed.Evidence)
 		case inv.Held && inv.Attempts > 1:
 			e.Out.Status(e.Out.S(StyleGood, SymbolOK), inv.Name,
 				fmt.Sprintf("held after %d checks in %s", inv.Attempts, inv.WaitedText()))
+		case inv.Held && inv.Asked > 0:
+			e.Out.Status(e.Out.S(StyleGood, SymbolOK), inv.Name,
+				fmt.Sprintf("held at the end, asked %d times while the workflows ran", inv.Asked))
 		case inv.Held:
 			e.Out.Status(e.Out.S(StyleGood, SymbolOK), inv.Name,
 				fmt.Sprintf("held in %s", (time.Duration(inv.DurationMs)*time.Millisecond).Round(time.Millisecond)))
@@ -362,6 +382,45 @@ func printInvariants(e *Env, report *env.TestReport) {
 			}
 			if inv.More {
 				e.Out.Printf("      %s\n", e.Out.S(StyleDim, "and more; run the statement to see them all"))
+			}
+		}
+	}
+}
+
+func printRows(e *Env, columns []string, rows [][]string) {
+	if len(rows) == 0 {
+		return
+	}
+	e.Out.Printf("      %s\n", e.Out.S(StyleDim, strings.Join(columns, "  ")))
+	for _, row := range rows {
+		e.Out.Printf("      %s\n", strings.Join(row, "  "))
+	}
+}
+
+// printMustHappen writes what the run was meant to do and whether it did.
+func printMustHappen(e *Env, rep *env.TestReport) {
+	if len(rep.MustHappen) == 0 {
+		return
+	}
+	e.Out.Println("")
+	e.Out.Printf("  %s\n", e.Out.S(StyleDim, "must happen"))
+	for _, m := range rep.MustHappen {
+		switch {
+		case m.NotJudged != "":
+			e.Out.Status(e.Out.S(StyleDim, SymbolSkip), m.Name, "not asked: "+m.NotJudged)
+		case m.Error != "":
+			e.Out.Status(e.Out.S(StyleAccent, SymbolSkip), m.Name, "could not be asked")
+			e.Out.Printf("      %s\n", e.Out.Wrap(m.Error, 6))
+		case m.Happened:
+			e.Out.Status(e.Out.S(StyleGood, SymbolOK), m.Name, "happened")
+		default:
+			text := "this run never did it"
+			if m.WasThere > 0 {
+				text += fmt.Sprintf("; %s there before it started", plural(int(m.WasThere), "row was", "rows were"))
+			}
+			e.Out.Status(e.Out.S(StyleWarn, SymbolWarn), m.Name, text)
+			if m.Description != "" {
+				e.Out.Printf("      %s\n", e.Out.Wrap(m.Description, 6))
 			}
 		}
 	}
@@ -418,6 +477,9 @@ const budgetExhausted = "budget-exhausted"
 func failure(report *env.TestReport) error {
 	if report.Failed > 0 {
 		return aferrors.Coded(aferrors.AFAGT002, "workflow", firstFailing(report))
+	}
+	if f := report.InvariantsFailed(); f != nil && report.InvariantsViolated() == 0 {
+		return aferrors.Coded(aferrors.AFAGT012, "invariant", f.Where, "detail", f.Title+" "+f.Detail)
 	}
 	if f := report.UIFailed(); f != nil && report.InvariantsViolated() == 0 {
 		return aferrors.Coded(aferrors.AFAGT026, "check", "the interface", "detail", f.Title+". "+f.Detail)

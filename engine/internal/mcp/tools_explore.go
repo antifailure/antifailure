@@ -200,6 +200,8 @@ func runWorkflows(
 	if f := unevaluatedFinding(run, p.Gate); f != nil {
 		findings = append(findings, *f)
 	}
+	// A break that healed and a thing that never happened, without the rows.
+	findings = append(findings, env.InvariantFindings(rep, p.Gate)...)
 	// What the inspection of the interface found, already ranked by the policy.
 	// Without it a run that saw the page break would answer PASS.
 	findings = append(findings, rep.UIFindings...)

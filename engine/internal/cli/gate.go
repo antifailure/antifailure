@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/egress"
+	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/gate"
 	"github.com/antifailure/antifailure/engine/internal/insights"
@@ -255,7 +256,8 @@ func unevaluatedFinding(run report.Run, p report.Policy) *report.Finding {
 	reason := ""
 	for _, i := range run.Invariants {
 		if i.Error != "" {
-			where, reason = i.Name, i.Error
+			// Not what the database said, which can quote a row.
+			where, reason = i.Name, "the database gave no answer to "+i.Name+"; run af invariants to read why"
 			break
 		}
 	}
@@ -380,6 +382,8 @@ func gateError(f report.Finding) error {
 		// exit this gap has: a declared invariant or check that was never
 		// looked at. The detail carries the counts and the first reason.
 		return aferrors.Coded(aferrors.AFAGT007, "detail", f.Detail)
+	case env.RuleMustHappen, env.RuleInvariantHealed:
+		return aferrors.Coded(aferrors.AFAGT012, "invariant", f.Where, "detail", f.Title+" "+f.Detail)
 	case ruleWorkflowsUnverified:
 		if f.Title == budgetStoppedTitle {
 			return aferrors.Coded(aferrors.AFAGT024, "workflow", f.Where, "detail", f.Detail)

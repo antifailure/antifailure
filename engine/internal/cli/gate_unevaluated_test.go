@@ -128,7 +128,8 @@ func TestUnevaluated_DetailNamesCountsAndFirstReason(t *testing.T) {
 	require.Equal(t, "Something could not be checked, so the change is not proven.", f.Title)
 	require.Equal(t, "no-orphan-orders", f.Where)
 	require.Contains(t, f.Detail, "1 invariant could not be evaluated and 2 checks could not run")
-	require.Contains(t, f.Detail, "the statement timed out after 30s", "the first reason is the invariant's")
+	require.Contains(t, f.Detail, "run af invariants to read why", "the first reason is the invariant's")
+	require.NotContains(t, f.Detail, "the statement timed out after 30s", "in our words, because the database quotes rows")
 	require.NotContains(t, f.Detail, "not on PATH", "a later check's reason is not quoted")
 	require.Contains(t, f.Fix, "policy.unevaluated to warn")
 }

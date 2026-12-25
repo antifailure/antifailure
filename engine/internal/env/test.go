@@ -62,6 +62,13 @@ type TestOptions struct {
 	// that an invented response may have been caused by the load rather than by
 	// the workflow it falls in. The sidecar cannot tell the two apart.
 	LoadOverlap bool
+	// LoadRunning says whether load is being sent at this moment. The
+	// invariants are asked less often while it is, and a slow one not at all,
+	// because it would change what the load measures. Nil means no load.
+	LoadRunning func() bool
+	// Before is what AskBeforeWorkflows returned, for a caller that had to ask
+	// earlier than Test would. Nil means Test asks.
+	Before *InvariantsBefore
 }
 
 // loadOverlapNote is what the report says when load ran during the agents. The
@@ -81,6 +88,11 @@ type TestReport struct {
 	// Invariants is what the data said after the workflows ran. Filled by the
 	// engine rather than by the runner, which never sees the database.
 	Invariants []InvariantResult `json:"invariants,omitempty"`
+	// MustHappen is what the run was meant to do at least once.
+	MustHappen []MustHappenResult `json:"mustHappen,omitempty"`
+	// InvariantFindings is what those two found that is not a broken rule, with
+	// the level the manifest's policy gives each.
+	InvariantFindings []reportpkg.Finding `json:"-"`
 	// Checks are the plain commands the manifest declared, filled by the caller
 	// that ran them with RunChecks rather than by Test, which is also what lets a
 	// checks-only project skip Test entirely. See ChecksFailed.
@@ -234,7 +246,7 @@ type ObservedRequest struct {
 // on the screen; if that order now has no user, the run is a failure and the
 // screen was never going to say so.
 func (r TestReport) AnyFailed() bool {
-	return r.Failed > 0 || r.InvariantsViolated() > 0 || r.UIFailed() != nil
+	return r.Failed > 0 || r.InvariantsViolated() > 0 || r.InvariantsFailed() != nil || r.UIFailed() != nil
 }
 
 // UIFailed is the first finding about the interface that fails the run.
@@ -487,7 +499,9 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	// the environment, the runner or a browser: return before they are asked for.
 	inspect, _ := o.inspects(opts)
 	if len(o.workflowDocs(opts.Only))+len(o.terminalDocs(opts.Only)) == 0 && !inspect && o.declaresChecksOrInvariants() {
-		return &TestReport{Invariants: o.invariantResults(ctx)}, nil
+		report := &TestReport{}
+		o.askAfterWorkflows(ctx, report, nil)
+		return report, nil
 	}
 
 	// The phases start before the reporting session exists, so their events
@@ -578,11 +592,16 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	}
 
 	var report *TestReport
+	var watch *invariantWatch
 	err = rec.Run("agents", func() error {
 		if len(workflows)+len(terminals) == 0 {
 			report = &TestReport{}
 			return nil
 		}
+		// Around the workflows and nothing else, so that what is seen was done
+		// by them.
+		watch = o.watchInvariants(ctx, opts)
+		defer watch.stop()
 		r, err := o.driveRunner(ctx, runnerJob{
 			Runner: runner, BaseURL: status.URL, Artifacts: artifacts,
 			Workflows: workflows, Personas: o.personaDocs(provisioned),
@@ -615,7 +634,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 			divPtr.Diagnostics.UniquenessScore, divPtr.Seed))
 	}
 
-	// Asked after the workflows, of the rows they left behind. This is the
+	// Asked again after the workflows, of the rows they left behind. This is the
 	// only part of a run that looks at the data rather than at the screen, and
 	// until it was here the manifest's invariants were parsed, validated,
 	// shown in `af explain` and never executed, so a green run said nothing
@@ -630,7 +649,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	// check could not be made, and the error is not returned, for the reason
 	// above; the run carries on either way.
 	_ = rec.Run("invariants", func() error {
-		report.Invariants = o.invariantResults(ctx)
+		o.askAfterWorkflows(ctx, report, watch)
 
 		// Last, because it reads the log of what the workflows made the
 		// application do. See markSynthesized: this is the only place the fact
@@ -676,24 +695,6 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 // invariants, which Test asks of the data.
 func (o *Orchestrator) declaresChecksOrInvariants() bool {
 	return len(o.opts.Manifest.Checks) > 0 || len(o.opts.Manifest.Invariants) > 0
-}
-
-// invariantResults asks the manifest's invariants of the data. A failure to ask
-// does not fail the run: each invariant that could not be asked is reported as
-// blocked, because the workflows (or the checks) already produced their own
-// answer and throwing it away would be the more expensive mistake.
-func (o *Orchestrator) invariantResults(ctx context.Context) []InvariantResult {
-	invs, invErr := o.RunInvariants(ctx)
-	if invErr != nil {
-		for _, inv := range o.opts.Manifest.Invariants {
-			invs = append(invs, InvariantResult{
-				Name:        inv.Name,
-				Description: inv.Description,
-				Error:       o.opts.Redactor.String(invErr.Error()),
-			})
-		}
-	}
-	return invs
 }
 
 // markSynthesized downgrades a workflow that touched a response a model

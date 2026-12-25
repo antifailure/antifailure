@@ -446,7 +446,10 @@ change.`),
 			// goroutine reads nothing af ci writes. Its phase is recorded from
 			// inside the goroutine, which is what lets the phase table show the
 			// two overlapping.
+			var before *env.InvariantsBefore
 			if concurrentLoad {
+				// Asked before the load starts, so that it is not measured.
+				before = o.AskBeforeWorkflows(ctx)
 				e.Out.Section("Generating load")
 				p95, errorRate := o.Thresholds()
 				pending.start(func() loadOutcome {
@@ -464,7 +467,7 @@ change.`),
 				offset := rec.Elapsed()
 				test, testErr = o.Test(ctx, env.TestOptions{
 					Attempts: 2, RunnerPath: runner, LoadOverlap: concurrentLoad,
-					InterfaceLater: true,
+					InterfaceLater: true, Before: before, LoadRunning: pending.sending.Load,
 				})
 				if test != nil {
 					mergePhases(rec, offset, "agents/", test.Phases)
@@ -483,6 +486,7 @@ change.`),
 				// stopping there.
 				run.Notes = append(run.Notes, test.Notes...)
 				run.Invariants = append(run.Invariants, reportInvariants(test.Invariants)...)
+				run.Findings = append(run.Findings, test.InvariantFindings...)
 			}
 			run.Checks = append(run.Checks, runCIChecks(ctx, e, o, &run)...)
 
@@ -971,7 +975,7 @@ func reportWorkflows(results []env.WorkflowResult) []report.Workflow {
 // reportInvariants carries what the data said into the comment.
 func reportInvariants(in []env.InvariantResult) []report.Invariant {
 	out := make([]report.Invariant, 0, len(in))
-	for _, i := range in {
+	for _, i := range (env.TestReport{Invariants: in}).WithoutWatchedRows().Invariants {
 		out = append(out, report.Invariant{
 			Name: i.Name, Description: i.Description, Held: i.Held,
 			Columns: i.Columns, Rows: i.Rows, More: i.More, Error: i.Error, Note: i.Note,

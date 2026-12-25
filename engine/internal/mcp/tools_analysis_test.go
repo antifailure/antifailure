@@ -547,6 +547,17 @@ func TestInvariants_AProjectWithNoneDeclaredIsInconclusiveAndNotAPass(t *testing
 	require.Equal(t, VerdictInconclusive, res.Verdict)
 }
 
+// Only a run can say whether something happened, so this tool points at the one
+// that makes a run and does not claim that the manifest is empty.
+func TestInvariants_AProjectWithOnlyMustHappenIsSentToARun(t *testing.T) {
+	t.Parallel()
+	res := callInvariants(t, []schema.Invariant{{Name: "refunded", SQL: "select 1", MustHappen: true}}, nil, true, nil)
+
+	require.Equal(t, VerdictInconclusive, res.Verdict)
+	require.Zero(t, res.Declared)
+	require.Contains(t, res.Summary, "run_browser_workflows")
+}
+
 func TestInvariants_AViolationFails(t *testing.T) {
 	t.Parallel()
 	res := callInvariants(t, oneDeclared(), []env.InvariantResult{{

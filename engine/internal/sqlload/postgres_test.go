@@ -15,7 +15,9 @@ import (
 	"go.uber.org/goleak"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/invariant"
 	"github.com/antifailure/antifailure/engine/internal/sqlload"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 // These are the tests that make the claim, and none of them can be written
@@ -780,6 +782,25 @@ func TestAStatementThatNoLongerParsesAgainstTheBranchIsRefusedByName(t *testing.
 	require.Equal(t, sqlload.RefusedUnpreparable, refused.Code)
 	require.Contains(t, refused.Reason, "note")
 	require.Len(t, mix.Transactions, 1, "the statement that still parses is still taken")
+}
+
+// The engine asks its invariants a few times a second while the workflows run. That is
+// the busiest statement there is, and it is not the application's traffic.
+func TestTheEnginesOwnInvariantsAreNotTheApplicationsTraffic(t *testing.T) {
+	_, conn := database(t)
+	ctx := context.Background()
+	for i := 0; i < 30; i++ {
+		_, err := conn.Exec(ctx, `SELECT status FROM orders WHERE id = $1`, int64(i)+1)
+		require.NoError(t, err)
+		s := invariant.Run(ctx, conn, []schema.Invariant{{
+			Name: "ours", SQL: "SELECT id AS asked_by_us FROM orders WHERE total < 0",
+		}}, invariant.Options{})
+		require.True(t, s.Held(), "%+v", s)
+	}
+	mix, err := sqlload.Derive(ctx, conn, sqlload.DeriveOptions{})
+	require.NoError(t, err)
+	require.NotEmpty(t, mix.Transactions)
+	require.NotContains(t, fmt.Sprintf("%+v", mix), "asked_by_us")
 }
 
 // TestAnInternalIntegrityCheckIsSkippedRatherThanRefused.
