@@ -75,10 +75,12 @@ func describePreviousRelease(r *insights.Rolling) *previousReleaseDoc {
 	return doc
 }
 
-// safeRollingNote keeps the engine's half of a note about this check. The other
-// half names workflows or gives a reason.
+// safeRollingNote keeps the engine's half of a note. The other half names
+// workflows or files, or repeats a message.
 func safeRollingNote(note string) string {
-	for _, opening := range []string{gate.RollingNotNeeded, gate.RollingPartly} {
+	for _, opening := range []string{
+		gate.RollingNotNeeded, gate.RollingPartly, insights.SharedVersion, insights.ShippedUnknown,
+	} {
 		if strings.HasPrefix(note, opening) {
 			return strings.TrimSuffix(opening, ": ") + ". Read the rest with af insights."
 		}

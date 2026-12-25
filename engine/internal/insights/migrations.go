@@ -68,6 +68,13 @@ type MigrationSet struct {
 	// Ledger is the table a project's own runner records applied files in,
 	// for a plain SQL directory. Empty means probe the usual names.
 	Ledger string `json:"ledger,omitempty"`
+	// shipped are the files applyShipped already ran on an empty copy, by path.
+	shipped map[string]bool
+	// clashes are the files that carry the version of another one, by path, with
+	// a sentence that names both. clashesAreNew says that the base was read and
+	// does not have them.
+	clashes       map[string]string
+	clashesAreNew bool
 }
 
 // SQLAvailable reports whether the migrations can be read as SQL.
@@ -742,11 +749,18 @@ func (s MigrationSet) Applied(ctx context.Context, conn *pgx.Conn) (map[string]b
 // records, and the leading number is only consulted when it is at least three
 // digits, because a ledger holding "1" says nothing about 1_init.sql.
 func (s MigrationSet) Pending(applied map[string]bool) []Migration {
-	if applied == nil {
+	if applied == nil && s.shipped == nil {
 		return s.Migrations
 	}
 	var out []Migration
 	for _, m := range s.Migrations {
+		if s.shipped[path.Clean(m.Path)] {
+			continue
+		}
+		if _, clash := s.clashes[path.Clean(m.Path)]; clash && s.clashesAreNew && s.onlyByVersion(m, applied) {
+			out = append(out, m)
+			continue
+		}
 		if applied[m.Version] {
 			continue
 		}

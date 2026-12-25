@@ -104,6 +104,8 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^the base and this change are the same commit`), "a commit has no difference from itself"},
 	{regexp.MustCompile(`^every lock timing here was measured against this branch's own row counts`), "the locks were measured, and this says how far the number goes"},
 	{regexp.MustCompile(`^the \w+ held on \S+ for \S+ could not be put against production's row count`), "the lock was measured, and this says how far the number goes"},
+	{regexp.MustCompile(`^\d+ old migrations? (was|were) left out: `), "the base branch ships them, and the ones the change adds were tested"},
+	{regexp.MustCompile(`^every migration counts as new on this empty copy, because the base branch could not be read: `), "every migration was tested, and this says why the old ones are among them"},
 	{regexp.MustCompile(`^no ledger table was found on the branch under `), "every migration was rehearsed, including the ones already applied"},
 	{regexp.MustCompile(`^(Rails migrations are Ruby|Django migrations are Python|Alembic revisions are Python|Knex migrations are JavaScript)`), "the migrations were rehearsed with the project's own command"},
 	{regexp.MustCompile(`^the previous release was not run on the migrated database: (these migrations only add|the previous release already has) `), "nothing in the change can break it"},

@@ -11,6 +11,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/redact"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 // The check must not run, or stay open, because of a column that was dropped a
@@ -98,4 +99,52 @@ func TestRolling_AnAnswerNobodyHasCarriesItsKind(t *testing.T) {
 	}
 	graded := insights.GradeRolling(nil, nil, nil, nil, "")
 	require.Equal(t, insights.GapNoWorkflow, graded.WhyUnknown())
+}
+
+// The rehearsal may leave a migration out only when the base really has it, and
+// only when no production database is set.
+func TestBaseMigrations_ComeFromTheBaseAndOnlyWithoutProduction(t *testing.T) {
+	t.Parallel()
+	top := t.TempDir()
+	dir := filepath.Join(top, "app")
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", top, "-c", "user.name=t", "-c", "user.email=t@example.test"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	write := func(name, body string) {
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "migrations"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "migrations", name), []byte(body), 0o600))
+	}
+	write("0001_a.sql", "SELECT 1;\n")
+	write("0002 ü.sql", "SELECT 2;\n")
+	write("notes.md", "x")
+	git("init", "-q", "-b", "main")
+	git("add", "-A")
+	git("commit", "-qm", "base")
+	git("checkout", "-qb", "feature")
+	write("0001_a.sql", "SELECT 3;\n")
+	write("0003_c.sql", "SELECT 4;\n")
+	git("add", "-A")
+	git("commit", "-qm", "change")
+
+	at := func(root string, env map[string]string) *Orchestrator {
+		return &Orchestrator{opts: Options{Root: root, Redactor: redact.New(),
+			Manifest: &schema.Manifest{Database: &schema.Database{SourceURLEnv: "PROD_URL"}},
+			Getenv:   func(k string) string { return env[k] }}}
+	}
+	set := insights.Discover(os.DirFS(dir))
+	require.Len(t, set.Migrations, 3)
+	ctx := context.Background()
+
+	require.Equal(t, &insights.Base{SQL: map[string]string{
+		"migrations/0001_a.sql": "SELECT 1;", "migrations/0002 ü.sql": "SELECT 2;",
+	}}, at(dir, nil).baseMigrations(ctx, set))
+
+	require.True(t, at(dir, map[string]string{"PROD_URL": "postgres://u:p@prod.example/db"}).baseMigrations(ctx, set).Production,
+		"what is pending on a copy of production has not run there")
+
+	lost := t.TempDir()
+	require.Contains(t, at(lost, nil).baseMigrations(ctx, set).Unreadable, "fetch-depth: 0")
 }
