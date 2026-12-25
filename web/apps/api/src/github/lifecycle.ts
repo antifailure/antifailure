@@ -19,12 +19,15 @@
 // a newer commit supersedes it, or the deadline passes. All three are terminal
 // and none of them is a pass.
 //
-// WHAT IT DELIBERATELY DOES NOT DO. It does not run anything. The engine builds
-// the environment inside the customer's own continuous integration, where their
-// database and their credentials already are, and the one route this control
-// plane has into that runtime is asking GitHub to cancel the run. That is
-// enough for teardown because `af ci` tears the environment down on a cancelled
-// job, and it is the only thing that is honest: this service holds no cluster
+// WHAT IT DELIBERATELY DOES NOT DO. It does not run anything, and it does not
+// stop anything. The engine builds the environment inside the customer's own
+// continuous integration, where their database and their credentials already
+// are, and `af ci` tears it down when its job ends. GitHub can cancel a whole
+// workflow run and not one job of it, so a cancel from here also ended the
+// customer's tests, their build and perhaps a deploy, each time a check timed
+// out in a long queue. It cannot be made safe by looking first either: a job that
+// waits for another one need not be in the list of jobs yet. So a teardown waits
+// for the job's own cleanup and says so. This service holds no cluster
 // credential and no address, by design.
 
 import { randomBytes, createHash } from 'node:crypto'
@@ -95,6 +98,14 @@ export const TEARDOWN_ATTEMPTS = 5
  *  much shorter than a person noticing, so a process that dies holding one
  *  costs a minute rather than the request. */
 export const TEARDOWN_LEASE_MS = 60 * 1000
+
+/** How often a run that still holds an environment, or that still waits for a
+ *  machine, is looked at again. */
+export const LOOK_AGAIN_MS = 5 * 60 * 1000
+
+/** How long either of them is waited for. GitHub ends a job that has waited a day
+ *  for one of its machines, so nothing here waits longer than that. */
+export const LONGEST_WAIT_MS = 24 * 60 * 60 * 1000
 
 export interface LifecycleDeps {
   pool: Pool
@@ -2003,6 +2014,8 @@ export async function issueCallback(
           -- second was about to report with. One row holds one hash, so the
           -- binding follows it.
           workflow_run_id = coalesce(${claim.workflowRunId}, workflow_run_id),
+          -- What was said while it waited for a machine is over.
+          detail = CASE WHEN state = 'queued' THEN NULL ELSE detail END,
           state = CASE WHEN state = 'queued' THEN 'running' ELSE state END,
           started_at = coalesce(started_at, ${now.toISOString()}),
           updated_at = ${now.toISOString()}
@@ -2096,11 +2109,9 @@ export interface TeardownSweep {
  * rather than a row nobody may touch again.
  *
  * ACKNOWLEDGED MEANS THE RUNTIME SAID SO. The workflow run reached a terminal
- * status at GitHub, or the engine reported the environment torn down. A cancel
- * that was accepted is not an acknowledgement: GitHub records the request and
- * the run stops some time later, so a pass that acknowledged on the accepted
- * cancel would be marking a row and calling it cleanup, which is the exact
- * defect this queue exists to fix.
+ * status at GitHub, or the engine reported the environment torn down. Until then
+ * the request waits, and a run that is still going is not a failed attempt: it is
+ * looked at again later and nothing is asked of it.
  */
 export async function sweepTeardowns(deps: LifecycleDeps): Promise<TeardownSweep> {
   const now = deps.clock.now()
@@ -2123,7 +2134,9 @@ export async function sweepTeardowns(deps: LifecycleDeps): Promise<TeardownSweep
       SELECT id, org_id FROM teardown_requests
       WHERE state IN ('pending', 'leased')
         AND (leased_until IS NULL OR leased_until < ${now.toISOString()}::timestamptz)
-      ORDER BY requested_at
+      -- The one that has waited longest since its last look, so that twenty long
+      -- runs do not keep the others from ever being looked at.
+      ORDER BY coalesce(leased_until, requested_at)
       LIMIT 20`),
   )
 
@@ -2133,6 +2146,7 @@ export async function sweepTeardowns(deps: LifecycleDeps): Promise<TeardownSweep
     env_id: string | null
     workflow_run_id: string | null
     attempts: number
+    requested_at: Date | string
     repository: string | null
   }[] = []
 
@@ -2147,6 +2161,7 @@ export async function sweepTeardowns(deps: LifecycleDeps): Promise<TeardownSweep
         env_id: string | null
         workflow_run_id: string | null
         attempts: number
+        requested_at: Date | string
         repository_id: string | null
       }>(sql`
         UPDATE teardown_requests
@@ -2158,7 +2173,7 @@ export async function sweepTeardowns(deps: LifecycleDeps): Promise<TeardownSweep
           AND state IN ('pending', 'leased')
           AND (leased_until IS NULL OR leased_until < ${now.toISOString()}::timestamptz)
         RETURNING id, org_id, env_id, workflow_run_id::text AS workflow_run_id,
-                  attempts, repository_id::text AS repository_id`)
+                  attempts, requested_at, repository_id::text AS repository_id`)
       const row = rows[0]
       if (!row) return null
       // The repository is read separately rather than joined into the UPDATE.
@@ -2183,7 +2198,10 @@ export async function sweepTeardowns(deps: LifecycleDeps): Promise<TeardownSweep
       await finishTeardown(deps, request.id, request.org_id, request.env_id, 'acknowledged', null)
       continue
     }
-    if (request.attempts >= TEARDOWN_ATTEMPTS) {
+    const waits =
+      outcome.waiting === true &&
+      now.getTime() - new Date(request.requested_at).getTime() < LONGEST_WAIT_MS
+    if (!waits && (outcome.waiting || request.attempts >= TEARDOWN_ATTEMPTS)) {
       sweep.abandoned += 1
       await finishTeardown(
         deps,
@@ -2204,7 +2222,9 @@ export async function sweepTeardowns(deps: LifecycleDeps): Promise<TeardownSweep
     await deps.pool.withTenant({ orgId: request.org_id }, async (db) => {
       await db.execute(sql`
         UPDATE teardown_requests
-        SET state = 'pending', lease_holder = NULL, leased_until = NULL,
+        SET state = 'pending', lease_holder = NULL,
+            leased_until = ${waits ? new Date(now.getTime() + LOOK_AGAIN_MS).toISOString() : null}::timestamptz,
+            attempts = attempts - ${waits ? 1 : 0},
             last_error = ${outcome.error}, updated_at = ${now.toISOString()}
         WHERE id = ${request.id}::uuid`)
     })
@@ -2222,10 +2242,10 @@ async function attemptTeardown(
     workflow_run_id: string | null
     repository: string | null
   },
-): Promise<{ done: boolean; error: string | null }> {
+): Promise<{ done: boolean; error: string | null; waiting?: boolean }> {
   // The engine's own word first. An environment the engine has already reported
-  // torn down is gone whatever GitHub says about the job, and asking GitHub
-  // first would cancel a run that had already finished cleanly.
+  // torn down is gone whatever GitHub says about the run, which can go on for a
+  // long time with jobs that are not ours.
   if (request.env_id) {
     const alreadyGone = await deps.pool.withTenant({ orgId: request.org_id }, async (db) => {
       const rows = await db.execute<{ state: string }>(sql`
@@ -2271,14 +2291,14 @@ async function attemptTeardown(
       // cancelled one. This is the acknowledgement.
       return { done: true, error: null }
     }
-    await deps.api.cancelWorkflowRun(
-      installationId,
-      request.repository,
-      Number(request.workflow_run_id),
-    )
+    // Never cancelled, whatever asked for this. See the top of this file.
     return {
       done: false,
-      error: 'the cancel was accepted and the run has not reached a terminal state yet',
+      waiting: true,
+      error:
+        'The workflow run has not ended yet. It is not cancelled, because GitHub can only cancel ' +
+        'every job of a run and the others are not ours. Antifailure removes the environment ' +
+        'when its own job ends.',
     }
   } catch (err) {
     return {
@@ -2349,6 +2369,7 @@ export async function sweepGenerations(deps: LifecycleDeps): Promise<{ timedOut:
   for (const candidate of due) {
     const login = await accountLoginFor(deps, candidate.org_id)
     if (!login) continue
+    if (await keptWaiting(deps, login, candidate.id)) continue
     const moved = await deps.pool.withGitHubAccount(login, async (db) =>
       db.execute<{ id: string }>(sql`
         UPDATE pr_generations
@@ -2369,6 +2390,67 @@ export async function sweepGenerations(deps: LifecycleDeps): Promise<{ timedOut:
     await publish(deps, login, candidate.id)
   }
   return { timedOut }
+}
+
+/**
+ * Whether a check nobody has claimed is left open, because GitHub still has an
+ * unfinished run for its commit.
+ *
+ * Forty five minutes without a word from a run that STARTED is silence. From one
+ * that waits for a machine it is a long queue, and turning the check red for that
+ * blames the change for how busy the runners are. Nobody has claimed the check,
+ * so which run is ours is not known, and any unfinished one keeps it open.
+ *
+ * It ends all the same: when the runs end, after a day, or at once when GitHub
+ * will not say. Then the check times out as before, and a run that starts later
+ * opens it again.
+ */
+async function keptWaiting(
+  deps: LifecycleDeps,
+  login: string,
+  generationId: string,
+): Promise<boolean> {
+  const state = await loadPublishState(deps, login, generationId)
+  if (state?.generation.state !== 'queued' || state.installationId === null) return false
+  let since: Date | null
+  try {
+    since = await deps.api.unfinishedSince(
+      state.installationId,
+      state.repository,
+      state.generation.head_sha,
+    )
+  } catch (err) {
+    console.error(`the runs of ${shortSha(state.generation.head_sha)} could not be read`, err)
+    return false
+  }
+  const now = deps.clock.now()
+  if (since === null) return false
+  const waitedMs = now.getTime() - since.getTime()
+  if (waitedMs >= LONGEST_WAIT_MS) return false
+
+  const kept = await deps.pool.withGitHubAccount(login, async (db) =>
+    db.execute<{ id: string }>(sql`
+      UPDATE pr_generations
+      SET deadline_at = ${new Date(now.getTime() + LOOK_AGAIN_MS).toISOString()}::timestamptz,
+          detail = ${waitingDetail(waitedMs)}, updated_at = ${now.toISOString()}
+      -- A run can claim the check while GitHub is asked, and then this is late.
+      WHERE id = ${generationId}::uuid AND state = 'queued'
+        AND deadline_at < ${now.toISOString()}::timestamptz
+      RETURNING id`),
+  )
+  if (kept.length > 0) await publish(deps, login, generationId)
+  return true
+}
+
+/** What the check says while it waits longer than usual. */
+export function waitingDetail(waitedMs: number): string {
+  const minutes = Math.max(1, Math.floor(waitedMs / 60_000))
+  const waited =
+    minutes < 120 ? `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}` : `${Math.floor(minutes / 60)} hours`
+  return (
+    `This check has not started. The workflow run on GitHub has been open for ${waited}, ` +
+    'and is probably waiting for a free machine. Your change did not cause this.'
+  )
 }
 
 // ---------------------------------------------------------------------------
