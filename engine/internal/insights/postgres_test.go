@@ -563,7 +563,11 @@ func TestRehearse_ALockTakenLateIsNotCountedFromTheStart(t *testing.T) {
 		}
 	}
 	require.Len(t, r.Locks, 1)
-	require.LessOrEqual(t, r.Locks[0].HeldMS, 250*(1+altering/250),
+	// Every file waits most of an interval before its ALTER, so counting that wait
+	// gives four intervals or more. A periodic sample may still land on a lock that
+	// is there for a moment, and credits a whole interval each time; on a slow
+	// machine two did. Three is what chance may do and the mistake cannot.
+	require.LessOrEqual(t, r.Locks[0].HeldMS, 3*250+altering,
 		"the ALTERs took %.1fms together", altering)
 }
 
