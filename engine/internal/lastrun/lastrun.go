@@ -37,7 +37,7 @@ var ErrNotKept = errors.New("no result was kept")
 // notKept leaves the cause out of the chain. On Windows a home that cannot hold
 // the record answers "not found", which is what Load says of a branch that was
 // never checked.
-func notKept(cause error) error { return fmt.Errorf("%w: %v", ErrNotKept, cause) }
+func notKept(cause error) error { return fmt.Errorf("%w: %s", ErrNotKept, cause.Error()) }
 
 // Part is one part of the check that the change did not need, and why.
 type Part struct {
