@@ -186,7 +186,7 @@ func MintSignIn(
 	}
 
 	if client == nil {
-		client = airgap.Client(airgap.SitePersonas, 20*time.Second)
+		client = airgap.SameOriginClient(airgap.SitePersonas, 20*time.Second, 0)
 	}
 	req, err := jsonRequest(http.MethodPost, strings.TrimRight(base, "/")+"/auth/v1/admin/generate_link",
 		map[string]any{"type": "magiclink", "email": email, "redirect_to": redirectTo})

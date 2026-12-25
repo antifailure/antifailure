@@ -92,7 +92,7 @@ func parseURL(v secrets.Value) (*client, error) {
 		user:     u.User.Username(),
 		password: password,
 		database: db,
-		http:     airgap.Client(airgap.SiteClickHouse, defaultHTTPTimeout),
+		http:     airgap.SameOriginClient(airgap.SiteClickHouse, defaultHTTPTimeout, 0),
 	}, nil
 }
 

@@ -2981,7 +2981,7 @@ secrets all come from your change's ` + "`" + `antifailure.yaml` + "`" + `.
 | | |
 | --- | --- |
 | Status code | Exactly. |
-| Response headers | All except a short default list, which the report prints. |
+| Response headers | All except a short default list, which the report prints. The report shows where an address leads, and of any other header only that it changed. |
 | JSON bodies | Field by field. The order of keys does not matter. |
 | Other bodies | By content. The report says where they first differ. |
 | Database rows | Every table, matched on the primary key, column by column. |
@@ -14981,6 +14981,10 @@ A 4xx or 5xx from your handler ends with the same code. The message then gives t
 status, as in ` + "`" + `the application answered 500` + "`" + `, and the command prints the last lines
 of the response.
 
+A redirect also counts as a failed delivery, and ` + "`" + `af` + "`" + ` does not follow it. Stripe does
+the same, and other senders differ. Set ` + "`" + `webhook_path` + "`" + ` to the final address, often the
+same path with or without a slash at the end.
+
 ## Retries
 
 A provider retries the same event with the same identifier, and a handler that
@@ -15044,7 +15048,8 @@ production. It is never printed: not in a log, an error or ` + "`" + `af explain
 response that echoes it is shown with the value hidden. A route that rejects the header answers 401 and ` + "`" + `af cron run` + "`" + ` exits
 with the response shown. To prove the check works, assert the refusal with
 ` + "`" + `--expect-status 401` + "`" + ` against a request the route should refuse. Without
-` + "`" + `--expect-status` + "`" + ` any 2xx passes. The MCP tools ` + "`" + `list_scheduled_routes` + "`" + ` and
+` + "`" + `--expect-status` + "`" + ` any 2xx passes. A redirect is not followed, as on Vercel, so set
+` + "`" + `health_path` + "`" + ` to the final address. The MCP tools ` + "`" + `list_scheduled_routes` + "`" + ` and
 ` + "`" + `fire_scheduled_route` + "`" + ` do the same for an agent, with the same assertions.
 
 Nothing fires on the clock. The schedule is the record of when the platform
@@ -22054,7 +22059,7 @@ Send one signed webhook to your app.
 
 Sends the event to the provider's webhook_path in antifailure.yaml, or to
 --path. It is signed with the same secret your app received. Exits non-zero when
-your app answers with a status of 400 or above.
+your app answers with a redirect or with a status of 400 or above.
 
 ` + "`" + "`" + "`" + `
 af webhook trigger <provider> <event> [flags]

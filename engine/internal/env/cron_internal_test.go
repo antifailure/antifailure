@@ -267,6 +267,11 @@ func TestJudgeCronRun(t *testing.T) {
 	require.Empty(t, JudgeCronRun(CronRun{Status: 204}, 0, ""))
 	require.Contains(t, JudgeCronRun(CronRun{Status: 401}, 0, ""), "2xx")
 	require.Contains(t, JudgeCronRun(CronRun{Status: 302}, 0, ""), "2xx", "a redirect from a job is not a run")
+	moved := CronRun{Status: 308, RedirectsTo: "/api/tick/", Job: CronJob{Path: "/api/tick"}}
+	require.Equal(t, "expected a 2xx, got 308, a redirect to /api/tick/. Vercel does not follow a redirect "+
+		"from a cron. Set health_path to /api/tick/", JudgeCronRun(moved, 0, ""))
+	require.Contains(t, JudgeCronRun(moved, 200, ""), "got 308, a redirect to /api/tick/")
+	require.Empty(t, JudgeCronRun(moved, 308, ""), "a redirect that was asked for passes")
 	require.Empty(t, JudgeCronRun(CronRun{Status: 401}, 401, ""), "asserting a 401 is how a test proves the secret is checked")
 	require.Contains(t, JudgeCronRun(CronRun{Status: 200}, 201, ""), "201")
 	require.Empty(t, JudgeCronRun(CronRun{Status: 200, Body: `{"ran":3}`}, 0, `"ran":3`))

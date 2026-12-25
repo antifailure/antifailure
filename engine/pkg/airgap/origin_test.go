@@ -1,8 +1,14 @@
 package airgap_test
 
 import (
+	"bufio"
+	"context"
+	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,7 +23,8 @@ func TestSameOriginClientNeverLeavesTheApplication(t *testing.T) {
 	var outside, inside atomic.Int32
 	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { outside.Add(1) }))
 	defer other.Close()
-	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var app *httptest.Server
+	app = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		inside.Add(1)
 		switch r.URL.Path {
 		case "/out":
@@ -26,6 +33,9 @@ func TestSameOriginClientNeverLeavesTheApplication(t *testing.T) {
 			http.Redirect(w, r, other.URL+"/", http.StatusTemporaryRedirect)
 		case "/scheme":
 			http.Redirect(w, r, "https://"+r.Host+"/", http.StatusFound)
+		case "/host":
+			// The same machine by another name, so the same port.
+			http.Redirect(w, r, strings.Replace(app.URL, "127.0.0.1", "localhost", 1)+"/", http.StatusFound)
 		case "/in-then-out":
 			http.Redirect(w, r, "/out", http.StatusFound)
 		case "/in":
@@ -48,6 +58,7 @@ func TestSameOriginClientNeverLeavesTheApplication(t *testing.T) {
 		{"/out", 5, 302, 1},
 		{"/keep-method", 5, 307, 1},
 		{"/scheme", 5, 302, 1},
+		{"/host", 5, 302, 1},
 		{"/in-then-out", 5, 302, 2},
 		{"/in", 5, 200, 2},
 		{"/full", 5, 200, 2},
@@ -63,4 +74,53 @@ func TestSameOriginClientNeverLeavesTheApplication(t *testing.T) {
 		require.Equal(t, tc.asked, inside.Load(), "%s with %d hops", tc.path, tc.hops)
 	}
 	require.Zero(t, outside.Load(), "another server was asked")
+}
+
+func TestNoAnswerLeavesTheAddressAndTheAnswerOut(t *testing.T) {
+	const token = "tok3nplanted"
+	// raw answers every connection with these bytes and closes it.
+	raw := func(answer string) string {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = l.Close() })
+		go func() {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				_, _ = http.ReadRequest(bufio.NewReader(c))
+				_, _ = io.WriteString(c, answer)
+				_ = c.Close()
+			}
+		}()
+		return "http://" + l.Addr().String()
+	}
+	slow := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	defer slow.Close()
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+
+	for name, tc := range map[string]struct{ url, want string }{
+		"a redirect nobody can read": {raw("HTTP/1.1 302 Found\r\nLocation: http://%zz/?code=" + token + "\r\n\r\n"),
+			"the answer was a redirect to an address that could not be read"},
+		"a broken header":      {raw("HTTP/1.1 200 OK\r\nSet-Cookie " + token + "\r\n\r\n"), "the answer was not valid HTTP"},
+		"a broken status line": {raw(token + "\r\n\r\n"), "the answer was not valid HTTP"},
+		"no answer at all":     {raw(""), "the connection ended before the answer did"},
+		"nobody listening":     {gone.URL, "connection refused"},
+		"too slow":             {slow.URL, "no answer in time"},
+		"a broken address":     {"http://%zz", "the address is not valid"},
+	} {
+		c := airgap.SameOriginClient(airgap.SiteServiceProbe, 500*time.Millisecond, 5)
+		resp, err := c.Get(tc.url + "/?code=" + token)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		require.ErrorContains(t, err, token, "%s: without this the case proves nothing", name)
+		require.ErrorContains(t, airgap.NoAnswer(err), tc.want, name)
+		require.NotContains(t, airgap.NoAnswer(err).Error(), token, name)
+	}
+	require.NoError(t, airgap.NoAnswer(nil))
+	require.EqualError(t, airgap.NoAnswer(errors.New(token)), "the request got no answer that could be read")
+	require.ErrorIs(t, airgap.NoAnswer(&url.Error{Op: "Get", URL: token, Err: context.Canceled}), context.Canceled)
 }
