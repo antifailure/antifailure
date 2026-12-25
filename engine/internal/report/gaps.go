@@ -126,6 +126,7 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^the run's recordings stayed on this machine`), "a recording is not a check"},
 	{regexp.MustCompile(`^the \S+ for \S+ was not uploaded: `), "a recording is not a check"},
 	{regexp.MustCompile(`^the remaining recordings were not sent, `), "a recording is not a check"},
+	{regexp.MustCompile(`^these services run a published image, and nothing here says that this repository makes it: `), "nothing ties the image to this repository"},
 	{regexp.MustCompile(`^the drafted manifest assumed `), "it says what the draft chose"},
 	{regexp.MustCompile(`^drafted checks, no environment will be brought up`), "the project has checks and no services"},
 	{regexp.MustCompile(`^Keys marked as made up for a test: \d+, at `), "the files were searched, and these keys were already marked"},

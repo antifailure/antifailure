@@ -641,6 +641,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		}
 		return nil
 	})
+	o.markNotBuilt(report, status.Services)
 	// After the invariants, because the inspection submits every form and fails
 	// requests on purpose, and what that leaves in the data is not what the
 	// workflows left. It cannot take their results with it: an inspection that

@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // DockerAnalyzer reads Dockerfiles.
@@ -411,6 +413,14 @@ func (a *ComposeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error)
 		for _, svc := range services {
 			name := sanitizeServiceName(svc.name)
 
+			if !showable(svc.image) {
+				out = append(out, Finding{
+					Kind: KindWithheld, Subject: name, Confidence: High, Evidence: p,
+					Detail: fmt.Sprintf("%s names an image for %s that holds what looks like a login or a key.", p, name),
+				})
+				continue
+			}
+
 			// A cloud emulator in compose is not a service to build either,
 			// and it is the clearest statement a repository makes about which
 			// cloud it talks to. Checked before infraKind, because
@@ -475,6 +485,11 @@ func (a *ComposeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error)
 				if svc.port != 0 {
 					kind = "web"
 				}
+				if own, ok := publishedHere(r, svc.image); ok {
+					out = append(out, own.findings(name, kind, p, svc.image, detail)...)
+					out = append(out, svc.details(name, p, declared, provided)...)
+					continue
+				}
 				out = append(out,
 					Finding{
 						Kind: KindService, Subject: name, Value: kind,
@@ -485,7 +500,7 @@ func (a *ComposeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error)
 						Kind: KindBuild, Subject: name, Value: "image",
 						Confidence: High, Evidence: p,
 						Detail: fmt.Sprintf("%s runs %s as %s, and nothing builds it.", p, svc.image, svc.name),
-						Extra:  map[string]string{"image": svc.image},
+						Extra:  map[string]string{"image": composeDefault(svc.image)},
 					})
 			} else {
 				out = append(out, Finding{
@@ -494,37 +509,7 @@ func (a *ComposeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error)
 					Extra: map[string]string{"dir": svc.buildContext, "name_from": "compose"},
 				})
 			}
-			if svc.port != 0 {
-				out = append(out, Finding{
-					Kind: KindPort, Subject: name, Value: strconv.Itoa(svc.port),
-					Confidence: High, Evidence: p,
-					Detail: fmt.Sprintf("%s publishes container port %d.", p, svc.port),
-				})
-			}
-			if svc.command != "" {
-				out = append(out, Finding{
-					Kind: KindCommand, Subject: name, Value: svc.command,
-					Confidence: High, Evidence: p,
-				})
-			}
-			for _, dep := range svc.dependsOn {
-				// A name this file does not declare cannot be looked up, so
-				// only there does the conventional name still decide.
-				if provided[dep] || (!declared[dep] && isInfraName(dep)) {
-					continue
-				}
-				out = append(out, Finding{
-					Kind: KindNote, Subject: name + ".depends_on", Value: sanitizeServiceName(dep),
-					Confidence: High, Evidence: p,
-				})
-			}
-			for _, e := range svc.envNames {
-				out = append(out, Finding{
-					Kind: KindEnvVar, Subject: e, Value: name,
-					Confidence: High, Evidence: p,
-					Detail: fmt.Sprintf("%s passes %s to %s.", p, e, svc.name),
-				})
-			}
+			out = append(out, svc.details(name, p, declared, provided)...)
 		}
 	}
 	return out, nil
@@ -548,6 +533,44 @@ type composeService struct {
 	// declared by the developer, and it is better evidence than a dependency
 	// list because it is what they configured rather than what they installed.
 	envValues map[string]string
+}
+
+// details are the findings about one service that do not depend on where its
+// image comes from: its port, command, dependencies and variables.
+func (svc *composeService) details(name, p string, declared, provided map[string]bool) []Finding {
+	var out []Finding
+	if svc.port != 0 {
+		out = append(out, Finding{
+			Kind: KindPort, Subject: name, Value: strconv.Itoa(svc.port),
+			Confidence: High, Evidence: p,
+			Detail: fmt.Sprintf("%s publishes container port %d.", p, svc.port),
+		})
+	}
+	if svc.command != "" {
+		out = append(out, Finding{
+			Kind: KindCommand, Subject: name, Value: svc.command,
+			Confidence: High, Evidence: p,
+		})
+	}
+	for _, dep := range svc.dependsOn {
+		// A name this file does not declare cannot be looked up, so
+		// only there does the conventional name still decide.
+		if provided[dep] || (!declared[dep] && isInfraName(dep)) {
+			continue
+		}
+		out = append(out, Finding{
+			Kind: KindNote, Subject: name + ".depends_on", Value: sanitizeServiceName(dep),
+			Confidence: High, Evidence: p,
+		})
+	}
+	for _, e := range svc.envNames {
+		out = append(out, Finding{
+			Kind: KindEnvVar, Subject: e, Value: name,
+			Confidence: High, Evidence: p,
+			Detail: fmt.Sprintf("%s passes %s to %s.", p, e, svc.name),
+		})
+	}
+	return out
 }
 
 // setEnv records one compose environment entry, name and value.
@@ -620,10 +643,10 @@ func parseCompose(body string) []composeService {
 		key, value := splitYAMLPair(trimmed)
 		switch {
 		case key == "image":
-			cur.image = strings.Trim(value, `"'`)
+			cur.image = plainText(value)
 			section = ""
 		case key == "command":
-			cur.command = normalizeDockerArgs(strings.Trim(value, `"'`))
+			cur.command = normalizeDockerArgs(plainText(value))
 			section = ""
 		case key == "build":
 			cur.hasBuild = true
@@ -672,7 +695,47 @@ func splitYAMLPair(s string) (key, value string) {
 	if i < 0 {
 		return "", ""
 	}
-	return strings.TrimSpace(s[:i]), strings.TrimSpace(s[i+1:])
+	return strings.TrimSpace(s[:i]), withoutComment(strings.TrimSpace(s[i+1:]))
+}
+
+// withoutComment cuts a comment behind a value. A # starts one after a space. It
+// starts none inside a value that is quoted or in brackets, and there a \" or a
+// doubled ' does not end the quotes.
+func withoutComment(value string) string {
+	var quote byte
+	depth := 0
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		switch {
+		case quote == '"' && c == '\\':
+			i++
+		case quote == '\'' && c == quote && i+1 < len(value) && value[i+1] == quote:
+			i++
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case (c == '"' || c == '\'') && (i == 0 || depth > 0):
+			// Inside plain text a quote is an ordinary character to YAML.
+			quote = c
+		case c == '[' && (i == 0 || depth > 0):
+			depth++
+		case c == ']' && depth > 0:
+			depth--
+		case c == '#' && depth == 0 && (i == 0 || value[i-1] == ' ' || value[i-1] == '\t'):
+			return strings.TrimSpace(value[:i])
+		}
+	}
+	return value
+}
+
+// plainText is a value without its quotes, as YAML reads it.
+func plainText(value string) string {
+	var text string
+	if value != "" && (value[0] == '"' || value[0] == '\'') && yaml.Unmarshal([]byte(value), &text) == nil {
+		return text
+	}
+	return strings.Trim(value, `"'`)
 }
 
 // containerPort extracts the container side of a compose port mapping, which

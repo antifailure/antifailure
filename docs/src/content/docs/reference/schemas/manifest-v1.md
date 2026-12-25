@@ -109,6 +109,7 @@ How to turn the service directory into an image. Omitted means detect: a Dockerf
 | `args` | object | no | Build arguments. Never secrets: build arguments are recorded in image metadata and are visible to anyone who can pull the image. Secrets are mounted, and the linter rejects a secret shaped argument. Max properties 50. |
 | `context` | string | no | Build context directory, relative to the repository root. Defaults to the repository root so that a service can copy from a shared package. Max length 512. |
 | `dockerfile` | string | no | Path to the Dockerfile, relative to the repository root. Max length 512. |
+| `external` | boolean | no | This image is not built from this repository. Set it when the image has the name or the owner of your repository and is made somewhere else, by you or by somebody else. Without it, a report says that a change to the image was not checked. It has no effect on an image that this repository publishes, or on one whose name cannot be read. Defaults to `false`. |
 | `image` | string | no | A prebuilt image reference, used with the image strategy. Pinned by digest is strongly preferred. Max length 512. |
 | `strategy` | `auto`, `dockerfile`, `buildpack`, `image` | no | Defaults to `auto`. |
 | `target` | string | no | Stage to build in a multi stage Dockerfile. Max length 128. |

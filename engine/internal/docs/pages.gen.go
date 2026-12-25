@@ -8658,6 +8658,30 @@ web   node   package.json and pnpm-lock.yaml put this on Node 22 with pnpm.
 ` + "`" + `af up --only web` + "`" + ` builds and starts one service and everything it depends on. Name several
 with commas, or repeat the flag. ` + "`" + `af up --rebuild` + "`" + ` builds every image again.
 
+## Published images
+
+` + "`" + `strategy: image` + "`" + ` runs an image from a registry and builds nothing. Use it for
+something you do not make, such as a gateway or a mail catcher. Your own
+application needs a build: the registry holds your last release, so a run would
+test that release.
+
+` + "`" + `af init` + "`" + ` looks for this. When a compose file runs an image that this repository
+publishes, the manifest builds the service from your code. If only the name
+matches, ` + "`" + `af init` + "`" + ` asks.
+
+A workflow needs something built from your code to pass. When the page it opens
+runs a published image, and nothing behind that page is built here, its result
+is ` + "`" + `unverified` + "`" + `. A Dockerfile that copies nothing from your code counts as a
+published image too.
+
+When a published image runs beside your application, the report names it. If this
+repository makes the image, or may make it, the report does not say ready to
+merge, because a change to it was not checked. Build that service from your code
+to fix it. If only the name or the owner matches and the image is not built from
+this repository, set ` + "`" + `external: true` + "`" + ` under its ` + "`" + `build` + "`" + `. An image whose name holds a variable with
+no value counts as yours, so write the whole name. A mail catcher or a similar
+tool needs nothing.
+
 ## When a build fails
 
 ` + "`" + "`" + "`" + `
@@ -27658,6 +27682,7 @@ How to turn the service directory into an image. Omitted means detect: a Dockerf
 | ` + "`" + `args` + "`" + ` | object | no | Build arguments. Never secrets: build arguments are recorded in image metadata and are visible to anyone who can pull the image. Secrets are mounted, and the linter rejects a secret shaped argument. Max properties 50. |
 | ` + "`" + `context` + "`" + ` | string | no | Build context directory, relative to the repository root. Defaults to the repository root so that a service can copy from a shared package. Max length 512. |
 | ` + "`" + `dockerfile` + "`" + ` | string | no | Path to the Dockerfile, relative to the repository root. Max length 512. |
+| ` + "`" + `external` + "`" + ` | boolean | no | This image is not built from this repository. Set it when the image has the name or the owner of your repository and is made somewhere else, by you or by somebody else. Without it, a report says that a change to the image was not checked. It has no effect on an image that this repository publishes, or on one whose name cannot be read. Defaults to ` + "`" + `false` + "`" + `. |
 | ` + "`" + `image` + "`" + ` | string | no | A prebuilt image reference, used with the image strategy. Pinned by digest is strongly preferred. Max length 512. |
 | ` + "`" + `strategy` + "`" + ` | ` + "`" + `auto` + "`" + `, ` + "`" + `dockerfile` + "`" + `, ` + "`" + `buildpack` + "`" + `, ` + "`" + `image` + "`" + ` | no | Defaults to ` + "`" + `auto` + "`" + `. |
 | ` + "`" + `target` + "`" + ` | string | no | Stage to build in a multi stage Dockerfile. Max length 128. |
