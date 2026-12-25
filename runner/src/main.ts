@@ -33,6 +33,7 @@ import { iosPlatform, listSimulators, prepareSimulator, iosTargetFor } from './d
 import {
   androidPlatform, avds, bootEmulator, devices, installApk, toolsPresent,
 } from './drivers/android.ts';
+import { gateAnswer, useGate } from './gate.ts';
 import { parseJobDocument, type JobDocument, type MobileDoc } from './jobdoc.ts';
 
 const exec = promisify(execFile);
@@ -140,6 +141,9 @@ interface ResultDocument {
    *  Omitted when no result carried usage: a run with no model calls has no
    *  usage field, not a free run. */
   readonly usage?: Usage;
+  /** gate says that every browser of this run used the engine's gate, and what each
+   *  session was refused. Absent when the engine sent none. */
+  readonly gate?: ReturnType<typeof gateAnswer>['gate'];
 }
 
 async function main(): Promise<number> {
@@ -149,6 +153,7 @@ async function main(): Promise<number> {
     return 2;
   }
   const doc = parseJobDocument(raw);
+  useGate(doc.gate);
   mkdirSync(doc.artifacts, { recursive: true });
 
   // The live channel, if the engine gave us a socket to reach a watcher on.
@@ -425,7 +430,7 @@ async function main(): Promise<number> {
   live.done(counted);
   await live.close();
 
-  const out: ResultDocument = { results, explorations, ...(ui ? { ui } : {}), ...counted, ...(totalUsage ? { usage: totalUsage } : {}) };
+  const out: ResultDocument = { results, explorations, ...(ui ? { ui } : {}), ...counted, ...(totalUsage ? { usage: totalUsage } : {}), ...gateAnswer() };
   // Awaited, not fired and forgotten: the document must reach the operating
   // system before this function returns, because its caller exits the process
   // the moment it does, and process.exit truncates a document still draining.

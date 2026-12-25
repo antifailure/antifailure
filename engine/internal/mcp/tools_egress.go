@@ -137,7 +137,11 @@ type containmentDoc struct {
 	Substituted int `json:"credential_substituted"`
 	// Unsubstituted is the count this tool exists to report.
 	Unsubstituted int `json:"sandbox_credential_not_substituted"`
-	HostOnly      int `json:"decided_on_host_only"`
+	// FromPages is how many of those a page in the test browser sent, and Unknown is
+	// how many of a page's calls went through a connection nobody read.
+	FromPages int `json:"sandbox_credential_sent_by_a_page"`
+	Unknown   int `json:"page_calls_credential_unknown"`
+	HostOnly  int `json:"decided_on_host_only"`
 	// Stream and StreamHosts are the connections nothing looked inside,
 	// because they were not HTTP. Reported separately from host_only, which
 	// they are always part of, because host_only says a path was not seen and
@@ -347,6 +351,7 @@ func describeContainment(c egress.Containment) containmentDoc {
 		Decisions: c.Total, Allowed: c.Allowed, Refused: c.Refused,
 		Captured: c.Captured, Mocked: c.Mocked, Sandbox: c.Sandbox,
 		Substituted: c.Substituted, Unsubstituted: c.SandboxUnsubstituted,
+		FromPages: c.BrowserUnsubstituted, Unknown: c.BrowserUnknown,
 		HostOnly: c.HostOnly, Stream: c.Stream,
 		RateLimited: c.RateLimited, HeldMs: c.WaitedMs,
 		HostsTotal: len(c.Hosts),
@@ -409,6 +414,12 @@ func egressSummary(c egress.Containment, fail, warn, read int) string {
 	case c.Sandbox > 0:
 		fmt.Fprintf(&b, "All %d sandbox calls had the credential replaced on the way out. ",
 			c.Sandbox)
+	}
+	if c.BrowserUnsubstituted > 0 {
+		fmt.Fprintf(&b, "%d of those came from a page in the test browser. ", c.BrowserUnsubstituted)
+	}
+	if c.BrowserUnknown > 0 {
+		fmt.Fprintf(&b, "For %d sandbox calls of a page's it could not be seen whether they carried a credential. ", c.BrowserUnknown)
 	}
 	if c.HostOnly > 0 {
 		fmt.Fprintf(&b,
