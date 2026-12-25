@@ -25,6 +25,7 @@ before anything runs.
 | `domain` | yes | Replaces a domain name with a unique synthetic one under example.test, which is reserved and can never resolve. It keeps the shape a domain check expects: lower case, dotted, no leading or trailing hyphen. |
 | `email` | yes | Replaces an address with a unique synthetic one at example.test, which is reserved and can never receive mail. |
 | `empty_json` | no | Replaces a JSON value with an empty one of the same kind, an object or an array. This is what empties a JSON column that cannot hold null, which nullify cannot do. |
+| `empty_list` | no | Replaces a list or a map with an empty one, for a list whose elements each: cannot rewrite. |
 | `empty_string` | no | Sets the column to an empty string. For a string column an application reads as never null, where nullify would break the reader and a hash would keep a value that is not needed. |
 | `first_name` | no | Replaces a given name with a synthetic one. |
 | `free_text` | no | Replaces prose with synthetic prose of the same length, so a layout built for three paragraphs still gets three paragraphs. |
@@ -42,6 +43,7 @@ before anything runs.
 | `region` | no | Replaces a state or subdivision code with a synthetic two letter one. For a column holding the full name of a region, use city or nullify instead. |
 | `repository` | yes | Replaces an owner/name repository reference with synthetic handles for both halves, the owner masking identically to a username column that shares its link. |
 | `string_fpe` | no | Replaces a string with one of the same length, keeping digits as digits and letters as letters so a format check still matches. |
+| `string_remap` | yes | Replaces every letter and digit of a string with another of the same kind, so a unique column stays unique. A string of up to about 12 characters becomes 16 letters, because a short one could meet a value that is already there. So does one whose punctuation makes it read as an email address or a card number. |
 | `url` | no | Keeps a URL's scheme and path shape, replacing its host with a synthetic one at example.test. |
 | `username` | yes | Replaces a handle with a unique synthetic one made of a word and a number. |
 | `uuid_remap` | yes | Maps a UUID to a different valid UUID. Columns that share a link map identically, so foreign keys still join. |
@@ -126,7 +128,7 @@ AF-MSK-010 Masking could not run: public.users.email: name does not preserve
 ```
 
 <!-- unique:start -->
-`domain`, `email`, `hash_hex`, `prefixed_id`, `preserve`, `repository`, `username` and `uuid_remap` preserve uniqueness.
+`domain`, `email`, `hash_hex`, `prefixed_id`, `preserve`, `repository`, `string_remap`, `username` and `uuid_remap` preserve uniqueness.
 <!-- unique:end -->
 
 `name`, `city`, `company` and the rest do not, because two people can share a
@@ -143,6 +145,11 @@ This paragraph said otherwise about both of them, one at a time. It is checked
 against the registry now, by the same test that generates the table above it,
 because the table was right the whole time and sitting directly above the
 sentence contradicting it.
+
+`string_remap` keeps a longer value's punctuation, spaces, length, capitals and
+script. A very typical name or address can then be recognized by its shape, so use
+`hash_hex` or a rule of its own for a column where that matters. Without the
+project's masking key nobody can turn a replacement back into the value.
 
 ## Array transforms
 

@@ -350,6 +350,12 @@ type Assignment struct {
 	// It contains a detailed message with the constraint name and a failing
 	// output example. When set, checkFeasible uses this as the Problem.
 	ProbeFailure string
+	// unknown says that no rule named the column and the default for its type
+	// decided it. It stays set whatever a later step makes of the decision.
+	unknown bool
+	// tight says that Problem is only that the type has no room for a unique
+	// replacement, which stops mattering when the column follows a kept key.
+	tight bool
 	// refusal is set when adaptToReferences refused the column, so the post pass
 	// that WithDeferredKeys turns on can tell that refusal from every other one.
 	refusal *referenceRefusal
@@ -558,6 +564,13 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			// preset rules; user rules have FromDefault false.
 			a.Matched = best > 0
 
+			// A migration tool's own record is kept, whatever a built in rule
+			// makes of a column called name. A rule somebody wrote still wins.
+			if (best < 0 || a.FromDefault) && migrationLedger(t, c.Name) {
+				a.Transform, a.Link, a.Why = PreserveTransform, "", migrationLedgerWhy
+				a.FromDefault, a.Matched = true, true
+			}
+
 			// Nothing matched. A column nobody has classified is not a column
 			// anybody has confirmed is safe, so free text and JSON are emptied
 			// rather than copied.
@@ -582,49 +595,8 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 				}
 			}
 			if a.Transform == "" && !knownStructural(cc) {
-				a.Unmatched = true
+				a.Unmatched, a.unknown = true, true
 				switch {
-				case unrecognisedDefault(&a, c, cc):
-					// Decided by the default for its type: a text list is
-					// rewritten element by element, an enum and a reference
-					// by name are kept as the fixed vocabulary they are, and a
-					// bytea is emptied or hashed. None is left to somebody
-					// reading "decide whether that is fine" (fifth Posthouse
-					// proof, where a list called reasons held an email).
-					a.Unmatched = false
-					a.FromDefault, a.Matched = true, true
-				case !looksSensitive(cc):
-					// A THIRD ANSWER, and the reason it exists.
-					//
-					// looksSensitive is a known-yes list of six types and there
-					// was no known-no list, so everything else fell through with
-					// no transform AND no Unmatched, which meant a citext column
-					// was neither masked nor reported. Not in the plan at all.
-					// That is worse than the not-null case below, which at least
-					// prints a line saying what shipped.
-					//
-					// information_schema reports citext as USER-DEFINED and
-					// text[] as ARRAY, so neither is exotic and neither was
-					// visible. Reported and NOT masked: emptying it by default
-					// would change what an existing golden holds, move every
-					// rules_digest, and blank a column some environment needs.
-					// Saying so is the half that costs nobody anything.
-					a.Why = "This classifier does not recognise the type " + c.Type +
-						", so nothing decided what happens to this column and it is " +
-						"copied unchanged. The verification scan does not read this " +
-						"type either. Give it a transform, or a rule saying it is fine."
-				case isJSON(cc):
-					// A JSON column is emptied whether or not it can hold
-					// null, because `empty_json` writes a value rather than
-					// removing one. That matters: `jsonb NOT NULL DEFAULT '{}'`
-					// is the ordinary way to hold a payload or a detail blob,
-					// every one of those is free-form, and nullify is refused
-					// on it. Without this the default for the commonest shape
-					// of free-form column was to copy it.
-					a.Transform = "empty_json"
-					a.Link = ""
-					a.Why = "No rule names this column, and free-form JSON holds whatever " +
-						"the code that wrote it decided to include."
 				case c.Generated:
 					// The database computes it, so nothing can be written to
 					// it at all. Assigning a transform here would turn a
@@ -634,20 +606,23 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 					// column.
 					a.Why = "No rule names this column, and the database computes it, " +
 						"so it cannot be emptied. Its value comes from columns that can be."
-				case !c.Nullable:
-					// It cannot hold null, so the default cannot apply. Said
-					// out loud rather than silently skipped: this is the one
-					// case where an unclassified column is copied as it is,
-					// and the person reading the plan is the one who can fix
-					// it with a rule.
-					a.Why = "No rule names this column and it cannot hold null, so it is " +
-						"copied unchanged. Give it a transform, or the verification scan " +
-						"is the only thing standing between it and a preview environment."
+				case unrecognisedDefault(&a, c, cc):
+					// Decided by the default for its type: an enum and a
+					// reference by name are kept as the fixed vocabulary they
+					// are, and a bytea is emptied or hashed.
+					a.Unmatched = false
+					a.FromDefault, a.Matched = true, true
+				case replaceUnknown(&a, c, cc):
+					// Everything that holds text is replaced, NULL or not. It
+					// stays listed as a question, because nobody answered it.
 				default:
-					a.Transform = "nullify"
-					a.Link = ""
-					a.Why = "No rule names this column, and a column nobody has classified " +
-						"is not one anybody has confirmed is safe."
+					// A type nobody classified. A list of text is decided
+					// below; one that holds text and is not is refused by
+					// refuseCopies. What is left holds numbers or shapes, and
+					// the plan says that it is copied.
+					a.Why = "This classifier does not recognise the type " + c.Type +
+						", so nothing decided what happens to this column and it is " +
+						"copied unchanged. Give it a transform, or a rule saying it is fine."
 				}
 			}
 
@@ -671,6 +646,9 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			if a.Unmatched && a.Transform == "" && strings.EqualFold(c.Type, "ARRAY") && !c.Enum {
 				if elem, _ := arrayElementType(c); textElement(elem) {
 					a.Transform, a.Link = "each:free_text", ""
+					if inUnique(c) {
+						a.Transform = "each:string_remap"
+					}
 					a.Unmatched = false
 					a.FromDefault, a.Matched = true, true
 					a.Suggest = ""
@@ -699,6 +677,10 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			// user rule.
 			if a.FromDefault || a.Unmatched {
 				a = adaptToChecks(a, fromBuiltin, rs.prober, cc, rs.probeKey)
+			}
+
+			if a.unknown {
+				a = proveDomain(a, cc, rs.prober, rs.probeKey)
 			}
 
 			// Probe user rules on columns with CHECK constraints.
@@ -730,6 +712,7 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 			a = adaptToReferences(a)
 			a = adaptToTriggers(a)
 			a = checkFeasible(a)
+			a = refuseCopies(a, cc)
 			if a.Problem == "" && a.Rewrites() && unaddressable != "" {
 				// The engine cannot say which row a statement means, so the
 				// rewrite cannot be carried out. Refused here with every other
@@ -745,6 +728,7 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 	// (always). With WithDeferredKeys a default child also takes its parent's
 	// transform, and a referenced column the executor can mask with its keys is let
 	// through. All of these need the whole set.
+	out = settleTextKeys(out)
 	out = alignDefaultChildLinks(out)
 	if rs.deferKeys {
 		out = adoptParentTransforms(out)
@@ -783,7 +767,7 @@ func checkFeasible(a Assignment) Assignment {
 	// Array feasibility checks.
 	elem, isArray := arrayElementType(a.Column)
 	if isArray {
-		if a.Transform == "nullify" || a.Transform == "preserve" {
+		if a.Transform == "nullify" || a.Transform == "preserve" || a.Transform == "empty_list" {
 			// These are fine on arrays.
 		} else if strings.HasPrefix(a.Transform, "each:") {
 			if !textElement(elem) {
@@ -984,6 +968,9 @@ func adaptToChecks(a Assignment, fromBuiltin bool, prober CheckProber, cc Column
 				names = append(names, c.Name)
 			}
 			a.Why = a.Why + " The CHECK constraint " + strings.Join(names, ", ") + " was tested against generated values from the transform and every one passed."
+			if !fromBuiltin && !a.Column.Nullable {
+				a.Unmatched, a.FromDefault = false, true
+			}
 			return a
 		}
 		// None passed or all errored.
@@ -1241,10 +1228,13 @@ func arrayElementType(c ColumnInfo) (elem string, isArray bool) {
 func textElement(elem string) bool {
 	elem = strings.ToLower(elem)
 	switch elem {
-	case "text", "citext", "name":
+	case "text", "citext", "name", "bpchar":
 		return true
 	}
-	if strings.HasPrefix(elem, "character varying") || strings.HasPrefix(elem, "varchar") {
+	if strings.HasSuffix(elem, ".citext") {
+		return true
+	}
+	if strings.HasPrefix(elem, "character") || strings.HasPrefix(elem, "varchar") {
 		return true
 	}
 	return false
@@ -1475,6 +1465,12 @@ func adaptToReferences(a Assignment) Assignment {
 		"or a secret is never kept for you. Either make each constraint ON UPDATE CASCADE on the source so the rows pointing "+
 		"at it follow the new value, exclude the rows, or decide the column is safe with a preserve rule of your own",
 		a.Table.Name+"."+a.Column.Name, a.Transform, list)
+	if a.unknown {
+		a.Problem = fmt.Sprintf("no rule names %s, so it is replaced, and these foreign keys reference it without ON UPDATE CASCADE: %s. "+
+			"The database refuses that update, so the run would stop partway. Text is never kept for you. If it is an identifier that says nothing about a person, keep it: "+
+			"'af mask decide %s.%s preserve --why \"...\"'. Otherwise make each constraint ON UPDATE CASCADE on the source",
+			a.Table.Name+"."+a.Column.Name, list, a.Table, a.Column.Name)
+	}
 	a.refusal = &referenceRefusal{problem: a.Problem, refs: blocking}
 	return a
 }
@@ -1544,7 +1540,7 @@ func adaptToTriggers(a Assignment) Assignment {
 // are kept with the reason said. A bytea holds whatever was uploaded, so it is
 // nulled when it can be and hashed when it cannot hold null.
 func unrecognisedDefault(a *Assignment, c, cc ColumnInfo) bool {
-	typ := strings.ToLower(c.Type)
+	typ := strings.ToLower(cc.Type)
 	switch {
 	case c.Enum:
 		a.Transform, a.Link = PreserveTransform, ""

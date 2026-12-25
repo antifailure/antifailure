@@ -36,7 +36,7 @@ func draftSchema() []masking.Table {
 			{Name: "customer_email", Type: "text", Nullable: true},
 			{Name: "total_cents", Type: "integer"},
 			{Name: "tags", Type: "ARRAY", Nullable: true},
-			{Name: "nickname", Type: "citext"},
+			{Name: "nickname", Type: "USER-DEFINED", SQLType: "citext"},
 		}},
 	}
 }
@@ -81,16 +81,14 @@ func TestDraftRules_RestateTheDefaultsAndEmptyTheRest(t *testing.T) {
 	require.Contains(t, notes.Why, "Nothing recognised this column")
 	require.Contains(t, notes.Why, "until somebody says otherwise")
 	require.Equal(t, "empty_json", byColumn["public.users.preferences"].Transform)
-	require.Equal(t, "hash_hex", byColumn["public.users.handle"].Transform,
+	require.Equal(t, "string_remap", byColumn["public.users.handle"].Transform,
 		"nullify on a unique column makes every row collide")
 	require.Equal(t, "free_text", byColumn["public.users.tagline"].Transform,
 		"a column that cannot hold null cannot be nullified")
 	require.Equal(t, "each:free_text", byColumn["public.orders.tags"].Transform,
 		"a list of text is replaced element by element, not nulled and not kept")
-	preserved := byColumn["public.orders.nickname"]
-	require.Equal(t, "preserve", preserved.Transform,
-		"a type this package cannot rewrite and cannot null is copied, and the file says so")
-	require.Contains(t, preserved.Why, "citext")
+	require.Equal(t, "free_text", byColumn["public.orders.nickname"].Transform,
+		"citext is text, and was once written down as a column to keep")
 
 	// Numbers, times and identifiers get no rule at all.
 	for _, structural := range []string{"public.users.id", "public.users.created_at",

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -108,6 +109,19 @@ func (o *Orchestrator) MaskingKey(ctx context.Context, s *session) (*masking.Key
 // refused. Before this guard existed, verifyDatabase on an orchestrator with
 // no manifest was a nil dereference.
 func (o *Orchestrator) rules() (*masking.RuleSet, string, error) {
+	declared, err := o.declaredRules()
+	if err != nil {
+		return nil, "", err
+	}
+	rs, err := masking.NewRuleSet(declared)
+	if err != nil {
+		return nil, "", aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
+	}
+	return o.withProviderFacts(rs), rulesHash(declared), nil
+}
+
+// declaredRules reads the rules the project wrote, and none when it wrote none.
+func (o *Orchestrator) declaredRules() ([]masking.Rule, error) {
 	var declared []masking.Rule
 	if o.opts.Manifest != nil && o.opts.Manifest.Database != nil &&
 		o.opts.Manifest.Database.MaskingRules != "" {
@@ -122,23 +136,19 @@ func (o *Orchestrator) rules() (*masking.RuleSet, string, error) {
 			// parse is.
 			body = nil
 		case err != nil:
-			return nil, "", aferrors.Wrap(err, aferrors.AFMSK010,
+			return nil, aferrors.Wrap(err, aferrors.AFMSK010,
 				"detail", "reading the masking rules at "+o.opts.Manifest.Database.MaskingRules)
 		}
 		var file struct {
 			Rules []masking.Rule `yaml:"rules" json:"rules"`
 		}
 		if err := yaml.Unmarshal(body, &file); body != nil && err != nil {
-			return nil, "", aferrors.Wrap(err, aferrors.AFMSK010,
+			return nil, aferrors.Wrap(err, aferrors.AFMSK010,
 				"detail", "the masking rules at "+o.opts.Manifest.Database.MaskingRules+" are not valid: "+err.Error())
 		}
 		declared = file.Rules
 	}
-	rs, err := masking.NewRuleSet(declared)
-	if err != nil {
-		return nil, "", aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
-	}
-	return o.withProviderFacts(rs), rulesHash(declared), nil
+	return declared, nil
 }
 
 // withProviderFacts tells a rule set what the database provider says about the
@@ -164,6 +174,25 @@ func rulesHash(rules []masking.Rule) string {
 	body, err := json.Marshal(sorted)
 	if err != nil {
 		return "unknown"
+	}
+	// What the built in decisions do to a column no rule names is part of what a
+	// golden was masked with, so their version is part of its identity.
+	sum := sha256.Sum256(append(body, "\ndefaults "+strconv.Itoa(masking.DefaultsVersion)...))
+	return hex.EncodeToString(sum[:8])
+}
+
+// legacyRulesHash is what the same rules hashed to before DefaultsVersion was
+// part of it. It is only ever used to recognise a golden made then, which holds
+// text as production had it, and to say so.
+func legacyRulesHash(rules []masking.Rule) string {
+	sorted := append([]masking.Rule(nil), rules...)
+	sort.Slice(sorted, func(i, j int) bool {
+		return sorted[i].Table+sorted[i].Column+sorted[i].Transform <
+			sorted[j].Table+sorted[j].Column+sorted[j].Transform
+	})
+	body, err := json.Marshal(sorted)
+	if err != nil {
+		return ""
 	}
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:8])
@@ -1135,6 +1164,47 @@ func (o *Orchestrator) MaskPlan(ctx context.Context) (*PlanResult, error) {
 		RulesHash: hash,
 		Source:    source,
 	}, nil
+}
+
+// maskedNoteColumns is how many columns the note names before it counts the rest.
+const maskedNoteColumns = 12
+
+// MaskedByDefaultNote names the columns of this environment's database whose
+// text was replaced only because no rule names them, for a report about an
+// application that did not work. It is empty when there are none, or when the
+// database cannot be read: a guess about the cause is worse than no guess.
+//
+// Names only. A replaced value is made up, and it is still nobody's business.
+func (o *Orchestrator) MaskedByDefaultNote(ctx context.Context) string {
+	conn, closeConn, err := o.connectBranch(ctx)
+	if err != nil {
+		return ""
+	}
+	defer closeConn()
+	rules, hash, err := o.rules()
+	if err != nil {
+		return ""
+	}
+	tables, err := masking.ReadCatalog(ctx, conn)
+	if err != nil {
+		return ""
+	}
+	plan := masking.BuildPlan(tables, rules.WithDeferredKeys().Probing(masking.NewPostgresProber(conn)).Assign(tables), hash)
+	return maskedByDefaultNote(plan.ReplacedByDefault())
+}
+
+func maskedByDefaultNote(columns []string) string {
+	if len(columns) == 0 {
+		return ""
+	}
+	named, more := columns, ""
+	if len(named) > maskedNoteColumns {
+		named = named[:maskedNoteColumns]
+		more = fmt.Sprintf(" and %d more ('af mask plan' lists all)", len(columns)-maskedNoteColumns)
+	}
+	return fmt.Sprintf("masking replaced %d columns that no rule names, and an application that needs a real value in one of them fails for that reason and not because of the change: %s%s. "+
+		"Keep one that holds nothing about a person with 'af mask decide %s preserve --why \"...\"'",
+		len(columns), strings.Join(named, ", "), more, columns[0])
 }
 
 // DraftResult is what MaskDraft read, for the command that writes it down.
