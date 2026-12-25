@@ -119,7 +119,7 @@ func startForwarder(t *testing.T, target string,
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	logs := &logLines{}
-	f := &forwarder{target: target, dial: dial, logf: logs.logf}
+	f := &forwarder{target: target, timeout: forwardDialTimeout, dial: dial, logf: logs.logf}
 	done := make(chan error, 1)
 	go func() { done <- f.serve(ln) }()
 	t.Cleanup(func() {
@@ -411,7 +411,7 @@ func (l *flakyListener) Accept() (net.Conn, error) {
 
 func TestForward_AnAcceptErrorIsRetriedRatherThanEndingTheForwarder(t *testing.T) {
 	logs := &logLines{}
-	f := &forwarder{target: "web:8000", logf: logs.logf}
+	f := &forwarder{target: "web:8000", timeout: forwardDialTimeout, logf: logs.logf}
 	ln := &flakyListener{}
 	require.NoError(t, f.serve(ln), "an accept error that clears on its own ended the forwarder")
 	require.EqualValues(t, 2, ln.calls.Load(), "the forwarder did not accept again after the error")
@@ -481,10 +481,18 @@ func TestForward_TheCommandLineRunsTheForwarderWithoutReadingConfiguration(t *te
 // 10.89.0.0/24, with the resolver and the dialer stood in for. Every dial is
 // written down and none of them reaches anything.
 func withinForwarder(t *testing.T, lookup func(context.Context, string) ([]netip.Addr, error),
-) (addr string, asked *[]string, dialed *[]string, logs *logLines) {
+) (addr string, asked, dialed func() []string, logs *logLines) {
 	t.Helper()
 	var mu sync.Mutex
-	asked, dialed = &[]string{}, &[]string{}
+	var names, addresses []string
+	read := func(of *[]string) func() []string {
+		return func() []string {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]string{}, *of...)
+		}
+	}
+	asked, dialed = read(&names), read(&addresses)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	logs = &logLines{}
@@ -492,13 +500,13 @@ func withinForwarder(t *testing.T, lookup func(context.Context, string) ([]netip
 	f.within = netip.MustParsePrefix("10.89.0.0/24")
 	f.lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
 		mu.Lock()
-		*asked = append(*asked, host)
+		names = append(names, host)
 		mu.Unlock()
 		return lookup(ctx, host)
 	}
 	f.dial = func(_ context.Context, _, address string) (net.Conn, error) {
 		mu.Lock()
-		*dialed = append(*dialed, address)
+		addresses = append(addresses, address)
 		mu.Unlock()
 		return nil, errors.New("refused by the test")
 	}
@@ -523,8 +531,8 @@ func TestForward_BeforeItsServiceExistsAnAddressFromOutsideTheEnvironmentIsNever
 	c := dialForwarder(t, addr)
 	got, _ := io.ReadAll(c)
 	require.Empty(t, got)
-	require.Empty(t, *dialed, "the forwarder dialed an address outside the environment's network")
-	require.Equal(t, []string{"api."}, *asked,
+	require.Empty(t, dialed(), "the forwarder dialed an address outside the environment's network")
+	require.Equal(t, []string{"api."}, asked(),
 		"the name was not looked up as an absolute name, so the host's search domains apply to it")
 	require.Contains(t, logs.text(), "no address on the environment's network")
 }
@@ -536,7 +544,7 @@ func TestForward_BeforeItsServiceExistsAnUnknownNameClosesTheConnection(t *testi
 	c := dialForwarder(t, addr)
 	got, _ := io.ReadAll(c)
 	require.Empty(t, got)
-	require.Empty(t, *dialed, "a name nobody answers for was dialed anyway")
+	require.Empty(t, dialed(), "a name nobody answers for was dialed anyway")
 	require.Contains(t, logs.text(), "api:8000")
 }
 
@@ -546,5 +554,5 @@ func TestForward_OnceItsServiceHasAnAddressOnlyThatAddressIsDialed(t *testing.T)
 	})
 	c := dialForwarder(t, addr)
 	_, _ = io.ReadAll(c)
-	require.Equal(t, []string{"10.89.0.5:8000"}, *dialed)
+	require.Equal(t, []string{"10.89.0.5:8000"}, dialed())
 }

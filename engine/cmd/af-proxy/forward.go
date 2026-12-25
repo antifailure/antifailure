@@ -48,6 +48,8 @@ var forwardDialTimeout = 10 * time.Second
 // forwarder accepts connections and relays each one to target.
 type forwarder struct {
 	target string
+	// timeout bounds one lookup and dial together.
+	timeout time.Duration
 	// within is the environment's own network. When it is set, the target's
 	// name is looked up as an absolute name and only an address inside it is
 	// dialed. A zero prefix dials the target as given.
@@ -64,7 +66,7 @@ type forwarder struct {
 // newForwarder is the forwarder forwardMode runs, with the bounded dialer.
 func newForwarder(target string, logf func(format string, args ...any)) *forwarder {
 	d := &net.Dialer{Timeout: forwardDialTimeout}
-	return &forwarder{target: target, dial: d.DialContext, logf: logf, lookup: lookupHost}
+	return &forwarder{target: target, timeout: forwardDialTimeout, dial: d.DialContext, logf: logf, lookup: lookupHost}
 }
 
 // lookupHost resolves a host through the container's resolver.
@@ -154,7 +156,7 @@ func (f *forwarder) handle(client net.Conn) {
 // the environment. Refusing instead closes the connection, which a client
 // reads as a service that is not up yet, which is what it is.
 func (f *forwarder) dialTarget() (net.Conn, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), forwardDialTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), f.timeout)
 	defer cancel()
 	if !f.within.IsValid() {
 		return f.dial(ctx, "tcp", f.target)
