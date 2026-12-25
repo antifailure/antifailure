@@ -154,6 +154,36 @@ INSERT INTO swallowed_more SELECT i, 'Zanzibar ' || i FROM generate_series(6, 9)
 	require.Zero(t, real, "rows of the inheriting table kept what production had")
 }
 
+// With a column of its own the inheriting table is masked once more by itself. Whatever
+// happens to its rows then, none may stay real without the run saying so.
+func TestApply_AnInheritingTableWithItsOwnColumnIsMaskedOrStopsTheRun(t *testing.T) {
+	for _, key := range []string{"PRIMARY KEY", "NOT NULL"} {
+		conn, done := openLiveDatabase(t, `CREATE TABLE base_row (id int `+key+`, word text NOT NULL);
+CREATE TABLE child_row (id int `+key+`, own text NOT NULL) INHERITS (base_row);
+INSERT INTO base_row SELECT i, 'Zanzibar ' || i FROM generate_series(1, 900) i;
+INSERT INTO child_row SELECT i, 'Zanzibar ' || i, 'Zanzibar own ' || i FROM generate_series(901, 1800) i;`)
+		ctx := context.Background()
+		tables, err := masking.ReadCatalog(ctx, conn)
+		require.NoError(t, err)
+		rs, err := masking.NewRuleSet(nil)
+		require.NoError(t, err)
+		exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New()})
+		require.NoError(t, err)
+		_, err = exec.Apply(ctx, conn, masking.BuildPlan(tables, rs.Assign(tables), "test"))
+		var real int
+		require.NoError(t, conn.QueryRow(ctx, `SELECT (SELECT count(*) FROM base_row WHERE word LIKE 'Zanzibar%') + (SELECT count(*) FROM child_row WHERE own LIKE 'Zanzibar%')`).Scan(&real))
+		t.Logf("%s: %d real, %v", key, real, err)
+		if err != nil {
+			require.ErrorContains(t, err, "changed no row")
+			require.ErrorContains(t, err, "NO INHERIT")
+			require.NotContains(t, err.Error(), "Zanzibar")
+		} else {
+			require.Zero(t, real, "rows stayed real and the run did not say so")
+		}
+		done()
+	}
+}
+
 func TestReadCatalog_KnowsAConstraintNobodyValidated(t *testing.T) {
 	conn, done := openLiveDatabase(t, `CREATE TABLE p (id text PRIMARY KEY); CREATE TABLE c (p_id text NOT NULL, q_id text NOT NULL REFERENCES p (id));
 ALTER TABLE c ADD CONSTRAINT loose FOREIGN KEY (p_id) REFERENCES p (id) NOT VALID;`)
