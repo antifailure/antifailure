@@ -1,7 +1,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { chromium, type Browser } from 'playwright';
+import { chromium, type Browser, type Page } from 'playwright';
 import { Watch } from '../src/ui/watch.ts';
 
 let browser: Browser; let server: Server; let base = '';
@@ -92,4 +92,49 @@ test('a storm is laid at the page that made it, and not at the next one', async 
     await pw.waitForTimeout(500);
     assert.deepEqual((await w.take()).observations.map((o) => [o.kind, new URL(o.url).pathname]), [['request_storm', '/before']]);
   } finally { await c.close(); }
+});
+
+/** visited is a small site whose every page has a link to /orders, and /orders asks and
+ *  asks. It answers with the policy that says what a request may tell of its page. */
+async function visited(orders: string, policy: string | undefined, act: (pw: Page) => Promise<unknown>, more: Record<string, [string, string, number?]> = {}) {
+  const site = createServer((q, r) => {
+    const path = new URL(q.url!, 'http://x').pathname; const head = policy === undefined ? {} : { 'referrer-policy': policy };
+    const [type, body, status] = more[path] ?? (path.startsWith('/api') ? ['application/json', '[]'] : ['text/html', `<!doctype html><title>x</title><link rel="icon" href="data:,"><a href="/orders">Orders</a>${path === '/orders' ? orders : ''}`]);
+    r.writeHead(status ?? 200, { 'content-type': type, ...head }); r.end(body);
+  });
+  await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
+  const c = await browser.newContext(); const pw = await c.newPage(); const w = await Watch.attach(c, pw); const said: (string | undefined)[] = [];
+  pw.on('request', (q) => { if (q.url().includes('/api')) said.push(q.headers()['referer']?.replace(/^http:\/\/[^/]+/, '')); });
+  try {
+    await pw.goto(`http://127.0.0.1:${(site.address() as { port: number }).port}/`); await act(pw); await pw.waitForTimeout(900);
+    return { found: (await w.take()).observations.map((o) => [o.kind, new URL(o.url).pathname]), said: [...new Set(said)] };
+  } finally { await c.close(); site.closeAllConnections(); site.close(); }
+}
+const STORM = "for(let i=0;i<30;i++)fetch('/api/feed?'+i)";
+
+test('a storm is laid at its page, whatever the page lets its requests say', async () => {
+  // What the request said is checked as well, or a browser that ignored the policy would pass.
+  for (const [policy, says] of [['origin', '/'], ['strict-origin', '/'], ['no-referrer', ''], [undefined, '/orders']] as const) {
+    const r = await visited(`<script>${STORM}</script>`, policy, (pw) => pw.click('text=Orders'));
+    assert.deepEqual(r, { found: [['request_storm', '/orders']], said: [says] }, String(policy));
+  }
+});
+
+test('a page that changes its own address is named by the new one', async () => {
+  for (const policy of ['origin', undefined]) {
+    const r = await visited('', policy, (pw) => pw.evaluate(`history.pushState({}, '', '/orders/17'); ${STORM}`));
+    if (policy === undefined) assert.deepEqual(r, { found: [['request_storm', '/orders/17']], said: ['/orders/17'] });
+    else assert.deepEqual(r.found, [['request_storm', '/orders/17']]);
+  }
+});
+
+// A module names itself, and not the page, as the one that asks for the next module.
+test('what a script, a worker or a frame asks for is laid at the page', async () => {
+  const js = 'text/javascript';
+  const module = await visited('<script type="module" src="/app.js"></script>', undefined, (pw) => pw.click('text=Orders'), { '/app.js': [js, "import('/chunk.js').catch(()=>{})"], '/chunk.js': ['text/html', 'gone', 404] });
+  assert.deepEqual(module.found, [['script_failed', '/orders']]);
+  const worker = await visited("<script>new Worker('/work.js')</script>", undefined, (pw) => pw.click('text=Orders'), { '/work.js': [js, STORM] });
+  assert.deepEqual(worker, { found: [['request_storm', '/orders']], said: ['/work.js'] });
+  const frame = await visited('<iframe src="/inside"></iframe>', undefined, (pw) => pw.click('text=Orders'), { '/inside': ['text/html', 'broken', 500] });
+  assert.deepEqual(frame.found, [['server_error', '/orders']]);
 });

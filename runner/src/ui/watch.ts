@@ -25,6 +25,9 @@ export class Watch {
   readonly #ours = new WeakSet<Request>();
   /** from is the page each request was asked by, noted while it was still there. */
   readonly #from = new WeakMap<Request, string>();
+  /** parts are the scripts, styles and workers. What one of them asks for names it as
+   *  the one that asked, and it is a file of a page and not a page. */
+  readonly #parts = new Set<string>();
   #seen = new Set<string>();
   readonly #asked = new Map<string, number[]>();
   #stormed = false;
@@ -67,8 +70,10 @@ export class Watch {
     });
     pw.on('request', (r) => {
       if (r.isNavigationRequest() && r.frame() === pw.mainFrame()) w.#load++;
-      w.#from.set(r, asker(r, pw)); if (w.#injecting) w.#ours.add(r); else w.#count(r);
+      if (/^(?:script|stylesheet)$/.test(r.resourceType())) w.#parts.add(r.url());
+      w.#from.set(r, w.#asker(r)); if (w.#injecting) w.#ours.add(r); else w.#count(r);
     });
+    pw.on('worker', (k) => { w.#parts.add(k.url()); });
     pw.on('pageerror', (e) => w.#error(e.message, e.stack));
     pw.on('console', (m) => { if (m.type() === 'error' && HYDRATION.test(m.text())) w.#error(m.text(), undefined); });
     pw.on('response', (r) => {
@@ -154,6 +159,23 @@ export class Watch {
     });
   }
 
+  /** asker is the page that made a request. By the time anybody here hears of it the
+   *  person may be on the next page, so the request's own word is taken. A page that
+   *  is itself being opened answers for itself.
+   *
+   *  A page can choose to name only its site (Referrer-Policy: origin), which reads
+   *  exactly like the start page. Nothing tells the two apart, so the start page is
+   *  never taken from there and the page that is open now is named. That errs for a
+   *  request heard of late whose page is the start page or names no more than its site. */
+  #asker(q: Request): string {
+    const now = this.#pw.url();
+    if (q.frame() !== this.#pw.mainFrame()) return now;
+    if (q.isNavigationRequest() && q.method() === 'GET') return q.url();
+    const said = q.headers()['referer'];
+    if (!said?.startsWith('http') || said === now.split('#')[0] || /^https?:\/\/[^/]+\/?$/.test(said) || this.#parts.has(said)) return now;
+    return said;
+  }
+
   #where(q: Request): string {
     const at = this.#from.get(q) ?? this.#pw.url();
     return at.startsWith('http') ? at : q.url();
@@ -196,13 +218,4 @@ export class Watch {
 
 function path(url: string): string {
   try { return new URL(url).pathname; } catch { return url.split('?')[0]!; }
-}
-
-/** asker is the page that made a request. By the time anybody here hears of it
- *  the person may be on the next page, so the request's own word is taken. A page
- *  that is itself being opened answers for itself. */
-function asker(q: Request, pw: PWPage): string {
-  if (q.isNavigationRequest() && q.method() === 'GET') return q.url();
-  const said = q.headers()['referer']; const now = pw.url();
-  return said?.startsWith('http') && said !== now.split('#')[0] ? said : now;
 }
