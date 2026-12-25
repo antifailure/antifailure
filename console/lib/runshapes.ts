@@ -376,3 +376,71 @@ export function loadRunArgs(
     ...(seed !== undefined ? { seed } : {}),
   };
 }
+
+/**
+ * Which run a pull request check's Details link opens beneath its report.
+ *
+ * The link is /runs?pr=<n>&commit=<sha>, and the page used to answer it with
+ * the newest run in the first fifty of the list whose `pull_request` matched
+ * the number. A pull request number belongs to one repository, so in an
+ * organization with two repositories pull request #11 of one showed the other's
+ * run under its own report, and once fifty newer runs existed the run was on a
+ * page nobody had fetched and the section was simply missing.
+ *
+ * The report already says which environment it is about: runs.report reads the
+ * generation for that commit and returns its envId, and an env_id is unique in
+ * an organization (0001_init.sql, UNIQUE (org_id, env_id)). So the run is the
+ * newest run of that environment, and the pull request number is not consulted
+ * once it is known. A check names its environment when it finishes. Until then
+ * the only way to the live run is the list and the number, so the newest run in
+ * it for that number is shown, and it is replaced when the report arrives. The
+ * rows are expected newest first, as runs.recent returns them,
+ * and a row from another environment is skipped rather than trusted, so a
+ * caller that passed the wrong list gets "no run" rather than a stranger's.
+ *
+ * When there is no run, the answer says why in a sentence, because an empty
+ * section under a report reads as a page that failed to load.
+ */
+export type ReportRun = { kind: "run"; runId: string } | { kind: "none"; reason: string };
+
+export function runForReport(
+  report: { envId: string | null; pending: boolean } | null,
+  runs: readonly { id: string; env_id: string }[],
+  listed: readonly { id: string; pull_request: number | null }[] = [],
+  pr: number | null = null,
+): ReportRun {
+  if (!report?.envId) {
+    const live =
+      pr !== null && (report === null || report.pending)
+        ? listed.find((r) => r.pull_request === pr)
+        : undefined;
+    if (live) return { kind: "run", runId: live.id };
+    return {
+      kind: "none",
+      reason: report === null || report.pending
+        ? "The check has not reported yet. The run appears here when it names its environment."
+        : "The check finished without naming an environment, as one that timed out or was stopped does. Its run, if there is one, is in the list of all runs. It is not picked out by number, because another repository can have a pull request with the same one.",
+    };
+  }
+  const run = runs.find((r) => r.env_id === report.envId);
+  return run
+    ? { kind: "run", runId: run.id }
+    : {
+        kind: "none",
+        reason: `Environment ${report.envId} has no run on this control plane. The report above is everything the check sent.`,
+      };
+}
+
+/** How long after a check finished its run may still be on its way into a row. */
+const RUN_ARRIVES_WITHIN_MS = 2 * 60_000;
+
+/** Whether a run that is missing is worth asking for again. Not for longer, or a
+ *  check that never writes a run would be asked about for as long as a tab is open. */
+export function runMayStillArrive(
+  report: { envId: string | null; finishedAt: string | null } | null,
+  now: number,
+): boolean {
+  if (!report?.envId || !report.finishedAt) return false;
+  const finished = Date.parse(report.finishedAt);
+  return Number.isFinite(finished) && now - finished < RUN_ARRIVES_WITHIN_MS;
+}

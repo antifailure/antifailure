@@ -59,7 +59,9 @@ package auditsink
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/url"
 	"time"
 
 	"github.com/antifailure/antifailure/ee/engine/feature"
@@ -160,6 +162,31 @@ func encode(entry extension.AuditEntry, now time.Time) ([]byte, error) {
 		return nil, fmt.Errorf("the audit entry for %s cannot be encoded: %w", entry.Action, err)
 	}
 	return body, nil
+}
+
+// unanswered is why a request got no answer, without the address it was for.
+//
+// net/http reports a request that failed in transit as a *url.Error, and that
+// error's message quotes the address with its query intact: the client masks a
+// password and nothing else. A webhook's address carries its token in the
+// query often enough that Name leaves the query out, and an Azure container's
+// carries the shared access signature, which is the credential itself.
+// Returned as it came, a receiver that was merely down put both into the
+// failure the engine prints to a terminal and a CI log. The message each sink
+// wraps this in already names the destination through Name, so the address in
+// this one was only ever a second copy, and the unredacted one.
+//
+// The cause underneath is kept and stays reachable to errors.Is: a refused
+// connection, a certificate that does not verify and a timeout are different
+// things to go and fix. A *url.Error with no cause, which net/http never
+// builds, is returned as it came rather than unwrapped to nil, because nil
+// here reads as delivered.
+func unanswered(err error) error {
+	var failed *url.Error
+	if errors.As(err, &failed) && failed.Err != nil {
+		return failed.Err
+	}
+	return err
 }
 
 // clockOf returns the clock a sink should use, defaulting to the wall clock.

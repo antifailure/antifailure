@@ -143,12 +143,28 @@ func Describe(ctx context.Context, sources []*Source) []string {
 	out := make([]string, 0, len(sources))
 	for _, s := range sources {
 		if ok, why := s.Available(ctx); ok {
+			// A usable source can still have something to say: an AppRole that
+			// Vault answers and whose login it refused stays in the chain, so
+			// that lookups report the refusal instead of falling through, and
+			// this is where the operator hears about it at startup.
+			if c, has := s.backend.(caveated); has {
+				if caveat := c.Caveat(); caveat != "" {
+					out = append(out, s.Name()+" ("+caveat+")")
+					continue
+				}
+			}
 			out = append(out, s.Name())
 		} else {
 			out = append(out, s.Name()+" ("+why+")")
 		}
 	}
 	return out
+}
+
+// caveated is a Backend that can be usable and still have a problem worth
+// printing at startup.
+type caveated interface {
+	Caveat() string
 }
 
 // RegisterFromEnvironment builds the configured sources and plugs them in.
