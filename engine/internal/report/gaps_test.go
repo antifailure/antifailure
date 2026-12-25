@@ -158,6 +158,9 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"Keys marked as made up for a test: 2, at a.ts:1", "../credentials/credentials.go", "Keys marked as made up for a test: "},
 		{"Git LFS pointers read: 3. The files", "../credentials/credentials.go", "Git LFS pointers read: "},
 		{"the database af-db-shop was started by an older af, with a password that is public. Other", "../db/docker/password.go", " was started by an older af, "},
+		{"Not looked at, which policy.unevaluated accepts. The log", "../servicehealth/findings.go", "Not looked at, which policy.unevaluated accepts. "},
+		{"Nothing watched the services for crashes after the security checks, because", "../cli/ciservices.go", "Nothing watched the services for crashes after the security checks"},
+		{"The worker service ended with exit code 0 after 3s. It ended on the base", "../servicehealth/findings.go", "The %s service ended with exit code 0 after %s. "},
 		{"the side-effect base environment is still up; run", "../cli/security.go", "the side-effect base environment is still up"},
 	}
 	used := map[int]bool{}
