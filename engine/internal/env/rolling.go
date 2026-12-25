@@ -331,7 +331,25 @@ func (o *Orchestrator) bringUpPreviousRelease(
 	prev := o.previousOrchestrator(in.envID, in.tree, in.manifest)
 
 	o.progress("branching " + in.golden + " for " + in.envID)
-	branch, _, err := o.guardedBranch(ctx, s, in.golden, in.envID, false, nil)
+	// Recorded like the environment's own branch, so that a check interrupted here
+	// leaves a record af down can remove the branch by (rollingDown).
+	var rec journal.Record
+	before := func(c context.Context) error {
+		if s.journal == nil {
+			return nil
+		}
+		var e error
+		rec, e = s.journal.Intent(c, in.envID, s.dbProv.Name(), journal.KindDatabaseBranch, in.envID, nil)
+		return e
+	}
+	branch, _, err := o.guardedBranch(ctx, s, in.golden, in.envID, false, before)
+	if rec.ID != 0 && branch.ProviderRef != "" {
+		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		if cerr := s.journal.Commit(c, rec.ID, branch.ProviderRef); cerr != nil {
+			o.progress("the previous release's branch could not be recorded: " + o.opts.Redactor.String(cerr.Error()))
+		}
+		cancel()
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -353,6 +371,8 @@ func (o *Orchestrator) bringUpPreviousRelease(
 		if derr := o.guardedDestroy(c, s, in.envID, branch.ProviderRef, func(c context.Context) error { return s.dbProv.Destroy(c, branch) }); derr != nil {
 			o.progress("the previous release's branch could not be removed: " +
 				o.opts.Redactor.String(derr.Error()))
+		} else if rec.ID != 0 {
+			_ = s.journal.Compensated(c, rec.ID)
 		}
 	}
 

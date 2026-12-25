@@ -4298,27 +4298,27 @@ type accountSearcher interface {
 
 // mayHaveMadeBranch reports whether this checkout's journal holds a branch of
 // envID that is not known to be gone: one it made, or one it began to make and
-// never heard back about. A journal that cannot be read answers yes, so the
-// provider is asked and a failure is said rather than hidden.
-func (o *Orchestrator) mayHaveMadeBranch(ctx context.Context, s *session, envID string) bool {
+// never heard back about. A journal that cannot be read answers neither, so the
+// caller says so instead of deleting on a guess.
+func (o *Orchestrator) mayHaveMadeBranch(ctx context.Context, s *session, envID string) (bool, error) {
 	j := s.journal
 	if j == nil && s.db != nil {
 		j = journal.New(s.db, o.opts.Clock, nil)
 	}
 	if j == nil {
-		return false
+		return false, nil
 	}
 	records, err := j.All(ctx, envID)
 	if err != nil {
-		return true
+		return false, fmt.Errorf("what this checkout made could not be read, so no database branch was looked for: %w", err)
 	}
 	for _, rec := range records {
 		if rec.Kind == journal.KindDatabaseBranch && rec.Provider == s.dbProv.Name() &&
 			rec.State != journal.StateCompensated {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // destroyDatabase removes an environment's database branch by the provider's
@@ -4334,8 +4334,14 @@ func (o *Orchestrator) destroyDatabase(ctx context.Context, s *session, envID st
 	// it made a database would otherwise find the live database of the first run by
 	// that identifier, and delete it.
 	if as, ok := s.dbProv.(accountSearcher); ok && as.DestroySearchesAccount() &&
-		b.ProviderRef == "" && !o.mayHaveMadeBranch(ctx, s, envID) {
-		return errNoBranchMadeHere
+		b.ProviderRef == "" {
+		mine, err := o.mayHaveMadeBranch(ctx, s, envID)
+		if err != nil {
+			return err
+		}
+		if !mine {
+			return errNoBranchMadeHere
+		}
 	}
 	return o.guardedDestroy(ctx, s, envID, b.ProviderRef, func(c context.Context) error {
 		if err := s.dbProv.Destroy(c, b); err != nil {

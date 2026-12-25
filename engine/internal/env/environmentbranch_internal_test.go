@@ -147,6 +147,12 @@ func TestTeardownLooksThroughTheAccountOnlyForABranchThisCheckoutBegan(t *testin
 	require.NoError(t, s.journal.Compensated(ctx, rec.ID))
 	require.ErrorIs(t, o.destroyDatabase(ctx, s, o.envID), errNoBranchMadeHere)
 	require.Len(t, spy.destroyed, 1, "that one is gone, so there is nothing left to look for")
+
+	require.NoError(t, s.db.Close())
+	err = o.destroyDatabase(ctx, s, o.envID)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, errNoBranchMadeHere, "a record that cannot be read is said, not taken for an empty one")
+	require.Len(t, spy.destroyed, 1)
 }
 
 // A store's branch is found by its journalled reference too, and one store's
