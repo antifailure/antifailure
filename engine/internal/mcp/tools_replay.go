@@ -12,8 +12,10 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 )
 
-func agentReplayOrchestrator(p *Project) (*env.Orchestrator, error) {
-	return env.New(env.Options{Root: p.Root, Manifest: p.Manifest, Branch: "agent-replay", Secrets: secrets.NewChain(), Getenv: func(string) string { return "" }})
+// buildReplay is build for a saved agent failure. It passes no variable of this
+// shell to the application.
+func (f *orchestratorFactory) buildReplay() (*env.Orchestrator, error) {
+	return f.open(env.Options{Root: f.project.Root, Manifest: f.project.Manifest, Branch: "agent-replay", Secrets: secrets.NewChain(), Getenv: func(string) string { return "" }})
 }
 
 // maxReplayReasons is how many reasons an incident is not ready one call
@@ -149,7 +151,7 @@ func replayResultBody(scenarioID string, report *replay.Report) *ResultBody {
 	}
 }
 
-func newInspectAgentIncidentTool(p *Project) *Tool {
+func newInspectAgentIncidentTool(p *Project, build func() (*env.Orchestrator, error)) *Tool {
 	return &Tool{Name: "inspect_agent_incident", Title: "Read a recorded agent failure", ReadOnly: true,
 		Description: "Read a recorded failure of your AI agent, called an incident, from this " +
 			"machine. Call it before replay_agent_incident to see what was recorded " +
@@ -164,7 +166,7 @@ func newInspectAgentIncidentTool(p *Project) *Tool {
 			if fault := p.checkAssertion(args); fault != nil {
 				return nil, fault
 			}
-			o, err := agentReplayOrchestrator(p)
+			o, err := build()
 			if err != nil {
 				return nil, asFault(err)
 			}
@@ -202,7 +204,7 @@ func newInspectAgentIncidentTool(p *Project) *Tool {
 		}}
 }
 
-func newReplayAgentIncidentTool(p *Project, engine *Engine) *Tool {
+func newReplayAgentIncidentTool(p *Project, engine *Engine, build func() (*env.Orchestrator, error)) *Tool {
 	return &Tool{Name: "replay_agent_incident", Title: "Test a fix for a saved agent failure",
 		Description: "Repeat a saved agent failure, then check whether a code change fixes it. " +
 			"Call it after you change the agent. It first repeats the failure on the " +
@@ -222,7 +224,7 @@ func newReplayAgentIncidentTool(p *Project, engine *Engine) *Tool {
 			id, _ := args["scenario_id"].(string)
 			candidate, _ := args["candidate"].(string)
 			return engine.Submit(call, "replay_agent_incident", args, func(ctx context.Context, runID string) (string, *ResultBody, *Fault) {
-				o, err := agentReplayOrchestrator(p)
+				o, err := build()
 				if err != nil {
 					return "unverified", nil, asFault(err)
 				}
@@ -241,7 +243,7 @@ func newReplayAgentIncidentTool(p *Project, engine *Engine) *Tool {
 		}}
 }
 
-func newRecoverAgentReplayTool(p *Project) *Tool {
+func newRecoverAgentReplayTool(p *Project, build func() (*env.Orchestrator, error)) *Tool {
 	return &Tool{Name: "recover_agent_replay", Title: "Clean up an interrupted agent replay",
 		Description: "Delete the two environments left by an interrupted agent replay, and " +
 			"nothing else. Call it when a replay stopped before it cleaned up. A " +
@@ -253,7 +255,7 @@ func newRecoverAgentReplayTool(p *Project) *Tool {
 			if fault := p.checkAssertion(args); fault != nil {
 				return nil, fault
 			}
-			o, err := agentReplayOrchestrator(p)
+			o, err := build()
 			if err != nil {
 				return nil, asFault(err)
 			}

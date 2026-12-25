@@ -37,7 +37,7 @@ func startSecondServer(t *testing.T, dir string) *secondServer {
 	b.settled = settled
 	project := &Project{ID: "test-project", Root: t.TempDir(), Gate: report.Policy{}}
 	b.server = NewServer(project.ID, b.store, nil)
-	b.server.Register(newGetRunTool(project, b.store))
+	b.server.Register(newGetRunTool(project, b.store, nil))
 	return b
 }
 

@@ -47,15 +47,13 @@ DependencyFiles	cli-only	Reads the dependency manifests af ci's security pass sc
 # at. af load compare landed in #511 the same day, and it is on the command line
 # alone. The row is what this file is for: the gap is written down, with what
 # would close it, instead of being silent the way the SQL workload was.
-LoadCompare	cli-only	Brings a SECOND environment up from the base revision, pinned to the candidate's golden, sends the same mix at both under one seed and reports what moved. It arrives on this surface as a profile on run_load_test or a tool of its own, and until then an agent can send traffic at the candidate and cannot difference it against the base branch.
 
-# The three that WRITE A FILE into the checkout. No tool on the MCP server
-# writes one, and that is checked rather than assumed: engine/internal/mcp calls
-# neither os.WriteFile nor os.Create anywhere. A tool that wrote into the
-# repository would be a new kind of act for this server and is a decision rather
-# than a wiring job.
-MaskDraft	cli-only	Classifies a schema with the built in rules alone so af mask init can write masking.yaml into the checkout for a person to edit and commit. Nothing on the MCP server writes a file into the repository.
-RecordTraffic	cli-only	Reads a traffic export and produces the profile af traffic record writes into the repository with traffic.Write. Same reason as MaskDraft: this surface does not write files into the checkout.
+# The three that WRITE A FILE into the checkout. One MCP tool writes there, by a
+# decision Vir made on 2026-12-22: set_up_project writes the first
+# antifailure.yaml, through the same function as af init, and never replaces one.
+# These three write files a person reviews, and each would be a new decision.
+MaskDraft	cli-only	Classifies a schema with the built in rules alone so af mask init can write masking.yaml into the checkout for a person to edit and commit. It needs the production database, and set_up_project, the one MCP tool that writes into the repository, never opens that.
+RecordTraffic	cli-only	Reads a traffic export and produces the profile af traffic record writes into the repository with traffic.Write. The profile is a file for a person to review, and no MCP tool writes one.
 RecordVolume	cli-only	Measures the environment's data volume and produces the profile af volume record writes into the repository. Same reason as RecordTraffic, and assess_environment_fidelity is how this surface reports what the copy's volume actually is.
 ReportPhases	cli-only	Puts the phases af ci and af test timed themselves on the event stream after the run. No tool here makes the whole check, so there is nothing to call it from; the MCP up and run_browser_workflows results carry the phases of the commands they do run.
 RunningCopy	cli-only	Reads what a copy that is already up was made from, so that af test can keep its database or replace it. The step belongs to the whole check, and no tool here makes that check.
@@ -65,7 +63,6 @@ RunningCopy	cli-only	Reads what a copy that is already up was made from, so that
 # a fact about the checkout that an agent with a filesystem can read for itself.
 AddSink	accessor	Takes an events.Sink the caller constructed. It configures an orchestrator rather than doing anything with one, and the MCP server's sinks are the ones its own Serve builds.
 Branch	accessor	Reports the branch its caller passed into env.Options, so a tool asking for it would be reading back its own argument.
-EnvID	accessor	Reports the environment name this orchestrator was built for. describe_environment carries the same name out of the run's own result.
 MarkEphemeral	accessor	Sets the lifetime the caller chose before anything runs. On this server that choice belongs to start_environment's own arguments.
 MaskingRulesPath	accessor	Reports where masking.yaml sits on disk, which is a fact about the checkout rather than about the change.
 SendableRoutes	accessor	Reports the routes the recorded traffic profile holds. run_load_test reports the routes it actually sent and the ones it refused, which is the same fact measured rather than predicted.

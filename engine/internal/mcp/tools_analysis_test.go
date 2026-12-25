@@ -949,13 +949,12 @@ func TestEvidenceTools_EveryNumberIsBoundedAtBothEnds(t *testing.T) {
 	}
 }
 
-func TestEvidenceTools_EveryOneRequiresTheProjectAssertion(t *testing.T) {
+func TestEvidenceTools_EveryOneTakesTheProjectName(t *testing.T) {
 	t.Parallel()
-	// Optional, a call routed to the wrong server succeeds quietly against the
-	// wrong checkout and the agent gets a confident verdict about code it was
-	// not asking about.
+	// It may be left out. A caller that passes it must not be refused for an
+	// unknown field, and the next test refuses a wrong one.
 	for _, tool := range evidenceTools(t) {
-		require.Contains(t, tool.Input.Required, "project_id", "%s", tool.Name)
+		require.Contains(t, tool.Input.Properties, "project_id", "%s", tool.Name)
 	}
 }
 
@@ -1003,7 +1002,7 @@ func TestEvidenceTools_TheyAllRegisterOnOneServerWithoutCollidingByName(t *testi
 	// after a merge, which neither git nor the compiler can see.
 	store, _ := newStore(t)
 	server := NewServer("test-project", store, nil)
-	server.Register(newGetRunTool(evidenceProject(nil), store))
+	server.Register(newGetRunTool(evidenceProject(nil), store, nil))
 	server.Register(newCancelRunTool(evidenceProject(nil), store))
 	server.Register(newInspectEgressTool(evidenceProject(nil), nil))
 	for _, tool := range evidenceTools(t) {

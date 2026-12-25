@@ -43,6 +43,10 @@ type Fault struct {
 	// the same words the CLI prints, and those are rendered as the fault's
 	// Cause. See describeCause.
 	wrapped error
+	// withoutCause keeps the engine's message out of the result, because its
+	// values can quote antifailure.yaml, a database or a command. The detail then
+	// says what there is to say. The server log still has the cause.
+	withoutCause bool
 }
 
 // FaultCode is the closed set of tool level failure reasons.
@@ -105,6 +109,14 @@ const (
 	// what it is doing, in the words the command line prints for the same
 	// refusal. It is retryable: the holder finishes and the branch clears.
 	FaultBranchLocked FaultCode = "BRANCH_LOCKED"
+	// FaultNotSetUp is a call that needs a project when there is none: no
+	// antifailure.yaml, or one that cannot be read.
+	FaultNotSetUp FaultCode = "NOT_SET_UP"
+	// FaultAlreadySetUp is set_up_project in a project that has
+	// antifailure.yaml. Nothing was changed.
+	FaultAlreadySetUp FaultCode = "ALREADY_SET_UP"
+	// FaultNeedsAnswer is a question only the caller or a person can answer.
+	FaultNeedsAnswer FaultCode = "NEEDS_ANSWER"
 	// FaultInternal is a defect in this server.
 	//
 	// The detail is a fixed sentence. Whatever went wrong is written to
@@ -195,6 +207,9 @@ type causeDocument struct {
 
 // document renders the caller facing form.
 func (f *Fault) document() faultDocument {
+	if f.withoutCause {
+		return faultDocument{Kind: "error", Code: string(f.Code), Detail: f.Detail, Field: f.Field, Retryable: f.Retryable}
+	}
 	return faultDocument{
 		Kind: "error", Code: string(f.Code), Detail: withCause(f.Detail, f.wrapped),
 		Field: f.Field, Retryable: f.Retryable, Cause: describeCause(f.wrapped),

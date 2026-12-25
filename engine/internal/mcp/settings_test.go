@@ -269,5 +269,5 @@ func TestReadSecurityFindings_AnEarlierRunStillListsItsFindings(t *testing.T) {
 func TestInstructions_ExplainNotChecked(t *testing.T) {
 	t.Parallel()
 	says := (&Server{project: "repo"}).instructions()
-	require.Contains(t, says, "NOT CHECKED means that nothing looked. Never treat either as a PASS.")
+	require.Contains(t, says, "NOT CHECKED means that nothing looked. Neither is ever a pass.")
 }

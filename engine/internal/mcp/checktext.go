@@ -1,0 +1,279 @@
+package mcp
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/antifailure/antifailure/engine/internal/canaryleak"
+	"github.com/antifailure/antifailure/engine/internal/dbsecurity"
+	"github.com/antifailure/antifailure/engine/internal/egress"
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/gate"
+	"github.com/antifailure/antifailure/engine/internal/insights"
+	"github.com/antifailure/antifailure/engine/internal/pgcrash"
+	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/internal/security"
+	"github.com/antifailure/antifailure/engine/internal/security/authz"
+	injectionrules "github.com/antifailure/antifailure/engine/internal/security/injection"
+	"github.com/antifailure/antifailure/engine/internal/security/sideeffect"
+	"github.com/antifailure/antifailure/engine/internal/security/ssrf"
+	"github.com/antifailure/antifailure/engine/internal/supply"
+)
+
+// What check_change says, and why it copies no sentence out of the run.
+//
+// A report is written for a person. Its sentences quote a database error, the
+// output of a command, a page, a file in the change and the names in
+// antifailure.yaml. The change or the application can choose all of those, and a
+// database error can quote a value from the copy of production.
+//
+// So the rule here is the other way round from safeFindings. Nothing a finding
+// says is repeated. Its rule picks a sentence that is written in this file, and
+// what may go beside it is a number, a level, or a name and a place that look like
+// one. A rule that is added tomorrow gets the general sentence, and no text of its
+// own, until somebody writes one here.
+
+// ruleText is what a rule means and what to do about it.
+type ruleText struct{ says, do string }
+
+const readInTerminal = "Run 'af test' in a terminal to read the details."
+
+// unknownRule is the text for a rule that is not in this file.
+var unknownRule = ruleText{"A check found a problem that this tool has no description for.", readInTerminal}
+
+// ruleTexts are the rules outside the families below.
+var ruleTexts = map[string]ruleText{
+	gate.RuleMigrationFailed: {"The migrations did not apply to a copy with production's shape in it.",
+		"Run 'af insights' in a terminal to read the database's message, then fix the migration."},
+	gate.RuleMigrationNotChecked: {"Nobody could check the migrations, because one of their statements was not run.",
+		"Move the statement that Antifailure does not run out of the migrations, or have a person look at them."},
+	gate.RuleMigrationLock: {"A migration held a lock on this table.",
+		"Split the statement, or take the lock in a transaction that does nothing else."},
+	gate.RuleMigrationRewrite: {"A migration made Postgres rewrite this table, which blocks every read of it.",
+		"Do the change in steps that do not rewrite: add, backfill, then swap."},
+	gate.RuleMigrationLint: {"A migration does something that is not safe on a busy table.",
+		"Run 'af insights' in a terminal to read which statement."},
+	gate.RulePlanRegression: {"A query plan on this table got worse.",
+		"Check the index the planner stopped using, and the statistics on the table."},
+	gate.RuleQueryRegression: {"The application runs more queries, or slower ones, than on the base branch.",
+		"Run 'af insights' in a terminal to read which queries."},
+	egress.RuleSurprise: {"The application tried to reach a host that antifailure.yaml does not mention. The request was refused.",
+		"If the call is meant to happen, add an egress rule for the host. If it is not, remove the call."},
+	egress.RuleUnsubstituted: {"A request left under a sandbox rule without its credential being replaced, so it may have carried a live one.",
+		"Set the sandbox credential that the rule names, then check again."},
+	"egress_evidence_unverified": {"The record of network calls could not be read, so nobody knows what the application reached.",
+		readInTerminal},
+	ruleCheckFailed: {"One of the project's own commands under checks failed.",
+		"Run the same command in the checkout and fix what it reports."},
+	ruleUnevaluated: {"Something could not be checked, so the change is not proven.",
+		"Read not_checked for which. " + readInTerminal},
+	ruleWorkflowsUnverified: {"No workflow reached an answer about the application.",
+		"Read not_checked for which. " + readInTerminal},
+	gate.RuleRollingBreak: {"The previous release stops working on the migrated database.",
+		"Split the change: add the new form first, move the code over, and remove the old form when no release uses it. " + readInTerminal},
+	gate.RuleRollingUnverified: {"Nobody could check whether the previous release still works on the migrated database.",
+		readInTerminal},
+	"security.side_effect.comparison_unverified": {"The calls and messages this change sends could not all be compared with the base branch.",
+		readInTerminal},
+	"load_regression": {"Load crossed a limit that antifailure.yaml sets.",
+		"Open run_load_test with find_tools to see which route is slow."},
+	"masking": {"Data in the copy still looks like real personal data.",
+		"Add a masking rule for the column, then make a new masked copy. Run 'af mask verify' in a terminal to read which column."},
+	"cleanup": {"Something was left behind when the copy was deleted.",
+		"Run 'af down' in a terminal."},
+	report.RuleRouteCoverage: {"The run opened fewer of the application's routes than policy.coverage asks for.",
+		"Add a workflow for the routes that were not opened. Run 'af coverage' in a terminal to list them."},
+	gate.RuleFaultRefused: {"A declared fault could not be injected, so recovery from it was not checked.", readInTerminal},
+	gate.RuleFaultUnsafe:  {"A declared fault was refused, because it would have reached outside this copy.", readInTerminal},
+	gate.RuleFaultNotUndone: {"A fault was left in place, so everything after it ran in a broken copy.",
+		"Remove the copy with teardown_environment, then check again."},
+	pgcrash.RuleLostCommit:               {"After a crash the database lost a row that it had confirmed.", readInTerminal},
+	pgcrash.RulePhantomCommit:            {"After a crash the database held a row that was never confirmed.", readInTerminal},
+	pgcrash.RuleNoCrash:                  {"The database did not crash, so its recovery was not checked.", readInTerminal},
+	pgcrash.RuleNoReplay:                 {"The database had nothing to replay, so its recovery was not checked.", readInTerminal},
+	pgcrash.RuleReplayShort:              {"The database's recovery stopped before the end of its log.", readInTerminal},
+	pgcrash.RuleNotInProduction:          {"The database did not come back to normal operation after the crash.", readInTerminal},
+	pgcrash.RuleTimelineMoved:            {"The database came back on a different timeline after the crash.", readInTerminal},
+	pgcrash.RuleRelationDamaged:          {"A table or an index was damaged after the crash.", readInTerminal},
+	pgcrash.RuleChecksumsOff:             {"Data checksums are off, so a torn page would not be noticed.", readInTerminal},
+	pgcrash.RuleAmcheckUnavailable:       {"The indexes could not be checked after the crash.", readInTerminal},
+	pgcrash.RuleInconsistentLedger:       {"The record of confirmed writes was not consistent, so durability was not checked.", readInTerminal},
+	pgcrash.RuleControlUnreadable:        {"The database's control file could not be read, so its recovery was not checked.", readInTerminal},
+	pgcrash.RuleInvariantBroken:          {"A data rule held before the fault and does not hold after the recovery.", readInTerminal},
+	pgcrash.RuleInvariantAlreadyViolated: {"A data rule was already broken before the fault, so the fault proves nothing about it.", readInTerminal},
+	pgcrash.RuleInvariantUnevaluated:     {"A data rule could not be asked, so nobody knows whether the fault broke it.", readInTerminal},
+	"review.security":                    {"The code review found a possible security problem here.", reviewAgain},
+	"review.correctness":                 {"The code review found a possible bug here.", reviewAgain},
+	"review.edge_case":                   {"The code review found a case here that the code may not handle.", reviewAgain},
+	"review.error_handling":              {"The code review found an error here that may not be handled.", reviewAgain},
+	"review.concurrency":                 {"The code review found a possible race or deadlock here.", reviewAgain},
+	"review.data_shape":                  {"The code review found data here that may not have the shape the code expects.", reviewAgain},
+	"review.dead_code":                   {"The code review found code here that nothing calls.", reviewAgain},
+}
+
+const reviewAgain = "Open review_change with find_tools to read it."
+
+// familyTexts are the titles that each security family declares for its keys.
+// They are constants in those packages and take no value from a run.
+var familyTexts = func() map[string]ruleText {
+	out := map[string]ruleText{}
+	for _, keys := range [][]security.KeySpec{
+		authz.New().Keys(), injectionrules.New().Keys(), ssrf.New().Keys(), sideeffect.New().Keys(),
+		supply.New().Keys(), dbsecurity.New().Keys(), canaryleak.New().Keys(),
+	} {
+		for _, k := range keys {
+			title := strings.TrimSuffix(strings.TrimSpace(k.Title), ".")
+			if title == "" {
+				continue
+			}
+			out[string(k.Key)] = ruleText{strings.ToUpper(title[:1]) + title[1:] + ".",
+				"Open read_security_findings with find_tools to list these by family. " + readInTerminal}
+		}
+	}
+	return out
+}()
+
+// textFor is the text for a rule, and whether this file knows it.
+func textFor(rule string) (ruleText, bool) {
+	if t, ok := ruleTexts[rule]; ok {
+		return t, true
+	}
+	if t, ok := familyTexts[rule]; ok {
+		return t, true
+	}
+	for _, r := range insights.AllRules() {
+		if string(r) == rule {
+			do := lintFixes[r]
+			if do == "" {
+				do = "Run 'af insights' in a terminal to read which statement."
+			}
+			return ruleText{strings.TrimSuffix(r.Title(), ".") + ".", do}, true
+		}
+	}
+	if strings.HasPrefix(rule, "ui.") {
+		return ruleText{"The inspection of the interface found a problem on this page. The rule names its kind.",
+			"Open the page and look for it. " + readInTerminal}, true
+	}
+	return unknownRule, false
+}
+
+// The names and places that may stand beside a sentence.
+var (
+	// branchPattern and commitPattern are a git branch and a commit.
+	branchPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]{0,99}$`)
+	commitPattern = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+	// routePattern is a route, with or without a method, or a file with a line.
+	// It has no other space, no query and no @, so it is not a sentence and not
+	// an address.
+	routePattern = regexp.MustCompile(`^(?:(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) )?[A-Za-z0-9_./:{}\[\]-]{1,120}$`)
+)
+
+// checkedLevel is one of the three levels. Anything else is a failure, because
+// it must not read as less.
+func checkedLevel(l report.Level) report.Level {
+	switch l {
+	case report.LevelFail, report.LevelWarn, report.LevelIgnore:
+		return l
+	}
+	return report.LevelFail
+}
+
+// checkedName repeats a name that looks like one. The redactor runs first,
+// because a name can hold a secret.
+func checkedName(s string) string {
+	if s == "" {
+		return ""
+	}
+	name, _ := safeIdentifier(resultRedactor.String(s))
+	return name
+}
+
+// matching repeats a value that the pattern accepts, and nothing else.
+func matching(p *regexp.Regexp, s string) string {
+	if s = resultRedactor.String(s); p.MatchString(s) {
+		return s
+	}
+	return ""
+}
+
+// placeOf is where a finding is. A route or a file is accepted only from the
+// families whose place is one. For every other rule it has to be a list of names.
+func placeOf(rule, where string) string {
+	if where == "" {
+		return ""
+	}
+	where = resultRedactor.String(where)
+	if strings.HasPrefix(rule, "ui.") || strings.HasPrefix(rule, security.Prefix()) || strings.HasPrefix(rule, "review.") {
+		if at := matching(routePattern, where); at != "" {
+			return at
+		}
+	}
+	at, _ := safeIdentifierList(where)
+	return at
+}
+
+// gapTexts say what is missing for each kind of gap and what to do about it.
+var gapTexts = map[string]ruleText{
+	report.GapSkipped: {"The application was not checked. The summary says why.",
+		readInTerminal},
+	report.GapStopped: {"The copy of the application did not start, so nothing that needs it was checked: workflows, data rules, the interface and the security probes.",
+		"Open read_service_logs or check_prerequisites with find_tools, fix the start, then check again."},
+	report.GapUnfinished: {"A check started and did not finish.", "Check again. " + readInTerminal},
+	report.GapNeverRan: {"A workflow that antifailure.yaml declares never ran.",
+		"Look at the other entries for what stopped the run, then check again."},
+	report.GapNoWorkflow: {"Nothing used the application, because antifailure.yaml has no workflow.",
+		"Add a workflow to antifailure.yaml for what this change does."},
+	report.GapWorkflow: {"This workflow ran and did not reach an answer, so what it covers is not checked.",
+		"Run 'af test --only' with its name in a terminal to see where it stopped."},
+	report.GapFlaky: {"No workflow passed every time it was tried.", "Check again, and look for a race in the change."},
+	report.GapCheck: {"This command under checks could not be started, so it says nothing about the change.",
+		"Run the command in the checkout. A program is often not installed."},
+	report.GapInvariant: {"This data rule could not be asked, so nobody knows whether the data is right.",
+		"Run 'af invariants' in a terminal to read the database's message."},
+	report.GapLoad: {"Behavior under load was not measured.", "Open run_load_test with find_tools."},
+	report.GapExploration: {"The exploration that antifailure.yaml asks for did not finish.",
+		"Open explore_for_friction with find_tools."},
+	report.GapMasking: {"Nobody checked whether the data in the copy is masked.",
+		"Open inspect_data_masking with find_tools and ask it to verify."},
+	report.GapChaos: {"No fault was injected, so recovery from a fault was not checked.",
+		"Open inject_declared_faults with find_tools."},
+	report.GapFault: {"This fault did not finish, so recovery from it was not checked.",
+		"Open inject_declared_faults with find_tools."},
+	report.GapFinding: {"A finding says that something could not be checked. The name is its rule.",
+		"Read the finding with that rule."},
+	report.GapNote: {"Another part of the check did not run.", readInTerminal},
+}
+
+// unknownGap is the text for a kind that is not in this file.
+var unknownGap = ruleText{"A check that was meant to run has no answer.", readInTerminal}
+
+// errorCause is an engine error for a caller, without the values that fill its
+// message. Those can quote antifailure.yaml, a database or a command.
+type errorCause struct {
+	Code string `json:"code"`
+	// Means and Next are the sentences of the error list, with their {places}
+	// left open.
+	Means string `json:"means"`
+	Next  string `json:"next"`
+	More  string `json:"more"`
+}
+
+func causeWithoutValues(err error) *errorCause {
+	var coded *aferrors.Error
+	if err == nil || !aferrors.As(err, &coded) {
+		return nil
+	}
+	return &errorCause{
+		Code: string(coded.Entry.Code), Means: coded.Entry.Message, Next: coded.Entry.NextStep, More: coded.DocsURL(),
+	}
+}
+
+// sentences is the cause as text, for a stored fault, which keeps only that.
+func (c *errorCause) sentences() string {
+	if c == nil {
+		return "The error has no code. " + readInTerminal
+	}
+	return fmt.Sprintf("%s: %s Next: %s The words in braces are left out here, because they can quote the project. "+
+		"The same command in a terminal prints them. More: %s", c.Code, c.Means, c.Next, c.More)
+}

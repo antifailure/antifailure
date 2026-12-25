@@ -670,7 +670,7 @@ func newChaosServer(t *testing.T, run runChaos) *chaosHarness {
 	h.engine = NewEngine(context.Background(), project, store, &bytes.Buffer{})
 	t.Cleanup(h.engine.Wait)
 	h.server = NewServer(project.ID, store, &bytes.Buffer{})
-	h.server.Register(newGetRunTool(project, store))
+	h.server.Register(newGetRunTool(project, store, nil))
 	h.server.Register(newInjectFaultsTool(project, h.engine, run))
 	return h
 }

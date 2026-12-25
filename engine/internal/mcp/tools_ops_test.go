@@ -481,7 +481,7 @@ func TestOpsToolsRequireTheProjectAssertion(t *testing.T) {
 		newDescribeAccountTool(p,
 			func(context.Context, bool) (Account, error) { return Account{}, nil }),
 	} {
-		require.Contains(t, tool.Input.Required, "project_id", "tool %s", tool.Name)
+		require.Contains(t, tool.Input.Properties, "project_id", "tool %s", tool.Name)
 
 		_, fault := invoke(t, tool, `{"project_id":"some-other-project"}`)
 		require.NotNil(t, fault, "tool %s answered a call naming another project", tool.Name)
@@ -568,5 +568,5 @@ func TestPublishedSchemas_RefuseUnknownMembers(t *testing.T) {
 	schema := list[0].(map[string]any)["inputSchema"].(map[string]any)
 
 	require.Equal(t, false, schema["additionalProperties"])
-	require.Contains(t, schema["required"], "project_id")
+	require.Contains(t, schema["properties"], "project_id")
 }

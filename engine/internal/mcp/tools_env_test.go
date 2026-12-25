@@ -676,7 +676,7 @@ func TestEveryEnvironmentToolRequiresTheProjectAssertion(t *testing.T) {
 			`{"project_id":"some-other-project","provider":"stripe","event":"invoice.paid"}`},
 	}
 	for _, c := range cases {
-		require.Contains(t, c.tool.Input.Required, "project_id", "tool %s", c.tool.Name)
+		require.Contains(t, c.tool.Input.Properties, "project_id", "tool %s", c.tool.Name)
 
 		_, fault := invoke(t, c.tool, c.body)
 		require.NotNil(t, fault, "tool %s answered a call naming another project", c.tool.Name)

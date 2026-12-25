@@ -72,6 +72,11 @@ type initOptions struct {
 	quiet bool
 	// outcome, when set, receives what the draft found and decided.
 	outcome *initOutcome
+	// forAgent is a set up asked for through af mcp. It never opens the
+	// production database, and it takes answers only to the questions that
+	// detection asked. An agent changes anything else by editing the file, where
+	// a person can see the edit.
+	forAgent bool
 }
 
 // initOutcome is what a draft found and decided, for a caller that prints its
@@ -436,9 +441,12 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 	// told the two things that would change that.
 	// Masking rules are for the columns of a database, and a checks-only manifest
 	// has none, so the summary does not report a missing database source for it.
-	if res.Draft.ChecksOnly() {
+	switch {
+	case res.Draft.ChecksOnly():
 		report.MaskingRules = "not needed, because the manifest declares no database"
-	} else {
+	case opts.forAgent:
+		report.MaskingRules = "not written: run af mask init"
+	default:
 		report.MaskingRules, extra = initMaskingRules(ctx, env, res.Draft, extra)
 	}
 
@@ -702,13 +710,28 @@ func applyRemainingAnswers(res *detect.Result, opts initOptions) error {
 	// which id a repository with two bad answers is told about is a coin flip.
 	sort.Strings(ids)
 	for _, id := range ids {
-		if !applyAnswer(res.Draft, id, opts.answers[id]) {
+		if opts.forAgent || !applyAnswer(res.Draft, id, opts.answers[id]) {
 			return aferrors.Coded(aferrors.AFDET006,
 				"id", id,
-				"known", strings.Join(answerIDs(res.Draft), ", "))
+				"known", strings.Join(knownAnswers(res, opts), ", "))
 		}
 	}
 	return nil
+}
+
+// knownAnswers is the ids this run accepts.
+func knownAnswers(res *detect.Result, opts initOptions) []string {
+	if !opts.forAgent {
+		return answerIDs(res.Draft)
+	}
+	ids := []string{}
+	for _, q := range res.Questions {
+		ids = append(ids, q.ID)
+	}
+	if len(ids) == 0 {
+		return []string{"none, because nothing was asked"}
+	}
+	return ids
 }
 
 // ask prompts for one question on the terminal, and asks again until the answer

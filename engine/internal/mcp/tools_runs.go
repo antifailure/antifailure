@@ -18,6 +18,13 @@ func runIDSchema() *Schema {
 	}
 }
 
+func optionalRunIDSchema() *Schema {
+	s := runIDSchema()
+	s.Description = "Optional. The run_id you got when you started the run. Leave it out for the last finished " +
+		"check of this branch. A run from another project or client is reported as not found."
+	return s
+}
+
 // idempotencyKeySchema is shared by every submitting tool.
 func idempotencyKeySchema() *Schema {
 	return &Schema{
@@ -29,23 +36,24 @@ func idempotencyKeySchema() *Schema {
 }
 
 // newGetRunTool builds get_rehearsal_run.
-func newGetRunTool(p *Project, store *Store) *Tool {
+func newGetRunTool(p *Project, store *Store, last readLastCheck) *Tool {
 	return &Tool{
 		Name:     "get_rehearsal_run",
 		Title:    "Get the status and result of a run",
 		ReadOnly: true,
 		Description: "Get the status of a run you started and, when it has finished, its " +
 			"result. Call it with the run_id another tool returned, and repeat until " +
-			"the run has finished. The result is PASS, FAIL or INCONCLUSIVE. " +
+			"the run has finished. Without a run_id it gives the last finished check of this " +
+			"branch, also one that a person ran with af test. The result is PASS, FAIL or INCONCLUSIVE. " +
 			"INCONCLUSIVE means the test did not finish, so it says nothing about " +
 			"your change. Never treat it as a PASS. Evidence comes in pages. Pass " +
 			"next_cursor from one response as evidence_cursor to get the next. It " +
 			"changes nothing.",
 		Input: &Schema{
 			Type:     "object",
-			Required: []string{"project_id", "run_id"},
+			Required: []string{"project_id"},
 			Properties: map[string]*Schema{
-				"run_id":     runIDSchema(),
+				"run_id":     optionalRunIDSchema(),
 				"project_id": projectIDSchema(),
 				"evidence_cursor": {
 					Type: "string", MaxLength: 256,
@@ -60,6 +68,9 @@ func newGetRunTool(p *Project, store *Store) *Tool {
 			}
 			id, _ := args["run_id"].(string)
 			cursor, _ := args["evidence_cursor"].(string)
+			if id == "" {
+				return lastCheckResult(ctx, last)
+			}
 
 			run, fault := store.Get(ctx, call.Caller, p.ID, id)
 			if fault != nil {

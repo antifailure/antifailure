@@ -1640,7 +1640,7 @@ There is no hosted MCP URL. A browser client needs an authenticated Streamable
 HTTP bridge that you run yourself.
 
 ```
-af mcp
+af mcp [flags]
 ```
 
 ```
@@ -1649,6 +1649,10 @@ af mcp
 # If your client cannot set a working directory, use -C with the full path.
 af mcp -C /path/to/your-project
 ```
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--tools` | `default` | Which tools to list at first: default, or all for a client that never shows the tools find_tools opens. |
 
 ### `af model`
 
