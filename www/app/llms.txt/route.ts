@@ -63,7 +63,7 @@ export function GET() {
   lines.push("");
   lines.push(
     "Do not use it as a production database, a general browser automation service, a load",
-    "generator against production, or a replacement for unit tests. Start with `af init` in",
+    "generator against production, or a replacement for unit tests. Start with `af setup` in",
     "the repository you want to evaluate; use the control-plane API only when you need shared",
     "organization history or engine ingestion.",
   );

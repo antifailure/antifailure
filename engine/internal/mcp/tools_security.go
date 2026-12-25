@@ -34,7 +34,16 @@ type securityRecord struct {
 	// Edited says the files differed from the commit when the run began or ended,
 	// that the commit changed in between, or that the run read a file the commit
 	// does not have.
-	Edited       bool        `json:"edited,omitempty"`
+	Edited bool `json:"edited,omitempty"`
+	// Differ are up to maxFilesNamed checked names of files that differ, and
+	// DifferTotal counts them all.
+	Differ      []string `json:"differ,omitempty"`
+	DifferTotal int      `json:"differ_total,omitempty"`
+	// OldSettings says antifailure.yaml changed after the server read it.
+	OldSettings bool `json:"old_settings,omitempty"`
+	// Migrations is how many pending migrations were read, and Folders are where.
+	Migrations   int         `json:"migrations,omitempty"`
+	Folders      []string    `json:"folders,omitempty"`
 	Looked       []string    `json:"looked"`
 	CouldNotLook []familyGap `json:"could_not_look,omitempty"`
 	// Totals counts every finding of each family. A stored run keeps only its
@@ -87,6 +96,9 @@ func newSecurityRecord(at codeState, looked []string, gaps []familyGap, findings
 	out := &securityRecord{
 		Commit: at.Commit, Edited: at.Edited, Looked: looked, CouldNotLook: gaps,
 		Totals: map[string]securityTotals{}, TurnedOff: map[string]int{},
+	}
+	if at.Commit != "" {
+		out.Differ, out.DifferTotal = checkedFiles(at.Files)
 	}
 	for _, f := range findings {
 		family := security.FamilyOf(f.Rule)
@@ -174,14 +186,14 @@ func newReadSecurityFindingsTool(p *Project, store *Store) *Tool {
 			ask.cursor, _ = args["cursor"].(string)
 
 			at := checkedOut(ctx, p.Root)
-			run, record, no, fault := securityRunFor(ctx, store, call.Caller, p.ID, id, at)
+			run, record, other, no, fault := securityRunFor(ctx, store, call.Caller, p.ID, id, at)
 			if fault != nil {
 				return nil, fault
 			}
 			if no != nil {
 				return no, nil
 			}
-			return securityProjection(run, record, at, ask)
+			return securityProjection(run, record, other, at, ask)
 		},
 	}
 }
@@ -226,47 +238,58 @@ func notChecked(at codeState, because string, other *securityRunDoc) *notChecked
 	}
 }
 
-// securityRunFor finds the run to answer from, or the reason there is none.
+const (
+	noCommit      = "Git could not say which commit is checked out."
+	anotherCommit = "That run checked another commit."
+)
+
+// securityRunFor finds the run to answer from, or the reason there is none. other
+// is the reason why the run may be about other code. Its findings are still shown,
+// and it is never a pass.
 func securityRunFor(
 	ctx context.Context, store *Store, caller, project, id string, at codeState,
-) (Run, *securityRecord, *notCheckedAnswer, *Fault) {
+) (run Run, record *securityRecord, other string, no *notCheckedAnswer, fault *Fault) {
 	if at.Commit == "" {
-		return Run{}, nil, notChecked(at, "Git could not say which commit is checked out.", nil), nil
+		other = noCommit
 	}
 	if id != "" {
-		run, fault := store.Get(ctx, caller, project, id)
-		if fault != nil {
-			return Run{}, nil, nil, fault
+		if run, fault = store.Get(ctx, caller, project, id); fault != nil {
+			return Run{}, nil, "", nil, fault
 		}
-		record := recordOf(run)
+		record = recordOf(run)
 		switch {
 		case run.Status != StatusFinished:
-			return Run{}, nil, notChecked(at, "That run did not finish.", describeSecurityRun(run, nil)), nil
+			return Run{}, nil, "", notChecked(at, "That run did not finish.", describeSecurityRun(run, nil)), nil
 		case record == nil:
-			return Run{}, nil, notChecked(at, "That run did no security check.", describeSecurityRun(run, nil)), nil
-		case record.Commit != at.Commit:
-			return Run{}, nil, notChecked(at, "That run checked another commit.", describeSecurityRun(run, record)), nil
+			return Run{}, nil, "", notChecked(at, "That run did no security check.", describeSecurityRun(run, nil)), nil
+		case at.Commit != "" && record.Commit != at.Commit:
+			other = anotherCommit
 		}
-		return run, record, nil, nil
+		return run, record, other, nil, nil
 	}
 
-	run, found, fault := store.LatestSecurityRun(ctx, caller, project, at.Commit)
+	// With no commit this is the newest run about any code.
+	var found bool
+	run, found, fault = store.LatestSecurityRun(ctx, caller, project, at.Commit)
 	if fault != nil {
-		return Run{}, nil, nil, fault
+		return Run{}, nil, "", nil, fault
 	}
 	if record := recordOf(run); found && record != nil {
-		return run, record, nil, nil
+		return run, record, other, nil, nil
+	}
+	if at.Commit == "" {
+		return Run{}, nil, "", notChecked(at, noCommit, nil), nil
 	}
 	run, found, fault = store.LatestSecurityRun(ctx, caller, project, "")
 	if fault != nil {
-		return Run{}, nil, nil, fault
+		return Run{}, nil, "", nil, fault
 	}
 	if found {
-		return Run{}, nil, notChecked(at,
+		return Run{}, nil, "", notChecked(at,
 			"The last run that did security checks was about another commit.",
 			describeSecurityRun(run, recordOf(run))), nil
 	}
-	return Run{}, nil, notChecked(at, "No run you started here did a security check.", nil), nil
+	return Run{}, nil, "", notChecked(at, "No run you started here did a security check.", nil), nil
 }
 
 // recordOf reads what a run says about its security checks. A result that will
@@ -311,7 +334,16 @@ type securityAnswer struct {
 	Looked     []string      `json:"looked"`
 	DidNotLook []familyState `json:"did_not_look"`
 	// Edited says files differ from the commit now, or did while the run was going.
-	Edited   bool                      `json:"files_differ_from_commit"`
+	Edited bool `json:"files_differ_from_commit"`
+	// Differ are some of those files, and DifferTotal counts them.
+	Differ      []string `json:"files_that_differ,omitempty"`
+	DifferTotal int      `json:"files_that_differ_total,omitempty"`
+	// OtherCode says that the run is about another commit, or that git could not
+	// say which one is checked out. CheckedOut is the one that is.
+	OtherCode  bool   `json:"about_other_code"`
+	CheckedOut string `json:"checked_out_commit,omitempty"`
+	// Read is what the run read, in one sentence.
+	Read     string                    `json:"read,omitempty"`
 	Totals   securityTotals            `json:"totals"`
 	ByFamily map[string]securityTotals `json:"by_family"`
 	// TurnedOff counts what was found and is set to ignore in antifailure.yaml.
@@ -323,14 +355,29 @@ type securityAnswer struct {
 }
 
 // securityProjection answers from one run that did security checks.
-func securityProjection(run Run, record *securityRecord, at codeState, ask securityQuestion) (any, *Fault) {
+func securityProjection(run Run, record *securityRecord, other string, at codeState, ask securityQuestion) (any, *Fault) {
 	out := securityAnswer{
 		Kind: "security_findings", Run: describeSecurityRun(run, record),
 		Looked: []string{}, DidNotLook: []familyState{}, Edited: at.Edited || record.Edited,
-		ByFamily: map[string]securityTotals{},
+		ByFamily: map[string]securityTotals{}, OtherCode: other != "", CheckedOut: at.Commit,
 		Note: "A finding here is a rule, a level, a location and our own words. The text the " +
 			"run wrote is left out, because the change can choose it. Request bodies, " +
 			"responses and rows are never returned.",
+	}
+	if other == anotherCommit {
+		// What differs now is about the other commit.
+		out.Edited, out.Differ, out.DifferTotal = record.Edited, recordedFiles(record), record.DifferTotal
+	} else {
+		both := at
+		both.Files = slices.Clone(at.Files)
+		for _, file := range record.Differ {
+			both.differs(file)
+		}
+		out.Differ, out.DifferTotal = checkedFiles(both.Files)
+		out.DifferTotal = max(out.DifferTotal, record.DifferTotal)
+	}
+	if record.Migrations > 0 {
+		out.Read = saysMigrationsRead(record.Migrations, record.Folders)
 	}
 	scope := securityFamilies
 	if ask.family != "" {
@@ -361,6 +408,8 @@ func securityProjection(run Run, record *securityRecord, at codeState, ask secur
 
 	found := out.Totals.Fail + out.Totals.Warn
 	switch {
+	case other != "" && found == 0:
+		return notChecked(at, other, out.Run), nil
 	case out.Totals.Fail > 0:
 		out.Verdict = VerdictFail
 	case len(out.Looked) == 0 && found == 0 && len(out.TurnedOff) == 0:
@@ -369,7 +418,7 @@ func securityProjection(run Run, record *securityRecord, at codeState, ask secur
 			because = "The " + ask.family + " checks did not look in this run."
 		}
 		return notChecked(at, because, out.Run), nil
-	case len(out.DidNotLook) > 0 || out.Edited:
+	case len(out.DidNotLook) > 0 || out.Edited || out.OtherCode:
 		out.Verdict = VerdictInconclusive
 	default:
 		out.Verdict = VerdictPass
@@ -392,7 +441,7 @@ func securityProjection(run Run, record *securityRecord, at codeState, ask secur
 	// A stored run keeps only its worst findings, so some may be gone.
 	lost := ask.level == "" && ask.targetRef == "" && len(kept) < found
 	out.Truncated = out.Cursor != "" || lost
-	out.Summary = securitySummary(out, lost, len(kept), ask)
+	out.Summary = securitySummary(out, record.OldSettings, lost, len(kept), ask)
 	return out, nil
 }
 
@@ -459,7 +508,32 @@ func securityPlace(where string) string {
 	return place
 }
 
-func securitySummary(a securityAnswer, lost bool, matching int, ask securityQuestion) string {
+func commitName(commit string) string {
+	if commit == "" {
+		return "that git could not name"
+	}
+	return commit
+}
+
+// recordedFiles checks the names again, because a stored run is a file on disk.
+func recordedFiles(record *securityRecord) []string {
+	named, _ := checkedFiles(record.Differ)
+	return named
+}
+
+// filesNamed lists the names there are and says how many are missing.
+func filesNamed(named []string, total int) string {
+	if len(named) == 0 {
+		return ""
+	}
+	out := ": " + strings.Join(named, ", ")
+	if more := total - len(named); more > 0 {
+		out += fmt.Sprintf(" and %d more", more)
+	}
+	return out
+}
+
+func securitySummary(a securityAnswer, old, lost bool, matching int, ask securityQuestion) string {
 	var b strings.Builder
 	found := a.Totals.Fail + a.Totals.Warn
 	off := 0
@@ -492,8 +566,20 @@ func securitySummary(a securityAnswer, lost bool, matching int, ask securityQues
 		}
 		fmt.Fprintf(&b, " NOT CHECKED: %s.", strings.Join(names, ", "))
 	}
-	if a.Edited {
-		b.WriteString(" Files differ from the commit, or did while the run was going, so this may be about other code.")
+	if a.Read != "" {
+		b.WriteString(" " + a.Read)
+	}
+	switch {
+	case a.OtherCode && a.CheckedOut == "":
+		b.WriteString(" " + noCommit + " So this may be about other code.")
+	case a.OtherCode:
+		fmt.Fprintf(&b, " This is about commit %s. The code has changed since: %s is checked out now, and this "+
+			"says nothing about it.", commitName(a.Run.Commit), a.CheckedOut)
+	case old:
+		b.WriteString(" " + oldSettings)
+	case a.Edited:
+		b.WriteString(" Files differ from the commit, or did while the run was going, so this may be about other code" +
+			filesNamed(a.Differ, a.DifferTotal) + ". Commit or remove what 'git status' lists, then run the check again.")
 	}
 	if a.Verdict == VerdictInconclusive {
 		b.WriteString(" This is not a pass.")

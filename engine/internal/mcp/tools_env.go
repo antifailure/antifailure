@@ -1303,6 +1303,9 @@ type webhookDeliveryResult struct {
 	// bounded and neutralised like any other untrusted text.
 	Response      string `json:"application_response,omitempty"`
 	UntrustedNote string `json:"untrusted_content_note,omitempty"`
+	// RedirectsTo is where a 3xx leads: a path of the application, or words for
+	// an address that is not shown.
+	RedirectsTo string `json:"redirects_to,omitempty"`
 }
 
 func newSendWebhookEventTool(p *Project, deliver deliverWebhook) *Tool {
@@ -1418,6 +1421,7 @@ func sendWebhookEvent(
 		URL:        safeHostURL(delivery.URL),
 	}
 	out.Service, _ = safeIdentifier(delivery.Service)
+	out.RedirectsTo = safeText(delivery.RedirectsTo, 200)
 	if delivery.Body != "" {
 		// On every answer, not only a refusal. A webhook handler that is
 		// right about ordering answers 200 to a repeat delivery AND to a first
@@ -1437,6 +1441,13 @@ func sendWebhookEvent(
 			"%s %s was delivered to %s and the application answered %d in %.0fms. Whatever "+
 				"it did in response has happened.",
 			providerName, event, orNotRecorded(out.Service), out.Status, out.DurationMS)
+	case out.RedirectsTo != "":
+		asked := ""
+		if u, err := url.Parse(delivery.URL); err == nil {
+			asked = u.Path
+		}
+		out.Summary = fmt.Sprintf("%s %s was sent and the application answered %d%s.",
+			providerName, event, out.Status, local.WebhookRedirect(out.RedirectsTo, asked))
 	case !signed:
 		out.Summary = fmt.Sprintf(
 			"%s %s was delivered UNSIGNED and the application answered %d. No signing "+

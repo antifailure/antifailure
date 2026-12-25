@@ -18,7 +18,9 @@ func TestSaveIncidentDoesNotRelockPublicationOrRepublishRetiredIdentity(t *testi
 	o, err := New(Options{Root: t.TempDir(), Manifest: replayManifest()})
 	require.NoError(t, err)
 	incident := replay.Incident{SchemaVersion: 1, RunID: "one", TraceID: strings.Repeat("a", 32), Project: "billing", Service: "agent", Commit: strings.Repeat("b", 40), ObservedAt: "2026-09-27T00:00:00Z", PolicyVersion: "1", Input: json.RawMessage(`{"id":1}`), InputHash: strings.Repeat("c", 64), Status: "complete", Clock: "sdk", Identity: "synthetic"}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	// Locking twice waits for ever, so any limit shows it. One second was too short
+	// for the two saves on a slow Windows machine.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	_, err = o.SaveIncident(ctx, incident, "case", "", "/af-replay", "local", replay.Assertion{Baseline: json.RawMessage(`false`), Expected: json.RawMessage(`true`)}, []string{"subscriptions"})
 	require.ErrorContains(t, err, "pin a verified golden", "the save passes import and publication locking before the expected validation error")

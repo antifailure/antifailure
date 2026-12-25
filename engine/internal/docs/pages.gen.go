@@ -3028,7 +3028,7 @@ secrets all come from your change's ` + "`" + `antifailure.yaml` + "`" + `.
 | | |
 | --- | --- |
 | Status code | Exactly. |
-| Response headers | All except a short default list, which the report prints. |
+| Response headers | All except a short default list, which the report prints. The report shows where an address leads, and of any other header only that it changed. |
 | JSON bodies | Field by field. The order of keys does not matter. |
 | Other bodies | By content. The report says where they first differ. |
 | Database rows | Every table, matched on the primary key, column by column. |
@@ -15028,6 +15028,10 @@ A 4xx or 5xx from your handler ends with the same code. The message then gives t
 status, as in ` + "`" + `the application answered 500` + "`" + `, and the command prints the last lines
 of the response.
 
+A redirect also counts as a failed delivery, and ` + "`" + `af` + "`" + ` does not follow it. Stripe does
+the same, and other senders differ. Set ` + "`" + `webhook_path` + "`" + ` to the final address, often the
+same path with or without a slash at the end.
+
 ## Retries
 
 A provider retries the same event with the same identifier, and a handler that
@@ -15091,7 +15095,8 @@ production. It is never printed: not in a log, an error or ` + "`" + `af explain
 response that echoes it is shown with the value hidden. A route that rejects the header answers 401 and ` + "`" + `af cron run` + "`" + ` exits
 with the response shown. To prove the check works, assert the refusal with
 ` + "`" + `--expect-status 401` + "`" + ` against a request the route should refuse. Without
-` + "`" + `--expect-status` + "`" + ` any 2xx passes. The MCP tools ` + "`" + `list_scheduled_routes` + "`" + ` and
+` + "`" + `--expect-status` + "`" + ` any 2xx passes. A redirect is not followed, as on Vercel, so set
+` + "`" + `health_path` + "`" + ` to the final address. The MCP tools ` + "`" + `list_scheduled_routes` + "`" + ` and
 ` + "`" + `fire_scheduled_route` + "`" + ` do the same for an agent, with the same assertions.
 
 Nothing fires on the clock. The schedule is the record of when the platform
@@ -20286,6 +20291,8 @@ it detected, such as a port. An unknown id is refused, with a list of the valid
 ones. Services that share one directory are treated as one service, unless a
 single file such as a compose file declares them separately.
 
+New here? Run 'af setup'. It does this step and the rest of the first run.
+
 ` + "`" + "`" + "`" + `
 af init [flags]
 ` + "`" + "`" + "`" + `
@@ -21464,6 +21471,8 @@ af runner check
 
 Install the runner and its browser.
 
+'af setup' does this step for you.
+
 ` + "`" + "`" + "`" + `
 af runner install [flags]
 ` + "`" + "`" + "`" + `
@@ -21604,6 +21613,8 @@ the command that does check it. A warning does not stop the next command.
 
 Exits 0 when nothing is broken, even if steps are left to do. Exits 3 when a
 step is broken and must be fixed first.
+
+New here? Run 'af setup'. It does the whole first run.
 
 ` + "`" + "`" + "`" + `
 af start
@@ -22101,7 +22112,7 @@ Send one signed webhook to your app.
 
 Sends the event to the provider's webhook_path in antifailure.yaml, or to
 --path. It is signed with the same secret your app received. Exits non-zero when
-your app answers with a status of 400 or above.
+your app answers with a redirect or with a status of 400 or above.
 
 ` + "`" + "`" + "`" + `
 af webhook trigger <provider> <event> [flags]
@@ -24698,7 +24709,7 @@ The comparison with the base branch measured nothing: {detail}
 
 No antifailure.yaml was found in {path} or any parent directory.
 
-**What to do.** Run 'af init' in the repository root to create one.
+**What to do.** Run 'af setup' in the repository root. It creates one and does the rest of the first run.
 
 | | |
 | --- | --- |
@@ -26978,7 +26989,12 @@ held and for how long. It also reports lint warnings based on production's table
 sizes. It returns a ` + "`" + `run_id` + "`" + `.
 
 ` + "`" + `repository_file` + "`" + ` records which migration the run is about. It does not choose
-what runs. Every pending migration is tested, in order.
+what runs. Every pending migration is tested, in order. The result says how many
+were read and in which folder.
+
+The server reads ` + "`" + `antifailure.yaml` + "`" + ` once, when it starts. If the file has changed
+since, the result is ` + "`" + `INCONCLUSIVE` + "`" + `, or ` + "`" + `FAIL` + "`" + ` when a fault was found. Restart the
+server, then run it again.
 
 ### ` + "`" + `inspect_egress_firewall` + "`" + `
 
@@ -27217,6 +27233,13 @@ looked and the ones that did not. You can filter by family, level and location.
 | ` + "`" + `INCONCLUSIVE` + "`" + ` | Nothing at level ` + "`" + `fail` + "`" + `, but some families did not look, or files differ from the commit. |
 | ` + "`" + `PASS` + "`" + ` | Every family you asked about looked at this commit and found nothing at level ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `NOT CHECKED` + "`" + ` | No run looked at this commit. This is not a pass. |
+
+With a ` + "`" + `run_id` + "`" + ` of an earlier commit you still get the findings of that run. The
+result names the commit they are about and is never a ` + "`" + `PASS` + "`" + `. The same is true
+when git cannot say which commit is checked out.
+
+When files differ from the commit, the result names up to five of them. Commit
+or remove what ` + "`" + `git status` + "`" + ` lists, then run the check again.
 
 When ` + "`" + `antifailure.yaml` + "`" + ` sets a rule to ` + "`" + `ignore` + "`" + `, its findings are counted under
 ` + "`" + `turned_off` + "`" + ` and do not change the verdict.

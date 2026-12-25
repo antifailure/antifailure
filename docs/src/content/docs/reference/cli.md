@@ -994,6 +994,8 @@ it detected, such as a port. An unknown id is refused, with a list of the valid
 ones. Services that share one directory are treated as one service, unless a
 single file such as a compose file declares them separately.
 
+New here? Run 'af setup'. It does this step and the rest of the first run.
+
 ```
 af init [flags]
 ```
@@ -2172,6 +2174,8 @@ af runner check
 
 Install the runner and its browser.
 
+'af setup' does this step for you.
+
 ```
 af runner install [flags]
 ```
@@ -2312,6 +2316,8 @@ the command that does check it. A warning does not stop the next command.
 
 Exits 0 when nothing is broken, even if steps are left to do. Exits 3 when a
 step is broken and must be fixed first.
+
+New here? Run 'af setup'. It does the whole first run.
 
 ```
 af start
@@ -2809,7 +2815,7 @@ Send one signed webhook to your app.
 
 Sends the event to the provider's webhook_path in antifailure.yaml, or to
 --path. It is signed with the same secret your app received. Exits non-zero when
-your app answers with a status of 400 or above.
+your app answers with a redirect or with a status of 400 or above.
 
 ```
 af webhook trigger <provider> <event> [flags]

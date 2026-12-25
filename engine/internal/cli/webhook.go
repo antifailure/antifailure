@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/webhook"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -29,6 +30,8 @@ type WebhookJSON struct {
 	Body     string `json:"body,omitempty"`
 	Duration string `json:"duration"`
 	Signed   bool   `json:"signed"`
+	// RedirectsTo is where a 3xx leads. See local.Delivery.
+	RedirectsTo string `json:"redirects_to,omitempty"`
 }
 
 func newWebhookCommand(env *Env) *cobra.Command {
@@ -97,7 +100,7 @@ func newWebhookTriggerCommand(env *Env) *cobra.Command {
 		Long: strings.TrimSpace(`
 Sends the event to the provider's webhook_path in antifailure.yaml, or to
 --path. It is signed with the same secret your app received. Exits non-zero when
-your app answers with a status of 400 or above.`),
+your app answers with a redirect or with a status of 400 or above.`),
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			provider, eventType := args[0], args[1]
@@ -136,12 +139,15 @@ your app answers with a status of 400 or above.`),
 			}
 
 			if env.Out.Format == FormatJSON {
-				return env.Out.JSON(WebhookJSON{
+				if err := env.Out.JSON(WebhookJSON{
 					Provider: provider, Event: eventType, Service: delivery.Service,
 					URL: delivery.URL, Status: delivery.Status, Body: delivery.Body,
 					Duration: delivery.Duration.Round(time.Millisecond).String(),
-					Signed:   secret != "",
-				})
+					Signed:   secret != "", RedirectsTo: delivery.RedirectsTo,
+				}); err != nil {
+					return err
+				}
+				return refusedDelivery(delivery, path)
 			}
 
 			symbol, style := SymbolFail, StyleBad
@@ -159,11 +165,7 @@ your app answers with a status of 400 or above.`),
 					env.Out.Printf("      %s\n", env.Out.S(StyleDim, line))
 				}
 			}
-			if delivery.Status >= 400 {
-				return aferrors.Coded(aferrors.AFNET012, "service", delivery.Service,
-					"detail", fmt.Sprintf("the application answered %d", delivery.Status))
-			}
-			return nil
+			return refusedDelivery(delivery, path)
 		},
 	}
 	cmd.Flags().StringVar(&service, "service", "", "Service to send to (default: the first reachable one)")
@@ -224,4 +226,14 @@ func orAny(s string) string {
 		return "any"
 	}
 	return s
+}
+
+// refusedDelivery is the error for an answer that is not a delivery: a redirect,
+// which nobody followed, or a refusal.
+func refusedDelivery(d local.Delivery, asked string) error {
+	if d.Status < 300 {
+		return nil
+	}
+	return aferrors.Coded(aferrors.AFNET012, "service", d.Service, "detail",
+		fmt.Sprintf("the application answered %d%s", d.Status, local.WebhookRedirect(d.RedirectsTo, asked)))
 }

@@ -344,17 +344,41 @@ func printedCommands(out string) []string {
 	return cmds
 }
 
+// pasteHere is how the installer introduces the one line that fixes the terminal
+// it ran in.
+const pasteHere = "Paste this to fix it here:"
+
+// pastedLine is the command printed under pasteHere, or nothing.
+func pastedLine(out string) string {
+	_, after, found := strings.Cut(out, pasteHere)
+	if !found {
+		return ""
+	}
+	return printedCommands(after)[0]
+}
+
 // The defect this file exists for, as an invariant rather than a string match:
 // a bare `af` may only be printed once something earlier in the same output has
 // made af resolvable.
 func assertEveryPrintedAfIsReachable(t *testing.T, out string, alreadyOnPath bool) {
 	t.Helper()
 	reachable := alreadyOnPath
-	for _, c := range printedCommands(out) {
+	// The last line of prose above a command, which is what says whether the
+	// reader is told to paste it here or to add it to a file.
+	prose := ""
+	for _, l := range strings.Split(out, "\n") {
+		c := strings.TrimSpace(l)
+		if c == "" {
+			continue
+		}
+		if !strings.HasPrefix(l, "  ") {
+			prose = l
+			continue
+		}
 		if strings.Contains(c, "export PATH=") || strings.HasPrefix(c, "fish_add_path") {
 			// Only the pasteable form makes af reachable in this terminal. A
 			// line the reader is told to add to a file does not.
-			if strings.Contains(c, "&& af ") {
+			if strings.Contains(prose, pasteHere) {
 				reachable = true
 			}
 			continue
@@ -395,7 +419,7 @@ func assertPrintedFullPathsRun(t *testing.T, s *session, out string) {
 	// One, not three. The installer used to print af doctor, af runner install
 	// and af init, which was right about the order and wrong about the shape:
 	// nothing in a printed list tells somebody who came back an hour later
-	// which of them they had already run. af start reports that itself.
+	// which of them they had already run. af setup skips those itself.
 	if found != 1 {
 		t.Errorf("expected one next step as a full path, found %d\n--- output ---\n%s", found, out)
 	}
@@ -482,19 +506,18 @@ func TestThePastedLineFixesTheCurrentTerminal(t *testing.T) {
 	s := newSession(t)
 	out := s.install()
 
-	paste := ""
-	for _, c := range printedCommands(out) {
-		if strings.Contains(c, "&& af start") {
-			paste = c
-		}
-	}
+	paste := pastedLine(out)
 	if paste == "" {
 		t.Fatalf("no pasteable line for the current terminal\n%s", out)
 	}
 
+	// af setup writes files and belongs in the reader's project. A line pasted
+	// wherever they happen to be must not run it.
+	absent(t, paste, "af setup")
+
 	// A shell with the installer's PATH and no profile sourced, which is what
 	// the terminal that ran curl | sh actually is.
-	cmd := exec.Command(zshPath(t), "-c", strings.Replace(paste, "af start", "af", 1))
+	cmd := exec.Command(zshPath(t), "-c", paste+" && af")
 	cmd.Env = []string{"HOME=" + s.home, "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "TERM=dumb"}
 	got, err := cmd.CombinedOutput()
 	if err != nil {
@@ -562,7 +585,7 @@ func TestAlreadyOnPathWritesNothingExtraAndSaysNothingAboutPath(t *testing.T) {
 	out := s.install()
 
 	contains(t, out, "Next:")
-	contains(t, out, "af start")
+	contains(t, out, "af setup")
 	absent(t, out, "start here")
 	assertEveryPrintedAfIsReachable(t, out, true)
 	if s.read(".zshrc") != before {
@@ -866,7 +889,7 @@ func TestNoHomeStillInstalls(t *testing.T) {
 		t.Fatalf("install.sh failed with no HOME: %v\n%s", err, out)
 	}
 	contains(t, string(out), "HOME is not set")
-	contains(t, string(out), filepath.Join(prefix, "bin")+"/af start")
+	contains(t, string(out), filepath.Join(prefix, "bin")+"/af setup")
 	assertEveryPrintedAfIsReachable(t, string(out), false)
 	assertPrintedFullPathsRun(t, s, string(out))
 	if _, err := os.Stat(filepath.Join(prefix, "bin", "af")); err != nil {

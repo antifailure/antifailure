@@ -125,11 +125,11 @@ test("the CI permissions name what the App and the workflow actually declare", (
   }
 });
 
-test("the terminal path is install, sign in, up, on the plane this console is served from", () => {
+test("the terminal path is install, sign in, set up, on the plane this console is served from", () => {
   const guide = guideFor("terminal", "https://cp.example.com", null);
   assert.deepEqual(
     guide.copy.map((item) => item.value),
-    [INSTALL, "af login --control-plane https://cp.example.com", "af up"],
+    [INSTALL, "af login --control-plane https://cp.example.com", "af setup"],
   );
   assert.equal(guide.next.href, "/cli#first-run");
 });

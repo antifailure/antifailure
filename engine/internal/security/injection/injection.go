@@ -381,7 +381,7 @@ var errRateLimited = errors.New("refused by the application's rate limit")
 // supplies the per run routes through security.Input.Routes.
 func New() security.Family {
 	return &family{
-		client:       airgap.Client(airgapSite, 30*time.Second),
+		client:       airgap.SameOriginClient(airgapSite, 30*time.Second, 5),
 		sleep:        3 * time.Second,
 		maxBody:      64 << 10,
 		retryUnit:    time.Second,

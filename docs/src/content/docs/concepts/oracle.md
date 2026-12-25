@@ -98,7 +98,7 @@ secrets all come from your change's `antifailure.yaml`.
 | | |
 | --- | --- |
 | Status code | Exactly. |
-| Response headers | All except a short default list, which the report prints. |
+| Response headers | All except a short default list, which the report prints. The report shows where an address leads, and of any other header only that it changed. |
 | JSON bodies | Field by field. The order of keys does not matter. |
 | Other bodies | By content. The report says where they first differ. |
 | Database rows | Every table, matched on the primary key, column by column. |
