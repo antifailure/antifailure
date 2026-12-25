@@ -37,9 +37,10 @@ func replaceUnknown(a *Assignment, c, cc ColumnInfo) bool {
 		return set("empty_json", "it is emptied: free-form JSON holds whatever the code that wrote it decided to include.")
 	case "text", "character varying", "character", "xml":
 		switch {
-		case inUnique(c) || (c.ForeignKey != "" && !c.Nullable):
+		case inUnique(c) || c.ForeignKey != "":
 			// The same transform on a key and on the column that references it
-			// gives both the same replacement.
+			// gives both the same replacement. One that accepts NULL too: emptied,
+			// it no longer matched its key, and the key was refused for it.
 			if limit, ok := charLimit(c); ok && limit < remapShort && inUnique(c) {
 				a.tight = true
 				a.Problem = fmt.Sprintf("no rule names this column, a unique index covers it, and %s has no room for a replacement that is sure to be unique, "+
@@ -309,6 +310,11 @@ func settleTextKey(out []Assignment, at map[string]map[string]int, follows map[i
 	}
 	if refused == "" {
 		return false
+	}
+	if c.Column.Nullable && !inUnique(c.Column) {
+		c.Transform, c.Link, c.tight = "nullify", "nullify", false
+		c.Why = fmt.Sprintf("No rule names this column, so it is emptied. It references %s through a foreign key that does not prove it holds the same value.", refused)
+		return true
 	}
 	c.Transform, c.Link, c.Unmatched, c.tight = "", "", false, false
 	c.Problem = fmt.Sprintf("no rule names this column, and it references %s through a foreign key that does not prove it holds the same value "+
