@@ -12,7 +12,7 @@
 // limit is not left to whoever writes the next one. It is put on the client's
 // own methods, once, for every page this process ever has.
 
-import type { Page } from 'playwright';
+import type { BrowserContext, Page, Request } from 'playwright';
 
 /** PATIENCE is how long a page has to answer one question. Every question the
  *  runner asks is answered in well under a second by a page that can answer at
@@ -53,25 +53,61 @@ let patience = PATIENCE; let silent = SILENT;
 /** setPatience is for tests, which cannot wait half a minute. */
 export function setPatience(ms?: number): void { patience = ms ?? PATIENCE; silent = Math.min(SILENT, patience); }
 
-const quiet = new WeakSet<object>();
+/** quiet are the pages that left a question open, with the address it was held against. */
+const quiet = new WeakMap<object, string>();
 /** SilentAt is told the address of a page that left a question unanswered, and
  *  again, with back, when the same document answers after all. */
 export type SilentAt = (url: string, back?: boolean) => void;
 /** Who is told, by context, so that a tab or a window a page opens is heard
  *  too. And whose keyboard and mouse these are, which they do not say. */
 const told = new WeakMap<object, SilentAt>(); const owner = new WeakMap<object, Page>();
+/** asked is the newest page that a context set out to open and whose document has not
+ *  been read to its end. One that freezes as it opens never gets there, and it goes on
+ *  holding the process when its tab is closed and in no list any more. */
+const asked = new WeakMap<BrowserContext, { readonly url: string; page: Page | undefined }>();
+function follow(context: BrowserContext): void {
+  const pageOfRequest = (r: Request): Page | undefined => {
+    // A request without a frame is the first one of a tab that is not there yet.
+    try { return r.frame().page(); } catch { return undefined; }
+  };
+  const top = (r: Request): boolean => {
+    if (!r.isNavigationRequest()) return false;
+    try { return r.frame().parentFrame() === null; } catch { return true; }
+  };
+  context.on('request', (r) => { if (top(r)) asked.set(context, { url: r.url(), page: pageOfRequest(r) }); });
+  // Nothing opens after one that failed, or that was answered with no page.
+  const over = (r: Request) => { if (asked.get(context)?.url === r.url()) asked.delete(context); };
+  context.on('requestfailed', over);
+  const watch = (page: Page) => {
+    const last = asked.get(context);
+    if (last) last.page ??= page;
+    page.on('domcontentloaded', () => { if (asked.get(context)?.page === page) asked.delete(context); });
+  };
+  context.pages().forEach(watch);
+  context.on('page', watch);
+}
+/** heldAgainst is the address of the page that is to blame. A page and the tab it
+ *  opened run in one process, so a tab that freezes takes the healthy page beside it
+ *  along. That one answered until the tab came, so it is the newest that is named. */
+function heldAgainst(page: Page): string {
+  const newest = asked.get(page.context())?.url ?? page.context().pages().at(-1)?.url() ?? '';
+  return /^https?:/.test(newest) ? newest : page.url();
+}
 /** fellSilent remembers it once, here, because the callers cannot be relied on:
  *  many take a question that failed for a page that has moved on. */
 function fellSilent(page: Page): void {
   // Once for each document: what is asked after it is about the same silence.
   if (quiet.has(page)) return;
-  quiet.add(page);
-  try { told.get(page.context())?.(page.url()); } catch { /* It has closed, and nobody is waiting for it. */ }
+  const at = heldAgainst(page);
+  quiet.set(page, at);
+  try { told.get(page.context())?.(at); } catch { /* It has closed, and nobody is waiting for it. */ }
 }
 /** spokeAgain takes it back: a page that answers late is slow and not silent. */
 function spokeAgain(page: Page): void {
-  if (!quiet.delete(page)) return;
-  try { told.get(page.context())?.(page.url(), true); } catch { /* It has closed. */ }
+  const at = quiet.get(page);
+  if (at === undefined) return;
+  quiet.delete(page);
+  try { told.get(page.context())?.(at, true); } catch { /* It has closed. */ }
 }
 /** silences counts them, and names an address that was silent in two documents.
  *  One late answer on a busy machine is not a page that never answers: the next
@@ -145,7 +181,10 @@ function limitMethods(kind: string, one: object | null | undefined): void {
  *  one costs nothing. When silentAt is given it hears of every page of this
  *  one's context that does not answer. */
 export function limitCalls(pw: Page, silentAt?: SilentAt): void {
-  if (silentAt) told.set(pw.context(), silentAt);
+  if (silentAt) {
+    if (!told.has(pw.context())) follow(pw.context());
+    told.set(pw.context(), silentAt);
+  }
   for (const hand of [pw.keyboard, pw.mouse, pw.touchscreen]) owner.set(hand, pw);
   limitMethods('page', pw);
   limitMethods('frame', pw.mainFrame());
