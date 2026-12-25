@@ -255,6 +255,8 @@ FROM pg_database d WHERE d.datname = $1`, other).Scan(&s))
 			r := rehearse(t, db, map[string]string{"0001_x.sql": "SELECT 1; " + file})
 			require.True(t, r.Failed, "it ran")
 			require.Contains(t, r.Error, "can change more of the database server")
+			require.True(t, r.Declined, "a refusal of ours is no failure of the migration")
+			require.False(t, r.Broke())
 			require.Equal(t, before, server())
 		})
 	}

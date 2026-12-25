@@ -2,6 +2,7 @@ package insights
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -79,6 +80,9 @@ type Rehearsal struct {
 	// a command that ends well may still have applied nothing. Nil when the
 	// history could not be read, and for a tool whose files are SQL.
 	Recorded map[string]bool `json:"-"`
+	// Unmoved says that the history reads the same as before the tool ran. The
+	// project's command can still have changed something its tool does not record.
+	Unmoved bool `json:"-"`
 	// Unseen says that the project's own tool ran, and that nobody knows what it
 	// changed: the tool's files are not SQL and the server could not be asked.
 	Unseen bool `json:"unseen,omitempty"`
@@ -87,9 +91,16 @@ type Rehearsal struct {
 	// rehearsal itself: the rehearsal did its job.
 	Failed bool   `json:"failed"`
 	Error  string `json:"error,omitempty"`
+	// Declined says that it did not apply because Antifailure refused to run one of
+	// its statements. Nobody knows then whether it works.
+	Declined bool `json:"declined,omitempty"`
 	// Missing says what could not be measured, and why.
 	Missing []string `json:"missing,omitempty"`
 }
+
+// Broke reports a migration that was run and did not apply, which is what would have
+// happened in production.
+func (r *Rehearsal) Broke() bool { return r != nil && r.Failed && !r.Declined }
 
 // LargeTableRows is the default row count above which a table is large enough
 // that a rewrite or a blocking lock on it is an outage rather than a pause.
@@ -226,12 +237,15 @@ func Rehearse(
 	if !set.SQLAvailable() {
 		r.Recorded = Recorded(ctx, conn, set.Tool)
 		same := before != nil && r.Recorded != nil && maps.Equal(before, r.Recorded)
+		r.Unmoved = same
 		r.Unseen = watcher == nil && len(r.Statements) == 0 && !same
 	}
 
 	if applyErr != nil {
 		r.Failed = true
 		r.Error = short(applyErr)
+		var refused declined
+		r.Declined = errors.As(applyErr, &refused)
 	}
 	return r, nil
 }

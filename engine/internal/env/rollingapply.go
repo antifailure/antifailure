@@ -65,7 +65,9 @@ func (o *Orchestrator) migrateUnder(
 		if err != nil {
 			return blocked(err.Error())
 		}
-		if have != nil && len(notRecorded(want, have)) == 0 {
+		// A history that did not move in the rehearsal either settles nothing: the
+		// command changed something its tool does not write down.
+		if have != nil && !in.Rehearsal.Unmoved && len(notRecorded(want, have)) == 0 {
 			return already
 		}
 	}

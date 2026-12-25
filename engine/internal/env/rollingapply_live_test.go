@@ -149,6 +149,14 @@ func TestMigrateUnder_RunsTheProjectsCommandUnderTheRunningRelease(t *testing.T)
 			got = r.env.o.migrateUnder(t.Context(), r.s, r.up, in)
 			require.Equal(t, insights.RollingOff, got.Verdict)
 
+			// Unless the history did not move in the rehearsal either. Then the command
+			// changed something its tool does not write down, and it has to run here.
+			svc.Migrate = `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE TABLE unrecorded (id int)"`
+			require.Nil(t, r.env.o.migrateUnder(t.Context(), r.s, r.up, rollingInputs{Set: in.Set,
+				Rehearsal: &insights.Rehearsal{Tool: c.tool, Recorded: c.want, Unmoved: true}}))
+			_, err = r.conn.Exec(t.Context(), "SELECT id FROM unrecorded")
+			require.NoError(t, err)
+
 			// A rehearsal that found no history has nothing to compare with.
 			got = r.env.o.migrateUnder(t.Context(), r.s, r.up, rollingInputs{Set: in.Set, Rehearsal: &insights.Rehearsal{Tool: c.tool}})
 			require.Equal(t, insights.RollingBlocked, got.Verdict)

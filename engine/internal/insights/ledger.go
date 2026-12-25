@@ -10,19 +10,20 @@ import (
 // this database. Nil means that nobody knows: the tool keeps none, or none was
 // found.
 //
-// Rails and Django always use one name. Alembic and Knex let a project choose
-// it, so theirs is found by the columns only that tool gives a table.
+// Rails and Django always use one name. Alembic and Knex have a usual one, which is
+// read first, and let a project choose. Another name is found by the columns only
+// that tool gives a table.
 func Recorded(ctx context.Context, conn *pgx.Conn, t Tool) map[string]bool {
 	var query string
 	switch t {
 	case ToolAlembic:
-		table, ok := tableWith(ctx, conn, "version_num")
+		table, ok := historyTable(ctx, conn, "alembic_version", "version_num")
 		if !ok {
 			return nil
 		}
 		query = "SELECT version_num FROM " + table
 	case ToolKnex:
-		table, ok := tableWith(ctx, conn, "id", "name", "batch", "migration_time")
+		table, ok := historyTable(ctx, conn, "knex_migrations", "id", "name", "batch", "migration_time")
 		if !ok {
 			return nil
 		}
@@ -47,6 +48,17 @@ func Recorded(ctx context.Context, conn *pgx.Conn, t Tool) map[string]bool {
 		out[n] = true
 	}
 	return out
+}
+
+// historyTable is the table under the tool's usual name, where the tool itself would
+// find it, and else the one table with its columns. A project with a history for
+// each tenant has several, and the usual name still says which one its command reads.
+func historyTable(ctx context.Context, conn *pgx.Conn, usual string, columns ...string) (string, bool) {
+	var there bool
+	if err := conn.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, usual).Scan(&there); err == nil && there {
+		return usual, true
+	}
+	return tableWith(ctx, conn, columns...)
 }
 
 // tableWith finds the one table that has exactly these columns, quoted and with

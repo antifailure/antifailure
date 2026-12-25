@@ -75,6 +75,8 @@ var chaosWords = map[string]ruleWords{
 var migrationWords = map[string]ruleWords{
 	gate.RuleMigrationFailed: {"The migrations did not apply to a copy with production's shape in it.",
 		"Fix the statement that failed. It would have failed in production too."},
+	gate.RuleMigrationNotChecked: {"Nobody could check the migrations, because one of their statements was not run.",
+		"Move the statement that Antifailure does not run out of the migrations, or have a person look at them."},
 	gate.RuleMigrationLock: {"A migration held a lock on a table for too long.",
 		"Split the statement, or take the lock in a transaction that does nothing else."},
 	gate.RuleMigrationRewrite: {"Postgres rewrote a table, which copies every row under a lock.",

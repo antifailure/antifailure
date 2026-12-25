@@ -94,3 +94,26 @@ func TestRecorded_FindsATableTheProjectNamed(t *testing.T) {
 		require.Nil(t, insights.Recorded(ctx, db.conn, c.tool))
 	}
 }
+
+// One history for each tenant. The one under the usual name is the one the command
+// reads, so a pull request without a migration has nothing nobody saw.
+func TestRecorded_TheUsualNameWinsOverAnotherTenants(t *testing.T) {
+	db, done := requireDatabase(t, "recorded_tenants")
+	defer done()
+	ctx := context.Background()
+	for tool, sql := range map[insights.Tool]string{
+		insights.ToolAlembic: `CREATE SCHEMA a; CREATE TABLE a.alembic_version (version_num text); INSERT INTO a.alembic_version VALUES ('old');
+			CREATE TABLE alembic_version (version_num text); INSERT INTO alembic_version VALUES ('mine')`,
+		insights.ToolKnex: `CREATE SCHEMA k; CREATE TABLE k.knex_migrations (id serial, name varchar, batch int, migration_time timestamptz);
+			CREATE TABLE knex_migrations (id serial, name varchar, batch int, migration_time timestamptz); INSERT INTO knex_migrations (name) VALUES ('mine')`,
+	} {
+		_, err := db.conn.Exec(ctx, sql)
+		require.NoError(t, err)
+		require.Equal(t, map[string]bool{"mine": true}, insights.Recorded(ctx, db.conn, tool), tool)
+		r, err := insights.Rehearse(ctx, db.conn, db.watch, db.url, insights.MigrationSet{Tool: tool},
+			&opaqueApplier{url: db.url, sql: []string{"SELECT 1"}}, insights.LargeTableRows)
+		require.NoError(t, err)
+		require.True(t, r.Unmoved)
+		require.False(t, r.Unseen)
+	}
+}

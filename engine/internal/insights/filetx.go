@@ -2,8 +2,6 @@ package insights
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -44,6 +42,12 @@ type fileTx struct {
 	self *self
 }
 
+// declined is a statement that Antifailure would not run. That says nothing about
+// the migration, which can be a healthy one.
+type declined string
+
+func (d declined) Error() string { return string(d) }
+
 // exec runs one statement, and reports false for the ones it takes over: the
 // file's own BEGIN and COMMIT, which would end the transaction held here.
 func (f *fileTx) exec(ctx context.Context, sql string) (bool, error) {
@@ -55,14 +59,14 @@ func (f *fileTx) exec(ctx context.Context, sql string) (bool, error) {
 		f.self = who
 	}
 	if what := reachesTheServer(sql, *f.self); what != "" {
-		return false, fmt.Errorf("%s can change more of the database server than this copy, "+
-			"so Antifailure does not run it. Do it outside your migrations", what)
+		return false, declined(what + " can change more of the database server than this copy, " +
+			"so Antifailure does not run it. Do it outside your migrations")
 	}
 	words := tokens(sql)
 	if words.start("COPY") && (words.has("FROM", "STDIN") || words.has("TO", "STDOUT")) {
 		// The rows stand behind the statement and are not SQL. The server would
 		// wait for them for ever.
-		return false, errors.New("COPY FROM STDIN reads rows that follow in the file, and this check cannot send them")
+		return false, declined("COPY FROM STDIN reads rows that follow in the file, and this check cannot send them")
 	}
 	switch {
 	case words.start("BEGIN"), words.start("START"):
