@@ -2858,6 +2858,11 @@ The draft from ` + "`" + `af mask init` + "`" + ` already has a rule for text th
 replaces it with generated text. To keep readable text, use ` + "`" + `free_text` + "`" + `. To keep the real value, use ` + "`" + `preserve` + "`" + ` with
 a ` + "`" + `why` + "`" + `.
 
+An environment that is already running keeps its database, with the old text in it.
+Remove it with ` + "`" + `af down` + "`" + `, or bring it up again with ` + "`" + `af up --fresh` + "`" + `. A copy that you
+published to a store before this still holds the text too: publish a new one and
+delete the old one from the store.
+
 A text column named ` + "`" + `timezone` + "`" + `, ` + "`" + `time_zone` + "`" + `, ` + "`" + `tz` + "`" + `, ` + "`" + `locale` + "`" + `, ` + "`" + `currency` + "`" + `,
 ` + "`" + `currency_code` + "`" + ` or ` + "`" + `country_code` + "`" + ` is kept only if every sampled value is a real
 time zone, locale, currency or country code.
@@ -29038,6 +29043,11 @@ This paragraph said otherwise about both of them, one at a time. It is checked
 against the registry now, by the same test that generates the table above it,
 because the table was right the whole time and sitting directly above the
 sentence contradicting it.
+
+` + "`" + `string_remap` + "`" + ` keeps a longer value's punctuation, spaces, length, capitals and
+script. A very typical name or address can then be recognized by its shape, so use
+` + "`" + `hash_hex` + "`" + ` or a rule of its own for a column where that matters. Without the
+project's masking key nobody can turn a replacement back into the value.
 
 ## Array transforms
 

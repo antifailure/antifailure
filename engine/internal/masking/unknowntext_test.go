@@ -126,6 +126,10 @@ func TestMigrationLedger_IsKeptAndNothingElseUnderThatName(t *testing.T) {
 	require.Equal(t, "preserve", got["_prisma_migrations.migration_name"].Transform)
 	require.Equal(t, "free_text", got["_prisma_migrations.logs"].Transform, "the log of a failed migration can hold a row")
 
+	prisma.Columns = append(prisma.Columns, col("requested_by", "text"))
+	got, _ = planOne(t, nil, prisma)
+	require.Equal(t, "free_text", got["_prisma_migrations.migration_name"].Transform, "a customer's own table that only has the name")
+
 	ledger := tableOf("public", "migrations", col("id", "integer"), col("name", "text"))
 	got, _ = planOne(t, nil, ledger)
 	require.Equal(t, "preserve", got["migrations.name"].Transform)
@@ -172,6 +176,56 @@ func TestTextKeys_StayJoined(t *testing.T) {
 	_, plan = planOne(t, nil, textKeyTables("r")...)
 	require.False(t, plan.Runnable(), "a key that cannot be replaced is refused by name")
 	require.Contains(t, masking.DescribeProblems(plan.Problems), "public.users.id")
+}
+
+// Only a validated key of one column proves that the child holds its parent's
+// value. Anything else can sit on typed text, and is refused and not kept.
+func TestTextKeys_AKeyThatProvesNothingIsRefusedAndNotKept(t *testing.T) {
+	keep := []masking.Rule{{Table: "users", Column: "id", Transform: "preserve", Why: "opaque"}}
+	for name, change := range map[string]func(r *masking.Reference){
+		"not valid": func(r *masking.Reference) { r.NotValid = true },
+		"composite": func(r *masking.Reference) {
+			r.ChildColumns, r.ParentColumns = []string{"user_id", "n"}, []string{"id", "n"}
+		},
+	} {
+		for _, onUpdate := range []string{"a", "c"} {
+			for _, rules := range [][]masking.Rule{keep, nil} {
+				if rules == nil && onUpdate == "a" {
+					continue // the parent is refused, or the two are paired
+				}
+				tables := textKeyTables(onUpdate)
+				change(&tables[0].ReferencedBy[0])
+				change(&tables[1].References[0])
+				got, plan := planOne(t, rules, tables...)
+				require.False(t, plan.Runnable(), "%s %s", name, onUpdate)
+				require.Contains(t, got["posts.user_id"].Problem, "af mask decide public.posts.user_id preserve", "%s %s", name, onUpdate)
+				require.Empty(t, plan.CopiedUnchanged(), "%s %s", name, onUpdate)
+			}
+		}
+	}
+}
+
+// The report names what was replaced. A child of a kept key was not.
+func TestReplacedByDefault_LeavesOutTheChildOfAKeptKey(t *testing.T) {
+	tables := textKeyTables("a")
+	tables[1].Columns = append(tables[1].Columns, masking.ColumnInfo{Name: "title", Type: "text"})
+	keep := []masking.Rule{{Table: "users", Column: "id", Transform: "preserve", Why: "opaque"}}
+	got, plan := planOne(t, keep, tables...)
+	require.False(t, got["posts.user_id"].Rewrites())
+	require.Equal(t, []string{"public.posts.title"}, plan.ReplacedByDefault())
+}
+
+// One golden, one key: a value has one replacement. Another key has another.
+func TestStringRemap_IsStableUnderOneKeyAndDependsOnIt(t *testing.T) {
+	tr, _ := masking.Lookup("string_remap")
+	other, err := masking.NewKeyFromBytes([]byte("another-project-key-for-masking-0"))
+	require.NoError(t, err)
+	for _, in := range []string{"us", "cln8x2a4f0000qw08h3k5d7e9"} {
+		require.Equal(t, remap(t, in), remap(t, in))
+		out, err := tr.Apply(other, masking.Column{Schema: "public", Table: "t", Name: "c"}, &in)
+		require.NoError(t, err)
+		require.NotEqual(t, remap(t, in), *out)
+	}
 }
 
 func remap(t *testing.T, in string) string {

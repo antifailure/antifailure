@@ -626,6 +626,9 @@ type Reference struct {
 	// OnUpdate is the constraint's update action: a no action, r restrict,
 	// c cascade, n set null, d set default.
 	OnUpdate string
+	// NotValid reports a constraint added with NOT VALID and never validated, so
+	// rows from before it may hold anything.
+	NotValid bool
 	// OnDelete is the delete action, with the same letters.
 	OnDelete string
 }
@@ -646,12 +649,12 @@ func readReferences(ctx context.Context, conn *pgx.Conn, tables map[string]*Tabl
 		}
 		t.ReferencedBy = append(t.ReferencedBy, Reference{
 			Constraint: f.name, Child: f.child(), ChildColumns: f.childCols,
-			Parent: f.parent(), ParentColumns: f.parentCols, OnUpdate: f.onUpdate, OnDelete: f.onDelete,
+			Parent: f.parent(), ParentColumns: f.parentCols, OnUpdate: f.onUpdate, OnDelete: f.onDelete, NotValid: f.notValid,
 		})
 		if c, ok := tables[f.child()]; ok {
 			c.References = append(c.References, Reference{
 				Constraint: f.name, Child: f.child(), ChildColumns: f.childCols,
-				Parent: f.parent(), ParentColumns: f.parentCols, OnUpdate: f.onUpdate, OnDelete: f.onDelete,
+				Parent: f.parent(), ParentColumns: f.parentCols, OnUpdate: f.onUpdate, OnDelete: f.onDelete, NotValid: f.notValid,
 			})
 		}
 	}

@@ -146,6 +146,11 @@ against the registry now, by the same test that generates the table above it,
 because the table was right the whole time and sitting directly above the
 sentence contradicting it.
 
+`string_remap` keeps a longer value's punctuation, spaces, length, capitals and
+script. A very typical name or address can then be recognized by its shape, so use
+`hash_hex` or a rule of its own for a column where that matters. Without the
+project's masking key nobody can turn a replacement back into the value.
+
 ## Array transforms
 
 `each:<transform>` applies a transform to every element of a text array. The

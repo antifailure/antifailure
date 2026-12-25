@@ -248,35 +248,8 @@ func settleTextKeys(out []Assignment) []Assignment {
 			if !c.unknown || (!c.Rewrites() && !c.tight) || c.Transform == "nullify" {
 				continue
 			}
-			for _, ref := range keysOf(*c) {
-				k := indexOf(ref.ChildColumns, c.Column.Name)
-				if k < 0 || k >= len(ref.ParentColumns) {
-					continue
-				}
-				j, ok := at[ref.Parent][ref.ParentColumns[k]]
-				if !ok {
-					continue
-				}
-				p := out[j]
-				if candidate(p) && !follows[j] {
-					if !ref.Cascades() {
-						continue
-					}
-					keepKey(c, fmt.Sprintf("It references %s.%s, and the database writes the replaced value here itself (ON UPDATE CASCADE).", ref.Parent, p.Column.Name))
-					follows[i] = true
-				} else if follows[j] {
-					if !ref.Cascades() {
-						continue
-					}
-					keepKey(c, fmt.Sprintf("It references %s.%s, and the database writes the replaced value here itself (ON UPDATE CASCADE).", ref.Parent, p.Column.Name))
-					follows[i] = true
-				} else if !p.Column.Generated && (p.Transform == PreserveTransform || (p.Transform == "" && p.Problem == "")) {
-					keepKey(c, fmt.Sprintf("It references %s.%s, which is kept, so it holds the same value and is kept with it.", ref.Parent, p.Column.Name))
-				} else {
-					continue
-				}
+			if settleTextKey(out, at, follows, i) {
 				changed = true
-				break
 			}
 		}
 	}
@@ -288,6 +261,61 @@ func settleTextKeys(out []Assignment) []Assignment {
 		}
 	}
 	return out
+}
+
+// settleTextKey decides one column and reports whether it did.
+//
+// "It holds the same value as the key it points at" is true only for a
+// validated key of one column. A NOT VALID constraint was never checked against
+// the rows that were there, and a key over several columns is not checked at all
+// for a row where one of them is null, so either can sit on text somebody typed.
+// Such a column is refused by name and never kept.
+func settleTextKey(out []Assignment, at map[string]map[string]int, follows map[int]bool, i int) bool {
+	c := &out[i]
+	refused := ""
+	for _, ref := range keysOf(*c) {
+		k := indexOf(ref.ChildColumns, c.Column.Name)
+		if k < 0 || k >= len(ref.ParentColumns) {
+			continue
+		}
+		proven := len(ref.ChildColumns) == 1 && !ref.NotValid
+		parent := ref.Parent + "." + ref.ParentColumns[k]
+		j, ok := at[ref.Parent][ref.ParentColumns[k]]
+		if !ok {
+			refused = parent
+			continue
+		}
+		p := out[j]
+		switch {
+		case follows[j] || candidate(p):
+			// Without a cascade, adoptParentTransforms pairs the two or the plan
+			// refuses the parent.
+			if !ref.Cascades() {
+				continue
+			}
+			if proven {
+				keepKey(c, fmt.Sprintf("It references %s, and the database writes the replaced value here itself (ON UPDATE CASCADE).", parent))
+				follows[i] = true
+				return true
+			}
+			refused = parent
+		case !p.Column.Generated && (p.Transform == PreserveTransform || (p.Transform == "" && p.Problem == "")):
+			if proven {
+				keepKey(c, fmt.Sprintf("It references %s, which is kept, so it holds the same value and is kept with it.", parent))
+				return true
+			}
+			refused = parent
+		}
+	}
+	if refused == "" {
+		return false
+	}
+	c.Transform, c.Link, c.Unmatched, c.tight = "", "", false, false
+	c.Problem = fmt.Sprintf("no rule names this column, and it references %s through a foreign key that does not prove it holds the same value "+
+		"(a key over several columns, one marked NOT VALID, or one whose table is not in this plan). Replacing it would break the key, "+
+		"so it is refused and not copied. Decide both columns. If they hold nothing about a person: 'af mask decide %s.%s preserve --why \"...\"'",
+		refused, c.Table, c.Column.Name)
+	return true
 }
 
 // keysOf is every foreign key the column is part of. A store that reads its keys
