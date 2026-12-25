@@ -129,3 +129,41 @@ func TestCompare_TheBodyOfARedirectIsNotCompared(t *testing.T) {
 	one := compare(answer(200, "", "same"), answer(302, "/in", "to /in?code=tok3nplanted"))
 	require.Len(t, one, 2, "the status and the address, and not the body")
 }
+
+func TestCompare_NoHeaderPrintsAValue(t *testing.T) {
+	const token = "tok3nplanted"
+	for header, tc := range map[string]struct{ value, says string }{
+		"Refresh":           {"0; url=https://id.example/in?code=" + token, "https://id.example/in?code="},
+		"Content-Location":  {"/in?code=" + token, "/in?code="},
+		"Link":              {`<https://id.example/a?code=` + token + `>; rel="` + token + `", </b>; rel=next`, "https://id.example/a?code=, /b"},
+		"HX-Redirect":       {"/in#" + token, `"/in"`},
+		"X-Nextjs-Redirect": {"/in?code=" + token, "/in?code="},
+		"Location":          {"/in?code=" + token, "/in?code="},
+		"X-Session":         {token, "the value changed"},
+		"Hx-Location":       {`{"path":"/in?code=` + token + `"}`, "the value changed"},
+	} {
+		serve := func(value string) string {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if value != "" {
+					w.Header().Set(header, value)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			return srv.URL
+		}
+		found := func(base, cand string) string {
+			probes := Drive(context.Background(), &Driver{}, serve(base), serve(cand), []Probe{{Name: "go", Path: "/go"}}, nil)
+			result := Compare(Input{Probes: probes})
+			require.Len(t, result.Findings, 1, header)
+			var out strings.Builder
+			enc := json.NewEncoder(&out)
+			enc.SetEscapeHTML(false)
+			require.NoError(t, enc.Encode(result.Findings))
+			require.NotContains(t, out.String(), token, header)
+			return out.String()
+		}
+		require.Contains(t, found("/before", tc.value), tc.says, header)
+		found("", tc.value)
+		found(tc.value, "")
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -101,6 +102,42 @@ func NewClient(timeout time.Duration) *http.Client {
 
 // unreadable stands for an address that is not one a report can hold.
 const unreadable = "an address that could not be read"
+
+// addressIn finds the address in each header that holds one. A whole value is the
+// address where the pattern is nil.
+var addressIn = map[string]*regexp.Regexp{
+	"Location":          nil,
+	"Content-Location":  nil,
+	"Hx-Redirect":       nil,
+	"X-Nextjs-Redirect": nil,
+	"Refresh":           regexp.MustCompile(`(?i)^\s*[\d.]*\s*[;,]?\s*(?:url\s*=\s*)?["']?(.*?)["']?\s*$`),
+	"Link":              regexp.MustCompile(`<([^>]*)>`),
+}
+
+// cleanAddresses replaces the address in each of those headers with leadsTo. What
+// stands beside it is left out, because only the address says where it leads.
+func cleanAddresses(base string, headers http.Header) {
+	for name, find := range addressIn {
+		values := headers.Values(name)
+		cleaned := make([]string, 0, len(values))
+		for _, value := range values {
+			if find == nil {
+				cleaned = append(cleaned, leadsTo(base, value))
+				continue
+			}
+			found := find.FindAllStringSubmatch(value, -1)
+			if len(found) == 0 {
+				cleaned = append(cleaned, unreadable)
+			}
+			for _, m := range found {
+				cleaned = append(cleaned, leadsTo(base, m[1]))
+			}
+		}
+		if len(cleaned) > 0 {
+			headers[name] = cleaned
+		}
+	}
+}
 
 // leadsTo is where a Location header points, in the parts that may be reported
 // and compared: the scheme, the host, the path and the sorted names of the
@@ -204,9 +241,7 @@ func (d *Driver) Send(ctx context.Context, baseURL string, p Probe) Response {
 		Bytes:      len(read),
 		DurationMs: elapsed,
 	}
-	if at := out.Headers.Get("Location"); at != "" {
-		out.Headers.Set("Location", leadsTo(baseURL, at))
-	}
+	cleanAddresses(baseURL, out.Headers)
 	if readErr != nil {
 		out.Err = "reading the response body: " + airgap.NoAnswer(readErr).Error()
 	}
@@ -373,9 +408,26 @@ func (d *differ) compareHeaders(base, cand http.Header) {
 			continue
 		}
 		f := newFinding(KindHeader, Minor, d.where, name)
-		f.Baseline, f.Candidate = bv, cv
+		switch _, address := addressIn[http.CanonicalHeaderKey(name)]; {
+		case address:
+			f.Baseline, f.Candidate = bv, cv
+		// The value of any other header is not printed. It can be a token.
+		case len(base.Values(name)) == 0:
+			f.Detail = "only the candidate sends this header"
+		case len(cand.Values(name)) == 0:
+			f.Detail = "only the baseline sends this header"
+		default:
+			f.Detail = "the value changed"
+		}
 		d.add(f)
 	}
+}
+
+// redirects reports whether an answer is a redirect with an address. A framework
+// writes that address into the body, with a value made for one visit, so two
+// equal versions would never agree on it. The header is compared instead.
+func redirects(r Response) bool {
+	return r.Status/100 == 3 && r.Headers.Get("Location") != ""
 }
 
 func (d *differ) compareBodies(base, cand Response) {
@@ -473,11 +525,4 @@ func orNone(s string) string {
 		return "(none)"
 	}
 	return s
-}
-
-// redirects reports whether an answer is a redirect with an address. A framework
-// writes that address into the body, with a value made for one visit, so two
-// equal versions would never agree on it. The header is compared instead.
-func redirects(r Response) bool {
-	return r.Status/100 == 3 && r.Headers.Get("Location") != ""
 }
