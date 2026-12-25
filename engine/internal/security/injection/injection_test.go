@@ -3,14 +3,17 @@ package injection
 import (
 	"context"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -169,6 +172,7 @@ func TestSlept(t *testing.T) {
 		"a page that is always slow", "a quick page that turned slow", "slower at rest than asleep",
 		"a page slow for one request", "a page slow on every other", "a page that slept once only",
 		"both sleeps are cut off", "a page uneven by a second",
+		"cut off below the first sleep", "an answer just too early",
 	}
 	for name, tc := range map[string]struct {
 		latency func(n int, asked time.Duration) time.Duration
@@ -188,11 +192,13 @@ func TestSlept(t *testing.T) {
 		"two harmless answers stall":    {stallAt(4, 7), false, 7},
 		"it stalls when asked again":    {stallAt(4, 5), false, 5},
 		"cut off above the first sleep": {cutOff(1, 3500), true, 8},
-		"cut off below the first sleep": {cutOff(1, 2000), false, 1},
+		"cut off below the first sleep": {cutOff(1, 2000), false, 18},
 		"sleeps twice and is cut off":   {cutOff(2, 4000), true, 20},
 		"both sleeps are cut off":       {cutOff(3, 4000), false, 20},
 		"a quick page":                  {func(int, time.Duration) time.Duration { return 20 * ms }, false, 1},
-		"an answer just too early":      {func(_ int, d time.Duration) time.Duration { return d - ms }, false, 1},
+		"an answer just too early":      {func(_ int, d time.Duration) time.Duration { return d - ms }, false, 18},
+		"a page a bit slow by itself":   {func(int, time.Duration) time.Duration { return 800 * ms }, false, 2},
+		"a page slow at random":         {inOrder(2000, 20, 20, 1500, 20, 1900), false, 5},
 		"a page that is always slow":    {func(int, time.Duration) time.Duration { return 9000 * ms }, false, 5},
 		"a page slow for one request":   {func(n int, _ time.Duration) time.Duration { return []time.Duration{9000 * ms, 20 * ms}[min(n-1, 1)] }, false, 3},
 		"a page slow on every other":    {func(n int, _ time.Duration) time.Duration { return time.Duration(n%2) * 4000 * ms }, false, 20},
@@ -686,4 +692,148 @@ func TestProbe_AProvenParameterIsNotAskedAgain(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, findings, 1)
 	require.Equal(t, 4, asked, "requests sent: a control, a value, and both again")
+}
+
+// probeOnce probes the parameter q of one page.
+func probeOnce(t *testing.T, f *family, method string, pol report.Policy, page http.HandlerFunc) ([]report.Finding, error) {
+	t.Helper()
+	srv := httptest.NewServer(page)
+	defer srv.Close()
+	return f.Probe(context.Background(),
+		inputWithRoutes(srv.URL, []security.Route{{Method: method, Path: "/", Params: []string{"q"}}}, pol))
+}
+
+// A harmless page that shows another quote each time. The quote has nothing to do
+// with what was asked, however the page picks it.
+func TestProbe_APageThatChangesByItselfIsNotAFinding(t *testing.T) {
+	quotes := []string{
+		"Less is more.",
+		"The best way to predict the future is to invent it, and then to maintain it for years.",
+		"Simplicity is a great virtue but it requires hard work to achieve it and education to appreciate it. And complexity sells better.",
+		"Make it work, make it right, make it fast, and write down what you did and why.",
+		"Stay curious.",
+	}
+	for name, pick := range map[string]func(n int, address string) int{
+		"at random": func(int, string) int { return rand.IntN(1 << 30) },
+		"in turns":  func(n int, _ string) int { return n },
+		"by its address": func(_ int, address string) int {
+			h := fnv.New32a()
+			_, _ = h.Write([]byte(address))
+			return int(h.Sum32())
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wrong := 0
+			for round := range 400 {
+				n := round
+				got, err := probeOnce(t, newTestFamily(), http.MethodGet, only(RuleNoSQL), func(w http.ResponseWriter, r *http.Request) {
+					n++
+					address := strconv.Itoa(round) + r.URL.RawQuery
+					fmt.Fprintf(w, "<h1>Welcome</h1><blockquote>%s</blockquote>", quotes[pick(n, address)%len(quotes)])
+				})
+				require.NoError(t, err)
+				wrong += len(got)
+			}
+			t.Logf("%d of 400", wrong)
+			require.Zero(t, wrong)
+		})
+	}
+	t.Run("longer with each request", func(t *testing.T) {
+		n := 0
+		got, err := probeOnce(t, newTestFamily(), http.MethodGet, only(RuleNoSQL), func(w http.ResponseWriter, _ *http.Request) {
+			n++
+			fmt.Fprint(w, strings.Repeat("<li>one more visit to this page</li>", n))
+		})
+		require.NoError(t, err)
+		require.Empty(t, got)
+	})
+}
+
+// A safe handler often reads the number at the start of a value and drops the
+// rest, as parseInt does, and the address may be one that deletes.
+func TestProbe_NoValueNamesARecord(t *testing.T) {
+	number := regexp.MustCompile(`^\s*[+-]?\d+`)
+	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete} {
+		asked := 0
+		_, err := probeOnce(t, newTestFamily(), method, allFail(), func(_ http.ResponseWriter, r *http.Request) {
+			for name, values := range r.URL.Query() {
+				asked++
+				if n, err := strconv.Atoi(strings.TrimSpace(number.FindString(values[0]))); err == nil && n >= 0 {
+					t.Errorf("%s: %q names record %d", method, values[0], n)
+				}
+				if method != http.MethodGet && name != "q" {
+					t.Errorf("%s: %s asks for every record", method, name)
+				}
+			}
+		})
+		require.NoError(t, err)
+		require.Greater(t, asked, 30, "requests seen")
+	}
+}
+
+// A firewall in front of the application lets a plain word through and refuses
+// everything that looks like an attack. The application was never asked.
+func TestProbe_AFirewallThatRefusesEveryAttackIsNamed(t *testing.T) {
+	for name, let := range map[string]*regexp.Regexp{
+		"one plain word":  regexp.MustCompile(`^af_control(_\d+)?$`),
+		"all plain words": regexp.MustCompile(`^[\w ]+$`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := probeOnce(t, newTestFamily(), http.MethodGet, allFail(), func(w http.ResponseWriter, r *http.Request) {
+				for _, values := range r.URL.Query() {
+					if !let.MatchString(values[0]) {
+						w.WriteHeader(http.StatusForbidden)
+					}
+				}
+			})
+			require.Empty(t, got)
+			require.ErrorContains(t, err, "injection was not tested")
+		})
+	}
+	t.Run("only plain words were sent", func(t *testing.T) {
+		_, err := probeOnce(t, newTestFamily(), http.MethodGet, only(RuleDynamicQuery), func(http.ResponseWriter, *http.Request) {})
+		require.NoError(t, err)
+	})
+}
+
+// The run has a deadline, and one slow page must not use it up.
+func TestProbe_ASlowPageIsLeftEarlyAndNamed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		wait time.Duration
+		most int
+	}{
+		"a bit slower than a sleep": {70 * time.Millisecond, 27},
+		"much slower":               {200 * time.Millisecond, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var asked atomic.Int32
+			_, err := probeOnce(t, newTestFamily(), http.MethodGet, allFail(), func(http.ResponseWriter, *http.Request) {
+				asked.Add(1)
+				time.Sleep(tc.wait)
+			})
+			require.ErrorContains(t, err, `could not test / parameter "q"`)
+			t.Logf("%d requests", asked.Load())
+			require.LessOrEqual(t, int(asked.Load()), tc.most)
+		})
+	}
+	t.Run("no answer in time", func(t *testing.T) {
+		var asked atomic.Int32
+		f := newTestFamily()
+		f.client = &http.Client{Timeout: 200 * time.Millisecond}
+		_, err := probeOnce(t, f, http.MethodGet, allFail(), func(http.ResponseWriter, *http.Request) {
+			asked.Add(1)
+			time.Sleep(300 * time.Millisecond)
+		})
+		require.ErrorContains(t, err, `could not test / parameter "q"`)
+		require.LessOrEqual(t, int(asked.Load()), 3)
+	})
+	t.Run("a page slow three times in all", func(t *testing.T) {
+		var asked atomic.Int32
+		_, err := probeOnce(t, newTestFamily(), http.MethodGet, only(RulePathTraversal), func(http.ResponseWriter, *http.Request) {
+			if asked.Add(1)%2 == 1 {
+				time.Sleep(200 * time.Millisecond)
+			}
+		})
+		require.NoError(t, err)
+	})
 }

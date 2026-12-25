@@ -273,9 +273,12 @@ const maxRateLimitRetries = 4
 // prober could not make, never a refusal of the value.
 var errRateLimited = errors.New("refused by the application's rate limit")
 
-// errTooSlow is a page that was slow with and without a sleep, or that slept once
-// and then did not, so nobody can say whether the value ran.
-var errTooSlow = errors.New("too slow or too uneven to tell")
+// A page that lets this many requests in a row take this many times the sleep is
+// left alone. Asking it everything would take longer than the run has.
+const (
+	dragRequests = 3
+	dragSleeps   = 3
+)
 
 // New builds the injection family. The router registers it with a bare New and
 // supplies the per run routes through security.Input.Routes.
@@ -330,16 +333,18 @@ func (f *family) Probe(ctx context.Context, in security.Input) ([]report.Finding
 	for _, route := range routes {
 		for range route.Params {
 			for _, v := range catalog {
-				if in.Policy.Level(v.class) != report.LevelIgnore {
+				if in.Policy.Level(v.class) != report.LevelIgnore && v.fits(route.Method) {
 					planned++
 				}
 			}
 		}
 	}
 	compared, limited := 0, 0
-	// answered is true once any address answered any value itself. Until then no
-	// value can have reached a query.
-	answered := false
+	// attacked is true once a value was sent that a firewall would refuse, and
+	// answered once any address answered such a value itself. Until then no such
+	// value can have reached a query, whatever became of the harmless ones.
+	attacked, answered := false, false
+	plainAnswered := false
 	// unclear holds each address and parameter that was too slow to judge, or gave
 	// no answer, for a class that was not proven there another way.
 	unclear := map[string]bool{}
@@ -347,17 +352,32 @@ func (f *family) Probe(ctx context.Context, in security.Input) ([]report.Finding
 fuzz:
 	for _, route := range routes {
 		for _, param := range route.Params {
+			dragging := 0     // requests in a row that took very long
+			slowPage := false // a page that is slow whatever it is asked
 			ask := func(r request) (Response, error) {
+				if dragging >= dragRequests {
+					return Response{}, errTooSlow
+				}
+				start := time.Now()
 				got, err := f.send(ctx, route, base, param+r.suffix, r.value)
+				took := got.Latency
+				if err != nil {
+					took = time.Since(start)
+				}
+				if dragging++; took < dragSleeps*f.sleep || errors.Is(err, errRateLimited) {
+					dragging = 0
+				}
+				attacked = attacked || r.attacks()
 				if err == nil && got.Status < http.StatusBadRequest && !got.Moved {
-					answered = true
+					answered = answered || r.attacks()
+					plainAnswered = plainAnswered || !r.attacks()
 				}
 				return got, err
 			}
 			shown := map[report.PolicyKey]bool{}
 			unsure := map[report.PolicyKey]bool{}
 			for _, v := range catalog {
-				if in.Policy.Level(v.class) == report.LevelIgnore {
+				if in.Policy.Level(v.class) == report.LevelIgnore || !v.fits(route.Method) {
 					continue
 				}
 				if shown[v.class] {
@@ -369,7 +389,11 @@ fuzz:
 					break fuzz
 				}
 				compared++
-				ok, effect, err := v.prove(ask)
+				ok, effect, err := false, "", errTooSlow
+				if !v.timed || !slowPage {
+					ok, effect, err = v.prove(ask)
+				}
+				slowPage = slowPage || errors.Is(err, errAlwaysSlow)
 				if errors.Is(err, errRateLimited) {
 					limited++
 				}
@@ -425,9 +449,9 @@ fuzz:
 		incomplete = slow
 	}
 	if len(order) == 0 {
-		if incomplete == nil && planned > 0 && !answered {
+		if incomplete == nil && planned > 0 && !answered && (attacked || !plainAnswered) {
 			incomplete = fmt.Errorf("the injection prober tried %d address(es) and got no answer it could judge: "+
-				"each one refused every value, or sent it to another page such as a sign-in page, "+
+				"each one refused every attack, or sent it to another page such as a sign-in page, "+
 				"so injection was not tested", len(routes))
 		}
 		return nil, incomplete

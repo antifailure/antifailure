@@ -112,10 +112,15 @@ These are not tried:
 
 - Values in the body of a request, in a header, or in the path of an address.
 - Pages behind a sign-in. The checks send no session.
+- Two parameters at once. A page that answers only when two parameters are right may go
+  untested.
+- NoSQL operators in the name of a parameter, on an address that was asked with another
+  method than `GET`. Such an operator matches every record.
 
-If no address answered any of the values, the report says that injection was not
-tested. If only some of them refused every value, it does not list which ones. A page
-that was too slow or too uneven to judge, or did not answer, is named as not tested.
+If no address answered any of the attacks, for example because a firewall refused them,
+the report says that injection was not tested. If only some of them refused every attack,
+it does not list which ones. A page that was too slow or too uneven to judge, ended the
+wait early, or did not answer, is named as not tested.
 
 The values do not write to the database. A page that saves what it receives still
 saves them, in the copy that the run deletes.

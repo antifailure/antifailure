@@ -60,6 +60,9 @@ func places() []place {
 		{"number in quotes", in(`SELECT id, name FROM items WHERE id = '@'`), `SELECT id, name FROM items WHERE id = $1::text::int`, nil},
 		{"date in quotes", in(`SELECT id, name FROM items WHERE made = '@'`), `SELECT id, name FROM items WHERE made = $1::text::date`, nil},
 		{"uuid in quotes", in(`SELECT id, name FROM items WHERE ref = '@'`), `SELECT id, name FROM items WHERE ref = $1::text::uuid`, nil},
+		{"number in quotes and brackets", in(`SELECT id, name FROM items WHERE (id = '@' OR id = 2)`), `SELECT id, name FROM items WHERE (id = $1::text::int OR id = 2)`, nil},
+		{"date in quotes and brackets", in(`SELECT id, name FROM items WHERE (made = '@' OR id = 2)`), `SELECT id, name FROM items WHERE (made = $1::text::date OR id = 2)`, nil},
+		{"uuid in quotes and brackets", in(`SELECT id, name FROM items WHERE (ref = '@' OR id = 2)`), `SELECT id, name FROM items WHERE (ref = $1::text::uuid OR id = 2)`, nil},
 		{"LIMIT", in(`SELECT id, name FROM items ORDER BY id LIMIT @`), `SELECT id, name FROM items ORDER BY id LIMIT $1::text::int`, nil},
 		{"OFFSET", in(`SELECT id, name FROM items ORDER BY id LIMIT 5 OFFSET @`), `SELECT id, name FROM items ORDER BY id LIMIT 5 OFFSET $1::text::int`, nil},
 		{"ORDER BY", in(`SELECT id, name FROM items ORDER BY @`), `SELECT id, name FROM items ORDER BY @`, []string{"id", "name"}},
@@ -337,4 +340,51 @@ func TestPostgres_AnUnsafePageWithATimeLimitIsFound(t *testing.T) {
 		require.True(t, unjudged[routes[0].Path], "missed without a word")
 		require.Less(t, tries, 4, "never found")
 	}
+}
+
+// The database can end a query sooner than the first sleep. The page then slept
+// and nobody can say for how long, so it must not read as clean.
+func TestPostgres_AnUnsafePageThatEndsEachSleepIsNamed(t *testing.T) {
+	config := testDatabase(t).Config()
+	config.ConnConfig.RuntimeParams["statement_timeout"] = "150"
+	pool, err := pgxpool.NewWithConfig(context.Background(), config)
+	require.NoError(t, err)
+	defer pool.Close()
+	for _, unsafe := range []bool{true, false} {
+		srv, routes := shop(t, pool, unsafe, false)
+		got, unjudged := foundOrUnjudged(t, srv.URL, routes[:1], only(RuleSQL))
+		require.Empty(t, got)
+		require.Equal(t, unsafe, unjudged[routes[0].Path], "unsafe %v", unsafe)
+	}
+}
+
+// An address that deletes is asked with the method it was seen with. Even where
+// it is unsafe, the check deletes no record, and still finds it.
+func TestPostgres_AnUnsafePageThatDeletesKeepsItsRecords(t *testing.T) {
+	pool := testDatabase(t)
+	_, err := pool.Exec(context.Background(), `INSERT INTO items VALUES
+		(0, 1, 1, '1', 'order-1', current_date, '00000000-0000-0000-0000-000000000000'), (1000, 1, 1, '-1', 'x', null, null)`)
+	require.NoError(t, err)
+	mux := http.NewServeMux()
+	var routes []security.Route
+	for i, where := range []string{
+		`id = '@'`, `id = @`, `id IN (@)`, `made = '@'`, `ref = '@'`, `id > @`, `id > (@)`, `id <> '@'`, `name = '@'`, `note LIKE '%@%'`,
+		`shop = 2 OR id = '@'`, `id = '@' AND shop = 1`, `(id = '@' OR shop = 2)`,
+	} {
+		path := "/" + strconv.Itoa(i)
+		routes = append(routes, security.Route{Method: http.MethodDelete, Path: path, Params: []string{"q"}})
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			answer(r.Context(), w, pool, false, "DELETE FROM items WHERE "+strings.ReplaceAll(where, "@", r.URL.Query().Get("q")))
+		})
+	}
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	got, unjudged := foundOrUnjudged(t, srv.URL, routes, only(RuleSQL))
+	for _, route := range routes {
+		require.True(t, got[route.Path] != "" || unjudged[route.Path], "missed without a word: %s", route.Path)
+	}
+	t.Logf("found %d of %d", len(got), len(routes))
+	var left int
+	require.NoError(t, pool.QueryRow(context.Background(), "SELECT count(*) FROM items").Scan(&left))
+	require.Equal(t, 42, left, "records left")
 }
