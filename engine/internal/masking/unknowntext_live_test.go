@@ -8,6 +8,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/masking"
+	"github.com/antifailure/antifailure/engine/internal/verify"
 )
 
 // "Zanzibar" is in every column that can hold text. After masking with no rule
@@ -144,7 +145,9 @@ CREATE RULE keep AS ON UPDATE TO swallowed DO INSTEAD NOTHING;`)
 	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New()})
 	require.NoError(t, err)
 	_, err = exec.Apply(ctx, conn, masking.BuildPlan(mine, rs.Assign(mine), "test"))
-	require.ErrorContains(t, err, "changed no row")
+	require.ErrorContains(t, err, "public.swallowed was read and its update changed no row")
+	require.ErrorContains(t, err, "INHERITS")
+	require.ErrorContains(t, err, "DROP RULE")
 	require.NotContains(t, err.Error(), "Zanzibar")
 }
 
@@ -166,4 +169,63 @@ ALTER TABLE c ADD CONSTRAINT loose FOREIGN KEY (p_id) REFERENCES p (id) NOT VALI
 	want := map[string]bool{"p_id": true, "q_id": false}
 	require.Equal(t, want, child)
 	require.Equal(t, want, parent)
+}
+
+// A key that accepts NULL, under a CHECK that asks for it in some rows, beside a
+// mail's Message-ID and a card shaped number under unique indexes. The key was
+// emptied, no longer matched the one it references, and the whole copy was
+// refused for that. The other two were replaced by values that still read as an
+// address and a card, so the scan refused a copy with nothing real in it.
+func TestApply_ANullableKeyFollowsItsParentAndNothingReadsAsReal(t *testing.T) {
+	conn, done := openLiveDatabase(t, `
+CREATE TABLE clients (id integer PRIMARY KEY, client_id text NOT NULL UNIQUE);
+CREATE TABLE tokens (
+  id        integer PRIMARY KEY,
+  kind      text NOT NULL CHECK (kind IN ('cli', 'mcp')),
+  client_id text REFERENCES clients (client_id) ON DELETE CASCADE,
+  CHECK (kind <> 'mcp' OR client_id IS NOT NULL)
+);
+CREATE TABLE mails (id integer PRIMARY KEY, reference text UNIQUE, serial text NOT NULL UNIQUE);
+INSERT INTO clients SELECT i, 'Zanzibar-client-' || i FROM generate_series(0, 49) i;
+INSERT INTO tokens SELECT i, CASE WHEN i % 2 = 0 THEN 'mcp' ELSE 'cli' END, CASE WHEN i % 2 = 0 THEN 'Zanzibar-client-' || i END FROM generate_series(0, 49) i;
+INSERT INTO mails SELECT i, '<zanzibar-' || i || '@mail.example.test>', '4111 1111 1111 1111 ' || lpad(i::text, 3, '0') FROM generate_series(0, 999) i;`)
+	defer done()
+	ctx := context.Background()
+	all, err := masking.ReadCatalog(ctx, conn)
+	require.NoError(t, err)
+	var tables []masking.Table
+	for _, tb := range all {
+		if tb.Name == "clients" || tb.Name == "tokens" || tb.Name == "mails" {
+			tables = append(tables, tb)
+		}
+	}
+	require.Len(t, tables, 3)
+	rs, err := masking.NewRuleSet(nil)
+	require.NoError(t, err)
+	plan := masking.BuildPlan(tables, rs.WithDeferredKeys().Probing(masking.NewPostgresProber(conn)).Assign(tables), "test")
+	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New(), AllowDeferredKeys: true})
+	require.NoError(t, err)
+	_, err = exec.Apply(ctx, conn, plan)
+	require.NoError(t, err)
+
+	for _, name := range []string{"clients", "tokens", "mails"} {
+		require.Zero(t, queryOne(t, conn, `SELECT count(*) FROM `+name+` x WHERE x::text ILIKE '%zanzibar%'`), name)
+	}
+	require.Equal(t, int64(25), queryOne(t, conn, `SELECT count(*) FROM tokens JOIN clients USING (client_id)`))
+	require.Equal(t, int64(25), queryOne(t, conn, `SELECT count(*) FROM tokens WHERE client_id IS NULL`))
+	rows, err := conn.Query(ctx, `SELECT reference FROM mails UNION ALL SELECT serial FROM mails`)
+	require.NoError(t, err)
+	defer rows.Close()
+	seen := 0
+	for rows.Next() {
+		var v string
+		require.NoError(t, rows.Scan(&v))
+		for _, d := range verify.Detectors() {
+			require.False(t, d.Match(v), "%s reads as %s", v, d.Name)
+		}
+		seen++
+	}
+	require.NoError(t, rows.Err())
+	require.Equal(t, 2000, seen)
 }
