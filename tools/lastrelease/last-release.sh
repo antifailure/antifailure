@@ -28,8 +28,9 @@ work="${AF_LAST_RELEASE_WORK:-${RUNNER_TEMP:?}/last-release}"
 plants=feature-failures-are-hidden,access-viewer-changes-roles,migration-opens-tenants
 reasons=tools/dogfood/planted/reasons.txt
 # What an engine is made of. The tools module is in the same workspace, so it can
-# change which dependencies the engine is built with.
-made_of=(engine runner go.work go.work.sum tools/go.mod tools/go.sum)
+# change which dependencies the engine is built with, and Go takes them from a
+# vendor folder beside go.work when there is one.
+made_of=(engine runner go.work go.work.sum vendor tools/go.mod tools/go.sum)
 # And what judges it.
 engine=("${made_of[@]}" tools/lastrelease tools/dogfood/planted tools/dogfood/plant.sh
   .github/workflows/engine-judge.yml .github/workflows/last-release.yml)

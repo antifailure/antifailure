@@ -208,6 +208,8 @@ func TestWhatCountsAsAChangeToTheEngine(t *testing.T) {
 		"what plants them":        {map[string]string{"tools/dogfood/plant.sh": "x"}, "engine=yes\n"},
 		"the workspace":           {map[string]string{"go.work": "y"}, "engine=yes\n"},
 		"its sums":                {map[string]string{"go.work.sum": "y"}, "engine=yes\n"},
+		"vendored dependencies":   {map[string]string{"vendor/modules.txt": "y"}, "engine=yes\n"},
+		"a vendor folder inside":  {map[string]string{"web/vendor/x.js": "y"}, "engine=no\n"},
 		"the tools' modules":      {map[string]string{"tools/go.mod": "y"}, "engine=yes\n"},
 		"their sums":              {map[string]string{"tools/go.sum": "y"}, "engine=yes\n"},
 		"this workflow":           {map[string]string{".github/workflows/engine-judge.yml": "x"}, "engine=yes\n"},
