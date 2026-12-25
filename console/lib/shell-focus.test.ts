@@ -40,3 +40,19 @@ test("both mobile drawers tell their parent about a close the browser made on it
     assert.ok(/onClose=\{\(\) => \{\s*if \(open\) onClose\(\);\s*\}\}/.test(drawer), `${name} has no guarded onClose`);
   }
 });
+
+test("both mobile drawers close when the viewport widens to desktop", () => {
+  // Both drawers use lg:hidden; a modal dialog hidden by CSS still leaves the
+  // page inert if it stays open across a resize past Tailwind's lg (64rem).
+  const admin = readFileSync(new URL("../components/AdminShell.tsx", import.meta.url), "utf8");
+  for (const [name, file, from, to] of [
+    ["MenuDrawer", source, "function MenuDrawer(", "export function Shell("],
+    ["NavDrawer", admin, "function NavDrawer(", "\nexport "],
+  ] as const) {
+    const start = file.indexOf(from);
+    const drawer = file.slice(start, file.indexOf(to, start + from.length));
+    assert.ok(drawer.includes('window.matchMedia("(min-width: 64rem)")'), `${name} does not watch lg breakpoint`);
+    assert.ok(drawer.includes('addEventListener("change"'), `${name} does not listen for viewport widening`);
+    assert.ok(drawer.includes('removeEventListener("change"'), `${name} does not clean up media listener`);
+  }
+});
