@@ -32,8 +32,8 @@ const CTA = () => (
             </Button>
             <CopyCodeButton
               className="inline-flex items-center gap-x-3 font-mono font-medium! md:h-11"
-              code="af init"
-              copyText="af init"
+              code="af setup"
+              copyText="af setup"
             />
           </div>
         </div>

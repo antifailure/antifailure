@@ -1382,7 +1382,7 @@
       "area": "MAN",
       "areaName": "Manifest",
       "message": "No antifailure.yaml was found in {path} or any parent directory.",
-      "resolution": "Run 'af init' in the repository root to create one.",
+      "resolution": "Run 'af setup' in the repository root. It creates one and does the rest of the first run.",
       "docs": "https://antifailure.dev/docs/reference/manifest",
       "retryable": false,
       "exitCode": 3,

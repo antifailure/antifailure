@@ -20244,6 +20244,8 @@ it detected, such as a port. An unknown id is refused, with a list of the valid
 ones. Services that share one directory are treated as one service, unless a
 single file such as a compose file declares them separately.
 
+New here? Run 'af setup'. It does this step and the rest of the first run.
+
 ` + "`" + "`" + "`" + `
 af init [flags]
 ` + "`" + "`" + "`" + `
@@ -21422,6 +21424,8 @@ af runner check
 
 Install the runner and its browser.
 
+'af setup' does this step for you.
+
 ` + "`" + "`" + "`" + `
 af runner install [flags]
 ` + "`" + "`" + "`" + `
@@ -21562,6 +21566,8 @@ the command that does check it. A warning does not stop the next command.
 
 Exits 0 when nothing is broken, even if steps are left to do. Exits 3 when a
 step is broken and must be fixed first.
+
+New here? Run 'af setup'. It does the whole first run.
 
 ` + "`" + "`" + "`" + `
 af start
@@ -24656,7 +24662,7 @@ The comparison with the base branch measured nothing: {detail}
 
 No antifailure.yaml was found in {path} or any parent directory.
 
-**What to do.** Run 'af init' in the repository root to create one.
+**What to do.** Run 'af setup' in the repository root. It creates one and does the rest of the first run.
 
 | | |
 | --- | --- |
