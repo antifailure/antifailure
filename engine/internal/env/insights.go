@@ -156,7 +156,9 @@ func decideRolling(rc insights.RollingConfig, r *insights.Rehearsal) rollingDeci
 
 	stmts := rollingStatements(r)
 	if len(stmts) == 0 && r.Unseen {
-		return blocked(insights.GapUnseen, unseenReason(r.Tool))
+		// The tool applied something and this database would not show what, so
+		// nobody can say that it only adds things. The previous release can.
+		return rollingDecision{run: true}
 	}
 	if len(stmts) == 0 {
 		return off("this branch has no migration pending against the golden the environment " +
@@ -172,6 +174,13 @@ func decideRolling(rc insights.RollingConfig, r *insights.Rehearsal) rollingDeci
 			"Set insights.rolling_compatibility.when to always to run it regardless")
 	}
 	return rollingDecision{run: true, statements: stmts}
+}
+
+// asksOnlyAboutNew reports that the previous release may already have every change
+// that removes something, which newStatements then settles. A tool whose changes
+// nobody could see gives no statements, and an empty list settles nothing.
+func (d rollingDecision) asksOnlyAboutNew(rc insights.RollingConfig) bool {
+	return rc.When != insights.RollingAlways && len(d.statements) > 0
 }
 
 // rolling decides whether the rolling deploy check runs, and runs it.
@@ -202,7 +211,7 @@ func (o *Orchestrator) rolling(
 		return &insights.Rolling{Verdict: d.verdict, Gap: d.gap, Reason: d.reason}, off
 	}
 
-	if rc.When != insights.RollingAlways && !insights.Narrowing(o.newStatements(rc.Against, full.Rehearsal)) {
+	if d.asksOnlyAboutNew(rc) && !insights.Narrowing(o.newStatements(rc.Against, full.Rehearsal)) {
 		return &insights.Rolling{Verdict: insights.RollingOff, Reason: "the previous release " +
 			"already has every migration here that removes or narrows something"}, full.Off
 	}
@@ -220,7 +229,8 @@ func (o *Orchestrator) rolling(
 	}
 	return scrubRolling(o.rollingCheck(ctx, s, rollingInputs{
 		Config: rc, Golden: golden, Statements: d.statements,
-		Set: insights.Locate(os.DirFS(o.opts.Root), o.opts.Manifest), RunnerPath: opts.RunnerPath,
+		Rehearsal: full.Rehearsal,
+		Set:       insights.Locate(os.DirFS(o.opts.Root), o.opts.Manifest), RunnerPath: opts.RunnerPath,
 	}), o.opts.Redactor), full.Off
 }
 
@@ -433,10 +443,10 @@ func (o *Orchestrator) applierFor(
 			"this repository. A project that applies its own directory of SQL files can " +
 			"name it under database.migrations.dir in antifailure.yaml", nil
 	}
-	if set.Tool == insights.ToolSQLDir && set.Reason != "" {
-		// A declared directory that is empty or absent. Nothing to replay,
-		// and the reason names the manifest key that points at the wrong
-		// place, which is the fix.
+	if (set.Tool == insights.ToolSQLDir || set.Tool == insights.ToolDrizzle) && set.Reason != "" {
+		// A declared directory that is empty or absent, or a Drizzle journal
+		// that does not fit its files. Nothing to replay, and the reason names
+		// what to fix.
 		return nil, "the migrations were not rehearsed: " + set.Reason, nil
 	}
 

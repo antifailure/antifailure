@@ -234,6 +234,8 @@ type Orchestrator struct {
 	// noCache is set by MarkNoCache for a run that must execute every check again
 	// rather than answer from an earlier run. See RunChecks.
 	noCache bool
+	// browser is what this run learned about the browsers and devices it drove.
+	browser browserWatch
 	// buildWith replaces the container builder, and is set only by tests. See
 	// runBuild.
 	buildWith func(context.Context, build.Request) (build.Result, error)

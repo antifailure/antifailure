@@ -147,5 +147,7 @@ func (o *Orchestrator) InterfaceTwin(ctx context.Context, opts InterfaceTwinOpti
 	}
 	twin.Report, twin.Findings, twin.Err = side.InspectInterface(ctx, TestOptions{RunnerPath: opts.RunnerPath})
 	twin.Decisions, twin.DecisionsErr = side.Decisions(ctx, -1)
+	// The report is the candidate's, and this browser was driven for it.
+	o.browser.adopt(&side.browser)
 	return twin, nil
 }

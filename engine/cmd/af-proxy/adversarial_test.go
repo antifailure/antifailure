@@ -578,11 +578,19 @@ func TestGuard_ARuleNamingAnAddressIsConsent(t *testing.T) {
 
 	named := newDestinations([]schema.EgressRule{
 		{Host: "10.1.2.3", Mode: schema.ModeAllow},
+		{Host: "169.254.10.20:80", Mode: schema.ModeAllow},
 		{Host: "169.254.169.254:80", Mode: schema.ModeAllow},
-	}, "", false)
+		{Host: "[fd00:ec2::254]:80", Mode: schema.ModeAllow},
+		{Host: "100.100.100.200", Mode: schema.ModeSandbox},
+	}, "", true)
 	require.NoError(t, named.permit(net.ParseIP("10.1.2.3")))
-	require.NoError(t, named.permit(net.ParseIP("169.254.169.254")),
+	require.NoError(t, named.permit(net.ParseIP("169.254.10.20")),
 		"a port on the rule does not stop the address being named")
+	for _, address := range []string{"169.254.169.254", "::ffff:169.254.169.254", "fd00:ec2::254", "100.100.100.200",
+		"64:ff9b::a9fe:a9fe", "169.254.170.2", "169.254.170.23", "fd00:ec2::23", "168.63.129.16"} {
+		require.ErrorContains(t, named.permit(net.ParseIP(address)), "even when a rule names it",
+			"a cloud hands out the machine's own credentials there")
+	}
 
 	wildcard := newDestinations([]schema.EgressRule{{Host: "*", Mode: schema.ModeAllow}}, "", false)
 	require.Error(t, wildcard.permit(net.ParseIP("169.254.169.254")),

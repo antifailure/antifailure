@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -553,6 +554,7 @@ change.`),
 					decisions = ds
 					if len(ds) > 0 {
 						run.Egress = summariseEgress(ds)
+						run.Egress.BrowserUnwatched = o.BrowserUnwatched()
 					}
 				}
 
@@ -612,9 +614,11 @@ change.`),
 						Fix:    "Restore the sidecar decision log and rerun the check.",
 					})
 				}
-			} else if len(ds) > 0 {
+			} else if unwatched := o.BrowserUnwatched(); len(ds) > 0 || len(unwatched) > 0 {
 				run.Egress = summariseEgress(ds)
+				run.Egress.BrowserUnwatched = unwatched
 			}
+			run.Notes = browserNotes(run.Notes, o.BrowserNotes(), o.BrowserUnwatched())
 
 			finish()
 			return ciExit(run)
@@ -656,6 +660,13 @@ change.`),
 	cmd.Flags().StringVar(&saveBaseline, "save-baseline", "",
 		"Save this run's queries and plans, to compare a later branch against")
 	return cmd
+}
+
+// browserNotes adds what the browsers of the whole run have to say, once each. Why
+// something was not watched is said with the counts it is missing from.
+func browserNotes(notes, said, unwatched []string) []string {
+	notes = slices.DeleteFunc(notes, func(n string) bool { return slices.Contains(said, n) || slices.Contains(unwatched, n) })
+	return append(notes, said...)
 }
 
 func recordChaosFailure(run *report.Run, chaos *env.ChaosRun, err error, gate report.Policy) []report.Finding {

@@ -221,6 +221,7 @@ func (p *proxy) decideH2(
 		TLS: isTLS, Mode: string(d.Mode), Rule: d.RuleHost, Reason: d.Reason(),
 		Allowed: d.Allowed(), Via: via,
 	}
+	p.notePageCredential(&rec, r, d)
 	if found, scanErr := p.liveCredentials(r, host); scanErr != nil {
 		rec.Status = http.StatusForbidden
 		rec.Allowed = false
@@ -235,6 +236,9 @@ func (p *proxy) decideH2(
 		rec.Status = http.StatusForbidden
 		rec.Allowed = false
 		rec.Reason = "This request carries a live credential: " + livekey.Describe(found)
+		if rec.Credential != "" {
+			rec.Credential = carriedYes
+		}
 		rec.Duration = time.Since(started).String()
 		p.emit(rec)
 		relayRaw(w, func(raw io.Writer) {
@@ -298,6 +302,7 @@ func (p *proxy) decideH2(
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
+	dropOurHeaders(resp.Header)
 	p.recordResponse(d, host, r.Method, r.URL.Path, resp)
 
 	rec.Status = resp.StatusCode
