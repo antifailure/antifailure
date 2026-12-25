@@ -4,6 +4,8 @@ import (
 	"math"
 	"strings"
 	"unicode"
+
+	"github.com/antifailure/antifailure/engine/internal/verify"
 )
 
 func init() {
@@ -25,7 +27,7 @@ type stringRemapTransform struct{}
 func (stringRemapTransform) Name() string { return "string_remap" }
 
 func (stringRemapTransform) Describe() string {
-	return "Replaces every letter and digit of a string with another of the same kind, so a unique column stays unique. A string of up to about 12 characters becomes 16 letters, because a short one could meet a value that is already there."
+	return "Replaces every letter and digit of a string with another of the same kind, so a unique column stays unique. A string of up to about 12 characters becomes 16 letters, because a short one could meet a value that is already there. So does one whose punctuation makes it read as an email address or a card number."
 }
 
 func (stringRemapTransform) PreservesUniqueness() bool { return true }
@@ -36,6 +38,8 @@ const (
 	remapBits = 62
 	// remapShort is how many letters a short value becomes, 75 bits of choice.
 	remapShort = 16
+	// remapTries is how often a replacement is drawn before its shape is given up.
+	remapTries = 8
 )
 
 // runeBlock is a run of runes that one rune of the run may become.
@@ -84,13 +88,39 @@ func (stringRemapTransform) Apply(k *Key, c Column, in *string) (*string, error)
 		runes = []rune(strings.Repeat("a", remapShort))
 	}
 	stream := newPRFStream(k.Sub(c), *in)
-	for i, r := range runes {
-		if b, ok := blockOf(r); ok {
-			runes[i] = b.first + rune(stream.intn(int(b.last-b.first)+1))
+	draw := func(like []rune) string {
+		out := make([]rune, len(like))
+		for i, r := range like {
+			out[i] = r
+			if b, ok := blockOf(r); ok {
+				out[i] = b.first + rune(stream.intn(int(b.last-b.first)+1))
+			}
+		}
+		return string(out)
+	}
+	for try := 0; try < remapTries; try++ {
+		if out := draw(runes); !looksReal(out) {
+			return str(out), nil
 		}
 	}
-	return str(string(runes)), nil
+	return str(draw([]rune(strings.Repeat("a", remapShort)))), nil
 }
+
+// looksReal reports a value the scan of the finished copy would take for real
+// data. The punctuation of an address stays, so a mail's Message-ID was replaced
+// by another that still read as somebody's address, and the scan then refused a
+// copy that held nothing real. A long number can pass a card's checksum the same
+// way, by chance, and another draw settles that.
+func looksReal(s string) bool {
+	for _, d := range realShapes {
+		if d.Match(s) {
+			return true
+		}
+	}
+	return false
+}
+
+var realShapes = verify.Detectors()
 
 // emptyListTransform empties a list without removing it. The application finds
 // a list, as it expects.

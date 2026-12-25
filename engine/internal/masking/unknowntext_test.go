@@ -205,6 +205,17 @@ func TestTextKeys_AKeyThatProvesNothingIsRefusedAndNotKept(t *testing.T) {
 	}
 }
 
+// One that accepts NULL is emptied instead, which copies nothing and stops nobody.
+func TestTextKeys_ANullableKeyThatProvesNothingIsEmptied(t *testing.T) {
+	keep := []masking.Rule{{Table: "users", Column: "id", Transform: "preserve", Why: "opaque"}}
+	tables := textKeyTables("a")
+	tables[1].Columns[0].Nullable = true
+	tables[0].ReferencedBy[0].NotValid, tables[1].References[0].NotValid = true, true
+	got, plan := planOne(t, keep, tables...)
+	require.True(t, plan.Runnable(), masking.DescribeProblems(plan.Problems))
+	require.Equal(t, "nullify", got["posts.user_id"].Transform)
+}
+
 // The report names what was replaced. A child of a kept key was not.
 func TestReplacedByDefault_LeavesOutTheChildOfAKeptKey(t *testing.T) {
 	tables := textKeyTables("a")
