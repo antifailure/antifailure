@@ -832,6 +832,7 @@ func normalizePolicy(m *schema.Manifest) {
 	}
 	level(&p.MigrationFailed, schema.PolicyFail)
 	level(&p.MigrationRewrite, schema.PolicyWarn)
+	level(&p.RollingCompatibility, schema.PolicyFail)
 	level(&p.MigrationLint, schema.PolicyWarn)
 	level(&p.PlanRegression, schema.PolicyWarn)
 	level(&p.QueryRegression, schema.PolicyWarn)

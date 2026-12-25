@@ -3,12 +3,14 @@ package env
 import (
 	"context"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/insights"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -96,9 +98,6 @@ func (o *Orchestrator) RunInsights(
 		return full, err
 	}
 	full.Rolling, full.Off = o.rolling(ctx, s, runOpts.Config, full, opts)
-	if gap := rollingGap(full); gap != "" {
-		full.Missing = append(full.Missing, o.opts.Redactor.String(gap))
-	}
 	return full, nil
 }
 
@@ -115,6 +114,7 @@ type rollingDecision struct {
 	run bool
 	// verdict and reason are what to report when it is not.
 	verdict insights.RollingVerdict
+	gap     insights.RollingGap
 	reason  string
 	// manifestOff says the reason belongs in the report's "turned off in the
 	// manifest" list. Only a manifest that turned the check off does: a
@@ -132,8 +132,8 @@ func decideRolling(rc insights.RollingConfig, r *insights.Rehearsal) rollingDeci
 	off := func(reason string) rollingDecision {
 		return rollingDecision{verdict: insights.RollingOff, reason: reason}
 	}
-	blocked := func(reason string) rollingDecision {
-		return rollingDecision{verdict: insights.RollingBlocked, reason: reason}
+	blocked := func(kind insights.RollingGap, reason string) rollingDecision {
+		return rollingDecision{verdict: insights.RollingBlocked, gap: kind, reason: reason}
 	}
 
 	if rc.When == insights.RollingNever {
@@ -146,17 +146,17 @@ func decideRolling(rc insights.RollingConfig, r *insights.Rehearsal) rollingDeci
 	// the second as the first would hide a migration that did not apply behind
 	// a line that reads like a clean bill of health.
 	if r == nil {
-		return blocked("the migrations were not rehearsed, so there is no migrated schema to " +
+		return blocked(insights.GapNotRehearsed, "the migrations were not rehearsed, so there is no migrated schema to "+
 			"run the previous release against")
 	}
 	if r.Failed {
-		return blocked("the migrations did not apply, so there is no migrated schema to run " +
+		return blocked(insights.GapNotApplied, "the migrations did not apply, so there is no migrated schema to run "+
 			"the previous release against")
 	}
 
 	stmts := rollingStatements(r)
 	if len(stmts) == 0 && r.Unseen {
-		return blocked(unseenReason(r.Tool))
+		return blocked(insights.GapUnseen, unseenReason(r.Tool))
 	}
 	if len(stmts) == 0 {
 		return off("this branch has no migration pending against the golden the environment " +
@@ -197,25 +197,89 @@ func (o *Orchestrator) rolling(
 	if !d.run {
 		off := full.Off
 		if d.manifestOff {
-			off = append(off, "the rolling deploy check, because "+d.reason)
+			off = append(off, insights.RollingOffEntry+d.reason)
 		}
-		return &insights.Rolling{Verdict: d.verdict, Reason: d.reason}, off
+		return &insights.Rolling{Verdict: d.verdict, Gap: d.gap, Reason: d.reason}, off
+	}
+
+	if rc.When != insights.RollingAlways && !insights.Narrowing(o.newStatements(rc.Against, full.Rehearsal)) {
+		return &insights.Rolling{Verdict: insights.RollingOff, Reason: "the previous release " +
+			"already has every migration here that removes or narrows something"}, full.Off
 	}
 
 	golden, why, err := o.environmentGolden(ctx, s)
 	if err != nil {
 		return &insights.Rolling{
 			Verdict: insights.RollingBlocked,
+			Gap:     insights.GapNoGolden,
 			Reason:  o.opts.Redactor.String(err.Error()),
 		}, full.Off
 	}
 	if golden == "" {
-		return &insights.Rolling{Verdict: insights.RollingBlocked, Reason: why}, full.Off
+		return &insights.Rolling{Verdict: insights.RollingBlocked, Gap: insights.GapNoGolden, Reason: why}, full.Off
 	}
-	return o.rollingCheck(ctx, s, rollingInputs{
+	return scrubRolling(o.rollingCheck(ctx, s, rollingInputs{
 		Config: rc, Golden: golden, Statements: d.statements,
 		Set: insights.Locate(os.DirFS(o.opts.Root), o.opts.Manifest), RunnerPath: opts.RunnerPath,
-	}), full.Off
+	}), o.opts.Redactor), full.Off
+}
+
+// scrubRolling takes the secrets out of the two fields that reach a pull request
+// comment. Some of the errors in them arrive as they were written.
+func scrubRolling(r *insights.Rolling, red *redact.Redactor) *insights.Rolling {
+	r.Reason = red.String(r.Reason)
+	for i, m := range r.Missing {
+		r.Missing[i] = red.String(m)
+	}
+	return r
+}
+
+// newStatements is what the pending migrations hold that the previous release
+// did not ship.
+//
+// A database that starts empty has every migration pending, so a column dropped
+// a year ago would send each pull request through this check. The previous
+// release already runs without that column. A file that is missing there or
+// reads differently is new, and so is everything when the previous release
+// cannot be found: the check then says why it could not run.
+func (o *Orchestrator) newStatements(against string, r *insights.Rehearsal) []insights.Statement {
+	ref := o.previousRef(against)
+	fresh := *r
+	fresh.Pending = nil
+	for _, m := range r.Pending {
+		if ref != "" && m.SQL != "" && m.Path != "" {
+			before, err := o.git("show", ref+":./"+m.Path)
+			if err == nil && before == strings.TrimSpace(m.SQL) {
+				continue
+			}
+		}
+		fresh.Pending = append(fresh.Pending, m)
+	}
+	if len(r.Pending) > 0 && len(fresh.Pending) == 0 {
+		return nil
+	}
+	return rollingStatements(&fresh)
+}
+
+// previousRef is the commit previousCommit settles on, also when that is this
+// commit. Empty means that it could not be found.
+func (o *Orchestrator) previousRef(against string) string {
+	if against != "" && against != insights.DefaultRollingAgainst {
+		ref, _, err := o.previousCommit(against)
+		if err != nil {
+			return ""
+		}
+		return ref
+	}
+	base := o.baseBranch()
+	if base == "" {
+		return ""
+	}
+	ref, err := o.git("merge-base", "HEAD", base)
+	if err != nil {
+		return ""
+	}
+	return ref
 }
 
 // rehearsalBranch makes a throwaway branch of the golden and everything the

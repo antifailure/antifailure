@@ -2184,6 +2184,16 @@
           "default": "warn",
           "description": "A statement Postgres reported as rewriting a table, which copies every row under a lock nothing can read through."
         },
+        "rolling_compatibility": {
+          "type": "string",
+          "enum": [
+            "ignore",
+            "warn",
+            "fail"
+          ],
+          "default": "fail",
+          "description": "The previous release breaks on the migrated database. During a deploy both versions use that database. A workflow counts only when it passes without the migrations."
+        },
         "migration_lint": {
           "type": "string",
           "enum": [

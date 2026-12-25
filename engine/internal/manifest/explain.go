@@ -744,6 +744,7 @@ func failingPolicies(p *schema.Policy) string {
 	}{
 		{"migration_failed", p.MigrationFailed},
 		{"migration_rewrite", p.MigrationRewrite},
+		{"rolling_compatibility", p.RollingCompatibility},
 		{"migration_lint", p.MigrationLint},
 		{"plan_regression", p.PlanRegression},
 		{"query_regression", p.QueryRegression},

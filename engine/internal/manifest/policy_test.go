@@ -20,6 +20,7 @@ func TestPolicy_DefaultsAreFilledIn(t *testing.T) {
 	require.Equal(t, schema.PolicyFail, m.Policy.Cleanup)
 	require.Equal(t, schema.PolicyFail, m.Policy.Masking)
 	require.Equal(t, schema.PolicyFail, m.Policy.MigrationFailed)
+	require.Equal(t, schema.PolicyFail, m.Policy.RollingCompatibility)
 	require.Equal(t, schema.PolicyWarn, m.Policy.MigrationLint)
 	require.Equal(t, schema.PolicyWarn, m.Policy.MigrationRewrite)
 	require.Equal(t, schema.PolicyWarn, m.Policy.PlanRegression)

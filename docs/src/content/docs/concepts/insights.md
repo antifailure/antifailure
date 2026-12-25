@@ -164,6 +164,11 @@ If the image does not build or the commit cannot be found, the check is `blocked
 exits with `0`, and says why. In GitHub Actions, set `fetch-depth: 0` on
 `actions/checkout`, or the previous commit is missing.
 
+In `af ci` and the `rehearse_migration_safety` agent tool, a `fail` is a finding named
+`rolling_compatibility`. It stops the merge. Set `policy.rolling_compatibility` to `warn`
+to report it only. If the check is `blocked` or `unverified`, the report gives the reason
+and does not say that the change is ready to merge.
+
 `when` decides if the check runs:
 
 | Value | What it does |
@@ -171,6 +176,8 @@ exits with `0`, and says why. In GitHub Actions, set `fetch-depth: 0` on
 | `risky` | The default. Runs when a migration could break the old release. |
 | `always` | Runs every time. |
 | `never` | Off. |
+
+A migration that the previous release already has does not count.
 
 Risky means a dropped or renamed column or table, a dropped view, a type change, a new
 `NOT NULL` column with no default, a `SET NOT NULL`, a dropped default, or a new

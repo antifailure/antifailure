@@ -2978,19 +2978,20 @@ func (v *validator) policy(m *schema.Manifest) {
 		return
 	}
 	levels := map[string]schema.PolicyLevel{
-		"migration_failed":     p.MigrationFailed,
-		"migration_rewrite":    p.MigrationRewrite,
-		"migration_lint":       p.MigrationLint,
-		"plan_regression":      p.PlanRegression,
-		"query_regression":     p.QueryRegression,
-		"load_regression":      p.LoadRegression,
-		"egress_surprise":      p.EgressSurprise,
-		"workflows_unverified": p.WorkflowsUnverified,
-		"check_failed":         p.CheckFailed,
-		"unevaluated":          p.Unevaluated,
-		"masking":              p.Masking,
-		"cleanup":              p.Cleanup,
-		"review":               p.Review,
+		"migration_failed":      p.MigrationFailed,
+		"migration_rewrite":     p.MigrationRewrite,
+		"rolling_compatibility": p.RollingCompatibility,
+		"migration_lint":        p.MigrationLint,
+		"plan_regression":       p.PlanRegression,
+		"query_regression":      p.QueryRegression,
+		"load_regression":       p.LoadRegression,
+		"egress_surprise":       p.EgressSurprise,
+		"workflows_unverified":  p.WorkflowsUnverified,
+		"check_failed":          p.CheckFailed,
+		"unevaluated":           p.Unevaluated,
+		"masking":               p.Masking,
+		"cleanup":               p.Cleanup,
+		"review":                p.Review,
 	}
 	keys := make([]string, 0, len(levels))
 	for k := range levels {

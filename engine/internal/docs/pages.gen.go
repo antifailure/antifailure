@@ -1559,6 +1559,11 @@ If the image does not build or the commit cannot be found, the check is ` + "`" 
 exits with ` + "`" + `0` + "`" + `, and says why. In GitHub Actions, set ` + "`" + `fetch-depth: 0` + "`" + ` on
 ` + "`" + `actions/checkout` + "`" + `, or the previous commit is missing.
 
+In ` + "`" + `af ci` + "`" + ` and the ` + "`" + `rehearse_migration_safety` + "`" + ` agent tool, a ` + "`" + `fail` + "`" + ` is a finding named
+` + "`" + `rolling_compatibility` + "`" + `. It stops the merge. Set ` + "`" + `policy.rolling_compatibility` + "`" + ` to ` + "`" + `warn` + "`" + `
+to report it only. If the check is ` + "`" + `blocked` + "`" + ` or ` + "`" + `unverified` + "`" + `, the report gives the reason
+and does not say that the change is ready to merge.
+
 ` + "`" + `when` + "`" + ` decides if the check runs:
 
 | Value | What it does |
@@ -1566,6 +1571,8 @@ exits with ` + "`" + `0` + "`" + `, and says why. In GitHub Actions, set ` + "`"
 | ` + "`" + `risky` + "`" + ` | The default. Runs when a migration could break the old release. |
 | ` + "`" + `always` + "`" + ` | Runs every time. |
 | ` + "`" + `never` + "`" + ` | Off. |
+
+A migration that the previous release already has does not count.
 
 Risky means a dropped or renamed column or table, a dropped view, a type change, a new
 ` + "`" + `NOT NULL` + "`" + ` column with no default, a ` + "`" + `SET NOT NULL` + "`" + `, a dropped default, or a new
@@ -26064,6 +26071,7 @@ refused at the line rather than treated as the weakest one.
 | ` + "`" + `migration_lock.fail_ms` + "`" + ` | ` + "`" + `2000` + "`" + ` | Fail on a lock held at least this long. Must not be below ` + "`" + `warn_ms` + "`" + `. |
 | ` + "`" + `migration_failed` + "`" + ` | ` + "`" + `fail` + "`" + ` | The migrations did not apply to a branch of the golden. |
 | ` + "`" + `migration_rewrite` + "`" + ` | ` + "`" + `warn` + "`" + ` | Postgres rewrote a table. |
+| ` + "`" + `rolling_compatibility` + "`" + ` | ` + "`" + `fail` + "`" + ` | The previous release breaks on the migrated database. A workflow counts only when it passes without the migrations. If nobody could check, the report says so as a warning. ` + "`" + `ignore` + "`" + ` drops both. |
 | ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `warn` + "`" + ` | Any of the seventeen migration lint rules. |
 | ` + "`" + `plan_regression` + "`" + ` | ` + "`" + `warn` + "`" + ` | A query plan got worse. |
 | ` + "`" + `query_regression` + "`" + ` | ` + "`" + `warn` + "`" + ` | A statement runs more often or slower than the baseline. |
@@ -27902,6 +27910,7 @@ What each class of finding does to the pull request check. A finding at 'fail' f
 | ` + "`" + `plan_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A query plan that got worse in one of three plan regressions: a table is now read end to end, an index is no longer used, or the planner's estimate grew. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `query_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A statement that runs more often, or slower, than the saved baseline did. Needs a baseline to compare against. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `review` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A finding from the static code reviewer, the model-backed lane that reads the change's added lines and reports the correctness defects a diff introduces: an off-by-one, a nil dereference, an unhandled error, a boundary the new code does not hold, a new code path with no caller. It defaults to warn rather than fail because the reviewer is an LLM reading a diff and its findings are probabilistic, so it advises without blocking a merge on a model's say-so. Raise it to fail once the project trusts it, or set it to ignore to drop the findings. The reviewer runs only when the change touched code and only when a model key is configured; with no key it is skipped and the run says so. Defaults to ` + "`" + `warn` + "`" + `. |
+| ` + "`" + `rolling_compatibility` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | The previous release breaks on the migrated database. During a deploy both versions use that database. A workflow counts only when it passes without the migrations. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `security` + "`" + ` | object | no | What each dynamic security check finding does to the pull request check, keyed by the finding's rule such as security.authz.idor or security.headers.cookie_not_secure. A finding at fail stops the merge, one at warn is reported and the check still passes, and one at ignore is dropped. The keys are open on purpose: the legal ones are the keys the security check families declare, which the engine knows and this document does not, so a key set here that no family reads is carried until the family that reads it lands. Only the level is constrained, the same three values every other policy key takes. |
 | ` + "`" + `ui` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A defect in the interface that the change can reach. A defect on a page the change does not reach is a warning at most, and so is anything smaller than a defect. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `unevaluated` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | An invariant that could not be evaluated, or a check that could not run, counts against the change at this level, which defaults to fail; warn records it and exits zero, and ignore drops it. Defaults to ` + "`" + `fail` + "`" + `. |

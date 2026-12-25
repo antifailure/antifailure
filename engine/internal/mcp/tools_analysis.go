@@ -737,6 +737,7 @@ func describePolicyConfig(p report.Policy) *policyDoc {
 		Levels: []levelDoc{
 			{Rule: "migration_failed", Level: string(p.MigrationFailed)},
 			{Rule: "migration_rewrite", Level: string(p.MigrationRewrite)},
+			{Rule: "rolling_compatibility", Level: string(p.RollingCompatibility)},
 			{Rule: "migration_lint", Level: string(p.MigrationLint)},
 			{Rule: "plan_regression", Level: string(p.PlanRegression)},
 			{Rule: "query_regression", Level: string(p.QueryRegression)},

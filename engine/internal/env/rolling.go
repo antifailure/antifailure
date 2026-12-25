@@ -88,27 +88,28 @@ type rollingInputs struct {
 func (o *Orchestrator) rollingCheck(
 	ctx context.Context, s *session, in rollingInputs,
 ) *insights.Rolling {
-	blocked := func(format string, args ...any) *insights.Rolling {
+	blocked := func(kind insights.RollingGap, format string, args ...any) *insights.Rolling {
 		return &insights.Rolling{
 			Verdict: insights.RollingBlocked,
+			Gap:     kind,
 			Reason:  fmt.Sprintf(format, args...),
 		}
 	}
 	changes := insights.NarrowingChanges(in.Statements)
 
 	if in.Golden == "" {
-		return blocked("%s", "the environment's golden is not known, and branching a different "+
+		return blocked(insights.GapNoGolden, "%s", "the environment's golden is not known, and branching a different "+
 			"one would run the previous release against a database it was never going to meet")
 	}
 
 	// Before the previous release is built, because the answer cannot change.
 	if why := notApplied(in.Set); why != "" {
-		return blocked("%s", why)
+		return blocked(insights.GapNotApplied, "%s", why)
 	}
 
 	ref, how, err := o.previousCommit(in.Config.Against)
 	if err != nil {
-		return blocked("%s", err.Error())
+		return blocked(insights.GapNoCommit, "%s", err.Error())
 	}
 
 	tree, cleanup, err := o.exportCommit(ref)
@@ -116,26 +117,26 @@ func (o *Orchestrator) rollingCheck(
 		defer cleanup()
 	}
 	if err != nil {
-		return blocked("%s", err.Error())
+		return blocked(insights.GapNoCommit, "%s", err.Error())
 	}
 
 	prevManifest, err := manifest.Load(filepath.Join(tree, manifest.FileName))
 	if err != nil {
-		return blocked("the manifest at %s could not be read, so there is nothing to say what "+
+		return blocked(insights.GapNothingToRun, "the manifest at %s could not be read, so there is nothing to say what "+
 			"the previous release ran or what its workflows were: %s", shortSHA(ref), err.Error())
 	}
 	if len(prevManifest.Workflows) == 0 {
-		return blocked("%s declares no workflows, so there is nothing to drive through the "+
+		return blocked(insights.GapNothingToRun, "%s declares no workflows, so there is nothing to drive through the "+
 			"previous release", shortSHA(ref))
 	}
 	if len(prevManifest.Services) == 0 {
-		return blocked("%s declares no services, so there is no previous release to run",
+		return blocked(insights.GapNothingToRun, "%s declares no services, so there is no previous release to run",
 			shortSHA(ref))
 	}
 
 	runner, err := o.findRunner(in.RunnerPath)
 	if err != nil {
-		return blocked("%s", "the agent runner could not be found, and it is what drives the "+
+		return blocked(insights.GapNoRunner, "%s", "the agent runner could not be found, and it is what drives the "+
 			"workflows: "+err.Error())
 	}
 
@@ -144,7 +145,7 @@ func (o *Orchestrator) rollingCheck(
 	// commit's build is one nothing in this run has exercised.
 	specs, err := o.buildPreviousRelease(ctx, s, tree, prevManifest, nil)
 	if err != nil {
-		return blocked("the previous release's image at %s would not build, which is a fact "+
+		return blocked(insights.GapNotBuilt, "the previous release's image at %s would not build, which is a fact "+
 			"about that commit rather than about this migration: %s",
 			shortSHA(ref), o.opts.Redactor.String(err.Error()))
 	}
@@ -158,7 +159,7 @@ func (o *Orchestrator) rollingCheck(
 	}
 	defer release()
 	if err != nil {
-		return blocked("the previous release could not be brought up against the migrated "+
+		return blocked(insights.GapNotStarted, "the previous release could not be brought up against the migrated "+
 			"branch: %s", o.opts.Redactor.String(err.Error()))
 	}
 
@@ -169,7 +170,7 @@ func (o *Orchestrator) rollingCheck(
 		WorkDir: o.opts.Root, Attempts: 1, Headless: true,
 	})
 	if err != nil {
-		return blocked("the agent runner did not produce a result against the previous "+
+		return blocked(insights.GapNoRunner, "the agent runner did not produce a result against the previous "+
 			"release: %s", o.opts.Redactor.String(err.Error()))
 	}
 
