@@ -48,7 +48,7 @@ test('a request made during the sign in and again after it is reported, and the 
     baseURL: BASE,
     artifacts: dir,
     workflows: [{
-      name: 'orders', description: 'Place an order.', expect: ['Welcome.'],
+      name: 'orders', description: 'Place an order.', expect: ['"Welcome."'],
       persona: 'member', startPath: '/dashboard?tab=orders',
     }],
     personas: [magicPersona()],

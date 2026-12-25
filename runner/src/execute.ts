@@ -8,10 +8,13 @@
 
 import { availableParallelism } from 'node:os';
 import { BrowserHost, Session, clipReported } from './browser.ts';
+import { excused } from './barriers.ts';
+import { hideCut } from './ui/inspect.ts';
 import { signIn, credentialsOf, type Persona, type Page } from './login.ts';
+import { closest, toQuote } from './claim.ts';
 import type { InboxSource } from './inbox.ts';
 import {
-  DeterministicPlanner, failureSentence, freshIdentity, judgeAll, notFound, observed, unmatchable,
+  DeterministicPlanner, failureSentence, freshIdentity, judgeAll, notFound, observed, undecided, unmatchable,
   type Action, type Identity, type Planner, type Snapshot, type Workflow,
 } from './workflow.ts';
 import { Observation, reduceURL, scrubReported, type ObservedRequest } from './observe.ts';
@@ -26,7 +29,8 @@ import { concurrencyFor, schedule, type Task } from './pool.ts';
 /** The part of a browser session one attempt uses. Everything a run needs from
  *  Session and nothing more, so a test can hand in a fake browser that has these
  *  four members and nothing else. */
-export type SessionLike = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 'markSignedIn'>;
+export type SessionLike = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 'markSignedIn'>
+  & Partial<Pick<Session, 'scrubWith'>>;
 
 /** Everything one run needs. */
 export interface Job {
@@ -437,6 +441,10 @@ async function attemptOnce(
   marks: SignInMarks,
 ): Promise<AttemptResult> {
   const page = session.page();
+  session.scrubWith?.((text) => {
+    const known = [...secrets, identity.password];
+    return hideCut(scrubReported(text, known), known);
+  });
   // Every step is pushed to the transcript and streamed to a watcher in one
   // place, so the two can never drift: a step a watcher saw is a step the
   // report has, and the reverse.
@@ -512,6 +520,9 @@ async function attemptOnce(
       ? new ModelPlanner(job.model, job.complete, deterministic, assignment, meter)
       : deterministic);
 
+  // The error the page showed when the last step began. One that was there already is not
+  // the page's answer to that step.
+  let before: string | undefined;
   const history: Action[] = [];
   const limit = workflow.maxSteps ?? MAX_STEPS;
   for (let step = 0; step < limit; step++) {
@@ -519,12 +530,13 @@ async function attemptOnce(
     observed.visit(snapshot.url);
     const action = await planner.next(workflow, snapshot, history);
     history.push(action);
+    if (action.kind !== 'done' && action.kind !== 'stuck') before = failureSentence(snapshot.text);
 
     switch (action.kind) {
       case 'done':
-        return { cause: 'succeeded', detail: action.why, taken };
+        return finished(workflow, snapshot, action.why, taken);
       case 'stuck':
-        return finalJudgement(workflow, snapshot, action.why, taken);
+        return finalJudgement(workflow, snapshot, action.why, taken, before);
       case 'fill':
         await page.fill(action.field, action.value);
         record(`Fill ${action.field.source.replace(/[\^$]/g, '')}: ${action.why}`, 'fill');
@@ -547,7 +559,15 @@ async function attemptOnce(
 
   const snapshot = await session.snapshot();
   observed.visit(snapshot.url);
-  return stepsExhausted(workflow, snapshot, limit, taken);
+  return stepsExhausted(workflow, snapshot, limit, taken, before);
+}
+
+/** finished is the verdict when the planner says the workflow is done. With nothing
+ *  expected there is nothing that could show it, so that is never a pass. */
+export function finished(
+  workflow: Workflow, snapshot: Snapshot, why: string, taken: readonly string[],
+): AttemptResult {
+  return workflow.expect.length === 0 ? finalJudgement(workflow, snapshot, why, taken) : { cause: 'succeeded', detail: why, taken };
 }
 
 /** stepsExhausted is the verdict when a workflow has used every step.
@@ -560,12 +580,14 @@ async function attemptOnce(
  * workflow that simply ran out of steps read as a failure of the change. */
 export function stepsExhausted(
   workflow: Workflow, snapshot: Snapshot, limit: number, taken: readonly string[],
+  before?: string,
 ): AttemptResult {
   const why = `Stopped at its budget of ${limit} ${limit === 1 ? 'step' : 'steps'}: ` +
     'the page it reached does not show what was expected.';
-  const judged = finalJudgement(workflow, snapshot, why, taken);
+  const judged = finalJudgement(workflow, snapshot, why, taken, before);
   if (judged.cause === 'succeeded' || judged.cause === 'application-error') return judged;
-  return { cause: 'budget-exhausted', detail: judged.detail, taken };
+  // The budget comes first: it is what stopped the run.
+  return { cause: 'budget-exhausted', detail: `${why} ${judged.detail.replace(why, '').trim()}`, taken };
 }
 
 /** LAUNCH_GRACE_MS is how long past the time budget a browser may go on
@@ -666,6 +688,7 @@ export function sessionsFor(
  */
 export function finalJudgement(
   workflow: Workflow, snapshot: Snapshot, why: string, taken: readonly string[],
+  before?: string,
 ): AttemptResult {
   // A server error outranks the expectation check entirely, and has to be
   // decided before judgeAll ever runs. The control plane's own launch day
@@ -688,7 +711,12 @@ export function finalJudgement(
       taken,
     };
   }
-  switch (judgeAll(workflow.expect, snapshot.text)) {
+  const judged = judgeAll(workflow.expect, snapshot.text, before);
+  // The runner's own limit is blocked and names the control, but only for the step that
+  // met it. See barriers.ts.
+  const excuse = judged === 'met' ? undefined : excused(snapshot.barriers, failureSentence(snapshot.text), before);
+  if (excuse !== undefined) return { cause: 'runner-failure', detail: excuse, taken };
+  switch (judged) {
     case 'met':
       return { cause: 'succeeded', detail: 'Every expectation is visible on the page.', taken };
     case 'unmet': {
@@ -706,7 +734,7 @@ export function finalJudgement(
       // instead, and leads with them, because the planner's `why` is 183
       // characters on its own and the report's cell keeps 120.
       const said = failureSentence(snapshot.text);
-      const missing = notFound(workflow.expect, snapshot.text);
+      const missing = notFound(workflow.expect, snapshot.text, before);
       return {
         cause: 'expectation-not-met',
         detail: said
@@ -716,12 +744,20 @@ export function finalJudgement(
       };
     }
     default: {
+      if (workflow.expect.length === 0) {
+        return {
+          cause: 'page-unreadable',
+          detail: 'This workflow does not say what must be true at the end, so it can neither pass nor fail. Write that under expect.',
+          taken,
+        };
+      }
       // An expectation nothing could ever match is named, rather than left for
       // the reader to infer from an unverified row. The advice below is true
       // when the page is the hard part and actively misleading when the
       // expectation is: it sends somebody to look at a page that may be showing
       // exactly what was asked for.
       const blind = unmatchable(workflow.expect);
+      const unsaid = undecided(workflow.expect, snapshot.text, before);
       const unreadable =
         `Nothing on the page contradicts what was expected, and nothing confirms it either, so ` +
         `this run proved nothing.`;
@@ -764,12 +800,27 @@ export function finalJudgement(
             `${blind.length === 1 ? 'It carries' : 'They carry'} no word this can look for. ` +
             `Quote a string to require it exactly, or write words of three letters or more. ` +
             `${why} ${unreadable}`
-          : `${why} ${unreadable} Set a model key so the runner can read the page, or write an ` +
-            `expectation whose words appear on it.`,
+          : `${unsaid.map((e) => wayOut(e, snapshot.text)).join(' ')} ${why} ${unreadable}`,
         taken,
       };
     }
   }
+}
+
+/** wayOut says what would settle one sentence that nothing on the page settled:
+ *  the line to paste, when the page says it and names the thing by its number,
+ *  and else the closest line, which a person has to read. */
+export function wayOut(expectation: string, text: string): string {
+  const open = `${JSON.stringify(expectation)} was not settled. Without a model key a sentence only counts when a line ` +
+    `or a cell of the page is that sentence and nothing else.`;
+  const line = toQuote(expectation, text);
+  if (line !== undefined) {
+    return `${open} If this line of the page is what you expect, paste it: expect: '"${line.replaceAll("'", "''")}"'. ` +
+      `Check it first, it is only what the page showed.`;
+  }
+  const near = closest(expectation, text);
+  return `${open} Put the exact text you expect in double quotes, or set a model key.` +
+    (near === undefined ? '' : ` The closest line on the page is ${JSON.stringify(near)}, which may say something else.`);
 }
 
 /** reproduction turns what the agent did into steps a person can follow. */
@@ -839,7 +890,7 @@ function reproduction(
   return [
     `Bring the environment up with af up, then follow these:`,
     ...steps.map((s, i) => `${i + 1}. ${s}`),
-    `Expected: ${workflow.expect.join(' ')}`,
+    ...(workflow.expect.length > 0 ? [`Expected: ${workflow.expect.join(' ')}`] : []),
     `Got: ${outcome.detail}`,
   ];
 }

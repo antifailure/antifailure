@@ -89,7 +89,7 @@ workflows:
       # A customer with no orders at all, which is the row that exercises the
       # branch where Sum returns null and the view has to answer 0 rather than
       # nothing.
-      - "Alan Turing"
+      - '"Alan Turing"'
       # Katherine's one order is 47500 cents, and that number reaches the page
       # only when the aggregate crossed customers.id to orders.customer_id.
       # Masking rewrites both sides and `link: customer` in masking.yaml is
@@ -97,12 +97,9 @@ workflows:
       # spent, the expectation stops matching, and the run stops passing. That
       # is the failure this example exists to make visible.
       #
-      # Written as words rather than as the JSON: the checker takes the
-      # meaningful words out of an expectation and looks for each of them in
-      # the page's text, so this asks for "spent" and for "47500", both of
-      # which `"spent_cents": 47500` contains. An expectation is a sentence for
-      # a person, and a model key reads it as one.
-      - "spent 47500"
+      # In double quotes, because an amount has to be exact. Without the
+      # quotes a line only counts when the page says it and nothing else beside it.
+      - '"47500"'
     tags: [smoke]
 
 # The project's own tests, which need no database. In CI the packages in the

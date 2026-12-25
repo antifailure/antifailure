@@ -170,7 +170,7 @@ test('the pseudo terminal path gives a program no credential from the runner env
         command: execPath,
         args: ['-e', script],
         screen: { rows: 12, cols: 80 },
-        expect: ['PATH=present', 'DATABASE_URL=absent', 'GITHUB_TOKEN=absent'],
+        expect: ['"PATH=present"', '"DATABASE_URL=absent"', '"GITHUB_TOKEN=absent"'],
       }],
     });
     assert.equal(results[0]!.outcome.verdict, 'pass', results[0]!.outcome.detail);

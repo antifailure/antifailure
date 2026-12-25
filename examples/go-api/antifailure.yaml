@@ -139,8 +139,8 @@ workflows:
     persona: returning-customer
     start_path: /customers
     expect:
-      - "Ada Lovelace"
-      - "Grace Hopper"
+      - '"Ada Lovelace"'
+      - '"Grace Hopper"'
     tags: [smoke]
 
 # The same run, at a command line. bin/orders is the operator's tool for this

@@ -16,6 +16,8 @@
 
 import { CONTROL } from './login.ts';
 import type { Page } from './login.ts';
+import { says } from './claim.ts';
+import type { Barrier } from './barriers.ts';
 
 /** What a workflow asks for. */
 export interface Workflow {
@@ -126,6 +128,9 @@ export interface Snapshot {
    *  every mobile tree say. runner/src/drivers/settle.ts refuses to call a
    *  busy screen settled, however still it looks. */
   readonly busy?: boolean;
+  /** barriers are the controls that stood in the way and that the runner could not
+   *  use. Absent when there were none. See barriers.ts. */
+  readonly barriers?: readonly Barrier[];
 }
 
 /** Decides what to do next. */
@@ -520,7 +525,7 @@ const FAILURE_SIGNALS: readonly RegExp[] = [
   /\b(unable|failed) to (reach|connect|load|send|submit)\b/i,
   /\bnetwork error\b/i,
   /\bcheck your connection\b/i,
-  /\b(500|502|503)\b.*\berror\b/i,
+  /\b(500|502|503)\b.{0,200}\berror\b/i,
 ];
 
 /** failureSentence returns the sentence a failure signal matched, or nothing.
@@ -566,8 +571,9 @@ export function failureSentence(text: string): string | undefined {
  * Only the expectations `judge` answered `unmet` for are named, because an
  * unclear one is a different fact and a met one is not missing at all.
  */
-export function notFound(expectations: readonly string[], text: string): string {
-  const missing = expectations.filter((e) => judge(e, text) === 'unmet');
+export function notFound(expectations: readonly string[], text: string, before?: string): string {
+  if (expectations.length === 0) return 'Nothing was expected.';
+  const missing = expectations.filter((e) => judge(e, text, before) === 'unmet');
   const names = (missing.length > 0 ? missing : expectations).map(quoteExpectation);
   if (names.length === 1) return `${names[0]} was not found.`;
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} were not found.`;
@@ -601,10 +607,9 @@ function quoteExpectation(expectation: string): string {
  * trailing double quote is required on the page character for character, up to
  * case and run of whitespace.
  *
- * WHY THIS EXISTS. The word ratio below is right for an expectation written as
- * a sentence about the product, and it is badly wrong for a sentence a page
- * either shows or does not. Two thirds of the meaningful words is a low bar on
- * a page with four thousand characters of prose on it: "Use a public http or
+ * WHY THIS EXISTS. An expectation used to be met by two thirds of its
+ * meaningful words, wherever on the page they were. That is a low bar on a
+ * page with four thousand characters of prose on it: "Use a public http or
  * https link without credentials", the control plane's own refusal, scores six
  * of seven against the UNSUBMITTED careers page, because `public`, `link`,
  * `use`, `credentials` and an install command containing `https` are all
@@ -621,33 +626,45 @@ function verbatim(expectation: string): string | undefined {
   return quoted?.[1];
 }
 
-/** judge decides one expectation against the page. */
-export function judge(expectation: string, text: string): Judgement {
-  const haystack = normalize(text);
+/** judge decides one expectation against the page.
+ *
+ * A quoted sentence is on the page or it is not. Any other is met only when the
+ * page says it as a line or a cell of its own, see claim.ts. When it does not and
+ * the page shows a failure, that is the page's answer, unless the failure stood
+ * there before the last step, which is `before`. */
+export function judge(expectation: string, text: string, before?: string): Judgement {
   const exact = verbatim(expectation);
   if (exact !== undefined) {
     // Never `unclear`. The whole point of quoting a sentence is that its
     // absence is an answer, and the run that found this needed exactly that:
     // "Could not reach the server" is on the page instead, and reporting the
     // careers form as UNVERIFIED over it exits zero.
-    return haystack.includes(normalize(exact)) ? 'met' : 'unmet';
+    return normalize(text).includes(normalize(exact)) ? 'met' : 'unmet';
   }
-  const words = keywords(expectation);
-  if (words.length === 0) return 'unclear';
+  if (keywords(expectation).length === 0) return 'unclear';
+  if (says(expectation, text)) return 'met';
+  const failure = failureSentence(text);
+  return failure !== undefined && failure !== before ? 'unmet' : 'unclear';
+}
 
-  const hits = words.filter((w) => haystack.includes(w)).length;
-  const ratio = hits / words.length;
+/** mentions reports whether two thirds of a sentence's meaningful words are
+ *  somewhere in the text.
+ *
+ * It says what a page is ABOUT and never what it claims, so it decides no
+ * expectation on its own. An exploration's goal is a task rather than a claim,
+ * and this is the whole of what is asked about one. */
+export function mentions(sentence: string, text: string): boolean {
+  const haystack = normalize(text);
+  const exact = verbatim(sentence);
+  if (exact !== undefined) return haystack.includes(normalize(exact));
+  const words = keywords(sentence);
+  if (words.length === 0) return false;
+  return words.filter((w) => haystack.includes(w)).length / words.length >= 0.66;
+}
 
-  // Sure enough to call it met. Not all of them, because an expectation
-  // carries connective words no page repeats, and requiring all would mean
-  // writing expectations for the matcher instead of for a person.
-  if (ratio >= 0.66) return 'met';
-
-  // The page is showing a failure, which is a real answer rather than an
-  // absence of one.
-  if (FAILURE_SIGNALS.some((p) => p.test(text))) return 'unmet';
-
-  return 'unclear';
+/** undecided names the sentences nothing on the page settled. */
+export function undecided(expectations: readonly string[], text: string, before?: string): string[] {
+  return expectations.filter((e) => judge(e, text, before) === 'unclear');
 }
 
 /** judgeAll combines the expectations.
@@ -656,9 +673,9 @@ export function judge(expectation: string, text: string): Judgement {
  * worked did not work. One unclear expectation makes the whole thing unclear,
  * because a result that rests on a guess is not a result.
  */
-export function judgeAll(expectations: readonly string[], text: string): Judgement {
+export function judgeAll(expectations: readonly string[], text: string, before?: string): Judgement {
   if (expectations.length === 0) return 'unclear';
-  const judgements = expectations.map((e) => judge(e, text));
+  const judgements = expectations.map((e) => judge(e, text, before));
   if (judgements.includes('unmet')) return 'unmet';
   if (judgements.includes('unclear')) return 'unclear';
   return 'met';
@@ -670,13 +687,11 @@ export function judgeAll(expectations: readonly string[], text: string): Judgeme
  * case and runs of whitespace, exactly as a quoted expectation is, and the
  * quotes are optional because there is no other form to tell it apart from.
  *
- * WHY NEVER BY SENSE. `judge` meets an unquoted sentence on two thirds of its
- * meaningful words, which is a low bar that errs towards finding things. That
- * is the safe direction for an expectation, where a false find is caught by the
- * next one, and the dangerous direction here, where a false find is a FAIL
- * against a program that did nothing wrong: "Error: deploy failed" would be
- * found on a healthy screen reading "No deploy has failed, no error". A string
- * the program prints when it goes wrong is a string, and it is matched as one. */
+ * WHY NEVER BY SENSE. Reading a sentence loosely finds things that are not
+ * there, and here a false find is a FAIL against a program that did nothing
+ * wrong: "Error: deploy failed" shares every word with a healthy screen reading
+ * "No deploy has failed, no error". A string the program prints when it goes
+ * wrong is a string, and it is matched as one. */
 export function firstShown(never: readonly string[] | undefined, text: string): string | undefined {
   if (!never || never.length === 0) return undefined;
   const haystack = normalize(text);

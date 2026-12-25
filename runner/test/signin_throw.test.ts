@@ -53,7 +53,7 @@ test('a workflow whose magic link cannot be opened reports the reason and not th
   const job: Job = {
     baseURL: BASE,
     artifacts: dir,
-    workflows: [{ name: 'checkout', description: 'Check out.', expect: ['Welcome.'], persona: 'member' }],
+    workflows: [{ name: 'checkout', description: 'Check out.', expect: ['"Welcome."'], persona: 'member' }],
     personas: [magicPersona()],
     attempts: 1,
     headless: true,

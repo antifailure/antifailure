@@ -132,7 +132,7 @@ test('runTerminal types input and reads what the program did with it', async () 
       command: execPath,
       args: ['-e', 'process.stdin.on("data",(d)=>{process.stdout.write("got:"+d)})'],
       input: ['hello there'],
-      expect: ['hello there'],
+      expect: ['"hello there"'],
     }],
   });
   assert.equal(results[0]!.outcome.verdict, 'pass');

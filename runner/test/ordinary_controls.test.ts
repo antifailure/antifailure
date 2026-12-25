@@ -1,0 +1,112 @@
+// Every ordinary control, on a page that works and on the same page broken, through
+// the real runner and a real browser.
+
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { run, type WorkflowResult } from '../src/execute.ts';
+import type { Persona } from '../src/login.ts';
+import { CASES, serve } from './fixtures/controls/server.ts';
+
+let site: Awaited<ReturnType<typeof serve>>;
+const artifacts = mkdtempSync(join(tmpdir(), 'af-controls-'));
+before(async () => { site = await serve(); });
+after(async () => { await site.close(); rmSync(artifacts, { recursive: true, force: true }); });
+
+async function drive(path: string, task: string, shows: string, personas: Persona[] = []): Promise<WorkflowResult> {
+  const [result] = await run({
+    baseURL: site.url, artifacts, headless: true, personas, attempts: 1,
+    workflows: [{ name: 'control', description: task, expect: [`"${shows}"`], startPath: path, maxSteps: 12 }],
+  });
+  return result!;
+}
+
+/** What names each control the runner has no way to use yet. */
+const UNUSABLE: Readonly<Record<string, RegExp>> = {
+  confirm: /^The runner cannot use the browser dialog "Delete order 7\?"/,
+  frame: /^The runner cannot use the form in the frame "Card details"/,
+  tab: /^The runner cannot use the new tab at \S*\/said,/,
+  dropdown: /^The runner cannot use the dropdown "Size"/,
+  file: /^The runner cannot use the file upload "Picture"/,
+};
+
+for (const c of CASES) {
+  for (const path of [`/${c.name}`, `/${c.name}?broken`]) {
+    test(`${path}: a control the runner cannot use is blocked and named, never a fail`, async () => {
+      const { outcome } = await drive(path, c.task, c.shows);
+      assert.equal(outcome.verdict, 'blocked', outcome.detail);
+      assert.equal(outcome.cause, 'runner-failure');
+      assert.match(outcome.detail, UNUSABLE[c.name]!);
+    });
+  }
+}
+
+test('a new tab that has not answered yet is in the way as well', async () => {
+  const { outcome } = await drive('/a-slow-tab', 'Press Open the report and read the total.', 'Total revenue 42');
+  assert.equal(outcome.verdict, 'blocked', outcome.detail);
+  assert.match(outcome.detail, /the new tab at \S*\/slowly,/);
+});
+
+test('an error the page shows because the dialog was answered no is not a fail', async () => {
+  const { outcome } = await drive('/no-reads-as-an-error', 'Press Delete order and agree.', 'Order 7 was deleted');
+  assert.equal(outcome.verdict, 'blocked', outcome.detail);
+  assert.match(outcome.detail, UNUSABLE['confirm']!);
+  assert.match(outcome.detail, /the page said: "Could not complete the request\."/);
+});
+
+test('an error on the page is still a fail when a frame nobody used stands beside it', async () => {
+  const { outcome } = await drive('/error-beside-a-frame', 'Pay.', 'Payment received');
+  assert.equal(outcome.verdict, 'fail', outcome.detail);
+  assert.match(outcome.detail, /Something went wrong/);
+});
+
+const FAILS: readonly (readonly [string, string, string, RegExp])[] = [
+  ['an unrelated question early on, and then an error', '/asks-then-breaks', 'Press Check stock, then press Finish order.', /Something went wrong/],
+  ['a question, after which the workflow goes on and fails on another page', '/asks-then-goes-on', 'Press Check stock, then press Finish order.', /was not found/],
+  ['a question from a press that then leaves the page', '/asks-and-leaves', 'Press Finish order.', /was not found/],
+  ['a question the page asks as it opens', '/asks-as-it-opens', 'Look at the stock.', /was not found/],
+  ['an error that was there before the press that asked', '/was-broken-already', 'Press Finish order.', /Something went wrong/],
+  ['a chat box beside a button that does nothing', '/chat', 'Press Save profile.', /was not found/],
+  ['a tab that was opened before a button that does nothing', '/tab-then-breaks', 'Press Read the terms, then press Accept terms.', /was not found/],
+];
+for (const [what, path, task, says] of FAILS) {
+  test(`${what} is a fail`, async () => {
+    const { outcome, steps } = await drive(path, task, 'Order finished');
+    assert.equal(outcome.verdict, 'fail', `${outcome.detail}\n${steps.join('\n')}`);
+    assert.match(outcome.detail, says);
+  });
+}
+
+test('a question from a link to nowhere, and a card form that a press opened, are in the way', async () => {
+  const link = await drive('/asks-from-a-hash-link', 'Press Delete order.', 'Order 7 was deleted');
+  assert.equal(link.outcome.verdict, 'blocked', link.outcome.detail);
+  const typed = await drive('/name-and-card', 'Pay by card.', 'Payment received');
+  assert.equal(typed.outcome.verdict, 'blocked', typed.outcome.detail);
+  const form = await drive('/frame-after-a-press', 'Press Pay by card.', 'Payment received');
+  assert.equal(form.outcome.verdict, 'blocked', form.outcome.detail);
+  assert.match(form.outcome.detail, /the form in the frame "Card details"/);
+});
+
+test('a password that lies across the cut of a long question is not in the report', async () => {
+  const password = 'correct-horse-battery-staple';
+  const { outcome } = await drive(`/member?says=${encodeURIComponent(`${'You are about to delete the account whose login still has the old word '}`)}`, 'Press Delete account.',
+    'The account was deleted', [{ name: 'ada', email: 'ada@example.test', login: 'password', password }]);
+  assert.equal(outcome.verdict, 'blocked', outcome.detail);
+  assert.match(outcome.detail, /the browser dialog "You are about to delete/);
+  // The mark itself is what the cut goes through now.
+  assert.match(outcome.detail, /\[redac/);
+  for (let n = 4; n <= password.length; n++) assert.ok(!outcome.detail.includes(password.slice(0, n)), outcome.detail);
+});
+
+test('a download is not a tab that is still to come', async () => {
+  const { outcome, durationMs } = await drive('/a-download', 'Press Download report.', 'Never shown');
+  assert.equal(outcome.verdict, 'fail', outcome.detail);
+  assert.ok(durationMs < 25_000, `${durationMs}`);
+});
+
+test('a page that is broken beside a video is still a fail', async () => {
+  const { outcome } = await drive('/nothing-beside-a-video', 'Look at the orders.', 'Order 7 was deleted');
+  assert.equal(outcome.verdict, 'fail', outcome.detail);
+});

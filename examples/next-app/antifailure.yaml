@@ -89,13 +89,11 @@ workflows:
     expect:
       # A row, so an empty table is not a pass. The empty state carries none of
       # these words: it says "No customers yet" and then how to find out why.
-      - "Katherine Johnson"
+      - '"Katherine Johnson"'
       # The table's own column headings, so a page that rendered its empty
-      # state instead of its table is not one either. The checker looks for the
-      # meaningful words of an expectation and needs most of them, and the
-      # empty state has "customers" and the heading has "Orders" but neither
-      # "email" nor "spent" appears anywhere on a page with no table on it.
-      - "Customer Email Orders Spent"
+      # state instead of its table is not one either. The headings have to be there
+      # together and in this order, which only the table does.
+      - '"Customer Email Orders Spent"'
     tags: [smoke]
 
 # Two goals, and the second one is the point.
@@ -108,7 +106,7 @@ workflows:
 # application rather than a fixture, and both of its branches can: one goal is
 # reachable here and one is not.
 #
-# THE SAME CONSTRAINT AS THE EXPECTATIONS ABOVE, AND IT BITES HARDER HERE.
+# A GOAL IS READ MORE LOOSELY THAN AN EXPECTATION.
 # Without a model key the runner reads the accessibility tree and asks whether
 # the goal's own meaningful words appear on the page, and calls the goal met at
 # two thirds of them. A goal is therefore not free text: its words are the

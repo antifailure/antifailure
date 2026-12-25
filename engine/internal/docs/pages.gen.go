@@ -14486,10 +14486,10 @@ expect:
   - '"Eleven posts are live."'
 ` + "`" + "`" + "`" + `
 
-Prefer that form for a terminal. An unquoted expectation is judged by how many
-of its meaningful words appear, and a screen is eighty columns of dense text
-whose words repeat, so the sense of a sentence is matched far more easily there
-than on a page.
+Prefer that form for a terminal. An unquoted sentence passes only when
+[one whole line of the screen is that sentence](/docs/guides/workflows#say-what-must-be-true),
+and a program that has not exited is watched for its whole time budget while its
+expectations are not met.
 
 At least one expectation is required, which is stricter than a browser
 workflow. A terminal workflow with nothing to expect can only ever report that
@@ -14891,12 +14891,23 @@ Write each ` + "`" + `expect` + "`" + ` line about the page where the workflow e
 welcome message arrives in the inbox" is checked against
 [the inbox](/docs/guides/inbox).
 
-With no model key, a line holds when two thirds of its words are on the page. Words
-shorter than three letters and surrounding punctuation are ignored. Words such as
-` + "`" + `total_cents` + "`" + `, ` + "`" + `v1.2.3` + "`" + ` and ` + "`" + `application/json` + "`" + ` must appear exactly.
+**Put the text your page shows in double quotes.** That is the sure way, and it needs no
+model key. With no key, a line without quotes only holds when one whole line or table cell
+of the page says it and nothing else. "The order is shipped" holds on "Order shipped" and
+on "Your order has been shipped". It does not hold on "Order 12 shipped", on "Order
+shipped, pending review" or beside a cell that says "Rejected". One word alone never holds.
 
-**Two thirds is easy to reach on a page with a lot of text.** When your app shows an
-exact message, put it in double quotes:
+A line that nothing settles ends as ` + "`" + `unverified` + "`" + `. If the page shows an error that was not
+there before the last step, the workflow fails. The report shows you the way out. When the
+page has the sentence with a number, it gives you the line to paste:
+
+` + "`" + "`" + "`" + `
+expect: '"Order 12 Shipped"'
+` + "`" + "`" + "`" + `
+
+Check that line before you paste it. It is only what the page showed.
+
+For an exact message:
 
 ` + "`" + "`" + "`" + `yaml
 expect:
@@ -14906,6 +14917,9 @@ expect:
 The page must then show that text exactly, apart from upper case and extra spaces. If it
 is missing, the workflow fails. An ordinary line that is unclear ends as ` + "`" + `unverified` + "`" + `.
 That does not fail the run unless every workflow ends that way.
+
+Quote the words around a number too. ` + "`" + `"Total 40 dollars"` + "`" + ` is exact, but ` + "`" + `"40"` + "`" + ` is also
+found inside "400".
 
 ## Sign in as more than one person
 

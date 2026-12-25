@@ -115,10 +115,10 @@ expect:
   - '"Eleven posts are live."'
 ```
 
-Prefer that form for a terminal. An unquoted expectation is judged by how many
-of its meaningful words appear, and a screen is eighty columns of dense text
-whose words repeat, so the sense of a sentence is matched far more easily there
-than on a page.
+Prefer that form for a terminal. An unquoted sentence passes only when
+[one whole line of the screen is that sentence](/docs/guides/workflows#say-what-must-be-true),
+and a program that has not exited is watched for its whole time budget while its
+expectations are not met.
 
 At least one expectation is required, which is stricter than a browser
 workflow. A terminal workflow with nothing to expect can only ever report that

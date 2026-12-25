@@ -80,7 +80,7 @@ function application(
 const signUp: Workflow = {
   name: 'sign-up',
   description: 'Sign up for a new account with a fresh email address.',
-  expect: ['The account is created and the session is signed in.'],
+  expect: ['Your account is created and you are signed in.'],
 };
 
 const nobody: Persona[] = [{ name: 'visitor', email: 'visitor@example.test', login: 'none' }];
@@ -382,7 +382,7 @@ test('it signs in where the form actually is, not where /login would be', { time
         name: 'sign-in-with-a-link',
         description: 'Ask for a sign-in link, follow it, and land signed in.',
         startPath: '/environments',
-        expect: ['Repository'],
+        expect: ['"Repository"'],
       }],
       personas: [{ name: 'owner', email: 'owner@example.test', login: 'magic_link' }],
       inbox: {
@@ -430,7 +430,7 @@ test('no sign-in form anywhere is blocked, and says which paths it tried', { tim
         name: 'sign-in-with-a-link',
         description: 'Ask for a sign-in link.',
         startPath: '/environments',
-        expect: ['Repository'],
+        expect: ['"Repository"'],
       }],
       personas: [{ name: 'owner', email: 'owner@example.test', login: 'magic_link' }],
       inbox: { async list() { return []; } },
@@ -1117,7 +1117,7 @@ test('a declared step budget of 60 is not silently capped at the runner\'s 40', 
 test('a workflow that uses every step and shows everything it expected passes', { timeout: 120_000 }, async () => {
   // The page says the account exists on every visit, so when the steps run out
   // the workflow did reach what it was asked to reach, and it passed.
-  const { result, taken } = await runSteps('The account is created and the session is signed in.', 2);
+  const { result, taken } = await runSteps('Your account is created and you are signed in.', 2);
   assert.ok(taken <= 2, result.steps.join(' | '));
   assert.equal(result.outcome.verdict, 'pass', JSON.stringify(result.outcome, null, 2));
 });

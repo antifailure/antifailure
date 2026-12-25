@@ -29,13 +29,13 @@
 
 import { spawn } from 'node:child_process';
 import { closeSync, constants, openSync } from 'node:fs';
-import { failureSentence, firstShown, judgeAll, meetsAll, notFound, observed } from '../workflow.ts';
+import { failureSentence, firstShown, judgeAll, meetsAll, notFound, observed, undecided } from '../workflow.ts';
 import { classify, type Attempt, type Cause } from '../verdict.ts';
 import { nullSink, type LiveSink } from '../live.ts';
 import { openScreen, type Screen } from './screen.ts';
 import { childEnvironment } from './childenv.ts';
 import { encodeKeys, describeEntry } from './keys.ts';
-import type { WorkflowResult } from '../execute.ts';
+import { wayOut, type WorkflowResult } from '../execute.ts';
 
 /** How big the program's screen is. Its presence is what says the program
  *  draws one, so it is what selects the pseudo terminal. */
@@ -482,7 +482,7 @@ function driveThroughAPipe(
       } else {
         settle({
           cause: 'page-unreadable',
-          detail: 'Nothing in the output confirmed or contradicted what was expected.',
+          detail: `Nothing in the output confirmed or contradicted what was expected. ${undecided(workflow.expect, output).map((e) => wayOut(e, output)).join(' ')}`,
           output,
         });
       }
@@ -1019,7 +1019,7 @@ async function driveOnAScreen(
   }
   return {
     cause: 'page-unreadable',
-    detail: 'Nothing on the screen confirmed or contradicted what was expected.',
+    detail: `Nothing on the screen confirmed or contradicted what was expected. ${undecided(workflow.expect, transcript).map((e) => wayOut(e, transcript)).join(' ')}`,
     output: transcript,
   };
 }

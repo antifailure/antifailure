@@ -36,7 +36,7 @@ import type { InboxSource } from './inbox.ts';
 import { systemClock, type Clock } from './clock.ts';
 import { Seeded } from './random.ts';
 import {
-  freshIdentity, identityValueFor, judge, keywords,
+  freshIdentity, identityValueFor, keywords, mentions,
   type Identity, type Snapshot,
 } from './workflow.ts';
 import { classify, type Attempt, type Cause, type Outcome } from './verdict.ts';
@@ -404,7 +404,7 @@ export class Explorer {
       if (text.includes(word)) this.#everSeen.add(word);
     }
 
-    if (judge(this.#goal.goal, snapshot.text) === 'met') {
+    if (mentions(this.#goal.goal, snapshot.text)) {
       this.#reached = true;
       return true;
     }

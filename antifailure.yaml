@@ -360,10 +360,10 @@ workflows:
       # here, which is the button on the page the workflow leaves behind: once
       # the link has been followed that string is gone, so the workflow could
       # never pass however well it worked, and it never did.
-      - "Sign out"
+      - '"Sign out"'
       # Signed in as somebody in particular, which is the half of this that a
       # session cookie alone would not prove.
-      - "Preview Owner"
+      - '"Preview Owner"'
     tags: [smoke, auth]
 
   - name: view-the-environment-matrix
@@ -373,9 +373,9 @@ workflows:
     persona: owner
     start_path: /environments
     expect:
-      - "Repository"
-      - "Branch"
-      - "State"
+      - '"Repository"'
+      - '"Branch"'
+      - '"State"'
       # The one word on this page that exists only when the table rendered, and
       # the reason this workflow now means anything. The three above are all
       # chrome: "Repository" and "Branch" label the fields of the "Ask for an
@@ -384,11 +384,8 @@ workflows:
       # one of them on screen and the workflow passed over a card reading
       # "That did not load".
       #
-      # On its own rather than in a phrase, and that is forced. The checker
-      # takes the meaningful words of an expectation and needs two thirds of
-      # them, so "Branch State Created" scores two out of three on the broken
-      # page and passes. One word that is absent scores zero.
-      - "Created"
+      # On its own, so the report names the one word that is missing.
+      - '"Created"'
       # The row personas.mjs puts there. Headings are on the page whether or not
       # the list under them is right: with every live environment filtered out
       # and with the Branch column drawn empty, the four words above still
@@ -404,16 +401,17 @@ workflows:
     persona: owner
     start_path: /runs
     expect:
-      - "Recent runs"
-      - "Environment"
-      - "Verdicts"
+      - '"Recent runs"'
+      - '"Environment"'
+      - '"Verdicts"'
       # Two column headings the runs table alone carries, for the reason given
       # on `Created` above. "Recent runs" is a card title, "Environment" labels
       # a field of the "Start a run" form, and "Verdicts" is in this page's own
       # lede, "A run with failing verdicts is one that found something", so all
       # three survived the table being renamed away and the workflow passed
       # over a card reading "That did not load".
-      - "Kind Started"
+      - '"Kind"'
+      - '"Started"'
       - '"preview/storefront"'
       - '"af-storefront-checkout"'
     tags: [smoke]
@@ -448,8 +446,8 @@ workflows:
     persona: owner
     start_path: /network
     expect:
-      - "Effective policy"
-      - "Explain a request"
+      - '"Effective policy"'
+      - '"Explain a request"'
       # The sentence the approval queue carries only for a role that can
       # approve, which is what makes this an assertion about the owner rather
       # than about the page. It said "Host" here, and "Host" is a column
@@ -459,7 +457,7 @@ workflows:
       # names, which this environment's page does not: every rule in the
       # branched golden is proposed and none is approved, so the effective
       # policy is empty and says so.
-      - "None of these is being enforced anywhere until it is approved"
+      - '"None of these is being enforced anywhere until it is approved"'
       # A column heading the approval queue alone carries, so that the workflow
       # breaks when the queue does. Everything else it names is chrome: two
       # card titles and a card note, all of which render whether or not the
@@ -470,7 +468,7 @@ workflows:
       # rule. That is the right dependency rather than a fragile one: an empty
       # queue means the page cannot show what this workflow says it shows, and
       # saying so is better than passing over it.
-      - "Scope"
+      - '"Scope"'
     tags: [policy]
 
   - name: read-the-audit-log
@@ -480,8 +478,8 @@ workflows:
     persona: owner
     start_path: /audit
     expect:
-      - "Every action this organization has taken"
-      - "Actor"
+      - '"Every action this organization has taken"'
+      - '"Actor"'
     tags: [smoke, audit]
 
   - name: a-viewer-cannot-edit-policy
@@ -491,7 +489,7 @@ workflows:
     persona: viewer
     start_path: /network
     expect:
-      - "Effective policy"
+      - '"Effective policy"'
       # The only string on this page that an owner does not also see, and the
       # reason this workflow now proves anything. It expected "Effective
       # policy" and "Host", both of which the owner's page shows too, so a
@@ -500,10 +498,10 @@ workflows:
       # absence, because the checker matches words that are present, so the
       # role is asserted through the sentence the console shows exactly when
       # the propose form and the approve column are withheld.
-      - "Approving an egress change needs owner or admin"
+      - '"Approving an egress change needs owner or admin"'
       # The queue's own heading, for the reason on the owner's workflow above.
       # The viewer sees the same table without its Approve column.
-      - "Scope"
+      - '"Scope"'
     tags: [policy, rbac]
 
   # The launch-night failure, rehearsed. THE FIRST WORKFLOW HERE THAT HOLDS TWO
@@ -637,9 +635,9 @@ workflows:
       # The two ways in, and the field the second one needs. All three are on
       # the signed out screen and none of them survives a sign-in, so a
       # visitor who was somehow shown the environments list would fail this.
-      - "Continue with GitHub"
-      - "Send a sign-in link"
-      - "Email address"
+      - '"Continue with GitHub"'
+      - '"Send a sign-in link"'
+      - '"Email address"'
     tags: [smoke, auth, visitor]
 
   - name: a-visitor-finds-the-operator-door
@@ -653,8 +651,8 @@ workflows:
       # The portal's own sign-in title and the one field the console's sign-in
       # screen never shows. "What needs an operator" is what the signed in
       # home says, so an anonymous visitor seeing it would be the finding.
-      - "Operator sign-in"
-      - "Password"
+      - '"Operator sign-in"'
+      - '"Password"'
     tags: [auth, operator, visitor]
 
   - name: get-started-as-the-owner
@@ -667,8 +665,8 @@ workflows:
       # The first step's heading and its lede, from console/lib/onboarding.ts.
       # A fresh browser always lands on the first step, because the answer is
       # remembered in the browser rather than in the organization.
-      - "Where will you use Antifailure?"
-      - "Tick every one that applies"
+      - '"Where will you use Antifailure?"'
+      - '"Tick every one that applies"'
     tags: [onboarding, smoke]
 
   - name: open-the-plan-page
@@ -678,14 +676,14 @@ workflows:
     persona: owner
     start_path: /plan
     expect:
-      - "Plan and billing"
+      - '"Plan and billing"'
       # These two cards render only when billing is configured, which the
       # Stripe placeholders above make true. A control plane that lost its
       # billing configuration would show the "takes no payment" note instead
       # and lose both of these, which is the failure this is for.
-      - "Subscription"
-      - "What each plan allows"
-      - "Invoices"
+      - '"Subscription"'
+      - '"What each plan allows"'
+      - '"Invoices"'
     tags: [billing]
 
   - name: read-the-command-line-page
@@ -696,9 +694,9 @@ workflows:
     persona: owner
     start_path: /cli
     expect:
-      - "Install the engine"
-      - "Sign this terminal in"
-      - "Terminals and tokens"
+      - '"Install the engine"'
+      - '"Sign this terminal in"'
+      - '"Terminals and tokens"'
     tags: [onboarding, tokens]
 
   - name: see-who-is-in-the-organization
@@ -709,11 +707,11 @@ workflows:
     persona: owner
     start_path: /members
     expect:
-      - "People"
-      - "Invitations"
+      - '"People"'
+      - '"Invitations"'
       # The lede the page shows only to somebody who may manage members. The
       # viewer's workflow below expects the other sentence.
-      - "Changing a role takes effect on their next request"
+      - '"Changing a role takes effect on their next request"'
     tags: [team]
 
   - name: a-viewer-cannot-change-a-role
@@ -723,12 +721,12 @@ workflows:
     persona: viewer
     start_path: /members
     expect:
-      - "People"
+      - '"People"'
       # The one sentence on this page an owner does not see, for the reason on
       # a-viewer-cannot-edit-policy: the checker asserts presence, so the role
       # is proven through the sentence the console shows exactly when the
       # invite form and the role menus are withheld.
-      - "Changing a role needs owner or admin"
+      - '"Changing a role needs owner or admin"'
     tags: [team, rbac]
 
   - name: open-the-settings-page
@@ -738,9 +736,9 @@ workflows:
     persona: owner
     start_path: /settings
     expect:
-      - "Organization"
-      - "Getting started"
-      - "Billing contact"
+      - '"Organization"'
+      - '"Getting started"'
+      - '"Billing contact"'
     tags: [settings]
 
   - name: the-operator-sees-what-needs-an-operator
@@ -755,9 +753,9 @@ workflows:
       # working operator session and a working AF_ADMIN_DATABASE_URL. The
       # evaluation's operator workflow never got here because it looked for a
       # magic link on a page that has a password form.
-      - "What needs an operator"
-      - "The installation"
-      - "Recent operator actions"
+      - '"What needs an operator"'
+      - '"The installation"'
+      - '"Recent operator actions"'
     tags: [operator, smoke]
 
 explore:
