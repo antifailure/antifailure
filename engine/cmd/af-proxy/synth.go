@@ -79,7 +79,12 @@ func (p *proxy) serveSynth(w io.Writer, req *http.Request, host string, rec *rec
 	// refusal too. So the workflow that got it proves nothing, and the record has
 	// to say so on every way out.
 	rec.Synthesized = true
-	if p.synthCalls.Add(1) > synthCallLimit {
+	calls := &p.synthCalls
+	if p.parent != nil {
+		// The browser spends from the one count its environment has.
+		calls = &p.parent.synthCalls
+	}
+	if calls.Add(1) > synthCallLimit {
 		rec.Status = http.StatusBadGateway
 		rec.Allowed = false
 		rec.Reason = modelcall.LimitReached

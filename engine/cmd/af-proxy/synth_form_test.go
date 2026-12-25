@@ -252,3 +252,31 @@ func TestSynth_ARequestInXMLIsAnsweredInXML(t *testing.T) {
 		}
 	}
 }
+
+// The browser has a proxy of its own beside the services' one. It reads the same
+// known words, so the model is told as much, and it spends from the same count.
+func TestSynth_TheBrowserSharesTheWordsAndTheCount(t *testing.T) {
+	t.Parallel()
+	model := newScribe(t, `{"status":200,"body":{"next":null}}`)
+	s := synthSidecar(t, model)
+	b := s.forBrowser()
+	ask := func(p *proxy) record {
+		req, err := http.NewRequest(http.MethodPost, "https://"+vendor+"/orgs", strings.NewReader(`{"email":"jane@quill.test","zebra":"PLANTED"}`))
+		require.NoError(t, err)
+		rec := record{Rule: vendor}
+		require.True(t, p.serveSynth(io.Discard, req, vendor, &rec))
+		return rec
+	}
+	require.Equal(t, 200, ask(s.proxy).Status)
+	require.Equal(t, 200, ask(b).Status)
+	sent := model.all()
+	require.Len(t, sent, 2)
+	require.Contains(t, sent[1], "email", "a word the code knows is told")
+	require.Equal(t, sent[0], sent[1], "the model is told the same for both")
+	require.NotContains(t, sent[1], "PLANTED")
+
+	s.synthCalls.Store(synthCallLimit - 1)
+	require.Equal(t, 200, ask(b).Status, "the last one")
+	require.Equal(t, modelcall.LimitReached, ask(s.proxy).Reason, "what the browser spent is gone for a service")
+	require.Equal(t, modelcall.LimitReached, ask(b).Reason, "and for the browser")
+}
