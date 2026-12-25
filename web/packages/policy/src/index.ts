@@ -116,8 +116,17 @@ interface Compiled {
   ip: string | null
   port: number
   paths: string[]
+  /** The other readings of a rule's own unusual path. */
+  respelled: { reading: string; rule: string }[]
+  /** The same paths in lower case, for a request that only letter case keeps
+   *  from this rule. odd marks a reading of an unusual path. */
+  lowered: { reading: string; rule: string; odd: boolean }[]
   methods: Set<string> | null
   specificity: number
+  /** The rules further down that name a longer path than one of this rule's, which only
+   *  a rule with several paths can have: it is ranked by its longest, and a request may
+   *  match a shorter one. */
+  rivals: Compiled[]
 }
 
 export class PolicyError extends Error {}
@@ -220,7 +229,7 @@ function compileRule(rule: EgressRule, index: number): Compiled {
     rule, index, hostExact: '', hostSuffix: '',
     hostLabels: null, hostAnyPrefix: false, hostPattern: '',
     matchAll: false,
-    ip: null, port: 0, paths: [], methods: null, specificity: 0,
+    ip: null, port: 0, paths: [], respelled: [], lowered: [], methods: null, specificity: 0, rivals: [],
   }
 
   let host = rule.host.trim().toLowerCase()
@@ -298,7 +307,25 @@ function compileRule(rule: EgressRule, index: number): Compiled {
     c.paths.push(p.startsWith('/') ? p : `/${p}`)
   }
   // Longest first, so the most specific path in a rule decides the match.
-  c.paths.sort((a, b) => b.length - a.length)
+  c.paths.sort((a, b) => byteLength(b) - byteLength(a))
+  const decoded: string[] = []
+  for (const p of c.paths) {
+    if (ordinaryPath(p)) continue
+    // A rule may name its path encoded. The service decodes it, so an ordinary
+    // request for the decoded path is the one the rule means.
+    const bytes = pathBytes(p)
+    if (decodePath(bytes) !== bytes) {
+      decoded.push(new TextDecoder().decode(Uint8Array.from(decodePath(bytes), (b) => b.charCodeAt(0))))
+    }
+    for (const reading of pathReadings(bytes).readings) c.respelled.push({ reading, rule: p })
+  }
+  c.paths.push(...decoded)
+  // Again, because a decoded form is shorter than the path it stands for.
+  c.paths.sort((a, b) => byteLength(b) - byteLength(a))
+  c.lowered = [
+    ...c.paths.map((p) => ({ reading: lowerASCII(pathBytes(p)), rule: p, odd: false })),
+    ...c.respelled.map((p) => ({ reading: lowerASCII(p.reading), rule: p.rule, odd: true })),
+  ]
 
   if ((rule.methods ?? []).length > 0) {
     c.methods = new Set((rule.methods ?? []).map((m) => m.trim().toUpperCase()))
@@ -306,6 +333,16 @@ function compileRule(rule: EgressRule, index: number): Compiled {
 
   c.specificity = specificityOf(c)
   return c
+}
+
+/** What one more byte of a path adds to a rule's rank. */
+const PER_PATH_CHAR = 1 << 2
+
+/** What a rule ranks at for a request that falls under one of its paths, which for a
+ *  rule with several is less than its specificity. */
+function rankAt(c: Compiled, path: string): number {
+  if (c.paths.length === 0) return c.specificity
+  return c.specificity - PER_PATH_CHAR * (byteLength(c.paths[0]!) - byteLength(path))
 }
 
 /**
@@ -320,7 +357,6 @@ function specificityOf(c: Compiled): number {
   const IP_HOST = 1 << 20 // an address is as specific as an exact name
   const WILDCARD_HOST = 1 << 12
   const LABELLED_HOST = 1 << 16
-  const PER_PATH_CHAR = 1 << 2
   const HAS_METHOD = 1 << 10
   const HAS_PORT = 1 << 11
 
@@ -343,7 +379,7 @@ function specificityOf(c: Compiled): number {
     // ends, so it says strictly more than any suffix.
     score += LABELLED_HOST + c.hostPattern.length
   }
-  if (c.paths.length > 0) score += PER_PATH_CHAR * c.paths[0]!.length
+  if (c.paths.length > 0) score += PER_PATH_CHAR * byteLength(c.paths[0]!)
   if (c.methods !== null) score += HAS_METHOD
   if (c.port !== 0) score += HAS_PORT
   return score
@@ -382,6 +418,110 @@ function pathMatches(path: string, prefix: string): boolean {
   return path === trimmed || path.startsWith(`${trimmed}/`)
 }
 
+/** Orders the modes by how much of a request leaves the environment. */
+function reach(mode: Mode): number {
+  switch (mode) {
+    case 'allow': return 4
+    case 'sandbox': return 3
+    case 'synth': return 2
+    case 'capture': case 'mock': case 'emulate': return 1
+    default: return 0
+  }
+}
+
+/** Lowers the letters every service agrees on. */
+function lowerASCII(s: string): string {
+  return s.replace(/[A-Z]+/g, (run) => run.toLowerCase())
+}
+
+/** Whether every server reads a path the same way. */
+function ordinaryPath(path: string): boolean {
+  return !/[%;\\?#]|\/\/|\/\.{1,2}(\/|$)/.test(path)
+}
+
+const MAX_PATH_DECODES = 3
+const MAX_PATH_READINGS = 128
+
+/** The ways a service might read a path, beginning with the one that only
+ *  decodes it, and whether that is all of them. engine/internal/policy says why
+ *  each step is here, and the shared vectors hold the two to the same answers. */
+function pathReadings(sent: string): { readings: string[]; complete: boolean } {
+  const out = new Set([decodePath(sent)])
+  let level = rewritePaths([sent])
+  for (let i = 0; i < MAX_PATH_DECODES; i += 1) {
+    if (level.length >= MAX_PATH_READINGS) return { readings: [...out], complete: false }
+    level = rewritePaths(level.map(decodePath))
+    for (const p of level) out.add(p)
+    if (out.size >= MAX_PATH_READINGS) return { readings: [...out], complete: false }
+  }
+  return { readings: [...out], complete: level.every((p) => decodePath(p) === p) }
+}
+
+function rewritePaths(paths: string[]): string[] {
+  const out = new Set(paths)
+  // A set hands out what is added while it is walked.
+  for (const p of out) {
+    if (out.size >= MAX_PATH_READINGS) break
+    if (p.includes(';')) out.add(cutParameters(p))
+    if (p.includes('\\')) out.add(p.replaceAll('\\', '/'))
+    if (p.includes('//')) out.add(p.replace(/\/{2,}/g, '/'))
+    if (/[?#]/.test(p)) out.add(p.split(/[?#]/)[0]!)
+    // new URL(path, base) takes what follows two leading slashes for a host.
+    if (p.startsWith('//')) out.add(p.replace(/^\/+[^/]*/, '') || '/')
+    out.add(resolvePath(p))
+  }
+  return [...out]
+}
+
+/** The spelling a refusal suggests: everything unusual undone. */
+function plainPath(path: string): string {
+  let p = path
+  for (let i = 0; i < MAX_PATH_DECODES; i += 1) p = decodePath(cutParameters(p))
+  p = p.split(/[?#]/)[0]!
+  return resolvePath(cutParameters(p.replaceAll('\\', '/')).replace(/\/{2,}/g, '/'))
+}
+
+/** Prints a path in a sentence, with only the characters a path has. */
+function quotePath(bytes: string): string {
+  let out = ''
+  for (const c of bytes) {
+    if (out.length >= 200) return `${out}...`
+    out += /[a-zA-Z0-9/%\-._~!$&'()*+,;=:@]/.test(c)
+      ? c
+      : `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`
+  }
+  return out
+}
+
+function resolvePath(path: string): string {
+  const kept: string[] = []
+  for (const segment of path.replace(/^\//, '').split('/')) {
+    if (segment === '.') continue
+    if (segment === '..') kept.pop()
+    else kept.push(segment)
+  }
+  return `/${kept.join('/')}`
+}
+
+function cutParameters(path: string): string {
+  return path.split('/').map((s) => s.split(';')[0]!).join('/')
+}
+
+/** The bytes of a path, one character each. The engine compares bytes, and an
+ *  escape may hold one that is no character by itself. */
+function byteLength(path: string): number {
+  return new TextEncoder().encode(path).length
+}
+
+function pathBytes(path: string): string {
+  return Array.from(new TextEncoder().encode(path), (b) => String.fromCharCode(b)).join('')
+}
+
+/** Undoes one round of percent encoding, leaving what is not an escape. */
+function decodePath(bytes: string): string {
+  return bytes.replace(/%([0-9a-fA-F]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+}
+
 function whyString(w: Why): string {
   let out: string
   switch (w.host) {
@@ -396,7 +536,7 @@ function whyString(w: Why): string {
   return out
 }
 
-function matchRule(c: Compiled, n: Normalized): Why | null {
+function matchRule(c: Compiled, n: Normalized, respelled: boolean, bytes = respelled): Why | { near: string } | null {
   if (c.port !== 0 && c.port !== n.port) return null
 
   const w: Why = { host: 'any' }
@@ -434,8 +574,14 @@ function matchRule(c: Compiled, n: Normalized): Why | null {
   }
 
   if (c.paths.length > 0) {
-    const matched = c.paths.find((p) => pathMatches(n.path, p))
-    if (matched === undefined) return null
+    const matched =
+      c.paths.find((p) => pathMatches(n.path, bytes ? pathBytes(p) : p)) ??
+      (respelled ? c.respelled.find((p) => pathMatches(n.path, p.reading))?.rule : undefined)
+    if (matched === undefined) {
+      const path = lowerASCII(bytes ? n.path : pathBytes(n.path))
+      const near = c.lowered.find((p) => (respelled || !p.odd) && pathMatches(path, p.reading))
+      return near ? { near: near.rule } : null
+    }
     w.path = matched
   }
   return w
@@ -474,14 +620,81 @@ export class PolicyEngine {
     this.rules.sort((a, b) =>
       a.specificity !== b.specificity ? b.specificity - a.specificity : a.index - b.index,
     )
+    this.rules.forEach((c, i) => {
+      if (c.paths.length === 0) return
+      const lowest = rankAt(c, c.paths[c.paths.length - 1]!)
+      c.rivals = this.rules.slice(i + 1).filter((l) => l.paths.length > 0 && l.specificity > lowest)
+    })
   }
 
   evaluate(req: Request): Decision {
     const n = normalize(req)
+    if (!this.unusual(n)) return this.decide(n, false).decision
+
+    // Every reading of the path is decided. One rule for all of them decides;
+    // more than one is a refusal, because nothing here can know which reading
+    // the service takes.
+    const sent = pathBytes(n.path)
+    const { readings, complete } = pathReadings(sent)
+    // The first reading only decodes and is decided as an ordinary path is, so a rule
+    // for /bucket//key does not open /bucket/key, which nobody wrote.
+    const decided = readings.map((path, i) => this.decide({ ...n, path }, i > 0, true))
+    const first = decided[0]!
+    const other = decided.find((d) => d.rule !== first.rule)
+    if (decided.every((d) => d.decision.mode === 'block') || (!other && complete)) {
+      const near = decided.find((d) => d.near)?.near
+      return near ? nearDecision(near, sent) : first.decision
+    }
+    const why = other
+      ? `can be read in more than one way, and the readings fall under different rules: ${first.name} and ${other.name}`
+      : 'has more readings than can be checked'
+    const ruleHost = first.decision.ruleHost || (other?.decision.ruleHost ?? '')
+    return {
+      mode: 'block', ruleHost,
+      rateLimit: '', credential: '', fixtures: '', webhookPath: '', emulator: '',
+      matched: ruleHost !== '', allowed: false,
+      reason:
+        `The path ${quotePath(sent)} ${why}. It is refused, because the service may read it another ` +
+        `way than the rules do. Send it in its plain form, such as ${quotePath(plainPath(sent))}.`,
+    }
+  }
+
+  /** Whether how the path is written can matter to the decision: only for a host and
+   *  port that a rule with a path fits. */
+  private unusual(n: Normalized): boolean {
+    if (ordinaryPath(n.path)) return false
+    return this.rules.some((c) => c.paths.length > 0 && matchRule({ ...c, paths: [], methods: null }, n, false) !== null)
+  }
+
+  private decide(n: Normalized, respelled: boolean, bytes = false): { decision: Decision; rule: Compiled | null; name: string; near?: Near } {
+    // The highest ranked rule that only letter case keeps from the request, and the
+    // strictest of several: the one a service that ignores letter case would be under.
+    let near: Near | undefined
+    const consider = (rule: Compiled, path: string) => {
+      const rank = rankAt(rule, path)
+      if (!near || rank > near.rank || (rank === near.rank && reach(rule.rule.mode) < reach(near.rule.rule.mode))) {
+        near = { rule, path, rank }
+      }
+    }
+    // A path at least as long as the near one names the request itself.
+    const refuses = (mode: Mode, matched: string): Near | undefined =>
+      near && byteLength(matched) < byteLength(near.path) && reach(near.rule.rule.mode) < reach(mode)
+        ? near : undefined
     for (const c of this.rules) {
-      const w = matchRule(c, n)
+      const w = matchRule(c, n, respelled, bytes)
       if (w === null) continue
-      return {
+      if ('near' in w) {
+        consider(c, w.near)
+        continue
+      }
+      for (const later of c.rivals) {
+        const l = matchRule(later, n, respelled, bytes)
+        if (l !== null && 'near' in l) consider(later, l.near)
+      }
+      const stricter = refuses(c.rule.mode, w.path ?? '')
+      if (stricter) return refuseNear(stricter, c, n.path, bytes)
+      const path = w.path ? ` with the path ${w.path}` : ''
+      return { rule: c, name: `the rule for ${c.rule.host}${path} (${c.rule.mode})`, decision: {
         mode: c.rule.mode,
         ruleHost: c.rule.host,
         rateLimit: c.rule.rate_limit ?? '',
@@ -492,16 +705,18 @@ export class PolicyEngine {
         matched: true,
         allowed: c.rule.mode === 'allow' || c.rule.mode === 'sandbox',
         reason: ruleReason(c.rule, w),
-      }
+      } }
     }
-    return {
+    const stricter = refuses(this.fallback, '')
+    if (stricter) return refuseNear(stricter, null, n.path, bytes)
+    return { rule: null, name: `the default (${this.fallback})`, decision: {
       mode: this.fallback,
       ruleHost: '',
       rateLimit: '', credential: '', fixtures: '', webhookPath: '', emulator: '',
       matched: false,
       allowed: this.fallback === 'allow' || this.fallback === 'sandbox',
       reason: defaultReason(this.fallback, n.host),
-    }
+    } }
   }
 
   /**
@@ -512,11 +727,16 @@ export class PolicyEngine {
    */
   explain(req: Request): { decision: Decision; chain: Match[] } {
     const n = normalize(req)
+    const unusual = this.unusual(n)
+    const paths = unusual ? pathReadings(pathBytes(n.path)).readings : [n.path]
     const chain: Match[] = []
     for (const c of this.rules) {
-      const w = matchRule(c, n)
-      if (w === null) continue
-      chain.push({ rule: c.rule, index: c.index, specificity: c.specificity, why: whyString(w) })
+      for (const [i, path] of paths.entries()) {
+        const w = matchRule(c, { ...n, path }, unusual && i > 0, unusual)
+        if (w === null || 'near' in w) continue
+        chain.push({ rule: c.rule, index: c.index, specificity: c.specificity, why: whyString(w) })
+        break
+      }
     }
     return { decision: this.evaluate(req), chain }
   }
@@ -560,6 +780,26 @@ export class PolicyEngine {
       if (c.paths.length > 0 || c.methods !== null || inspectMode(c.rule.mode)) return true
     }
     return false
+  }
+}
+
+interface Near { rule: Compiled; path: string; rank: number }
+
+function refuseNear(near: Near, winner: Compiled | null, path: string, bytes: boolean) {
+  return { rule: winner, name: `the rule for ${near.rule.rule.host} (block)`, near, decision: nearDecision(near, bytes ? path : pathBytes(path)) }
+}
+
+/** The refusal of a path that only letter case keeps from a stricter rule. */
+function nearDecision(near: Near, sent: string): Decision {
+  const { host, mode } = near.rule.rule
+  return {
+    mode: 'block', ruleHost: host,
+    rateLimit: '', credential: '', fixtures: '', webhookPath: '', emulator: '',
+    matched: true, allowed: false,
+    reason:
+      `The path ${quotePath(sent)} differs only in letter case from ${quotePath(pathBytes(near.path))}, ` +
+      `which the rule for ${host} sets to ${mode}. It is refused, because many services do not tell ` +
+      `the two apart. If they are different paths there, name this one in a rule of its own.`,
   }
 }
 

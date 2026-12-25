@@ -726,7 +726,9 @@ All traffic leaves through a network proxy that applies these rules.
 | ` + "`" + `synth` + "`" + ` | A model makes up an answer, for an API with no sandbox and no fixture. Workflows that use it report ` + "`" + `unverified` + "`" + `. |
 
 With ` + "`" + `sandbox` + "`" + `, your app only holds a placeholder. The proxy replaces it with the
-key that ` + "`" + `credential` + "`" + ` names. ` + "`" + `sandbox` + "`" + ` and ` + "`" + `emulate` + "`" + ` need a rule of their own and
+key that ` + "`" + `credential` + "`" + ` names. A websocket is refused under ` + "`" + `sandbox` + "`" + `, because the proxy
+does not read what is sent inside one. Under ` + "`" + `allow` + "`" + ` it is passed on, and the log and the
+report say that its inside was not looked at. ` + "`" + `sandbox` + "`" + ` and ` + "`" + `emulate` + "`" + ` need a rule of their own and
 are refused as the default.
 
 ## Check a rule
@@ -762,9 +764,9 @@ always has the reason. Add a rule if your app needs that API. Leaving analytics 
     - host: api.github.com
       mode: allow
       methods: [GET]
-      paths: ["/repos/*/issues*"]
+      paths: ["/repos/acme"]
       rate_limit: 10/s
-      note: "reading issues only"
+      note: "reading our own repositories only"
 ` + "`" + "`" + "`" + `
 
 | Setting | What it does |
@@ -780,6 +782,41 @@ always has the reason. Add a rule if your app needs that API. Leaving analytics 
 | ` + "`" + `record` + "`" + ` | ` + "`" + `true` + "`" + ` keeps a sanitized copy of each real response, for ` + "`" + `allow` + "`" + ` and ` + "`" + `sandbox` + "`" + `. ` + "`" + `af net record` + "`" + ` turns them into fixtures. Off by default. |
 | ` + "`" + `note` + "`" + ` | Why the rule exists. |
 
+## Matching a path
+
+A path in ` + "`" + `paths` + "`" + ` covers that path and everything under it. ` + "`" + `/v1/charges` + "`" + ` covers
+` + "`" + `/v1/charges/ch_1` + "`" + ` and not ` + "`" + `/v1/chargesheet` + "`" + `. A star has no special meaning here.
+
+The same path can be written in several ways, for example with a doubled slash, ` + "`" + `..` + "`" + `
+or percent encoding, and services read them differently. The proxy looks at every way
+a service could read the path. If they all fall under the same rule, that rule
+decides, so a storage key with a doubled slash works as usual.
+
+If they fall under different rules, the request is refused, because the proxy cannot
+know which way the service takes. The refusal names the path, both rules and a plain
+spelling to send instead:
+
+` + "`" + "`" + "`" + `
+The path //v1/charges can be read in more than one way, and the readings fall under
+different rules: the rule for api.example.com (allow) and the rule for api.example.com
+with the path /v1/charges (mock). [...] Send it in its plain form, such as /v1/charges.
+` + "`" + "`" + "`" + `
+
+This is most often a client whose base address ends in a slash. A host whose rules
+name no path is not affected. A request that is let through is sent on unchanged.
+
+An address with no slash before its path, such as ` + "`" + `https:v1/charges` + "`" + `, is answered with
+a 400 on every host, because each service makes its own path of it.
+
+Services also differ on letter case. A path that is only in another case than a rule's
+path does not fall under that rule. If the rule is stricter than the one that does
+apply, the request is refused: with a rule that blocks ` + "`" + `/v1/charges` + "`" + `, ` + "`" + `/V1/charges` + "`" + ` is
+refused too. To use both as different paths, name each in a rule.
+
+Some services accept a header, such as ` + "`" + `X-Original-URL` + "`" + ` or ` + "`" + `X-HTTP-Method-Override` + "`" + `,
+that replaces the path or the method. A rule sees the path and the method of the
+request, and not those headers.
+
 ## Matching a host
 
 | Pattern | Matches |
@@ -793,6 +830,10 @@ always has the reason. Add a rule if your app needs that API. Leaving analytics 
 A star must be a whole label, so ` + "`" + `web-*.example.com` + "`" + ` is refused. A bare ` + "`" + `*` + "`" + ` works
 only with ` + "`" + `block` + "`" + `. So does a pattern such as ` + "`" + `*.com` + "`" + ` or ` + "`" + `*.co.uk` + "`" + `, which would
 cover names anybody can register.
+
+Write a name with other letters in its ` + "`" + `xn--` + "`" + ` form, which is what clients send.
+A rule written with the letters is refused, and the error has the form to write. A request whose host is not a plain name or address is
+answered with a 400.
 
 The most specific rule wins, and order does not matter. An exact host beats a star
 in the middle, and that beats a star at the front. Between two patterns with a star

@@ -491,7 +491,7 @@ func TestCompile_SortsPathsLongestFirst(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"/v1/charges", "/v1", "/a"}, c.paths)
 
-	w, ok := c.matches("example.com", 443, "GET", "/v1/charges/ch_1")
+	w, ok := c.matches("example.com", 443, "GET", "/v1/charges/ch_1", false)
 	require.True(t, ok)
 	require.Contains(t, w.String(), "/v1/charges")
 }
@@ -502,7 +502,7 @@ func TestMatches_AZeroRuleMatchesNothing(t *testing.T) {
 	// reaches the engine. If one ever did, it must match nothing rather than
 	// fall through to matching everything.
 	var c compiled
-	_, ok := c.matches("example.com", 443, "GET", "/")
+	_, ok := c.matches("example.com", 443, "GET", "/", false)
 	require.False(t, ok)
 }
 

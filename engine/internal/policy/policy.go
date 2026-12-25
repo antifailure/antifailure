@@ -42,7 +42,9 @@ type Request struct {
 	Port int
 	// Method is the HTTP method, uppercase.
 	Method string
-	// Path is the request path, beginning with a slash.
+	// Path is the request path as it was sent, beginning with a slash and still
+	// percent encoded. Decoding it first would hide which slashes and semicolons
+	// the service sees.
 	Path string
 	// TLS reports whether the connection is encrypted, which decides the
 	// default port and appears in the decision for the audit trail.
@@ -120,6 +122,9 @@ type Decision struct {
 	scoped    scopeVerdict
 	scope     *compiledScope
 	overruled schema.Mode
+	// unclear is set when the path can be read in ways that fall under different
+	// rules, and the request is refused for that.
+	unclear *unclearPath
 }
 
 // scopeVerdict is what a platform scope said about a host.
@@ -145,8 +150,9 @@ const (
 //
 // A caller that renders the chain of matching rules needs it: when a scope
 // decided, the first rule in the chain did NOT, and marking it as the winner
-// would print an allow beside a refusal.
-func (d Decision) ScopeDecided() bool { return d.scoped != scopeSilent }
+// would print an allow beside a refusal. It is true as well for a path refused
+// because its readings fall under different rules, where no one rule decided.
+func (d Decision) ScopeDecided() bool { return d.scoped != scopeSilent || d.unclear != nil }
 
 // Matched reports whether a rule decided, rather than the default.
 func (d Decision) Matched() bool { return d.RuleHost != "" }
@@ -184,6 +190,9 @@ func (d Decision) Allowed() bool {
 // and most decisions are never printed. A blocked request is printed, and a
 // blocked request is exactly the one somebody needs a sentence for.
 func (d Decision) Reason() string {
+	if d.unclear != nil {
+		return d.unclear.reason()
+	}
 	if d.scoped != scopeSilent {
 		return d.scopeReason()
 	}
@@ -336,6 +345,9 @@ type Engine struct {
 	rules     []compiled
 	fallback  schema.Mode
 	allowIPv6 bool
+	// namesPaths is set when any rule names a path. Without one, how a path is
+	// written cannot change a decision and is never looked at.
+	namesPaths bool
 	// scopes confine the environment to its own tenant of a shared platform.
 	// Empty for every manifest whose database is not one, and then Evaluate
 	// does exactly what it did before scopes existed.
@@ -558,6 +570,18 @@ type compiled struct {
 	port int
 	// paths are the path prefixes, longest first.
 	paths []string
+	// respelled are the other readings of a rule's own path, for a rule that
+	// names an unusual one such as a storage key with a doubled slash. They are
+	// compared only with other readings of a request, so an ordinary request
+	// never matches a path nobody wrote.
+	respelled []respelledPath
+	// lowered are paths and respelled in lower case, for noticing a request that
+	// only letter case keeps from this rule.
+	lowered []respelledPath
+	// rivals are the rules further down that name a longer path than one of this
+	// rule's, which only a rule with several paths can have. It is ranked by its
+	// longest, and a request may match a shorter one.
+	rivals []int
 	// methods are the uppercase methods, or empty for any.
 	methods map[string]bool
 	// specificity ranks the rule before any request arrives.
@@ -606,6 +630,7 @@ func NewScoped(e *schema.Egress, scopes []Scope) (*Engine, error) {
 			return nil, fmt.Errorf("policy: rule %d for %q: %w", i, ruleHostForMessage(r.Host), err)
 		}
 		eng.rules = append(eng.rules, c)
+		eng.namesPaths = eng.namesPaths || len(c.paths) > 0
 	}
 	// Sorted once so that evaluation is a scan rather than a sort. Ties break
 	// on the manifest index, so the earlier rule wins and the outcome does not
@@ -616,6 +641,15 @@ func NewScoped(e *schema.Egress, scopes []Scope) (*Engine, error) {
 		}
 		return eng.rules[a].index < eng.rules[b].index
 	})
+	for i := range eng.rules {
+		c := &eng.rules[i]
+		for j := i + 1; j < len(eng.rules); j++ {
+			later := &eng.rules[j]
+			if len(c.paths) > 0 && len(later.paths) > 0 && later.specificity > c.rankAt(c.paths[len(c.paths)-1]) {
+				c.rivals = append(c.rivals, j)
+			}
+		}
+	}
 	return eng, nil
 }
 
@@ -943,6 +977,28 @@ func compile(r schema.EgressRule, index int) (compiled, error) {
 	// Longest first, so the most specific path in a rule decides the match and
 	// reports the right specificity.
 	sort.Slice(c.paths, func(a, b int) bool { return len(c.paths[a]) > len(c.paths[b]) })
+	for _, p := range c.paths {
+		if ordinaryPath(p) {
+			continue
+		}
+		// A rule may name its path encoded. The service decodes it, so an ordinary
+		// request for the decoded path is the one the rule means.
+		if decoded := decodePath(p); decoded != p {
+			c.paths = append(c.paths, decoded)
+		}
+		readings, _ := pathReadings(p)
+		for _, reading := range readings {
+			c.respelled = append(c.respelled, respelledPath{reading: reading, rule: p, odd: true})
+		}
+	}
+	// Again, because a decoded form is shorter than the path it stands for.
+	sort.SliceStable(c.paths, func(a, b int) bool { return len(c.paths[a]) > len(c.paths[b]) })
+	for _, p := range c.paths {
+		c.lowered = append(c.lowered, respelledPath{reading: lowerASCII(p), rule: p})
+	}
+	for _, p := range c.respelled {
+		c.lowered = append(c.lowered, respelledPath{reading: lowerASCII(p.reading), rule: p.rule, odd: true})
+	}
 
 	if len(r.Methods) > 0 {
 		c.methods = make(map[string]bool, len(r.Methods))
@@ -1052,6 +1108,9 @@ func matchStarLabels(labels []string, anyPrefix bool, host string) bool {
 	return true
 }
 
+// perPathChar is what one more byte of a path adds to a rule's rank.
+const perPathChar = 1 << 2
+
 // specificityOf ranks a rule.
 //
 // The weights are chosen so that no combination of weaker signals can outrank
@@ -1065,7 +1124,6 @@ func specificityOf(c compiled) int {
 		wildcardHost = 1 << 12
 		labelledHost = 1 << 16
 		anyHost      = 0
-		perPathChar  = 1 << 2
 		hasMethod    = 1 << 10
 		hasPort      = 1 << 11
 	)
@@ -1138,8 +1196,135 @@ func normalize(req Request) (host string, port int, method, path string) {
 // so the first rule that matches is the one that decides and the scan stops
 // there. Nothing is allocated: the reason is a method, and the full chain of
 // matching rules is Explain's job.
-func (e *Engine) Evaluate(req Request) Decision {
+//
+// A path that can be read in more than one way is decided for each of them. That
+// is the only case that allocates.
+func (e *Engine) Evaluate(req Request) (d Decision) {
 	host, port, method, path := normalize(req)
+	if e.namesPaths && !ordinaryPath(path) && e.namesPathsOf(host, port) {
+		return e.evaluateReadings(host, port, method, path)
+	}
+	e.evaluate(&d, host, port, method, path, false)
+	return d
+}
+
+// namesPathsOf reports whether a rule that fits this host and port names a path. How a
+// path is written says nothing about any other host.
+func (e *Engine) namesPathsOf(host string, port int) bool {
+	for i := range e.rules {
+		if c := &e.rules[i]; len(c.paths) > 0 && c.matchesHost(host, port) {
+			return true
+		}
+	}
+	return false
+}
+
+// evaluateReadings decides a path that services read in different ways.
+//
+// When every reading leads to the same rule, that rule decides, which is the case
+// for a storage key with a doubled slash. When they do not, nothing here can know
+// which one the service will take, so the request is refused. Choosing one, even
+// the strictest, would leave a choice for somebody to steer.
+//
+// The first reading only decodes, and is decided as an ordinary path is. A rule for
+// /bucket//key is found by it for that key, and does not open /bucket/key, which nobody
+// wrote. The other readings are compared with the readings of a rule's own path too.
+func (e *Engine) evaluateReadings(host string, port int, method, path string) Decision {
+	readings, complete := pathReadings(path)
+	var first, other Decision
+	rule := e.evaluate(&first, host, port, method, readings[0], false)
+	differ, open := false, first.Mode != schema.ModeBlock
+	// The first reading that only letter case keeps from a stricter rule, if any is.
+	near := first
+	for _, reading := range readings[1:] {
+		var d Decision
+		r := e.evaluate(&d, host, port, method, reading, true)
+		open = open || d.Mode != schema.ModeBlock
+		if near.unclear == nil && d.unclear != nil {
+			near = d
+		}
+		if r != rule && !differ {
+			differ, other = true, d
+		}
+	}
+	if !open || (!differ && complete) {
+		if near.unclear != nil {
+			near.unclear.sent = path
+		}
+		return near
+	}
+	u := &unclearPath{sent: path, plain: plainPath(path)}
+	refused := Decision{Mode: schema.ModeBlock, RuleHost: first.RuleHost, host: host, unclear: u}
+	if differ {
+		u.one, u.other = first.ruleName(), other.ruleName()
+		if refused.RuleHost == "" {
+			refused.RuleHost = other.RuleHost
+		}
+	}
+	return refused
+}
+
+// unclearPath is what a refusal of an ambiguous path has to say.
+type unclearPath struct {
+	sent, plain string
+	// one and other name two rules the readings fall under. Both are empty when
+	// there were too many readings to look at.
+	one, other string
+	// nearRule is set when only letter case keeps the path from a stricter rule,
+	// with that rule's path and mode.
+	nearRule, nearPath string
+	nearMode           schema.Mode
+}
+
+// reach orders the modes by how much of a request leaves the environment, so less is
+// stricter.
+func reach(m schema.Mode) int {
+	switch m {
+	case schema.ModeAllow:
+		return 4
+	case schema.ModeSandbox:
+		return 3
+	case schema.ModeSynth:
+		return 2
+	case schema.ModeCapture, schema.ModeMock, schema.ModeEmulate:
+		return 1
+	}
+	return 0
+}
+
+func (u *unclearPath) reason() string {
+	if u.nearRule != "" {
+		return "The path " + QuotePath(u.sent) + " differs only in letter case from " + QuotePath(u.nearPath) +
+			", which the rule for " + u.nearRule + " sets to " + string(u.nearMode) +
+			". It is refused, because many services do not tell the two apart. " +
+			"If they are different paths there, name this one in a rule of its own."
+	}
+	why := "has more readings than can be checked"
+	if u.one != "" {
+		why = "can be read in more than one way, and the readings fall under different rules: " +
+			u.one + " and " + u.other
+	}
+	return "The path " + QuotePath(u.sent) + " " + why +
+		". It is refused, because the service may read it another way than the rules do. " +
+		"Send it in its plain form, such as " + QuotePath(u.plain) + "."
+}
+
+// ruleName names what decided, for a sentence that names two of them.
+func (d Decision) ruleName() string {
+	mode := " (" + string(d.Mode) + ")"
+	switch {
+	case d.RuleHost == "":
+		return "the default" + mode
+	case d.why.path != "":
+		return "the rule for " + d.RuleHost + " with the path " + d.why.path + mode
+	}
+	return "the rule for " + d.RuleHost + mode
+}
+
+// evaluate decides one reading of a path into d, and returns which rule decided, or
+// -1 when none did. It fills d in place because a Decision is
+// large and one more copy of it shows in the benchmark.
+func (e *Engine) evaluate(d *Decision, host string, port int, method, path string, respelled bool) int {
 
 	// Nothing here runs for an engine with no scope, which is every
 	// environment whose database is not on a shared platform.
@@ -1149,11 +1334,30 @@ func (e *Engine) Evaluate(req Request) Decision {
 		scope, verdict = e.scopeFor(host)
 	}
 
+	var near nearRule
 	for i := range e.rules {
 		c := &e.rules[i]
-		why, ok := c.matches(host, port, method, path)
+		why, ok := c.matches(host, port, method, path, respelled)
 		if !ok {
+			// Set only by a rule that failed on its path alone.
+			if why.path != "" {
+				near.consider(c, why.path, verdict)
+			}
 			continue
+		}
+		for _, j := range c.rivals {
+			later := &e.rules[j]
+			if w, ok := later.matches(host, port, method, path, respelled); !ok && w.path != "" {
+				near.consider(later, w.path, verdict)
+			}
+		}
+		if verdict == scopeOwn && c.hostExact == "" {
+			// The scope allows it and not this rule, whatever path it names.
+			if near.refuses(d, schema.ModeAllow, "", host, path) {
+				return i
+			}
+		} else if near.refuses(d, c.rule.Mode, why.path, host, path) {
+			return i
 		}
 		// A scope gives way to exactly one kind of rule: one that names this
 		// host and no other. The rules are sorted most specific first and an
@@ -1164,14 +1368,16 @@ func (e *Engine) Evaluate(req Request) Decision {
 		// somebody choosing this one.
 		if verdict != scopeSilent && c.hostExact == "" {
 			if verdict == scopeOwn {
-				return Decision{Mode: schema.ModeAllow, host: host, scoped: scopeOwn, scope: scope}
+				*d = Decision{Mode: schema.ModeAllow, host: host, scoped: scopeOwn, scope: scope}
+				return i
 			}
-			return Decision{
+			*d = Decision{
 				Mode: schema.ModeBlock, RuleHost: c.rule.Host, host: host,
 				scoped: verdict, scope: scope, overruled: c.rule.Mode,
 			}
+			return i
 		}
-		return Decision{
+		*d = Decision{
 			Mode:        c.rule.Mode,
 			RuleHost:    c.rule.Host,
 			RateLimit:   c.rule.RateLimit,
@@ -1185,21 +1391,76 @@ func (e *Engine) Evaluate(req Request) Decision {
 			note:        c.rule.Note,
 			namesHost:   c.namesHost,
 		}
+		return i
+	}
+	mode := e.fallback
+	switch verdict {
+	case scopeOwn:
+		mode = schema.ModeAllow
+	case scopeForeign, scopeShared:
+		mode = schema.ModeBlock
+	}
+	if near.refuses(d, mode, "", host, path) {
+		return -1
 	}
 	switch verdict {
 	case scopeOwn:
 		// No rule is needed for the environment's own project, and a manifest
 		// with no egress section at all still reaches it.
-		return Decision{Mode: schema.ModeAllow, host: host, scoped: scopeOwn, scope: scope}
+		*d = Decision{Mode: schema.ModeAllow, host: host, scoped: scopeOwn, scope: scope}
+		return -1
 	case scopeForeign, scopeShared:
 		// The default does not open another tenant's project either. A
 		// default of allow is the widest wildcard there is.
-		return Decision{
+		*d = Decision{
 			Mode: schema.ModeBlock, host: host,
 			scoped: verdict, scope: scope, overruled: e.fallback,
 		}
+		return -1
 	}
-	return Decision{Mode: e.fallback, host: host}
+	*d = Decision{Mode: e.fallback, host: host}
+	return -1
+}
+
+// rankAt is what a rule ranks at for a request that falls under one of its paths, which
+// for a rule with several is less than its specificity.
+func (c *compiled) rankAt(path string) int {
+	if len(c.paths) == 0 {
+		return c.specificity
+	}
+	return c.specificity - perPathChar*(len(c.paths[0])-len(path))
+}
+
+// nearRule is the highest ranked rule that only letter case keeps from a request, and
+// the strictest of several.
+type nearRule struct {
+	rule *compiled
+	path string
+	rank int
+}
+
+func (n *nearRule) consider(c *compiled, path string, verdict scopeVerdict) {
+	// On a shared platform only a rule that names the host has a say about it.
+	if verdict != scopeSilent && c.hostExact == "" {
+		return
+	}
+	rank := c.rankAt(path)
+	if n.rule == nil || rank > n.rank || (rank == n.rank && reach(c.rule.Mode) < reach(n.rule.rule.Mode)) {
+		n.rule, n.path, n.rank = c, path, rank
+	}
+}
+
+// refuses fills d and reports true when a service that ignores letter case would put the
+// request under a stricter rule than the one about to decide it, given by its mode and the
+// path that matched. A path at least as long as the near one names the request itself, so
+// that one is not refused.
+func (n *nearRule) refuses(d *Decision, mode schema.Mode, matched, host, path string) bool {
+	if n.rule == nil || len(matched) >= len(n.path) || reach(n.rule.rule.Mode) >= reach(mode) {
+		return false
+	}
+	*d = Decision{Mode: schema.ModeBlock, RuleHost: n.rule.rule.Host, host: host, unclear: &unclearPath{
+		sent: path, nearRule: n.rule.rule.Host, nearPath: n.path, nearMode: n.rule.rule.Mode}}
+	return true
 }
 
 // Explain returns the decision together with every rule that matched, most
@@ -1210,22 +1471,28 @@ func (e *Engine) Evaluate(req Request) Decision {
 // mysterious when you can only see the one that won.
 func (e *Engine) Explain(req Request) (Decision, []Match) {
 	host, port, method, path := normalize(req)
+	d := e.Evaluate(req)
+	paths, unusual := []string{path}, e.namesPaths && !ordinaryPath(path) && e.namesPathsOf(host, port)
+	if unusual {
+		paths, _ = pathReadings(path)
+	}
 
 	var chain []Match
 	for i := range e.rules {
 		c := &e.rules[i]
-		why, ok := c.matches(host, port, method, path)
-		if !ok {
-			continue
+		for i, reading := range paths {
+			if why, ok := c.matches(host, port, method, reading, unusual && i > 0); ok {
+				chain = append(chain, Match{
+					Rule: c.rule, Index: c.index, Specificity: c.specificity, Why: why.String(),
+				})
+				break
+			}
 		}
-		chain = append(chain, Match{
-			Rule: c.rule, Index: c.index, Specificity: c.specificity, Why: why.String(),
-		})
 	}
-	return e.Evaluate(req), chain
+	return d, chain
 }
 
-func (c *compiled) matches(host string, port int, method, path string) (why, bool) {
+func (c *compiled) matches(host string, port int, method, path string, respelled bool) (why, bool) {
 	var w why
 	if c.port != 0 && c.port != port {
 		return w, false
@@ -1282,12 +1549,52 @@ func (c *compiled) matches(host string, port int, method, path string) (why, boo
 				break
 			}
 		}
+		if matched == "" && respelled {
+			for _, p := range c.respelled {
+				if pathMatches(path, p.reading) {
+					matched = p.rule
+					break
+				}
+			}
+		}
 		if matched == "" {
+			// Named although it did not match, so that the caller knows which path
+			// differs in letter case alone.
+			w.path = c.nearPath(path, respelled)
 			return w, false
 		}
 		w.path = matched
 	}
 	return w, true
+}
+
+// nearPath returns the path of this rule that a request is under when letter case is
+// ignored, or nothing.
+func (c *compiled) nearPath(path string, respelled bool) string {
+	path = lowerASCII(path)
+	for _, p := range c.lowered {
+		if (respelled || !p.odd) && pathMatches(path, p.reading) {
+			return p.rule
+		}
+	}
+	return ""
+}
+
+// lowerASCII lowers the letters every service agrees on, and allocates nothing for a
+// path that has no capitals.
+func lowerASCII(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			b := []byte(s)
+			for ; i < len(b); i++ {
+				if b[i] >= 'A' && b[i] <= 'Z' {
+					b[i] += 'a' - 'A'
+				}
+			}
+			return string(b)
+		}
+	}
+	return s
 }
 
 // pathMatches reports whether a request path is under a prefix.
@@ -1300,10 +1607,237 @@ func pathMatches(path, prefix string) bool {
 		return true
 	}
 	prefix = strings.TrimSuffix(prefix, "/")
-	if path == prefix {
-		return true
+	if !strings.HasPrefix(path, prefix) {
+		return false
 	}
-	return strings.HasPrefix(path, prefix+"/")
+	return len(path) == len(prefix) || path[len(prefix)] == '/'
+}
+
+// respelledPath is one reading of a path a rule names, and the path as written.
+type respelledPath struct {
+	reading, rule string
+	// odd marks a reading of an unusual path, which is compared only with the
+	// readings of a request.
+	odd bool
+}
+
+// ordinaryPath reports whether every server reads a path the same way: no doubled
+// slash, no dot segment, and none of the characters some servers decode, cut at
+// or take for a slash.
+func ordinaryPath(path string) bool {
+	for i := 0; i < len(path); i++ {
+		if !unusual[path[i]] {
+			continue
+		}
+		// A slash is unusual only after another, and a dot only when the segment it
+		// begins is a dot segment.
+		switch path[i] {
+		case '/':
+			if i == 0 || path[i-1] != '/' {
+				continue
+			}
+		case '.':
+			if i == 0 || path[i-1] != '/' {
+				continue
+			}
+			if segment, _, _ := strings.Cut(path[i:], "/"); segment != "." && segment != ".." {
+				continue
+			}
+		}
+		return false
+	}
+	return true
+}
+
+// unusual marks the characters ordinaryPath has to look at.
+var unusual = [256]bool{'%': true, ';': true, '\\': true, '/': true, '.': true, '?': true, '#': true}
+
+// maxPathDecodes is how many times over a path may be percent encoded and still be
+// read, and maxPathReadings how many readings are looked at. A path beyond either is
+// not one a client sends, and is refused rather than read in part.
+const (
+	maxPathDecodes  = 3
+	maxPathReadings = 128
+)
+
+// pathReadings are the ways a service might read a path, beginning with the one that
+// only decodes it, and whether that is all of them.
+//
+// Services differ in what they undo and in which order: they decode, some of them
+// twice because a proxy stands in front; they cut a segment at a semicolon; they take
+// a backslash for a slash; they end the path at a question mark or hash they decoded;
+// they take what follows two leading slashes for a host; they resolve dot segments
+// before or after merging slashes.
+// So each round applies all of these in every order, decodes once, and starts again.
+// The order matters, because a slash that is still encoded does not end a segment.
+//
+// It is for deciding only. A request is forwarded as it came, because a doubled slash
+// in a storage key is part of the key.
+func pathReadings(sent string) ([]string, bool) {
+	out := []string{decodePath(sent)}
+	level := rewritePaths([]string{sent})
+	for range maxPathDecodes {
+		var decoded []string
+		for _, p := range level {
+			decoded = appendNew(decoded, decodePath(p))
+		}
+		if len(level) >= maxPathReadings {
+			return out, false
+		}
+		level = rewritePaths(decoded)
+		for _, p := range level {
+			out = appendNew(out, p)
+		}
+		if len(out) >= maxPathReadings {
+			return out, false
+		}
+	}
+	for _, p := range level {
+		if decodePath(p) != p {
+			return out, false
+		}
+	}
+	return out, true
+}
+
+// rewritePaths adds everything that can be made of the paths without decoding.
+func rewritePaths(paths []string) []string {
+	out := append([]string(nil), paths...)
+	for i := 0; i < len(out) && len(out) < maxPathReadings; i++ {
+		p := out[i]
+		if strings.Contains(p, ";") {
+			out = appendNew(out, cutParameters(p))
+		}
+		if strings.Contains(p, "\\") {
+			out = appendNew(out, strings.ReplaceAll(p, "\\", "/"))
+		}
+		if strings.Contains(p, "//") {
+			out = appendNew(out, mergeSlashes(p))
+		}
+		if i := strings.IndexAny(p, "?#"); i >= 0 {
+			out = appendNew(out, p[:i])
+		}
+		if strings.HasPrefix(p, "//") {
+			out = appendNew(out, dropAuthority(p))
+		}
+		out = appendNew(out, resolvePath(p))
+	}
+	return out
+}
+
+// mergeSlashes makes one slash of several and leaves dot segments alone, as a router
+// that matches by prefix does.
+func mergeSlashes(path string) string {
+	var b strings.Builder
+	for i := 0; i < len(path); i++ {
+		if path[i] != '/' || i == 0 || path[i-1] != '/' {
+			b.WriteByte(path[i])
+		}
+	}
+	return b.String()
+}
+
+func appendNew(list []string, p string) []string {
+	for _, have := range list {
+		if have == p {
+			return list
+		}
+	}
+	return append(list, p)
+}
+
+// plainPath is the spelling a refusal suggests: everything unusual undone.
+func plainPath(path string) string {
+	for range maxPathDecodes {
+		path = decodePath(cutParameters(path))
+	}
+	path, _, _ = strings.Cut(path, "?")
+	path, _, _ = strings.Cut(path, "#")
+	return resolvePath(mergeSlashes(cutParameters(strings.ReplaceAll(path, "\\", "/"))))
+}
+
+// QuotePath prints a path in a sentence. What a request may put there is limited to
+// the characters a path has, and to a length somebody reads.
+func QuotePath(path string) string {
+	const longest = 200
+	var b strings.Builder
+	for i := 0; i < len(path); i++ {
+		if b.Len() >= longest {
+			b.WriteString("...")
+			break
+		}
+		c := path[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			strings.IndexByte("/%-._~!$&'()*+,;=:@", c) >= 0 {
+			b.WriteByte(c)
+			continue
+		}
+		fmt.Fprintf(&b, "%%%02X", c)
+	}
+	return b.String()
+}
+
+// dropAuthority reads a path that begins with two slashes as an address that begins
+// with a host, as JavaScript's new URL(path, base) does.
+func dropAuthority(path string) string {
+	path = strings.TrimLeft(path, "/")
+	i := strings.IndexByte(path, '/')
+	if i < 0 {
+		return "/"
+	}
+	return path[i:]
+}
+
+// resolvePath resolves dot segments as RFC 3986 has it: ".." removes an empty segment
+// too, and the empty ones that are left stay, so "/.//host/v1" becomes "//host/v1" and is
+// read once more. Applied after mergeSlashes it does what path.Clean and most servers do.
+func resolvePath(path string) string {
+	var kept []string
+	for _, segment := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
+		switch segment {
+		case ".":
+		case "..":
+			if len(kept) > 0 {
+				kept = kept[:len(kept)-1]
+			}
+		default:
+			kept = append(kept, segment)
+		}
+	}
+	return "/" + strings.Join(kept, "/")
+}
+
+// cutParameters drops what follows a semicolon in each segment.
+func cutParameters(path string) string {
+	if !strings.Contains(path, ";") {
+		return path
+	}
+	segments := strings.Split(path, "/")
+	for i, segment := range segments {
+		segments[i], _, _ = strings.Cut(segment, ";")
+	}
+	return strings.Join(segments, "/")
+}
+
+// decodePath undoes one round of percent encoding. An escape that is not one is
+// left as it is, because a server that refuses the request does no harm and one
+// that carries on reads the rest.
+func decodePath(path string) string {
+	if !strings.Contains(path, "%") {
+		return path
+	}
+	var b strings.Builder
+	for i := 0; i < len(path); i++ {
+		if path[i] == '%' && i+2 < len(path) {
+			if n, err := strconv.ParseUint(path[i+1:i+3], 16, 8); err == nil {
+				b.WriteByte(byte(n))
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(path[i])
+	}
+	return b.String()
 }
 
 // AllowsIPv6 reports whether the environment may open IPv6 connections.

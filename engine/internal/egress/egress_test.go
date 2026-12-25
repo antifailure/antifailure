@@ -164,3 +164,19 @@ func TestObserve_NamesTheHostsNothingLookedInside(t *testing.T) {
 	require.Equal(t, []string{"af.servicebus.windows.net"}, c.StreamHosts,
 		"the broker connected to twice is named once, and the HTTPS host is not named at all")
 }
+
+func TestSummarise_NamesTheWebsocketsNobodyLookedInside(t *testing.T) {
+	t.Parallel()
+	e := egress.Summarise([]local.Decision{
+		{Host: "b.example", Mode: "allow", Allowed: true, Status: 101},
+		{Host: "a.example", Mode: "allow", Allowed: true, Status: 101},
+		{Host: "a.example", Mode: "allow", Allowed: true, Status: 101},
+		{Host: "c.example", Mode: "allow", Allowed: true, Status: 200},
+		{Host: "d.example", Mode: "block", Status: 101},
+	})
+	require.Equal(t, 3, e.Sockets)
+	require.Equal(t, []string{"a.example", "b.example"}, e.SocketHosts)
+	md := report.Run{Egress: e}.Markdown()
+	require.Contains(t, md, "3 websockets were opened to a.example, b.example. What was sent inside was not looked at.")
+	require.NotContains(t, report.Run{Egress: egress.Summarise(nil)}.Markdown(), "websocket")
+}

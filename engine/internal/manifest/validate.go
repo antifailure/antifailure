@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"golang.org/x/net/idna"
 	"gopkg.in/yaml.v3"
 
 	"github.com/antifailure/antifailure/engine/internal/check"
@@ -1161,10 +1162,14 @@ func (v *validator) egress(m *schema.Manifest) {
 		base := fmt.Sprintf("egress.rules[%d]", i)
 
 		if !validHostPattern(r.Host) {
+			hint := "Use a hostname, an IP address, or a wildcard such as *.example.com."
+			if plain := asciiHostPattern(r.Host); plain != "" {
+				hint = "Write it as " + plain + ", which is how a client sends this name."
+			}
 			v.add(base+".host",
 				// Redacted for the reason the build allow list is.
 				fmt.Sprintf("The host %q is not a valid hostname, address, or wildcard.", secret.RedactURL(r.Host)),
-				"Use a hostname, an IP address, or a wildcard such as *.example.com.")
+				hint)
 		}
 		if r.Host == "*" && r.Mode != schema.ModeBlock {
 			v.add(base+".host",
@@ -3353,6 +3358,23 @@ func ParseRate(s string) (count int, unit string, err error) {
 		return 0, "", fmt.Errorf("the unit must be s, m, or h")
 	}
 	return n, unit, nil
+}
+
+// asciiHostPattern is a host pattern with other letters in the form a client sends it in,
+// or nothing when there is no such form.
+func asciiHostPattern(h string) string {
+	star, port := "", ""
+	if rest, ok := strings.CutPrefix(h, "*."); ok {
+		star, h = "*.", rest
+	}
+	if i := strings.LastIndexByte(h, ':'); i >= 0 {
+		h, port = h[:i], h[i:]
+	}
+	plain, err := idna.Lookup.ToASCII(h)
+	if err != nil || plain == h || !validHostPattern(star+plain+port) {
+		return ""
+	}
+	return star + plain + port
 }
 
 // validHostPattern accepts a hostname, an IP address, or a leading wildcard.

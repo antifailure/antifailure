@@ -133,8 +133,8 @@ func sendEmulated(t *testing.T, s *sidecar, req *http.Request) answer {
 	go func() {
 		defer close(done)
 		defer func() { _ = server.Close() }()
-		host, _ := splitHostPort(req.Host, 443)
-		s.serveInspected(server, req, host)
+		host, _, _, _ := plainHost(req.Host, 443)
+		s.serveRequest(server, bufio.NewReader(server), req, host, door{port: 443, tls: true, via: "inspect"})
 	}()
 
 	_ = client.SetReadDeadline(time.Now().Add(20 * time.Second))
