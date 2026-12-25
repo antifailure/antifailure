@@ -105,7 +105,14 @@ func main() {
 	dialTarget := flag.String("dial", "", "connect once to this host and port on the environment's own network, and report whether anything is listening")
 	dialTimeout := flag.Duration("dial-timeout", dialDefaultTimeout, "how long the -dial attempt waits")
 	evidenceStatus := flag.Bool("evidence-status", false, "read the running sidecar evidence watermark over its private control socket")
+	browser := flag.Bool("browser", false, "carry one connection of the test browser's, on standard input and output, to the running sidecar")
 	flag.Parse()
+	if *browser {
+		if err := browserMode(browserSocket, os.Stdin, os.Stdout); err != nil {
+			log.Fatalf("af-proxy browser: %v", err)
+		}
+		return
+	}
 	if *evidenceStatus {
 		if err := evidenceStatusMode(os.Stdout); err != nil {
 			log.Fatalf("af-proxy evidence unavailable: %v", err)
@@ -215,6 +222,14 @@ func main() {
 			log.Fatalf("af-proxy: %v", caErr)
 		}
 		p.ca = ca
+	}
+
+	// Without it the browser reaches nothing outside, which the engine reports, and
+	// the services are not affected.
+	if fromBrowser, bErr := p.serveBrowser(browserSocket); bErr != nil {
+		p.emit(record{Event: "browser_unavailable", Reason: bErr.Error()})
+	} else {
+		defer func() { _ = fromBrowser.Close() }()
 	}
 
 	self, err := addressInside(cfg.Subnet)
@@ -448,9 +463,17 @@ type record struct {
 	// Recorded rather than assumed away, so a reader can tell the difference
 	// between a rule that matched and a rule that could only half apply.
 	HostOnly bool `json:"host_only,omitempty"`
+	// Browser marks a request of the test browser's. Everything else is a service's.
+	Browser bool `json:"browser,omitempty"`
+	// Credential says whether a page carried a credential of its own under a sandbox
+	// rule: yes, no, or unknown. Never which. See pagecredential.go.
+	Credential string `json:"credential,omitempty"`
 }
 
 type proxy struct {
+	// parent is set on the proxy the test browser meets, and owns the log and the
+	// count of work both share. See forBrowser.
+	parent *proxy
 	engine *policy.Engine
 	envID  string
 	out    *json.Encoder
@@ -511,6 +534,11 @@ type proxy struct {
 }
 
 func (p *proxy) emit(r record) {
+	if p.parent != nil {
+		r.Browser = true
+		p.parent.emit(r)
+		return
+	}
 	r.Env = p.envID
 	if r.At == "" {
 		r.At = time.Now().UTC().Format(time.RFC3339Nano)
@@ -530,6 +558,10 @@ func (p *proxy) emit(r record) {
 // interleave by line rather than by byte, and a reader can take the log apart
 // with nothing more than a JSON decoder per line.
 func (p *proxy) emitMessage(m message) {
+	if p.parent != nil {
+		p.parent.emitMessage(m)
+		return
+	}
 	m.Env = p.envID
 	if m.At == "" {
 		m.At = time.Now().UTC().Format(time.RFC3339Nano)
@@ -546,6 +578,9 @@ func (p *proxy) emitMessage(m message) {
 func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	done := p.beginEvidenceWork()
 	defer done()
+	if p.refusesInside(w, r) {
+		return
+	}
 	if r.Method == http.MethodConnect {
 		p.serveConnect(w, r)
 		return
@@ -601,6 +636,10 @@ func (p *proxy) serveConnect(w http.ResponseWriter, r *http.Request) {
 	// same way. The inspected tunnel is not marked, because the requests
 	// inside it are decided on their paths and carry their own records.
 	rec.HostOnly = !inspect
+	if !inspect && p.parent != nil && d.Mode == schema.ModeSandbox {
+		// Nobody reads inside this tunnel, so nobody knows what the page put in it.
+		rec.Credential = carriedUnknown
+	}
 
 	if !inspect && !d.Allowed() {
 		rec.Status = http.StatusForbidden
@@ -809,6 +848,7 @@ func (p *proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		TLS: isTLS, Mode: string(d.Mode), Rule: d.RuleHost, Reason: d.Reason(), Allowed: d.Allowed(),
 		Via: "proxy",
 	}
+	p.notePageCredential(&rec, r, d)
 
 	// Before anything is forwarded and before the mode is acted on, in every
 	// mode, exactly as on the other two paths. A credential that can act on
@@ -827,6 +867,9 @@ func (p *proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		rec.Status = http.StatusForbidden
 		rec.Allowed = false
 		rec.Reason = "This request carries a live credential: " + livekey.Describe(found)
+		if rec.Credential != "" {
+			rec.Credential = carriedYes
+		}
 		rec.Duration = time.Since(started).String()
 		p.emit(rec)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -845,6 +888,7 @@ func (p *proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		rec.Status = http.StatusForbidden
 		rec.Duration = time.Since(started).String()
 		p.emit(rec)
+		p.letPageRead(w.Header(), r)
 		writeRefusal(w, d, req)
 		return
 	}
@@ -884,6 +928,7 @@ func (p *proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
+	dropOurHeaders(resp.Header)
 	p.recordResponse(d, host, r.Method, r.URL.Path, resp)
 
 	for k, vs := range resp.Header {
@@ -1120,12 +1165,9 @@ func (p *proxy) evidenceSnapshot() evidenceStatus {
 	return evidenceStatus{Version: 1, Env: p.envID, Instance: p.evidenceInstance, Sequence: p.seq, Failed: p.logFailed, Active: p.activeEvidence, Work: p.evidenceWork}
 }
 
-func (p *proxy) startEvidenceControl(path string) (net.Listener, error) {
-	var instance [16]byte
-	if _, err := rand.Read(instance[:]); err != nil {
-		return nil, err
-	}
-	p.evidenceInstance = hex.EncodeToString(instance[:])
+// listenPrivate opens a socket only this container's own processes can use, in place
+// of one an earlier process of the same container left behind.
+func listenPrivate(path string) (net.Listener, error) {
 	if err := os.MkdirAll("/tmp", 0o700); err != nil {
 		return nil, err
 	}
@@ -1140,6 +1182,19 @@ func (p *proxy) startEvidenceControl(path string) (net.Listener, error) {
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
 		_ = listener.Close()
+		return nil, err
+	}
+	return listener, nil
+}
+
+func (p *proxy) startEvidenceControl(path string) (net.Listener, error) {
+	var instance [16]byte
+	if _, err := rand.Read(instance[:]); err != nil {
+		return nil, err
+	}
+	p.evidenceInstance = hex.EncodeToString(instance[:])
+	listener, err := listenPrivate(path)
+	if err != nil {
 		return nil, err
 	}
 	go func() {
@@ -1179,6 +1234,9 @@ func evidenceStatusMode(out io.Writer) error {
 // Work is registered before spawning a handler, so buffered accepted requests
 // cannot look like an idle writer merely because they have not emitted yet.
 func (p *proxy) beginEvidenceWork() func() {
+	if p.parent != nil {
+		return p.parent.beginEvidenceWork()
+	}
 	p.mu.Lock()
 	p.activeEvidence++
 	p.evidenceWork++
