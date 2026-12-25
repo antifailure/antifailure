@@ -3,7 +3,6 @@ package env
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,7 +11,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/coverage"
 	"github.com/antifailure/antifailure/engine/internal/uiinspect"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -186,10 +184,21 @@ func TestARenamedFileCountsWhereItWas(t *testing.T) {
 	require.True(t, read)
 	require.ElementsMatch(t, []string{"api/moved.ts", "site/moved.ts"}, paths)
 
-	some := []change.File{{Path: "api/a.ts"}}
-	_, read = pathsOf(some, true, nil)
-	require.False(t, read, "a list that was cut short")
-	_, read = pathsOf(some, false, errors.New("no git"))
+	// A picture has no line in a diff that gives its name alone.
+	odd := "api/a b/site/\u00fc \"x\".png"
+	require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(root, odd)), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, odd), []byte("\x00\x01"), 0o644))
+	gitIn(t, root, "add", "-A")
+	gitIn(t, root, "commit", "-qm", "odd")
+	paths, _ = env.o.changedPaths(context.Background(), true)
+	require.Contains(t, paths, odd)
+
+	// Nothing to compare with, and then no repository at all.
+	gitIn(t, root, "branch", "-D", "main")
+	_, read = env.o.changedPaths(context.Background(), true)
+	require.False(t, read)
+	env.o.opts.Root = t.TempDir()
+	_, read = env.o.changedPaths(context.Background(), true)
 	require.False(t, read)
 }
 
@@ -220,4 +229,64 @@ func TestAFileNameStaysOnOneLineOfTheProgress(t *testing.T) {
 	said := strings.Join(lines, "|")
 	require.Contains(t, said, "because api/a ::error::b.tsx is part of it")
 	require.NotContains(t, said, "\n")
+}
+
+// git names files from the top of the repository. In a project that lies below it, no
+// changed file was ever part of anything.
+func TestAProjectBelowTheTopOfItsRepository(t *testing.T) {
+	env, _, _ := twoApps(t)
+	top := t.TempDir()
+	root := filepath.Join(top, "a", "project")
+	for _, p := range []string{"a/project/site/x.ts", "a/other.ts"} {
+		full := filepath.Join(top, filepath.FromSlash(p))
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, []byte("1\n"), 0o644))
+	}
+	gitIn(t, top, "init", "-q", "-b", "main", ".")
+	gitIn(t, top, "add", "-A")
+	gitIn(t, top, "commit", "-qm", "base")
+	gitIn(t, top, "checkout", "-qb", "feature")
+	for _, p := range []string{"a/project/site/x.ts", "a/other.ts"} {
+		require.NoError(t, os.WriteFile(filepath.Join(top, filepath.FromSlash(p)), []byte("2\n"), 0o644))
+	}
+	gitIn(t, top, "commit", "-qam", "change")
+	env.o.opts.Root = root
+	paths, read := env.o.changedPaths(context.Background(), true)
+	require.True(t, read)
+	require.ElementsMatch(t, []string{"site/x.ts", "../../a/other.ts"}, paths)
+}
+
+// A service whose pages could not be listed is opened, and an answer that is data shows
+// that it has none. One whose pages are known and that answers with data shows that
+// nobody saw them, and stays in the report.
+func TestAnAPIThatWasOpenedToBeSureIsNoGap(t *testing.T) {
+	env, _, _ := twoApps(t)
+	root := env.o.opts.Root
+	put := func(name, body string) {
+		full := filepath.Join(root, filepath.FromSlash(name))
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, []byte(body), 0o644))
+	}
+	put("site/package.json", `{"dependencies":{"next":"16.0.0"}}`)
+	put("site/app/page.tsx", "export default function P() { return null }\n")
+	put("api/views/index.html", "")
+	look := func() *uiinspect.Report {
+		rep, _, err := env.o.inspectApps(context.Background(), func(_ context.Context, service string, _ []coverage.Route) (*uiinspect.Report, error) {
+			if service == "api" {
+				return &uiinspect.Report{Verdict: "skipped", Detail: "/ answers with application/json rather than a page, so there is no interface to inspect."}, nil
+			}
+			return &uiinspect.Report{Verdict: "pass"}, nil
+		})
+		require.NoError(t, err)
+		return rep
+	}
+	rep := look()
+	require.Empty(t, rep.Also)
+	require.Equal(t, []string{"The pages of api were not opened: " + uiinspect.AnswersData + "."}, rep.NotOpened)
+
+	put("api/package.json", `{"dependencies":{"next":"16.0.0"}}`)
+	put("api/app/page.tsx", "export default function P() { return null }\n")
+	rep = look()
+	require.Len(t, rep.Also, 1)
+	require.Empty(t, rep.NotOpened)
 }

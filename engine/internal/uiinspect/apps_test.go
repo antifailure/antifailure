@@ -24,10 +24,14 @@ func tree(t *testing.T, files map[string]string) string {
 	return root
 }
 
+func enumerate(root string, m *schema.Manifest) coverage.Inventory {
+	return coverage.Enumerate(root, m, coverage.DefaultDetectors()...)
+}
+
 func appsOf(root string, m *schema.Manifest, read bool, files ...string) (open string, why map[string]string) {
 	why = map[string]string{}
 	var names []string
-	for _, a := range Apps(root, m, coverage.Enumerate(root, m, coverage.DefaultDetectors()...), files, read) {
+	for _, a := range Apps(root, m, enumerate(root, m), files, read) {
 		if a.Open {
 			names = append(names, a.Service)
 		}
@@ -94,7 +98,7 @@ func TestAnAppIsLeftOutOnlyWhenTheChangeCannotReachIt(t *testing.T) {
 	}
 	open, _ := appsOf(root, m, false, "apps/shop/app/page.tsx")
 	require.Equal(t, "shop site", open, "a change that was cut short")
-	why, yes := (&changeIn{read: true, truncated: true}).reaches("site", []string{"apps/shop/app/page.tsx"})
+	why, yes := (&changeIn{read: true, graph: graph{truncated: true}}).reaches("site", []string{"apps/shop/app/page.tsx"})
 	require.True(t, yes)
 	require.Equal(t, "the repository has more source files than are read", why)
 }
@@ -119,11 +123,11 @@ func TestAnAppThatUsesAnotherIsOpenedWithIt(t *testing.T) {
 		"by depends_on": func(_ map[string]string, m *schema.Manifest) string {
 			m.Services[1].DependsOn = []string{"jobs"}
 			m.Services[0].DependsOn = []string{"site"}
-			return "it uses site"
+			return "it uses site, and apps/site/app/page.tsx may be part of that"
 		},
 		"by address": func(_ map[string]string, m *schema.Manifest) string {
 			m.Services[1].Env = []schema.EnvVar{{Name: "SITE", Value: "http://site:3000/x"}}
-			return "it uses site"
+			return "it uses site, and apps/site/app/page.tsx may be part of that"
 		},
 	} {
 		files, m := folders()

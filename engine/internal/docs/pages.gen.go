@@ -1701,15 +1701,22 @@ stylesheet changed, it has no changed pages to put first.
 
 **It opens the application you changed.** With more than one web service in
 ` + "`" + `antifailure.yaml` + "`" + `, each one the change can reach is opened. One is left out only when
-every changed file belongs elsewhere and nothing in it uses one of them, and the
-report names it with the reason. A file that nothing assigns to a service, such as a
-shared package, opens them all. So does a migration, ` + "`" + `antifailure.yaml` + "`" + ` and any file it
-names, ` + "`" + `.dockerignore` + "`" + `, a Dockerfile, and a file that cannot be read. When every service
-has a Dockerfile that can be read in full and none of them copies the changed file, only
-the first web service is opened. A web
-service with no page in its code is taken to be an API and is not opened, unless it is
-the first one. A persona signs in to another service than the first only when its
-` + "`" + `sign_in_path` + "`" + ` is a page there. Each service opened has the full ` + "`" + `ui.duration` + "`" + `.
+every changed file belongs elsewhere and nothing in it uses one of them, and the report
+names it with the reason. These open them all:
+
+- a file that nothing assigns to a service, such as a shared package,
+- a migration, ` + "`" + `antifailure.yaml` + "`" + ` and any file it names, ` + "`" + `.dockerignore` + "`" + `, a Dockerfile,
+- a source file outside every service that is too large to read, cannot be read or is a
+  link. Inside a service it opens that one.
+
+When every service has a Dockerfile that can be read in full and none of them copies the
+changed file, only the first web service is opened.
+
+A web service is taken to be an API, and not opened, when no page of it is found and its
+folder has no template or component either. When it has one, the service is opened, and an
+answer that is data says that it has no pages. The first web service is never left out for
+this. A persona signs in to another service than the first only when its ` + "`" + `sign_in_path` + "`" + `
+is a page there. Each service opened has the full ` + "`" + `ui.duration` + "`" + `.
 
 **It maps every flow.** A state is a place somebody can stand: a page, an open
 dialog, a chosen tab, the third step of a form. Every control in every state is

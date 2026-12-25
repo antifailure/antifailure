@@ -118,6 +118,7 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^Interface: .* rather than a page, so there is no interface to inspect\.$`), "the application has no pages"},
 	{regexp.MustCompile(`^The pages of \S+ were not opened: the change does not reach it\.$`), "every changed file is known to belong elsewhere"},
 	{regexp.MustCompile(`^The pages of \S+ were not opened: every changed file belongs elsewhere or is in no image\.$`), "every Dockerfile was read in full, and none holds the rest"},
+	{regexp.MustCompile(`^The pages of \S+ were not opened: no page of it could be listed, and its address answers with data\.$`), "the service is an API, as its own answer says"},
 	{regexp.MustCompile(`^The pages of \S+ were not opened: no page of it was found in the code\.$`), "the service is an API, as far as its code says"},
 	{regexp.MustCompile(`^personalities: \d+ built in used`), "it describes how the workflows were driven"},
 	{regexp.MustCompile(`^load ran at the same time as the agents, `), "both were measured, and this says how they affect each other"},

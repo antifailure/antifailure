@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"slices"
+	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/coverage"
@@ -52,6 +55,10 @@ func (o *Orchestrator) inspectApps(
 			service = ""
 		}
 		rep, err := inspect(ctx, service, inv.RoutesOf(app.Service))
+		if rep != nil && rep.Verdict == "skipped" && app.Unlisted {
+			closed = append(closed, fmt.Sprintf("The pages of %s were not opened: %s.", app.Service, uiinspect.AnswersData))
+			continue
+		}
 		if rep != nil {
 			rep.Service = service
 		}
@@ -76,25 +83,43 @@ func (o *Orchestrator) inspectApps(
 	return joined, findings, errors.Join(errs...)
 }
 
-// changedPaths is every path of the change, with where a renamed file came from. read
-// is false when it could not be read, is empty or was cut short: a list with files
-// missing cannot say that an application is not reached.
+// changedPaths is every path of the change, with where a renamed file came from. read is
+// false when it could not be read or is empty.
+//
+// The names are asked of git by themselves. Taken out of a diff, a name can come out
+// wrong when it holds the text that separates two names, and a wrong name belongs to no
+// application.
 func (o *Orchestrator) changedPaths(ctx context.Context, wanted bool) (paths []string, read bool) {
 	if !wanted {
 		return nil, false
 	}
-	files, _, _, truncated, err := change.Read(ctx, change.Source{Root: o.opts.Root, Progress: o.progress})
-	return pathsOf(files, truncated, err)
-}
-
-func pathsOf(files []change.File, truncated bool, err error) (paths []string, read bool) {
-	if err != nil || truncated {
+	base, err := change.ResolveBase(ctx, o.opts.Root, os.Getenv)
+	if err != nil {
 		return nil, false
 	}
-	for _, f := range files {
-		paths = append(paths, f.Path)
-		if f.OldPath != "" {
-			paths = append(paths, f.OldPath)
+	git := func(args ...string) (string, error) {
+		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", o.opts.Root}, args...)...).Output()
+		return string(out), err
+	}
+	names, err := git("diff", "--name-only", "-z", "--no-renames", "--no-relative", "--ignore-submodules=none", base+"...HEAD")
+	if err != nil {
+		return nil, false
+	}
+	// git names files from the top of the repository, and the manifest from its own
+	// folder, which can lie below that.
+	prefix, err := git("rev-parse", "--show-prefix")
+	if err != nil {
+		return nil, false
+	}
+	prefix = strings.TrimSuffix(prefix, "\n")
+	for _, p := range strings.Split(names, "\x00") {
+		if p == "" {
+			continue
+		}
+		if in, ok := strings.CutPrefix(p, prefix); ok {
+			paths = append(paths, in)
+		} else {
+			paths = append(paths, strings.Repeat("../", strings.Count(prefix, "/"))+p)
 		}
 	}
 	return paths, len(paths) > 0

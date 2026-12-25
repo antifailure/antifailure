@@ -124,6 +124,7 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"Interface of my-site: 20 screens, 108 flows", "../uiinspect/uiinspect.go", `"Interface of " + r.Service`},
 		{"The pages of site were not opened: the change does not reach it.", "../uiinspect/apps.go", `"the change does not reach it"`},
 		{"The pages of site were not opened: every changed file belongs elsewhere or is in no image.", "../uiinspect/apps.go", `"every changed file belongs elsewhere or is in no image"`},
+		{"The pages of site were not opened: no page of it could be listed, and its address answers with data.", "../uiinspect/apps.go", `"no page of it could be listed, and its address answers with data"`},
 		{"The pages of site were not opened: no page of it was found in the code.", "../env/ui_apps.go", "The pages of %s were not opened: %s."},
 		{"Interface: / answers with application/json rather than a page, so there is no interface to inspect.", "../../../runner/src/ui/inspect.ts", "rather than a page, so there is no interface to inspect."},
 		{"personalities: 4 built in used across the run", "../env/test.go", "personalities: %d built in used"},

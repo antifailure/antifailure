@@ -5,7 +5,8 @@
   out only when every changed file belongs elsewhere and nothing in it uses one of
   them, and the report names it with the reason. When nothing says which service a
   changed file belongs to, all of them are opened. When every Dockerfile can be read
-  and none copies the file, only the first one is opened. Each one opened has the full
+  and none copies the file, only the first one is opened. A file that could not be read
+  counts as one that may use the change. Each one opened has the full
   `ui.duration`, so such a run can take longer than before. A project with one web
   service sees no change.
 

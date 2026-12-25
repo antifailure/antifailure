@@ -1,6 +1,7 @@
 package coverage
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -31,13 +32,14 @@ type Sources struct {
 	contents []imageContents
 	// others are the services that serve no page, such as a worker.
 	others []schema.Service
-	root   string
+	// theirs are the contents of others, in the same order.
+	theirs []imageContents
 }
 
 // SourcesOf reads it. With one web service there is nothing to tell apart, and its
 // Dockerfile is not read.
 func SourcesOf(root string, m *schema.Manifest) Sources {
-	b := Sources{root: root}
+	var b Sources
 	for _, svc := range m.Services {
 		if svc.Kind == schema.ServiceWeb {
 			b.services = append(b.services, svc)
@@ -50,22 +52,42 @@ func SourcesOf(root string, m *schema.Manifest) Sources {
 		for i, svc := range b.services {
 			b.contents[i] = contentsOf(root, svc)
 		}
+		for _, svc := range b.others {
+			b.theirs = append(b.theirs, contentsOf(root, svc))
+		}
 	}
 	return b
 }
 
-// Built reports whether a file is part of a web service. sure is false when neither
-// its folder nor its Dockerfile can say so.
-func (b Sources) Built(service, file string) (in, sure bool) {
+// ReadInFull reports a service whose Dockerfile says all that its image holds.
+func (b Sources) ReadInFull(service string) bool {
 	for i, svc := range b.services {
-		if svc.Name != service {
-			continue
+		if svc.Name == service {
+			return b.contents[i].read
 		}
+	}
+	return false
+}
+
+// Built reports whether a file is part of a service. sure is false when neither its
+// folder nor its Dockerfile can say so, and for a service that is not known.
+func (b Sources) Built(service, file string) (in, sure bool) {
+	ask := func(svc schema.Service, c imageContents) (bool, bool) {
 		if dir := cleanDir(svc.Path); dir != "." && holds(dir, file) {
 			return true, true
 		}
-		got := b.contents[i].has(file)
+		got := c.has(file)
 		return got == yes, got != maybe
+	}
+	for i, svc := range b.services {
+		if svc.Name == service {
+			return ask(svc, b.contents[i])
+		}
+	}
+	for i, svc := range b.others {
+		if svc.Name == service && i < len(b.theirs) {
+			return ask(svc, b.theirs[i])
+		}
 	}
 	return false, false
 }
@@ -85,8 +107,8 @@ func (b Sources) InNoImage(file string) bool {
 			return false
 		}
 	}
-	for _, svc := range b.others {
-		if !check(svc, contentsOf(b.root, svc)) {
+	for i, svc := range b.others {
+		if !check(svc, b.theirs[i]) {
 			return false
 		}
 	}
@@ -209,13 +231,10 @@ func (c imageContents) has(source string) answer {
 	if !holds(c.context, source) {
 		return no
 	}
-	rel := source
-	if c.context != "." {
-		rel = strings.TrimPrefix(source, c.context+"/")
-	}
-	if out, _ := c.ignore.Excluded(rel, false); out {
+	if c.leavesOut(source) {
 		return no
 	}
+	rel := c.inContext(source)
 	for _, p := range c.copied {
 		if holds(p, rel) {
 			return yes
@@ -231,6 +250,19 @@ func (c imageContents) has(source string) answer {
 	return no
 }
 
+func (c imageContents) inContext(file string) string {
+	if c.context == "." {
+		return file
+	}
+	return strings.TrimPrefix(file, c.context+"/")
+}
+
+// leavesOut reports a file that .dockerignore keeps from the build.
+func (c imageContents) leavesOut(file string) bool {
+	out, _ := c.ignore.Excluded(c.inContext(file), false)
+	return out
+}
+
 // contentsOf reads what the service's Dockerfile copies. A ready image holds nothing
 // of this repository, and a service with a folder and no Dockerfile is built from that
 // folder. A service at the top of the repository has every folder for its own, so
@@ -240,7 +272,7 @@ func contentsOf(root string, svc schema.Service) imageContents {
 	file := path.Join(cleanDir(svc.Path), "Dockerfile")
 	context := "."
 	if b := svc.Build; b != nil {
-		if b.Strategy == schema.BuildImage {
+		if b.Strategy == schema.BuildImage || b.Strategy == schema.BuildBuildpack {
 			return imageContents{}
 		}
 		if b.Dockerfile != "" {
@@ -251,6 +283,10 @@ func contentsOf(root string, svc schema.Service) imageContents {
 		}
 	}
 	if cleanDir(svc.Path) == "." && svc.Path != "" {
+		return unknown
+	}
+	// What lies behind a link has another name in the change.
+	if linked(root, cleanDir(svc.Path)) {
 		return unknown
 	}
 	body, err := ReadInside(root, file)
@@ -271,6 +307,12 @@ func contentsOf(root string, svc schema.Service) imageContents {
 		if err != nil || len(found) == 0 || isBuildOutput(p) {
 			return unknown
 		}
+		for _, at := range found {
+			rel, err := filepath.Rel(root, at)
+			if err != nil || linked(root, filepath.ToSlash(rel)) {
+				return unknown
+			}
+		}
 	}
 	// The builder reads .dockerignore from the context, the same as Docker.
 	ignored, err := ReadInside(root, path.Join(context, ".dockerignore"))
@@ -281,7 +323,34 @@ func contentsOf(root string, svc schema.Service) imageContents {
 	if err != nil {
 		return unknown
 	}
-	return imageContents{read: true, context: context, copied: copied, ignore: ig}
+	c := imageContents{read: true, context: context, copied: copied, ignore: ig}
+	// A Dockerfile that the context does not hold is not the one that is built. The
+	// builder writes one of its own, and that can take in the whole repository.
+	if !holds(context, file) || c.leavesOut(file) {
+		return unknown
+	}
+	return c
+}
+
+// linked reports whether a path of the project goes through a symbolic link, leaves
+// the project, or cannot be followed. A path that is not there goes through none, as
+// long as the folders above it do not.
+func linked(root, rel string) bool {
+	if !fs.ValidPath(rel) {
+		return true
+	}
+	at := root
+	for _, part := range strings.Split(rel, "/") {
+		at = filepath.Join(at, part)
+		info, err := os.Lstat(at)
+		if os.IsNotExist(err) {
+			return false
+		}
+		if err != nil || info.Mode()&fs.ModeSymlink != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // ReadInside reads a file of the project. A name that leaves the project, a link that
@@ -315,56 +384,111 @@ func isBuildOutput(p string) bool {
 }
 
 var (
-	continued = regexp.MustCompile(`\\[ \t]*\r?\n(?:[ \t]*#[^\n]*\n)*`)
-	copyLine  = regexp.MustCompile(`(?i)^\s*(?:ONBUILD\s+)?(COPY|ADD)\s+(.+?)\s*$`)
+	continued  = regexp.MustCompile(`\\[ \t]*\r?\n`)
+	directive  = regexp.MustCompile(`(?i)^#\s*(syntax|escape)\s*=\s*(\S+)`)
+	dockersOwn = regexp.MustCompile(`^(?:docker\.io/)?docker/dockerfile(?:-upstream)?(?:[:@]|$)`)
+	mountFlag  = regexp.MustCompile(`(?i)--mount=(\S+)`)
+	archive    = regexp.MustCompile(`(?i)\.(?:tar|tgz|tbz2?|txz|tzst|zip|7z)(?:\.\w+)?$`)
 )
 
 // copiedPaths is every path that a Dockerfile copies from its context. ok is false
-// when what a line copies cannot be told from its paths. A variable, a here document
-// or an address comes out as a path that is not in the checkout, and the caller
-// refuses that.
+// when what it copies cannot be told from its paths: a variable, a here document, an
+// address, an archive, a pattern over several folders, a mount of the context, or a
+// syntax that is not Docker's own. What it cannot read must never come out as a file
+// that is not copied.
 func copiedPaths(dockerfile string) (paths []string, ok bool) {
-	for _, line := range strings.Split(continued.ReplaceAllString(dockerfile, " "), "\n") {
-		// A mount can bring the whole context into a step without a COPY.
-		if strings.Contains(line, "--mount=") && strings.Contains(line, "type=bind") && !strings.Contains(line, "from=") {
-			return nil, false
-		}
-		m := copyLine.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		args := strings.TrimSpace(m[2])
-		stage := false
-		for strings.HasPrefix(args, "--") {
-			flag, rest, _ := strings.Cut(args, " ")
-			stage = stage || strings.HasPrefix(strings.ToLower(flag), "--from=")
-			if strings.HasPrefix(strings.ToLower(flag), "--exclude") {
+	var kept []string
+	for _, line := range strings.Split(strings.TrimPrefix(dockerfile, "\ufeff"), "\n") {
+		if d := directive.FindStringSubmatch(line); d != nil {
+			// Another escape character continues lines in another way.
+			if strings.EqualFold(d[1], "escape") && d[2] != `\` || strings.EqualFold(d[1], "syntax") && !dockersOwn.MatchString(d[2]) {
 				return nil, false
 			}
-			args = strings.TrimSpace(rest)
+		}
+		// Docker takes comments and empty lines out before it joins lines, so one in
+		// the middle of an instruction does not end it, and a backslash that ends a
+		// comment joins nothing.
+		if text := strings.TrimSpace(line); text == "" || strings.HasPrefix(text, "#") {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	for _, line := range strings.Split(continued.ReplaceAllString(strings.Join(kept, "\n"), " "), "\n") {
+		words := strings.Fields(line)
+		if len(words) > 0 && strings.EqualFold(words[0], "ONBUILD") {
+			words = words[1:]
+		}
+		if len(words) == 0 {
+			continue
+		}
+		word := strings.ToUpper(words[0])
+		if word == "FROM" && strings.Contains(strings.ToLower(line), "onbuild") {
+			// Such an image copies the context by itself.
+			return nil, false
+		}
+		for _, m := range mountFlag.FindAllStringSubmatch(line, -1) {
+			if !mountsNoContext(m[1]) {
+				return nil, false
+			}
+		}
+		if word != "COPY" && word != "ADD" {
+			continue
+		}
+		words = words[1:]
+		stage := false
+		for len(words) > 0 && strings.HasPrefix(words[0], "--") {
+			flag := strings.ToLower(words[0])
+			stage = stage || strings.HasPrefix(flag, "--from=")
+			if strings.HasPrefix(flag, "--exclude") {
+				return nil, false
+			}
+			words = words[1:]
 		}
 		if stage {
 			continue
 		}
-		fields := strings.Fields(args)
-		if strings.HasPrefix(args, "[") {
-			fields = strings.FieldsFunc(strings.Trim(args, "[]"), func(r rune) bool { return r == ',' || r == '"' || r == ' ' })
+		if len(words) > 0 && strings.HasPrefix(words[0], "[") {
+			if json.Unmarshal([]byte(line[strings.Index(line, "["):]), &words) != nil {
+				return nil, false
+			}
 		}
-		if len(fields) < 2 {
+		if len(words) < 2 {
 			return nil, false
 		}
-		for _, p := range fields[:len(fields)-1] {
-			if strings.EqualFold(m[1], "ADD") && (strings.Contains(p, ".tar") || strings.HasSuffix(p, ".tgz")) {
+		for _, p := range words[:len(words)-1] {
+			if strings.ContainsAny(p, "$\\\"'") || strings.Contains(p, "<<") || strings.Contains(p, "://") || strings.Contains(p, "**") || archive.MatchString(p) {
 				return nil, false
 			}
 			p = path.Clean(strings.TrimPrefix(p, "/"))
-			if p == "" || p == ".." || strings.HasPrefix(p, "../") {
+			if p == ".." || strings.HasPrefix(p, "../") {
 				return nil, false
 			}
 			paths = append(paths, p)
 		}
 	}
 	return paths, true
+}
+
+// mountsNoContext reads one --mount flag by itself. A mount with no type is a bind
+// mount, and a bind mount with no from= of its own is of the build context.
+func mountsNoContext(flag string) bool {
+	kind, from := "bind", ""
+	for _, part := range strings.Split(strings.Trim(flag, `"'`), ",") {
+		key, value, _ := strings.Cut(part, "=")
+		switch strings.ToLower(key) {
+		case "type":
+			kind = strings.ToLower(value)
+		case "from":
+			from = value
+		}
+	}
+	switch kind {
+	case "cache", "secret", "ssh", "tmpfs":
+		return true
+	case "bind":
+		return from != ""
+	}
+	return false
 }
 
 // counted are the routes a run can reach, and a note for each web service it does not
