@@ -60,6 +60,9 @@ type forkDecision struct {
 	// Notes are what could not be established, said out loud. A fallback that
 	// happens quietly is a fallback nobody knows they are relying on.
 	Notes []string
+	// Relabel says that the label is there and does not count for this commit, so
+	// the way forward is to add it again.
+	Relabel bool
 }
 
 // forkGate decides whether this process may bring an environment up.
@@ -95,6 +98,11 @@ func forkGate(e *Env) forkDecision {
 		Decision: ghevent.Decide(policy, pr),
 		Policy:   policy, Source: source, Notes: notes,
 	}
+	if !d.Refused && policy == schema.ForkLabel && !checkedOut(e, pr.HeadSHA) {
+		d.Decision = ghevent.Decision{Refused: true, Reason: fmt.Sprintf(
+			"The approval is for commit %.12s, and that is not the code checked out here.", pr.HeadSHA)}
+	}
+	d.Relabel = d.Refused && policy != schema.ForkNever && pr.Labelled()
 	return d
 }
 
@@ -202,6 +210,9 @@ func refuseFork(d forkDecision) error {
 	for _, n := range d.Notes {
 		detail += " (" + n + ")"
 	}
+	if d.Relabel {
+		detail += " Remove the label and add it again to approve this commit."
+	}
 	return aferrors.Coded(aferrors.AFGH003, "detail", detail)
 }
 
@@ -218,6 +229,9 @@ func forkRun(e *Env, branch, docsBase string, d forkDecision) report.Run {
 	case d.Policy == schema.ForkNever:
 		skipped += " Nothing in this pull request was tested. The check does not fail for that, " +
 			"because this policy is the owner's choice for every fork."
+	case d.Relabel:
+		skipped = fmt.Sprintf("To have this commit checked, a maintainer removes the `%s` label and adds it again. ",
+			ghevent.ApprovalLabel) + skipped
 	case d.Source != "not read":
 		// First, because it is the one thing the reader can do. Not when the
 		// event could not be read, where a label repairs nothing.

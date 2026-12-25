@@ -54,36 +54,41 @@ on:
 jobs:
   antifailure:
     # NOT "Antifailure". That is the name of the check the GitHub App posts on
-    # the same pull request, the one a branch protection rule requires, and it
-    # is the verdict: it concludes when this run reports. This job is the
-    # runner, and it is green when the job exited zero, which `af ci` does on
-    # a run that verified nothing. Two checks with one name and opposite
-    # answers sat side by side on every first pull request, and a rule
-    # requiring "Antifailure" could not tell them apart.
-    name: Antifailure rehearsal
+    # the same pull request, and it is the verdict. This job is the runner. Two
+    # checks with one name and opposite answers sat side by side on every first
+    # pull request, and a rule requiring "Antifailure" could not tell them apart.
+    #
+    # THE JOB ALWAYS RUNS, AND A LABEL IT DOES NOT KNOW GIVES IT ANOTHER NAME.
+    # It used to be skipped for such a label. GitHub reports a skipped job as a
+    # success, so adding `bug` to a fork's red pull request could turn the check
+    # green. Now that run ends in seconds under a name nobody requires, and in a
+    # concurrency group of its own, so it neither replaces nor cancels the result
+    # that is there. Removing the approval label does run the check, which then
+    # refuses the fork.
+    #
+    # The condition is written three times, because GitHub offers no `env` to a
+    # name or a concurrency group. tools/actioncheck refuses a copy that differs.
+    name: ${{ (github.event_name != 'pull_request' || github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == 'antifailure:allow') && 'Antifailure rehearsal' || 'Antifailure, label ignored' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # A `labeled` or `unlabeled` event that is not the approval label skips
-    # the job. Everything else runs, including `unlabeled` of the approval
-    # label, so a withdrawn approval reaches `af ci` and is refused there
-    # rather than leaving the last result standing.
-    if: >-
-      github.event_name != 'pull_request' ||
-      (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
-      github.event.label.name == 'antifailure:allow'
+    env:
+      AF_CHECKS: ${{ (github.event_name != 'pull_request' || github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == 'antifailure:allow') && 'yes' || 'no' }}
     # One check per branch. A push while the last run is still building
     # cancels it on a pull request. A dispatch from the control plane is
     # never cancelled, because "Run agents" must not kill the environment
     # "Create environment" is building.
     concurrency:
-      group: antifailure-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+      group: antifailure-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}${{ (github.event_name != 'pull_request' || github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == 'antifailure:allow') && '' || format('-label-{0}', github.run_id) }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read
       pull-requests: write
       id-token: write
     steps:
+      - if: env.AF_CHECKS != 'yes'
+        run: echo "This event is about a label Antifailure does not read, so the result of the last check stands."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.AF_CHECKS == 'yes'
         with:
           # `af change` diffs against the merge base, and the default one
           # commit deep clone has none.
@@ -95,6 +100,7 @@ jobs:
       # report; this earlier run exists only to learn the names, because a
       # secret can be selected by name in an expression and nowhere else.
       - name: Install Antifailure
+        if: env.AF_CHECKS == 'yes'
         env:
           AF_VERSION_INPUT: ${{ inputs.version }}
         run: |
@@ -102,9 +108,11 @@ jobs:
           if [ -n "$AF_VERSION_INPUT" ]; then export AF_VERSION="$AF_VERSION_INPUT"; fi
           curl -fsSL https://antifailure.dev/install.sh | sh
       - id: change
+        if: env.AF_CHECKS == 'yes'
         name: Which secrets the manifest names
         run: af change > /dev/null
       - id: names
+        if: env.AF_CHECKS == 'yes'
         # One output per slot, out of the comma separated list `af change`
         # wrote. Twelve slots: a manifest names a database, a provider key,
         # and a credential per sandbox rule, and twelve is more than any
@@ -125,6 +133,7 @@ jobs:
           done
 
       - uses: antifailure/antifailure@v1
+        if: env.AF_CHECKS == 'yes'
         with:
           version: ${{ inputs.version }}
           dispatch: ${{ inputs.dispatch }}

@@ -122,6 +122,19 @@ func TestExplainError_AnExitStatusNamesItsClass(t *testing.T) {
 	require.Contains(t, res.ExitCode.Means, "configuration")
 }
 
+func TestExplainError_ExitNineCoversEveryCodeThatProducesIt(t *testing.T) {
+	t.Parallel()
+	// It used to say only that something was interrupted and cleaned up, to an
+	// agent whose pull request was a fork waiting for a label.
+	res := callExplainError(t, args("exit_code", json.Number("9")))
+
+	require.NotNil(t, res.ExitCode)
+	require.Contains(t, res.ExitCode.Codes, "AF-AGT-007")
+	require.Contains(t, res.ExitCode.Means, "nothing was verified")
+	require.Contains(t, res.ExitCode.Means, "interrupted")
+	require.NotContains(t, res.ExitCode.Means, "everything it created was removed")
+}
+
 func TestExplainError_AnExitStatusNamesTheCodesThatProduceIt(t *testing.T) {
 	t.Parallel()
 	// Every code named has to actually produce that status. A list assembled

@@ -122,7 +122,7 @@ func TestTheExampleMustPassOnlyDeclaredInputs(t *testing.T) {
 
 func TestTheReusableJobMustNotBeNamedLikeTheAppsCheck(t *testing.T) {
 	root := tree(t)
-	edit(t, root, reusableFile, "name: Antifailure rehearsal", "name: Antifailure")
+	edit(t, root, reusableFile, "'Antifailure rehearsal'", "'Antifailure'")
 	expect(t, root, `is named "Antifailure", which is the name of the check the GitHub App posts`)
 }
 

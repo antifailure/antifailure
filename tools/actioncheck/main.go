@@ -188,7 +188,7 @@ func check(root string) ([]string, error) {
 	var actionRef string
 	var actionStep *step
 	for id, j := range reusable.Jobs {
-		if strings.TrimSpace(j.Name) == checkName || (j.Name == "" && id == checkName) {
+		if strings.TrimSpace(j.Name) == checkName || strings.Contains(j.Name, "'"+checkName+"'") || (j.Name == "" && id == checkName) {
 			say("%s: job %q is named %q, which is the name of the check the GitHub App posts on the same pull request; the runner and the verdict must not share a name", reusableFile, id, checkName)
 		}
 		for i := range j.Steps {
