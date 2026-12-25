@@ -30,8 +30,7 @@ func waitForIngress(ctx context.Context, address, path string, timeout time.Dura
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	client := airgap.Client(airgap.SiteServiceProbe, 5*time.Second)
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	client := airgap.SameOriginClient(airgap.SiteServiceProbe, 5*time.Second, 0)
 	defer client.CloseIdleConnections()
 	last := "no response"
 	for {
