@@ -204,3 +204,8 @@ func TestFamily_ShapeIsRegisterable(t *testing.T) {
 	reg := security.NewRegistry()
 	require.NotPanics(t, func() { reg.Register(f) })
 }
+
+func TestDetect_APagesOwnRequestIsNotTheServersReach(t *testing.T) {
+	require.Empty(t, Detect([]local.Decision{{Host: "169.254.169.254", Mode: "block", Browser: true}}, nil, policy(report.LevelFail, report.LevelFail)))
+	require.NotEmpty(t, Detect([]local.Decision{{Host: "169.254.169.254", Mode: "block"}}, nil, policy(report.LevelFail, report.LevelFail)))
+}

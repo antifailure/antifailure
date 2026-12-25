@@ -4,7 +4,7 @@
 // at all: each control is pressed twice in a hurry and each search box is typed
 // into faster than the server answers, whatever the dice say.
 
-import type { Page as PWPage, Request } from 'playwright';
+import type { Locator, Page as PWPage, Request } from 'playwright';
 import { destructive } from '../explore.ts';
 import { controls, find, type Control } from './control.ts';
 import { fillForm, settle } from './conditions.ts';
@@ -118,6 +118,25 @@ export async function inBatches<T, R>(items: readonly T[], size: number, act: (t
   return out;
 }
 
+/** answers is whether the page has code of its own on a control. A control nobody wired
+ *  may be waiting for a script that never came. One that has code ran it. */
+async function answers(pw: PWPage, it: Locator): Promise<boolean> {
+  // React listens at the top of the page and keeps what a control does beside it.
+  const react = await it.evaluate((el) => {
+    (window as unknown as { __afControl: Element }).__afControl = el;
+    const props = Object.entries(el).find(([k]) => k.startsWith('__reactProps$'))?.[1] as { onClick?: unknown } | undefined;
+    return props?.onClick !== undefined;
+  });
+  if (react) return true;
+  const cdp = await pw.context().newCDPSession(pw);
+  try {
+    const { result } = await cdp.send('Runtime.evaluate', { expression: 'window.__afControl' });
+    if (!result.objectId) return false;
+    const { listeners } = await cdp.send('DOMDebugger.getEventListeners', { objectId: result.objectId });
+    return listeners.some((l) => /^(?:click|mousedown|mouseup|pointerdown|pointerup)$/.test(l.type));
+  } finally { await cdp.detach().catch(() => undefined); }
+}
+
 export interface SweepRun { readonly open: () => Promise<Watched>; readonly url: string; readonly seed: string; readonly maxControls?: number; readonly enter?: (pw: PWPage) => Promise<void> }
 
 export async function sweep(o: SweepRun): Promise<Reading> {
@@ -145,17 +164,19 @@ export async function sweep(o: SweepRun): Promise<Reading> {
     // empty: a form that refuses to send moves the focus, and that is an answer.
     if (!c.state) {
       try {
+        let wired = false;
         const dead = await visit(async ({ pw }) => {
           // Found before the watching begins, because finding it leaves a mark.
           const it = await at(pw);
           for (let i = 0; i < 2; i++) if (await effectOf(pw, () => it.click({ timeout: 3_000, noWaitAfter: true }))) return false;
+          wired = await answers(pw, it).catch(() => false);
           return true;
         });
         if (dead) {
           observations.push({
             kind: 'dead_control', severity: 'defect', url: o.url, control: c.name, confidence: 'high',
             detail: `Pressing "${c.name}" twice did nothing at all: no change on the page, no request, no navigation, no message.`,
-            fix: 'Wire it up, or remove it. If it cannot be used yet, disable it and say why.', measured: { presses: 2, waitedMs: 1500 },
+            fix: 'Wire it up, or remove it. If it cannot be used yet, disable it and say why.', measured: { presses: 2, waitedMs: 1500, wired: wired ? 'yes' : 'no' },
           });
           return;
         }
