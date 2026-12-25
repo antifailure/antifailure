@@ -99,6 +99,18 @@ function iso(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString()
 }
 
+/**
+ * The timestamp half of a page cursor, exactly as the database printed it.
+ *
+ * Not `iso()`, which goes through a JavaScript date and so drops the
+ * microseconds the column holds. A cursor a fraction of a millisecond earlier
+ * than its own row skips every unseen row that shared that millisecond. The
+ * whole argument is beside the same function in operations.ts.
+ */
+function cursorTime(value: Date | string): string {
+  return typeof value === 'string' ? value : value.toISOString()
+}
+
 function isoOrNull(value: Date | string | null): string | null {
   return value === null ? null : iso(value)
 }
@@ -535,7 +547,7 @@ const credentialsRouter = router({
       return pageOf(
         rows,
         input.limit,
-        (r) => joinCursor(iso(r.created_at), r.id),
+        (r) => joinCursor(cursorTime(r.created_at), r.id),
         (r) => {
           const expired =
             r.expires_at !== null && new Date(r.expires_at).getTime() <= nowMs
@@ -676,7 +688,7 @@ const credentialsRouter = router({
       return pageOf(
         rows,
         input.limit,
-        (r) => joinCursor(iso(r.created_at), r.id),
+        (r) => joinCursor(cursorTime(r.created_at), r.id),
         (r) => ({
           id: r.id,
           orgId: r.org_id,
@@ -918,7 +930,7 @@ const integrationsRouter = router({
       return pageOf(
         rows,
         input.limit,
-        (r) => joinCursor(iso(r.received_at), r.id),
+        (r) => joinCursor(cursorTime(r.received_at), r.id),
         (r) => ({
           id: r.id,
           orgSlug: r.org_slug,

@@ -50,7 +50,7 @@
 // write before it decides anything.
 
 import { createPool, appendAdminAudit, sql, type Pool } from '@antifailure/db'
-import { hashPassword } from './session.ts'
+import { couldBeOperatorAddress, hashPassword } from './session.ts'
 import { passwordRefusal } from './password.ts'
 import { ADMIN_ROLES, type AdminRole } from './permissions.ts'
 
@@ -353,7 +353,14 @@ function normaliseEmail(value: string): string {
   // the failure is a sentence rather than a constraint violation quoting a
   // regular expression.
   const at = email.indexOf('@')
-  if (at <= 0 || at !== email.lastIndexOf('@') || !email.slice(at + 1).includes('.')) {
+  // And no longer, and with no character, than sign-in accepts as an
+  // operator's address, so an operator made here can always sign in.
+  if (
+    at <= 0 ||
+    at !== email.lastIndexOf('@') ||
+    !email.slice(at + 1).includes('.') ||
+    !couldBeOperatorAddress(email)
+  ) {
     throw new OperatorBootstrapRefused(
       `"${value}" is not an email address. An operator is identified by one, lowercased.`,
     )

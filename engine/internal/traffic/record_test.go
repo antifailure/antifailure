@@ -1,8 +1,10 @@
 package traffic_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -79,6 +81,68 @@ func TestFromOTLP_ARouteWithTooFewSamplesHasNoP95AndSaysSo(t *testing.T) {
 	require.Contains(t, strings.Join(p.Missing, "\n"),
 		"2 routes carried too few requests in this window for a p95")
 	require.Contains(t, strings.Join(p.Missing, "\n"), "GET /api/projects/{id}/insights")
+}
+
+// thinExport is an export of n routes with one request each, which is too few
+// for any of them to carry a p95.
+func thinExport(t *testing.T, n int) []byte {
+	t.Helper()
+	require.LessOrEqual(t, n, 26, "the routes are named /reports/a to /reports/z")
+	attr := func(key, value string) map[string]any {
+		return map[string]any{"key": key, "value": map[string]any{"stringValue": value}}
+	}
+	spans := make([]map[string]any, 0, n)
+	for i := 0; i < n; i++ {
+		path := "/reports/" + string(rune('a'+i))
+		start := 1788228000000000000 + int64(i)*int64(time.Second)
+		spans = append(spans, map[string]any{
+			"name":              "GET " + path,
+			"kind":              "SPAN_KIND_SERVER",
+			"startTimeUnixNano": strconv.FormatInt(start, 10),
+			"endTimeUnixNano":   strconv.FormatInt(start+int64(time.Millisecond), 10),
+			"attributes":        []map[string]any{attr("http.request.method", "GET"), attr("url.path", path)},
+		})
+	}
+	body, err := json.Marshal(map[string]any{"resourceSpans": []map[string]any{
+		{"scopeSpans": []map[string]any{{"spans": spans}}},
+	}})
+	require.NoError(t, err)
+	return body
+}
+
+func TestFromOTLP_MoreThinRoutesThanFitOnALineAreStillCountedAndReadAsEnglish(t *testing.T) {
+	t.Parallel()
+	// Routes with no p95, either side of the five a line has room to name. The
+	// line names five and counts the rest. It used to count the list after it
+	// had been cut, so eight routes were reported as six, and it joined an item
+	// that already began with "and", so it read "and and 3 more".
+	const head = "GET /reports/a, GET /reports/b, GET /reports/c, GET /reports/d"
+	for _, tc := range []struct {
+		routes int
+		want   string
+	}{
+		// Five fit, so all five are named and nothing is counted as more.
+		{5, "5 routes carried too few requests in this window for a p95, " +
+			"so no threshold can compare against them: " + head + " and GET /reports/e"},
+		// Six is one past the room, so the sixth is counted rather than named.
+		{6, "6 routes carried too few requests in this window for a p95, " +
+			"so no threshold can compare against them: " + head + ", GET /reports/e and 1 more"},
+		{8, "8 routes carried too few requests in this window for a p95, " +
+			"so no threshold can compare against them: " + head + ", GET /reports/e and 3 more"},
+	} {
+		p, err := traffic.FromOTLP(thinExport(t, tc.routes), "otel export telemetry/traces.json", recordedAt())
+		require.NoError(t, err)
+		require.Len(t, p.Routes, tc.routes)
+
+		var line string
+		for _, m := range p.Missing {
+			if strings.Contains(m, "carried too few requests") {
+				line = m
+			}
+		}
+		require.Equal(t, tc.want, line, "%d routes without a p95", tc.routes)
+		require.NotContains(t, line, "and and")
+	}
 }
 
 func TestFromOTLP_AnIdentifierInAPathIsCollapsedToOneRoute(t *testing.T) {

@@ -30,14 +30,15 @@ type evaluator func(ctx context.Context) Result
 // clock is the time the polling loop reads and the pause it takes between
 // evaluations. Injected so every ordering of polls, pauses and deadlines is
 // tested without real sleeping, which would make the tests slow and would
-// make a timing test depend on the load of the machine running it.
+// make a timing test depend on the load of the machine running it. It comes
+// from Options.Clock, and is realClock when that is nil.
 type clock interface {
 	Now() time.Time
 	// Sleep pauses for d, or returns the context's error if ctx ends first.
 	Sleep(ctx context.Context, d time.Duration) error
 }
 
-// realClock is the clock production uses.
+// realClock is the clock production uses, because no caller sets Options.Clock.
 type realClock struct{}
 
 // Now returns the wall clock.
@@ -116,7 +117,7 @@ func check(ctx context.Context, s *session, inv schema.Invariant, o Options) Res
 	if err != nil {
 		return Result{Name: inv.Name, Description: inv.Description, Err: err}
 	}
-	return poll(ctx, inv.Name, inv.Description, w, eval, realClock{})
+	return poll(ctx, inv.Name, inv.Description, w, eval, o.clock())
 }
 
 // poll evaluates an invariant until it holds, fails, or the timeout passes.

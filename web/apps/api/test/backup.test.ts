@@ -309,6 +309,61 @@ test('a restore refuses to write over a database that already exists', { timeout
   )
 })
 
+// The superuser's password is the one secret this module is handed. pg_dump,
+// pg_dumpall and pg_restore get it in the environment, so it is in neither
+// their arguments nor the error Node writes when one fails, which quotes the
+// command it ran.
+//
+// A role of its own, because the password has to be one nothing else in this
+// suite could have written, and it carries the characters an address has to
+// escape, so a password that only survives being percent encoded is caught too.
+test('the tools are given the password where a process list and an error cannot show it', { timeout: 600_000 }, async (t) => {
+  if (skipWithoutDatabase(t)) return
+  const role = `af_dr_${RUN}_operator`
+  const password = `p@ss:${randomUUID()}/word`
+  await h!.unsafe(`CREATE ROLE "${role}" LOGIN SUPERUSER PASSWORD '${password}'`)
+  const admin = new global.URL(drUrl())
+  admin.username = role
+  admin.password = password
+  const adminUrl = admin.toString()
+  // Either spelling. The address carries it escaped and the role has it plain.
+  const spelled = [password, admin.password]
+  const shows = (text: string): boolean => spelled.some((secret) => text.includes(secret))
+  const target = targetName()
+
+  try {
+    // It still connects, on a cluster that refuses a wrong or missing
+    // password, so the tools were given it some other way.
+    const taken = await backup({ adminUrl, outDir: workDir, label: 'quiet' })
+    assert.ok(taken.manifest.bytes > 0, 'the dump is empty')
+
+    // A dump that fails: the label names a directory that does not exist, so
+    // pg_dump cannot open the file it was told to write.
+    await assert.rejects(
+      () => backup({ adminUrl, outDir: workDir, label: 'no-such-directory/dump' }),
+      (err: Error & { cmd?: string }) => {
+        assert.ok(!shows(err.message), `a failed dump printed the password: ${err.message}`)
+        assert.ok(!shows(err.cmd ?? ''), 'the command pg_dump was run with carried the password')
+        return true
+      },
+    )
+
+    // A restore that fails: the file is not an archive. The database is made
+    // first and the tool refuses the file, which is reported and not thrown.
+    const notADump = path.join(workDir, 'not-a-dump')
+    await writeFile(notADump, 'this is not an archive\n', 'utf8')
+    const result = await restore({ adminUrl, targetDatabase: target, dumpPath: notADump })
+    const refused = result.problems.filter((problem) => problem.startsWith('pg_restore:'))
+    assert.equal(refused.length, 1, 'the restore under test did not actually fail')
+    assert.ok(!shows(refused[0]!), `a failed restore printed the password: ${refused[0]}`)
+  } finally {
+    // The database first: it belongs to the role, and a role that owns
+    // something cannot be dropped.
+    await h!.unsafe(`DROP DATABASE IF EXISTS "${target}" WITH (FORCE)`)
+    await h!.unsafe(`DROP ROLE IF EXISTS "${role}"`)
+  }
+})
+
 // Every check in the comparison has to be able to fail, or the drill is
 // ceremony. This breaks the restored database in the three ways that matter and
 // asserts the comparison notices each one.

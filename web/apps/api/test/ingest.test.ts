@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { randomUUID, createHash } from 'node:crypto'
 import { applyPartitions } from '@antifailure/db'
 import { MAX_BATCH } from '../src/ingest.ts'
+import { storable } from '../src/storable.ts'
 import {
   available, startApi, seedOrg, dropOrg, type ApiHarness, type Org,
 } from './harness.ts'
@@ -252,6 +253,69 @@ describe('event ingestion', { skip: hasDatabase ? false : 'no Postgres at AF_TES
 
     const rejected = res.body.outcomes.find((o: any) => o.status === 'rejected')
     assert.match(rejected.reason, /occurredAt/, 'the rejection should say what was wrong')
+  })
+
+  it('reports an entry that is not an event and keeps the rest of the batch', async () => {
+    const good = event({ sequence: 210 })
+    const alsoGood = event({ sequence: 211 })
+    const noType = { id: randomUUID(), type: 5, occurredAt: h.clock.now().toISOString() }
+
+    // A sender with a bug puts all of these in the same array as its good
+    // events, and a sender that keeps a failed batch sends the array again for
+    // as long as the answer is a failure.
+    const res = await send([good, null, 'not an event', 7, noType, alsoGood])
+    assert.equal(res.status, 207, `the batch was answered ${res.status}: ${JSON.stringify(res.body)}`)
+    assert.equal(res.body.accepted, 2)
+    assert.equal(res.body.rejected, 4)
+    assert.deepEqual(
+      res.body.outcomes.map((o: any) => [o.id, o.status]),
+      [
+        [good.id, 'accepted'],
+        ['(no id)', 'rejected'],
+        ['(no id)', 'rejected'],
+        ['(no id)', 'rejected'],
+        [noType.id, 'rejected'],
+        [alsoGood.id, 'accepted'],
+      ],
+      'each entry is answered in the place it was sent',
+    )
+
+    const [row] = await h.admin<{ n: string }[]>`
+      SELECT count(*) AS n FROM events
+      WHERE org_id = ${org.orgId} AND idempotency_key IN (${good.id as string}, ${alsoGood.id as string})`
+    assert.equal(Number(row!.n), 2, 'the good events were not stored')
+  })
+
+  it('stores an event that quotes a character the database refuses, and the events around it', async () => {
+    // What a container printed, as an engine passes it on: a zero character,
+    // and what is left of an emoji that was cut in the middle.
+    const odd = event({
+      type: 'environment.failed',
+      sequence: 241,
+      payload: { message: 'migrate said \u0000 and stopped', tail: ['paid \ud83d', 'done \ud83d\ude00'] },
+    })
+    const after = event({ sequence: 242 })
+    const res = await send([event({ sequence: 240 }), odd, after])
+    assert.equal(res.status, 202, JSON.stringify(res.body))
+    assert.equal(res.body.accepted, 3, 'one character took the events around it along')
+
+    const [row] = await h.admin<{ payload: unknown }[]>`
+      SELECT payload FROM events WHERE org_id = ${org.orgId} AND idempotency_key = ${odd.id as string}`
+    assert.deepEqual(row?.payload, {
+      message: 'migrate said \ufffd and stopped',
+      tail: ['paid \ufffd', 'done \ud83d\ude00'],
+    })
+    // The same batch again is still the same batch.
+    assert.equal((await send([odd])).body.duplicates, 1)
+  })
+
+  it('leaves everything else as it was sent, however deep it goes', async () => {
+    let deep: unknown = 'the end'
+    for (let i = 0; i < 4_000; i++) deep = [deep]
+    const res = await send([event({ sequence: 243, payload: { deep } })])
+    assert.equal(res.status, 202, JSON.stringify(res.body))
+    const sent = { a: 'done \ud83d\ude00', b: [1, null, true] }
+    assert.equal(storable(sent), sent, 'a value with no such character is the same value')
   })
 
   it('rejects a timestamp from a machine with a wrong clock', async () => {

@@ -512,6 +512,23 @@ describe('workload definitions', { skip: hasDatabase ? false : 'no Postgres at A
     assert.ok(stored[0]!.notes.length > 0, 'what was dropped was not kept with the version')
   })
 
+  it('promotes an exploration whose console output holds a zero character, because that part is not stored', async () => {
+    const promoted: Answer = await callProcedure(h, owner, 'workloads.promote', 'mutation', {
+      repository: org.repository,
+      exploration: {
+        name: `Discovered ${randomUUID().slice(0, 6)}`,
+        goal: 'see the receipt',
+        seed: 's1',
+        reached: true,
+        journey: [{ kind: 'goto', url: 'http://env.test/checkout' }],
+        findings: [],
+        missing: [],
+        evidence: { console: ['Unexpected token \u0000 in JSON'] },
+      },
+    })
+    assert.equal(promoted.status, 200, JSON.stringify(promoted.body))
+  })
+
   it('refuses to promote into a workload of another kind', async () => {
     const slug = `w-${randomUUID().slice(0, 8)}`
     await create({ slug })

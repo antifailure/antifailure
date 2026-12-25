@@ -263,13 +263,8 @@ func base64url(b []byte) string { return base64.RawURLEncoding.EncodeToString(b)
 // The status and never the message. Google's message quotes the resource name,
 // and the resource name is the secret.
 func GCPErrorStatus(body []byte) string {
-	var payload struct {
-		Error struct {
-			Status string `json:"status"`
-		} `json:"error"`
+	if status := errorCode(body, "status"); status != "" {
+		return status
 	}
-	if json.Unmarshal(body, &payload) != nil || payload.Error.Status == "" {
-		return "with no status"
-	}
-	return payload.Error.Status
+	return "with no status"
 }

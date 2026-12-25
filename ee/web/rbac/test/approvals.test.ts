@@ -201,6 +201,46 @@ describe('the policy file', () => {
     )
   })
 
+  it('refuses a file of the wrong shape with a sentence about the file', () => {
+    // Written by hand, so every one of these is a mistake somebody will make.
+    // Before the shape was checked each of them threw a TypeError from inside
+    // the validation, which the routes answer with a 500 that says the control
+    // plane failed, when it was the file.
+    const head = 'version: 1\n'
+    const role = 'roles:\n  - id: approver\n    name: Approver\n    description: Approves.\n'
+    const cases: [string, string, RegExp][] = [
+      ['a role with no permissions list', head + role, /role approver.*permissions/],
+      ['permissions written as one word',
+        head + role + '    permissions: masking.approve\n', /role approver.*permissions/],
+      ['roles written as a mapping', head + 'roles:\n  approver:\n    name: Approver\n', /roles.*list/],
+      ['an empty entry in roles', head + 'roles:\n  -\n', /roles.*entry/],
+      ['a group with no repositories',
+        head + 'groups:\n  - name: platform\n', /group platform.*repositories/],
+      ['a grant with no scope',
+        head + role + '    permissions: [masking.approve]\n' +
+          'grants:\n  - userId: grace\n    roleId: approver\n', /grant.*scope/],
+      ['a scope written as one word',
+        head + role + '    permissions: [masking.approve]\n' +
+          'grants:\n  - userId: grace\n    roleId: approver\n    scope: organization\n', /grant.*scope/],
+      ['approvals written as a number', head + 'approvals: 2\n', /approvals.*list/],
+      ['an empty entry in approvals', head + 'approvals:\n  -\n', /approvals.*entry/],
+    ]
+    for (const [name, text, expected] of cases) {
+      assert.throws(
+        () => fromYAML(text),
+        (err: unknown) => {
+          assert.ok(err instanceof PolicyFileError, `${name}: threw ${String(err)} rather than a refusal`)
+          assert.match(err.message, expected, name)
+          return true
+        },
+        name,
+      )
+    }
+
+    // A section left out is still an empty section, as it always was.
+    assert.deepEqual(fromYAML(head), { version: 1, roles: [], groups: [], grants: [], approvals: [] })
+  })
+
   it('applies the role model’s own validation', () => {
     // A file and a model must not be judged by different rules.
     assert.throws(

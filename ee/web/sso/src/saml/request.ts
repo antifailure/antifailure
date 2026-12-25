@@ -47,6 +47,19 @@ export interface AuthnRequest {
   xml: string
 }
 
+/** The parameters the redirect binding itself sends. */
+const BINDING_PARAMETERS = new Set(['SAMLRequest', 'RelayState', 'SigAlg', 'Signature'])
+
+/** The decoded name of one `name=value` part of a query string. */
+function parameterName(part: string): string {
+  const name = part.split('=', 1)[0]!.replace(/\+/g, ' ')
+  try {
+    return decodeURIComponent(name)
+  } catch {
+    return name
+  }
+}
+
 /** Builds an AuthnRequest and the redirect that carries it. */
 export function buildAuthnRequest(input: AuthnRequestInput): AuthnRequest {
   // The identifier has to be an xsd:ID, which may not begin with a digit. A
@@ -91,10 +104,26 @@ export function buildAuthnRequest(input: AuthnRequestInput): AuthnRequest {
     signer.update(signed)
     const signature = signer.sign(input.signing.privateKey, 'base64')
 
+    // The provider's own query string goes first, exactly as it was given.
+    // The signature covers the three parameters above and nothing else, so it
+    // is not part of what is signed, but it is part of the address: Google
+    // Workspace publishes `?idpid=...` and tells its tenants apart by it, and
+    // rebuilding the address from origin and path alone sent every signed
+    // request to a provider that could not tell whose it was.
+    // Each binding parameter the address already carries is left out of it,
+    // so the provider reads the one this side sent and signed, as it does on
+    // an unsigned request, where setting a parameter replaces it.
+    const own = new URL(input.destination).search
+      .slice(1)
+      .split('&')
+      .filter((part) => part !== '' && !BINDING_PARAMETERS.has(parameterName(part)))
+      .join('&')
     return {
       id,
       xml,
-      redirectUrl: `${url.origin}${url.pathname}?${signed}&Signature=${encodeURIComponent(signature)}`,
+      redirectUrl:
+        `${url.origin}${url.pathname}?${own ? `${own}&` : ''}${signed}` +
+        `&Signature=${encodeURIComponent(signature)}`,
     }
   }
 

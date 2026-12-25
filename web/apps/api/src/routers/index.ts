@@ -22,7 +22,7 @@ import { PERMISSIONS, PERMISSION_DESCRIPTIONS, ROLES, ROLE_PERMISSIONS, rolesWit
 import { DEFAULT_PLAN } from '../limits.ts'
 import { checkQuotaWithEntitlements, resolveEntitlements } from '../entitlements.ts'
 import { capsFor, costAttribution, environmentHoursSince } from '../costs.ts'
-import { syncMembership, SignInError } from '../auth/signin.ts'
+import { syncMembershipWithIds, SignInError } from '../auth/signin.ts'
 import { GitHubError } from '../auth/github.ts'
 import {
   createEnvironment,
@@ -637,6 +637,36 @@ const runsRouter = router({
 
 const MODES: readonly Mode[] = ['block', 'allow', 'capture', 'mock', 'sandbox', 'synth']
 
+/**
+ * Why a proposed rule's host is not a host, or null when it is one.
+ *
+ * The engine compiles anything without a star, an @ or a bad port as an exact
+ * host, so api.stripe.com/v1 and https://api.stripe.com/x compiled cleanly.
+ * No request ever has a host like that, so the rule went into the approval
+ * queue and, once approved, into the effective policy enforcing nothing,
+ * while the page showed it as policy. This refuses only text that can never
+ * match a request. Whatever it lets through is compiled exactly as before,
+ * so no rule covers a host it did not cover already.
+ */
+function ruleHostProblem(host: string): string | null {
+  const h = host.trim()
+  const hostOnly = 'Enter the host only, like api.stripe.com.'
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(h)) {
+    return `${hostOnly} A rule names a host, so the scheme in front of it can never match a request.`
+  }
+  if (/[/?#]/.test(h)) {
+    return `${hostOnly} A rule names a host, so a path after it can never match a request. Paths go in paths.`
+  }
+  if (/\s/.test(h)) return `${hostOnly} A host has no spaces in it.`
+  // In brackets the engine keeps the text as an exact host unless "]:port"
+  // follows, so a bare bracketed address or a port that is not a number
+  // never matches. An address with no port is written without brackets.
+  if (h.startsWith('[') && !/^\[[^\]]+\]:[0-9]+$/.test(h)) {
+    return `${hostOnly} An address in brackets takes a port, as a number, and without one it is written bare.`
+  }
+  return null
+}
+
 const networkRouter = router({
   effective: orgProcedure('environments.view')
     .input(z.object({ repository: z.string().optional() }))
@@ -672,7 +702,9 @@ const networkRouter = router({
       return {
         decision,
         chain,
-        inspectsHost: engine.inspectsHost(input.host, input.port ?? 0),
+        // TLS inspection is about a request over TLS. A plain http request is
+        // decided on port 80, so a rule on 443 says nothing about it.
+        inspectsHost: input.tls === false ? false : engine.inspectsHost(input.host, input.port ?? 0),
       }
     }),
 
@@ -703,6 +735,8 @@ const networkRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       const c = ctx as OrgContext
+      const problem = ruleHostProblem(input.host)
+      if (problem !== null) throw new TRPCError({ code: 'BAD_REQUEST', message: problem })
       // Compiled before it is stored. A rule that the engine would refuse must
       // not sit in the control plane looking like policy: the page would show
       // an enforcement that no environment is applying.
@@ -1124,7 +1158,7 @@ const membersRouter = router({
       })
     }
     try {
-      const report = await syncMembership(c.pool, c.clock, c.github, {
+      const { report, addedUserIds } = await syncMembershipWithIds(c.pool, c.clock, c.github, {
         orgId: c.actor.orgId,
         installationId: Number(installation.installation_id),
         orgLogin: installation.account_login,
@@ -1139,20 +1173,24 @@ const membersRouter = router({
       // because syncMembership maps GitHub's two roles onto this application's
       // four and the mapping is its decision, not this route's. Reading it back
       // means the chart shows what was actually written.
-      if (report.added.length > 0) {
+      //
+      // Matched on the account id, not the login. The sync matches people by
+      // GitHub id, so a member it keeps can hold the same login as somebody it
+      // has just added, and matching by login counted the kept one as joining
+      // again with their own role.
+      if (addedUserIds.length > 0) {
         // Read whole and filtered here rather than with a WHERE over the list.
         // A JavaScript array interpolated into a tag is a TUPLE to Postgres,
         // not an array, so `= ANY(${logins})` compiled to `= ANY(($1, $2))`
         // and every sync answered 500. The membership of one organization is
         // small and this route has already read it once, so filtering in
         // memory costs nothing and cannot get the shape wrong.
-        const added = new Set(report.added.map((l) => l.toLowerCase()))
+        const added = new Set(addedUserIds)
         await c.pool.withTenant(c.tenant, async (db) => {
-          const members = await db.execute<{ role: string; login: string }>(sql`
-            SELECT m.role, lower(u.github_login) AS login
-            FROM members m JOIN users u ON u.id = m.user_id`)
+          const members = await db.execute<{ role: string; user_id: string }>(sql`
+            SELECT m.role, m.user_id FROM members m`)
           for (const row of members) {
-            if (!added.has(row.login)) continue
+            if (!added.has(row.user_id)) continue
             await c.analytics.record(db, {
               name: 'identity.member_joined',
               occurredAt: c.clock.now(),

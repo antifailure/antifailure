@@ -22,6 +22,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/events"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/internal/state"
 	"github.com/antifailure/antifailure/engine/pkg/emulator"
 	"github.com/antifailure/antifailure/engine/pkg/extension"
 )
@@ -264,6 +265,12 @@ func Execute(ctx context.Context, args []string, opts Options) int {
 	root.SetArgs(args)
 	root.SetOut(opts.Stdout)
 	root.SetErr(opts.Stderr)
+
+	// Here, once, because any command that opens the local database can be the
+	// one that finds it corrupt.
+	ctx = state.WithRebuildNotice(ctx, func(path, backup string) {
+		out.Notice(aferrors.Coded(aferrors.AFRUN011, "path", path, "backup", backup))
+	})
 
 	// ExecuteContextC rather than ExecuteContext, for the command it hands
 	// back. A usage error is the one failure where the useful thing to print

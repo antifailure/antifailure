@@ -90,6 +90,9 @@ type Run struct {
 	// Conclusion is the answer the comment opens with, for the control plane.
 	// writeReport fills it, so every report af ci writes has one.
 	Conclusion *Conclusion `json:"conclusion,omitempty"`
+	// AccessNotTested is set when people sign in to the application and nothing
+	// in this run looks at whether one of them can read what belongs to another.
+	AccessNotTested *AccessNotTested `json:"access_not_tested,omitempty"`
 	// Stopped is what kept the environment from coming up, when something did.
 	//
 	// The comment used to say "No workflows ran" and send the reader to "the

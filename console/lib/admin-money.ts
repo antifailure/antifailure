@@ -13,6 +13,7 @@
 
 import { query, useApi } from "@/lib/api";
 import { adminMutate } from "@/lib/admin";
+import { ZERO_DECIMAL } from "@/lib/minor-units";
 
 /** Minor units, as the provider counts them, beside their currency.
  *
@@ -20,11 +21,8 @@ import { adminMutate } from "@/lib/admin";
  *  or five hundred yen and the difference is a hundredfold. The formatter is
  *  the same list of zero-decimal currencies the server keeps, because a screen
  *  that disagreed with the confirmation it just showed would be worse than
- *  either being wrong alone. */
-const ZERO_DECIMAL = new Set([
-  "BIF", "CLP", "DJF", "GNF", "JPY", "KMF", "KRW", "MGA", "PYG",
-  "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF",
-]);
+ *  either being wrong alone. The list lives in lib/minor-units.ts, so the
+ *  amount fields' hints read from the same one. */
 
 export function money(minor: number | null | undefined, currency: string | null | undefined): string {
   if (minor === null || minor === undefined || !Number.isFinite(minor)) return "--";

@@ -40,6 +40,7 @@ func emptySourceFixture(t *testing.T, db *schema.Database) (*Orchestrator, *sess
 	bus := events.NewBus(c)
 	sink := events.NewMemorySink(64)
 	bus.AddSink(sink)
+	t.Cleanup(func() { _ = bus.Close() })
 
 	var progress []string
 	o, err := New(Options{
@@ -78,6 +79,12 @@ func TestDatabase_CreatingAGoldenFromNothingAnnouncesItAsEmpty(t *testing.T) {
 	_, _, _, _, _, err := o.database(t.Context(), s)
 	require.Error(t, err, "there is no Postgres here for the migrations to build the schema in")
 
+	// Emit only queues the event, and the sink takes it on a goroutine of its
+	// own, so a read straight after the call can come before the delivery.
+	// Close drains every queue and waits for those goroutines, as a command's
+	// session does when it closes, so the read sees every event the run emitted
+	// however busy the machine is.
+	require.NoError(t, s.bus.Close())
 	refreshing := sink.OfType(events.GoldenRefreshing)
 	require.Len(t, refreshing, 1)
 	require.Equal(t, true, refreshing[0].Data["empty_source"],

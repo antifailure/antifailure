@@ -143,10 +143,11 @@ func (r Run) tally() string {
 	total := map[string]int{}
 	many := map[string]string{}
 	var order []string
-	routes, limits := "", 0
+	var named []string
+	limits := 0
 	for _, g := range r.openGaps() {
-		if g.kind == gapRoutes {
-			routes = g.one
+		if g.kind == gapRoutes || g.kind == gapAccess {
+			named = append(named, g.one)
 			continue
 		}
 		if g.expected() {
@@ -184,10 +185,10 @@ func (r Run) tally() string {
 	}
 	more := plural(limits, "more is", "more are") + " listed below"
 	switch {
-	case routes != "" && limits > 0:
-		line += " **Normal limits:** " + routes + ", and " + more + "."
-	case routes != "":
-		line += " **Normal limits:** " + routes + "."
+	case len(named) > 0 && limits > 0:
+		line += " **Normal limits:** " + strings.Join(named, ", ") + ", and " + more + "."
+	case len(named) > 0:
+		line += " **Normal limits:** " + andList(named) + "."
 	case limits > 0:
 		line += fmt.Sprintf(" **Normal limits:** %d, listed below.", limits)
 	}

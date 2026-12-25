@@ -188,7 +188,17 @@ func Load(path string) (*schema.Manifest, error) {
 		return nil, aferrors.Coded(aferrors.AFMAN005,
 			"path", path, "limit", humanBytes(MaxSize))
 	}
-	data, err := os.ReadFile(path) //nolint:gosec // the path is chosen by the user, which is the point
+	// Read through the limit rather than trusting the size above. Stat reports
+	// zero for a pipe and for a device, and a manifest in somebody's pull
+	// request can be a link to either, so the size that was checked is not the
+	// size that is read: a link to /dev/zero was read until the process ran out
+	// of memory. One byte past the limit is enough for Parse to refuse it.
+	f, err := os.Open(path) //nolint:gosec // the path is chosen by the user, which is the point
+	if err != nil {
+		return nil, fmt.Errorf("manifest: read %s: %w", path, err)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, MaxSize+1))
+	_ = f.Close()
 	if err != nil {
 		return nil, fmt.Errorf("manifest: read %s: %w", path, err)
 	}
@@ -561,7 +571,7 @@ var knownKeys = []string{
 	"load", "policy", "runtime", "github", "infrastructure", "stacks", "workspace", "var_files",
 	"path", "kind", "build", "command", "port", "health_path", "health_timeout",
 	"env", "replicas", "resources", "schedule", "method", "migrate", "depends_on",
-	"strategy", "dockerfile", "target", "context", "image", "args", "allow_hosts",
+	"strategy", "dockerfile", "target", "context", "image", "external", "args", "allow_hosts",
 	"required", "sandbox", "value", "from", "scope", "cpu", "memory",
 	"provider", "source_url_env", "url_env", "masking_rules", "golden", "subset", "seed",
 	// What the Postgres a golden is built in actually is. `image` is already

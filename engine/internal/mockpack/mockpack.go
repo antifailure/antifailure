@@ -1439,11 +1439,15 @@ func (e *Engine) Names() []string {
 // Handing back the shape to fill in is the difference between a dead end and
 // a two minute fix.
 func Skeleton(host, method, path string) string {
-	return fmt.Sprintf(`{
-  "name": "%s",
-  "hosts": ["%s"],
-  "routes": [
-    {"method": "%s", "path": "%s", "status": 200, "body": {}}
-  ]
-}`, strings.ReplaceAll(host, ".", "-"), host, strings.ToUpper(method), path)
+	// Written by the encoder, because the names come from a request and one of them
+	// can hold a quote.
+	var b strings.Builder
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	e.SetIndent("", "  ")
+	_ = e.Encode(Pack{ // Strings and a fixed body always encode.
+		Name: strings.ReplaceAll(host, ".", "-"), Hosts: []string{host},
+		Routes: []Route{{Method: strings.ToUpper(method), Path: path, Status: http.StatusOK, Body: json.RawMessage(`{}`)}},
+	})
+	return strings.TrimSpace(b.String())
 }

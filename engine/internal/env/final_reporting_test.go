@@ -35,7 +35,7 @@ func (s *finalReportSink) Deliver(_ context.Context, e events.Event) error {
 // proxy log decoding and reporting session. No Docker resources are created.
 // The shell substitutes only the browser runner, which already returned pass
 // before the engine learned that the application used a synthesized response.
-func finalReportingRun(t *testing.T, synthesized bool) (*TestReport, []events.Event) {
+func finalReportingRun(t *testing.T, synthesized bool, service string) (*TestReport, []events.Event) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the stand-in runner is a shell script")
@@ -74,8 +74,7 @@ func finalReportingRun(t *testing.T, synthesized bool) (*TestReport, []events.Ev
 	o, err := New(Options{
 		Root: root, Branch: "final-report", Getenv: func(string) string { return "" },
 		Manifest: &schema.Manifest{
-			Name: "reporting", Workflows: []schema.Workflow{{Name: "checkout"}},
-			Services: []schema.Service{{Name: "web", Kind: schema.ServiceWeb}},
+			Name: "reporting", Services: []schema.Service{{Name: service, Kind: schema.ServiceWeb}}, Workflows: []schema.Workflow{{Name: "checkout"}},
 		},
 	})
 	if err != nil {
@@ -91,13 +90,19 @@ func finalReportingRun(t *testing.T, synthesized bool) (*TestReport, []events.Ev
 }
 
 func TestReportingUsesTheFinalWorkflowVerdict(t *testing.T) {
-	for _, synthesized := range []bool{true, false} {
-		t.Run(fmt.Sprintf("synthesized=%t", synthesized), func(t *testing.T) {
-			report, emitted := finalReportingRun(t, synthesized)
-			want := "pass"
-			if synthesized {
-				want = "unverified"
-			}
+	for _, cell := range []struct {
+		name        string
+		synthesized bool
+		// service is the one the manifest has. The environment runs web.
+		service, want string
+	}{
+		{"a response was made up", true, "web", "unverified"},
+		{"everything was real", false, "web", "pass"},
+		{"the manifest does not have the opened service", false, "shop", "unverified"},
+	} {
+		t.Run(cell.name, func(t *testing.T) {
+			report, emitted := finalReportingRun(t, cell.synthesized, cell.service)
+			want := cell.want
 			for _, field := range []string{"value", "passed", "unverified", "state"} {
 				t.Run(field, func(t *testing.T) {
 					kind := events.AgentFinished

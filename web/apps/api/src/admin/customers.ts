@@ -251,7 +251,7 @@ export const customersRouter = router({
         return pageOf(
           rows,
           input.limit,
-          (r) => `${iso(r.created_at)}|${r.id}`,
+          (r) => `${cursorTime(r.created_at)}|${r.id}`,
           (r) => ({
             id: r.id,
             body: r.body,
@@ -988,4 +988,16 @@ function pageOf<Row, Out>(
 
 function iso(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString()
+}
+
+/**
+ * The timestamp half of a page cursor, exactly as the database printed it.
+ *
+ * Not `iso()`, which goes through a JavaScript date and so drops the
+ * microseconds the column holds. A cursor a fraction of a millisecond earlier
+ * than its own row skips every unseen row that shared that millisecond. The
+ * whole argument is beside the same function in operations.ts.
+ */
+function cursorTime(value: Date | string): string {
+  return typeof value === 'string' ? value : value.toISOString()
 }

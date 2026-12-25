@@ -637,6 +637,12 @@ jobs:
         # push to unrelated history fails closed.
         run: ./tools/ci/judged-base_test.sh
 
+      - name: The Kubernetes proof runs when what it reads changed
+        # It holds a machine for fifty minutes, so a branch asks first. This
+        # runs that question on changes that need the proof and on ones that
+        # do not.
+        run: ./tools/ci/k8s-proof-needed_test.sh
+
       - name: No YAML key is defined twice in one mapping
         # examples/github-workflow.yml declared `seed` and `concurrency` twice
         # each in its workflow_dispatch inputs. YAML keeps the last definition,

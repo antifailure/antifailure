@@ -5,6 +5,7 @@
 // below and not a claim about anybody's real visitors: a rate from here means
 // "of the people described by that table", and carries its interval.
 
+import { PageSilent, unlessSilent } from './limit.ts';
 import type { Request } from 'playwright';
 import type { Viewport } from '../explore.ts';
 import { destructive } from '../explore.ts';
@@ -147,7 +148,7 @@ async function walkAs(o: PopulationRun, user: UserProfile) {
       const c = can[i]!; const twice = rng.next() < user.doublePress;
       if (c.form) await fillForm(pw, `${o.seed}${user.index}`);
       choices.push(`${twice ? 'press twice' : 'press'} ${c.name}`); watch.did(`pressing "${c.name}"`);
-      const url = pw.url(); const before = await pw.evaluate(() => document.body.innerText).catch(() => ''); posts.sent = [];
+      const url = pw.url(); const before = await pw.evaluate(() => document.body.innerText).catch(unlessSilent('')); posts.sent = [];
       try {
         const loc = await find(pw, { name: c.name, role: c.as });
         if (user.input === 'keyboard') { await loc.focus({ timeout: 2_000 }); await pw.keyboard.press('Enter'); if (twice) await pw.keyboard.press('Enter'); }
@@ -158,12 +159,17 @@ async function walkAs(o: PopulationRun, user: UserProfile) {
           const press = () => (user.input === 'touch' ? pw.touchscreen.tap(x, y) : pw.mouse.click(x, y));
           await press(); if (twice) { await pw.waitForTimeout(80); await press(); }
         }
-      } catch { choices.push(`could not press ${c.name}`); continue; }
+      } catch (e) {
+        // What was asked of a page that went silent can still arrive, in the
+        // middle of the next step. So this person stops here.
+        if (e instanceof PageSilent) throw e;
+        choices.push(`could not press ${c.name}`); continue;
+      }
       // Waiting ends when something shows, or when this person gives up.
       const began = Date.now();
       await pw.waitForTimeout(100);
       let quiet = pw.url() === url;
-      while (quiet && open > 0 && Date.now() - began < user.patienceMs) { await pw.waitForTimeout(100); quiet = pw.url() === url && await pw.evaluate(() => document.body.innerText).catch(() => '') === before; }
+      while (quiet && open > 0 && Date.now() - began < user.patienceMs) { await pw.waitForTimeout(100); quiet = pw.url() === url && await pw.evaluate(() => document.body.innerText).catch(unlessSilent('')) === before; }
       if (quiet && open > 0) found.push({ kind: 'no_feedback', severity: 'advice', url, control: c.name, confidence: 'high', detail: `After pressing "${c.name}" nothing on the page changed for ${(user.patienceMs / 1000).toFixed(1)}s while the request was still out, which is as long as this person waits.`, fix: 'Show that it is working the moment it is pressed.', measured: { waitedMs: user.patienceMs } });
       if (twice) { await settle(pw, 3_000, 300); const hit = repeated(posts.sent); if (hit) found.push(doubleSubmit(url, c.name, hit)); }
     }

@@ -179,7 +179,18 @@ export interface Page {
 
 /** How much of a list to return, from the query parameters. */
 export function pageFrom(query: URLSearchParams, maxCount = 200): Page {
-  const startIndex = positive(query.get('startIndex'), 1)
+  // Held to a whole number the database can take as an offset. A startIndex
+  // of 1e30 is finite and positive, so it used to pass straight through, reach
+  // OFFSET as the text "1e+30", and come back as a 500 that a provider retries.
+  // A page that far out is simply past the end, and the answer to that is no
+  // resources and the real total. That includes a value too large for a
+  // number at all, such as 1e400 or Infinity, which reads as Infinity and is
+  // the furthest page there is, not a startIndex left out.
+  const asked = query.get('startIndex')
+  const startIndex =
+    asked !== null && Number(asked) === Infinity
+      ? Number.MAX_SAFE_INTEGER
+      : Math.min(positive(asked, 1), Number.MAX_SAFE_INTEGER)
   const requested = positive(query.get('count'), 100)
   // Capped rather than refused. A client asking for ten thousand at once is
   // not misbehaving, it is optimistic, and answering with the first two hundred

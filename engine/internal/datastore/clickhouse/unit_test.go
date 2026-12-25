@@ -182,6 +182,62 @@ func TestDecodeRowBinary_RefusesAWidthItCannotKnow(t *testing.T) {
 	require.Contains(t, err.Error(), "misaligns every column after it")
 }
 
+// A server that fails after it has begun to answer writes its exception into
+// the body, and the decoder then reads a length out of the middle of a
+// sentence. Six bytes of a word that is not ASCII read as a length of
+// terabytes, and setting that aside in one piece took the process down where an
+// error was owed.
+func TestDecodeRowBinary_ALengthTheStreamCannotHonourIsAnErrorAndNotAnAllocation(t *testing.T) {
+	t.Parallel()
+	header := rowBinary([]string{"v"}, []string{"String"}, [][]any{{"one"}})
+	for _, tc := range []struct {
+		name   string
+		length uint64
+		want   string
+	}{
+		{"more than this machine can address", 1 << 62, "unexpected EOF"},
+		{"more than a length can be", 1<<64 - 1, "which no response holds"},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			body := bytes.NewBuffer(append([]byte(nil), header...))
+			writeUvarint(body, tc.length)
+			body.WriteString("the rest of an exception")
+
+			seen := 0
+			err := decodeRowBinary(bufio.NewReader(body), func([][]byte) error { seen++; return nil })
+			require.Error(t, err)
+			require.Contains(t, err.Error(), tc.want)
+			require.Equal(t, 1, seen, "the row before the damage is still a row")
+		})
+	}
+}
+
+// The other side of the same change: a value past the size that is set aside up
+// front arrives whole, and an empty one is still a value and not a null.
+func TestDecodeRowBinary_ALongValueAndAnEmptyOneArriveAsTheyWereSent(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("0123456789abcdef", (trustedLength+16)/16+1)
+	body := rowBinary([]string{"v"}, []string{"Nullable(String)"}, [][]any{{long}, {""}, {nil}})
+
+	var got [][]byte
+	require.NoError(t, decodeRowBinary(bufio.NewReader(bytes.NewReader(body)), func(r [][]byte) error {
+		v := r[0]
+		if v != nil {
+			v = append([]byte{}, v...)
+		}
+		got = append(got, v)
+		return nil
+	}))
+	require.Len(t, got, 3)
+	require.Greater(t, len(long), trustedLength)
+	require.Equal(t, long, string(got[0]))
+	require.NotNil(t, got[1], "an empty string was read as a null")
+	require.Empty(t, got[1])
+	require.Nil(t, got[2])
+}
+
 // rowBinary builds a RowBinaryWithNamesAndTypes body, which is what a server
 // sends. Written here rather than captured, so a case can be constructed that
 // a server would not readily produce.

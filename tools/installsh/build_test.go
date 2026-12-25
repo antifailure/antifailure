@@ -3,6 +3,7 @@ package installsh
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -46,10 +47,71 @@ func TestTheDefaultInstallResolvesAndInstallsTheNewestBuild(t *testing.T) {
 	contains(t, out, "Downloading "+archiveName(buildRelease.bare))
 	contains(t, out, "Checksum verified")
 	contains(t, out, "Installed antifailure build "+buildRelease.bare+" to "+s.binDir()+"/af")
-	contains(t, out, "To pin this build later: AF_VERSION="+buildRelease.tag+" (curl -fsSL https://antifailure.dev/install.sh | sh)")
+	contains(t, out, "To pin this build later: curl -fsSL https://antifailure.dev/install.sh | AF_VERSION="+buildRelease.tag+" sh")
 	absent(t, out, "no release was found")
 	if _, err := os.Stat(filepath.Join(s.binDir(), "af")); err != nil {
 		t.Fatalf("af was not installed: %v", err)
+	}
+}
+
+// pinHint is the command the installer printed after "To pin this build
+// later: ", which is the line people copy to roll back or hold a team on one
+// build.
+func pinHint(t *testing.T, out string) string {
+	t.Helper()
+	const lead = "To pin this build later: "
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, lead) {
+			return strings.TrimPrefix(l, lead)
+		}
+	}
+	t.Fatalf("the installer printed no pin line\n--- output ---\n%s", out)
+	return ""
+}
+
+// The pin line is pasted and run rather than pattern matched, in each shell a
+// person is likely to paste it into. It once read `AF_VERSION=<tag> (curl ... |
+// sh)`, which is a syntax error in sh, bash and zsh, and whose obvious hand fix
+// gives AF_VERSION to curl rather than to the installer, so the newest build is
+// installed instead of the pinned one. Here curl is a stand in that checks it
+// was asked for the installer and serves a script reporting the AF_VERSION the
+// piped sh received, which is the one thing the line has to get right.
+func TestThePrintedPinLineRunsAndPinsTheBuild(t *testing.T) {
+	s := newSessionFor(t, buildRelease)
+	s.asked = ""
+	hint := pinHint(t, s.install())
+
+	stub := t.TempDir()
+	curl := `#!/bin/sh
+[ "$1" = -fsSL ] && [ "$2" = https://antifailure.dev/install.sh ] && [ $# -eq 2 ] || {
+  echo "curl was called as: $*" >&2
+  exit 1
+}
+printf '%s\n' 'echo "pinned=${AF_VERSION:-latest}"'
+`
+	if err := os.WriteFile(filepath.Join(stub, "curl"), []byte(curl), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	shells := []string{"/bin/sh"}
+	for _, name := range []string{"bash", "zsh", "dash"} {
+		if p, err := exec.LookPath(name); err == nil {
+			shells = append(shells, p)
+		}
+	}
+	for _, sh := range shells {
+		t.Run(filepath.Base(sh), func(t *testing.T) {
+			cmd := exec.Command(sh, "-c", hint)
+			cmd.Env = []string{"HOME=" + s.home, "PATH=" + stub + ":/usr/bin:/bin", "TERM=dumb"}
+			got, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("the printed pin line does not run in %s: %v\n%s\n--- line ---\n%s", sh, err, got, hint)
+			}
+			if want := "pinned=" + buildRelease.tag; strings.TrimSpace(string(got)) != want {
+				t.Errorf("the printed pin line ran in %s, but the installer it fed got %q, want %q\n--- line ---\n%s",
+					sh, strings.TrimSpace(string(got)), want, hint)
+			}
+		})
 	}
 }
 
@@ -83,7 +145,7 @@ func TestEveryAcceptedPinDownloadsTheArchiveItNames(t *testing.T) {
 			} else {
 				contains(t, out, "Installed antifailure "+c.rel.bare+" to ")
 			}
-			contains(t, out, "To pin this build later: AF_VERSION="+c.rel.tag)
+			contains(t, out, "To pin this build later: curl -fsSL https://antifailure.dev/install.sh | AF_VERSION="+c.rel.tag+" sh")
 		})
 	}
 }

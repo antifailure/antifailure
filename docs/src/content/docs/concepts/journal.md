@@ -63,9 +63,16 @@ The log is in `.antifailure/state.db`, in your repository. `af doctor` checks th
 folder is writable and private. Keep `.antifailure/` in `.gitignore`, which `af init`
 does for you. The file holds no secrets.
 
-If the file is damaged, Antifailure moves it to `state.db.corrupt.<time>` in the same
-folder and starts an empty one. **It does not print a message, and the new log does
-not know about environments that are already running.** Use `af env list` to find them and
-`af env prune` to remove their containers and networks. Their databases stay.
+If the file is damaged, the next command that opens it moves it to
+`state.db.corrupt.<time>` in the same folder and starts an empty one. It prints
+`AF-RUN-011` once, on stderr, with the path of the old file. The command then carries on
+and keeps its own exit code.
+
+**The new log does not know about environments that are already running.** To clean up:
+
+1. Run `af env list`. It shows what is still running, for every project on this machine.
+2. Run `af down --branch <branch>` in this repository for each branch you want to remove.
+3. On Neon or Xata, delete leftover branches in the provider's dashboard. `af down`
+   cannot find them without the old log.
 
 Related: [the local runtime](/docs/guides/local-runtime), [providers](/docs/providers/overview).

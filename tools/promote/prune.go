@@ -13,8 +13,13 @@ import (
 // WHY PRUNE EXISTS. Every commit on main makes a build, so the release list
 // grows without limit. Keeping the newest builds is enough for anyone who is
 // not pinned to an old one, and a pin is an explicit `keep/<id>` tag, so the
-// rule can be stated in one line: keep the newest three builds, keep whatever
-// is latest, keep whatever is pinned, delete the rest.
+// rule can be stated in one line: keep the newest three builds, keep the last
+// build of each of the last seven days, keep whatever is latest, keep whatever
+// is pinned, delete the rest.
+//
+// WHY THE DAILY ONES. Main makes some forty builds a day, so three of them are a
+// few hours. last-release.yml compares main's engine with an older build every
+// night, and could not see a change that was merged before the oldest of three.
 //
 // WHAT PRUNE NEVER TOUCHES. Only tags that start with build- and whose rest is
 // a well formed build id are candidates. That covers the legacy v1.10.0
@@ -55,8 +60,10 @@ func buildID(tag string) (string, bool) {
 // is kept no matter where it ranks, so the release customers are on is never
 // deleted from under them. keep is how many of the newest published builds are
 // kept on rank alone. Pinned builds and the latest do not use up a slot, they
-// are simply kept in addition.
-func SelectPrune(releases []Release, latestTag string, pinned map[string]bool, keep int, now time.Time) []Release {
+// are simply kept in addition, and so is the newest published build of each of
+// the last days days. A day is the date in the build id, which is in UTC, and
+// today is the first of them.
+func SelectPrune(releases []Release, latestTag string, pinned map[string]bool, keep, days int, now time.Time) []Release {
 	var builds []Release
 	for _, r := range releases {
 		if _, ok := buildID(r.Tag); ok {
@@ -73,6 +80,18 @@ func SelectPrune(releases []Release, latestTag string, pinned map[string]bool, k
 
 	var doomed []Release
 	rank := 0
+	// The last build of a day is the first one met, because they come newest
+	// first.
+	today := now.UTC().Truncate(24 * time.Hour)
+	seen := map[string]bool{}
+	lastOfDay := func(id string) bool {
+		day, err := time.Parse("20060102", id[:8])
+		if err != nil || seen[id[:8]] {
+			return false
+		}
+		seen[id[:8]] = true
+		return day.After(today.AddDate(0, 0, -days))
+	}
 	for _, r := range builds {
 		id, _ := buildID(r.Tag)
 		if r.Draft {
@@ -87,7 +106,8 @@ func SelectPrune(releases []Release, latestTag string, pinned map[string]bool, k
 			continue
 		}
 		rank++
-		if rank <= keep || r.Tag == latestTag || pinned[id] {
+		daily := lastOfDay(id)
+		if rank <= keep || daily || r.Tag == latestTag || pinned[id] {
 			continue
 		}
 		doomed = append(doomed, r)
@@ -107,6 +127,7 @@ func pruneCommand(args []string, stdout, stderr io.Writer) int {
 	var c commonFlags
 	registerCommon(fs, &c)
 	keep := fs.Int("keep", 50, "how many of the newest published builds to keep")
+	days := fs.Int("days", 0, "also keep the last build of each of this many days, today included")
 	dryRun := fs.Bool("dry-run", false, "list what would be deleted and delete nothing")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -119,19 +140,23 @@ func pruneCommand(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "promote prune: -keep must be at least 1, got %d\n", *keep)
 		return 2
 	}
+	if *days < 0 {
+		_, _ = fmt.Fprintf(stderr, "promote prune: -days must not be negative, got %d\n", *days)
+		return 2
+	}
 	client, err := newClient(c.repo, c.api)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "promote prune: %v\n", err)
 		return 1
 	}
-	return prune(client, *keep, *dryRun, time.Now(), stdout, stderr)
+	return prune(client, *keep, *days, *dryRun, time.Now(), stdout, stderr)
 }
 
 // prune reads the releases, works out what to delete, checks each candidate for
 // a pin, and then deletes. The pin check runs on the candidates only, and the
 // selection is run a second time with the pins, so a pinned build is never on
 // the delete list.
-func prune(c *gh, keep int, dryRun bool, now time.Time, stdout, stderr io.Writer) int {
+func prune(c *gh, keep, days int, dryRun bool, now time.Time, stdout, stderr io.Writer) int {
 	releases, err := c.listReleases()
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "promote prune: listing releases: %v\n", err)
@@ -148,7 +173,7 @@ func prune(c *gh, keep int, dryRun bool, now time.Time, stdout, stderr io.Writer
 	}
 
 	pinned := map[string]bool{}
-	for _, r := range SelectPrune(releases, latestTag, nil, keep, now) {
+	for _, r := range SelectPrune(releases, latestTag, nil, keep, days, now) {
 		id, _ := buildID(r.Tag)
 		ok, err := c.tagExists("keep/" + id)
 		if err != nil {
@@ -163,7 +188,7 @@ func prune(c *gh, keep int, dryRun bool, now time.Time, stdout, stderr io.Writer
 		}
 	}
 
-	doomed := SelectPrune(releases, latestTag, pinned, keep, now)
+	doomed := SelectPrune(releases, latestTag, pinned, keep, days, now)
 	for _, r := range doomed {
 		if dryRun {
 			_, _ = fmt.Fprintf(stdout, "would delete %s (release %d)\n", r.Tag, r.ID)
@@ -179,7 +204,7 @@ func prune(c *gh, keep int, dryRun bool, now time.Time, stdout, stderr io.Writer
 	if dryRun {
 		verb = "would delete"
 	}
-	_, _ = fmt.Fprintf(stdout, "%s %d build release(s), keeping the newest %d, the latest, and pinned builds\n",
-		verb, len(doomed), keep)
+	_, _ = fmt.Fprintf(stdout, "%s %d build release(s), keeping the newest %d, the last of each of %d days, the latest, and pinned builds\n",
+		verb, len(doomed), keep, days)
 	return 0
 }

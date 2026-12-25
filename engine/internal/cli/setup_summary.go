@@ -70,6 +70,11 @@ func (r *setupRun) summaryAssumed(m *schema.Manifest, s *setupSummary) {
 		for _, id := range SortedKeys(r.initOut.Assumed) {
 			s.Assumed = append(s.Assumed, id+": "+r.initOut.Assumed[id])
 		}
+		if r.initOut.Res != nil {
+			for _, line := range imageSources(r.initOut.Res) {
+				s.Assumed = append(s.Assumed, line.text)
+			}
+		}
 	}
 	if m != nil && m.Database != nil && m.Database.SourceURLEnv == "" {
 		s.Assumed = append(s.Assumed, "database.source = no: environments start from the schema alone, with no copy of production")

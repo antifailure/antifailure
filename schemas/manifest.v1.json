@@ -273,6 +273,11 @@
           "maxLength": 512,
           "description": "A prebuilt image reference, used with the image strategy. Pinned by digest is strongly preferred."
         },
+        "external": {
+          "type": "boolean",
+          "default": false,
+          "description": "This image is not built from this repository. Set it when the image has the name or the owner of your repository and is made somewhere else, by you or by somebody else. Without it, a report says that a change to the image was not checked. It has no effect on an image that this repository publishes, or on one whose name cannot be read."
+        },
         "args": {
           "type": "object",
           "additionalProperties": {

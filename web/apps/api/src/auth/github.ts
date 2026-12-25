@@ -438,6 +438,10 @@ export function gitHubIsBusy(res: Response, body: string): boolean {
       /rate limit/i.test(body))
   )
 }
+/** How many pages of a hundred members one membership sync reads. Each member
+ *  costs a second request for their role, so this is also what bounds how long
+ *  one sync can hold a request open. */
+const MEMBER_PAGES = 20
 
 function refusal(cause: DispatchCause, s: Subject, said = ''): GitHubError {
   return new GitHubError(blockerFor(cause, s, said).message)
@@ -634,7 +638,13 @@ export class RealGitHubClient implements GitHubClient {
     // Paged, because an organization with more than thirty members would
     // otherwise be silently truncated to its first page, and a truncated list
     // fed to a reconciler removes everybody past member thirty.
-    for (let page = 1; page <= 20; page++) {
+    //
+    // The loop has no upper bound of its own any more, for the same reason. It
+    // used to stop after MEMBER_PAGES pages and return what it had, which is
+    // the same truncation moved from member thirty to member two thousand: the
+    // sync then removed everybody after the cut and revoked their sessions,
+    // on every run. The bound is still there, as a refusal below.
+    for (let page = 1; ; page++) {
       const url = new URL(`/orgs/${encodeURIComponent(orgLogin)}/members`, base)
       url.searchParams.set('per_page', '100')
       url.searchParams.set('page', String(page))
@@ -667,6 +677,20 @@ export class RealGitHubClient implements GitHubClient {
       }
       const batch = await readGitHub<{ id: number; login: string }[]>(res)
       if (!Array.isArray(batch) || batch.length === 0) break
+
+      // Somebody on the page after the last one this reads. Thrown, because an
+      // exception cannot be mistaken for an answer and a short list can. Only
+      // decided here, on a page that actually holds a member: a full last page
+      // is not evidence of more, and an organization of exactly that size
+      // syncs.
+      if (page > MEMBER_PAGES) {
+        throw new GitHubError(
+          `GitHub lists more than ${MEMBER_PAGES * 100} members for ${orgLogin}, and a membership ` +
+            `sync reads at most that many. Nothing was changed, because applying a list that was ` +
+            `cut short would remove everybody after the cut. You do not need the sync for people ` +
+            `to get in: each member of ${orgLogin} is added when they sign in with GitHub.`,
+        )
+      }
 
       for (const m of batch) {
         // The role comes from a second call per member, because GitHub reports

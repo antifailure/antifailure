@@ -108,7 +108,8 @@ the middle of it.
 ## Expectations
 
 The rules are the browser ones, with one piece of advice that matters more
-here. A quoted sentence is required on the screen character for character:
+here. Text in quotes is required on the screen character for character, a whole
+sentence or a part of one:
 
 ```yaml
 expect:

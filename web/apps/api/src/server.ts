@@ -193,6 +193,7 @@ import {
 } from './failures.ts'
 import { apiNotFound } from './notfound.ts'
 import { engagedReason } from './admin/controls.ts'
+import { storable } from './storable.ts'
 import { trimTrailingSlashes } from './trailingslash.ts'
 import {
   HOSTED_ACCESS_MESSAGE,
@@ -1644,12 +1645,25 @@ export function createServer(options: ServerOptions) {
 
       try {
         const result = await redeemEmailSignIn(options.pool, clock, token)
+
+        // The same question the GitHub callback asks. An organization that
+        // requires single sign-on has said there is one way in, so a link
+        // lands in the organization only when the policy would have let the
+        // same person in through GitHub, and the identity provider decides
+        // for both. Null means signed in with no tenant, exactly as it does
+        // there, which is also the state a recovery code is presented from.
+        const decision = await decideSignIn({
+          userId: result.userId,
+          orgId: result.orgId,
+          method: 'email_link',
+        })
+
         // Rotation, for the same reason the OAuth callback rotates: a cookie
         // planted before sign-in must not ride the login that follows it.
         const existing = readCookie(c.req.header('cookie'), SESSION_COOKIE)
         const issued = await issueSession(options.pool, clock, {
           userId: result.userId,
-          orgId: result.orgId,
+          orgId: decision.orgId,
           ip: clientAddress(c.req.header('x-forwarded-for'), trustedProxyHops),
           userAgent: c.req.header('user-agent') ?? undefined,
           replacing: existing ?? undefined,
@@ -1657,10 +1671,13 @@ export function createServer(options: ServerOptions) {
         // The same identity report as the GitHub callback, for the same reason.
         options.agentrail?.identifyUser(result.userId)
         c.header('set-cookie', sessionCookie(issued.token, issued.expiresAt, secure))
-        await recordSignIn('email_link', result.userId, result.orgId)
+        await recordSignIn('email_link', result.userId, decision.orgId)
         const base = options.appBaseUrl ?? '/'
         const target = result.redirectTo ?? '/'
-        return c.redirect(new URL(target, base.endsWith('/') ? base : `${base}/`).toString(), 302)
+        const landing = new URL(target, base.endsWith('/') ? base : `${base}/`)
+        // Why they landed with no organization, as on the GitHub callback.
+        if (decision.note) landing.searchParams.set('note', decision.note)
+        return c.redirect(landing.toString(), 302)
       } catch (err) {
         if (err instanceof EmailSignInError) {
           return problem(c, { ...staleEmailLink(), error: err.message })
@@ -2808,8 +2825,13 @@ export function createServer(options: ServerOptions) {
       await releaseDelivery(options.pool, {
         deliveryId, login, heldSince: claim.heldSince,
       }).catch(() => {})
-      const message = err instanceof Error ? err.message : String(err)
-      return c.json({ event, error: message }, 500)
+      // Thrown on, to app.onError, which every other failure on this server
+      // reaches. Answering here sent the error's own message, and a failed
+      // query's message is the whole statement with its parameters after it,
+      // so both went into GitHub's delivery log, which this control plane does
+      // not own, while this side wrote no log line and no row in the failure
+      // store for the request id on that answer to lead to.
+      throw err
     }
   })
 
@@ -3032,15 +3054,21 @@ export function createServer(options: ServerOptions) {
       return c.json({ error: 'The body is not a Stripe event.' }, 400)
     }
 
-    try {
-      const outcome = await handleStripeDelivery(options.pool, clock, billing.config, event, analytics)
-      return c.json(outcome, 200)
-    } catch (err) {
-      // A real failure on our side, and the retry is wanted: a database that
-      // was briefly unreachable must not lose the event that says somebody paid.
-      const message = err instanceof Error ? err.message : String(err)
-      return c.json({ event: event.id, type: event.type, error: message }, 500)
-    }
+    // Not caught. A failure in here is a real one on our side, and the retry
+    // is wanted: a database that was briefly unreachable must not lose the
+    // event that says somebody paid. So it escapes to app.onError, which
+    // answers the 500 Stripe retries on, writes the log line, and counts it in
+    // the failure store. Catching it here to answer with the error's message
+    // did neither of the last two, and the message of a failed query is the
+    // statement and its parameters, which here include the billing object the
+    // event carried.
+    //
+    // Unlike the GitHub endpoint, nothing has to be given back first. The
+    // claim on a Stripe event is its billing_events row, written in the same
+    // transaction as the work, so a failure rolls it back with the rest and
+    // the retry is handled as though it were the first attempt.
+    const outcome = await handleStripeDelivery(options.pool, clock, billing.config, event, analytics)
+    return c.json(outcome, 200)
   })
 
   // -------------------------------------------------------------------------
@@ -3439,7 +3467,7 @@ export function createServer(options: ServerOptions) {
     if (outcome === null) {
       return c.json({ error: 'The body needs an outcome of "done" or "failed".' }, 400)
     }
-    const detail = typeof body.detail === 'string' ? body.detail.slice(0, 2000) : null
+    const detail = typeof body.detail === 'string' ? storable(body.detail.slice(0, 2000)) : null
 
     const acknowledged = await options.pool.withTenant({ orgId: engine.orgId }, (db) =>
       acknowledgeCommand(db, {
@@ -3816,7 +3844,10 @@ const ENVIRONMENT_STATES: ReadonlySet<string> = new Set(
  */
 function countIngestion(
   metrics: ControlPlaneMetrics,
-  result: { accepted: number; duplicates: number; rejected: number; unprojected: number },
+  result: {
+    accepted: number; duplicates: number; rejected: number; unprojected: number
+    outcomes: readonly { status: string }[]
+  },
   events: IncomingEvent[],
 ) {
   metrics.ingestBatches.inc({ outcome: result.rejected > 0 ? 'partial' : 'accepted' })
@@ -3830,7 +3861,19 @@ function countIngestion(
   // loss objective is measured on rejected and is deliberately not affected.
   metrics.ingestEvents.inc({ outcome: 'unprojected' }, result.unprojected)
 
-  for (const event of events) {
+  for (const [index, event] of events.entries()) {
+    // Only what this batch stored, read off the outcome ingestion gave the
+    // entry in the same place. A duplicate is a resend of an event that was
+    // counted when it first landed. The engine sends a batch again whenever it
+    // is not told the batch landed, and relies on the copy being dropped here.
+    // Resends come when responses are being lost, so counting them again moved
+    // the creation success ratio and the alert that pages on it while
+    // something was already wrong. A rejected entry was not stored and need
+    // not be an event at all: it can be a bare string, or carry a type that is
+    // not one, and reading it here threw after the rest of the batch had been
+    // committed. That answered 500 for a batch that was stored, and a sender
+    // that keeps a failed batch sends it again to the same answer.
+    if (result.outcomes[index]?.status !== 'accepted') continue
     switch (event.type) {
       case 'environment.ready':
         metrics.environmentOutcomes.inc({ outcome: 'ready' })

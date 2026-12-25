@@ -316,6 +316,32 @@ export function scrubReported(text: string, secrets: readonly string[]): string 
   return removeSecrets(reduced, secrets);
 }
 
+/** hideCut takes out the beginning of a secret that was cut short. What a page
+ *  says is clipped where it is read, and a clip that falls inside a password
+ *  leaves a part of it that is no longer the password anybody looks for. */
+export function hideCut(text: string, secrets: readonly string[]): string {
+  let out = text;
+  for (const s of secrets) for (let n = s.length - 1; n >= Math.max(4, Math.ceil(s.length / 3)); n--) out = out.replaceAll(s.slice(0, n), '[redacted]');
+  return out;
+}
+
+/** hideQuoted does the same for a sentence that quotes a page: runs of space are
+ *  one there, so a secret with two spaces or a line break in it reads otherwise,
+ *  and a quote that begins with "..." has lost its beginning. */
+export function hideQuoted(text: string, secrets: readonly string[]): string {
+  let out = text;
+  for (const secret of secrets) {
+    const s = secret.trim().replace(/\s+/g, ' ');
+    if (s.length < 4) continue;
+    out = hideCut(out.replaceAll(s, '[redacted]'), [s]);
+    for (let n = s.length - 1; n >= Math.max(4, Math.ceil(s.length / 3)); n--) {
+      const end = s.slice(-n).trimStart();
+      out = out.replaceAll(`...${end}`, '...[redacted]').replaceAll(`... ${end}`, '...[redacted]');
+    }
+  }
+  return out;
+}
+
 /** trailingChars are the characters a URL-looking token may end with without
  *  them being part of the address: a closing quote and the punctuation a
  *  sentence may end with. They are cut off the token, the core is reduced, and

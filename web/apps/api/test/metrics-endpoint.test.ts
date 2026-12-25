@@ -46,6 +46,10 @@ describe('metrics', { skip: hasDatabase ? false : 'no Docker daemon to stand a d
   })
 
   async function scrape(): Promise<string> {
+    // The scrape limit is ten at once and refills by the clock, and this
+    // server's clock moves only when a test moves it. One second is two
+    // scrapes' worth, so the suite can hold as many cases as it needs.
+    h.clock.advance(1000)
     const res = await h.fetch('/metrics')
     assert.equal(res.status, 200, 'the endpoint is not served')
     assert.match(
@@ -54,6 +58,15 @@ describe('metrics', { skip: hasDatabase ? false : 'no Docker daemon to stand a d
       'Prometheus needs the text exposition content type',
     )
     return res.text()
+  }
+
+  /** One batch, sent the way an engine holding this suite's token sends it. */
+  function sendEvents(events: unknown[]) {
+    return h.fetch('/v1/events', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ events }),
+    })
   }
 
   it('is served at all, which the declared rate limit decides', async () => {
@@ -190,6 +203,106 @@ describe('metrics', { skip: hasDatabase ? false : 'no Docker daemon to stand a d
       /af_ingest_events_total\{outcome="rejected"\} 0/,
       'an event that was stored must not count against the ingestion loss objective',
     )
+  })
+
+  it('counts an environment once however many times its event is sent', async () => {
+    // A code nothing else in this suite reports, so the series is this test's.
+    const failed = {
+      id: randomUUID(), type: 'environment.failed', envId: org.envId, sequence: 75,
+      occurredAt: h.clock.now().toISOString(), payload: { code: 'AF-RUN-001' },
+    }
+    assert.equal((await sendEvents([failed])).status, 202)
+    // The response was lost, so the engine sends the batch again, twice. That
+    // is the ordinary case, and it happens most when something is already
+    // going wrong, which is when the ratio this counter feeds is being read.
+    assert.equal((await sendEvents([failed])).status, 202)
+    assert.equal((await sendEvents([failed])).status, 202)
+
+    // An event that was refused is not an environment that failed either.
+    const refused = {
+      id: randomUUID(), type: 'environment.failed', envId: org.envId, sequence: 76,
+      occurredAt: new Date(h.clock.now().getTime() + 3 * 24 * 60 * 60 * 1000).toISOString(),
+      payload: { code: 'AF-RUN-001' },
+    }
+    assert.equal((await sendEvents([refused])).status, 207)
+
+    const body = await scrape()
+    assert.match(
+      body,
+      /af_environment_outcomes_total\{code="AF-RUN-001",outcome="failed"\} 1\n/,
+      'one failed environment was counted more than once',
+    )
+  })
+
+  it('counts each entry of a batch by what happened to that entry', async () => {
+    // The time to preview histogram has one series and other tests observe it,
+    // so it is read before and after rather than expected to hold a number.
+    const observed = (text: string) =>
+      Number(/^af_environment_ready_seconds_count (\d+)$/m.exec(text)?.[1] ?? 0)
+    const before = observed(await scrape())
+
+    // Codes, states and a verdict nothing else in this suite reports, so every
+    // other series read below is this test's.
+    const about = { envId: org.envId, occurredAt: h.clock.now().toISOString() }
+    const failed = {
+      ...about, id: randomUUID(), type: 'environment.failed', sequence: 81,
+      payload: { code: 'AF-RUN-002' },
+    }
+    const asleep = {
+      ...about, id: randomUUID(), type: 'environment.sleeping', sequence: 82, payload: {},
+    }
+    const verdict = {
+      ...about, id: randomUUID(), type: 'verdict.recorded', sequence: 83,
+      payload: { run_id: 'r-flaky', workflow: 'checkout', value: 'flaky' },
+    }
+    const ready = {
+      ...about, id: randomUUID(), type: 'environment.ready', sequence: 84,
+      payload: { seconds: 120.5 },
+    }
+    assert.equal((await sendEvents([failed, asleep, verdict, ready])).status, 202)
+
+    // The same four again, which is a resend, and behind them one event that
+    // is refused and one that is new. Read backwards the outcomes are a
+    // different list, so an entry counted by any outcome but its own fails.
+    const refused = {
+      id: randomUUID(), type: 'environment.failed', envId: org.envId, sequence: 85,
+      occurredAt: new Date(h.clock.now().getTime() + 3 * 24 * 60 * 60 * 1000).toISOString(),
+      payload: { code: 'AF-RUN-003' },
+    }
+    const queued = {
+      ...about, id: randomUUID(), type: 'environment.queued', sequence: 86, payload: {},
+    }
+    const res = await sendEvents([failed, asleep, verdict, ready, refused, queued])
+    assert.equal(res.status, 207)
+    const { outcomes } = (await res.json()) as { outcomes: { status: string }[] }
+    assert.deepEqual(
+      outcomes.map((o) => o.status),
+      ['duplicate', 'duplicate', 'duplicate', 'duplicate', 'rejected', 'accepted'],
+    )
+
+    const body = await scrape()
+    assert.match(
+      body,
+      /af_environment_outcomes_total\{code="AF-RUN-002",outcome="failed"\} 1\n/,
+      'the resent failure was counted as a second environment',
+    )
+    assert.doesNotMatch(body, /AF-RUN-003/, 'the refused event was counted as an environment')
+    assert.match(
+      body,
+      /af_environment_transitions_total\{to_state="sleeping"\} 1\n/,
+      'the resent transition was counted again',
+    )
+    assert.match(
+      body,
+      /af_environment_transitions_total\{to_state="queued"\} 1\n/,
+      'the one new event in the batch was not counted exactly once',
+    )
+    assert.match(
+      body,
+      /af_run_verdicts_total\{verdict="flaky"\} 1\n/,
+      'the resent verdict was counted again',
+    )
+    assert.equal(observed(body) - before, 1, 'the resent environment was timed again')
   })
 
   it('measures time to preview from the number the engine reported', async () => {
