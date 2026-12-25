@@ -14,5 +14,4 @@ Azure storage is reported without its access signature.
 `af down` said it removed a Neon or Xata branch it had never looked for. It now removes
 the one this checkout began, and never one that another run made. A migration of the
 control plane and the record that it ran are saved together. A migration that is over in
-a moment is no longer reported as locking nothing, and pages behind a phone's menu are
-inspected on a phone.
+a moment is no longer reported as locking nothing.

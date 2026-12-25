@@ -7,7 +7,6 @@
 // control nobody pressed, and nothing said so. So the list and the search are
 // the same code, and what was listed can be found.
 
-import { destructive } from '../explore.ts';
 import type { BrowserContext, Locator, Page as PWPage, Request } from 'playwright';
 import { DESTRUCTIVE } from '../explore.ts';
 
@@ -181,43 +180,4 @@ export async function find(pw: PWPage, want: { readonly name: string; readonly r
   }, { want: { name: want.name, ...(want.role ? { role: want.role } : {}), ...(want.nth === undefined ? {} : { nth: want.nth }) }, mark });
   if (!ok) throw new Error(`"${want.name}" is not on the page`);
   return pw.locator(`[data-af-at="${mark}"]`);
-}
-
-/** reach is find, for a control that a small screen keeps in a menu.
- *
- *  The way to a page is learned on a laptop, where the links stand beside the
- *  page. On a phone they are behind a button, and every page after the first was
- *  reported as one that could not be reached. */
-export async function reach(pw: PWPage, want: { readonly name: string; readonly role?: Control['role']; readonly nth?: number }): Promise<Locator> {
-  const missing = await find(pw, want).then((found) => ({ found }), (error: unknown) => ({ error }));
-  if ('found' in missing) return missing.found;
-  for (const menu of await menus(pw)) {
-    // Opening one menu can take the button of the next one away.
-    const button = await find(pw, menu).catch(() => undefined);
-    if (!button) continue;
-    await button.click({ timeout: 2_000 }).catch(() => undefined);
-    for (let look = 0; look < 6; look++) {
-      const found = await find(pw, want).catch(() => undefined);
-      if (found) return found;
-      await pw.waitForTimeout(150);
-    }
-    await pw.keyboard.press('Escape');
-  }
-  throw missing.error;
-}
-
-/** What a button that opens a menu is called, and nothing else a menu can have
- *  done to it: "Delete menu" is not one. */
-const OPENS = /^((open|show|toggle|expand|main|site|app|the|mobile|navigation|menü|abrir|ouvrir|apri|öffnen) )*(menu|menü|menú|navigation|navigazione|navegación|navegação)( (button|toggle|öffnen))?$/iu;
-
-/** menus are the closed ones a page has its own links in: a button that says so
- *  and no more, or one at the top that says it has something to open. */
-async function menus(pw: PWPage): Promise<Control[]> {
-  const some = await pw.evaluate(() => (window as unknown as WithHelper).__af!.list().map(({ e, c }) => {
-    const opens = document.getElementById(e.getAttribute('aria-controls') ?? '');
-    return { c, open: e.getAttribute('aria-expanded') === 'true',
-      top: e.getAttribute('aria-expanded') === 'false' && (!!e.closest('header, nav') || !!opens?.matches('nav, :has(nav)')) };
-  }));
-  return some.filter(({ c, open, top }) => c.role === 'button' && !c.form && !open && !destructive(c.name) && (OPENS.test(c.name) || top))
-    .map(({ c }) => c).slice(0, 3);
 }
