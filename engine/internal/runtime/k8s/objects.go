@@ -376,6 +376,9 @@ func internalNames(namespace string, services []provider.ServiceSpec) []string {
 	return out
 }
 
+// proxyContainer is the sidecar's container in its pod.
+const proxyContainer = "proxy"
+
 // proxyObjects builds the sidecar's Secret, Deployment and Service.
 func (r *Runtime) proxyObjects(
 	ctx context.Context,
@@ -464,7 +467,7 @@ func (r *Runtime) proxyObjects(
 				Spec: corev1.PodSpec{
 					AutomountServiceAccountToken: falseRef(),
 					Containers: []corev1.Container{{
-						Name:  "proxy",
+						Name:  proxyContainer,
 						Image: proxyRef,
 						Args:  []string{"-config", configPath},
 						Env:   env,
@@ -478,13 +481,17 @@ func (r *Runtime) proxyObjects(
 						},
 						VolumeMounts: []corev1.VolumeMount{{
 							Name: "config", MountPath: "/etc/antifailure", ReadOnly: true,
+						}, {
+							// Its private sockets: what it decided, and the browser's
+							// entrance. No other pod can see them.
+							Name: "sockets", MountPath: "/tmp",
 						}},
 						SecurityContext: &corev1.SecurityContext{
 							AllowPrivilegeEscalation: falseRef(),
 							SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
-							// The sidecar reads its configuration and writes
-							// its decisions to stdout. It opens no file, so
-							// there is nothing for a writable root to be for.
+							// The sidecar reads its configuration, writes its
+							// decisions to stdout and keeps its sockets in a
+							// volume, so nothing needs a writable root.
 							ReadOnlyRootFilesystem: trueRef(),
 							RunAsNonRoot:           trueRef(),
 							RunAsUser:              int64Ref(65532),
@@ -509,6 +516,9 @@ func (r *Runtime) proxyObjects(
 						VolumeSource: corev1.VolumeSource{
 							Secret: &corev1.SecretVolumeSource{SecretName: ProxyName},
 						},
+					}, {
+						Name:         "sockets",
+						VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
 					}},
 				},
 			},
