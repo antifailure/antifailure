@@ -1818,6 +1818,17 @@
       "planned": false
     },
     {
+      "code": "AF-RUN-011",
+      "area": "RUN",
+      "areaName": "Runtime",
+      "message": "The cleanup log at {path} was damaged. Antifailure moved it to {backup} and started an empty one, which does not know about environments that are already running.",
+      "resolution": "Run 'af env list' to see what is still running, and remove an environment with 'af down --branch your-branch'. Then check your database provider for leftover branches.",
+      "docs": "https://antifailure.dev/docs/concepts/journal",
+      "retryable": false,
+      "exitCode": 0,
+      "planned": false
+    },
+    {
       "code": "AF-RUN-020",
       "area": "RUN",
       "areaName": "Runtime",

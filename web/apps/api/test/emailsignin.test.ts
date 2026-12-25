@@ -22,6 +22,7 @@ import {
   available, startApi, seedOrg, dropOrg, type ApiHarness, type Org,
 } from './harness.ts'
 import { LINK_TTL_MS, sweepEmailSignInTokens } from '../src/auth/email.ts'
+import { setSignInPolicy, type SignInAttempt } from '../src/extensions.ts'
 import { SESSION_COOKIE, readCookie } from '../src/auth/session.ts'
 
 const hasDatabase = await available()
@@ -123,6 +124,70 @@ describe('signing in with a link', { skip: hasDatabase ? false : 'no Postgres at
     assert.equal(body.orgId, org.orgId, 'the session did not land in the one organization they belong to')
     assert.equal(body.role, 'admin', 'the role is read from the membership, not from the link')
     assert.ok(userId)
+  })
+
+  it('asks the sign-in policy, so a link is not a way around requiring single sign-on', async () => {
+    const address = `grace-${randomUUID().slice(0, 6)}@example.test`
+    const userId = await member(address)
+
+    // What the enterprise edition registers for an organization that requires
+    // single sign-on: signed in, and in no organization, with the reason.
+    const asked: SignInAttempt[] = []
+    setSignInPolicy(async (attempt) => {
+      asked.push(attempt)
+      return attempt.orgId === org.orgId
+        ? { orgId: null, note: 'sso_required' }
+        : { orgId: attempt.orgId }
+    })
+    // The sign-ins counted against this organization. Keyed on its own
+    // surrogate, so nothing another suite records can move the number.
+    const surrogate = h.analytics.surrogate(org.orgId)
+    assert.ok(surrogate, 'the harness records no analytics, so the count below proves nothing')
+    async function signInsCountedHere(): Promise<number> {
+      const [row] = await h.admin<{ n: string }[]>`
+        SELECT count(*) AS n FROM analytics_events
+        WHERE name = 'identity.signed_in' AND org_surrogate = ${surrogate}`
+      return Number(row!.n)
+    }
+
+    try {
+      assert.equal((await ask(address, '/runs')).status, 200)
+      await settled()
+      const before = await signInsCountedHere()
+      const opened = await open(tokenSentTo(address))
+      assert.equal(opened.status, 302)
+      assert.deepEqual(
+        asked,
+        [{ userId, orgId: org.orgId, method: 'email_link' }],
+        'the link signed somebody in without the policy being asked',
+      )
+      // Recorded as a sign-in that reached no organization, which is what it
+      // was, and not as one into the organization that turned it away.
+      assert.equal(
+        await signInsCountedHere(), before,
+        'the sign-in was counted against an organization it did not land in',
+      )
+
+      const cookie = readCookie(
+        (opened.headers.get('set-cookie') ?? '').split(';')[0] ?? '',
+        SESSION_COOKIE,
+      )
+      assert.ok(cookie, 'signing in issued no session cookie')
+      const session = await h.fetch('/auth/session', { headers: { cookie: `${SESSION_COOKIE}=${cookie}` } })
+      const body = (await session.json()) as { signedIn: boolean; orgId: string | null; role: string | null }
+      // Signed in, because the link proved who they are, and in no tenant,
+      // because this organization does not accept that as a way in.
+      assert.equal(body.signedIn, true)
+      assert.equal(body.orgId, null, 'the link landed in an organization that requires single sign-on')
+      assert.equal(body.role, null)
+
+      // The page they land on can say why it is empty.
+      const landing = new URL(opened.headers.get('location') ?? '')
+      assert.equal(landing.pathname, '/runs')
+      assert.equal(landing.searchParams.get('note'), 'sso_required')
+    } finally {
+      setSignInPolicy(null)
+    }
   })
 
   it('answers an address with no account exactly as it answers one with, and sends nothing', async () => {

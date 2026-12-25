@@ -20,6 +20,7 @@ import { _electron as electron, type ElectronApplication, type Page } from 'play
 import {
   locate, normalizeRole, snapshotFrom, chosen, isChosenRole, type AxNode,
 } from './ax.ts';
+import { limitCalls } from '../ui/limit.ts';
 import type { Snapshot } from '../workflow.ts';
 import type { AxSurface } from './surface.ts';
 import { childEnvironment } from './childenv.ts';
@@ -253,6 +254,7 @@ export async function openElectron(target: ElectronTarget): Promise<AxSurface> {
   let page: Page;
   try {
     page = await app.firstWindow({ timeout: target.timeoutMs ?? DEFAULT_TIMEOUT_MS });
+    limitCalls(page);
     await page.waitForLoadState('domcontentloaded');
   } catch (err) {
     await app.close().catch(() => undefined);

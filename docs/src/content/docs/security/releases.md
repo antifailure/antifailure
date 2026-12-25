@@ -40,7 +40,8 @@ echo "checking build $ID"
 ```
 
 To check an older build, set `ID` yourself to the id from the releases page, with
-the `build-` prefix removed. The newest three builds are listed there. An archive
+the `build-` prefix removed. The newest three builds and the last one of each of the
+last seven days are listed there. An archive
 kept from a release numbered before builds existed, such as `1.10.0`, is checked
 the same way.
 

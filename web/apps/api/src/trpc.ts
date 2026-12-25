@@ -16,6 +16,7 @@ import type { AdminActor } from './admin/trpc.ts'
 import { appendAudit, type AuditInput } from '@antifailure/db'
 import type { Permission, Role } from './permissions.ts'
 import { hasPermissionResolver, permits } from './permissions.ts'
+import { providerCodeOf } from './failures.ts'
 import type { Clock } from './clock.ts'
 import type { GitHubClient } from './auth/github.ts'
 import type { Billing } from './billing/index.ts'
@@ -218,8 +219,58 @@ const t = initTRPC.context<Context>().meta<Meta>().create({
 export const router = t.router
 export const middleware = t.middleware
 
-/** A route that does not require a session: sign-in, health, the OpenAPI doc. */
-export const publicProcedure = t.procedure
+/**
+ * What Postgres answers when a text holds something it cannot store: a zero
+ * character in text (22021) or in jsonb (22P05), and half of a character that
+ * takes two, which is an emoji cut in the middle, in jsonb (22P02).
+ */
+const REFUSED_TEXT = new Set(['22021', '22P05', '22P02'])
+
+/**
+ * Whether there is such a text anywhere in a value a caller sent, in a key or in
+ * a value. JSON can carry all of them.
+ *
+ * A loop with a list and not a function calling itself, because how deep the
+ * value goes is the caller's choice.
+ */
+export function hasUnstorableText(value: unknown): boolean {
+  const left: unknown[] = [value]
+  while (left.length > 0) {
+    const v = left.pop()
+    if (typeof v === 'string') {
+      if (v.includes('\u0000') || /\p{Surrogate}/u.test(v)) return true
+    } else if (v !== null && typeof v === 'object') {
+      for (const [key, inside] of Object.entries(v)) left.push(key, inside)
+    }
+  }
+  return false
+}
+
+/**
+ * A route that does not require a session: sign-in, health, the OpenAPI doc.
+ *
+ * Every other procedure is built from this one, so what is answered here is
+ * answered everywhere, and a new router cannot forget it.
+ *
+ * What a caller sent is looked at only after the database has refused a text,
+ * and both have to be true. Looking first would read and walk a body before
+ * anybody is asked to sign in, and would refuse a document for a field that is
+ * never stored. Going by the code alone would tell a caller that a mistake of
+ * ours is theirs, and leave it out of the log.
+ */
+export const publicProcedure = t.procedure.use(async ({ next, getRawInput }) => {
+  const result = await next()
+  if (result.ok || !REFUSED_TEXT.has(providerCodeOf(result.error.cause) ?? '')) return result
+  const sent = await getRawInput().catch(() => undefined)
+  if (!hasUnstorableText(sent)) return result
+  throw new TRPCError({
+    code: 'BAD_REQUEST',
+    message:
+      'There is a character in what was sent that no text here can hold: a zero character, or half of an emoji. ' +
+      'Take it out and send it again.',
+    cause: result.error,
+  })
+})
 
 /**
  * The permission each route declares, read out of the router itself.

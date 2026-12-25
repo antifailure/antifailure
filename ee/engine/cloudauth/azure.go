@@ -18,7 +18,6 @@ package cloudauth
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -205,13 +204,8 @@ func (s *AzureTokenSource) fromManagedIdentity(ctx context.Context) (string, tim
 // The code and never the message. Azure's message embeds the request, and the
 // request names the secret and the vault.
 func AzureErrorCode(body []byte) string {
-	var payload struct {
-		Error struct {
-			Code string `json:"code"`
-		} `json:"error"`
+	if code := errorCode(body, "code"); code != "" {
+		return code
 	}
-	if json.Unmarshal(body, &payload) != nil || payload.Error.Code == "" {
-		return "with no error code"
-	}
-	return payload.Error.Code
+	return "with no error code"
 }

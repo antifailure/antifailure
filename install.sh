@@ -268,7 +268,7 @@ abandon() {
 # The id is YYYYMMDD-HHMMSS-<sha7>, from the commit's committer date and the first
 # seven hex digits of its sha. Every green commit on main is published as a build
 # and promoted to latest, so latest is the newest build. The newest three stay
-# published. The older semver releases were removed on 2026-12-22, and that shape
+# published, and the last one of each of the last seven days. The older semver releases were removed on 2026-12-22, and that shape
 # is still read so that asking for one gets a clear answer about it.
 #
 # is_build_id and set_tag_fields check the shape only. set_tag_fields sets TAG and
@@ -558,7 +558,7 @@ tar -C "$tmp" -xzf "$tmp/$name.tar.gz" 2>/dev/null \
 # distinction is not a softening: this script ships on every push to main,
 # independently of release.yml, so it runs against releases that were built
 # before it existed. Every archive up to and including v0.1.1 shipped no
-# lockfile, and requiring one here would have refused `AF_VERSION=v0.1.1 curl |
+# lockfile, and requiring one here would have refused `curl ... | AF_VERSION=v0.1.1
 # sh` outright, turning a dependency pinning defect into an installer that
 # installs nothing. Refuse what cannot be verified; say what is missing where
 # the thing still works.
@@ -662,7 +662,9 @@ if [ "$is_build" = 1 ]; then
 else
   say "Installed antifailure $BARE to $BIN_DIR/af"
 fi
-say "To pin this build later: AF_VERSION=$TAG (curl -fsSL https://antifailure.dev/install.sh | sh)"
+# AF_VERSION goes after the pipe, on sh: written before curl it reaches curl
+# and not the installer, which then installs the newest build anyway.
+say "To pin this build later: curl -fsSL https://antifailure.dev/install.sh | AF_VERSION=$TAG sh"
 if [ "$unpinned" = 1 ]; then
   say ""
   say "warning: $TAG shipped no runner/package-lock.json, so af runner install"

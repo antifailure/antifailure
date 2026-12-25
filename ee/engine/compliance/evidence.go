@@ -215,27 +215,31 @@ func VerifyChain(anchor *AuditEntry, entries []AuditEntry) AuditEvidence {
 					"so the entry was changed after it was written",
 			})
 		}
-		if previous != nil {
-			if entry.PrevHash != previous.EntryHash {
-				out.Breaks = append(out.Breaks, ChainBreak{
-					Seq: entry.Seq, Kind: "broken_link",
-					Detail: "this entry does not point at the one before it, " +
-						"so an entry between them was removed or replaced",
-				})
-			}
+		if previous != nil && entry.PrevHash != previous.EntryHash {
+			out.Breaks = append(out.Breaks, ChainBreak{
+				Seq: entry.Seq, Kind: "broken_link",
+				Detail: "this entry does not point at the one before it, " +
+					"so an entry between them was removed or replaced",
+			})
+			// Where the removed entry was, and only here, under a link that is
+			// already broken. A gap in the numbers is not a break by itself and
+			// used to be reported as one: the sequence belongs to the table and
+			// the table holds every organization, so between two consecutive
+			// entries of one organization lie everybody else's entries and
+			// every number a rolled back transaction took. Read one
+			// organization at a time, an untouched log on a control plane
+			// holding two of them failed this control for both. The link is
+			// the whole of the evidence: an entry removed from the middle
+			// leaves this one pointing at a hash that is gone, whatever the
+			// numbers are.
 			if gap := entry.Seq - previous.Seq; gap > 1 {
-				// A gap is not proof of tampering: the sequence is taken from a
-				// database sequence and a rolled back transaction consumes a
-				// number without writing a row. It is worth reporting because
-				// it is also what a deletion looks like, and only somebody who
-				// knows what the installation was doing can tell them apart.
 				out.Breaks = append(out.Breaks, ChainBreak{
 					Seq: entry.Seq, Kind: "missing",
 					Detail: fmt.Sprintf(
-						"%d sequence numbers between %d and %d have no row; a rolled back "+
-							"transaction consumes a number without writing one, and so does a "+
-							"deletion, and this check cannot tell them apart",
-						gap-1, previous.Seq, entry.Seq),
+						"what this entry points at would have been numbered between %d and %d. "+
+							"The sequence is shared by every organization, so how many of the "+
+							"numbers between them were this organization's cannot be read from here",
+						previous.Seq, entry.Seq),
 				})
 			}
 		}

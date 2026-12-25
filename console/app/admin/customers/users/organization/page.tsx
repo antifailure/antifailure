@@ -22,6 +22,7 @@ import {
   useTenantDetail,
   type TenantMember,
 } from "@/lib/admin-customers";
+import { accountName } from "@/lib/account-name";
 import type { ApiError } from "@/lib/api";
 
 /**
@@ -352,8 +353,8 @@ function Members({ orgId }: { orgId: string }) {
       header: "Person",
       cell: (m) => (
         <>
-          <span className="block truncate font-medium text-ink">{m.name || m.githubLogin}</span>
-          <span className="block truncate font-mono text-[12px] text-muted">{m.githubLogin}</span>
+          <span className="block truncate font-medium text-ink">{m.name || accountName(m)}</span>
+          <span className="block truncate font-mono text-[12px] text-muted">{accountName(m)}</span>
         </>
       ),
     },

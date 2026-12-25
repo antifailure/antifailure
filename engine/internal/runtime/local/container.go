@@ -976,15 +976,18 @@ func (r *Runtime) waitReady(
 	}
 
 	deadline := r.clock.Now().Add(timeout)
-	// Any status means ready, so a redirect does too, and it is not followed.
+	// Any status means ready, so a redirect does too. Only one to another page of
+	// the service's own is followed, because that page may still be starting and
+	// what runs next would measure it.
 	hc := airgap.SameOriginClient(airgap.SiteServiceProbe, 5*time.Second, 0)
+	page := airgap.SameOriginClient(airgap.SiteServiceProbe, 5*time.Second, 5)
 	wait := readyFirstWait
 	lastReport := r.clock.Now()
 	for {
 		if err := r.confirmStillRunning(ctx, s, id); err != nil {
 			return err
 		}
-		if r.probe(ctx, hc, s, hostPort) {
+		if r.probe(ctx, hc, page, s, hostPort) {
 			return nil
 		}
 		// Measured on the clock, so the line means ten seconds of waiting
@@ -1018,7 +1021,7 @@ func (r *Runtime) waitReady(
 // listening and routing, not that the application is healthy: a service that
 // answers 500 has started, and reporting it as never having started would send
 // somebody looking at the runtime instead of at their own handler.
-func (r *Runtime) probe(ctx context.Context, hc *http.Client, s provider.ServiceSpec, hostPort int) bool {
+func (r *Runtime) probe(ctx context.Context, hc, page *http.Client, s provider.ServiceSpec, hostPort int) bool {
 	path := s.HealthPath
 	if path == "" {
 		path = "/"
@@ -1032,6 +1035,10 @@ func (r *Runtime) probe(ctx context.Context, hc *http.Client, s provider.Service
 		return false
 	}
 	resp, err := hc.Do(req)
+	if err == nil && airgap.LeadsInside(resp) {
+		_ = resp.Body.Close()
+		resp, err = page.Do(req.Clone(ctx))
+	}
 	if err != nil {
 		// A service that speaks something other than HTTP still counts as
 		// ready once it accepts a connection, so the port is tried directly

@@ -308,6 +308,44 @@ describe('the golden, run and verdict projections', {
     assert.deepEqual(shown[0].reproduction, ['sign in as buyer', 'add an item', 'pay'])
   })
 
+  it('a verdict that quotes a zero character is shown, and only that character is replaced', async () => {
+    const id = envId('oddverdict')
+    projected((await send([
+      event('verdict.recorded', id, 3, {
+        run_id: `run_${randomUUID().slice(0, 8)}`,
+        workflow: 'checkout',
+        value: 'fail',
+        summary: 'the page said \u0000 instead of a price',
+        // The document is in a string, as an engine sends it, so the character
+        // is an escape in there and not a character.
+        reproduction: JSON.stringify(['sign in as buyer', 'read "\u0000"']),
+      }),
+    ])).body, 1)
+
+    const rows = await runsFor(id)
+    const shown = data(
+      await callProcedure(h, admin, 'runs.verdicts', 'query', { runId: rows[0].id })) as any[]
+    assert.equal(shown[0].value, 'fail')
+    assert.equal(shown[0].summary, 'the page said \ufffd instead of a price')
+    assert.deepEqual(shown[0].reproduction, ['sign in as buyer', 'read "\ufffd"'])
+  })
+
+  it('a document with an emoji written as an escape is stored to the digit', async () => {
+    const id = envId('digits')
+    projected((await send([
+      event('verdict.recorded', id, 3, {
+        run_id: `run_${randomUUID().slice(0, 8)}`,
+        workflow: 'checkout',
+        value: 'pass',
+        reproduction: '["paid \\ud83d\\ude00", 9007199254740993]',
+      }),
+    ])).body, 1)
+    const [row] = await h.admin<{ text: string }[]>`
+      SELECT v.reproduction::text AS text FROM verdicts v JOIN runs r ON r.id = v.run_id
+      JOIN environments e ON e.id = r.environment_id WHERE e.env_id = ${id}`
+    assert.equal(row?.text, '["paid \ud83d\ude00", 9007199254740993]')
+  })
+
   it('a run and its verdicts reach the list the console actually renders', async () => {
     const id = envId('console')
     const runId = `run_${randomUUID().slice(0, 8)}`
@@ -338,6 +376,37 @@ describe('the golden, run and verdict projections', {
     // And the detail page, which titles itself from a separate query.
     const detail = data(await callProcedure(h, admin, 'runs.get', 'query', { runId: shown[0].id }))
     assert.equal(detail.env_id, id)
+  })
+
+  // The question a check's Details link asks. The console opens the run under a
+  // pull request's report by the environment the report names, one row, so
+  // that row has to be that environment's newest run even when another
+  // environment of the same pull request number ran after it.
+  it('runs.recent by environment answers that environment\'s newest run, not a newer one of the same pull request number', async () => {
+    const mine = envId('pr-mine')
+    const other = envId('pr-other')
+    const older = `run_${randomUUID().slice(0, 8)}`
+    const newer = `run_${randomUUID().slice(0, 8)}`
+    projected((await send([
+      event('environment.ready', mine, 1, { ttl_seconds: 3600, pull_request: 11 }),
+      event('run.started', mine, 2, { run_id: older }),
+    ])).body, 2)
+    h.clock.advance(1_000)
+    projected((await send([
+      event('run.started', mine, 3, { run_id: newer }),
+    ])).body, 1)
+    h.clock.advance(1_000)
+    projected((await send([
+      event('environment.ready', other, 1, { ttl_seconds: 3600, pull_request: 11 }),
+      event('run.started', other, 2, { run_id: `run_${randomUUID().slice(0, 8)}` }),
+    ])).body, 2)
+
+    const shown = data(
+      await callProcedure(h, admin, 'runs.recent', 'query', { envId: mine, limit: 1 })).runs as any[]
+    assert.equal(shown.length, 1)
+    assert.equal(shown[0].env_id, mine, 'the run under the report belongs to another environment')
+    const ids = (await runsFor(mine)).sort((a, b) => a.started_at - b.started_at).map((r) => r.id)
+    assert.equal(shown[0].id, ids[ids.length - 1], 'the environment\'s newest run is not the one answered')
   })
 
   it('a run that verified nothing reports zero proved and zero failing, so the list cannot call it passing', async () => {

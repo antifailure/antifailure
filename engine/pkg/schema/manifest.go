@@ -206,11 +206,14 @@ const (
 
 // Build describes how to produce a service's image.
 type Build struct {
-	Strategy   BuildStrategy     `json:"strategy,omitempty" yaml:"strategy,omitempty"`
-	Dockerfile string            `json:"dockerfile,omitempty" yaml:"dockerfile,omitempty"`
-	Target     string            `json:"target,omitempty" yaml:"target,omitempty"`
-	Context    string            `json:"context,omitempty" yaml:"context,omitempty"`
-	Image      string            `json:"image,omitempty" yaml:"image,omitempty"`
+	Strategy   BuildStrategy `json:"strategy,omitempty" yaml:"strategy,omitempty"`
+	Dockerfile string        `json:"dockerfile,omitempty" yaml:"dockerfile,omitempty"`
+	Target     string        `json:"target,omitempty" yaml:"target,omitempty"`
+	Context    string        `json:"context,omitempty" yaml:"context,omitempty"`
+	Image      string        `json:"image,omitempty" yaml:"image,omitempty"`
+	// External says that the image is not built from this repository. It is a
+	// person's answer, kept for when only the name or the owner is this project's.
+	External   bool              `json:"external,omitempty" yaml:"external,omitempty"`
 	Args       map[string]string `json:"args,omitempty" yaml:"args,omitempty"`
 	AllowHosts []string          `json:"allow_hosts,omitempty" yaml:"allow_hosts,omitempty"`
 }

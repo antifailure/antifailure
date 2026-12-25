@@ -100,6 +100,9 @@ const (
 	// test script, a type checker, go test. It is merged by Merge into the
 	// draft's checks, or left out with the reason stated.
 	KindCheck Kind = "check"
+	// KindWithheld is something that was left out because it looks like a secret.
+	// The finding says where it is and never what it is.
+	KindWithheld Kind = "withheld"
 	// KindWebhookRoute is the path a provider posts its webhooks to, read from
 	// the source that verifies the signature. It replaces the catalog's
 	// convention, which is a guess at where the application serves it.
@@ -355,6 +358,9 @@ type Result struct {
 	Checks []ProposedCheck
 	// Env says what the draft did with each variable the code reads, and why.
 	Env []EnvDecision
+	// Published are the services whose compose file runs an image this
+	// repository publishes, which the draft builds from the checkout instead.
+	Published []PublishedImage
 	// UnassignedImages names Dockerfiles whose runtime was not established by
 	// a command, port, framework or Compose declaration. Their base image may
 	// inherit a process, so omission must be visible rather than called unused.
@@ -372,6 +378,8 @@ type Result struct {
 type Question struct {
 	// Migration is the command awaiting an explicit runtime owner.
 	Migration string `json:",omitempty"`
+	// Image is the published image that answering with its name would run.
+	Image string `json:",omitempty"`
 	// ID is stable, so that a non interactive run can answer it by flag.
 	ID string
 	// Prompt is the question, in the second person.
@@ -493,6 +501,7 @@ func Run(ctx context.Context, fsys fs.FS, root string, opts Options) (*Result, e
 	res.Datastores, res.Emulators = proposals.Datastores, proposals.Emulators
 	res.Checks = proposals.Checks
 	res.Env = proposals.Env
+	res.Published = proposals.Published
 	assigned := map[string]bool{}
 	for _, svc := range res.Draft.Services {
 		if svc.Build != nil {

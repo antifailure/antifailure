@@ -29,10 +29,10 @@ import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { appRouter } from '../src/routers/index.ts'
-import { adminSignIn, hashPassword } from '../src/admin/session.ts'
+import { adminSignIn, AdminSignInError, hashPassword } from '../src/admin/session.ts'
 import { type AdminRole } from '../src/admin/permissions.ts'
 import { createAdminPool, type AdminPool } from '@antifailure/db'
-import { available, startApi, seedOrg, adminUrl, type ApiHarness, type Org } from './harness.ts'
+import { available, startApi, seedOrg, dropOrg, adminUrl, type ApiHarness, type Org } from './harness.ts'
 
 const hasDb = await available()
 
@@ -131,6 +131,50 @@ describe('security and governance', { skip: hasDb ? false : 'no Postgres at AF_T
   // -------------------------------------------------------------------------
 
   describe('the credential inventory', () => {
+    test('paging the inventory shows every credential, including ones created inside one millisecond', async () => {
+      // A bulk import is what the cursor's own comment names, and it is the
+      // case the cursor lost. It was built through a JavaScript date, which
+      // holds milliseconds, so it pointed just before the row it was taken
+      // from and the next page began after everything else in that
+      // millisecond. A credential that is never listed is one nobody revokes.
+      //
+      // Bound as text and cast in the statement, because this suite's own
+      // client would round a timestamp parameter to the millisecond.
+      const imported = await seedOrg(h.admin, 'bulk-import')
+      const expected: string[] = []
+      for (const [i, micro] of ['000200', '000500', '000800'].entries()) {
+        const [row] = await h.admin<{ id: string }[]>`
+          INSERT INTO engine_tokens (org_id, name, token_hash, prefix, created_at)
+          VALUES (${imported.orgId}, ${`imported-${i}`}, ${Buffer.from(`${imported.slug}-${i}`)},
+                  'af_import000', ${`2026-04-01 08:00:00.${micro}+00`}::text::timestamptz)
+          RETURNING id`
+        expected.push(row!.id)
+      }
+
+      try {
+        const { caller } = await callerFor('security')
+        const seen: string[] = []
+        let cursor: string | null | undefined = null
+        for (let guard = 0; guard < 6; guard++) {
+          const page = await caller.admin.security.credentials({
+            orgId: imported.orgId, kind: 'engine_token', state: 'live', limit: 1, cursor,
+          })
+          seen.push(...page.rows.map((r) => r.id))
+          cursor = page.nextCursor
+          if (cursor === null) break
+        }
+        assert.deepEqual(
+          seen.slice().sort(),
+          expected.slice().sort(),
+          'a credential created in the same millisecond as another was never listed',
+        )
+      } finally {
+        // Its credentials go with it, so a database this suite runs against
+        // again does not collect them in front of the ones other tests look for.
+        await dropOrg(h.admin, imported.orgId)
+      }
+    })
+
     test('a live token, an expired one and a revoked one are told apart', async () => {
       // Three rows differing only in the two columns that decide the state, so
       // a route that reported all three the same would have to get all three
@@ -648,6 +692,57 @@ describe('security and governance', { skip: hasDb ? false : 'no Postgres at AF_T
       assert.match(lines[0]!, /^seq,occurredAt,actor,action,/)
       assert.equal(lines.length, csv.entryCount + 1, 'the CSV has the wrong number of rows')
       assert.equal(csv.contentType, 'text/csv')
+    })
+
+    test('an actor recorded at sign-in is text in the spreadsheet, never a formula', async () => {
+      // The actor on a failed sign-in is the address the attempt named. Every
+      // such value is exported as text, whether or not the CSV quotes it, and
+      // also when a spreadsheet splits the row on semicolons.
+      const plain = `=1+1@${randomUUID().slice(0, 8)}.example.test`
+      const quoted = `=hyperlink("https://${randomUUID().slice(0, 8)}.example.test","open")`
+      const split = `a;=1+1;b@${randomUUID().slice(0, 8)}.example.test`
+      const seqs: number[] = []
+      for (const typed of [plain, quoted, split]) {
+        await assert.rejects(
+          () => adminSignIn(h.pool, { email: typed, password: 'not-the-password' }, new Date()),
+          AdminSignInError,
+        )
+        const [entry] = await h.admin<{ seq: string; actor_label: string }[]>`
+          SELECT seq, actor_label FROM admin_audit_entries
+          WHERE action = 'admin.signin_failed' ORDER BY seq DESC LIMIT 1`
+        assert.equal(entry!.actor_label, typed, 'the attempt was not recorded under what was typed')
+        seqs.push(Number(entry!.seq))
+      }
+
+      const { caller } = await callerFor('security')
+      const rowFor = async (seq: number) => {
+        const csv = await caller.admin.audit.export({ format: 'csv', fromSeq: seq, toSeq: seq })
+        assert.equal(csv.entryCount, 1)
+        return csv.document.split('\n')[1]!
+      }
+
+      // seq, occurredAt, actor: the third cell, and it has no comma in it.
+      assert.equal((await rowFor(seqs[0]!)).split(',')[2], `'${plain}`)
+      // Quoted because it holds quotes and a comma, and still text inside them.
+      const second = await rowFor(seqs[1]!)
+      assert.ok(
+        second.includes(`,"'=hyperlink(""https://`),
+        `each cell opens as text: ${second}`,
+      )
+      // Read with semicolons as the separator, no cell starts with the formula.
+      const third = (await rowFor(seqs[2]!)).split(',')[2]!
+      assert.ok(third.startsWith("a;'=1+1;b@"), third)
+      for (const cell of (await rowFor(seqs[2]!)).split(';')) {
+        assert.doesNotMatch(cell, /^[=+\-@]/, `a cell read on semicolons opens as text: ${cell}`)
+      }
+
+      // The other format is the one a hash is checked against, so it carries
+      // the value exactly as the chain holds it.
+      const json = await caller.admin.audit.export({ format: 'json', fromSeq: seqs[0]!, toSeq: seqs[0]! })
+      const parsed = JSON.parse(json.document) as { entries: { actor: string }[] }
+      assert.equal(parsed.entries[0]!.actor, plain)
+      const jsonSplit = await caller.admin.audit.export({ format: 'json', fromSeq: seqs[2]!, toSeq: seqs[2]! })
+      assert.equal((JSON.parse(jsonSplit.document) as { entries: { actor: string }[] }).entries[0]!.actor, split)
     })
 
     test('a slice from the middle of the chain verifies, which a naive range walk cannot do', async () => {

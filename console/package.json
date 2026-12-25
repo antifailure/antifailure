@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "next dev -p 3100",
     "build": "next build",
-    "test": "ls lib/*.test.ts > /dev/null && node --test lib/*.test.ts test/layout.test.mjs",
+    "test": "ls lib/*.test.ts > /dev/null && node --test lib/*.test.ts test/layout.test.mjs test/titles.test.mjs",
     "typecheck": "tsc --noEmit",
     "test:layout": "node test/layout.mjs && node test/steady.mjs && node test/unread-session.mjs"
   },

@@ -2809,7 +2809,7 @@ Send one signed webhook to your app.
 
 Sends the event to the provider's webhook_path in antifailure.yaml, or to
 --path. It is signed with the same secret your app received. Exits non-zero when
-your app answers with a status of 400 or above.
+your app answers with a redirect or with a status of 400 or above.
 
 ```
 af webhook trigger <provider> <event> [flags]

@@ -30,6 +30,7 @@ import type { Clock } from './clock.ts'
 import type { RateLimiter } from './ratelimit.ts'
 import type { Analytics } from './analytics/record.ts'
 import { durationBucket, runKind, runtimeClass, verdictValue } from './analytics/normalize.ts'
+import { storable } from './storable.ts'
 import { isWorkloadEvent, projectWorkloadEvent } from './workloads/projection.ts'
 
 /** The event types the control plane understands. An event of any other type
@@ -91,6 +92,9 @@ export interface IngestResult {
    * too old to report which repository it is running against.
    */
   unprojected: number
+  /** One per entry of the batch, in the order the batch carried them, so the
+   *  outcome at an index is the answer to the entry at that index. The
+   *  server's metrics read them that way to count only what was stored. */
   outcomes: EventOutcome[]
 }
 
@@ -293,10 +297,17 @@ export async function ingest(
   const outcomes: EventOutcome[] = []
 
   await pool.withTenant({ orgId: engine.orgId }, async (db) => {
-    for (const event of events) {
+    for (const sent of events) {
+      // Before anything reads it. The batch is one transaction, so one character
+      // the database refuses would undo every event in it, and the engine would
+      // send the same batch again before any newer one.
+      const event = storable(sent)
       const problem = validate(event, clock)
       if (problem) {
-        outcomes.push({ id: event.id ?? '(no id)', status: 'rejected', reason: problem })
+        // The entry may not be an object at all, and null is the one value
+        // whose id cannot even be asked for: asking threw inside the
+        // transaction and rolled back the whole batch, good events and all.
+        outcomes.push({ id: event?.id ?? '(no id)', status: 'rejected', reason: problem })
         continue
       }
 
@@ -528,7 +539,7 @@ async function applyEnvironment(
 
   const sequence = event.sequence ?? 0
   const payload = event.payload ?? {}
-  const previewUrl = text(payload.preview_url, 2048)
+  const previewUrl = webAddress(payload.preview_url, 2048)
   const runtime = text(payload.runtime, 200)
   const golden = text(payload.golden_version, 200)
   const branch = text(payload.branch, 255)
@@ -1156,7 +1167,10 @@ function wholeBigNumber(value: unknown): number | null {
  * and parses it again.
  *
  * A string that is not JSON is stored as null rather than thrown, because one
- * malformed field must not discard the row it is attached to.
+ * malformed field must not discard the row it is attached to. Neither may one
+ * character: inside a string it is still an escape, which storable() cannot see
+ * from outside, so it looks at the document. Only one that holds such a
+ * character is written again. Any other is stored as it was sent, to the digit.
  */
 function jsonDocument(value: unknown): string | null {
   if (value === null || value === undefined) return null
@@ -1164,11 +1178,12 @@ function jsonDocument(value: unknown): string | null {
     const trimmed = value.trim()
     if (trimmed.length === 0) return null
     try {
-      JSON.parse(trimmed)
+      const document: unknown = JSON.parse(trimmed)
+      const kept = storable(document)
+      return kept === document ? trimmed : JSON.stringify(kept)
     } catch {
       return null
     }
-    return trimmed
   }
   if (typeof value !== 'object') return null
   try {
@@ -1229,6 +1244,38 @@ function text(value: unknown, max: number): string | null {
   const trimmed = value.trim()
   if (trimmed.length === 0 || trimmed.length > max) return null
   return trimmed
+}
+
+/**
+ * An http or https address, bounded, or null.
+ *
+ * For preview_url, which the console renders as a link on the environments
+ * page and on the operators' twin page, so it is held to http and https and
+ * not to a length alone. Parsed with the URL parser a browser uses for a link
+ * rather than matched by hand, so a tab inside the scheme or a control
+ * character in front of it cannot make this and the browser read two
+ * different schemes.
+ * The scheme has to be followed by "//" and a host as well: the console
+ * renders the link on its own pages, and the browser reads text without them
+ * against that page, as a path on the console's site, where the parser with
+ * no base reads a different host. With them, every reader takes it as the
+ * same absolute address, and the parser refuses an http or https address
+ * with no host. Kept as it was sent, not as the parser rewrites it.
+ *
+ * Null like any field the column cannot hold, never a rejection: a rejected
+ * event is not stored, so its environment would not advance, and the row
+ * keeps the last address that was good.
+ */
+export function webAddress(value: unknown, max: number): string | null {
+  const address = text(value, max)
+  if (address === null) return null
+  if (!/^https?:\/\//i.test(address)) return null
+  try {
+    const { protocol } = new URL(address)
+    return protocol === 'http:' || protocol === 'https:' ? address : null
+  } catch {
+    return null
+  }
 }
 
 /**

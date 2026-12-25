@@ -49,6 +49,7 @@ import { drizzle } from 'drizzle-orm/postgres-js'
 import { sql as rawSql } from 'drizzle-orm'
 import * as schema from './schema.ts'
 import type { Db } from './client.ts'
+import { endLostTransactions } from './lost-connection.ts'
 
 export interface AdminPoolOptions {
   /**
@@ -106,7 +107,7 @@ export interface AdminPool {
 const APPLICATION_ROLE = 'antifailure_app'
 
 export function createAdminPool(options: AdminPoolOptions): AdminPool {
-  const sql = postgres(options.url, {
+  const sql = endLostTransactions(postgres(options.url, {
     // Ten is the application's number and it is the wrong shape here. Operators
     // are a handful of people and their queries are expensive, so a small
     // ceiling is a feature: it bounds what a runaway operator screen can do to
@@ -118,7 +119,7 @@ export function createAdminPool(options: AdminPoolOptions): AdminPool {
     // that produced it, and statements here quote session hashes.
     onnotice: options.onNotice ?? (() => {}),
     prepare: false,
-  })
+  }))
 
   const root = drizzle(sql, { schema })
   const statementTimeout = (options.statementTimeoutSeconds ?? 30) * 1000

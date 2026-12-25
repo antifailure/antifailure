@@ -3,6 +3,7 @@
 import { Suspense, useState } from "react";
 import { WithRepository } from "@/components/RepositoryPicker";
 import { ago, when } from "@/lib/format";
+import { readRequest, readRuleHost } from "@/lib/hostinput";
 import { mutate, query, useApi } from "@/lib/api";
 import { may } from "@/lib/roles";
 import { useSessionContext } from "@/components/session";
@@ -80,8 +81,22 @@ function modeTone(mode: string | null | undefined) {
  */
 interface Asked {
   host: string;
+  port?: number;
+  tls?: boolean;
   method: string;
   path: string;
+  /** Whether the Host field held more than a host, so the answer says how
+   *  it was read rather than leaving the reader to wonder. */
+  read: boolean;
+}
+
+/** How a pasted URL was read, in the words the answer shows above itself. */
+function readAs(asked: Asked): string {
+  const parts = [`host ${asked.host}`];
+  if (asked.port !== undefined) parts.push(`port ${asked.port}`);
+  parts.push(`path ${asked.path}`);
+  if (asked.tls !== undefined) parts.push(asked.tls ? "over TLS" : "not over TLS");
+  return `Read as ${parts.join(", ")}.`;
 }
 
 /**
@@ -107,10 +122,12 @@ function Answer({ repository, asked }: { repository: string; asked: Asked }) {
       query("network.explain", {
         repository,
         host: asked.host,
+        port: asked.port,
+        tls: asked.tls,
         method: asked.method,
         path: asked.path,
       }),
-    [asked.host, asked.method, asked.path, repository],
+    [asked.host, asked.port, asked.tls, asked.method, asked.path, repository],
   );
 
   const decisionMode =
@@ -123,6 +140,9 @@ function Answer({ repository, asked }: { repository: string; asked: Asked }) {
       <Loaded state={state} skeleton={<TableSkeleton rows={2} cols={3} />}>
         {(data) => (
           <div className="px-4 py-4">
+            {asked.read ? (
+              <p className="mb-2 text-[12px] leading-5 text-dim">{readAs(asked)}</p>
+            ) : null}
             <p className="flex flex-wrap items-center gap-2 text-[13px] text-ink">
               <span className="font-mono">
                 {asked.method} {asked.host}
@@ -183,12 +203,19 @@ function Propose({
       onSubmit={async (e) => {
         e.preventDefault();
         if (!host.trim()) return;
+        // Refused here, before anything is sent, when the text is not a host:
+        // a path after it would make a rule that no request can ever match.
+        const rule = readRuleHost(host);
+        if (!rule.ok) {
+          setError(rule.error);
+          return;
+        }
         setBusy(true);
         setError(null);
         try {
           await mutate(
             "network.propose",
-            { repository, host: host.trim(), mode, note: note.trim() || undefined },
+            { repository, host: rule.value, mode, note: note.trim() || undefined },
             csrf,
           );
           setHost("");
@@ -211,6 +238,7 @@ function Propose({
             value={host}
             onChange={(e) => setHost(e.target.value)}
             placeholder="api.stripe.com"
+            aria-invalid={error ? true : undefined}
             required
           />
         </Field>
@@ -363,38 +391,67 @@ function Explain({ repository }: { repository: string }) {
   const [method, setMethod] = useState("GET");
   const [path, setPath] = useState("/");
   const [asked, setAsked] = useState<Asked | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   return (
     <Card title="Explain a request" note="See what the policy does with one request, and which rules decide it.">
       <form
-        className="grid gap-3 px-4 py-4 sm:grid-cols-[2fr_1fr_2fr_auto] sm:items-end"
+        className="px-4 py-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (host.trim()) setAsked({ host: host.trim(), method, path: path || "/" });
+          if (!host.trim()) return;
+          // A URL pasted from the application's code is asked about as the
+          // request it names. Sent whole, it was looked up as a host called
+          // "https://...", matched nothing, and the answer was a block.
+          const req = readRequest(host);
+          if (!req.ok) {
+            // The previous answer goes too: left under the alert, it reads as
+            // the answer about what was just refused.
+            setError(req.error);
+            setAsked(null);
+            return;
+          }
+          setError(null);
+          setAsked({
+            host: req.value.host,
+            port: req.value.port,
+            tls: req.value.tls,
+            method,
+            path: req.value.path ?? (path || "/"),
+            read: req.value.read,
+          });
         }}
       >
-        <Field label="Host">
-          <input
-            className={inputClass}
-            value={host}
-            onChange={(e) => setHost(e.target.value)}
-            placeholder="api.stripe.com"
-            required
-          />
-        </Field>
-        <Field label="Method">
-          <select className={`mt-1.5 w-full ${selectClass}`} value={method} onChange={(e) => setMethod(e.target.value)}>
-            {["GET", "POST", "PUT", "PATCH", "DELETE"].map((m) => (
-              <option key={m}>{m}</option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Path">
-          <input className={inputClass} value={path} onChange={(e) => setPath(e.target.value)} />
-        </Field>
-        <Button type="submit" variant="primary">
-          Explain
-        </Button>
+        <div className="grid gap-3 sm:grid-cols-[2fr_1fr_2fr_auto] sm:items-end">
+          <Field label="Host">
+            <input
+              className={inputClass}
+              value={host}
+              onChange={(e) => setHost(e.target.value)}
+              placeholder="api.stripe.com or a URL"
+              aria-invalid={error ? true : undefined}
+              required
+            />
+          </Field>
+          <Field label="Method">
+            <select className={`mt-1.5 w-full ${selectClass}`} value={method} onChange={(e) => setMethod(e.target.value)}>
+              {["GET", "POST", "PUT", "PATCH", "DELETE"].map((m) => (
+                <option key={m}>{m}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Path">
+            <input className={inputClass} value={path} onChange={(e) => setPath(e.target.value)} />
+          </Field>
+          <Button type="submit" variant="primary">
+            Explain
+          </Button>
+        </div>
+        {error ? (
+          <p role="alert" className="mt-2.5 text-[12px] leading-5 text-fail">
+            {error}
+          </p>
+        ) : null}
       </form>
 
       {asked ? <Answer repository={repository} asked={asked} /> : null}

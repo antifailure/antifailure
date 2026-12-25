@@ -83,6 +83,31 @@ function iso(value: Date | string): string {
 }
 
 /**
+ * The timestamp half of a page cursor, exactly as the database printed it.
+ *
+ * NOT `iso()`, and the difference is rows nobody sees. A timestamp column
+ * holds microseconds, and `iso()` goes through a JavaScript date, which holds
+ * milliseconds. A cursor built that way names an instant slightly EARLIER
+ * than the row it was taken from, so the next page asked for rows before that
+ * earlier instant, and every row that shared the last row's millisecond and
+ * had not been shown yet fell between the two pages. The tiebreak beside it
+ * could not help: it only decides between rows whose timestamps are equal,
+ * and the cursor's no longer equalled anything.
+ *
+ * It needs two rows inside one millisecond, which is what an engine's events
+ * are and what the database's own clock produces for anything written
+ * together. The page before the gap is full and the one after it looks
+ * ordinary, so nothing says a row is missing.
+ *
+ * The database layer hands a timestamp over as the text Postgres printed,
+ * offset included, and that text casts back to exactly the value it came
+ * from. So the cursor carries it untouched.
+ */
+function cursorTime(value: Date | string): string {
+  return typeof value === 'string' ? value : value.toISOString()
+}
+
+/**
  * Turns one extra row into a cursor.
  *
  * The same shape as `pageOf` in router.ts, and a deliberate second copy rather
@@ -510,7 +535,7 @@ const logsRouter = router({
         return pageOf(
           rows,
           input.limit,
-          (r) => `${iso(r.occurred_at)}|${r.id}`,
+          (r) => `${cursorTime(r.occurred_at)}|${r.id}`,
           (r) => ({
             id: r.id,
             occurredAt: iso(r.occurred_at),
@@ -786,7 +811,7 @@ const emailRouter = router({
         return pageOf(
           rows,
           input.limit,
-          (r) => `${iso(r.created_at)}|${r.id}`,
+          (r) => `${cursorTime(r.created_at)}|${r.id}`,
           (r) => ({
             id: r.id,
             email: r.email,

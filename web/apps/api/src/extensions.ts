@@ -148,11 +148,11 @@ export function clearExtensions(): void {
 //
 // The other half of what ee/README calls the authentication extension point.
 // Routes let another edition add a way IN; this lets it have an opinion about
-// the way in that already exists.
+// the ways in that already exist: GitHub, and a link sent by email.
 //
 // The case it is here for: an organization that has turned on single sign-on
-// and required it. GitHub sign-in must then stop being a way into that
-// organization, or requiring single sign-on means nothing at all.
+// and required it. Neither may then be a way into that organization, or
+// requiring single sign-on means nothing at all.
 //
 // The shape is deliberately not "allow or refuse". A policy returns the
 // organization a session may be scoped to, and returning null is not a
@@ -172,9 +172,12 @@ export interface SignInAttempt {
   userId: string
   /** The organization the sign-in would land in, when there is exactly one. */
   orgId: string | null
-  /** How they authenticated. Today there is one value; naming it means a
-   *  policy written now does not have to be revisited to stay correct. */
-  method: 'github'
+  /** How they authenticated. Both sign-ins this server completes itself ask
+   *  the policy and name themselves here. A link sent by email is a second way
+   *  into the same organization, so requiring single sign-on is asked of the
+   *  link exactly as of GitHub. A policy that does not look at this applies to
+   *  both, which is what requiring one way in means. */
+  method: 'github' | 'email_link'
 }
 
 export interface SignInDecision {

@@ -351,9 +351,15 @@ export async function rememberAssertion(
  * Removes what has expired, for one organization.
  *
  * Housekeeping and not enforcement, exactly like the session sweeper: a state
- * past its expiry is refused when it is presented, and an assertion past its
- * NotOnOrAfter is refused on its own terms, so a late sweep costs table size
- * and nothing else.
+ * past its expiry is refused when it is presented, and an assertion is
+ * remembered until its NotOnOrAfter plus the connection's clock skew, by when
+ * readAssertion refuses it on its own terms, so a late sweep costs table size
+ * and nothing else. The sweep keeps an assertion a further
+ * ASSERTION_SWEEP_MARGIN_MS past that expiry, so the row is still there for a
+ * connection whose skew was raised after the assertion was used, for a
+ * request whose validity check ran just before the expiry, for an instance
+ * whose clock runs a little behind the one sweeping, and for a row recorded
+ * before the expiry included the skew.
  *
  * Per organization, and called in-band from the login path rather than from a
  * scheduled job. That is not a convenience, it is the only version that can
@@ -365,6 +371,10 @@ export async function rememberAssertion(
  * connection to clean up rows that expire in ten minutes and are already
  * refused.
  */
+/** The most clock skew a connection may allow (the CHECK on
+ *  sso_connections.clock_skew_seconds), plus a minute. */
+export const ASSERTION_SWEEP_MARGIN_MS = (600 + 60) * 1000
+
 export async function sweepOrg(
   pool: Pool,
   orgId: string,
@@ -375,7 +385,8 @@ export async function sweepOrg(
       WITH gone AS (DELETE FROM sso_login_states WHERE expires_at <= ${now.toISOString()} RETURNING 1)
       SELECT count(*) AS n FROM gone`)
     const assertions = await db.execute<{ n: string }>(sql`
-      WITH gone AS (DELETE FROM sso_assertions_seen WHERE expires_at <= ${now.toISOString()} RETURNING 1)
+      WITH gone AS (DELETE FROM sso_assertions_seen
+        WHERE expires_at <= ${new Date(now.getTime() - ASSERTION_SWEEP_MARGIN_MS).toISOString()} RETURNING 1)
       SELECT count(*) AS n FROM gone`)
     return { states: Number(states[0]?.n ?? 0), assertions: Number(assertions[0]?.n ?? 0) }
   })

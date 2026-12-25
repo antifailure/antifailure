@@ -86,6 +86,13 @@ The console is a **static export**, so there are no dynamic route segments. A
 detail page is a sibling route reading a query string: see
 `customers/users/organization/page.tsx`.
 
+Every page names its browser tab in a `layout.tsx` beside it, because the page
+is a client component and cannot export metadata. A section's is already
+written and reads its label from the navigation with `sectionTitle(href)`. A
+new detail page needs one with a fixed string such as `"Twin"`, never the
+record's name or id: a title is in history and in the exported HTML.
+`console/test/titles.test.mjs` fails on a page without one.
+
 Column headings can be as long as they need to be. Below the phone breakpoint a
 table becomes a stacked record and the heading sits beside its value, and the
 heading column is a subgrid sized to the longest heading in that record, capped

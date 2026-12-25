@@ -26,8 +26,10 @@
 package cloudauth
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 )
 
 // ErrRejected reports that the far end refused the credential rather than
@@ -57,3 +59,57 @@ var ErrNotConfigured = errors.New("not configured")
 func Wrap(kind error, format string, args ...any) error {
 	return fmt.Errorf("%w: %s", kind, fmt.Sprintf(format, args...))
 }
+
+// errorCode reads the one word a service gives for a refusal, out of either of
+// the two documents a cloud sends one in.
+//
+// A resource API answers with "error" as an object and the word in a field of
+// it, which Azure calls code and Google calls status. A token endpoint is
+// OAuth 2.0, where RFC 6749 section 5.2 makes "error" itself the word, as a
+// string. Microsoft Entra and Google's token endpoint both follow that, and
+// read as an object a string does not decode at all, so a refused service
+// principal or service account was reported as having no code: the one part of
+// the refusal that tells a wrong secret from a wrong tenant, dropped at the
+// endpoint where that question is asked.
+//
+// The string is taken only when it is shaped like a code: letters, digits,
+// and the underscore, dot and hyphen the services' codes are written with.
+// Whatever answered may be a proxy with a sentence to say, and a sentence, a
+// path or a resource name can quote the request.
+func errorCode(body []byte, field string) string {
+	var payload struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(body, &payload) != nil {
+		return ""
+	}
+	var word string
+	if json.Unmarshal(payload.Error, &word) == nil {
+		if !codeShaped.MatchString(word) {
+			return ""
+		}
+		return word
+	}
+	// A struct of the one field rather than a map, so its name is matched
+	// without regard to case, as the readers this replaced matched it, and a
+	// sibling of another type (Google's numeric code) does not stop the decode.
+	if field == "status" {
+		var object struct {
+			Status string `json:"status"`
+		}
+		if json.Unmarshal(payload.Error, &object) != nil {
+			return ""
+		}
+		return object.Status
+	}
+	var object struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal(payload.Error, &object) != nil {
+		return ""
+	}
+	return object.Code
+}
+
+// codeShaped is what errorCode accepts as a code given as a plain string.
+var codeShaped = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)

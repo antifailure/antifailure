@@ -37,6 +37,8 @@ import {
   nothingWasVerifiedNotice,
   recentRunSummary,
   reproductionText,
+  runForReport,
+  runMayStillArrive,
   runIsInFlight,
   runStateOf,
   tallyVerdicts,
@@ -267,6 +269,7 @@ test("the runs page actually calls each of these", () => {
     "nothingWasVerifiedNotice",
     "noVerdictsReason",
     "reproductionText",
+    "runForReport",
     "runIsInFlight",
     "useInterval",
   ]) {
@@ -418,4 +421,101 @@ test("load concurrency must be a whole count of at least one", () => {
   assert.deepEqual(loadRunArgs("web-42", "", "", "1", ""), { envId: "web-42", concurrency: 1 });
   assert.deepEqual(loadRunArgs("web-42", "", "", "0", ""), { envId: "web-42" });
   assert.deepEqual(loadRunArgs("web-42", "", "", "2.5", ""), { envId: "web-42" });
+});
+
+/* -------------------------------------------------------------------------
+ * The check's Details link: the run under the report is the report's own.
+ * ---------------------------------------------------------------------- */
+
+test("the run under a check's report is its environment's, not another repository's same number", () => {
+  // Two repositories in one organization, each with a pull request #11. The
+  // list's newest row is repository B's, and the report is repository A's
+  // environment. Picking by pull request number showed B's verdicts under A's
+  // report; picking by environment cannot.
+  const runs = [
+    { id: "run-b", env_id: "repo-b-pr-11", pull_request: 11 },
+    { id: "run-a", env_id: "repo-a-pr-11", pull_request: 11 },
+  ];
+  assert.deepEqual(runForReport({ envId: "repo-a-pr-11", pending: false }, runs), {
+    kind: "run",
+    runId: "run-a",
+  });
+});
+
+test("the newest run of the environment is the one shown", () => {
+  const runs = [
+    { id: "newer", env_id: "web-42" },
+    { id: "older", env_id: "web-42" },
+  ];
+  assert.deepEqual(runForReport({ envId: "web-42", pending: false }, runs), {
+    kind: "run",
+    runId: "newer",
+  });
+});
+
+test("a report that names no environment says why there is no run, rather than showing nothing", () => {
+  const running = runForReport({ envId: null, pending: true }, [{ id: "x", env_id: "web-1" }]);
+  assert.equal(running.kind, "none");
+  assert.match((running as { reason: string }).reason, /not reported yet/);
+
+  const finished = runForReport({ envId: null, pending: false }, [{ id: "x", env_id: "web-1" }]);
+  assert.equal(finished.kind, "none");
+  assert.match((finished as { reason: string }).reason, /without naming an environment/);
+});
+
+test("an environment with no run row says so, and never borrows another environment's run", () => {
+  const none = runForReport({ envId: "web-42", pending: false }, []);
+  assert.equal(none.kind, "none");
+  assert.match((none as { reason: string }).reason, /web-42 has no run/);
+  // A list that holds only other environments' runs is still no run.
+  assert.equal(
+    runForReport({ envId: "web-42", pending: false }, [{ id: "other", env_id: "web-7" }]).kind,
+    "none",
+  );
+  // An empty string is not an environment.
+  assert.equal(runForReport({ envId: "", pending: false }, [{ id: "x", env_id: "" }]).kind, "none");
+});
+
+test("the runs page never picks the run for a check by pull request number", () => {
+  // A source read, like the wiring guard above. The defect was one line,
+  // rows.find((run) => run.pull_request === prNumber), over the first page of
+  // the list. The run is asked for by the report's environment instead.
+  const page = readFileSync(new URL("../app/(app)/runs/page.tsx", import.meta.url), "utf8");
+  assert.ok(!/pull_request\s*===/.test(page), "runs/page.tsx matches a run by pull request number");
+  assert.ok(page.includes("<ReportRun"), "ReportRun is defined in runs/page.tsx and never rendered");
+  assert.match(page, /"runs\.recent", \{ envId, limit: 1 \}/);
+});
+
+test("while a check is running, its live run from the list is shown, and only until the check names its environment", () => {
+  const listed = [
+    { id: "other", pull_request: 7 },
+    { id: "live", pull_request: 11 },
+    { id: "earlier", pull_request: 11 },
+  ];
+  const live = { kind: "run", runId: "live" };
+  assert.deepEqual(runForReport({ envId: null, pending: true }, [], listed, 11), live);
+  // No report at all yet is the same moment, a little earlier.
+  assert.deepEqual(runForReport(null, [], listed, 11), live);
+  // Once the environment is known the number has no say, not even when that
+  // environment has no run.
+  assert.deepEqual(
+    runForReport({ envId: "web-42", pending: false }, [{ id: "own", env_id: "web-42" }], listed, 11),
+    { kind: "run", runId: "own" },
+  );
+  assert.equal(runForReport({ envId: "web-42", pending: false }, [], listed, 11).kind, "none");
+  // A check that timed out names no environment and can still have a run. The
+  // number could be another repository's, so the page says where to look.
+  const stopped = runForReport({ envId: null, pending: false }, [], listed, 11);
+  assert.equal(stopped.kind, "none");
+  assert.match(stopped.kind === "none" ? stopped.reason : "", /is in the list of all runs/);
+});
+
+test("a run missing right after its check finished is asked for again, and not for ever", () => {
+  const at = Date.parse("2026-12-22T10:00:00Z");
+  const report = { envId: "web-42", finishedAt: "2026-12-22T10:00:00Z" };
+  assert.equal(runMayStillArrive(report, at + 10_000), true);
+  assert.equal(runMayStillArrive(report, at + 10 * 60_000), false);
+  assert.equal(runMayStillArrive({ ...report, envId: null }, at), false);
+  assert.equal(runMayStillArrive({ ...report, finishedAt: null }, at), false);
+  assert.equal(runMayStillArrive(null, at), false);
 });

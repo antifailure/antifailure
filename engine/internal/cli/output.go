@@ -749,6 +749,18 @@ func (o *Output) Error(err error) {
 	}
 }
 
+// Notice prints a coded message on the error stream while a command is still
+// running. The command carries on and keeps its own exit code. A live status
+// line is erased first, so the message does not land on the end of it.
+func (o *Output) Notice(notice *aferrors.Error) {
+	if p := o.live; p != nil {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.erase()
+	}
+	o.Error(notice)
+}
+
 // ErrorJSON is the machine readable form of an error, so that a script gets
 // the same information the text form carries.
 type ErrorJSON struct {

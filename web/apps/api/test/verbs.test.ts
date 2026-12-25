@@ -714,6 +714,84 @@ describe('the control plane acts', { skip: hasDatabase ? false : 'no Postgres at
     })
 
     /**
+     * A host no request can ever have is refused, not queued.
+     *
+     * api.stripe.com/v1 used to compile as an exact host, so it went into the
+     * queue and, once approved, into the effective policy enforcing nothing.
+     * https://api.stripe.com was refused for a port it did not have. Both are
+     * refused now with a sentence naming the fix, and nothing is written.
+     */
+    it('a URL or a path in the host is refused with the fix, and nothing is stored', async () => {
+      const stamp = Date.now()
+      const refused = [
+        `refused-${stamp}.example.test/v1`,
+        `https://refused-${stamp}.example.test`,
+        `https://refused-${stamp}.example.test/v1/charges`,
+        `refused-${stamp}.example.test?x=1`,
+        `refused ${stamp}.example.test`,
+        // An address in brackets takes only a port; anything else after it,
+        // or no port at all, is kept by the engine as an exact host.
+        `[2001:db8::1]`,
+        `[2001:db8::1]:`,
+        `[2001:db8::1]:https`,
+      ]
+      for (const host of refused) {
+        const res = await callProcedure(h, member, 'network.propose', 'mutation', {
+          repository: org.repository,
+          host,
+          mode: 'allow',
+        })
+        assert.equal(errorCode(res.body), 'BAD_REQUEST', `${host} was accepted`)
+        assert.match(message(res.body), /Enter the host only, like api\.stripe\.com\./, `${host}: ${message(res.body)}`)
+      }
+      const rows = await h.admin<{ host: string }[]>`
+        SELECT host FROM network_rules WHERE org_id = ${org.orgId} AND host LIKE ${`%refused%${stamp}%`}`
+      assert.deepEqual([...rows], [], 'a refused rule was written anyway')
+
+      // A wildcard, a port, an address and a host with spaces around it are
+      // still rules, compiled exactly as before.
+      for (const host of [`*.accepted-${stamp}.example.test`, `accepted-${stamp}.example.test:443`, '10.20.30.40', '[2001:db8::7]:8443', ` padded-${stamp}.example.test `]) {
+        data(
+          await callProcedure(h, member, 'network.propose', 'mutation', {
+            repository: org.repository,
+            host,
+            mode: 'block',
+          }),
+          `proposing ${host}`,
+        )
+      }
+    })
+
+    /**
+     * Explain asked about a plain http request does not say "TLS inspected".
+     *
+     * The console sends tls: false for a pasted http:// URL, and the decision
+     * is then made for port 80. The badge has to be about that same request.
+     */
+    it('a request that is not over TLS is never shown as TLS inspected', async () => {
+      const host = `inspected-${Date.now()}.example.test`
+      const proposed = data<{ ruleId: string }>(
+        await callProcedure(h, member, 'network.propose', 'mutation', {
+          repository: org.repository,
+          host: `${host}:443`,
+          mode: 'capture',
+        }),
+        'network.propose',
+      )
+      data(await callProcedure(h, admin, 'network.approve', 'mutation', { ruleId: proposed.ruleId }), 'network.approve')
+      const overTLS = data<{ inspectsHost: boolean }>(
+        await callProcedure(h, member, 'network.explain', 'query', { repository: org.repository, host, tls: true }),
+        'network.explain over TLS',
+      )
+      assert.equal(overTLS.inspectsHost, true, 'the capture rule on 443 should inspect a TLS request')
+      const plain = data<{ inspectsHost: boolean }>(
+        await callProcedure(h, member, 'network.explain', 'query', { repository: org.repository, host, tls: false }),
+        'network.explain not over TLS',
+      )
+      assert.equal(plain.inspectsHost, false, 'a plain http request was shown as TLS inspected')
+    })
+
+    /**
      * The migration, against a row that existed before it.
      *
      * `UPDATE network_rules SET approved_at = created_at` is the line that

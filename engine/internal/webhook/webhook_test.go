@@ -1,10 +1,13 @@
 package webhook_test
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"strconv"
 	"strings"
 	"testing"
@@ -126,6 +129,81 @@ func TestBuild_ResendUsesSvixHeaders(t *testing.T) {
 	require.NotEmpty(t, e.Headers["svix-id"])
 	require.NotEmpty(t, e.Headers["svix-timestamp"])
 	require.Contains(t, e.Headers["svix-signature"], "v1,")
+}
+
+func TestBuild_TwoResendEventsInOneSecondHaveDifferentIdentifiers(t *testing.T) {
+	t.Parallel()
+	// Svix retries a delivery under the same svix-id, and a handler that is
+	// right about that keeps the ids it has processed and drops a repeat. The
+	// id was one constant for every event, so such a handler processed the
+	// first Resend event an environment ever sent and none after it.
+	at := time.Unix(1767225600, 0).UTC()
+	signing := webhook.SecretFor("env-1", "resend")
+
+	seen := map[string]string{}
+	for _, eventType := range webhook.EventNames("resend") {
+		event, err := webhook.Build("resend", eventType, signing, nil, at)
+		require.NoError(t, err)
+		id := event.Headers["svix-id"]
+		require.NotEmpty(t, id)
+		require.NotContains(t, seen, id,
+			"%s and %s were signed in the same second and share the id %s",
+			eventType, seen[id], id)
+		seen[id] = eventType
+	}
+	require.Len(t, seen, len(webhook.EventNames("resend")))
+
+	// The same event at the same instant is the same event, so two runs of one
+	// workflow still agree and a repeat is still a repeat.
+	first, err := webhook.Build("resend", "email.bounced", signing, nil, at)
+	require.NoError(t, err)
+	second, err := webhook.Build("resend", "email.bounced", signing, nil, at)
+	require.NoError(t, err)
+	require.Equal(t, first.Headers["svix-id"], second.Headers["svix-id"])
+
+	// A later trigger of the same event, with no event_id pinned, is a new
+	// message.
+	later, err := webhook.Build("resend", "email.bounced", signing, nil, at.Add(time.Minute))
+	require.NoError(t, err)
+	require.NotEqual(t, first.Headers["svix-id"], later.Headers["svix-id"])
+}
+
+func TestBuild_ResendSignatureVerifiesTheWaySvixsLibraryDoes(t *testing.T) {
+	t.Parallel()
+	// Reimplemented here for the reason the Stripe test gives. Svix does not
+	// sign with the text of the secret: its library drops the whsec_ prefix,
+	// base64 decodes what is left, and uses those bytes as the key. It then
+	// writes the signature in base64, not in hex. A signer that did neither
+	// produced a header every Resend handler built on that library refused.
+	issued := "whsec_" + base64.StdEncoding.EncodeToString([]byte("not/a/real/signing/key/0"))
+	// An issued secret often holds a + or a /, and a key whose length is not a
+	// multiple of three ends in =. A URL safe or unpadded decoder reads such a
+	// secret differently from the library, and the secret above has neither.
+	padded := "whsec_" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0xfb, 0xff}, 16))
+	require.True(t, strings.Contains(padded, "+") && strings.Contains(padded, "/") &&
+		strings.HasSuffix(padded, "="), "the fixture lost the characters it is here for: %s", padded)
+	for name, signing := range map[string]string{
+		"the secret this environment derives":     webhook.SecretFor("env-1", "resend"),
+		"a secret shaped like an issued one":      issued,
+		"a padded secret holding + and /":         padded,
+		"the prefix alone, which is an empty key": "whsec_",
+	} {
+		e, err := webhook.Build("resend", "email.delivered", signing, nil, now)
+		require.NoError(t, err, name)
+
+		key, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(signing, "whsec_"))
+		require.NoError(t, err, "%s: the library cannot decode this secret, so the fixture tests nothing", name)
+
+		id, ts := e.Headers["svix-id"], e.Headers["svix-timestamp"]
+		require.NotEmpty(t, id, name)
+		require.Equal(t, strconv.FormatInt(now.Unix(), 10), ts, name)
+
+		mac := hmac.New(sha256.New, key)
+		mac.Write([]byte(id + "." + ts + "."))
+		mac.Write(e.Body)
+		require.Equal(t, "v1,"+base64.StdEncoding.EncodeToString(mac.Sum(nil)),
+			e.Headers["svix-signature"], name)
+	}
 }
 
 func TestVerify_AcceptsWhatBuildProducedAndRejectsATamperedBody(t *testing.T) {
@@ -347,4 +425,39 @@ func TestBuild_APinnedEventIdentifierMakesARetry(t *testing.T) {
 		map[string]any{"event_id": "11111111-2222-4333-8444-555555555555"}, time.Unix(1767225600, 0))
 	require.NoError(t, err)
 	require.Equal(t, "11111111-2222-4333-8444-555555555555", gh.Headers["X-GitHub-Delivery"])
+}
+
+func TestBuild_APinnedResendIdentifierIsTheOneItsSignatureCovers(t *testing.T) {
+	t.Parallel()
+	// Resend's identifier is the svix-id, and the override was dropped for it.
+	// With an id per message, a Resend retry could then be rehearsed only by
+	// racing the clock. Svix signs the id with the body, so the pinned id has
+	// to be the one signed: written over the header afterwards, it carries a
+	// signature every application refuses.
+	at := time.Unix(1767225600, 0).UTC()
+	signing := webhook.SecretFor("env-1", "resend")
+	pin := map[string]any{"event_id": "msg_retry_1"}
+
+	first, err := webhook.Build("resend", "email.bounced", signing, pin, at)
+	require.NoError(t, err)
+	retry, err := webhook.Build("resend", "email.bounced", signing, pin, at.Add(time.Second))
+	require.NoError(t, err)
+	require.Equal(t, "msg_retry_1", first.Headers["svix-id"])
+	require.Equal(t, first.Headers["svix-id"], retry.Headers["svix-id"],
+		"the same event a second later is the same message")
+	require.NotContains(t, string(first.Body), "event_id", "the override is not a payload field")
+
+	unpinned, err := webhook.Build("resend", "email.bounced", signing, nil, at)
+	require.NoError(t, err)
+	require.Equal(t, string(unpinned.Body), string(first.Body))
+	require.NotEqual(t, unpinned.Headers["svix-signature"], first.Headers["svix-signature"],
+		"the signature covers the id, so another id is another signature")
+	require.True(t, webhook.Verify("resend", first.Body, first.Headers, signing, at))
+	require.True(t, webhook.Verify("resend", retry.Body, retry.Headers, signing, at.Add(time.Second)))
+
+	// An application checks the signature over the id the message carries,
+	// so an id changed after signing is refused.
+	moved := maps.Clone(first.Headers)
+	moved["svix-id"] = "msg_retry_2"
+	require.False(t, webhook.Verify("resend", first.Body, moved, signing, at))
 }

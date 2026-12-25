@@ -117,7 +117,7 @@ export async function exchangeCode(input: ExchangeInput): Promise<TokenResponse>
     code_verifier: input.codeVerifier,
   })
 
-  const response = await withTimeout(
+  const response = await answerFrom(
     (signal) =>
       (input.fetch ?? fetch)(input.endpoints.tokenEndpoint, {
         method: 'POST',
@@ -132,10 +132,9 @@ export async function exchangeCode(input: ExchangeInput): Promise<TokenResponse>
     'the token endpoint',
   )
 
-  const text = await response.text()
   let parsed: Record<string, unknown>
   try {
-    parsed = JSON.parse(text) as Record<string, unknown>
+    parsed = JSON.parse(response.text) as Record<string, unknown>
   } catch {
     throw new TokenRefused(
       'token_endpoint',
@@ -197,7 +196,7 @@ export async function fetchJwks(
   doFetch?: Fetch,
   timeoutMs = 10_000,
 ): Promise<Jwk[]> {
-  const response = await withTimeout(
+  const response = await answerFrom(
     (signal) => (doFetch ?? fetch)(uri, { headers: { accept: 'application/json' }, signal }),
     timeoutMs,
     'the key set',
@@ -205,8 +204,17 @@ export async function fetchJwks(
   if (!response.ok) {
     throw new TokenRefused('jwks', `The provider's key set answered ${response.status}.`)
   }
-  const parsed = (await response.json()) as { keys?: unknown }
-  if (!Array.isArray(parsed.keys)) {
+  let parsed: { keys?: unknown } | null
+  try {
+    parsed = JSON.parse(response.text) as { keys?: unknown } | null
+  } catch {
+    throw new TokenRefused(
+      'jwks',
+      "The provider's key set is not JSON. Check that the connection's key set address is the " +
+        "provider's jwks_uri and not a sign-in page.",
+    )
+  }
+  if (!Array.isArray(parsed?.keys)) {
     throw new TokenRefused('jwks', "The provider's key set has no keys array.")
   }
   return parsed.keys as Jwk[]
@@ -227,7 +235,7 @@ export async function discover(
   const base = issuer.endsWith('/') ? issuer.slice(0, -1) : issuer
   const url = `${base}/.well-known/openid-configuration`
 
-  const response = await withTimeout(
+  const response = await answerFrom(
     (signal) => (doFetch ?? fetch)(url, { headers: { accept: 'application/json' }, signal }),
     timeoutMs,
     'the discovery document',
@@ -236,7 +244,12 @@ export async function discover(
     throw new DiscoveryRefused(`${url} answered ${response.status}.`)
   }
 
-  const document = (await response.json()) as Record<string, unknown>
+  let document: Record<string, unknown>
+  try {
+    document = (JSON.parse(response.text) ?? {}) as Record<string, unknown>
+  } catch {
+    throw new DiscoveryRefused(`${url} did not answer with JSON. Check the issuer address.`)
+  }
   const stated = document.issuer
 
   // The document has to agree about who it belongs to. A discovery document
@@ -285,28 +298,82 @@ function requireUrl(document: Record<string, unknown>, field: string, where: str
 const normalise = (value: string) => (value.endsWith('/') ? value.slice(0, -1) : value)
 
 /**
- * A request that cannot hang.
+ * The most a provider's answer may be. A token response and a key set are a few
+ * kilobytes each, and a megabyte is far more than either has ever been.
+ */
+const MAX_ANSWER_BYTES = 1024 * 1024
+
+interface Answer {
+  status: number
+  ok: boolean
+  text: string
+}
+
+/**
+ * A request that cannot hang, and an answer that cannot grow without end.
  *
  * Every call here is to a service somebody else operates, on the critical path
  * of a person trying to log in. Without a deadline, a provider that accepts the
  * connection and never answers holds the request open until something else
  * gives up, and the something else is usually the browser.
+ *
+ * The deadline covers the body as well as the headers: the body is read here,
+ * under the same clock, and counted as it arrives, so a sign-in ends within
+ * the deadline and holds at most MAX_ANSWER_BYTES of the answer.
  */
-async function withTimeout(
+async function answerFrom(
   run: (signal: AbortSignal) => Promise<Response>,
   ms: number,
   what: string,
-): Promise<Response> {
+): Promise<Answer> {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), ms)
+  const late = new TokenRefused('timeout', `${what} did not answer within ${ms / 1000} seconds.`)
+  let expire: () => void = () => {}
+  // Raced against the work rather than left to the abort alone, so the deadline
+  // holds even against a body that does not notice it has been aborted.
+  const deadline = new Promise<never>((_, reject) => {
+    expire = () => reject(late)
+  })
+  const timer = setTimeout(() => {
+    controller.abort()
+    expire()
+  }, ms)
   try {
-    return await run(controller.signal)
+    return await Promise.race([
+      (async () => {
+        const response = await run(controller.signal)
+        return { status: response.status, ok: response.ok, text: await bodyOf(response, what) }
+      })(),
+      deadline,
+    ])
   } catch (err) {
-    if (controller.signal.aborted) {
-      throw new TokenRefused('timeout', `${what} did not answer within ${ms / 1000} seconds.`)
-    }
+    if (controller.signal.aborted) throw late
     throw err
   } finally {
     clearTimeout(timer)
   }
+}
+
+async function bodyOf(response: Response, what: string): Promise<string> {
+  const reader = response.body?.getReader()
+  if (!reader) return ''
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > MAX_ANSWER_BYTES) {
+      await reader.cancel().catch(() => {})
+      throw new TokenRefused(
+        'too_large',
+        `${what} answered with more than ${MAX_ANSWER_BYTES / 1024} kilobytes, which is not what ` +
+          "an identity provider sends. Check that the connection's addresses are the provider's.",
+      )
+    }
+    chunks.push(value)
+  }
+  // Decoded as response.text() decodes, which drops a byte order mark that
+  // JSON.parse would refuse.
+  return new TextDecoder('utf-8').decode(Buffer.concat(chunks))
 }

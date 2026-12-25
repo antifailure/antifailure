@@ -569,6 +569,15 @@ describe(
       assert.equal(body.counts.failed, 1)
       assert.equal(body.environment, `env-${head.slice(0, 6)}`)
 
+      // The check's Details link carries the commit, and the console opens the
+      // run under the report by the envId this answers, so it has to be that
+      // commit's environment.
+      const forCommit = unwrap<{ headSha: string; envId: string | null }>(
+        await callProcedure(h, member, 'runs.report', 'query', { pr: 78, commit: head }),
+      )
+      assert.equal(forCommit.headSha, head)
+      assert.equal(forCommit.envId, `env-${head.slice(0, 6)}`)
+
       // A pull request nobody reported reads back as null rather than as the
       // newest other pull request's report.
       const none = unwrap<unknown>(
@@ -576,6 +585,22 @@ describe(
       )
       assert.equal(none, null)
     })
+
+    // Without a stored report the check stays unfinished on the pull request, and
+    // the job that made the report has nobody left to tell.
+    for (const [name, markdown] of [
+      ['quotes a zero character', '### Antifailure: it ran\n\nThe page said \u0000.\n'],
+      ['is cut in the middle of an emoji', `${'x'.repeat(59_999)}\ud83d\ude00`],
+    ] as const) {
+      it(`a report that ${name} reaches GitHub`, async () => {
+        const head = sha(name)
+        await deliver('pull_request', pullRequestPayload('opened', 304, head))
+        await deliver('workflow_run', workflowRunPayload('in_progress', head, 5304))
+        const answer = await report((await callbackFor(head, 5304))!, head, ['pass'], markdown)
+        assert.equal(answer.status, 200, JSON.stringify(answer.body))
+        assert.equal(checkFor(head)?.conclusion, 'success')
+      })
+    }
 
     for (const [name, extra, conclusion] of [
       ['load policy failure', { Findings: [{ Level: 'fail', Rule: 'load_regression' }] }, 'failure'],

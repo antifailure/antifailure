@@ -28,7 +28,7 @@ Scripts can branch on these. They are stable.
 | `9` | Nothing was measured. No workflow reached a verdict, or a workload did not finish. |
 | `10` | Interrupted, or a teardown left resources recorded. Run `af down` again. |
 
-27 further codes are reserved for features this version does not have. They are in `engine/internal/errors/catalog.yaml` and are left out here because this page is for looking up an error you have actually seen.
+26 further codes are reserved for features this version does not have. They are in `engine/internal/errors/catalog.yaml` and are left out here because this page is for looking up an error you have actually seen.
 
 ## Agents
 
@@ -2049,6 +2049,18 @@ Writing to {path} failed because the disk is full; {needed} is required.
 | Exit code | `1` |
 | Retryable | Yes. The engine retries automatically where it can. |
 | More | [guides/local-runtime](/docs/guides/local-runtime) |
+
+### AF-RUN-011
+
+The cleanup log at {path} was damaged. Antifailure moved it to {backup} and started an empty one, which does not know about environments that are already running.
+
+**What to do.** Run 'af env list' to see what is still running, and remove an environment with 'af down --branch your-branch'. Then check your database provider for leftover branches.
+
+| | |
+| --- | --- |
+| Exit code | `0` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/journal](/docs/concepts/journal) |
 
 ### AF-RUN-020
 

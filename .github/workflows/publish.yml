@@ -1135,14 +1135,15 @@ jobs:
           fi
 
       - name: Prune old builds
-        # Keeps the newest three builds and any that are pinned. Runs on the test
-        # channel too, because test builds are builds and they accumulate.
+        # Keeps the newest three builds, the last one of each of the last seven
+        # days, which last-release.yml compares main with, and any that are pinned.
+        # Runs on the test channel too, because test builds are builds and they accumulate.
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          GOTOOLCHAIN=local go run ./tools/promote prune -repo "$REPO" -keep 3
+          GOTOOLCHAIN=local go run ./tools/promote prune -repo "$REPO" -keep 3 -days 7
 
       - name: The decision
         if: always()

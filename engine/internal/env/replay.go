@@ -516,8 +516,7 @@ func (o *Orchestrator) replaySide(ctx context.Context, side *Orchestrator, scena
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("traceparent", "00-"+incident.TraceID+"-0000000000000001-01")
-	client := airgap.Client(airgap.SiteOracle, 60*time.Second)
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	client := airgap.SameOriginClient(airgap.SiteOracle, 60*time.Second, 0)
 	response, err := client.Do(request)
 	if err != nil {
 		return before, nil, fmt.Errorf("replay endpoint failed")

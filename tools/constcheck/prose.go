@@ -233,7 +233,18 @@ func flatten(body string) (string, func(int) int) {
 // "| migration_lint | warn | six rules |" would have been missed. A guard with
 // no observed false alarm behind it is a guess, and this file keeps only the
 // guards a real false alarm demanded.
-var sentenceEnd = regexp.MustCompile(`(?:[.!?:]\s+)`)
+//
+// A closing quote after the stop still ends the sentence, with whatever
+// punctuation the source puts after the quote. Prose in TypeScript is string
+// literals, and a literal that ends `version.",` has no space after its stop,
+// so the sentence ran on through the end of the array, an export, a function
+// and into the next attribute. One real false alarm demanded this: a legal page
+// whose list item said interfaces "may change without notice" was followed,
+// thirty words of code later, by a heading about "Two programmable surfaces",
+// and the two were read as one sentence claiming there are two change surfaces.
+// The same literal closing an attribute or an expression (`.">`, `."/>`,
+// `."}`) ends the sentence for the same reason.
+var sentenceEnd = regexp.MustCompile("(?:[.!?:](?:[\"'`][,;)\\]}>/]*)?\\s+)")
 
 func sentences(flat string) []sentence {
 	var out []sentence

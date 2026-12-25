@@ -810,6 +810,32 @@ describe(
       }
     })
 
+    test("a suspended installation is not excused by another organization's live one", async () => {
+      // The claim is `org`'s, `org`'s installation on the account is
+      // suspended, and `other` holds a live one. The claim is honored only
+      // while `org`'s own installation is live, so the exchange refuses and
+      // no credential exists afterwards.
+      await claim(repository)
+      await api.admin`
+        UPDATE github_installations SET suspended_at = now()
+        WHERE org_id = ${org.orgId} AND lower(account_login) = ${owner}`
+      await api.admin`
+        INSERT INTO github_installations (org_id, installation_id, account_login, account_type)
+        VALUES (${other.orgId}, ${installationId()}, ${owner}, 'Organization')`
+      try {
+        const refused = await exchange(identityToken({ repository }, api.clock.now()))
+        assert.equal(refused.status, 403, JSON.stringify(refused.json))
+        assert.equal(refused.json.reason, 'installation_suspended')
+        assert.equal(await liveExchangedTokens(), 0, "no credential is issued without the claiming organization's own live installation")
+      } finally {
+        await api.admin`
+          DELETE FROM github_installations
+          WHERE org_id = ${other.orgId} AND lower(account_login) = ${owner}`
+        await api.admin`
+          UPDATE github_installations SET suspended_at = NULL WHERE org_id = ${org.orgId}`
+      }
+    })
+
     test('a suspended organization is refused the credential rather than the ingest', async () => {
       // A DIFFERENT QUESTION FROM THE ONE ABOVE. The installation check asks
       // whether GitHub still says this account is ours. This asks whether we
