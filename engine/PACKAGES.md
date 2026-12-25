@@ -21,6 +21,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/check` runs the plain commands a manifest declares: a unit suite, a type checker, a linter.
 - `engine/internal/cli` implements the command surface.
 - `engine/internal/clock` provides the only source of time the engine is allowed to use.
+- `engine/internal/confine` starts a program that cannot reach anything but what it is given: some directories to read, some to write in, and one port on this machine to call.
 - `engine/internal/controlplane` talks to a self-hosted or hosted control plane.
 - `engine/internal/coverage` builds a static inventory of the routes an application exposes: its pages, its API endpoints and its scheduled crons.
 - `engine/internal/crossstore` answers one question about a twin that holds more than one store: is the person who is masked in your Postgres masked into the SAME person in your ClickHouse?

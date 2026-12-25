@@ -14619,6 +14619,78 @@ markdown collapses the runs of spaces that hold a screen's columns together.
 ` + "`" + `workflows` + "`" + ` and ` + "`" + `terminal_workflows` + "`" + ` for exactly that reason. Two workflows
 answering to one name is refused.
 
+## What Antifailure can try by itself
+
+A workflow does what you wrote. Antifailure can also use each program you named
+in ways nobody wrote down, and report what goes wrong. It is off. To turn it on,
+set ` + "`" + `AF_TRY_PROGRAMS=1` + "`" + ` where ` + "`" + `af test` + "`" + ` or ` + "`" + `af ci` + "`" + ` runs. It works on Linux, for
+the reason given below.
+
+It first reads what the program shows: its help, its questions, and the keys
+that its screens name. Then it uses the program as different people do:
+
+- **From its help.** The commands that read or add something, the options that
+  change what is shown, and the examples.
+- **By mistake.** A command that does not exist, a word where a number belongs, an
+  empty answer, a number that nothing has, input that ends early.
+- **In other languages and lengths.** Accents, Chinese characters, several
+  thousand letters.
+- **From a script.** Output in a pipe, ` + "`" + `NO_COLOR` + "`" + `, and whether the exit status
+  says that something failed.
+- **In other windows.** A narrow one, a tiny one, and one that changes size.
+- **By stopping it.** Ctrl-C at each question and on each screen, and what state
+  the terminal is in afterwards.
+- **With a secret.** A made up password, looked for on the screen and in the
+  output.
+- **When its server fails.** For a program that calls ` + "`" + `AF_BASE_URL` + "`" + `: an error, a
+  web page in place of data, a refused connection, and no answer at all.
+- **When its file is damaged** or cannot be written, for a program that saves
+  what it is given.
+
+A finding says what was run, what happened, and how to see it again. A defect
+fails the check and a smaller thing is a warning, as the ` + "`" + `ui` + "`" + ` policy says. Accept
+one with [` + "`" + `ui.ignore` + "`" + `](/docs/reference/manifest), where ` + "`" + `kind` + "`" + ` is the name after
+` + "`" + `ui.` + "`" + ` and ` + "`" + `path` + "`" + ` is the command as the report prints it.
+
+### What keeps it safe
+
+Two things have to hold, or nothing is tried and the report says why.
+
+**The Linux kernel keeps the program in.** It runs in a copy of your project with
+an empty home directory. It can write there and nowhere else, whatever it is
+asked to do. It cannot read your home directory or your project, and it can call
+the address in ` + "`" + `AF_BASE_URL` + "`" + ` and no other: not the internet, not another program
+on the machine, and not Docker. Everything it starts is held the same way.
+Antifailure tests this on your machine first, with a program that tries to get
+out. It needs a kernel with Landlock 6, which is Linux 6.12 or newer, and no
+installation and no administrator.
+
+**What is not known to be harmless is left alone.** A command is tried when its
+name is one of a short list that read or add something. An option is tried when
+it is known to change only what is shown. If any word in the command line, in
+what the help says about it, in a question, or on the marked row of a screen is
+about deleting, publishing, sending, paying or changing access, it is not tried.
+Such a program is not started for its help either. The list is strict and leaves
+some harmless things alone as well. The report names them.
+
+Files that may hold secrets, such as ` + "`" + `.env` + "`" + ` and private keys, are not copied, and
+neither is a link that leads out of the project. A project with more than 5,000
+files or 200 MB, apart from installed packages, is too large to copy, and then
+nothing is tried.
+
+### What it does not see
+
+- Whether an answer is right. A total that is wrong, or a filter that finds too
+  much, is what your workflows are for.
+- A program that nobody named in ` + "`" + `terminal_workflows` + "`" + `, a script that ` + "`" + `npm run` + "`" + ` or
+  ` + "`" + `make` + "`" + ` starts, and whatever stands behind a command it leaves alone.
+- A server that is reached by another way than ` + "`" + `AF_BASE_URL` + "`" + `.
+- Anything on macOS or Windows. Your workflows run there as you wrote them.
+
+The set of things tried follows from the program and not from the time there is.
+A run that is stopped before the end names what it had not tried, and that is
+not a pass.
+
 ## What this does not do
 
 Antifailure drives the program you name. It does not give it a shell, so

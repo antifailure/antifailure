@@ -14,9 +14,16 @@ import (
 	"os"
 
 	"github.com/antifailure/antifailure/engine/internal/cli"
+	"github.com/antifailure/antifailure/engine/internal/confine"
 )
 
 func main() {
+	// Before anything else, and with nothing else: this process gives up its
+	// rights and becomes a customer's program. The runner asks for it.
+	if len(os.Args) > 1 && os.Args[1] == confine.Word {
+		os.Exit(confine.Main(os.Args[2:], os.Stderr))
+	}
+
 	// The first interrupt cancels the root context so that in flight work
 	// rolls back and teardown runs. The second forces an exit with the journal
 	// intact, because a user pressing control C twice means "stop now", and

@@ -116,7 +116,7 @@ func (o *Orchestrator) InterfaceTwin(ctx context.Context, opts InterfaceTwinOpti
 	if opts.Golden == "" {
 		return nil, errors.New("the interface needs the candidate's golden to branch from, and none was given")
 	}
-	if inspect, _ := o.inspects(TestOptions{}); !inspect {
+	if !o.inspects(TestOptions{}) {
 		return nil, nil
 	}
 	side, err := o.interfaceOrchestrator(opts.Golden)
