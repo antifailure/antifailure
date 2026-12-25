@@ -276,6 +276,46 @@ for (const [how, act] of [
   });
 }
 
+const later = '<script>addEventListener("click", (e) => { if (e.target.id === "stop") { e.preventDefault(); setTimeout(() => { for (;;); }, 50); } });</script>';
+for (const [how, open] of [
+  ['stays open', async (pw: Page) => { const tab = pw.context().waitForEvent('page'); await pw.locator('#tab').click({ modifiers: ['ControlOrMeta'] }); await (await tab).waitForLoadState(); }],
+  ['is closed at once', async (pw: Page) => { const tab = pw.context().waitForEvent('page').then((p) => p.close()); await pw.locator('#tab').click({ modifiers: ['ControlOrMeta'] }); await tab; }],
+] as const) {
+  test(`a page that freezes by itself is named, and not a healthy tab that ${how}`, async () => {
+    setPatience(700); const heard: string[] = [];
+    // The tab's page comes slowly, so it can be closed before it was read to its end.
+    const s = createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); if (q.url === '/well') { r.write('<!doctype html><title>t</title><p>Hello there</p>'); setTimeout(() => r.end(), 400); return; } r.end(`<!doctype html><title>t</title><a id="tab" href="/well">Tab</a><button id="stop">Stop</button>${later}`); });
+    await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok));
+    const context = await browser.newContext();
+    try {
+      const pw = await context.newPage(); limitCalls(pw, (url) => { heard.push(new URL(url).pathname); });
+      await pw.goto(`http://127.0.0.1:${(s.address() as { port: number }).port}/opener`);
+      await open(pw);
+      assert.equal(await pw.evaluate(() => 1), 1);
+      await pw.locator('#stop').click(); await new Promise((ok) => setTimeout(ok, 300));
+      await assert.rejects(pw.evaluate(() => 1), PageSilent);
+    } finally { await context.close(); s.closeAllConnections(); s.close(); }
+    assert.deepEqual(heard, ['/opener']);
+  });
+}
+
+test('a tab that comes slowly and then freezes is named, though the page beside it answered meanwhile', async () => {
+  setPatience(700); const heard: string[] = [];
+  const s = createServer((q, r) => { setTimeout(() => { r.writeHead(200, { 'content-type': 'text/html' }); r.end(`<!doctype html><title>t</title><p>Hello there</p>${q.url === '/slow' ? '<script>for (;;);</script>' : ''}`); }, q.url === '/slow' ? 600 : 0); });
+  await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok));
+  const context = await browser.newContext();
+  try {
+    const pw = await context.newPage(); limitCalls(pw, (url) => { heard.push(new URL(url).pathname); });
+    await pw.goto(`http://127.0.0.1:${(s.address() as { port: number }).port}/opener`);
+    const set = context.waitForEvent('request', (r) => /slow/.test(r.url()));
+    await pw.evaluate(() => { window.open('/slow'); }); await set;
+    assert.equal(await pw.evaluate(() => 1), 1);
+    await new Promise((ok) => setTimeout(ok, 900));
+    await assert.rejects(pw.evaluate(() => 1), PageSilent);
+  } finally { await context.close(); s.closeAllConnections(); s.close(); }
+  assert.deepEqual(heard, ['/slow']);
+});
+
 test('a page that asked to go somewhere and stayed is named by its own address', async () => {
   setPatience(600); const heard: string[] = [];
   const s = createServer((q, r) => { if (q.url === '/nothing') { r.writeHead(204); r.end(); return; } r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!doctype html><title>t</title><a href="/nothing">Go</a>'); });
