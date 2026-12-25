@@ -427,21 +427,31 @@ func validName(s string) bool {
 // The line that failed to parse might hold a credential, and an error message
 // is the one place a value is guaranteed to be printed, before the redactor
 // knows any value of the file. So it quotes only a leading run of characters a
-// name can hold, and only when another character ends that run within twenty
-// four: "DB_PASSWORD: ..." is quoted as "DB_PASSWORD". A line that is nothing
-// but name characters, or whose run reaches twenty four, is a token as often
-// as a name and is not quoted at all, and neither is a line that does not
-// begin with a name. The line number is always given.
+// name can hold, shorter than twenty four, and only when what follows says the
+// run is a name: a colon, as in "DB_PASSWORD: ...", or a space and a value after
+// a run in capitals, as in "API_TOKEN ...". Any other character may stand inside
+// a password, and "hunter2 # db password" is a password with a comment, so
+// neither is quoted. The line number is always given.
 func begins(s string) string {
 	const limit = 24
 	end := 0
 	for end < len(s) && end < limit && isNameByte(s[end]) {
 		end++
 	}
-	if end == 0 || end == len(s) || end == limit {
+	if end == 0 || end == len(s) || end == limit || !namesWhatFollows(s[:end], s[end:]) {
 		return ". None of it is quoted, because it may hold a secret"
 	}
 	return fmt.Sprintf(". It begins %q, and the rest is not quoted because it may hold a secret", s[:end])
+}
+
+// namesWhatFollows reports whether run, which rest follows on the line, is the
+// name of a value and not the beginning of one.
+func namesWhatFollows(run, rest string) bool {
+	if rest[0] == ':' {
+		return true
+	}
+	value := strings.TrimLeft(rest, " \t")
+	return value != rest && value != "" && value[0] != '#' && run == strings.ToUpper(run)
 }
 
 // isNameByte reports whether c can appear in a variable name.

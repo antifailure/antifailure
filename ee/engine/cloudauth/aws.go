@@ -168,13 +168,13 @@ func (c *AWSChain) discover(ctx context.Context) (AWSCredentials, error) {
 			"by this source; export the keys, or use a role the runtime already provides")
 }
 
-// fromEndpoint reads credentials from the ECS or Pod Identity agent.
 // awsCodeShape is what a Code from a credential endpoint has to look like to
 // be quoted in an error: letters, digits, '_', '.' and '-', at most 64. Every
 // code instance metadata and the container endpoint give fits, and an escape
 // sequence, a control or invisible character, or a path does not.
 var awsCodeShape = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
+// fromEndpoint reads credentials from the ECS or Pod Identity agent.
 func (c *AWSChain) fromEndpoint(ctx context.Context, url string, extra map[string]string, source string, timeout time.Duration) (AWSCredentials, error) {
 	headers := map[string]string{"Accept": "application/json"}
 	for k, v := range extra {

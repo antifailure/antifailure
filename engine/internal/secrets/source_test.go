@@ -238,6 +238,30 @@ func TestParseDotEnv_QuotesOnlyTheNameOfALineItCannotParse(t *testing.T) {
 			says:    []string{"line 1"},
 		},
 		{
+			name:    "a password with punctuation on a line by itself",
+			file:    "Hunter2!pw\n",
+			secrets: []string{"Hunter2"},
+			says:    []string{"line 1"},
+		},
+		{
+			name:    "a password with a comment after it",
+			file:    "OK=1\nhunter2 # db password\n",
+			secrets: []string{"hunter2"},
+			says:    []string{"line 2"},
+		},
+		{
+			name:    "a password in capitals with a comment after it",
+			file:    "HUNTER2 # db password\n",
+			secrets: []string{"HUNTER2"},
+			says:    []string{"line 1"},
+		},
+		{
+			name:    "a password made of words",
+			file:    "correct horse battery\n",
+			secrets: []string{"correct", "horse"},
+			says:    []string{"line 1"},
+		},
+		{
 			name:    "nothing at the start that could be a name",
 			file:    "{\"password\": \"Hunter2pw\"}\n",
 			secrets: []string{"Hunter2pw", "password"},
