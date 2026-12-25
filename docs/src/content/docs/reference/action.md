@@ -103,9 +103,10 @@ file.
 
 ## What the reusable workflow decides for you
 
-The job is named `Antifailure`, runs on `ubuntu-latest` with a thirty minute
+The job is named `Antifailure rehearsal`, runs on `ubuntu-latest` with a thirty minute
 timeout, and checks out with `fetch-depth: 0`. A `labeled` or `unlabeled` event
-for any label other than `antifailure:allow` skips the job. Everything else
+for any label other than `antifailure:allow` ends in seconds under the name
+`Antifailure, label ignored`, so the last result stays. Everything else
 runs, including `unlabeled` of the approval label, so a withdrawn approval
 reaches `af ci` and is refused there rather than leaving the last result
 standing. The concurrency group is one per branch and event, and a push
@@ -159,10 +160,11 @@ jobs:
 Three things are on you in this shape that the reusable workflow otherwise
 carries. The checkout must be `fetch-depth: 0`, or `af change` has no merge
 base. Each secret is named under `env:`, and only those are visible; the
-`secrets` output of `af change` lists the names the manifest expects. And the fork label gate in the reusable workflow's
-`if:` is absent, though the engine's own gate still refuses an unapproved fork
-before it names an environment, which [Forks](/docs/guides/github#forks)
-describes.
+`secrets` output of `af change` lists the names the manifest expects. And an event about any
+other label runs the check like any other event, so on a fork it turns an
+approved result red until the approval label is added again. The engine refuses
+an unapproved fork before it names an environment, which
+[Forks](/docs/guides/github#forks) describes.
 
 Related: [An environment per pull request](/docs/getting-started/pull-requests),
 [GitHub](/docs/guides/github#the-reusable-workflow-and-the-action),

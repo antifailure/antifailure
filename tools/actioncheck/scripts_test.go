@@ -503,3 +503,98 @@ func TestTheActionsLastStepSaysWhatItKnowsAndNeverFailsTheBuild(t *testing.T) {
 		})
 	}
 }
+
+// A skipped job counts as a success, so check.yml may not skip itself for a label
+// it does not know, nor report under the name a rule may require, nor share the
+// group that would cancel a run that is checking something.
+func TestALabelTheCheckDoesNotKnowReplacesNoResult(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("..", "..", reusableFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Jobs map[string]struct {
+			Name        string            `yaml:"name"`
+			If          string            `yaml:"if"`
+			Env         map[string]string `yaml:"env"`
+			Concurrency struct {
+				Group string `yaml:"group"`
+			} `yaml:"concurrency"`
+			Steps []struct {
+				If  string `yaml:"if"`
+				Run string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(body, &file); err != nil {
+		t.Fatal(err)
+	}
+	job, ok := file.Jobs["antifailure"]
+	if !ok || len(file.Jobs) != 1 {
+		t.Fatalf("check.yml should have the one job antifailure, and has %d jobs", len(file.Jobs))
+	}
+	if job.If != "" {
+		t.Errorf("the job has a condition, and GitHub calls a skipped job a success: %q", job.If)
+	}
+
+	name := regexp.MustCompile(`^\$\{\{ \((.+)\) && 'Antifailure rehearsal' \|\| 'Antifailure, label ignored' \}\}$`).
+		FindStringSubmatch(job.Name)
+	if name == nil {
+		t.Fatalf("cannot read the condition in the job's name: %q", job.Name)
+	}
+	checks := name[1]
+	if want := "${{ (" + checks + ") && 'yes' || 'no' }}"; job.Env["AF_CHECKS"] != want {
+		t.Errorf("AF_CHECKS decides by another condition than the name: %q", job.Env["AF_CHECKS"])
+	}
+	if !strings.HasSuffix(job.Concurrency.Group, "${{ ("+checks+") && '' || format('-label-{0}', github.run_id) }}") {
+		t.Errorf("the group decides by another condition than the name: %q", job.Concurrency.Group)
+	}
+	for i, s := range job.Steps {
+		if want := "env.AF_CHECKS == 'yes'"; i > 0 && s.If != want {
+			t.Errorf("step %d runs for a label nobody reads: %q", i, s.If)
+		}
+	}
+	if s := job.Steps[0]; s.If != "env.AF_CHECKS != 'yes'" || !strings.HasPrefix(s.Run, "echo ") {
+		t.Errorf("the first step should say that the label was ignored: %+v", s)
+	}
+
+	for _, c := range []struct {
+		event, action, label string
+		checks               bool
+	}{
+		{"pull_request", "opened", "", true},
+		{"pull_request", "synchronize", "", true},
+		{"pull_request", "reopened", "", true},
+		{"pull_request", "labeled", "antifailure:allow", true},
+		{"pull_request", "unlabeled", "antifailure:allow", true},
+		{"pull_request", "labeled", "bug", false},
+		{"pull_request", "unlabeled", "bug", false},
+		{"workflow_dispatch", "", "", true},
+	} {
+		if got := holds(t, checks, map[string]string{"github.event_name": c.event,
+			"github.event.action": c.action, "github.event.label.name": c.label}); got != c.checks {
+			t.Errorf("%+v: checks is %v", c, got)
+		}
+	}
+}
+
+// holds evaluates names, quoted strings, == and !=, with && before ||, which is
+// all the condition uses. It fails on anything else, so a condition it cannot
+// read is never taken for one that passed.
+func holds(t *testing.T, expr string, values map[string]string) bool {
+	t.Helper()
+	part := regexp.MustCompile(`^([a-z_.]+) (==|!=) '([^']*)'$`)
+	any := false
+	for _, either := range strings.Split(expr, " || ") {
+		all := true
+		for _, both := range strings.Split(either, " && ") {
+			m := part.FindStringSubmatch(both)
+			if m == nil {
+				t.Fatalf("cannot evaluate %q in %q", both, expr)
+			}
+			all = all && (values[m[1]] == m[3]) == (m[2] == "==")
+		}
+		any = any || all
+	}
+	return any
+}

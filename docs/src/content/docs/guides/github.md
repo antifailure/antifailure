@@ -274,6 +274,15 @@ the `antifailure:allow` label, which is a person deciding. `never` refuses forks
 whatever anybody labels. `always` runs everything, and is only reasonable for a
 repository where every contributor already has write access.
 
+### An approval is for one commit
+
+The label approves the commit that is on the pull request when you add it. A
+later push, or closing and reopening the pull request, needs a new approval,
+because the label may then be older than the code: remove the label and add it
+again. The check says so when that is what it waits for. Look at the newest
+commit just before you add the label, since a push a moment earlier is part of
+what you approve.
+
 ### What an approved run can reach
 
 With GitHub's defaults, a `pull_request` run from a fork has a read only token,
@@ -353,8 +362,12 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
 ```
 
-Without `labeled`, the approval is real and nothing acts on it until the next
-push.
+Without `labeled`, no approval can work, because only that event says which commit
+was approved.
+
+A label the check does not know changes nothing. The job runs for a few seconds
+under the name `Antifailure, label ignored`, and the last result stays. It is not
+skipped, because GitHub counts a skipped job as a success.
 
 The control plane's own gate in front of this one is not configurable: it
 applies `label` behaviour to every repository, because it never reads your

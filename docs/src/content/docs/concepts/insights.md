@@ -164,6 +164,11 @@ If the image does not build or the commit cannot be found, the check is `blocked
 exits with `0`, and says why. In GitHub Actions, set `fetch-depth: 0` on
 `actions/checkout`, or the previous commit is missing.
 
+In `af ci` and the `rehearse_migration_safety` agent tool, a `fail` is a finding named
+`rolling_compatibility`. It stops the merge. Set `policy.rolling_compatibility` to `warn`
+to report it only. If the check is `blocked` or `unverified`, the report gives the reason
+and does not say that the change is ready to merge.
+
 `when` decides if the check runs:
 
 | Value | What it does |
@@ -171,6 +176,8 @@ exits with `0`, and says why. In GitHub Actions, set `fetch-depth: 0` on
 | `risky` | The default. Runs when a migration could break the old release. |
 | `always` | Runs every time. |
 | `never` | Off. |
+
+A migration that the previous release already has does not count.
 
 Risky means a dropped or renamed column or table, a dropped view, a type change, a new
 `NOT NULL` column with no default, a `SET NOT NULL`, a dropped default, or a new
@@ -229,6 +236,13 @@ A full read of a table smaller than `large_table_rows` is not reported.
 | A plain SQL directory | `migrations`, `db/migrations`, `sql/migrations`, or any directory of numbered files such as `0042_add_index.sql` | `schema_migrations` or `migrations` |
 | A directory you set | `database.migrations.dir` | `database.migrations.table`, or the same two tables |
 | Rails, Django, Alembic, Knex | the tool runs in the service's image | the tool's own history table |
+
+Without a production database, your copy starts empty, so it has no history. Antifailure
+then applies the migrations that your base branch already has first, and tests only the
+ones your change adds. The report says how many it left out. An old migration that you
+edited or renamed counts as new, and so does every one after it. If the base branch cannot
+be read, all of them count as new. With a production database, everything that has not run
+there is tested.
 
 Monorepos work too. If there are several candidates, the one inside a service's `path`
 wins, and then the one nearest the root. If you apply SQL files with your own script, set

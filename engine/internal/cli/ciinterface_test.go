@@ -3,12 +3,15 @@ package cli
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
@@ -157,6 +160,33 @@ func TestEarlyInterface_SaysWhatItLeftBehindAndWhatItCouldNotRead(t *testing.T) 
 	require.NotContains(t, run.Cleanup.Pending[1], "hunter2")
 	require.NotNil(t, cleanupFinding(run.Cleanup, report.Policy{Cleanup: report.LevelWarn}),
 		"an environment left behind is one, whichever it was")
+}
+
+// Read any later, what the run itself leaves in the checkout is taken for the
+// change. No test can bring an environment up here, so the order is read.
+func TestTheChangeIsReadBeforeTheEnvironmentComesUp(t *testing.T) {
+	src, err := os.ReadFile("ci.go")
+	require.NoError(t, err)
+	read, up := strings.Index(string(src), "o.ReadChange(ctx)"), strings.Index(string(src), "o.Up(ctx)")
+	require.Positive(t, read)
+	require.Less(t, read, up)
+}
+
+// Without a manifest one is drafted before the change is read. A file written
+// by that would make an unchanged pull request look like a change.
+func TestDraftingAManifestWritesNothingIntoTheCheckout(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "package.json"), []byte(`{"name":"shop","scripts":{"start":"next start","test":"node --test"},"dependencies":{"next":"15.0.0"}}`), 0o600))
+	list := func() []string {
+		var out []string
+		require.NoError(t, filepath.WalkDir(root, func(p string, _ os.DirEntry, err error) error { out = append(out, p); return err }))
+		return out
+	}
+	before := list()
+	e := &Env{Clock: clock.New(), WorkDir: root}
+	_, err := draftManifest(context.Background(), e, root)
+	require.NoError(t, err)
+	require.Equal(t, before, list())
 }
 
 // One web service that could not be opened must not hide what was found in the other,

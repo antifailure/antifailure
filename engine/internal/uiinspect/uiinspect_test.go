@@ -192,7 +192,7 @@ func TestNoFieldKeepsASecret(t *testing.T) {
 	r.Redact(fill)
 	before, err := json.Marshal(r)
 	require.NoError(t, err)
-	require.Equal(t, 14, strings.Count(string(before), secret), "the control: every field was reached")
+	require.Equal(t, 15, strings.Count(string(before), secret), "the control: every field was reached")
 	r.Redact(func(s string) string { return strings.ReplaceAll(s, secret, "[redacted]") })
 	after, err := json.Marshal(r)
 	require.NoError(t, err)
@@ -208,4 +208,29 @@ func TestNoFieldKeepsASecret(t *testing.T) {
 	require.Contains(t, said(), secret, "the control: the host is in the words")
 	r.Redact(func(s string) string { return strings.ReplaceAll(s, secret, "[redacted]") })
 	require.NotContains(t, said(), secret)
+}
+
+func TestOnlyAProvenIdenticalTreeLetsADefectOff(t *testing.T) {
+	walked := finding("server_error", "defect", "/b")
+	walked.Measured = map[string]any{"walk": "/ > Save"}
+	for name, tc := range map[string]struct {
+		more  func(*uiinspect.Report)
+		level report.Level
+		says  string
+	}{
+		"nothing differs":     {func(r *uiinspect.Report) { r.NoChange = true }, report.LevelWarn, "No file that git tracks differs from the base, and there is no new one, so no page is reached by this change."},
+		"could not be read":   {func(r *uiinspect.Report) { r.Unread = "git is not installed here" }, report.LevelFail, "The change could not be read, because git is not installed here."},
+		"not committed":       {func(r *uiinspect.Report) { r.Loose = "af" }, report.LevelFail, "Only files that are not committed differ from the base, the first of them af,"},
+		"tied to no page":     {func(*uiinspect.Report) {}, report.LevelFail, "No page could be tied to this change"},
+		"tied to these pages": {func(r *uiinspect.Report) { r.Changed = []string{"/a"} }, report.LevelFail, "up to 0 steps from /a."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := &uiinspect.Report{Verdict: "fail", Findings: []uiinspect.Finding{finding("text_clipped", "defect", "/a"), walked}}
+			tc.more(r)
+			require.Equal(t, map[string]report.Level{"ui.text_clipped /a": tc.level, "ui.server_error /b": tc.level}, levels(r, nil, nil))
+			require.Contains(t, uiinspect.Summary(r, nil), tc.says)
+		})
+	}
+	blocked := &uiinspect.Report{Verdict: "blocked", NoChange: true}
+	require.Equal(t, map[string]report.Level{"ui.unverified ": report.LevelFail}, levels(blocked, nil, nil), "nobody looked, which an empty change does not excuse")
 }

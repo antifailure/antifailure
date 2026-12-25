@@ -305,7 +305,7 @@ func exitCodeMeaning(n int) string {
 	case aferrors.ExitTestFailure:
 		return "the checks ran and something about the change failed them"
 	case aferrors.ExitInterruptedClean:
-		return "it was interrupted and everything it created was removed"
+		return "nothing was verified: the run was refused or reached no verdict, or the work was interrupted or did not finish"
 	case aferrors.ExitInterruptedDirty:
 		return "it was interrupted with resources still pending cleanup, so run af down or af env reap"
 	default:
@@ -737,6 +737,7 @@ func describePolicyConfig(p report.Policy) *policyDoc {
 		Levels: []levelDoc{
 			{Rule: "migration_failed", Level: string(p.MigrationFailed)},
 			{Rule: "migration_rewrite", Level: string(p.MigrationRewrite)},
+			{Rule: "rolling_compatibility", Level: string(p.RollingCompatibility)},
 			{Rule: "migration_lint", Level: string(p.MigrationLint)},
 			{Rule: "plan_regression", Level: string(p.PlanRegression)},
 			{Rule: "query_regression", Level: string(p.QueryRegression)},

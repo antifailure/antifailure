@@ -580,6 +580,10 @@ func (e *Egress) markdown() string {
 			plural(e.Unsubstituted, "request", "requests"),
 			AsText(strings.Join(e.UnsubstitutedHosts, ", ")))
 	}
+	if e.Sockets > 0 {
+		fmt.Fprintf(&b, "%s opened to %s. What was sent inside was not looked at.\n",
+			plural(e.Sockets, "websocket was", "websockets were"), AsText(strings.Join(e.SocketHosts, ", ")))
+	}
 	if len(e.Surprises) > 0 {
 		fmt.Fprintf(&b,
 			"Refused hosts nothing in the manifest mentions: %s. If this change means to reach one, add a rule.\n",

@@ -55,18 +55,3 @@ func toolName(t insights.Tool) string {
 	}
 	return string(t)
 }
-
-// rollingGap is the line a blocked check puts beside everything else a run
-// could not measure. The report reads that list and does not call a pull request
-// ready to merge while one of its lines is a check that was meant to run.
-//
-// It is empty when the migrations themselves did not run or did not apply,
-// because the report has a line for that already.
-func rollingGap(full insights.Full) string {
-	r := full.Rolling
-	if r == nil || r.Verdict != insights.RollingBlocked ||
-		full.Rehearsal == nil || full.Rehearsal.Failed {
-		return ""
-	}
-	return "nobody could check whether the previous release works on the migrated database: " + r.Reason
-}

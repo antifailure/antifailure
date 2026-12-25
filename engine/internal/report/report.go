@@ -331,6 +331,11 @@ type Egress struct {
 	Unsubstituted int
 	// UnsubstitutedHosts names where those went, so the line is actionable.
 	UnsubstitutedHosts []string
+	// Sockets is how many websockets were let out. The request that opens one is decided
+	// like any other, and nothing that is sent inside it is looked at.
+	Sockets int
+	// SocketHosts names where those went.
+	SocketHosts []string
 }
 
 // Verification is the environment's own branch read back.

@@ -2,6 +2,7 @@ package env
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -74,15 +75,12 @@ func TestDecideRolling_AToolNobodyCouldWatchIsBlockedAndNotOff(t *testing.T) {
 
 // From the check to the first line a person reads. The same run is ready to
 // merge when the check passed, so the missing answer is what changes it.
-func TestRollingGap_KeepsTheReportFromSayingReadyToMerge(t *testing.T) {
+func TestRollingBlocked_KeepsTheReportFromSayingReadyToMerge(t *testing.T) {
 	t.Parallel()
 	comment := func(verdict insights.RollingVerdict) string {
 		full := insights.Full{
 			Rehearsal: &insights.Rehearsal{Tool: insights.ToolRails},
 			Rolling:   &insights.Rolling{Verdict: verdict, Reason: notApplied(insights.MigrationSet{Tool: insights.ToolRails})},
-		}
-		if gap := rollingGap(full); gap != "" {
-			full.Missing = append(full.Missing, gap)
 		}
 		findings, section := gate.MigrationFindings(full, report.Configure(nil))
 		return report.Run{
@@ -93,12 +91,7 @@ func TestRollingGap_KeepsTheReportFromSayingReadyToMerge(t *testing.T) {
 	require.Contains(t, comment(insights.RollingPass), "Ready to merge")
 	blocked := comment(insights.RollingBlocked)
 	require.NotContains(t, blocked, "Ready to merge")
-	require.Contains(t, blocked, "the new Rails migrations were not applied")
+	require.Contains(t, blocked, "he new Rails migrations were not applied")
 
-	require.Empty(t, rollingGap(insights.Full{Rolling: &insights.Rolling{Verdict: insights.RollingBlocked}}),
-		"no migration ran, and the report says so already")
-	require.Empty(t, rollingGap(insights.Full{
-		Rehearsal: &insights.Rehearsal{Failed: true},
-		Rolling:   &insights.Rolling{Verdict: insights.RollingBlocked},
-	}))
+	require.Equal(t, 1, strings.Count(blocked, "Nobody could check whether the previous release"), "said once")
 }

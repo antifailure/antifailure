@@ -327,11 +327,13 @@ func TestOverlap_BuildRunsBesideTheDatabaseAndTheResultIsTheSerialOne(t *testing
 	require.Equal(t, int32(0), b.live.Load(), "no build may outlive prepare")
 
 	dbTiming, buildTiming := f.timing("database"), f.timing("build")
-	require.Less(t, buildTiming.Start, dbTiming.Start+dbTiming.Seconds,
-		"the build must start before the database phase ends")
-	// Start+Seconds is a float sum, so two phases ending on the same clock tick
-	// can differ in the last bit. Windows ticks are coarse enough to hit that.
+	// Start+Seconds is a float sum, so two moments on the same clock tick can
+	// differ in the last bit. Windows ticks are coarse enough to hit that, and to
+	// put the start of the build and the end of the database on one tick. That the
+	// build really started first is proven by the gates above.
 	const rounding = 1e-9
+	require.LessOrEqual(t, buildTiming.Start, dbTiming.Start+dbTiming.Seconds+rounding,
+		"the build must start before the database phase ends")
 	require.GreaterOrEqual(t, buildTiming.Start+buildTiming.Seconds+rounding, dbTiming.Start+dbTiming.Seconds,
 		"the build finishes after the database phase, because it was released after it")
 

@@ -105,7 +105,12 @@ func (o *Orchestrator) interfaceOrchestrator(golden string) (*Orchestrator, erro
 		}
 		return getenv(key)
 	}
-	return New(opts)
+	side, err := New(opts)
+	if err != nil {
+		return nil, err
+	}
+	side.change = o.change
+	return side, nil
 }
 
 // InterfaceTwin brings the second environment up, inspects the interface in it

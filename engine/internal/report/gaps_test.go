@@ -109,11 +109,16 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"the base and this change are the same commit, so the side-effect comparison", "../cli/security.go", "the base and this change are the same commit"},
 		{"every lock timing here was measured against this branch's own row counts, and", "../insights/volume.go", "every lock timing here was measured against this branch's own row counts"},
 		{"the AccessExclusiveLock held on public.orders for 3.1s could not be put against production's row count, because", "../insights/volume.go", "the %s held on %s for %s could not be put against production's "},
+		{"27 old migrations were left out: the base branch", "../insights/shipped.go", "%d old %s left out: "},
+		{"every migration counts as new on this empty copy, because the base branch could not be read: git", "../insights/shipped.go", "every migration counts as new on this empty copy, because the base branch could not be read: "},
 		{"no ledger table was found on the branch under a or b, so", "../insights/rehearsal.go", "no ledger table was found on the branch under "},
 		{"Rails migrations are Ruby and only", "../insights/migrations.go", "Rails migrations are Ruby"},
 		{"Django migrations are Python and only", "../insights/migrations.go", "Django migrations are Python"},
 		{"Alembic revisions are Python, so", "../insights/migrations.go", "Alembic revisions are Python"},
 		{"Knex migrations are JavaScript, so", "../insights/migrations.go", "Knex migrations are JavaScript"},
+		{"the previous release was not run on the migrated database: these migrations only add things", "../env/insights.go", "these migrations only add things"},
+		{"the previous release was not run on the migrated database: the previous release already has every migration", "../gate/migration.go", "the previous release was not run on the migrated database: "},
+		{"the previous release works on the migrated database, and these workflows gave no answer there: pay", "../gate/migration.go", "the previous release works on the migrated database, and these workflows gave no answer there: "},
 		{"turned off in the manifest: the plan diff", "../gate/migration.go", "turned off in the manifest: "},
 		{"the database checks did not run, because insights.enabled is false", "../cli/ci.go", "the database checks did not run, because insights.enabled is false"},
 		{"the plan diff had nothing to compare: migration rehearsal is off, so", "../insights/run.go", "the plan diff had nothing to compare: migration rehearsal is off"},
@@ -135,6 +140,8 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"the remaining recordings were not sent, because", "../env/evidence.go", "the remaining recordings were not sent, "},
 		{"the drafted manifest assumed db: postgres", "../cli/draft.go", "the drafted manifest assumed "},
 		{"drafted checks, no environment will be brought up: the", "../cli/draft.go", "drafted checks, no environment will be brought up"},
+		{"Keys marked as made up for a test: 2, at a.ts:1", "../credentials/credentials.go", "Keys marked as made up for a test: "},
+		{"Git LFS pointers read: 3. The files", "../credentials/credentials.go", "Git LFS pointers read: "},
 		{"the side-effect base environment is still up; run", "../cli/security.go", "the side-effect base environment is still up"},
 	}
 	used := map[int]bool{}
@@ -157,6 +164,8 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 
 	for _, note := range []string{
 		"a note nobody has sorted",
+		"two migrations have the same version: V5__a.sql and V5__b.sql are both 5",
+		"the previous release was not run on the migrated database: the image would not build",
 		"the security access probe could not run, so the authenticated authorization differential was not exercised: x",
 		"the security router could not read the change, so no security check ran: x",
 		"the authz security family could not complete, so it reached no verdict: x",
@@ -172,12 +181,33 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		"the baseline at x could not be read, so queries and plans are not compared",
 		"3 columns could not be read back: a, b, c",
 		"load.thresholds sets p95_increase and no route had a baseline to compare against",
+		"The change could not be read, so every key marked as made up for a test has to be looked at: x",
+		"the search for leaked keys did not finish: context canceled",
 		// An error's own words cannot excuse the check that failed.
 		"the faults were not injected: no baseline, so query counts are not compared",
 		"the interface was not inspected: Interface: 20 screens, 4 flows",
 	} {
 		require.Equal(t, gapNote, noteKind(note), note)
 	}
+}
+
+// The two notes of the leaked key check are true of a healthy run. The same check
+// when it could not do its work is not, with or without those notes beside it.
+func TestALeakedKeyCheckThatCouldNotLookIsNotReady(t *testing.T) {
+	t.Parallel()
+	marked := "Keys marked as made up for a test: 2, at a.ts:1, b.ts:2."
+	pointers := "Git LFS pointers read: 3. The files they stand for are not in git, so this check does not apply to them."
+	healthy := func(r *Run) { r.Notes = []string{marked, pointers} }
+	require.Equal(t, ready, with(healthy).readiness())
+
+	require.Equal(t, couldNotTell, with(func(r *Run) {
+		healthy(r)
+		r.Findings = []Finding{{Rule: "security.secret_exposure.not_checked", Level: LevelWarn, Title: "Some files were not checked for leaked keys."}}
+	}).readiness(), "a file that could not be read")
+	require.Equal(t, couldNotTell, with(func(r *Run) {
+		healthy(r)
+		r.Notes = append(r.Notes, "The change could not be read, so every key marked as made up for a test has to be looked at: no base")
+	}).readiness(), "a diff that could not be read")
 }
 
 // The sentence under the answer, the line of counts and the fold all say how many

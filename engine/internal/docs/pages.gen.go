@@ -754,7 +754,9 @@ All traffic leaves through a network proxy that applies these rules.
 | ` + "`" + `synth` + "`" + ` | A model makes up an answer, for an API with no sandbox and no fixture. Workflows that use it report ` + "`" + `unverified` + "`" + `. |
 
 With ` + "`" + `sandbox` + "`" + `, your app only holds a placeholder. The proxy replaces it with the
-key that ` + "`" + `credential` + "`" + ` names. ` + "`" + `sandbox` + "`" + ` and ` + "`" + `emulate` + "`" + ` need a rule of their own and
+key that ` + "`" + `credential` + "`" + ` names. A websocket is refused under ` + "`" + `sandbox` + "`" + `, because the proxy
+does not read what is sent inside one. Under ` + "`" + `allow` + "`" + ` it is passed on, and the log and the
+report say that its inside was not looked at. ` + "`" + `sandbox` + "`" + ` and ` + "`" + `emulate` + "`" + ` need a rule of their own and
 are refused as the default.
 
 ## Check a rule
@@ -790,9 +792,9 @@ always has the reason. Add a rule if your app needs that API. Leaving analytics 
     - host: api.github.com
       mode: allow
       methods: [GET]
-      paths: ["/repos/*/issues*"]
+      paths: ["/repos/acme"]
       rate_limit: 10/s
-      note: "reading issues only"
+      note: "reading our own repositories only"
 ` + "`" + "`" + "`" + `
 
 | Setting | What it does |
@@ -808,6 +810,41 @@ always has the reason. Add a rule if your app needs that API. Leaving analytics 
 | ` + "`" + `record` + "`" + ` | ` + "`" + `true` + "`" + ` keeps a sanitized copy of each real response, for ` + "`" + `allow` + "`" + ` and ` + "`" + `sandbox` + "`" + `. ` + "`" + `af net record` + "`" + ` turns them into fixtures. Off by default. |
 | ` + "`" + `note` + "`" + ` | Why the rule exists. |
 
+## Matching a path
+
+A path in ` + "`" + `paths` + "`" + ` covers that path and everything under it. ` + "`" + `/v1/charges` + "`" + ` covers
+` + "`" + `/v1/charges/ch_1` + "`" + ` and not ` + "`" + `/v1/chargesheet` + "`" + `. A star has no special meaning here.
+
+The same path can be written in several ways, for example with a doubled slash, ` + "`" + `..` + "`" + `
+or percent encoding, and services read them differently. The proxy looks at every way
+a service could read the path. If they all fall under the same rule, that rule
+decides, so a storage key with a doubled slash works as usual.
+
+If they fall under different rules, the request is refused, because the proxy cannot
+know which way the service takes. The refusal names the path, both rules and a plain
+spelling to send instead:
+
+` + "`" + "`" + "`" + `
+The path //v1/charges can be read in more than one way, and the readings fall under
+different rules: the rule for api.example.com (allow) and the rule for api.example.com
+with the path /v1/charges (mock). [...] Send it in its plain form, such as /v1/charges.
+` + "`" + "`" + "`" + `
+
+This is most often a client whose base address ends in a slash. A host whose rules
+name no path is not affected. A request that is let through is sent on unchanged.
+
+An address with no slash before its path, such as ` + "`" + `https:v1/charges` + "`" + `, is answered with
+a 400 on every host, because each service makes its own path of it.
+
+Services also differ on letter case. A path that is only in another case than a rule's
+path does not fall under that rule. If the rule is stricter than the one that does
+apply, the request is refused: with a rule that blocks ` + "`" + `/v1/charges` + "`" + `, ` + "`" + `/V1/charges` + "`" + ` is
+refused too. To use both as different paths, name each in a rule.
+
+Some services accept a header, such as ` + "`" + `X-Original-URL` + "`" + ` or ` + "`" + `X-HTTP-Method-Override` + "`" + `,
+that replaces the path or the method. A rule sees the path and the method of the
+request, and not those headers.
+
 ## Matching a host
 
 | Pattern | Matches |
@@ -821,6 +858,10 @@ always has the reason. Add a rule if your app needs that API. Leaving analytics 
 A star must be a whole label, so ` + "`" + `web-*.example.com` + "`" + ` is refused. A bare ` + "`" + `*` + "`" + ` works
 only with ` + "`" + `block` + "`" + `. So does a pattern such as ` + "`" + `*.com` + "`" + ` or ` + "`" + `*.co.uk` + "`" + `, which would
 cover names anybody can register.
+
+Write a name with other letters in its ` + "`" + `xn--` + "`" + ` form, which is what clients send.
+A rule written with the letters is refused, and the error has the form to write. A request whose host is not a plain name or address is
+answered with a 400.
 
 The most specific rule wins, and order does not matter. An exact host beats a star
 in the middle, and that beats a star at the front. Between two patterns with a star
@@ -1587,6 +1628,11 @@ If the image does not build or the commit cannot be found, the check is ` + "`" 
 exits with ` + "`" + `0` + "`" + `, and says why. In GitHub Actions, set ` + "`" + `fetch-depth: 0` + "`" + ` on
 ` + "`" + `actions/checkout` + "`" + `, or the previous commit is missing.
 
+In ` + "`" + `af ci` + "`" + ` and the ` + "`" + `rehearse_migration_safety` + "`" + ` agent tool, a ` + "`" + `fail` + "`" + ` is a finding named
+` + "`" + `rolling_compatibility` + "`" + `. It stops the merge. Set ` + "`" + `policy.rolling_compatibility` + "`" + ` to ` + "`" + `warn` + "`" + `
+to report it only. If the check is ` + "`" + `blocked` + "`" + ` or ` + "`" + `unverified` + "`" + `, the report gives the reason
+and does not say that the change is ready to merge.
+
 ` + "`" + `when` + "`" + ` decides if the check runs:
 
 | Value | What it does |
@@ -1594,6 +1640,8 @@ exits with ` + "`" + `0` + "`" + `, and says why. In GitHub Actions, set ` + "`"
 | ` + "`" + `risky` + "`" + ` | The default. Runs when a migration could break the old release. |
 | ` + "`" + `always` + "`" + ` | Runs every time. |
 | ` + "`" + `never` + "`" + ` | Off. |
+
+A migration that the previous release already has does not count.
 
 Risky means a dropped or renamed column or table, a dropped view, a type change, a new
 ` + "`" + `NOT NULL` + "`" + ` column with no default, a ` + "`" + `SET NOT NULL` + "`" + `, a dropped default, or a new
@@ -1652,6 +1700,13 @@ A full read of a table smaller than ` + "`" + `large_table_rows` + "`" + ` is no
 | A plain SQL directory | ` + "`" + `migrations` + "`" + `, ` + "`" + `db/migrations` + "`" + `, ` + "`" + `sql/migrations` + "`" + `, or any directory of numbered files such as ` + "`" + `0042_add_index.sql` + "`" + ` | ` + "`" + `schema_migrations` + "`" + ` or ` + "`" + `migrations` + "`" + ` |
 | A directory you set | ` + "`" + `database.migrations.dir` + "`" + ` | ` + "`" + `database.migrations.table` + "`" + `, or the same two tables |
 | Rails, Django, Alembic, Knex | the tool runs in the service's image | the tool's own history table |
+
+Without a production database, your copy starts empty, so it has no history. Antifailure
+then applies the migrations that your base branch already has first, and tests only the
+ones your change adds. The report says how many it left out. An old migration that you
+edited or renamed counts as new, and so does every one after it. If the base branch cannot
+be read, all of them count as new. With a production database, everything that has not run
+there is tested.
 
 Monorepos work too. If there are several candidates, the one inside a service's ` + "`" + `path` + "`" + `
 wins, and then the one nearest the root. If you apply SQL files with your own script, set
@@ -1761,7 +1816,16 @@ claim about your own visitors.
 
 A defect the change can reach fails it. A defect on a page the change does not
 reach was there before, so it is a warning, and so is anything smaller than a
-defect. When nothing says what changed, every page counts as reached.
+defect. When files changed and none can be tied to a page, or the change could not
+be read, a defect still fails the check, and the report says that it may be older
+than the change.
+
+When no file that git tracks differs from the base, and there is no new one, no
+page is reached. In a pipeline this needs the name of the branch the change goes
+to. GitHub gives it for a pull request, in ` + "`" + `GITHUB_BASE_REF` + "`" + `. Elsewhere, set that
+variable to the target branch in the pipeline of the merge request, and only
+there, and fetch the branch. Without it the base would be a guess, and defects
+count as they do for any other change.
 
 An inspection that could not run is reported as one, and never as a clean pass.
 
@@ -2180,6 +2244,81 @@ not know about environments that are already running.** Use ` + "`" + `af env li
 ` + "`" + `af env prune` + "`" + ` to remove their containers and networks. Their databases stay.
 
 Related: [the local runtime](/docs/guides/local-runtime), [providers](/docs/providers/overview).
+`,
+	"concepts/leaked-keys.md": `---
+title: Leaked keys
+description: Every run reads the files in your repository and stops the merge when one holds a live key.
+sidebar:
+  order: 20
+---
+
+A key committed to a repository works for anyone who can read the repository,
+and it keeps working after the line is deleted. Every run reads every file git
+tracks, whatever the change touched, and fails when it finds one. There is
+nothing to set up.
+
+The report names the kind of key, the file and the lines. It never shows the key.
+
+## What it finds
+
+- Private keys, including one hidden in base64.
+- Live keys from Stripe, GitHub, AWS, Google Cloud, Azure, Slack, OpenAI,
+  Anthropic, Supabase, Neon and npm.
+
+Sandbox keys, such as a Stripe test key, are left alone. So are the keys in
+provider manuals and text that only stands for a key, such as a row of x. A key
+is left alone only for what it is, never for what is written near it.
+
+## When it finds one
+
+Revoke the key at the provider first. Then load the new one from the
+environment, and delete the old one from the file.
+
+If the key was made up for a test, say so on the same line or the line above:
+
+` + "`" + "`" + "`" + `ts
+// antifailure: test key
+const token = makeBelieveToken;
+` + "`" + "`" + "`" + `
+
+The words cover one key: one on the same line, or the first on the next line.
+Mark each test key on its own. The words work in any kind of file, including the
+line before a PEM block. A marked key in a file your change touches is a
+warning, so that somebody looks at it. In any other file the report only counts
+it.
+
+## Choosing what each finding does
+
+` + "`" + "`" + "`" + `yaml
+policy:
+  security:
+    security.secret_exposure.in_repository: fail
+    security.secret_exposure.private_key_in_test: warn
+    security.secret_exposure.public_identifier: ignore
+    security.secret_exposure.marked_as_test: warn
+    security.secret_exposure.not_checked: warn
+` + "`" + "`" + "`" + `
+
+These are the defaults.
+
+- ` + "`" + `in_repository` + "`" + ` is a live key or a private key in any tracked file.
+- ` + "`" + `private_key_in_test` + "`" + ` is a private key in a test file. Most are made for the
+  test, so it warns.
+- ` + "`" + `public_identifier` + "`" + ` is a live value the provider treats as public: a Stripe
+  publishable key, a Twilio account identifier, or the key field of a Firebase
+  app configuration.
+- ` + "`" + `marked_as_test` + "`" + ` is a key marked as made up for a test, in a file this change
+  touches.
+- ` + "`" + `not_checked` + "`" + ` lists the files that could not be read in full. A key in the part
+  that was not read would not be found.
+
+## What it does not find
+
+- A password, or a key from a provider that is not listed above.
+- A key in the git history that is no longer in a file.
+- A file git does not track, a submodule that is not checked out, and the
+  content of a file kept in Git LFS.
+- A key inside a compressed file.
 `,
 	"concepts/load.md": `---
 title: Load testing
@@ -3079,8 +3218,12 @@ not reported.
 
 ## Routing, so a check runs where the change is
 
-A docs only or test only change routes no security family, exactly as it routes
-no workflow today, which is what keeps the check fast. A change to a route runs
+One check runs whatever changed: every run reads the files in the repository for
+[leaked keys](/docs/concepts/leaked-keys). It needs no environment, so it also
+reports on a run whose environment did not start.
+
+A docs only or test only change routes none of the other security families,
+exactly as it routes no workflow today, which is what keeps the check fast. A change to a route runs
 the families that read a route; a change to a guard, a policy or a migration
 runs the families that read who may do what.
 
@@ -7347,7 +7490,8 @@ It edits that comment in place on the next push rather than adding another.
 until a maintainer adds the ` + "`" + `antifailure:allow` + "`" + ` label, and the check is red until
 then, because nothing was tested. With ` + "`" + `fork_policy: never` + "`" + ` the check is green
 for a fork and nothing was tested either, so such a pull request is not
-protected. The file subscribes to
+protected. An approval is for the commit it was given to, so after a push the
+label has to be removed and added again. The file subscribes to
 ` + "`" + `labeled` + "`" + ` and ` + "`" + `unlabeled` + "`" + ` so that the approval, and a withdrawn approval, reach
 the check without waiting for the next push.
 
@@ -10725,6 +10869,15 @@ the ` + "`" + `antifailure:allow` + "`" + ` label, which is a person deciding. `
 whatever anybody labels. ` + "`" + `always` + "`" + ` runs everything, and is only reasonable for a
 repository where every contributor already has write access.
 
+### An approval is for one commit
+
+The label approves the commit that is on the pull request when you add it. A
+later push, or closing and reopening the pull request, needs a new approval,
+because the label may then be older than the code: remove the label and add it
+again. The check says so when that is what it waits for. Look at the newest
+commit just before you add the label, since a push a moment earlier is part of
+what you approve.
+
 ### What an approved run can reach
 
 With GitHub's defaults, a ` + "`" + `pull_request` + "`" + ` run from a fork has a read only token,
@@ -10804,8 +10957,12 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
 ` + "`" + "`" + "`" + `
 
-Without ` + "`" + `labeled` + "`" + `, the approval is real and nothing acts on it until the next
-push.
+Without ` + "`" + `labeled` + "`" + `, no approval can work, because only that event says which commit
+was approved.
+
+A label the check does not know changes nothing. The job runs for a few seconds
+under the name ` + "`" + `Antifailure, label ignored` + "`" + `, and the last result stays. It is not
+skipped, because GitHub counts a skipped job as a success.
 
 The control plane's own gate in front of this one is not configurable: it
 applies ` + "`" + `label` + "`" + ` behaviour to every repository, because it never reads your
@@ -18744,9 +18901,10 @@ file.
 
 ## What the reusable workflow decides for you
 
-The job is named ` + "`" + `Antifailure` + "`" + `, runs on ` + "`" + `ubuntu-latest` + "`" + ` with a thirty minute
+The job is named ` + "`" + `Antifailure rehearsal` + "`" + `, runs on ` + "`" + `ubuntu-latest` + "`" + ` with a thirty minute
 timeout, and checks out with ` + "`" + `fetch-depth: 0` + "`" + `. A ` + "`" + `labeled` + "`" + ` or ` + "`" + `unlabeled` + "`" + ` event
-for any label other than ` + "`" + `antifailure:allow` + "`" + ` skips the job. Everything else
+for any label other than ` + "`" + `antifailure:allow` + "`" + ` ends in seconds under the name
+` + "`" + `Antifailure, label ignored` + "`" + `, so the last result stays. Everything else
 runs, including ` + "`" + `unlabeled` + "`" + ` of the approval label, so a withdrawn approval
 reaches ` + "`" + `af ci` + "`" + ` and is refused there rather than leaving the last result
 standing. The concurrency group is one per branch and event, and a push
@@ -18800,10 +18958,11 @@ jobs:
 Three things are on you in this shape that the reusable workflow otherwise
 carries. The checkout must be ` + "`" + `fetch-depth: 0` + "`" + `, or ` + "`" + `af change` + "`" + ` has no merge
 base. Each secret is named under ` + "`" + `env:` + "`" + `, and only those are visible; the
-` + "`" + `secrets` + "`" + ` output of ` + "`" + `af change` + "`" + ` lists the names the manifest expects. And the fork label gate in the reusable workflow's
-` + "`" + `if:` + "`" + ` is absent, though the engine's own gate still refuses an unapproved fork
-before it names an environment, which [Forks](/docs/guides/github#forks)
-describes.
+` + "`" + `secrets` + "`" + ` output of ` + "`" + `af change` + "`" + ` lists the names the manifest expects. And an event about any
+other label runs the check like any other event, so on a fork it turns an
+approved result red until the approval label is added again. The engine refuses
+an unapproved fork before it names an environment, which
+[Forks](/docs/guides/github#forks) describes.
 
 Related: [An environment per pull request](/docs/getting-started/pull-requests),
 [GitHub](/docs/guides/github#the-reusable-workflow-and-the-action),
@@ -26111,6 +26270,7 @@ refused at the line rather than treated as the weakest one.
 | ` + "`" + `migration_lock.fail_ms` + "`" + ` | ` + "`" + `2000` + "`" + ` | Fail on a lock held at least this long. Must not be below ` + "`" + `warn_ms` + "`" + `. |
 | ` + "`" + `migration_failed` + "`" + ` | ` + "`" + `fail` + "`" + ` | The migrations did not apply to a branch of the golden. |
 | ` + "`" + `migration_rewrite` + "`" + ` | ` + "`" + `warn` + "`" + ` | Postgres rewrote a table. |
+| ` + "`" + `rolling_compatibility` + "`" + ` | ` + "`" + `fail` + "`" + ` | The previous release breaks on the migrated database. A workflow counts only when it passes without the migrations. If nobody could check, the report says so as a warning. ` + "`" + `ignore` + "`" + ` drops both. |
 | ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `warn` + "`" + ` | Any of the seventeen migration lint rules. |
 | ` + "`" + `plan_regression` + "`" + ` | ` + "`" + `warn` + "`" + ` | A query plan got worse. |
 | ` + "`" + `query_regression` + "`" + ` | ` + "`" + `warn` + "`" + ` | A statement runs more often or slower than the baseline. |
@@ -27949,6 +28109,7 @@ What each class of finding does to the pull request check. A finding at 'fail' f
 | ` + "`" + `plan_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A query plan that got worse in one of three plan regressions: a table is now read end to end, an index is no longer used, or the planner's estimate grew. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `query_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A statement that runs more often, or slower, than the saved baseline did. Needs a baseline to compare against. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `review` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A finding from the static code reviewer, the model-backed lane that reads the change's added lines and reports the correctness defects a diff introduces: an off-by-one, a nil dereference, an unhandled error, a boundary the new code does not hold, a new code path with no caller. It defaults to warn rather than fail because the reviewer is an LLM reading a diff and its findings are probabilistic, so it advises without blocking a merge on a model's say-so. Raise it to fail once the project trusts it, or set it to ignore to drop the findings. The reviewer runs only when the change touched code and only when a model key is configured; with no key it is skipped and the run says so. Defaults to ` + "`" + `warn` + "`" + `. |
+| ` + "`" + `rolling_compatibility` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | The previous release breaks on the migrated database. During a deploy both versions use that database. A workflow counts only when it passes without the migrations. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `security` + "`" + ` | object | no | What each dynamic security check finding does to the pull request check, keyed by the finding's rule such as security.authz.idor or security.headers.cookie_not_secure. A finding at fail stops the merge, one at warn is reported and the check still passes, and one at ignore is dropped. The keys are open on purpose: the legal ones are the keys the security check families declare, which the engine knows and this document does not, so a key set here that no family reads is carried until the family that reads it lands. Only the level is constrained, the same three values every other policy key takes. |
 | ` + "`" + `ui` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A defect in the interface that the change can reach. A defect on a page the change does not reach is a warning at most, and so is anything smaller than a defect. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `unevaluated` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | An invariant that could not be evaluated, or a check that could not run, counts against the change at this level, which defaults to fail; warn records it and exits zero, and ignore drops it. Defaults to ` + "`" + `fail` + "`" + `. |

@@ -164,6 +164,12 @@ var withheldRules = map[string]string{
 		"candidate branch and is untrusted input. Read it with af insights.",
 	gate.RuleQueryRegression: "The regressed statements are not reproduced here, because they " +
 		"come from the candidate branch and are untrusted input. Read them with af insights.",
+	gate.RuleRollingBreak: "At least one workflow passes without this branch's migrations and " +
+		"fails with them. detail.previous_release names the workflows and the schema changes. " +
+		"Read the full text with af insights.",
+	gate.RuleRollingUnverified: "detail.previous_release.not_checked_because says what stopped " +
+		"the check. The full reason can quote a build or a database, which is untrusted input. " +
+		"Read it with af insights.",
 }
 
 // neutralize makes one string from the repository safe to place in a result.
@@ -301,7 +307,7 @@ func safeMigration(m *report.Migration) *migrationDoc {
 	for _, n := range m.Notes {
 		// Notes are written by the engine, saying what it could not measure.
 		// Neutralised anyway, because one of them interpolates a manifest key.
-		doc.Notes = append(doc.Notes, neutralize(n, 300))
+		doc.Notes = append(doc.Notes, neutralize(safeRollingNote(n), 300))
 	}
 	if doc.Locks == nil {
 		doc.Locks = []lockDoc{}
@@ -322,6 +328,9 @@ type migrationDoc struct {
 	Locks              []lockDoc      `json:"locks"`
 	Slowest            []statementDoc `json:"slowest_statements"`
 	Notes              []string       `json:"notes,omitempty"`
+	// PreviousRelease is what running the last release on the migrated database
+	// showed.
+	PreviousRelease *previousReleaseDoc `json:"previous_release,omitempty"`
 	// SQLWithheld is always true and is stated rather than implied, so that a
 	// caller looking for the statement text learns why it is not here instead
 	// of concluding there was none.
