@@ -103,7 +103,7 @@ export interface JobDocument {
 /** The device and application a mobile run drives.
  *
  *  Every field is optional except the application's identifier, because a
- *  machine with exactly one simulator or one attached device is the ordinary
+ *  machine with exactly one simulator or one emulator is the ordinary
  *  case and making somebody paste a udid into a manifest to describe it would
  *  be ceremony. What cannot be guessed is which app to drive, so that is
  *  required and its absence is refused rather than defaulted.

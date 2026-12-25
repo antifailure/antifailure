@@ -23,12 +23,15 @@
 import { spawn, execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { NotImplementedError, type SurfaceDriver } from './driver.ts';
 import { fromIOS } from './axsource.ts';
+import { Keeper } from './keeper.ts';
 import { isPlayable, xpathLiteral, type MobilePlatform, type Recorder } from './mobile.ts';
 import type { AxLocation, AxNode } from './ax.ts';
 import type { Locator, WebDriverSession } from './webdriver.ts';
+import type { MobileDoc } from '../jobdoc.ts';
 
 const run = promisify(execFile);
 
@@ -153,13 +156,58 @@ export function iosPlatform(target: IOSTarget): MobilePlatform {
   };
 }
 
+/** prepareIOS chooses the simulator, starts it and installs the application.
+ *
+ *  A SIMULATOR AND NOTHING ELSE. A manifest comes with the branch, and the branch
+ *  can be a stranger's, so an identifier it names is looked for among this
+ *  machine's simulators. A connected iPhone is never among them, and there is no
+ *  setting that lets one be used. */
+export async function prepareIOS(doc: MobileDoc, baseURL?: string): Promise<MobilePlatform> {
+  const simulators = await listSimulators();
+  const chosen = doc.device === undefined
+    ? simulators[0] : simulators.find((one) => one.udid === doc.device);
+  if (!chosen) {
+    throw new Error(doc.device === undefined
+      ? 'no iOS simulator is available on this machine. Install one with Xcode. ' +
+        '"xcrun simctl list devices available" lists them.'
+      : `${doc.device} is not a simulator on this machine, so nothing was installed on it or opened. ` +
+        'A connected iPhone is never used. "xcrun simctl list devices available" lists the simulators.');
+  }
+  if (doc.app) {
+    const really = (await run('plutil', [
+      '-extract', 'CFBundleIdentifier', 'raw', '-o', '-', join(doc.app, 'Info.plist'),
+    ])).stdout.trim();
+    if (really !== doc.id) {
+      throw new Error(`mobile.app is ${really}, and mobile.id says ${doc.id}. Nothing was installed. ` +
+        'Name the bundle identifier of the application under test in both.');
+    }
+  }
+  const target = iosTargetFor(chosen.udid, doc, baseURL);
+  const keeper = await Keeper.start();
+  try {
+    if (chosen.state !== 'Booted') {
+      await keeper.owe({
+        name: `the simulator ${target.udid}, still running`,
+        run: ['xcrun', 'simctl', 'shutdown', target.udid],
+        still: { run: ['xcrun', 'simctl', 'list', 'devices', 'booted'], says: target.udid },
+      });
+    }
+    await prepareSimulator(target, keeper);
+    return { ...iosPlatform(target), release: () => keeper.settle() };
+  } catch (err) {
+    await keeper.settle();
+    throw err;
+  }
+}
+
 /** prepareSimulator boots the device and installs the app, so a run starts
- *  from a known state rather than from whatever the last run left.
+ *  from a known state rather than from whatever the last run left. What it
+ *  installs is removed again, unless a copy was there before.
  *
  *  Separate from the session on purpose: booting is slow, it is shared by
  *  every workflow in a run, and doing it once here keeps it out of the
  *  per workflow budget. */
-export async function prepareSimulator(target: IOSTarget): Promise<void> {
+export async function prepareSimulator(target: IOSTarget, keeper: Keeper): Promise<void> {
   await run('xcrun', ['simctl', 'boot', target.udid]).catch((err: unknown) => {
     // Booting an already booted device answers "Unable to boot device in
     // current state: Booted", which is success for our purposes and the only
@@ -172,6 +220,15 @@ export async function prepareSimulator(target: IOSTarget): Promise<void> {
   // loses it.
   await run('xcrun', ['simctl', 'bootstatus', target.udid, '-b'], { timeout: 300_000 });
   if (target.app) {
+    const there = await run('xcrun', ['simctl', 'get_app_container', target.udid, target.bundleId])
+      .then(() => true, () => false);
+    if (!there) {
+      await keeper.owe({
+        name: `the application ${target.bundleId} on ${target.udid}`,
+        run: ['xcrun', 'simctl', 'uninstall', target.udid, target.bundleId],
+        still: { run: ['xcrun', 'simctl', 'listapps', target.udid], says: `"${target.bundleId}"` },
+      });
+    }
     await run('xcrun', ['simctl', 'install', target.udid, target.app]);
   }
 }

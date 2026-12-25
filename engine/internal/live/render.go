@@ -192,7 +192,7 @@ func verdictWord(verdict string) string {
 // surface's cast IS text, so its pane shows the cast whether or not the
 // terminal can draw pictures.
 func isPixelSurface(surface string) bool {
-	return surface == "web" || surface == "desktop" || surface == "ios"
+	return surface == "web" || surface == "desktop" || surface == "ios" || surface == "android"
 }
 
 // clampFocus keeps the focus index inside the agent list.

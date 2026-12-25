@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -266,11 +266,11 @@ test('a desktop run reaches the desktop driver rather than returning nothing', a
 // application. A customer would be told a mobile run passed by a run that
 // drove nothing. These three cases are the ones that can reach that state.
 
-test('an ios run with workflows reaches the driver rather than returning nothing', async () => {
+test('an ios run that could not be prepared is blocked, workflow by workflow', async () => {
   // A device that does not exist, so this needs no simulator and still proves
   // the dispatch was REACHED: reaching it is what tries to prepare the device
-  // and fails. The empty-green path would instead exit zero with two empty
-  // lists, which is exactly what this asserts against.
+  // and fails. Preparation that fails must produce a result for EVERY
+  // workflow, blocked, rather than a throw with no document at all.
   const { code, stdout, stderr } = await runMain({
     surface: 'ios',
     base_url: 'http://unused.invalid',
@@ -278,21 +278,58 @@ test('an ios run with workflows reaches the driver rather than returning nothing
     workflows: [{ name: 'sign in', description: 'Sign in.', expect: ['Welcome'] }],
     personas: [],
   });
-  assert.notEqual(code, 0, 'a mobile run that could not reach a device exited zero');
+  assert.equal(code, 0, `a blocked mobile run should exit zero, like every other blocked run: ${stderr}`);
   // AND THE FAILURE CAME FROM THE DRIVER, not from the guard that catches a
-  // missing dispatch. Both exit non zero, so asserting only the exit code
-  // cannot tell "the dispatch ran and the device was absent" from "there is no
-  // dispatch at all", and mutation testing proved it: deleting the ios branch
-  // left this test green because main.ts's own `driven` check refused the run
-  // instead. The distinction is the whole point of the test.
+  // missing dispatch. Asserting only the exit code cannot tell "the dispatch
+  // ran and the device was absent" from "there is no dispatch at all", and
+  // mutation testing proved it: deleting the ios branch left this test green
+  // because main.ts's own `driven` check refused the run instead. The
+  // distinction is the whole point of the test.
   assert.doesNotMatch(stderr, /nothing in \S+ drives it/,
     'the ios branch is gone and only the missing-dispatch guard refused the run');
-  if (stdout.trim()) {
-    const out = JSON.parse(stdout) as RunnerOutput & { passed: number };
-    assert.notDeepEqual(
-      { results: out.results, passed: out.passed }, { results: [], passed: 0 },
-      'the run reported an empty, passing document having driven nothing');
+  assert.notEqual(stdout.trim(), '', `the runner wrote no document at all: ${stderr}`);
+  const out = JSON.parse(stdout) as {
+    results: { workflow: string; outcome: { verdict: string; detail: string } }[];
+    blocked: number; passed: number; failed: number;
+  };
+  assert.equal(out.results.length, 1, 'a failed preparation left a workflow without a result');
+  assert.equal(out.results[0]!.workflow, 'sign in');
+  // Blocked, never failed and never a pass: a device that could not be
+  // prepared is the environment's debt and not evidence about the app.
+  assert.equal(out.results[0]!.outcome.verdict, 'blocked', out.results[0]!.outcome.detail);
+  assert.ok(out.results[0]!.outcome.detail.length > 0, 'a blocked workflow gave no reason');
+  assert.equal(out.blocked, 1);
+  assert.equal(out.passed, 0, 'a run that could not reach a device reported a pass');
+  assert.equal(out.failed, 0);
+});
+
+test('a mobile run with no application named is blocked for every workflow, not thrown', async () => {
+  // A missing mobile.id is preparation failing at its first step. Every
+  // workflow still gets a blocked result with the reason, because a throw
+  // here leaves the engine with no verdict for any of them.
+  const { code, stdout, stderr } = await runMain({
+    surface: 'ios',
+    base_url: 'http://unused.invalid',
+    mobile: {},
+    workflows: [
+      { name: 'first', description: 'Do the first thing.', expect: ['one'] },
+      { name: 'second', description: 'Do the second thing.', expect: ['two'] },
+    ],
+    personas: [],
+  });
+  assert.equal(code, 0, `a blocked mobile run should exit zero: ${stderr}`);
+  assert.notEqual(stdout.trim(), '', `the runner wrote no document at all: ${stderr}`);
+  const out = JSON.parse(stdout) as {
+    results: { workflow: string; outcome: { verdict: string; detail: string } }[];
+    blocked: number; passed: number;
+  };
+  assert.deepEqual(out.results.map((r) => r.workflow), ['first', 'second']);
+  for (const result of out.results) {
+    assert.equal(result.outcome.verdict, 'blocked', result.outcome.detail);
+    assert.match(result.outcome.detail, /mobile\.id/, result.outcome.detail);
   }
+  assert.equal(out.blocked, 2);
+  assert.equal(out.passed, 0);
 });
 
 test('an ios run with no workflows is refused rather than reported as passing', async () => {
@@ -307,18 +344,48 @@ test('an ios run with no workflows is refused rather than reported as passing', 
   assert.equal(stdout.trim(), '', 'a refused run still emitted a result document');
 });
 
-test('an android run is refused loudly, because no run has ever driven it', async () => {
-  // The scaffold's throw is a TRUE statement and a silent green is not, so a
-  // surface nobody has driven keeps the loud refusal however complete its code
-  // looks. This is what flips when somebody proves android, and it should flip
-  // in the same commit as the run that proves it.
-  const { code, stderr } = await runMain({
+/** androidRun drives an android job on a machine whose SDK is exactly what is
+ *  put in it, so no test here can find a real device or boot a real emulator. */
+async function androidRun(adb?: string): Promise<{
+  code: number | null;
+  out: { results: { workflow: string; outcome: { verdict: string; detail: string } }[]; passed: number; blocked: number };
+}> {
+  const sdk = mkdtempSync(join(tmpdir(), 'af-sdk-'));
+  if (adb !== undefined) {
+    mkdirSync(join(sdk, 'platform-tools'));
+    writeFileSync(join(sdk, 'platform-tools', 'adb'), adb, { mode: 0o755 });
+  }
+  const { code, stdout, stderr } = await runMain({
     surface: 'android',
     base_url: 'http://unused.invalid',
     mobile: { id: 'dev.antifailure.probe' },
-    workflows: [{ name: 'sign in', description: 'Sign in.', expect: ['Welcome'] }],
+    workflows: [
+      { name: 'sign in', description: 'Sign in.', expect: ['Welcome'] },
+      { name: 'sign out', description: 'Sign out.', expect: ['Goodbye'] },
+    ],
     personas: [],
-  });
-  assert.notEqual(code, 0);
-  assert.match(stderr, /not implemented yet|NOT yet proven/);
+  }, { ...process.env, ANDROID_HOME: sdk });
+  assert.notEqual(stdout.trim(), '', `the runner wrote no document at all: ${stderr}`);
+  return { code, out: JSON.parse(stdout) };
+}
+
+test('an android run on a machine with no SDK is blocked and never passes', async () => {
+  const { out } = await androidRun();
+  assert.deepEqual(out.results.map((r) => [r.workflow, r.outcome.verdict]),
+    [['sign in', 'blocked'], ['sign out', 'blocked']]);
+  assert.match(out.results[0]!.outcome.detail, /no Android SDK platform-tools found/);
+  assert.equal(out.passed, 0);
+});
+
+test('an android run with an SDK and no emulator says the emulator is missing', {
+  skip: process.platform === 'win32' ? 'the stand-in adb is a shell script' : false,
+}, async () => {
+  // An SDK installed for building only has no emulator program in it. Asking
+  // that program for its images failed with ENOENT, which named a path and not
+  // what to install.
+  const { out } = await androidRun('#!/bin/sh\necho "List of devices attached"\n');
+  assert.deepEqual(out.results.map((r) => r.outcome.verdict), ['blocked', 'blocked']);
+  assert.match(out.results[0]!.outcome.detail,
+    /no Android emulator is running, and this machine has no emulator images to boot/);
+  assert.equal(out.passed, 0);
 });

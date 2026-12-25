@@ -28,11 +28,9 @@ import { nullSink, socketSink, type LiveSink } from './live.ts';
 import { assertAvailable, type Surface } from './drivers/driver.ts';
 import { runTerminal } from './drivers/terminal.ts';
 import { runDesktop } from './drivers/desktop.ts';
-import { runMobile, type MobilePlatform } from './drivers/mobile.ts';
-import { iosPlatform, listSimulators, prepareSimulator, iosTargetFor } from './drivers/ios.ts';
-import {
-  androidPlatform, avds, bootEmulator, devices, installApk, toolsPresent,
-} from './drivers/android.ts';
+import { runMobile, blockedResults, type MobilePlatform } from './drivers/mobile.ts';
+import { prepareIOS } from './drivers/ios.ts';
+import { prepareAndroid } from './drivers/android.ts';
 import { parseJobDocument, type JobDocument, type MobileDoc } from './jobdoc.ts';
 
 const exec = promisify(execFile);
@@ -42,13 +40,6 @@ const exec = promisify(execFile);
  *  Appium's own default, so a server started with no arguments is found. */
 const DEFAULT_APPIUM_SERVER = 'http://127.0.0.1:4723';
 
-/** sdkHint names where the Android SDK was looked for, so a refusal points at
- *  a path somebody can check rather than at a generic phrase. */
-function sdkHint(): string {
-  return process.env['ANDROID_HOME'] ?? process.env['ANDROID_SDK_ROOT']
-    ?? '~/Library/Android/sdk';
-}
-
 /** mobilePlatformFor prepares the device and returns the platform the shared
  *  mobile loop drives.
  *
@@ -56,10 +47,9 @@ function sdkHint(): string {
  *  rather than per workflow: booting a simulator and installing an app is slow
  *  and shared, and doing it once keeps it out of every workflow's time budget.
  *
- *  Everything it cannot do is thrown with a reason. A throw out of main is
- *  reported as the runner's own failure and the run is BLOCKED, which is
- *  exactly right: a device that would not boot is not evidence about the
- *  application.
+ *  Everything it cannot do is thrown with a reason, and the caller turns that
+ *  throw into a BLOCKED result for every workflow, which is exactly right: a
+ *  device that would not boot is not evidence about the application.
  */
 async function mobilePlatformFor(
   surface: 'ios' | 'android', doc: MobileDoc | undefined, baseURL?: string,
@@ -71,56 +61,9 @@ async function mobilePlatformFor(
     );
   }
 
-  if (surface === 'ios') {
-    const udid = doc.device ?? (await listSimulators())[0]?.udid;
-    if (!udid) {
-      throw new Error(
-        'no iOS simulator is available on this machine. Install one with Xcode, or name a ' +
-        'device with mobile.device. "xcrun simctl list devices available" lists them.',
-      );
-    }
-    // Where the environment is travels in the target, for an application that
-    // talks to one. The terminal and desktop branches send the same address.
-    const target = iosTargetFor(udid, doc, baseURL);
-    await prepareSimulator(target);
-    return iosPlatform(target);
-  }
-
-  // Whether the SDK is here at all, asked before anything is driven, so a
-  // missing toolchain is reported as a missing toolchain rather than as a
-  // device that would not answer.
-  if (!await toolsPresent()) {
-    throw new Error(
-      `no Android SDK platform-tools found under ${sdkHint()}. Install the SDK, or set ` +
-      'ANDROID_HOME to where it lives.',
-    );
-  }
-
-  let serial = doc.device ?? (await devices()).find((d) => d.state === 'device')?.serial;
-  if (!serial) {
-    // Nothing attached, so boot one. Named by the job, or the only one
-    // installed: a machine with a single emulator image does not need to be
-    // told which to use, and a machine with several cannot be guessed at.
-    const available = await avds();
-    const avd = doc.avd ?? (available.length === 1 ? available[0] : undefined);
-    if (!avd) {
-      throw new Error(
-        'no Android device or emulator is attached' +
-        (available.length === 0
-          ? ', and this machine has no emulator images to boot. Create one with avdmanager.'
-          : `, and this machine has several images to choose from (${available.join(', ')}). ` +
-            'Name one with mobile.avd, or attach a device.'),
-      );
-    }
-    serial = await bootEmulator(avd);
-  }
-  if (doc.app) await installApk(serial, doc.app);
-  return androidPlatform({
-    serial,
-    appPackage: doc.id,
-    ...(doc.activity ? { appActivity: doc.activity } : {}),
-    ...(doc.app ? { app: doc.app } : {}),
-  });
+  // Where the environment is travels along, for an application that talks to one.
+  // The terminal and desktop branches send the same address.
+  return surface === 'ios' ? prepareIOS(doc, baseURL) : prepareAndroid(doc, baseURL);
 }
 
 /** The document the engine reads back. */
@@ -303,6 +246,7 @@ async function main(): Promise<number> {
       // terminal branch above sends the same address for the same reason.
       baseURL: doc.base_url,
       workflows,
+      personas,
       live,
       ...(doc.attempts === undefined ? {} : { attempts: doc.attempts }),
       ...(model ? { model } : {}),
@@ -328,16 +272,44 @@ async function main(): Promise<number> {
         `failures out of zero workflows is not evidence about the application.`,
       );
     }
-    // Accumulated rather than assigned, the same way the desktop branch does
-    // it, so a run that also declared a deploy command keeps both sets of
-    // results instead of the later one erasing the earlier.
-    results = [...results, ...await runMobile({
-      platform: await mobilePlatformFor(surface, doc.mobile, doc.base_url),
-      workflows,
-      serverURL: doc.mobile?.server ?? DEFAULT_APPIUM_SERVER,
-      artifacts: doc.artifacts,
-      live,
-    })];
+    // PREPARATION THAT FAILS BLOCKS EVERY WORKFLOW rather than throwing with
+    // no result document. No emulator, no SDK, a failed boot, a failed
+    // install and a missing mobile.id all arrive here the same way, and a
+    // throw out of main leaves the engine with nothing to report and no
+    // verdict for any workflow. Blocked says what was missing per workflow
+    // and never counts against the application.
+    let platform: MobilePlatform | undefined;
+    let unprepared: string | undefined;
+    try {
+      platform = await mobilePlatformFor(surface, doc.mobile, doc.base_url);
+    } catch (err) {
+      unprepared = err instanceof Error ? err.message : String(err);
+    }
+    if (platform) {
+      // Accumulated rather than assigned, the same way the desktop branch does
+      // it, so a run that also declared a deploy command keeps both sets of
+      // results instead of the later one erasing the earlier.
+      results = [...results, ...await runMobile({
+        platform,
+        workflows,
+        serverURL: doc.mobile?.server ?? DEFAULT_APPIUM_SERVER,
+        artifacts: doc.artifacts,
+        personas,
+        live,
+      })];
+    } else {
+      results = [...results, ...blockedResults({
+        surface,
+        workflows,
+        personas,
+        sink: live,
+        detail:
+          `${unprepared ?? `the ${surface} device could not be prepared`} ` +
+          `Every ${surface} workflow is blocked rather than failed, because a device or ` +
+          `toolchain that could not be prepared is the environment's debt and not ` +
+          `evidence about the application.`,
+      })];
+    }
     driven = true;
   }
   if (surface === 'web') {

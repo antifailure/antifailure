@@ -1,0 +1,147 @@
+# Drives an Android application on a real emulator, through af test.
+#
+# The runner's unit tests read trees and arguments. They cannot show that an
+# emulator boots, that an apk installs, that a button is found and pressed, or
+# that the application reaches the environment. This does, with
+# examples/mobile-probe, and it asks for one of each verdict: a workflow that
+# passes, one that fails because the application broke, one that proves nothing,
+# and a machine with no emulator, which must be blocked and never passed.
+#
+# It is not required to merge. GitHub's Linux machines have KVM, which an
+# emulator needs, and they are free for a public repository.
+name: Android
+
+on:
+  pull_request:
+    paths:
+      - 'runner/src/drivers/**'
+      - 'runner/src/main.ts'
+      - 'examples/mobile-probe/**'
+      - 'tools/*androidproof.py'
+      - '.github/workflows/android.yml'
+  schedule:
+    - cron: '41 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APPIUM_VERSION: 4.0.2
+  UIAUTOMATOR2_VERSION: 10.8.3
+  # The emulator image. Google's own, at the level the probe targets.
+  IMAGE: system-images;android-36;google_apis;x86_64
+
+jobs:
+  emulator:
+    name: an Android app on an emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      # avdmanager puts an emulator under XDG_CONFIG_HOME when that is set, which
+      # it is here, and the emulator looks for it under the home folder.
+      - name: Say where emulators live
+        run: |
+          mkdir -p "$HOME/.android/avd"
+          echo "ANDROID_AVD_HOME=$HOME/.android/avd" >> "$GITHUB_ENV"
+
+      - name: Prove the proof can say no
+        run: python3 -m unittest discover -s tools -p test_androidproof.py
+
+      - name: Let this user open the virtualization device
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          for _ in $(seq 20); do [ -w /dev/kvm ] && break; sleep 0.5; done
+          test -w /dev/kvm
+
+      - name: Install Appium and its Android driver
+        run: |
+          npm install --global --no-audit --no-fund "appium@$APPIUM_VERSION"
+          appium driver install --source=npm "appium-uiautomator2-driver@$UIAUTOMATOR2_VERSION"
+
+      - name: Build the engine, the runner and the probe application
+        run: |
+          (cd engine && go build -o "$RUNNER_TEMP/af" ./cmd/af)
+          npm ci --prefix runner --no-audit --no-fund
+          examples/mobile-probe/android/build.sh
+
+      - name: Bring up the environment
+        working-directory: examples/mobile-probe
+        run: '"$RUNNER_TEMP/af" up'
+
+      - name: No emulator is blocked, never passed
+        run: python3 tools/androidproof.py blocked "$RUNNER_TEMP/af"
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: image
+        with:
+          path: |
+            /usr/local/lib/android/sdk/system-images
+            /usr/local/lib/android/sdk/emulator
+            ~/.android/avd
+          key: android-emulator-${{ runner.os }}-${{ env.IMAGE }}-2
+      - name: Create the emulator
+        if: steps.image.outputs.cache-hit != 'true'
+        run: |
+          manager="$ANDROID_HOME/cmdline-tools/latest/bin"
+          # yes ends on a closed pipe, which pipefail would call a failure.
+          (yes || true) | "$manager/sdkmanager" --install emulator "$IMAGE" > /dev/null
+          echo no | "$manager/avdmanager" create avd --force --name probe --package "$IMAGE" --device pixel_6
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -x probe
+      # Written from main only. It is 2 GB, and one for every pull request would
+      # push out the caches the other workflows live on. Saved here and not at the
+      # end, so a red run still leaves the next one a machine that is ready.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.image.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        with:
+          path: |
+            /usr/local/lib/android/sdk/system-images
+            /usr/local/lib/android/sdk/emulator
+            ~/.android/avd
+          key: android-emulator-${{ runner.os }}-${{ env.IMAGE }}-2
+
+      - name: Drive the application
+        run: |
+          nohup appium server --address 127.0.0.1 --port 4723 --log "$RUNNER_TEMP/appium.log" --log-level info > /dev/null 2>&1 &
+          for _ in $(seq 60); do curl -fsS http://127.0.0.1:4723/status > /dev/null 2>&1 && break; sleep 1; done
+          curl -fsS http://127.0.0.1:4723/status
+          python3 tools/androidproof.py verdicts "$RUNNER_TEMP/af"
+
+      - name: A killed runner leaves no emulator behind
+        run: python3 tools/androidproof.py killed "$RUNNER_TEMP/af"
+
+      - name: What the device showed
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/evidence"
+          cp -r examples/mobile-probe/.antifailure/artifacts "$RUNNER_TEMP/evidence/" || true
+          cp "$RUNNER_TEMP"/*.log "$RUNNER_TEMP"/*.json "$RUNNER_TEMP/evidence/" 2>/dev/null || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: android-${{ github.sha }}
+          path: ${{ runner.temp }}/evidence
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Take the environment down
+        if: always()
+        working-directory: examples/mobile-probe
+        run: '"$RUNNER_TEMP/af" down'

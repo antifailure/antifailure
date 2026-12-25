@@ -149,6 +149,12 @@ export class WebDriverSession {
     return this.#call('POST', '/execute/sync', { script, args });
   }
 
+  /** attribute reads one attribute of an element as it is now. */
+  async attribute(elementId: string, name: string): Promise<string | undefined> {
+    const value = await this.#call('GET', `/element/${elementId}/attribute/${encodeURIComponent(name)}`);
+    return typeof value === 'string' ? value : undefined;
+  }
+
   async click(elementId: string): Promise<void> {
     await this.#call('POST', `/element/${elementId}/click`);
   }
@@ -202,12 +208,16 @@ async function request(
   base: string, method: string, path: string, body: unknown, timeoutMs: number,
 ): Promise<unknown> {
   const url = `${base}${path}`;
+  // The protocol wants a JSON object on every POST, even one with nothing to
+  // say, such as a click. Appium 3 let a missing one through and Appium 4
+  // refuses it, so every press failed on a phone with a current server.
+  const sent = body ?? (method === 'POST' ? {} : undefined);
   let response: Response;
   try {
     response = await fetch(url, {
       method,
       headers: { 'content-type': 'application/json' },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(sent === undefined ? {} : { body: JSON.stringify(sent) }),
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
@@ -221,9 +231,10 @@ async function request(
   } catch {
     // A body that is not JSON is a server that is not a WebDriver server, or
     // one that died mid response. Either way the text itself is the most
-    // useful thing to report.
+    // useful thing to report. Whole, because it is shortened where the result is
+    // put together, after the secrets are out of it.
     throw new WebDriverError(
-      'invalid response', `${method} ${path} answered ${response.status} with: ${text.slice(0, 500)}`,
+      'invalid response', `${method} ${path} answered ${response.status} with: ${text}`,
       response.status,
     );
   }

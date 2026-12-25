@@ -2907,7 +2907,7 @@
     },
     "mobile_application": {
       "title": "Mobile application",
-      "description": "Which application the workflows that drive a phone are driven in: every workflow with `surface: ios`. Declared once rather than per workflow, because a manifest describes one product.\n\nRequired by a manifest that names a phone surface at all, and refused by one that does not. Without it the run would reach the runner and be refused there, after an environment had been built, because the runner cannot tell which of the applications on a device is the one under test.",
+      "description": "Which application the workflows that drive a phone are driven in: every workflow with `surface: ios` or `surface: android`. Declared once rather than per workflow, because a manifest describes one product.\n\nRequired by a manifest that names a phone surface at all, and refused by one that does not. Without it the run would reach the runner and be refused there, after an environment had been built, because the runner cannot tell which of the applications on a device is the one under test.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -2930,7 +2930,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "description": "Which device to drive: a simulator's identifier, as `xcrun simctl list devices available` prints it, or a device's serial on Android. Leave it out to use the booted one, or the newest one available."
+          "description": "Which device to drive: a simulator's identifier, as `xcrun simctl list devices available` prints it, or an emulator's serial on Android. A person's own phone is refused here: only the person can allow one, where they run `af`. Leave it out to use the booted one, or the newest one available."
         }
       }
     },

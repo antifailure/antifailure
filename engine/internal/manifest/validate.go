@@ -2040,12 +2040,12 @@ func (v *validator) mobile(m *schema.Manifest) {
 	if drives && m.Mobile == nil {
 		v.add("mobile",
 			"A workflow drives a phone and no mobile application is declared.",
-			"Add a `mobile` block with the application's `id`: its bundle identifier on iOS. There is no default, because which application on the device is under test cannot be guessed.")
+			"Add a `mobile` block with the application's `id`: its bundle identifier on iOS, or its package name on Android. There is no default, because which application on the device is under test cannot be guessed.")
 	}
 	if m.Mobile != nil && !drives {
 		v.add("mobile",
 			"A mobile application is declared and no workflow drives it.",
-			"Give a workflow `surface: ios`, or remove the `mobile` block: an application nothing opens is a setting somebody will believe they have made.")
+			"Give a workflow `surface: ios` or `surface: android`, or remove the `mobile` block: an application nothing opens is a setting somebody will believe they have made.")
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -40,17 +41,26 @@ import (
 var registryEntry = regexp.MustCompile(
 	`(?m)^  (\w+): \{\n\s*surface: '(\w+)',\n\s*available: (true|false),`)
 
-func runnerRegistry(t *testing.T) map[string]bool {
+func registryText(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join("..", "..", "..", "runner", "src", "drivers", "driver.ts")
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err, "the runner's driver registry is missing, so this checked nothing")
+	return string(raw)
+}
 
-	matches := registryEntry.FindAllStringSubmatch(string(raw), -1)
+func runnerRegistry(t *testing.T) map[string]bool {
+	t.Helper()
+	return parseRegistry(t, registryText(t))
+}
+
+func parseRegistry(t *testing.T, text string) map[string]bool {
+	t.Helper()
+	matches := registryEntry.FindAllStringSubmatch(text, -1)
 	require.NotEmpty(t, matches,
-		"no registry entry parsed out of %s. The shape this reads has changed, and a "+
+		"no registry entry parsed out of the runner's driver.ts. The shape this reads has changed, and a "+
 			"gate that parses nothing reports agreement about an empty set, so fix the "+
-			"pattern rather than deleting this test.", path)
+			"pattern rather than deleting this test.")
 
 	out := map[string]bool{}
 	for _, m := range matches {
@@ -115,35 +125,26 @@ func TestTheDriveableSurfacesMatchTheRunnersRegistry(t *testing.T) {
 // against DriveableSurfaces and would BOTH pass against a parse that read
 // every flag as false, or as true, or as the same value for everything.
 //
-// What is asserted here is deliberately the part that cannot go stale. An
-// earlier version named desktop as the unbuilt one, and the desktop driver
-// landed that afternoon and turned a control into a false alarm about a lane
-// that had done nothing wrong. So: web is driveable, because a build with no
-// browser driver is not a build; at least one surface is NOT driveable, which
-// is what proves the parse distinguishes the flags at all rather than
-// answering one value for everything; and android has a row, because a surface
-// the manifest can name and the registry has never heard of is refused as a
-// typo rather than as a surface waiting for its driver.
+// Web is driveable, because a build with no browser driver is not a build. And a
+// flag that is off reads as off, which is shown on a copy of the file because
+// every surface now has a driver that has been driven.
 func TestTheRegistryReadingCanSayNo(t *testing.T) {
 	t.Parallel()
-	registry := runnerRegistry(t)
+	text := registryText(t)
+	registry := parseRegistry(t, text)
 	require.Truef(t, registry["web"], "the registry says web is not driveable, which cannot be right")
 
-	var yes, no []string
-	for name, ok := range registry {
-		if ok {
-			yes = append(yes, name)
+	// Every driver is finished today, so the file itself holds no false to read.
+	// One flag is turned off in a copy, and the reading has to see that one and
+	// only that one.
+	entry := "    surface: 'android',\n    available: true,"
+	require.Equal(t, 1, strings.Count(text, entry), "the android row is not shaped the way this test edits it")
+	off := parseRegistry(t, strings.Replace(text, entry, "    surface: 'android',\n    available: false,", 1))
+	for name, available := range registry {
+		if name == "android" {
+			require.False(t, off[name], "the reading did not see a flag that is off")
 			continue
 		}
-		no = append(no, name)
+		require.Equal(t, available, off[name], "turning android off changed %s", name)
 	}
-	require.NotEmptyf(t, yes, "the parse read every surface as undriveable, so it is reading nothing")
-	require.NotEmptyf(t, no,
-		"the parse read every surface as driveable. Either every driver is finished, in which "+
-			"case delete this assertion and say so, or the parse is answering one value for "+
-			"everything and the two comparisons above are measuring nothing.")
-
-	require.Contains(t, registry, "android",
-		"android is missing from the registry, so a manifest naming it is refused as a typo "+
-			"rather than as a surface this build cannot drive yet")
 }

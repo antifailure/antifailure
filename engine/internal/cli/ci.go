@@ -532,7 +532,7 @@ change.`),
 				} else {
 					decisions = ds
 					if len(ds) > 0 {
-						run.Egress = summariseEgress(ds)
+						run.Egress = besideTheApp(summariseEgress(ds), m)
 					}
 				}
 
@@ -593,7 +593,7 @@ change.`),
 					})
 				}
 			} else if len(ds) > 0 {
-				run.Egress = summariseEgress(ds)
+				run.Egress = besideTheApp(summariseEgress(ds), m)
 			}
 
 			finish()
@@ -1140,6 +1140,21 @@ func writeReport(e *Env, run report.Run, output, jsonOutput string) {
 // summariseEgress delegates to the shared reader.
 func summariseEgress(decisions []local.Decision) *report.Egress {
 	return egress.Summarise(decisions)
+}
+
+// besideTheApp notes on the count that a phone or a desktop application ran. The
+// count is the environment's, and what the application sends goes past it.
+func besideTheApp(sum *report.Egress, m *schema.Manifest) *report.Egress {
+	if sum == nil || m == nil {
+		return sum
+	}
+	for _, w := range m.Workflows {
+		switch w.Surface {
+		case schema.SurfaceIOS, schema.SurfaceAndroid, schema.SurfaceDesktop:
+			sum.AppApart = true
+		}
+	}
+	return sum
 }
 
 func branchName(e *Env, override string) string {

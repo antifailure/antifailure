@@ -86,7 +86,7 @@ func Finding(e *report.Egress, p report.Policy) *report.Finding {
 		Count: len(e.Surprises), Where: strings.Join(e.Surprises, ", "),
 		Title: fmt.Sprintf("The environment tried to reach %s nothing in the manifest mentions.",
 			plural(len(e.Surprises), "host", "hosts")),
-		Detail: "The request was refused, so nothing left the environment. It is usually a " +
+		Detail: "The request was refused and did not leave the environment. It is usually a " +
 			"dependency somebody added without noticing.",
 		Fix: "Add an egress rule for it with the mode you intend, or leave it blocked and " +
 			"set policy.egress_surprise to warn.",

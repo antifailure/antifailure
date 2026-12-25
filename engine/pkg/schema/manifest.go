@@ -892,10 +892,12 @@ var Surfaces = []Surface{SurfaceWeb, SurfaceTerminal, SurfaceDesktop, SurfaceIOS
 // It is deliberately a different list from Surfaces, and the gap between them
 // is the whole point: a manifest may name a surface this build cannot drive,
 // and the engine refuses it by name against this list rather than against the
-// schema. A lane that finishes a driver adds its surface here and flips its
+// schema. Today the two lists are equal, because every surface has a driver that
+// has driven a real application. A surface added later starts in Surfaces only.
+// A lane that finishes a driver adds its surface here and flips its
 // entry in the runner's registry, and TestTheDriveableSurfacesMatchTheRunnersRegistry
 // fails if it does only one of the two.
-var DriveableSurfaces = []Surface{SurfaceWeb, SurfaceTerminal, SurfaceDesktop, SurfaceIOS}
+var DriveableSurfaces = []Surface{SurfaceWeb, SurfaceTerminal, SurfaceDesktop, SurfaceIOS, SurfaceAndroid}
 
 // CanDrive reports whether this build has a driver for a surface.
 func CanDrive(s Surface) bool {
