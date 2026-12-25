@@ -49,7 +49,7 @@ import {
   isUuid,
   listGroups,
   listUsers,
-  membersOf,
+  membersOfGroups,
   removeMember,
   replaceGroup,
   sql,
@@ -217,6 +217,27 @@ async function guard(c: Context, options: ScimOptions, handler: Handler): Promis
     if (err instanceof PatchRefused) {
       return json(c, 400, errorBody(400, err.message, err.scimType))
     }
+    // A value that has to be unique and already is somebody else's. The store
+    // checks userName before it creates a user, and the database is what
+    // catches the rest: an externalId another resource carries, a group
+    // renamed onto an existing displayName, and two creates of one userName
+    // that both passed the check. Left to the branch below, each of those was
+    // a 500, and Okta and Entra retry a 500 on a schedule for as long as the
+    // conflict exists. 409 with `uniqueness` is the answer that makes a
+    // provider reconcile with the resource that is already there.
+    const taken = uniqueConflict(err)
+    if (taken) {
+      return json(
+        c,
+        409,
+        errorBody(
+          409,
+          `Another resource in this organization already has that ${taken}. Find it with a ` +
+            `filter on ${taken} and update it, or send a ${taken} that is not in use.`,
+          'uniqueness',
+        ),
+      )
+    }
     // Opaque to the client, and never to the operator. An unexpected failure
     // that is invisible on both sides is how a provisioning integration stays
     // broken for weeks: the provider retries on a schedule and nobody here has
@@ -247,6 +268,34 @@ function describe(err: unknown): string {
     cur = e.cause
   }
   return parts.join(' <- ') || String(err)
+}
+
+/** The SCIM attribute each unique constraint on a provisioning table guards. */
+const UNIQUE_ATTRIBUTES: Record<string, string> = {
+  scim_resources_org_id_user_name_key: 'userName',
+  scim_resources_external_idx: 'externalId',
+  scim_groups_org_id_display_name_key: 'displayName',
+  scim_groups_external_idx: 'externalId',
+}
+
+/**
+ * The attribute a unique violation was about, or null when the failure is
+ * anything else.
+ *
+ * Only the constraints on this package's own tables. A unique violation on any
+ * other table is not something a provider sent a duplicate of, and reporting it
+ * as one would tell a directory to reconcile a conflict that is ours.
+ */
+function uniqueConflict(err: unknown): string | null {
+  let cur: unknown = err
+  for (let depth = 0; depth < 8 && cur; depth += 1) {
+    const e = cur as { code?: unknown; constraint_name?: unknown; cause?: unknown }
+    if (e.code === '23505' && typeof e.constraint_name === 'string') {
+      return UNIQUE_ATTRIBUTES[e.constraint_name] ?? null
+    }
+    cur = e.cause
+  }
+  return null
 }
 
 function json(c: Context, status: number, body: unknown, headers: Record<string, string> = {}) {
@@ -506,11 +555,10 @@ async function groupsList(c: Context, options: ScimOptions, caller: Caller): Pro
     startIndex: page.startIndex,
     count: page.count,
   })
-  const resources = await inTenant(options.pool, caller, async (db) =>
-    Promise.all(
-      groups.map(async (g) => groupResource(g, await membersOf(db, g.id), options.baseUrl)),
-    ),
+  const members = await inTenant(options.pool, caller, (db) =>
+    membersOfGroups(db, groups.map((g) => g.id)),
   )
+  const resources = groups.map((g) => groupResource(g, members.get(g.id) ?? [], options.baseUrl))
   return json(c, 200, listResponse(resources, total, page.startIndex))
 }
 

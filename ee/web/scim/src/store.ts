@@ -143,13 +143,20 @@ function condition(filter: Filter, columns: Record<string, string>): Sql {
       // Compared as text for the string operators, so that a filter on a
       // boolean or a uuid column does not fail on a type mismatch.
       const asText = sql`${sql.raw(column)}::text`
+      // userName is not case exact, and the store holds it trimmed and in lower
+      // case under a CHECK constraint. So the value is folded here the way a
+      // create or an update folds it, rather than the column: the comparison
+      // stays the plain equality the unique index answers, and a directory that
+      // holds Ada@Example.Test finds the ada@example.test it provisioned. Every
+      // other attribute is compared exactly, as before.
+      const exact = column === 'user_name' ? String(value).trim().toLowerCase() : String(value)
       switch (filter.operator) {
         case 'eq':
-          return value === null ? sql`${sql.raw(column)} IS NULL` : sql`${asText} = ${String(value)}`
+          return value === null ? sql`${sql.raw(column)} IS NULL` : sql`${asText} = ${exact}`
         case 'ne':
           return value === null
             ? sql`${sql.raw(column)} IS NOT NULL`
-            : sql`${asText} IS DISTINCT FROM ${String(value)}`
+            : sql`${asText} IS DISTINCT FROM ${exact}`
         // Case-insensitively, because SCIM says these operators are, and
         // because a directory that sends Ada@Example.Test and a store that
         // holds ada@example.test must still match.
@@ -263,13 +270,7 @@ export async function createUser(
   seats: number | null,
 ): Promise<UserRecord> {
   const userName = input.userName.trim().toLowerCase()
-  if (!userName.includes('@')) {
-    throw new ScimError(
-      400,
-      'userName must be an email address: it is what links this account to a person signing in.',
-      'invalidValue',
-    )
-  }
+  requireAddress(userName)
   const active = input.active ?? true
 
   return pool.withTenant({ orgId: caller.orgId }, async (db) => {
@@ -325,6 +326,16 @@ export async function createUser(
   })
 }
 
+/** Refuses a userName that is not an address, wherever one comes from. */
+function requireAddress(userName: string): void {
+  if (userName.includes('@')) return
+  throw new ScimError(
+    400,
+    'userName must be an email address: it is what links this account to a person signing in.',
+    'invalidValue',
+  )
+}
+
 export interface UserUpdate extends Partial<UserInput> {}
 
 export async function updateUser(
@@ -347,6 +358,9 @@ export async function updateUser(
 
     const userName = update.userName?.trim().toLowerCase() ?? (before.user_name as string)
     if (userName !== before.user_name) {
+      // The rule a create is held to, on the other way a userName arrives, so
+      // the account's address stays one a sign-in can be matched to.
+      requireAddress(userName)
       const clash = await db.execute<{ id: string }>(
         sql`SELECT id FROM scim_resources WHERE user_name = ${userName} AND id <> ${id}`,
       )
@@ -672,21 +686,49 @@ export async function getGroup(
 }
 
 export async function membersOf(db: Db, groupId: string): Promise<GroupMemberRecord[]> {
+  return (await membersOfGroups(db, [groupId])).get(groupId.toLowerCase()) ?? []
+}
+
+/**
+ * The members of several groups, read together.
+ *
+ * One statement for a page of groups rather than one for each. A directory
+ * reconciles by listing every group on a schedule, and a page is up to two
+ * hundred of them, so reading members group by group made each page two
+ * hundred statements in one transaction for an answer one statement holds.
+ * Every group asked about is in the result, with an empty list when nobody is
+ * in it. Each list is ordered as a read of one group always was: by when the
+ * member was added, and arbitrarily among members added by the same request,
+ * which share a timestamp. The result is keyed by each id in lower case,
+ * which is how the database writes a UUID back whatever case it was asked in.
+ */
+export async function membersOfGroups(
+  db: Db,
+  groupIds: readonly string[],
+): Promise<Map<string, GroupMemberRecord[]>> {
+  const byGroup = new Map<string, GroupMemberRecord[]>(
+    groupIds.map((id) => [id.toLowerCase(), []]),
+  )
+  if (groupIds.length === 0) return byGroup
   const rows = await db.execute<{
+    group_id: string
     member_ref: string
     resource_id: string | null
     user_name: string | null
   }>(sql`
-    SELECT gm.member_ref, gm.resource_id, r.user_name
+    SELECT gm.group_id, gm.member_ref, gm.resource_id, r.user_name
     FROM scim_group_members gm
     LEFT JOIN scim_resources r ON r.id = gm.resource_id
-    WHERE gm.group_id = ${groupId}
+    WHERE gm.group_id = ANY(${sql.param([...groupIds])}::uuid[])
     ORDER BY gm.created_at, gm.id`)
-  return rows.map((r) => ({
-    memberRef: r.member_ref,
-    resourceId: r.resource_id,
-    userName: r.user_name,
-  }))
+  for (const r of rows) {
+    byGroup.get(r.group_id)?.push({
+      memberRef: r.member_ref,
+      resourceId: r.resource_id,
+      userName: r.user_name,
+    })
+  }
+  return byGroup
 }
 
 export interface GroupInput {

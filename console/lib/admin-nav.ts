@@ -373,3 +373,28 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
 export function navItemFor(href: string): AdminNavItem | null {
   return ADMIN_NAV_ITEMS.find((item) => item.href === href) ?? null;
 }
+
+/**
+ * What every operator tab ends in. Several section names are also customer
+ * screens (Analytics, Runs, Audit), and an operator often has both open.
+ */
+export const ADMIN_TITLE_TEMPLATE = "%s · Operator portal";
+
+/**
+ * The browser tab's name for a section: the label the rail and the heading
+ * already use, so the tab cannot drift from either.
+ *
+ * Called from each section's layout.tsx at build time, and it throws rather
+ * than falling back. A route that is not in this file is a typo in one of the
+ * two, and a fallback would ship it as a tab named "Operator portal".
+ *
+ * It hands the template on as well as the name. In Next a segment whose title
+ * is a bare string passes NO template to the segments under it, so a detail
+ * page beneath a section, one organization under Users & Organizations, would
+ * lose the suffix and read "Organization" alone.
+ */
+export function sectionTitle(href: string): { default: string; template: string } {
+  const item = navItemFor(href);
+  if (!item) throw new Error(`${href} is not declared in lib/admin-nav.ts`);
+  return { default: item.label, template: ADMIN_TITLE_TEMPLATE };
+}

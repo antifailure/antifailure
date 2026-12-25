@@ -21,7 +21,7 @@ import { adminMutate, adminPost, type AdminPage } from "@/lib/admin";
 
 export interface AdminUserRow {
   id: string;
-  githubLogin: string;
+  githubLogin: string | null;
   email: string;
   name: string | null;
   createdAt: string;
@@ -98,7 +98,7 @@ export function revokeUserSession(sessionId: string, reason: string) {
 export interface TenantMember {
   userId: string;
   role: string;
-  githubLogin: string;
+  githubLogin: string | null;
   email: string;
   name: string | null;
 }
@@ -188,7 +188,7 @@ export function retractNote(id: string, reason: string) {
 export interface LiveImpersonation {
   sessionId: string;
   userId: string;
-  githubLogin: string;
+  githubLogin: string | null;
   email: string;
   orgId: string | null;
   orgSlug: string | null;
@@ -232,7 +232,7 @@ export function useImpersonations() {
 export interface ImpersonationStarted {
   impersonating: true;
   userId: string;
-  githubLogin: string;
+  githubLogin: string | null;
   label: string;
   orgId: string | null;
   orgSlug: string | null;

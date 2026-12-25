@@ -31,6 +31,7 @@ import {
   useUserSessions,
   type AdminUserRow,
 } from "@/lib/admin-customers";
+import { accountName } from "@/lib/account-name";
 import type { ApiError } from "@/lib/api";
 
 /**
@@ -218,8 +219,8 @@ function People({
       header: "Account",
       cell: (u) => (
         <>
-          <span className="block truncate font-medium text-ink">{u.name || u.githubLogin}</span>
-          <span className="block truncate font-mono text-[12px] text-muted">{u.githubLogin}</span>
+          <span className="block truncate font-medium text-ink">{u.name || accountName(u)}</span>
+          <span className="block truncate font-mono text-[12px] text-muted">{accountName(u)}</span>
         </>
       ),
     },
@@ -358,7 +359,7 @@ function PersonDrawer({
   return (
     <Drawer
       open={person !== null}
-      title={person ? person.name || person.githubLogin : "Account"}
+      title={person ? person.name || accountName(person) : "Account"}
       onClose={onClose}
       actions={
         person && mayWrite ? (
@@ -454,7 +455,7 @@ function PersonDrawer({
                               void run(async () => {
                                 await revokeUserSession(
                                   s.id,
-                                  `Revoked from the operator portal while reviewing ${person.githubLogin}.`,
+                                  `Revoked from the operator portal while reviewing account ${person.id}.`,
                                 );
                               })
                             }
@@ -472,7 +473,7 @@ function PersonDrawer({
 
           <Confirm
             open={asking === "suspend"}
-            title={`Suspend ${person.githubLogin}?`}
+            title={`Suspend ${accountName(person)}?`}
             confirmLabel="Suspend"
             busy={busy}
             error={error}
