@@ -971,7 +971,8 @@ func (o *Orchestrator) closeBranchRecords(ctx context.Context, s *session, envID
 		return
 	}
 	for _, rec := range records {
-		if rec.Kind == journal.KindDatabaseBranch && rec.State != journal.StateCompensated {
+		if rec.Kind == journal.KindDatabaseBranch && rec.Provider == s.dbProv.Name() &&
+			rec.State != journal.StateCompensated {
 			_ = s.journal.Compensated(ctx, rec.ID)
 		}
 	}
