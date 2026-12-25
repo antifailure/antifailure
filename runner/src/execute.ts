@@ -518,15 +518,16 @@ async function attemptOnce(
   // The error the page showed when the last step began. One that was there already is not
   // the page's answer to that step.
   let before: string | undefined;
-  // Every field the page itself has shown. One that is gone was the application's to keep, so
-  // a chat box that asks for the same is not what stood in the way.
-  const shown = new Set<string>();
+  // Every field and button the page itself has shown. One that is gone was the application's
+  // to keep, so a chat box that has the same is not what stood in the way.
+  const shown = { fields: new Set<string>(), controls: new Set<string>() };
   const history: Action[] = [];
   const limit = workflow.maxSteps ?? MAX_STEPS;
   for (let step = 0; step < limit; step++) {
     const snapshot = await session.snapshot();
     observed.visit(snapshot.url);
-    for (const f of snapshot.fields) shown.add(f.name);
+    for (const f of snapshot.fields) shown.fields.add(f.name);
+    for (const c of snapshot.controls) shown.controls.add(c);
     const action = await planner.next(workflow, snapshot, history);
     history.push(action);
     if (action.kind !== 'done' && action.kind !== 'stuck') before = failureSentence(snapshot.text);
@@ -561,6 +562,9 @@ async function attemptOnce(
   return stepsExhausted(workflow, snapshot, limit, taken, before, shown);
 }
 
+/** Shown is every name of a field and of a button that the page itself has had. */
+interface Shown { readonly fields: Iterable<string>; readonly controls: Iterable<string> }
+
 /** finished is the verdict when the planner says the workflow is done. With nothing
  *  expected there is nothing that could show it, so that is never a pass. */
 export function finished(
@@ -579,7 +583,7 @@ export function finished(
  * workflow that simply ran out of steps read as a failure of the change. */
 export function stepsExhausted(
   workflow: Workflow, snapshot: Snapshot, limit: number, taken: readonly string[],
-  before?: string, shown: Iterable<string> = [],
+  before?: string, shown?: Shown,
 ): AttemptResult {
   const why = `Stopped at its budget of ${limit} ${limit === 1 ? 'step' : 'steps'}: ` +
     'the page it reached does not show what was expected.';
@@ -686,7 +690,7 @@ export function sessionsFor(
  */
 export function finalJudgement(
   workflow: Workflow, snapshot: Snapshot, why: string, taken: readonly string[],
-  before?: string, shown: Iterable<string> = [],
+  before?: string, shown?: Shown,
 ): AttemptResult {
   // A server error outranks the expectation check entirely, and has to be
   // decided before judgeAll ever runs. The control plane's own launch day
@@ -712,8 +716,12 @@ export function finalJudgement(
   const judged = judgeAll(workflow.expect, snapshot.text);
   // The runner's own limit is blocked and names the control, but only for the step that
   // met it. See barriers.ts.
-  const said = [workflow.description, ...workflow.expect, ...Object.keys(workflow.answers ?? {})].join('. ');
-  const page = { fields: [...shown, ...snapshot.fields.map((f) => f.name)], controls: snapshot.controls };
+  // Only what is to be done counts. "Check your email" at the end asks for no Email field.
+  const said = [workflow.description, ...Object.keys(workflow.answers ?? {})].join('. ');
+  const page = {
+    fields: [...shown?.fields ?? [], ...snapshot.fields.map((f) => f.name)],
+    controls: [...shown?.controls ?? [], ...snapshot.controls],
+  };
   let frames = 0;
   const met = (snapshot.barriers ?? []).filter((b) => b.holds === undefined || (needs(said, page, b.holds) && ++frames <= MOST_NAMED));
   const excuse = judged === 'met' ? undefined : excused(met, failureSentence(snapshot.text), before);

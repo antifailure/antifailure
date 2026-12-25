@@ -75,6 +75,8 @@ const FAILS: readonly (readonly [string, string, string, RegExp])[] = [
   ['a chat box with an Email field, on both pages, where the page has lost its own', '/home-with-chat', 'Enter the email address and press Sign up.', /was not found/],
   ['a chat box with an Email field, at one address, where the page has lost its own', '/form-vanishes', 'Enter the email address and press Sign up.', /was not found/],
   ['a chat box that says Email address, where the page has lost its E-mail', '/form-vanishes-in-full', 'Enter the email address and press Sign up.', /was not found/],
+  ['the Send of a chat box, at one address, where the page has lost its own', '/message-vanishes', 'Enter the message and press Send.', /was not found/],
+  ['the Send of a chat box, on two addresses, where the page has lost its own', '/message-leaves', 'Enter the message and press Send.', /was not found/],
   ['the Send of a chat box where the page has no Send invoice', '/order-with-chat', 'Press Send invoice.', /was not found/],
   ['a tab that was opened before a button that does nothing', '/tab-then-breaks', 'Press Read the terms, then press Accept terms.', /was not found/],
 ];
@@ -88,6 +90,7 @@ for (const [what, path, task, says] of FAILS) {
 
 for (const [what, path, task] of [
   ['the same card form on two addresses', '/checkout/address', 'Press Continue to payment and enter the card number.'],
+  ['a card number beside a phone number and a gift card', '/card-beside-other-fields', 'Enter the card number.'],
   ['a card form in the fourth frame', '/card-in-the-fourth-frame', 'Pay with the card number.'],
 ] as const) {
   test(`${what} is blocked and named`, async () => {
@@ -98,6 +101,12 @@ for (const [what, path, task] of [
     assert.doesNotMatch(outcome.detail, /Chat with us/);
   });
 }
+
+test('a word that is only expected does not make a workflow need the field of a chat box', async () => {
+  const { outcome, steps } = await drive('/resend', 'Press Resend confirmation.', 'Check your email');
+  assert.ok(steps.some((s) => s.includes('Resend confirmation')), steps.join('\n'));
+  assert.equal(outcome.verdict, 'fail', outcome.detail);
+});
 
 test('a page that has lost its own field on the last step of the budget does not name a chat box', async () => {
   const { outcome, steps } = await drive('/form-vanishes', 'Enter the email address and press Sign up.', 'Order finished', [], 1, 2);

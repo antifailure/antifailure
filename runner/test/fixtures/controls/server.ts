@@ -73,6 +73,11 @@ const OTHERS: Readonly<Record<string, string>> = {
   '/form-vanishes': doc('Sign up', '<div id=gone><label>Email <input></label><button onclick="gone.remove()">Sign up</button></div><iframe title="Chat with us" src="/mailbox"></iframe>'),
   '/mailbox-in-full': '<label>Email address <input required></label><button type=submit>Send</button>',
   '/form-vanishes-in-full': doc('Sign up', '<div id=gone><label>E-mail <input></label><button onclick="gone.remove()">Sign up</button></div><iframe title="Chat with us" src="/mailbox-in-full"></iframe>'),
+  // The same with a button: only the chat box has a Send after the press.
+  '/message-vanishes': doc('Contact', '<div id=gone><label>Message <input></label><button onclick="gone.remove()">Send</button></div><iframe title="Chat with us" src="/chatbox"></iframe>'),
+  '/message-leaves': doc('Contact', `<label>Message <input></label><button onclick="location.href = '/order-with-chat'">Send</button><iframe title="Chat with us" src="/chatbox"></iframe>`),
+  '/resend': doc('Welcome', '<button onclick="void 0">Resend confirmation</button><iframe title="Chat with us" src="/mailbox"></iframe>'),
+  '/card-beside-other-fields': doc('Checkout', '<label>Phone number <input></label><label>Gift card <input></label><iframe title="Card details" src="/card"></iframe>'),
   // A healthy shop with its card form in the same frame on two addresses.
   '/checkout/address': doc('Address', `<label>Street <input></label><label>Phone number <input></label><label>Gift card <input></label><button onclick="location.href = '/checkout/payment'">Continue to payment</button><iframe title="Card details" src="/card"></iframe>`),
   '/checkout/payment': doc('Payment', '<iframe title="Card details" src="/card"></iframe>'),
