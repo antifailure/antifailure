@@ -25,7 +25,7 @@ people on every other one.
 Platforms: darwin/amd64, darwin/arm64, linux/amd64, linux/arm64,
 windows/amd64, windows/arm64.
 
-### Go modules (105)
+### Go modules (107)
 
 - `filippo.io/edwards25519` v1.2.0, BSD-3-Clause
 - `github.com/Microsoft/go-winio` v0.6.4, MIT
@@ -91,6 +91,7 @@ windows/amd64, windows/arm64.
 - `github.com/ncruces/go-strftime` v1.1.0, MIT
 - `github.com/opencontainers/go-digest` v1.0.0, Apache-2.0
 - `github.com/opencontainers/image-spec` v1.1.1, Apache-2.0
+- `github.com/pelletier/go-toml/v2` v2.4.3, MIT
 - `github.com/remyoudompheng/bigfft` v0.0.0-20230129092748-24d4a6f8daec, BSD-3-Clause
 - `github.com/rivo/uniseg` v0.4.7, MIT
 - `github.com/spf13/cobra` v1.10.2, Apache-2.0
@@ -107,6 +108,7 @@ windows/amd64, windows/arm64.
 - `go.yaml.in/yaml/v2` v2.4.4, Apache-2.0 AND MIT
 - `go.yaml.in/yaml/v3` v3.0.6, MIT
 - `golang.org/x/crypto` v0.62.0, BSD-3-Clause
+- `golang.org/x/mod` v0.44.0, BSD-3-Clause
 - `golang.org/x/net` v0.65.0, BSD-3-Clause
 - `golang.org/x/oauth2` v0.37.0, BSD-3-Clause
 - `golang.org/x/sync` v0.25.0, BSD-3-Clause

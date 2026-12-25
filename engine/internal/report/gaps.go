@@ -122,6 +122,7 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^the remaining recordings were not sent, `), "a recording is not a check"},
 	{regexp.MustCompile(`^the drafted manifest assumed `), "it says what the draft chose"},
 	{regexp.MustCompile(`^drafted checks, no environment will be brought up`), "the project has checks and no services"},
+	{regexp.MustCompile(`^Known vulnerabilities: `), "the search finished, and this says what was accepted and which lockfiles it never reads"},
 	{regexp.MustCompile(`^the side-effect base environment is still up`), "the comparison ran, and something was left behind"},
 }
 
