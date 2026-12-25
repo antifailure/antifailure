@@ -257,10 +257,6 @@ func inspectEgress(
 		f.Where = safeHostList(summary.Surprises)
 		findings = append(findings, *f)
 	}
-	for i := range findings {
-		// The application chose which hosts it calls.
-		findings[i].Where, _ = safeIdentifierList(findings[i].Where)
-	}
 	out.Findings = boundFindings(findings)
 	out.Metrics = egressMetrics(c)
 
