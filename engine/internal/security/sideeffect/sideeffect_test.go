@@ -208,3 +208,10 @@ func checkNames(cs []change.Check) []string {
 	}
 	return out
 }
+
+func TestClassify_LeavesOutWhatThePageAskedFor(t *testing.T) {
+	charge := local.Decision{Host: "api.stripe.com", Method: "POST", Path: "/v1/charges"}
+	require.Equal(t, 1, Classify([]local.Decision{charge}, nil)[ClassPayment])
+	charge.Browser = true
+	require.Zero(t, Classify([]local.Decision{charge}, nil)[ClassPayment])
+}

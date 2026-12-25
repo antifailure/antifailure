@@ -33,6 +33,8 @@ import { iosPlatform, listSimulators, prepareSimulator, iosTargetFor } from './d
 import {
   androidPlatform, avds, bootEmulator, devices, installApk, toolsPresent,
 } from './drivers/android.ts';
+import { useGate } from './gate.ts';
+import { useTypingRules } from './typing.ts';
 import { parseJobDocument, type JobDocument, type MobileDoc } from './jobdoc.ts';
 
 const exec = promisify(execFile);
@@ -149,6 +151,8 @@ async function main(): Promise<number> {
     return 2;
   }
   const doc = parseJobDocument(raw);
+  useGate(doc.gate);
+  useTypingRules(doc.gate);
   mkdirSync(doc.artifacts, { recursive: true });
 
   // The live channel, if the engine gave us a socket to reach a watcher on.

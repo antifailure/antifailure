@@ -11,12 +11,15 @@ import {
 import type { Request as PWRequest, Response as PWResponse } from 'playwright';
 import * as nodePath from 'node:path';
 import type { Page } from './login.ts';
+import { SignInForm } from './signinform.ts';
+import { seesSignIn } from './signinlook.ts';
 import type { Snapshot } from './workflow.ts';
 import type { SessionBundle } from './inbox.ts';
 import { applySessionBundle } from './sessionstore.ts';
 import { FramePump, type LiveSink } from './live.ts';
 import { retryNetworkChange } from './navigate.ts';
 import { ReachedLog } from './observe.ts';
+import { gateArgs, throughGate, watchRefusals, type Refusals, type Refused } from './gate.ts';
 
 /** The same pattern with its anchors taken off.
  *
@@ -354,7 +357,7 @@ export class BrowserHost {
   constructor(options: { headless?: boolean; launch?: BrowserLauncher; launchWithinMs?: number } = {}) {
     this.headless = options.headless ?? true;
     this.#launchWithinMs = options.launchWithinMs;
-    this.#launch = options.launch ?? ((o) => chromium.launch(o));
+    this.#launch = options.launch ?? ((o) => chromium.launch({ ...o, args: gateArgs() }));
   }
 
   /** get returns the shared browser, starting it on first use. */
@@ -433,6 +436,8 @@ export class Session {
    *  undefined until the first goto. See snapshot's own field for why this
    *  exists at all. */
   #lastStatus: number | undefined;
+  /** What the egress rules kept this session from. */
+  #refusals: Refusals | undefined;
   readonly #artifacts: string;
   /** The width and height of the window, so a live frame can name its own
    *  dimensions without asking the page on every shot. */
@@ -513,6 +518,7 @@ export class Session {
       ? await host.get()
       : await chromium.launch({
         headless: options.headless ?? true,
+        args: gateArgs(),
         // Playwright reads a timeout of 0 as no limit at all, so a budget already
         // spent is a one millisecond limit rather than the opposite of one.
         ...(options.launchWithinMs === undefined
@@ -593,6 +599,7 @@ export class Session {
       // A preview environment serves its own certificate for any host the
       // policy inspects, and the browser is inside that environment.
       ignoreHTTPSErrors: true,
+      ...throughGate(),
     });
     if (host) {
       contextOf = contextMaking.then((c) => { contextReady = true; return c; }, () => undefined);
@@ -621,6 +628,7 @@ export class Session {
       throw err;
     }
     const session = new Session(browser, !host, context, page, options.artifacts, viewport);
+    session.#refusals = watchRefusals(context);
 
     page.on('request', (r) => {
       session.#inFlight++;
@@ -669,6 +677,11 @@ export class Session {
     }
     options.stop?.removeEventListener('abort', stopped);
     return session;
+  }
+
+  /** refused is what the egress rules kept this session from. */
+  refused(): Refused {
+    return this.#refusals?.list() ?? { needed: [], local: [] };
   }
 
   /** liveFrame takes one low-fidelity JPEG of the current viewport for a
@@ -926,6 +939,8 @@ export class Session {
       async installSession(bundle: SessionBundle, baseURL: string) {
         await applySessionBundle(self.#context, bundle, baseURL);
       },
+      seesSignIn: (baseURL) => seesSignIn(self.#page, baseURL),
+      signInForm: (baseURL, secrets) => new SignInForm(self.#page, inFlight, baseURL, secrets),
     };
   }
 

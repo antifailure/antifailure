@@ -557,6 +557,27 @@ func (i *Insights) markdown() string {
 	return fmt.Sprintf("Insights: %s.\n\n", strings.Join(parts, "; "))
 }
 
+// hostToPaste is a host as a rule can name it. A page chose these words, and this is
+// the one place of the section where they are not escaped.
+var hostToPaste = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$`)
+
+// browserRules is every host a page asked for and no rule mentions, as one block to
+// paste. A project that meets these rules for the first time needs one paste for all
+// of them, and not one run for each.
+func browserRules(hosts []string) string {
+	var b strings.Builder
+	for _, h := range hosts {
+		if hostToPaste.MatchString(h) {
+			b.WriteString("    - host: " + h + "\n      mode: allow\n")
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return "Pages asked for hosts no rule mentions, and were refused. Paste the ones your pages need under " +
+		"`egress.rules`, and use `mode: block` for the rest:\n\n```yaml\n" + b.String() + "```\n\n"
+}
+
 func (e *Egress) markdown() string {
 	if e == nil {
 		return ""
@@ -580,6 +601,30 @@ func (e *Egress) markdown() string {
 			plural(e.Unsubstituted, "request", "requests"),
 			AsText(strings.Join(e.UnsubstitutedHosts, ", ")))
 	}
+	if e.BrowserUnsubstituted > 0 {
+		fmt.Fprintf(&b,
+			"%d of those came from a page in the test browser, to %s. The application hands that credential to its "+
+				"front end, where every visitor can read it.\n",
+			e.BrowserUnsubstituted, AsText(strings.Join(e.BrowserCredentials, ", ")))
+	}
+	if len(e.BrowserLive) > 0 {
+		fmt.Fprintf(&b,
+			"A page in the test browser tried to send a live credential to %s, and was refused. The application "+
+				"hands it to its front end. Give this environment a test one.\n",
+			AsText(strings.Join(e.BrowserLive, ", ")))
+	}
+	if len(e.BrowserUnknown) > 0 {
+		fmt.Fprintf(&b,
+			"Could not tell whether a page sent a credential of its own to %s.\n",
+			AsText(strings.Join(e.BrowserUnknown, ", ")))
+	}
+	if len(e.BrowserLocal) > 0 {
+		fmt.Fprintf(&b,
+			"A page asked for %s, on the machine the test ran on, and was refused. It is not an address of the "+
+				"application, and no rule opens it.\n",
+			AsText(strings.Join(e.BrowserLocal, ", ")))
+	}
+	b.WriteString(browserRules(e.BrowserSurprises))
 	if len(e.Surprises) > 0 {
 		fmt.Fprintf(&b,
 			"Refused hosts nothing in the manifest mentions: %s. If this change means to reach one, add a rule.\n",

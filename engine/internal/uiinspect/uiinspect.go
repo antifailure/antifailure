@@ -79,7 +79,11 @@ type Report struct {
 	DurationMs int64    `json:"durationMs"`
 	// Changed is where the inspection began, filled in by the engine.
 	Refused []Refusal `json:"-"`
-	Changed []string  `json:"changed,omitempty"`
+	// Unruled are the hosts a page asked for that the egress rules refused without a
+	// rule that names them. A host somebody blocked by name is not here: the page is
+	// meant to work without it, and is judged as it is.
+	Unruled []string `json:"-"`
+	Changed []string `json:"changed,omitempty"`
 }
 
 // Decode reads the field, one finding at a time, so a finding this engine
@@ -284,6 +288,13 @@ func Findings(r *Report, cfg *schema.UI, policy report.Policy) []report.Finding 
 				detail += " The same will happen on the day " + words(host) + " is down."
 			}
 		}
+		if hosts := lacked(r.Unruled, f); len(hosts) > 0 {
+			detail += " No egress rule mentions " + words(strings.Join(hosts, ", ")) +
+				", so this page was kept from it, and that can be the cause. Add a rule with mode allow, or with mode block if the page has to work without it."
+			if level == report.LevelFail {
+				level = report.LevelWarn
+			}
+		}
 		if len(f.Viewports) > 0 {
 			detail += " Seen on " + strings.Join(f.Viewports, ", ") + "."
 		}
@@ -307,6 +318,19 @@ func Findings(r *Report, cfg *schema.UI, policy report.Policy) []report.Finding 
 type Refusal struct {
 	Host string
 	At   time.Time
+}
+
+// lacked are the hosts a page was kept from that can explain a finding on it and that
+// no rule mentions.
+func lacked(unruled []string, f Finding) []string {
+	without, _ := f.Measured["without"].(string)
+	var out []string
+	for _, h := range strings.Split(without, ", ") {
+		if slices.Contains(unruled, h) {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 // refusedJustBefore names whoever this environment kept the application from

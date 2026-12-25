@@ -205,6 +205,13 @@ func (p *proxy) decideH2(
 		TLS: isTLS, Mode: string(d.Mode), Rule: d.RuleHost, Reason: d.Reason(),
 		Allowed: d.Allowed(), Via: via,
 	}
+	if refuseNestedTunnel(&rec, r.Method) {
+		rec.Duration = time.Since(started).String()
+		p.emit(rec)
+		http.Error(w, rec.Reason, http.StatusForbidden)
+		return
+	}
+	p.notePageCredential(&rec, r, d)
 	if found, scanErr := p.tripwire(r, host); scanErr != nil {
 		rec.Status = http.StatusForbidden
 		rec.Allowed = false
@@ -219,6 +226,9 @@ func (p *proxy) decideH2(
 		rec.Status = http.StatusForbidden
 		rec.Allowed = false
 		rec.Reason = "This request carries a live credential: " + livekey.Describe(found)
+		if rec.Credential != "" {
+			rec.Credential = carriedYes
+		}
 		rec.Duration = time.Since(started).String()
 		p.emit(rec)
 		relayRaw(w, func(raw io.Writer) {

@@ -340,8 +340,14 @@ type jobDocument struct {
 	// inbox in the same way. See runnerDocument for where it is set.
 	Branch string `json:"branch,omitempty"`
 	// UI asks for an inspection of the interface. See inspectUI.
-	UI       *uiDoc `json:"ui,omitempty"`
-	Attempts int    `json:"attempts,omitempty"`
+	UI *uiDoc `json:"ui,omitempty"`
+	// Gate is the proxy the browser has to use. invokeRunner sets it, for every
+	// job there is.
+	Gate *gateDoc `json:"gate,omitempty"`
+	// envID is the environment whose sidecar decides for the browser, when that is
+	// not the orchestrator's own.
+	envID    string
+	Attempts int `json:"attempts,omitempty"`
 	// Concurrency is how many independent workflows the runner may run at once.
 	// Omitted when zero, so the runner's own default applies and the document
 	// reads as it did before this was a choice.
@@ -462,8 +468,11 @@ type accessOwnerDoc struct {
 }
 
 type personaDoc struct {
-	Name     string `json:"name"`
-	Email    string `json:"email"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+	// Username is what the persona types where a page asks for a username: its own
+	// `username` attribute, which is also the column the account is made with.
+	Username string `json:"username,omitempty"`
 	Phone    string `json:"phone,omitempty"`
 	Password string `json:"password,omitempty"`
 	Role     string `json:"role,omitempty"`
@@ -936,7 +945,9 @@ func window(startedAt, finishedAt string) (time.Time, time.Time, bool) {
 // check drives a second environment running the PREVIOUS release, with that
 // release's own workflows and personas rather than this one's.
 type runnerJob struct {
-	Runner    string
+	Runner string
+	// EnvID is the environment being driven, when it is not the orchestrator's own.
+	EnvID     string
 	BaseURL   string
 	Artifacts string
 	WorkDir   string
@@ -969,6 +980,7 @@ type runnerJob struct {
 // the runner as nothing, silently, which is the phone surface's defect again.
 func documentFor(job runnerJob, self string) jobDocument {
 	return jobDocument{
+		envID:   job.EnvID,
 		BaseURL: job.BaseURL, Artifacts: job.Artifacts,
 		Workflows: job.Workflows, Personas: job.Personas,
 		Terminal: job.Terminal, Surface: job.Surface,
@@ -1351,7 +1363,7 @@ func (o *Orchestrator) personaDocs(provisioned *personas.Result) []personaDoc {
 		}
 		doc := personaDoc{
 			Name: p.Name, Email: p.Email, Phone: p.Phone, Role: p.Role, Login: login,
-			Tenant: p.Tenant, SignInPath: p.SignInPath,
+			Tenant: p.Tenant, SignInPath: p.SignInPath, Username: p.Attributes["username"],
 		}
 
 		// Taken from what provisioning actually created, rather than derived

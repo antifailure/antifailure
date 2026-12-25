@@ -9,6 +9,9 @@ package egress
 
 import (
 	"fmt"
+	"maps"
+	"net"
+	"slices"
 	"sort"
 	"strings"
 
@@ -32,8 +35,20 @@ func Summarise(decisions []local.Decision) *report.Egress {
 	// Hosts a sandbox rule let out without replacing the credential. Kept as
 	// a set so one provider called forty times is named once.
 	leaked := map[string]bool{}
+	browser, local := map[string]bool{}, map[string]bool{}
+	page, live, unknown := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, d := range decisions {
-		if d.Mode == "sandbox" {
+		switch {
+		case !d.Browser || d.Mode != "sandbox":
+		case d.Credential == "yes" && !d.Allowed:
+			live[d.Host] = true
+		case d.Credential == "yes":
+			page[d.Host] = true
+			out.BrowserUnsubstituted++
+		case d.Credential == "unknown":
+			unknown[d.Host] = true
+		}
+		if needsCredential(d) {
 			out.Sandbox++
 			if d.Substituted {
 				out.Substituted++
@@ -48,7 +63,12 @@ func Summarise(decisions []local.Decision) *report.Egress {
 				}
 			}
 		}
-		switch d.Mode {
+		mode := d.Mode
+		if d.Browser && !d.Allowed && mode == "sandbox" {
+			// Its credential was live, so it did not leave.
+			mode = "block"
+		}
+		switch mode {
 		case "allow", "sandbox":
 			out.Allowed++
 		case "capture":
@@ -57,7 +77,13 @@ func Summarise(decisions []local.Decision) *report.Egress {
 			out.Mocked++
 		default:
 			out.Refused++
-			if d.Rule == "" && d.Host != "" {
+			if d.Rule == "" && d.Host != "" && d.Browser {
+				if onThisMachine(d.Host) {
+					local[d.Host] = true
+				} else {
+					browser[d.Host] = true
+				}
+			} else if d.Rule == "" && d.Host != "" {
 				// No rule matched at all, which means the manifest does not
 				// mention this host. Usually a dependency somebody added
 				// without noticing.
@@ -69,6 +95,17 @@ func Summarise(decisions []local.Decision) *report.Egress {
 		out.Surprises = append(out.Surprises, host)
 	}
 	sort.Strings(out.Surprises)
+	for host := range browser {
+		// A service that asked for it too is the louder half, and says it once.
+		if !surprises[host] {
+			out.BrowserSurprises = append(out.BrowserSurprises, host)
+		}
+	}
+	sort.Strings(out.BrowserSurprises)
+	out.BrowserLocal = slices.Sorted(maps.Keys(local))
+	out.BrowserCredentials = slices.Sorted(maps.Keys(page))
+	out.BrowserLive = slices.Sorted(maps.Keys(live))
+	out.BrowserUnknown = slices.Sorted(maps.Keys(unknown))
 	for host := range leaked {
 		out.UnsubstitutedHosts = append(out.UnsubstitutedHosts, host)
 	}
@@ -76,10 +113,39 @@ func Summarise(decisions []local.Decision) *report.Egress {
 	return out
 }
 
+// needsCredential is whether a decision is a sandbox call whose credential had to be
+// replaced. Every one of a service's is. The test browser is given none, so its call
+// counts only when the page carried one of its own, and it left.
+func needsCredential(d local.Decision) bool {
+	return d.Mode == "sandbox" && (!d.Browser || d.Credential == "yes" && d.Allowed)
+}
+
+// onThisMachine is whether the sidecar named a place on the browser's own machine,
+// which no rule opens.
+func onThisMachine(host string) bool {
+	name, _, err := net.SplitHostPort(host)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(name)
+	return name == "localhost" || strings.HasSuffix(name, ".localhost") || ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
+}
+
 // Finding ranks a surprise against the project's policy.
+//
+// A host only the browser asked for never fails a run by itself. A font or an
+// analytics script is refused like anything else, and the page works without it. A
+// workflow that did need the host fails on its own, and names it.
 func Finding(e *report.Egress, p report.Policy) *report.Finding {
-	if e == nil || len(e.Surprises) == 0 || p.EgressSurprise == report.LevelIgnore {
+	if e == nil || p.EgressSurprise == report.LevelIgnore {
 		return nil
+	}
+	if len(e.Surprises) == 0 {
+		return browserFinding(e.BrowserSurprises)
+	}
+	also := ""
+	if len(e.BrowserSurprises) > 0 {
+		also = " A page also asked the test browser for " + strings.Join(e.BrowserSurprises, ", ") + ", which was refused too."
 	}
 	return &report.Finding{
 		Rule: RuleSurprise, Level: p.EgressSurprise,
@@ -87,9 +153,25 @@ func Finding(e *report.Egress, p report.Policy) *report.Finding {
 		Title: fmt.Sprintf("The environment tried to reach %s nothing in the manifest mentions.",
 			plural(len(e.Surprises), "host", "hosts")),
 		Detail: "The request was refused, so nothing left the environment. It is usually a " +
-			"dependency somebody added without noticing.",
+			"dependency somebody added without noticing." + also,
 		Fix: "Add an egress rule for it with the mode you intend, or leave it blocked and " +
 			"set policy.egress_surprise to warn.",
+	}
+}
+
+// browserFinding is a page asking for hosts no rule mentions.
+func browserFinding(hosts []string) *report.Finding {
+	if len(hosts) == 0 {
+		return nil
+	}
+	return &report.Finding{
+		Rule: RuleSurprise, Level: report.LevelWarn,
+		Count: len(hosts), Where: strings.Join(hosts, ", "),
+		Title: fmt.Sprintf("A page asked the test browser for %s nothing in the manifest mentions.",
+			plural(len(hosts), "host", "hosts")),
+		Detail: "The browser follows the same egress rules as the services, so the request was refused.",
+		Fix: "The rules to paste into antifailure.yaml are under Outbound in this report. Use mode: allow for a host a " +
+			"workflow needs, and mode: block for the others, so that they are not reported again.",
 	}
 }
 
@@ -121,6 +203,12 @@ type Containment struct {
 	// working sandbox call. It is a containment failure that presents as a
 	// success.
 	SandboxUnsubstituted int
+	// BrowserUnsubstituted is how many of those a page sent, with a credential the
+	// application had handed it.
+	BrowserUnsubstituted int
+	// BrowserUnknown is how many calls of a page's a sandbox rule let out through a
+	// connection nobody read, so whether they carried a credential is not known.
+	BrowserUnknown int
 	// HostOnly is how many decisions were made without seeing the path or
 	// method, which is every HTTPS request until the environment certificate
 	// lands. A rule naming paths could only half apply to one of these.
@@ -198,8 +286,14 @@ func Observe(decisions []local.Decision) Containment {
 			c.RateLimited++
 			c.WaitedMs += d.WaitedMs
 		}
-		if d.Mode == "sandbox" {
+		if d.Browser && d.Mode == "sandbox" && d.Credential == "unknown" {
+			c.BrowserUnknown++
+		}
+		if needsCredential(d) {
 			c.Sandbox++
+			if d.Browser {
+				c.BrowserUnsubstituted++
+			}
 			if !d.Substituted {
 				c.SandboxUnsubstituted++
 			}
@@ -223,7 +317,7 @@ func Observe(decisions []local.Decision) Containment {
 		} else {
 			h.Refused++
 		}
-		if d.Mode == "sandbox" {
+		if needsCredential(d) {
 			if d.Substituted {
 				h.Substituted++
 			} else {
@@ -300,10 +394,20 @@ func CredentialFinding(c Containment) *report.Finding {
 		Detail: "A sandbox rule substitutes a sandbox credential on the way out. The " +
 			"substitution only happens when a value was configured for the rule's " +
 			"credential name, so these requests carried whatever the application sent, " +
-			"which may be a live credential.",
+			"which may be a live credential." + fromPages(c.BrowserUnsubstituted),
 		Fix: "Set the sandbox credential the rule names, then run this again. Until then " +
 			"treat the calls to these hosts as having used the application's own credential.",
 	}
+}
+
+// fromPages says how many of the calls came from the test browser, because the cure is
+// a different one: the key is in the front end, where every visitor can read it.
+func fromPages(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" %s from a page in the test browser, so the application hands that credential to its front end, "+
+		"where every visitor can read it.", plural(n, "of them came", "of them came"))
 }
 
 // plural picks the noun. Small enough that sharing it would cost more than it

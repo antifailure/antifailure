@@ -392,6 +392,12 @@ func (o *Orchestrator) invokeRunner(
 	// Fixed on both sides. Here, so the shape the engine promises is the shape
 	// it sends, and in the runner, which is tolerant on a boundary it does not
 	// control.
+	gate, closeGate, err := o.openBrowserGate(ctx, job)
+	if err != nil {
+		return nil, err
+	}
+	defer closeGate()
+	job.Gate = gate
 	body, err := o.runnerDocument(job)
 	if err != nil {
 		return nil, err

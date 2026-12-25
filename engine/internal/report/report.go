@@ -312,6 +312,21 @@ type Egress struct {
 	// Surprises are refused hosts nothing in the manifest mentions, which is
 	// usually a dependency somebody added without noticing.
 	Surprises []string
+	// BrowserSurprises are the same for the browser that tests the application:
+	// hosts a page asked for and no rule mentions. No service asked for them.
+	BrowserSurprises []string
+	// BrowserLocal are places on the machine the browser runs on that a page asked
+	// for and that are not the application, each a host and a port. No rule opens one.
+	BrowserLocal []string
+	// BrowserCredentials are the hosts a page sent a credential of its own to under a
+	// sandbox rule, and BrowserUnsubstituted is how many such calls there were. They
+	// are part of Unsubstituted. BrowserLive are the hosts such a call was kept from,
+	// because the credential was a live one. BrowserUnknown are the hosts where the
+	// connection could not be read.
+	BrowserCredentials   []string
+	BrowserUnsubstituted int
+	BrowserLive          []string
+	BrowserUnknown       []string
 	// Sandbox is how many requests a sandbox rule decided.
 	Sandbox int
 	// Substituted is how many of those had their credential replaced on the

@@ -209,3 +209,26 @@ func TestNoFieldKeepsASecret(t *testing.T) {
 	r.Redact(func(s string) string { return strings.ReplaceAll(s, secret, "[redacted]") })
 	require.NotContains(t, said(), secret)
 }
+
+// A page whose payment form never came throws, and that is not the change's doing. A
+// page that was meant to work without a host is judged as it is.
+func TestAPageKeptFromAHostNoRuleMentionsIsNotBlocked(t *testing.T) {
+	r := &uiinspect.Report{Verdict: "fail", Findings: []uiinspect.Finding{{
+		Kind: "uncaught_error", Severity: "defect", URL: "/checkout", Detail: "Stripe is not defined.",
+		Measured: map[string]any{"without": "ads.example.test, js.example.test"},
+	}}}
+	policy := report.Policy{UI: report.LevelFail}
+	level := func(unruled ...string) report.Finding {
+		t.Helper()
+		r.Unruled = unruled
+		got := uiinspect.Findings(r, nil, policy)
+		require.Len(t, got, 1)
+		return got[0]
+	}
+	f := level("js.example.test")
+	require.Equal(t, report.LevelWarn, f.Level)
+	require.Contains(t, f.Detail, "No egress rule mentions js.example.test")
+	require.NotContains(t, f.Detail, "ads.example.test")
+	require.Equal(t, report.LevelFail, level().Level, "both were blocked by name")
+	require.Equal(t, report.LevelFail, level("other.example.test").Level)
+}

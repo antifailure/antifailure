@@ -227,6 +227,15 @@ access and nothing more.
 than off the spec that was sent, because a runtime that echoed the request back
 would agree with the manifest whether or not anything was applied.
 
+## The test browser
+
+The browser that runs your workflows reaches other sites through the environment's
+sidecar, so it follows the same egress rules as your services. `af` opens that path
+with an exec, so its account needs the `create` verb on `pods/exec` in the
+environment's namespace. Without it the browser reaches your application and nothing
+else, and `af` says so while it runs. The report cannot count what the browser
+reached on a cluster, for the reason `af net log` cannot show it.
+
 ## Teardown
 
 `af down` deletes the namespace and waits for it to be gone. Reporting success
