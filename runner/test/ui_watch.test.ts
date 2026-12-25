@@ -70,3 +70,26 @@ test('a file this machine lost is not a finding, nor is what the page did withou
   assert.deepEqual(machine.next, { kinds: ['uncaught_error'], missing: [] }, 'the next load has its file and is judged');
   assert.deepEqual((await visit('connectionreset')).first.kinds, ['script_failed', 'server_error', 'uncaught_error']);
 });
+
+test('one page asking, then another, is not one page asking too much', async () => {
+  const c = await browser.newContext(); const pw = await c.newPage(); const w = await Watch.attach(c, pw);
+  try {
+    await c.route('**/*', (r) => (r.request().url().includes('/api') ? r.fulfill({ contentType: 'application/json', body: '[]' }) : r.fulfill({ contentType: 'text/html', body: "<!doctype html><title>x</title><link rel=\"icon\" href=\"data:,\"><script>for(let i=0;i<10;i++)fetch('/api/feed?'+i)</script>" })));
+    for (const at of ['/a', '/b']) { await pw.goto(base + at); await pw.waitForTimeout(200); }
+    assert.deepEqual((await w.take()).observations, []);
+  } finally { await c.close(); }
+});
+
+// The requests of the page before are still being heard of when the next one is
+// there. What tells them apart is the address each request itself names as the
+// one that asked, so here a page says of its requests that the one before made them.
+test('a storm is laid at the page that made it, and not at the next one', async () => {
+  const c = await browser.newContext(); const pw = await c.newPage(); const w = await Watch.attach(c, pw);
+  try {
+    await c.route('**/*', (r) => (r.request().url().includes('/api') ? r.fulfill({ contentType: 'application/json', body: '[]' }) : r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>x</title><link rel="icon" href="data:,"><p>Page</p>' })));
+    await pw.goto(`${base}/before`); await pw.goto(`${base}/next`);
+    await pw.evaluate(() => { for (let i = 0; i < 30; i++) void fetch(`/api/feed?${i}`, { referrer: '/before', referrerPolicy: 'unsafe-url' }); });
+    await pw.waitForTimeout(500);
+    assert.deepEqual((await w.take()).observations.map((o) => [o.kind, new URL(o.url).pathname]), [['request_storm', '/before']]);
+  } finally { await c.close(); }
+});

@@ -119,5 +119,20 @@ test('almost nothing on the page, and whose doing that is', () => {
   assert.deepEqual(said(page('', { url: 'chrome-error://chromewebdata/' }), false), [], 'the browser says there is no connection');
   assert.deepEqual(said(page('Loading'), true), ['no_timeout'], 'still waiting, with a word and a mark');
   assert.deepEqual(said(page(''), true), ['blank_page'], 'still waiting, with nothing at all');
-  assert.deepEqual(said(page('Loading'), false), ['blank_page'], 'the answer came, and it still says so');
+  assert.deepEqual(said(page('Loading'), false), ['stuck_loading'], 'the answer came, and it still says so');
+});
+
+// A slow machine shows the word Loading for longer. The page has a message, and
+// the check has to wait for it. The one that never says more is stuck.
+test('a page that says it is loading is looked at until it says something else', { timeout: 120_000 }, async () => {
+  const kinds = async (late: number | undefined) => {
+    const r = await runCondition({ url: 'http://app.test/', condition: 'api_error', seed: 's', open: async () => {
+      const c = await browser.newContext(); const pw = await c.newPage();
+      await pw.route('http://app.test/**', (x) => (x.request().url().includes('/api') ? x.fulfill({ contentType: 'application/json', body: '{}' }) : x.fulfill({ contentType: 'text/html', body: `<!doctype html><title>x</title><link rel="icon" href="data:,"><main id="m" role="status">Loading</main><script>fetch('/api/me').then((r)=>{if(r.ok)m.textContent='Choose how you want to begin. '.repeat(12);else ${late === undefined ? '0' : `setTimeout(()=>{m.textContent='We could not load how you may begin. Wait a moment and try again.'},${late})`}})</script>` })));
+      return { pw, watch: await Watch.attach(c, pw), close: () => c.close() };
+    } });
+    return r.observations.map((o) => o.kind);
+  };
+  const [slow, never] = await Promise.all([kinds(6_000), kinds(undefined)]);
+  assert.deepEqual([slow, never], [[], ['stuck_loading']]);
 });

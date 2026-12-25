@@ -14,7 +14,7 @@ import { fillForm, settle } from './conditions.ts';
 import { find } from './control.ts';
 import { template } from './map.ts';
 import { rate } from './stats.ts';
-import { doubleSubmit, inBatches, listControls, repeated, trackPosts, type Watched } from './sweep.ts';
+import { doubleSubmit, inBatches, listControls, sentTwice, trackPosts, type Watched } from './sweep.ts';
 import type { OpenOptions, Reading, UIObservation, UserRate } from './types.ts';
 
 export const MIX = {
@@ -171,7 +171,7 @@ async function walkAs(o: PopulationRun, user: UserProfile) {
       let quiet = pw.url() === url;
       while (quiet && open > 0 && Date.now() - began < user.patienceMs) { await pw.waitForTimeout(100); quiet = pw.url() === url && await pw.evaluate(() => document.body.innerText).catch(unlessSilent('')) === before; }
       if (quiet && open > 0) found.push({ kind: 'no_feedback', severity: 'advice', url, control: c.name, confidence: 'high', detail: `After pressing "${c.name}" nothing on the page changed for ${(user.patienceMs / 1000).toFixed(1)}s while the request was still out, which is as long as this person waits.`, fix: 'Show that it is working the moment it is pressed.', measured: { waitedMs: user.patienceMs } });
-      if (twice) { await settle(pw, 3_000, 300); const hit = repeated(posts.sent); if (hit) found.push(doubleSubmit(url, c.name, hit)); }
+      if (twice) { await settle(pw, 3_000, 300); const hit = await sentTwice(posts, c.as); if (hit) found.push(doubleSubmit(url, c.name, hit)); }
     }
     await settle(pw, 5_000, 300); places.add(template(pw.url()));
     took(await watch.take());

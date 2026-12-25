@@ -82,7 +82,8 @@ export function template(url: string): string {
   const parts = path.split('/').filter(Boolean).map((p) => {
     if (/^\d+$/.test(p) || /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(p) || /^[0-9a-f]{12,}$/i.test(p)) return ':id';
     // A generated key mixes letters and digits; a word with a year in it does not.
-    if (/^[a-z]{1,8}_[\w-]{6,}$/i.test(p) || (p.length >= 16 && /\d/.test(p) && /[a-z]/i.test(p) && !p.includes('-'))) return ':id';
+    // Two words with an underscore between them are a page, as /account_settings is.
+    if (/^[A-Za-z]{1,8}_(?=[\w-]*(?:\d|[a-z][A-Z]))[\w-]{6,}$/.test(p) || (p.length >= 16 && /\d/.test(p) && /[a-z]/i.test(p) && !p.includes('-'))) return ':id';
     return p;
   });
   return `/${parts.join('/')}`;
