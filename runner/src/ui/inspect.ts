@@ -283,8 +283,9 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
       });
     };
     // Nothing of the others begins before the last check of these has ended, its
-    // second try with it. Half a minute is kept, so that the report is written.
-    await judge(work.filter((w) => w.near), end - 30_000);
+    // second try with it. Half a minute is kept, so that the report is written, and
+    // less of a short budget: half a minute of 25 seconds left no check any time.
+    await judge(work.filter((w) => w.near), end - Math.min(30_000, (end - began) * 0.2));
     await judge(work.filter((w) => !w.near), later);
 
     if (late.length > 0) missing.push(`The time ran out before ${late.length} of ${work.length} checks, starting with ${late[0]}. Raise the budget to run them.`);
