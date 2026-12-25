@@ -47,6 +47,8 @@ jobs:
           - migration-refuses-real-rows
           - migration-loses-data
           - migration-opens-tenants
+          - runner-flaky-is-a-pass
+          - runner-crash-hides-a-failure
     uses: ./.github/workflows/dogfood.yml
     with:
       plant: ${{ matrix.plant }}

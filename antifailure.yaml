@@ -1123,6 +1123,32 @@ checks:
     args: [viewer-probe.mjs]
     timeout: 60s
 
+  # Our own test suites, run by the same commands ci.yml runs. They name no
+  # service, so they run on the machine rather than in the api container, which
+  # carries no test files.
+  - name: runner-tests
+    description: The runner's own test suite passes.
+    # Three of its tests drive real desktop applications. On a Mac they would
+    # open TextEdit on the screen of whoever runs this, so they are left out by
+    # name, as `just test-runner` does. On Linux they are skipped anyway.
+    # Plain `npm test` would bring the window back.
+    # It runs in a network of its own, because Docker changes the machine's network
+    # and Chromium then drops what it was loading.
+    command: bash
+    args: [../tools/ci/own-network.sh, env, AF_SKIP_DESKTOP=1, npm, test]
+    cwd: runner
+    beside: true
+    # The limit ci.yml gives the same suite. It took 577 s there on four cores.
+    timeout: 20m
+
+  - name: console-tests
+    description: The console's own unit tests pass.
+    command: npm
+    args: [test]
+    cwd: console
+    beside: true
+    timeout: 5m
+
 policy:
   # This is an availability smoke with no timing baseline. An observed error
   # rate breach must fail dogfood rather than leave a warning beside success.

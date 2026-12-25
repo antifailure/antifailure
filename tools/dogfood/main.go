@@ -184,7 +184,9 @@ var budgets = []budget{
 	{"ci", 40 * time.Minute,
 		"The whole thing, which is what a customer's pull request actually " +
 			"waits on. It is not the sum of the steps above: it is the number " +
-			"somebody watches a spinner for."},
+			"somebody watches a spinner for. It includes our own test suites, " +
+			"which run after the workflows: 429 seconds without them on a hosted " +
+			"runner, where the runner's suite alone took 577."},
 }
 
 func budgetFor(step string) (budget, bool) {

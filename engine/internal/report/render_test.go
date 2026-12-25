@@ -326,11 +326,10 @@ func TestTheReadersOfThisReportStillFindWhatTheyRead(t *testing.T) {
 	planted, err := os.ReadFile(filepath.Join(root, "tools", "dogfood", "planted", "reasons.txt"))
 	require.NoError(t, err)
 	oracle := map[string]bool{"access-viewer-changes-roles": true, "migration-loses-data": true}
-	// These are caught by a line a test suite prints, once dogfood runs the
-	// suites. Each pattern is turned into a line it matches, which has to come
-	// through the report as it was printed.
-	suites, err := os.ReadFile(filepath.Join(root, "tools", "dogfood", "planted", "waiting.txt"))
-	require.NoError(t, err)
+	// These are caught by a line a test suite prints. Each pattern is turned into
+	// a line it matches, which has to come through the report as it was printed.
+	// The name says which suite, whether dogfood runs that suite yet or not.
+	suites := regexp.MustCompile("^(?:engine|enterprise|edition|plane|runner|www)-")
 	printed := strings.NewReplacer(`\.`, ".", "[0-9]+", "7", ".*", " x ")
 	var compared, fromSuites int
 	for _, line := range strings.Split(strings.TrimSpace(string(planted)), "\n") {
@@ -338,7 +337,7 @@ func TestTheReadersOfThisReportStillFindWhatTheyRead(t *testing.T) {
 		if oracle[bug] {
 			continue // These two are in the oracle's report, which is not this one.
 		}
-		if regexp.MustCompile("(?m)^" + regexp.QuoteMeta(bug) + " ").Match(suites) {
+		if suites.MatchString(bug) {
 			fromSuites++
 			reason = strings.TrimSpace(reason)
 			line := printed.Replace(reason)
@@ -360,7 +359,7 @@ func TestTheReadersOfThisReportStillFindWhatTheyRead(t *testing.T) {
 		require.Regexp(t, "(?m)"+strings.TrimSpace(reason), caught, bug)
 	}
 	require.Equal(t, 7, compared)
-	require.Equal(t, strings.Count(strings.TrimSpace(string(suites)), "\n")+1, fromSuites)
+	require.Equal(t, 14, fromSuites)
 
 	noted := run(pass("a"))
 	noted.Notes = []string{strings.Repeat("words ", 30) + "the access probe could not run"}
