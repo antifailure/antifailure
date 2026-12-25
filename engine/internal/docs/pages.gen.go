@@ -3289,6 +3289,28 @@ account signs in and every object is its own, the report says under **Normal lim
 users was not tested, and gives the lines to add. It does not change the result.
 A project whose personas all have ` + "`" + `login: none` + "`" + ` does not get that line.
 
+## What the injection checks try
+
+They change one query parameter at a time, on every address with a query parameter
+that the run reached. They look for SQL, shell commands, templates, NoSQL operators
+and file paths.
+
+SQL injection is found on Postgres, also when the page hides its errors: the check
+sends a value that makes the database wait, and measures the answer. On MySQL it is
+found only when the page prints the database's error. Other databases are not covered.
+
+These are not tried:
+
+- Values in the body of a request, in a header, or in the path of an address.
+- Pages behind a sign-in. The checks send no session.
+
+If no address answered any of the values, the report says that injection was not
+tested. If only some of them refused every value, it does not list which ones. A page
+that was too slow or too uneven to judge, or did not answer, is named as not tested.
+
+The values do not write to the database. A page that saves what it receives still
+saves them, in the copy that the run deletes.
+
 ## Configuring what a finding does
 
 Put security keys in the ` + "`" + `security` + "`" + ` map inside ` + "`" + `policy` + "`" + `, with the full name of the

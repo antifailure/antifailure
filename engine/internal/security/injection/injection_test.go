@@ -4,8 +4,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -41,6 +44,12 @@ func TestAssessTemplate(t *testing.T) {
 	ok, _ = assessTemplate(control, reflected)
 	require.False(t, ok, "a reflected expression is not an evaluated one")
 
+	// Some template languages group the digits of a number.
+	for _, body := range []string{"67,239,919", "67.239.919", "67 239 919", "67\u00a0239\u00a0919"} {
+		ok, _ = assessTemplate(control, Response{Body: body})
+		require.True(t, ok, body)
+	}
+
 	// A control that already carries the product cannot prove anything.
 	ok, _ = assessTemplate(Response{Body: tmplProduct}, Response{Body: tmplProduct})
 	require.False(t, ok)
@@ -68,15 +77,178 @@ func TestAssessTraversal(t *testing.T) {
 func TestHasSQLError(t *testing.T) {
 	require.True(t, hasSQLError("ERROR: syntax error at or near \"'\""))
 	require.True(t, hasSQLError("psycopg2.errors.SyntaxError"))
+	require.True(t, hasSQLError(`ERROR: unterminated quoted identifier at or near """`))
+	require.True(t, hasSQLError("SQLSTATE[42601]: Syntax error"))
 	require.False(t, hasSQLError("you said: af_control"))
+	// The database was given these values correctly and did not like them.
+	require.False(t, hasSQLError(`invalid input syntax for type integer: "af_control" (SQLSTATE 22P02)`))
+	require.False(t, hasSQLError(`syntax error in tsquery: "af_control" (SQLSTATE 42601)`))
+	require.False(t, hasSQLError(`syntax error at or near """ of jsonpath input (SQLSTATE 42601)`))
 }
 
-func TestMovedByAtLeast(t *testing.T) {
-	c := Response{Latency: 10 * time.Millisecond}
-	slow := Response{Latency: 3100 * time.Millisecond}
-	require.True(t, movedByAtLeast(c, slow, 3*time.Second), "a full injected sleep moved the time")
-	fast := Response{Latency: 40 * time.Millisecond}
-	require.False(t, movedByAtLeast(c, fast, 3*time.Second), "ordinary variance does not trip the time oracle")
+// timedPage answers a payload of slept with a latency made from the seconds the
+// payload asks for, and counts the requests.
+func timedPage(t *testing.T, latency func(n int, asked time.Duration) time.Duration) (asker, *int) {
+	n := 0
+	return func(r request) (Response, error) {
+		seconds, err := strconv.ParseFloat(r.value, 64)
+		require.NoError(t, err)
+		n++
+		return Response{Status: http.StatusOK, Latency: latency(n, time.Duration(seconds*float64(time.Second)))}, nil
+	}, &n
+}
+
+// A page that nobody could judge is named, and never passes as clean.
+func TestProbe_APageTooSlowToJudgeIsNamed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		wait time.Duration
+		cut  bool
+		said bool
+	}{
+		"always slow":  {wait: 130 * time.Millisecond, said: true},
+		"no answer":    {cut: true, said: true},
+		"a quick page": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				if tc.cut {
+					panic(http.ErrAbortHandler)
+				}
+				time.Sleep(tc.wait)
+			}))
+			defer srv.Close()
+			f := newTestFamily()
+			f.sleep = 100 * time.Millisecond
+			got, err := f.Probe(context.Background(),
+				inputWithRoutes(srv.URL, []security.Route{{Path: "/slow", Params: []string{"q"}}}, allFail()))
+			require.Empty(t, got)
+			if !tc.said {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, `could not test /slow parameter "q"`)
+		})
+	}
+}
+
+func TestSlept(t *testing.T) {
+	const ms = time.Millisecond
+	// lateAt sleeps as told, and one second longer at one request. The fifth is a
+	// sleep of the first length and the seventh one of the second.
+	lateAt := func(late int) func(int, time.Duration) time.Duration {
+		return func(n int, d time.Duration) time.Duration {
+			if n == late {
+				return d + 1000*ms
+			}
+			return d
+		}
+	}
+	// stallAt sleeps as told, and answers the numbered requests after nine seconds.
+	stallAt := func(slow ...int) func(int, time.Duration) time.Duration {
+		return func(n int, d time.Duration) time.Duration {
+			if slices.Contains(slow, n) {
+				return 9000 * ms
+			}
+			return d
+		}
+	}
+	// cutOff sleeps so many times as long as told, and never longer than the limit
+	// of the page or its database.
+	cutOff := func(times, limit int) func(int, time.Duration) time.Duration {
+		return func(_ int, d time.Duration) time.Duration {
+			return min(d*time.Duration(times), time.Duration(limit)*ms)
+		}
+	}
+	// inOrder answers each request with its own time, in milliseconds.
+	inOrder := func(times ...int) func(int, time.Duration) time.Duration {
+		return func(n int, _ time.Duration) time.Duration { return time.Duration(times[min(n, len(times))-1]) * ms }
+	}
+	// These slept or were slow at first, and are not called clean.
+	tooSlowToTell := []string{
+		"a second sleep that is none", "two harmless answers stall", "it stalls when asked again",
+		"a page that is always slow", "a quick page that turned slow", "slower at rest than asleep",
+		"a page slow for one request", "a page slow on every other", "a page that slept once only",
+		"both sleeps are cut off", "a page uneven by a second",
+	}
+	for name, tc := range map[string]struct {
+		latency func(n int, asked time.Duration) time.Duration
+		want    bool
+		asked   int
+	}{
+		"a page that sleeps":            {func(_ int, d time.Duration) time.Duration { return d + 20*ms }, true, 8},
+		"a page that sleeps twice":      {func(_ int, d time.Duration) time.Duration { return 2*d + 20*ms }, true, 8},
+		"a slow page that sleeps":       {func(_ int, d time.Duration) time.Duration { return d + 4000*ms }, true, 20},
+		"a page that sleeps unevenly":   {func(n int, d time.Duration) time.Duration { return d + time.Duration(n%3)*350*ms }, true, 20},
+		"a page uneven by a second":     {func(n int, d time.Duration) time.Duration { return d + time.Duration(n%3)*500*ms }, false, 4},
+		"first sleeps that differ":      {lateAt(5), true, 20},
+		"second sleeps that differ":     {lateAt(7), true, 20},
+		"slower at rest than asleep":    {inOrder(6000, 3000, 8000, 20, 3000, 20, 3000), false, 6},
+		"a second sleep that is none":   {inOrder(9000, 4000, 5000, 4000), false, 5},
+		"one harmless answer stalls":    {stallAt(4), true, 21},
+		"two harmless answers stall":    {stallAt(4, 7), false, 7},
+		"it stalls when asked again":    {stallAt(4, 5), false, 5},
+		"cut off above the first sleep": {cutOff(1, 3500), true, 8},
+		"cut off below the first sleep": {cutOff(1, 2000), false, 1},
+		"sleeps twice and is cut off":   {cutOff(2, 4000), true, 20},
+		"both sleeps are cut off":       {cutOff(3, 4000), false, 20},
+		"a quick page":                  {func(int, time.Duration) time.Duration { return 20 * ms }, false, 1},
+		"an answer just too early":      {func(_ int, d time.Duration) time.Duration { return d - ms }, false, 1},
+		"a page that is always slow":    {func(int, time.Duration) time.Duration { return 9000 * ms }, false, 5},
+		"a page slow for one request":   {func(n int, _ time.Duration) time.Duration { return []time.Duration{9000 * ms, 20 * ms}[min(n-1, 1)] }, false, 3},
+		"a page slow on every other":    {func(n int, _ time.Duration) time.Duration { return time.Duration(n%2) * 4000 * ms }, false, 20},
+		"a page that slept once only": {func(n int, d time.Duration) time.Duration {
+			return map[bool]time.Duration{true: d, false: 20 * ms}[n < 5]
+		}, false, 5},
+		"a quick page that turned slow": {func(n int, d time.Duration) time.Duration {
+			return map[bool]time.Duration{true: d, false: 9000 * ms}[n < 4]
+		}, false, 5},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ask, asked := timedPage(t, tc.latency)
+			ok, _, err := slept(3*time.Second, timeUnits, "effect")(ask)
+			if slices.Contains(tooSlowToTell, name) {
+				require.ErrorIs(t, err, errTooSlow)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tc.want, ok)
+			require.Equal(t, tc.asked, *asked, "requests sent")
+		})
+	}
+}
+
+// Pages that are slow for reasons of their own, and never because of the value.
+func TestSlept_ARestlessPageIsAlmostNeverAFinding(t *testing.T) {
+	random := rand.New(rand.NewPCG(1, 2))
+	between := func(from, to float64) time.Duration {
+		return time.Duration((from + random.Float64()*(to-from)) * float64(time.Second))
+	}
+	stall := func(share, from, to float64) func(int, time.Duration) time.Duration {
+		return func(int, time.Duration) time.Duration {
+			if random.Float64() < share {
+				return between(from, to)
+			}
+			return 20 * time.Millisecond
+		}
+	}
+	for name, latency := range map[string]func(int, time.Duration) time.Duration{
+		"anything up to ten seconds":             stall(1, 0, 10),
+		"half of the answers stall for a while":  stall(0.5, 3, 6),
+		"half of the answers stall equally long": stall(0.5, 5.1, 5.1),
+		"most of the answers stall":              stall(0.7, 5, 8),
+	} {
+		t.Run(name, func(t *testing.T) {
+			wrong := 0
+			for range 50000 {
+				ask, _ := timedPage(t, latency)
+				if ok, _, _ := slept(3*time.Second, timeUnits, "effect")(ask); ok {
+					wrong++
+				}
+			}
+			t.Logf("%d of 50000", wrong)
+			require.LessOrEqual(t, wrong, 5)
+		})
+	}
 }
 
 func TestDeniedThenAllowed(t *testing.T) {
@@ -426,7 +598,7 @@ func TestProbe_AProvenFindingAndAnUnmadeComparisonAreBothReported(t *testing.T) 
 	require.Len(t, findings, 1, "the proven hole survives the unmade comparisons")
 	require.Equal(t, string(RuleNoSQL), findings[0].Rule)
 	require.Error(t, err, "the unmade comparisons are said, not dropped")
-	require.Contains(t, err.Error(), "rate limit refused 9")
+	require.Contains(t, err.Error(), fmt.Sprintf("rate limit refused %d", len(vectors(f.sleep))))
 }
 
 func TestProbe_ADeadlineDuringAWaitIsIncompleteNeverClean(t *testing.T) {
@@ -443,5 +615,75 @@ func TestProbe_ADeadlineDuringAWaitIsIncompleteNeverClean(t *testing.T) {
 	require.Nil(t, findings)
 	require.Error(t, err, "a run stopped while the prober waited reached no verdict")
 	require.Contains(t, err.Error(), "the run stopped")
-	require.Contains(t, err.Error(), "made 0 of 18")
+	require.Contains(t, err.Error(), fmt.Sprintf("made 0 of %d", 2*len(vectors(f.sleep))))
+}
+
+// When no address answered any value, no value can have reached a query. Silence
+// would read as a clean result.
+func TestProbe_WhenEveryAddressRefusesInjectionWasNotTested(t *testing.T) {
+	refuse := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }
+	signIn := func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/login" {
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
+		fmt.Fprint(w, "Sign in")
+	}
+	numbersOnly := func(w http.ResponseWriter, r *http.Request) {
+		if _, err := strconv.Atoi(r.URL.Query().Get("_rsc")); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}
+	for name, page := range map[string]http.HandlerFunc{"refused": refuse, "sent to sign in": signIn} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(page)
+			defer srv.Close()
+			findings, err := newTestFamily().Probe(context.Background(), inputWithRoutes(srv.URL, rscRoutes(2), allFail()))
+			require.Empty(t, findings)
+			require.ErrorContains(t, err, "injection was not tested")
+		})
+	}
+	t.Run("one address answers", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/page0.txt" {
+				refuse(w, r)
+			}
+		}))
+		defer srv.Close()
+		_, err := newTestFamily().Probe(context.Background(), inputWithRoutes(srv.URL, rscRoutes(2), allFail()))
+		require.NoError(t, err)
+	})
+	t.Run("sent on with its value", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasPrefix(r.URL.Path, "/en/") {
+				http.Redirect(w, r, "/en"+r.URL.RequestURI(), http.StatusSeeOther)
+			}
+		}))
+		defer srv.Close()
+		_, err := newTestFamily().Probe(context.Background(), inputWithRoutes(srv.URL, rscRoutes(1), allFail()))
+		require.NoError(t, err)
+	})
+	t.Run("a page that takes only numbers", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(numbersOnly))
+		defer srv.Close()
+		_, err := newTestFamily().Probe(context.Background(), inputWithRoutes(srv.URL, rscRoutes(1), allFail()))
+		require.ErrorContains(t, err, "injection was not tested")
+	})
+}
+
+// One proof is enough. Each further one would cost a page many seconds of sleep.
+func TestProbe_AProvenParameterIsNotAskedAgain(t *testing.T) {
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		if strings.Contains(r.URL.Query().Get("q"), "'") {
+			fmt.Fprint(w, `ERROR: syntax error at or near "'"`)
+		}
+	}))
+	defer srv.Close()
+	routes := []security.Route{{Method: http.MethodGet, Path: "/", Params: []string{"q"}}}
+	findings, err := newTestFamily().Probe(context.Background(), inputWithRoutes(srv.URL, routes, only(RuleSQL)))
+	require.NoError(t, err)
+	require.Len(t, findings, 1)
+	require.Equal(t, 4, asked, "requests sent: a control, a value, and both again")
 }
