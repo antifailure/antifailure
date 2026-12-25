@@ -712,10 +712,46 @@ function amounts(text: string): Set<number>[] {
   });
 }
 
+/** A sentence that says what is missing. "no. 12" is a number and no such word. */
+const DENIES = /\b(?:not|never|without|cannot|hidden|gone|disappears?|disappeared|vanish(?:es|ed)?|no(?!\.? ?\d))\b|n['\u2019]t\b/i;
+/** A sentence about what somebody typed, which is no part of a page's text. */
+const TYPED = /\b(?:fields?|inputs?|placeholder|(?:text|search|input|combo|check) ?box)\b/i;
+
+/** undecided is why the quoted part of an expectation cannot decide it, or
+ *  undefined when it can.
+ *
+ * WHY A DENIAL IS NOT READ. `The page does not show "Payment failed"` holds when
+ * the quoted text is absent, and taking its absence as a miss failed the healthy
+ * page. Turning the answer round is no way out either: `"Saved" is shown and the
+ * form is not` denies something else. So it is said, and nobody is blamed. */
+export function undecided(expectation: string, text: string): 'denies' | 'typed' | undefined {
+  const quoted = quotedParts(expectation);
+  if (quoted.length === 0) return undefined;
+  const whole = verbatim(expectation);
+  const rest = whole !== undefined && !whole.includes('"') ? '' : expectation.replace(QUOTED, ' ');
+  if (DENIES.test(rest)) return 'denies';
+  if (TYPED.test(rest) && quoted.some((q) => !shows(text, q))) return 'typed';
+  return undefined;
+}
+
+/** undecidedAdvice says it to the person who wrote the line, the line first. */
+export function undecidedAdvice(expectations: readonly string[], text: string, where: 'page' | 'terminal'): string | undefined {
+  for (const e of expectations) {
+    const why = undecided(e, text);
+    if (why === 'denies') {
+      return `${quoteExpectation(e)} says what should be missing, and expect only confirms what is there. `
+        + (where === 'page' ? 'Quote what the page shows instead.' : 'Put the text under never, or quote what is shown instead.');
+    }
+    if (why === 'typed') return `${quoteExpectation(e)} asks what a field holds, which is not in the text that was read. Quote something that is shown as text.`;
+  }
+  return undefined;
+}
+
 /** judge decides one expectation against the page. */
 export function judge(expectation: string, text: string): Judgement {
   const haystack = normalize(text);
   const quoted = quotedParts(expectation);
+  if (undecided(expectation, text) !== undefined) return 'unclear';
   // Never `unclear`. The whole point of quoting a sentence is that its absence
   // is an answer, and the run that found this needed exactly that: "Could not
   // reach the server" is on the page instead, and reporting the careers form as

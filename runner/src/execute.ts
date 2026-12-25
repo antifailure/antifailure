@@ -11,7 +11,7 @@ import { BrowserHost, Session, clipReported } from './browser.ts';
 import { signIn, credentialsOf, type Persona, type Page } from './login.ts';
 import type { InboxSource } from './inbox.ts';
 import {
-  DeterministicPlanner, failureSentence, freshIdentity, judgeAll, notFound, observed, unmatchable,
+  DeterministicPlanner, failureSentence, freshIdentity, judgeAll, notFound, observed, undecidedAdvice, unmatchable,
   type Action, type Identity, type Planner, type Snapshot, type Workflow,
 } from './workflow.ts';
 import { Observation, reduceURL, hideQuoted, scrubReported, type ObservedRequest } from './observe.ts';
@@ -722,6 +722,7 @@ export function finalJudgement(
       // expectation is: it sends somebody to look at a page that may be showing
       // exactly what was asked for.
       const blind = unmatchable(workflow.expect);
+      const advice = undecidedAdvice(workflow.expect, snapshot.text, 'page');
       const unreadable =
         `Nothing on the page contradicts what was expected, and nothing confirms it either, so ` +
         `this run proved nothing.`;
@@ -764,6 +765,7 @@ export function finalJudgement(
             `${blind.length === 1 ? 'It carries' : 'They carry'} no word this can look for. ` +
             `Quote a string to require it exactly, or write words of three letters or more. ` +
             `${why} ${unreadable}`
+          : advice !== undefined ? `${advice} ${why} ${unreadable}`
           : `${why} ${unreadable} Set a model key so the runner can read the page, or write an ` +
             `expectation whose words appear on it.`,
         taken,

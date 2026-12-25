@@ -12,5 +12,8 @@ inside a longer word or number. If it is missing, the workflow fails and says wh
 stands there instead. A number without quotes that is not on the page is never
 taken as met: the line ends as unverified.
 
+A line that says what should be missing, such as `The page does not show "Payment
+failed"`, ends as unverified too, and the report says how to write it instead.
+
 **A workflow that passed may fail or end as unverified now.** Look at the page
 first: the line asks for something that is not there.

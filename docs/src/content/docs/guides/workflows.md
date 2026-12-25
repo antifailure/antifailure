@@ -99,6 +99,10 @@ expect:
 Text in quotes is not found inside a longer word or number: `12.00` is not in `112.00`,
 and `paid` is not in `unpaid`.
 
+`expect` confirms what is there. A line that says what should be missing, such as
+`The page does not show "Payment failed"`, is unclear, so quote what the page shows
+instead. The same goes for text somebody typed into a field.
+
 A number without quotes has to be on the page too, however the page writes it: `1200` is
 found as `1,200` or `$1,200.00`. If it is not there, the line is unclear.
 

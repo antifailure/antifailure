@@ -29,7 +29,7 @@
 
 import { spawn } from 'node:child_process';
 import { closeSync, constants, openSync } from 'node:fs';
-import { failureSentence, firstShown, judgeAll, meetsAll, notFound, observed } from '../workflow.ts';
+import { failureSentence, firstShown, judgeAll, meetsAll, notFound, observed, undecidedAdvice } from '../workflow.ts';
 import { classify, type Attempt, type Cause } from '../verdict.ts';
 import { nullSink, type LiveSink } from '../live.ts';
 import { openScreen, type Screen } from './screen.ts';
@@ -482,7 +482,7 @@ function driveThroughAPipe(
       } else {
         settle({
           cause: 'page-unreadable',
-          detail: 'Nothing in the output confirmed or contradicted what was expected.',
+          detail: undecidedAdvice(workflow.expect, output, 'terminal') ?? 'Nothing in the output confirmed or contradicted what was expected.',
           output,
         });
       }
@@ -1019,7 +1019,7 @@ async function driveOnAScreen(
   }
   return {
     cause: 'page-unreadable',
-    detail: 'Nothing on the screen confirmed or contradicted what was expected.',
+    detail: undecidedAdvice(workflow.expect, transcript, 'terminal') ?? 'Nothing on the screen confirmed or contradicted what was expected.',
     output: transcript,
   };
 }

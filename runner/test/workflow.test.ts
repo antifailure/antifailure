@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DeterministicPlanner, answerFor, failureSentence, firstShown, freshIdentity, judge, judgeAll,
-  keywords, notFound, observed, unmatchable,
+  keywords, notFound, observed, undecidedAdvice, unmatchable,
   type Action, type Snapshot, type Workflow,
 } from '../src/workflow.ts';
 import { finaliseWorkflowResult } from '../src/execute.ts';
@@ -481,6 +481,31 @@ test('a quoted part inside a sentence has to stand on the page', () => {
   assert.equal(judge('The rocket launches towards orbit with "Total 12.00"', BASKET('12.00')), 'unclear', 'the rest of the sentence is still judged');
   assert.equal(judge('An overview mentions "Total 12.00 Pay now"', BASKET('12.00')), 'met', 'the quoted words count towards the sentence, as they always did');
   assert.equal(judge('The page says "404"', 'Error 1404'), 'unmet', 'the words in front of a quote do not stand in for it');
+});
+
+test('a quoted part never decides a sentence that denies it', () => {
+  const healthy = 'Thank you. Order 12 is on its way.';
+  for (const [asked, broken] of [
+    ['The page does not show "Payment failed"', 'Payment failed'], ['No "Error" message appears', 'Error message'], ['"Out of stock" is no longer shown', 'Out of stock'],
+    ['The page doesn\u2019t show "Payment failed"', 'Payment failed'], ['The order is sent without "Payment failed"', 'The order is sent. Payment failed'], ['"Loading" disappears', 'Loading'],
+  ] as const) {
+    assert.equal(judge(asked, healthy), 'unclear', `${asked} on a healthy page`);
+    assert.equal(judge(asked, broken), 'unclear', `${asked} on a broken page`);
+    assert.match(undecidedAdvice([asked], healthy, 'page')!, /says what should be missing.*Quote what the page shows instead\.$/);
+  }
+  assert.match(undecidedAdvice(['Does not print "panic"'], 'ok', 'terminal')!, /under never/);
+  assert.equal(judge('"Not found"', 'Page not found'), 'met', 'a denial inside the quotes is the text itself');
+  assert.equal(judge('"Not found"', healthy), 'unmet');
+  assert.equal(judge('Shows order no. 12 as "Paid"', 'Order no. 12: Open'), 'unmet', 'no. 12 is a number');
+  assert.equal(judge('The note shows "Total 12.00"', BASKET('15.00')), 'unmet', 'not inside a longer word');
+});
+
+test('what a field holds is not in the text of a page, so its absence says nothing', () => {
+  const asked = 'The "Email" field contains "jane@example.test"';
+  assert.equal(judge(asked, 'Email Password Sign in'), 'unclear');
+  assert.match(undecidedAdvice([asked], 'Email Password Sign in', 'page')!, /asks what a field holds/);
+  assert.equal(judge(asked, 'Email field contains jane@example.test'), 'met', 'where it is shown it counts');
+  assert.equal(judge('The value of the basket is "Total 12.00"', BASKET('15.00')), 'unmet', 'the value of an order is no field');
 });
 
 test('what stands there instead is said', () => {
