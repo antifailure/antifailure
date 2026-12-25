@@ -212,7 +212,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     // What to do first when there is not time for everything: tier 0 is how a page
     // looks and works for most people, tier 1 what happens when things go wrong,
     // tier 2 the same again in another size or colour. The pages the change
-    // touches get all of it before the others get any.
+    // touches get all of it before the others get any, and get it to the end.
     interface Work { readonly name: string; readonly tier: 0 | 1 | 2; readonly near: boolean; readonly twice?: boolean; readonly run: () => Promise<Found[]> }
     const work: Work[] = [];
     const touched = new Set(changedStates(map, doc.changed ?? []).map((s) => s.id));
@@ -246,28 +246,36 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
       for (const c of TEXT.filter((c) => conditions.includes(c))) work.push({ name: `${s.place} under ${c}`, tier: 2, near, run: () => using(open({ viewport: viewports[0]! }), async (p) => { await enter(s)(p.pw); return keep(await stress(p.pw, c), { viewport: viewports[0]!.name, condition: c, path }); }) });
     }
     work.sort((a, b) => Number(b.near) - Number(a.near) || a.tier - b.tier);
-    const late: string[] = []; const again: { w: Work; first: Found[] }[] = [];
+    const late: string[] = [];
     // A fifth of the time is kept for the crowd and the walks, or a wide
     // application would never have either.
-    const stop = Date.now() + left() * 0.7;
-    await inBatches(work, atOnce, async (w) => {
-      if (Date.now() > stop) { late.push(w.name); return; }
-      // One that could not be made at all is tried once more: a machine that is
-      // out of sockets for a moment has said nothing about the page.
-      const got = await within(stop + 15_000, w.run().catch(async () => { await new Promise((r) => setTimeout(r, 1_000)); return w.run(); }))
-        .catch((e: unknown): Found[] => { missing.push(`Did not finish ${w.name}: ${why(e)}`); return []; });
-      if (w.twice && got.some((f) => f.o.severity === 'defect')) again.push({ w, first: got }); else found.push(...got);
-    });
+    const later = Date.now() + left() * 0.7;
+    const judge = async (some: readonly Work[], stop: number) => {
+      const again: { w: Work; first: Found[] }[] = [];
+      await inBatches(some, atOnce, async (w) => {
+        if (Date.now() > stop) { late.push(w.name); return; }
+        // One that could not be made at all is tried once more: a machine that is
+        // out of sockets for a moment has said nothing about the page.
+        const got = await within(stop + 15_000, w.run().catch(async () => { await new Promise((r) => setTimeout(r, 1_000)); return w.run(); }))
+          .catch((e: unknown): Found[] => { missing.push(`Did not finish ${w.name}: ${why(e)}`); return []; });
+        if (w.twice && got.some((f) => f.o.severity === 'defect')) again.push({ w, first: got }); else found.push(...got);
+      });
+      // Whatever was judged by what did or did not happen in time is done once
+      // more in less company. A defect is there the second time. A slow moment on a
+      // busy machine is not, and it is named rather than reported.
+      await inBatches(again, 2, async ({ w, first }) => {
+        if (left() < 15_000) { found.push(...first.map((f) => (f.o.severity === 'defect' ? { ...f, o: { ...f.o, confidence: 'medium' as const } } : f))); return; }
+        const both = seenTwice(first, await within(Math.min(end - 5_000, Date.now() + 60_000), w.run()).catch(() => undefined));
+        found.push(...both.kept);
+        missing.push(...both.once.map((f) => `${f.o.kind.replaceAll('_', ' ')} was seen once on ${template(f.o.url)}${f.o.control ? ` ("${f.o.control}")` : ''} and not when it was tried again, so it is not reported.`));
+      });
+    };
+    // Nothing of the others begins before the last check of these has ended, its
+    // second try with it. Half a minute is kept, so that the report is written.
+    await judge(work.filter((w) => w.near), end - 30_000);
+    await judge(work.filter((w) => !w.near), later);
+
     if (late.length > 0) missing.push(`The time ran out before ${late.length} of ${work.length} checks, starting with ${late[0]}. Raise the budget to run them.`);
-    // Whatever was judged by what did or did not happen in time is done once
-    // more in less company. A defect is there the second time. A slow moment on a
-    // busy machine is not, and it is named rather than reported.
-    await inBatches(again, 2, async ({ w, first }) => {
-      if (left() < 15_000) { found.push(...first.map((f) => (f.o.severity === 'defect' ? { ...f, o: { ...f.o, confidence: 'medium' as const } } : f))); return; }
-      const both = seenTwice(first, await within(Math.min(end - 5_000, Date.now() + 60_000), w.run()).catch(() => undefined));
-      found.push(...both.kept);
-      missing.push(...both.once.map((f) => `${f.o.kind.replaceAll('_', ' ')} was seen once on ${template(f.o.url)}${f.o.control ? ` ("${f.o.control}")` : ''} and not when it was tried again, so it is not reported.`));
-    });
 
     ahead.delete('the checks of each page');
     const users = doc.users ?? 12;
