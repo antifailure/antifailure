@@ -185,7 +185,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
       context.setDefaultTimeout(5_000); context.setDefaultNavigationTimeout(30_000);
       // A window the page opens by itself as well, or it is shut.
       context.on('page', (p) => { void keepIn(p).catch(() => p.close().catch(() => undefined)); });
-      const pw = await context.newPage(); limitCalls(pw, (url) => { silent.hear(template(url)); });
+      const pw = await context.newPage(); limitCalls(pw, (url, back) => { silent.hear(template(url), back); });
       await keepIn(pw);
       return { pw, watch: await Watch.attach(context, pw), close: () => context.close() };
     };
