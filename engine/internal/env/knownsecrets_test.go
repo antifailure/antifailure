@@ -260,7 +260,7 @@ func TestWhatTheApplicationSentStaysAsItIsForTheKeyCheckAndIsNeverPrinted(t *tes
 // A page can ask for a host whose name holds a key, and the report names that host.
 func TestASecretInTheNameOfARefusedHostIsNotPrinted(t *testing.T) {
 	// A browser writes the host in small letters, whatever the key looks like.
-	for name, key := range map[string]string{"as it is": plantedKey, "in small letters": "Zq9-Made-Up-Mixed-Value"} {
+	for name, key := range map[string]string{"as it is": plantedKey, "in small letters": "Zq9-Made-Up-Mixed-Value", "short and in small letters": "Zq9Mk7Xv"} {
 		t.Run(name, func(t *testing.T) { refusedHostHolds(t, key) })
 	}
 }

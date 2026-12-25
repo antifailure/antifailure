@@ -68,11 +68,15 @@ func (o *Orchestrator) learn(name, value string) {
 		if v == "" {
 			continue
 		}
+		// A browser writes the name of a host in small letters, and a key can be a
+		// part of that name.
+		forms := []string{v}
+		if low := strings.ToLower(v); low != v && !strings.ContainsFunc(v, notInAHost) {
+			forms = append(forms, low)
+		}
 		if o.opts.Redactor.Register(v) {
-			// A browser writes the name of a host in small letters, and a key can be
-			// a part of that name.
-			if low := strings.ToLower(v); low != v && !strings.ContainsFunc(v, notInAHost) {
-				o.opts.Redactor.Register(low)
+			for _, form := range forms[1:] {
+				o.opts.Redactor.Register(form)
 			}
 			continue
 		}
@@ -83,8 +87,10 @@ func (o *Orchestrator) learn(name, value string) {
 			o.sayUnhidden(name, "is too short or too ordinary a word to be recognised")
 			continue
 		}
-		if !slices.Contains(o.short, v) {
-			o.short = append(o.short, v)
+		for _, form := range forms {
+			if !slices.Contains(o.short, form) {
+				o.short = append(o.short, form)
+			}
 		}
 	}
 }
