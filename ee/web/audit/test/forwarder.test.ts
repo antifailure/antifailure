@@ -17,6 +17,7 @@
 //   restart     a second forwarder over the same cursor delivers nothing twice
 //   partial     a sink refuses part way through a pass
 //   permanent   a sink will never accept a batch, so it is given up on
+//   stuck       one organization's backlog is not delivered and another's is
 //   licensed    an entitled organization is forwarded
 //   unlicensed  an organization that is not entitled is not forwarded
 //   lapses      an entitlement withdrawn while the process runs stops it
@@ -360,6 +361,91 @@ describe(
         'the cursor stopped below a batch that was given up on, so every pass from now on would ' +
           'read it, drop it, and stall the stream while reporting a healthy sink',
       )
+    })
+
+    it('stuck: an organization whose collector is failing does not stop anybody else being read', async () => {
+      const failing = await tenant()
+      const healthy = await tenant()
+
+      // More owed to the failing organization than one read holds, and all of
+      // it written BEFORE the entry that matters, so every read that starts
+      // from the lowest sequence number is filled by the failing organization
+      // alone. That is the state a real stream reaches the day one customer's
+      // collector goes down and their own activity carries on.
+      const backlog: number[] = []
+      for (let i = 0; i < 3; i += 1) backlog.push(await h.write(failing.orgId, `entry.${String(i)}`))
+      const wanted = await h.write(healthy.orgId, 'sso.login')
+
+      const sink = new RecordingSink()
+      sink.fail = (batch) =>
+        batch.manifest.org === failing.orgId ? new Error('collector answered 503') : null
+      const f = new Forwarder({
+        pool: h.pool, clock: new TestClock(), sink, key: KEY, permitted: entitled, batchSize: 2,
+      })
+
+      const pass = await f.pass()
+      assert.deepEqual(
+        sink.seqs(), [wanted],
+        "another organization's entry is forwarded while one organization's collector is " +
+          'failing with a backlog longer than a read',
+      )
+      assert.deepEqual(pass.organizations, [failing.orgId, healthy.orgId].sort())
+      assert.equal(pass.delivered, 1)
+
+      // Nothing was skipped to get there. The failing organization's entries
+      // are all still owed, and the summary cursor stays below the first one.
+      const owed = await h.pool.withAuditForwarder((db) =>
+        db.execute<{ delivered_seq: string }>(sql`
+          SELECT delivered_seq FROM audit_stream_positions WHERE org_id = ${failing.orgId}`))
+      assert.ok(
+        Number(owed[0]?.delivered_seq ?? 0) < backlog[0]!,
+        'the position moved past entries no sink accepted',
+      )
+      assert.ok((await h.readCursor()) < backlog[0]!, 'the cursor moved past an entry no sink accepted')
+
+      // And when the collector comes back they arrive, in order, once each.
+      sink.fail = null
+      await f.pass()
+      await f.pass()
+      assert.deepEqual(sink.seqs(), [wanted, ...backlog])
+      assert.equal((await f.pass()).read, 0, 'an entry was read again after it was delivered')
+    })
+
+    it('stuck: a batch given up on stays on the dashboard when a later read of the same pass delivers', async () => {
+      const failing = await tenant()
+      const lossy = await tenant()
+
+      // A read of two: the failing organization's entry and the first of the
+      // lossy one's, which the collector will never take. The failing
+      // organization makes the pass read again, and that read delivers the
+      // lossy organization's next entry.
+      await h.write(failing.orgId, 'entry.0')
+      const refusedSeq = await h.write(lossy.orgId, 'entry.0')
+      const later = await h.write(lossy.orgId, 'entry.1')
+
+      const sink = new RecordingSink()
+      sink.fail = (batch) =>
+        batch.manifest.org === failing.orgId
+          ? new Error('collector answered 503')
+          : batch.entries[0]!.seq === refusedSeq
+            ? new PermanentError('collector answered 413')
+            : null
+      const f = new Forwarder({
+        pool: h.pool, clock: new TestClock(), sink, key: KEY, permitted: entitled, batchSize: 2,
+      })
+
+      await f.pass()
+      assert.deepEqual(sink.seqs(), [later])
+      const row = await h.pool.withAuditForwarder((db) =>
+        db.execute<{ last_error: string | null; consecutive_failures: number }>(sql`
+          SELECT last_error, consecutive_failures FROM audit_stream_positions
+          WHERE org_id = ${lossy.orgId}`))
+      assert.match(
+        row[0]?.last_error ?? '',
+        /413/,
+        'the reason a batch was given up on is still recorded at the end of the pass',
+      )
+      assert.equal(row[0]?.consecutive_failures, 1, 'one pass is one attempt per organization')
     })
 
     it('licensed and unlicensed: the entitlement decides, and the cursor advances either way', async () => {

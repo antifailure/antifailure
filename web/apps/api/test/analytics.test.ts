@@ -19,8 +19,10 @@
 import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { format } from 'node:util'
 import { sql } from 'drizzle-orm'
 import { available, seedOrg, startApi, TEST_ANALYTICS_SECRET, type ApiHarness, type Org } from './harness.ts'
+import { ANALYTICS_EVENTS, applyPartitions } from '@antifailure/db'
 import { CATALOG, EVENT_NAMES, validatePayload } from '../src/analytics/catalog.ts'
 import { rollUp } from '../src/analytics/rollup.ts'
 import { createAnalytics, surrogateSecretFrom } from '../src/analytics/record.ts'
@@ -108,6 +110,101 @@ describe('the analytics catalog is closed', () => {
     assert.deepEqual(wrong, [])
   })
 
+  it('refuses an event id with a control character before it reaches a statement', async () => {
+    // The id is the one value in the row no catalog entry vets, and from the
+    // site beacon it comes from outside. Postgres refuses a NUL in a text
+    // value, so it is refused before the insert, as a rejection, and `failed`
+    // stays the outcome that says the database or a producer is broken. A
+    // rejection never touches the database, which is what the throwing handle
+    // proves.
+    const untouched = {
+      transaction: async () => {
+        throw new Error('record() opened a transaction for an event it should have refused')
+      },
+      execute: async () => {
+        throw new Error('record() ran a statement for an event it should have refused')
+      },
+    }
+    const counted: string[] = []
+    const analytics = createAnalytics({
+      secret: TEST_ANALYTICS_SECRET,
+      clock: new FakeClock(),
+      counters: {
+        events: { inc: (labels) => { counted.push(labels.outcome ?? '') } },
+        rejections: { inc: (labels) => { counted.push(labels.reason ?? '') } },
+      },
+    })
+
+    // Both ends of the range, and the tab and line break a log splits on.
+    for (const eventId of ['a\u0000b', 'tab\tseparated', 'line one\nline two', 'unit\u001fseparator', 'del\u007f']) {
+      counted.length = 0
+      const outcome = await analytics.record(untouched as never, {
+        name: 'site.page_viewed',
+        eventId,
+        occurredAt: new Date('2026-06-30T00:00:00Z'),
+        session: 'a-session-identifier',
+        payload: { route: 'home', source: 'direct', entry: true },
+      })
+      assert.equal(outcome.status, 'rejected', `an id holding ${JSON.stringify(eventId)} was not refused`)
+      assert.equal(outcome.status === 'rejected' && outcome.problem.reason, 'bad_envelope')
+      assert.deepEqual(counted, ['bad_envelope', 'rejected'])
+      // Never quotes the value, the rule every rejection here keeps: the id is
+      // one nobody vetted, and the detail goes back to whoever called record().
+      assert.ok(outcome.status === 'rejected' && !outcome.problem.detail.includes(eventId))
+    }
+  })
+
+  it('still records the event ids producers send, and the printable characters beside the range', async () => {
+    // The refusal is a class of character rather than a shape, so what the
+    // site and the control plane actually send has to keep landing: the
+    // beacon's 32 hex characters, a generated UUID, and the teardown id built
+    // from an environment and an instant. A space and a tilde sit on either
+    // side of the refused range, so a bound that slipped by one fails here.
+    let inserts = 0
+    const writes = {
+      transaction: async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn({
+          execute: async () => {
+            inserts++
+            return { count: 1 }
+          },
+        }),
+      execute: async () => {
+        throw new Error('record() ran the insert outside a nested transaction')
+      },
+    }
+    const counted: string[] = []
+    const analytics = createAnalytics({
+      secret: TEST_ANALYTICS_SECRET,
+      clock: new FakeClock(),
+      counters: {
+        events: { inc: (labels) => { counted.push(labels.outcome ?? '') } },
+        rejections: { inc: (labels) => { counted.push(labels.reason ?? '') } },
+      },
+    })
+
+    for (const eventId of [
+      '0123456789abcdef0123456789abcdef',
+      '6f1c2a9e-3b4d-4c5e-8f60-718293a4b5c6',
+      'env-down:6f1c2a9e-3b4d-4c5e-8f60-718293a4b5c6:1782777600000',
+      'a space',
+      'tilde~',
+    ]) {
+      counted.length = 0
+      inserts = 0
+      const outcome = await analytics.record(writes as never, {
+        name: 'site.page_viewed',
+        eventId,
+        occurredAt: new Date('2026-06-30T00:00:00Z'),
+        session: 'a-session-identifier',
+        payload: { route: 'home', source: 'direct', entry: true },
+      })
+      assert.equal(outcome.status, 'recorded', `an id holding ${JSON.stringify(eventId)} was refused`)
+      assert.equal(inserts, 1)
+      assert.deepEqual(counted, ['recorded'])
+    }
+  })
+
   it('refuses a surrogate secret of the wrong length rather than hashing with a short key', () => {
     assert.throws(() => surrogateSecretFrom('abc'), /64 hex characters/)
     assert.equal(surrogateSecretFrom(undefined), null)
@@ -168,6 +265,60 @@ describe('the analytics catalog is closed', () => {
     assert.equal(outcome.status, 'failed', 'a failed insert was not reported as a failure')
     assert.ok(openedNested, 'the insert did not run inside a nested transaction, so there is no savepoint')
     assert.equal(counted, 'failed', 'a failed insert was not counted, so the swallow is silent')
+  })
+
+  it('logs a failed insert by its class and driver code, never by a message that carries the row', async (t) => {
+    // drizzle writes a query failure as "Failed query: <statement>" followed by
+    // every bound parameter, so logging the message logged the row: the id as
+    // the sender typed it, both surrogates and the payload. The error here has
+    // that shape, a plain Error wrapping the server's, and the assertion is
+    // that none of it reaches the log. The same failure against a real server
+    // is in the stream block below; this one runs with no Postgres at all.
+    const marker = 'an-event-id-nobody-vetted'
+    const session = 'a-session-identifier'
+    const failing = {
+      transaction: async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn({
+          execute: async () => {
+            throw Object.assign(
+              new Error(`Failed query: INSERT INTO analytics_events\nparams: ${marker},site.page_viewed,{"route":"home"}`),
+              { cause: Object.assign(new Error(`invalid input near "${marker}"`), { name: 'PostgresError', code: '22021' }) },
+            )
+          },
+        }),
+      execute: async () => {
+        throw new Error('record() ran the insert outside a nested transaction')
+      },
+    }
+    const logged = t.mock.method(console, 'error', () => {})
+    const analytics = createAnalytics({
+      secret: TEST_ANALYTICS_SECRET,
+      clock: new FakeClock(),
+      counters: { events: { inc() {} }, rejections: { inc() {} } },
+    })
+
+    const outcome = await analytics.record(failing as never, {
+      name: 'site.page_viewed',
+      eventId: marker,
+      occurredAt: new Date('2026-06-30T00:00:00Z'),
+      session,
+      payload: { route: 'home', source: 'direct', entry: true },
+    })
+
+    assert.equal(outcome.status, 'failed')
+    assert.equal(logged.mock.callCount(), 1, 'a failed insert was not logged, so the counter says how many and nothing says why')
+    // Rendered the way console.error renders it, because that is what reaches
+    // the log. JSON.stringify would not do: it drops an Error's message and
+    // stack, so an error object passed whole would look clean here.
+    const line = format(...logged.mock.calls[0]!.arguments)
+    assert.ok(!line.includes(marker), `the event id reached the log: ${line}`)
+    assert.ok(!line.includes('INSERT INTO'), `the statement reached the log: ${line}`)
+    assert.ok(!line.includes('"route"'), `the payload reached the log: ${line}`)
+    // What is left has to be enough to act on, or the fix is a blindness.
+    assert.deepEqual(logged.mock.calls[0]!.arguments, [
+      'analytics insert failed',
+      { type: 'PostgresError', code: '22021' },
+    ])
   })
 
   it('records nothing at all when no secret is configured', async () => {
@@ -313,6 +464,43 @@ describe('the analytics stream', { skip: hasDatabase ? false : 'no Postgres at A
     assert.equal(survived.carriedOn, true, 'the savepoint did not protect the caller transaction')
   })
 
+  it('logs a real failed insert by the server error class and SQLSTATE, and nothing of the row', async (t) => {
+    // The stub in the catalog block copies drizzle's error by hand. This is
+    // the error itself: a real statement refused by a real server, wrapped by
+    // the shipped driver, through the shipped pool, so a driver upgrade that
+    // nested the server's error deeper or stopped wrapping it shows up here.
+    //
+    // A read-only transaction is how, because it is what every write meets on
+    // a primary that has failed over to a standby, and it is local to this one
+    // transaction. Nothing else running against the database sees it.
+    const eventId = 'log-line-probe-an-id-nobody-vetted'
+    const logged = t.mock.method(console, 'error', () => {})
+    const outcome = await h.pool.withoutTenant(async (db) => {
+      await db.execute(sql`SET TRANSACTION READ ONLY`)
+      return h.analytics.record(db, {
+        name: 'environment.created',
+        eventId,
+        occurredAt: new Date('2026-05-07T00:00:00Z'),
+        orgId: org.orgId,
+        payload: { runtime_class: 'docker' },
+      })
+    })
+
+    assert.equal(outcome.status, 'failed', 'the insert did not fail, so the log line proves nothing')
+    // Every line written while it ran, and not only the recorder's, because
+    // the leak is a value reaching the log by any route.
+    const lines = logged.mock.calls.map((call) => format(...call.arguments))
+    for (const leaked of [eventId, surrogate, 'runtime_class', 'Failed query', 'INSERT INTO']) {
+      for (const line of lines) assert.ok(!line.includes(leaked), `${leaked} reached the log: ${line}`)
+    }
+    const ours = logged.mock.calls.filter((call) => call.arguments[0] === 'analytics insert failed')
+    assert.equal(ours.length, 1, 'a failed insert was not logged, so the counter says how many and nothing says why')
+    assert.deepEqual(ours[0]!.arguments, [
+      'analytics insert failed',
+      { type: 'PostgresError', code: '25006' },
+    ])
+  })
+
   it('the application role cannot read the stream, and gets an error rather than nothing', async () => {
     await record({
       name: 'environment.created',
@@ -428,6 +616,37 @@ describe('the analytics stream', { skip: hasDatabase ? false : 'no Postgres at A
       payload: { route: 'home', source: 'direct', entry: true },
     })
     assert.equal(outcome.status === 'rejected' && outcome.problem.reason, 'organization_forbidden')
+  })
+
+  it('answers a beacon whose event id holds a NUL as a refusal, never as a database failure', async () => {
+    // The premise first: the database refuses this value outright, so an id
+    // that reached the insert could only fail there, and that failure is the
+    // one the `failed` series exists to report.
+    await assert.rejects(h.admin`SELECT ${'a\u0000b'}::text`, (err: unknown) => {
+      assert.equal(codeOf(err), '22021')
+      return true
+    })
+
+    // Through the site beacon's public route. The answer is a rejection, so
+    // the response and the graph both say the event was refused and nothing
+    // says the database broke.
+    const res = await h.fetch('/v1/site/events', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'https://www.test' },
+      body: JSON.stringify({
+        events: [
+          {
+            id: `nul-${randomUUID()}\u0000`,
+            name: 'site.page_viewed',
+            at: h.clock.now().toISOString(),
+            session: 'a-browsing-session-identifier',
+            payload: { route: 'home', source: 'direct', entry: true },
+          },
+        ],
+      }),
+    })
+    assert.equal(res.status, 207, 'a refused event was not reported as a partial batch')
+    assert.deepEqual(await res.json(), { recorded: 0, duplicates: 0, rejected: 1, failed: 0 })
   })
 
   // -------------------------------------------------------------------------
@@ -735,6 +954,71 @@ describe('the analytics stream', { skip: hasDatabase ? false : 'no Postgres at A
       // retention policy should have: the rows that carry a surrogate go, and
       // the counts computed from them do not.
       assert.deepEqual(await readDaily('2026-04-01', 'environment.created'), rolled)
+    })
+
+    it('retention leaves a recent event alone when an old one sits at the same place in another month', async () => {
+      // The stream is a table per month, and a row's place in its table is
+      // unique only inside that month: the first row written to one month sits
+      // at the same place as the first row written to every other. Retention
+      // chose old rows by place alone, so each old row it found took the row
+      // at the same place in every other month with it, however recent. The
+      // next rollup then recomputed those days from what was left and the
+      // dashboard went down by rows nobody had asked to delete.
+      //
+      // Two months nothing else writes to, created here and dropped again, so
+      // both start empty and their first rows are certain to share a place.
+      await applyPartitions(h.admin, {
+        table: ANALYTICS_EVENTS,
+        now: new Date('2090-01-10T00:00:00Z'),
+        monthsAhead: 1,
+      })
+      const orgId = randomUUID()
+      try {
+        const stale = new Date('2090-01-05T00:00:00Z')
+        const fresh = new Date('2090-02-25T00:00:00Z')
+        for (const occurredAt of [stale, stale, stale, fresh, fresh, fresh]) {
+          const outcome = await record({
+            name: 'environment.created',
+            eventId: randomUUID(),
+            occurredAt,
+            orgId,
+            payload: { runtime_class: 'local' },
+          })
+          assert.equal(outcome.status, 'recorded')
+        }
+        const shared = await h.admin<{ n: string }[]>`
+          SELECT count(*) AS n
+          FROM analytics_events_2090_01 old
+          JOIN analytics_events_2090_02 recent ON recent.ctid = old.ctid`
+        assert.equal(
+          Number(shared[0]!.n),
+          3,
+          'the two months do not hold their rows at the same places, so the retention below proves nothing',
+        )
+
+        // Thirty days back from the last day of February is the end of
+        // January: the January rows are past the window and the February
+        // ones are three days old.
+        const result = await rollUp(h.admin, new FakeClock('2090-02-28T00:00:00Z'), {
+          lookbackDays: 1,
+          retentionDays: 30,
+        })
+        assert.ok(result.pruned >= 3, 'retention did not delete the old rows')
+
+        const left = await h.admin<{ month: string; n: string }[]>`
+          SELECT to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM') AS month, count(*) AS n
+          FROM analytics_events
+          WHERE org_surrogate = ${h.analytics.surrogate(orgId)}
+          GROUP BY 1 ORDER BY 1`
+        assert.deepEqual(
+          left.map((r) => [r.month, Number(r.n)]),
+          [['2090-02', 3]],
+          'retention deleted events that were three days old',
+        )
+      } finally {
+        await h.admin`DROP TABLE IF EXISTS analytics_events_2090_01, analytics_events_2090_02`
+        await h.admin`DELETE FROM analytics_org_facts WHERE org_surrogate = ${h.analytics.surrogate(orgId)}`
+      }
     })
   })
 

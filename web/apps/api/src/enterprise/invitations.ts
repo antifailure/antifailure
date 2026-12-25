@@ -222,7 +222,23 @@ export async function acceptInvitation(
         SELECT i.id, i.org_id, i.role, i.expires_at, i.accepted_at, i.accepted_user_id,
                i.revoked_at, o.name AS org_name
         FROM invitations i JOIN organizations o ON o.id = i.org_id
-        WHERE i.token_hash = ${tokenHash}`)
+        WHERE i.token_hash = ${tokenHash}
+        FOR UPDATE OF i`)
+      // The invitation's row is LOCKED by that read, and the refusals below
+      // mean nothing without it. They used to follow a plain read, so two
+      // accounts opening the same link at the same moment both saw an
+      // invitation nobody had used, both became members, and the record kept
+      // whichever wrote last: one invitation, two people in the organization,
+      // and only one of them accounted for. With the lock the second waits for
+      // the first to commit and then reads what it wrote, so every check here
+      // is made against the row as it now stands. A withdrawal's UPDATE takes
+      // the same lock, so an acceptance queued behind one is told the
+      // invitation was withdrawn instead of failing on invitations_one_outcome.
+      //
+      // OF i, and not the whole join. Locking the organization's row as well
+      // needs an UPDATE policy on organizations, and a transaction with no
+      // tenant matches none: Postgres leaves the row out rather than refusing,
+      // the join comes back empty, and every link reads as not valid.
       const row = rows[0]
       if (!row) {
         throw new InvitationError(

@@ -586,6 +586,22 @@ describe(
       assert.equal(none, null)
     })
 
+    // Without a stored report the check stays unfinished on the pull request, and
+    // the job that made the report has nobody left to tell.
+    for (const [name, markdown] of [
+      ['quotes a zero character', '### Antifailure: it ran\n\nThe page said \u0000.\n'],
+      ['is cut in the middle of an emoji', `${'x'.repeat(59_999)}\ud83d\ude00`],
+    ] as const) {
+      it(`a report that ${name} reaches GitHub`, async () => {
+        const head = sha(name)
+        await deliver('pull_request', pullRequestPayload('opened', 304, head))
+        await deliver('workflow_run', workflowRunPayload('in_progress', head, 5304))
+        const answer = await report((await callbackFor(head, 5304))!, head, ['pass'], markdown)
+        assert.equal(answer.status, 200, JSON.stringify(answer.body))
+        assert.equal(checkFor(head)?.conclusion, 'success')
+      })
+    }
+
     for (const [name, extra, conclusion] of [
       ['load policy failure', { Findings: [{ Level: 'fail', Rule: 'load_regression' }] }, 'failure'],
       ['incomplete load', { Load: { Sent: 0, Unavailable: 'all routes refused' } }, 'action_required'],

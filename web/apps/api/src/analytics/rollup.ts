@@ -213,13 +213,24 @@ async function recomputeDay(admin: postgres.Sql, day: string, name: EventName): 
  * A whole partition older than the window is dropped by the partition manager,
  * which is a catalogue update. This handles the remainder: the partial month at
  * the boundary, and whatever landed in the default partition.
+ *
+ * A ROW IS NAMED BY ITS MONTH AND ITS PLACE, NOT BY ITS PLACE ALONE. The stream
+ * is a table per month, and ctid is a row's place inside one of them: the first
+ * row written to a month has the same ctid as the first row written to every
+ * other. Matching on ctid alone, which is what the partition manager's
+ * pruneDefault can do because it reads a single table, deleted the row at the
+ * same place in every other month along with each old one, however recent.
+ * Nothing failed. The next pass recomputed those days from what was left, and
+ * a dashboard went down by events nobody had asked to delete. tableoid is the
+ * month, so the pair is one row.
  */
 async function prune(admin: postgres.Sql, now: Date, retentionDays: number): Promise<number> {
   const cutoff = new Date(now.getTime() - retentionDays * 86_400_000)
   const deleted = await admin`
     DELETE FROM analytics_events
-    WHERE ctid IN (
-      SELECT ctid FROM analytics_events WHERE occurred_at < ${cutoff.toISOString()}::timestamptz
+    WHERE (tableoid, ctid) IN (
+      SELECT tableoid, ctid FROM analytics_events
+      WHERE occurred_at < ${cutoff.toISOString()}::timestamptz
       LIMIT 20000)`
   return deleted.count ?? 0
 }

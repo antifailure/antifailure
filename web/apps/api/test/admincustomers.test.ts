@@ -280,6 +280,41 @@ describe('support notes and impersonation', { skip: hasDb ? false : 'no Postgres
     )
   })
 
+  test('paging the notes shows every note, including ones the database stamped in one millisecond', async () => {
+    // A note's time is the database's own clock, which counts microseconds.
+    // The cursor went through a JavaScript date, which counts milliseconds, so
+    // it pointed just before the note it was taken from and the next page
+    // began after every other note in that millisecond. On a page that is
+    // evidence, a note that is never shown is the worse failure.
+    //
+    // Bound as text and cast in the statement, because this suite's own client
+    // would round a timestamp parameter to the millisecond on the way in.
+    const subject = await seedOrg(h.admin, 'paged-notes')
+    const bodies = ['written first', 'written second', 'written third']
+    for (const [i, body] of bodies.entries()) {
+      await h.admin`
+        INSERT INTO admin_notes (subject_type, subject_id, body, author_label, created_at)
+        VALUES ('organization', ${subject.orgId}::uuid, ${body}, 'seed@example.test',
+                ${`2026-03-01 10:00:00.000${1 + i * 4}00+00`}::text::timestamptz)`
+    }
+
+    const { caller } = await callerFor('support')
+    const seen: string[] = []
+    let cursor: string | null = null
+    for (let guard = 0; guard < 6; guard++) {
+      const page = await caller.admin.customers.notes.list({
+        subjectType: 'organization',
+        subjectId: subject.orgId,
+        limit: 1,
+        cursor,
+      })
+      seen.push(...page.rows.map((n) => n.body))
+      cursor = page.nextCursor
+      if (cursor === null) break
+    }
+    assert.deepEqual(seen, bodies.slice().reverse(), 'a note inside the same millisecond was never shown')
+  })
+
   test('a note about a customer is NOT copied into that customer\'s audit log', async () => {
     // 0023 says it in the table's own comment and backs it by giving the
     // application no grant at all: an operator's note about a customer is not
