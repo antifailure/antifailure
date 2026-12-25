@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/explore"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/security"
@@ -20,6 +22,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/security/ssrf"
 	"github.com/antifailure/antifailure/engine/internal/supply"
 	"github.com/antifailure/antifailure/engine/pkg/edition"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 // fakeReader stands in for the orchestrator: it hands the collector a profile
@@ -29,6 +32,7 @@ type fakeReader struct {
 	profile        *change.Profile
 	changeErr      error
 	messages       []local.Message
+	messagesErr    error
 	depFiles       []change.File
 	depErr         error
 	changed        bool
@@ -58,7 +62,7 @@ func (f *fakeReader) Change(context.Context, env.ChangeOptions) (*change.Profile
 
 func (f *fakeReader) Messages(context.Context, int) ([]local.Message, error) {
 	f.messagesCalled = true
-	return f.messages, nil
+	return f.messages, f.messagesErr
 }
 
 func (f *fakeReader) DependencyFiles(context.Context, env.ChangeOptions) ([]change.File, error) {
@@ -106,7 +110,7 @@ func (f *spyFamily) Probe(_ context.Context, in security.Input) ([]report.Findin
 }
 
 func testEnv() *Env {
-	return &Env{Clock: clock.New(), Getenv: func(string) string { return "" }}
+	return &Env{Clock: clock.New(), Getenv: func(string) string { return "" }, Redactor: redact.New()}
 }
 
 // codeProfile touched one code endpoint, which routes the code families.
@@ -505,10 +509,11 @@ func TestSecurityFindings_SameCommitBaselineIsANoteNotAComparison(t *testing.T) 
 }
 
 // A base twin that could not be measured, it would not come up, its workflows
-// did not run, its logs could not be read, is a fact about our tooling: a note,
-// and the comparison fails closed to no baseline. It must never redden the change
-// and must never invent a base of zero.
-func TestSecurityFindings_UnmeasurableBaselineFailsClosedToANote(t *testing.T) {
+// did not run, its logs could not be read, is a fact about our tooling. The
+// comparison fails closed to no baseline and the run says that it has no answer,
+// as a warning. It must never redden the change and must never invent a base of
+// zero.
+func TestSecurityFindings_UnmeasurableBaselineFailsClosedToAGap(t *testing.T) {
 	reg := security.NewRegistry()
 	reg.Register(sideeffect.New())
 	run := report.Run{URL: "http://twin.local", Golden: "golden-abc"}
@@ -521,10 +526,12 @@ func TestSecurityFindings_UnmeasurableBaselineFailsClosedToANote(t *testing.T) {
 	got := securityFindings(context.Background(), testEnv(), reader,
 		reg, report.Configure(nil), &run, nil, nil, "", "runner.js", time.Hour)
 
-	require.Empty(t, got, "an unmeasurable base leaves the comparison unmade rather than diffing against zero")
-	require.Len(t, run.Notes, 1)
-	require.Contains(t, run.Notes[0], "baseline could not be measured")
-	require.Contains(t, run.Notes[0], "the daemon refused", "the note carries the underlying reason")
+	require.Len(t, got, 1)
+	require.Equal(t, ruleNotCompared, got[0].Rule, "an unmeasurable base leaves the comparison unmade rather than diffing against zero")
+	require.Equal(t, report.LevelWarn, got[0].Level)
+	require.True(t, got[0].FromPage, "it quotes an error, which is written as text")
+	require.Contains(t, got[0].Detail, "the base could not be measured")
+	require.Contains(t, got[0].Detail, "the daemon refused", "it carries the underlying reason")
 }
 
 // A base env that came up and was not torn down is the leak this product exists
@@ -607,4 +614,145 @@ func TestSecurityFindings_CodeOnlyChangeDoesNotReadTheDependencyDiff(t *testing.
 		reg, report.Configure(nil), &run, nil, nil, "", "", 0)
 
 	require.False(t, reader.depCalled, "a code-only change must not trigger a dependency-diff read")
+}
+
+// Both sides have to be put through the same steps. Which side did less decides
+// what more mail from the change means.
+func TestSecurityFindings_StepsThatRanOnOneSideOnly(t *testing.T) {
+	m := &schema.Manifest{Security: &schema.Security{Access: &schema.SecurityAccess{Objects: []schema.AccessObject{{ID: "1"}}}}}
+	pass := func(verdict string) *report.Exploration {
+		x := explore.Exploration{Name: "the pass"}
+		x.Outcome.Verdict = verdict
+		return &report.Exploration{Declared: []string{"g"}, Results: []explore.Exploration{x}}
+	}
+	ok, blocked := pass("pass"), pass("blocked")
+	trace := func(attempt string) string { return "/art/sign-in-" + attempt + ".trace.zip" }
+	workflow := func(verdict, trace string) []report.Workflow {
+		return []report.Workflow{{Name: "sign-in", Verdict: verdict, Trace: trace}}
+	}
+	result := func(verdict, trace string) []env.WorkflowResult {
+		w := env.WorkflowResult{Workflow: "sign-in"}
+		w.Outcome.Verdict, w.Evidence.Trace = verdict, trace
+		return []env.WorkflowResult{w}
+	}
+	once, onceBase := workflow("pass", trace("1")), result("pass", trace("1"))
+	const same, more = 1, 2
+
+	for name, tc := range map[string]struct {
+		explored, probed *report.Exploration
+		change           []report.Workflow
+		base             []env.WorkflowResult
+		baseErr, readErr error
+		sent             int
+		ignored          bool
+		want             string // "increase", "both", "" or what the gap says
+	}{
+		"nothing failed, one more":  {explored: ok, probed: ok, change: once, base: onceBase, sent: more, want: "increase"},
+		"nothing failed, the same":  {explored: ok, probed: ok, change: once, base: onceBase, sent: same},
+		"no traces, as a terminal":  {explored: ok, probed: ok, change: workflow("pass", ""), base: result("pass", ""), sent: more, want: "increase"},
+		"a model answered on both":  {explored: ok, probed: ok, change: workflow("unverified", trace("2")), base: result("unverified", trace("2")), sent: more, want: "increase"},
+		"change missed, one more":   {explored: ok, change: once, base: onceBase, sent: more, want: "both"},
+		"change missed, the same":   {explored: ok, change: once, base: onceBase, sent: same, want: "the access check did not run on this change: it returned nothing"},
+		"change probe blocked":      {explored: ok, probed: blocked, change: once, base: onceBase, sent: same, want: "the access check did not run on this change: the pass was blocked"},
+		"change goal blocked":       {explored: blocked, probed: ok, change: once, base: onceBase, sent: same, want: "the exploration did not run on this change: the pass was blocked"},
+		"change workflow missing":   {explored: ok, probed: ok, base: onceBase, sent: same, want: "workflow sign-in did not finish on this change"},
+		"change workflow failed":    {explored: ok, probed: ok, change: workflow("fail", trace("1")), base: onceBase, sent: more, want: "both"},
+		"it failed twice":           {explored: ok, probed: ok, change: workflow("fail", trace("2")), base: onceBase, sent: more, want: "workflow sign-in was tried again on this change"},
+		"change mail unread":        {explored: ok, probed: ok, change: once, base: onceBase, readErr: errors.New("no sidecar"), want: "what the change sent could not be read"},
+		"base missed, one more":     {explored: ok, probed: ok, change: once, baseErr: errors.New("the access probe: it returned nothing"), sent: more, want: "the access probe: it returned nothing"},
+		"both missed, one more":     {explored: ok, change: once, baseErr: errors.New("the access probe: runner exited 1"), sent: more, want: "runner exited 1; the access check did not run on this change"},
+		"base workflow missing":     {explored: ok, probed: ok, change: once, sent: more, want: "workflow sign-in did not finish on the base"},
+		"base workflow blocked":     {explored: ok, probed: ok, change: once, base: result("blocked", trace("1")), sent: more, want: "workflow sign-in did not finish on the base"},
+		"change retried, one more":  {explored: ok, probed: ok, change: workflow("flaky", trace("2")), base: onceBase, sent: more, want: "workflow sign-in was tried again on this change"},
+		"change passed on a retry":  {explored: ok, probed: ok, change: workflow("pass", trace("2")), base: onceBase, sent: more, want: "workflow sign-in was tried again on this change"},
+		"base retried, one more":    {explored: ok, probed: ok, change: once, base: result("flaky", trace("2")), sent: more, want: "both"},
+		"base retried, the same":    {explored: ok, probed: ok, change: once, base: result("flaky", trace("2")), sent: same, want: "workflow sign-in was tried again on the base branch"},
+		"attempt cannot be read":    {explored: ok, probed: ok, change: workflow("pass", "/art/other.zip"), base: result("pass", "/art/other.zip"), sent: more, want: "was tried again on this change"},
+		"the project turned it off": {explored: ok, change: once, base: onceBase, sent: same, ignored: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reg := security.NewRegistry()
+			reg.Register(sideeffect.New())
+			run := report.Run{URL: "http://twin.local", Golden: "g", Exploration: tc.explored, AccessProbe: tc.probed, Workflows: tc.change}
+			reader := &fakeReader{
+				profile: codeProfile(), messages: make([]local.Message, tc.sent), messagesErr: tc.readErr,
+				baselineTwin: &env.BaselineTwin{Messages: []local.Message{{Kind: "email"}}, Workflows: tc.base, TornDown: true},
+				baselineErr:  tc.baseErr,
+			}
+			for i := range reader.messages {
+				reader.messages[i].Kind = "email"
+			}
+			policy := report.Configure(nil)
+			if tc.ignored {
+				policy.Security = map[report.PolicyKey]report.Level{sideeffect.RuleExternalCall: report.LevelIgnore}
+			}
+			got := securityFindings(context.Background(), testEnv(), reader,
+				reg, policy, &run, m, []local.Decision{}, "", "runner.js", time.Hour)
+			require.True(t, reader.baselineCalled, "the base is built whatever the change did")
+			switch tc.want {
+			case "":
+				require.Empty(t, got)
+			case "increase":
+				require.Len(t, got, 1)
+				require.Equal(t, string(sideeffect.RuleExternalCall), got[0].Rule)
+				require.Equal(t, 1, got[0].Count)
+			case "both":
+				require.Len(t, got, 2)
+				require.Equal(t, string(sideeffect.RuleExternalCall), got[0].Rule)
+				require.Equal(t, 1, got[0].Count)
+				require.Equal(t, ruleNotCompared, got[1].Rule, "one class says nothing about the others")
+				require.Contains(t, got[1].Detail, "not show here: cloud create, payment, queue publish, refund, sms, webhook.")
+			default:
+				require.Len(t, got, 1)
+				require.Equal(t, ruleNotCompared, got[0].Rule)
+				require.True(t, got[0].NotChecked)
+				require.Contains(t, got[0].Detail, "cloud create, email, payment,")
+				require.Contains(t, got[0].Detail, tc.want)
+				run.Findings = got
+				require.NotEqual(t, report.VerdictPass, run.Verdict(), "a gap changes the answer")
+			}
+		})
+	}
+}
+
+// The first line of the report is what a person merges on.
+func TestSecurityFindings_AComparisonWithNoAnswerIsNotReadyToMerge(t *testing.T) {
+	answer := func(baseErr error) string {
+		reg := security.NewRegistry()
+		reg.Register(sideeffect.New())
+		run := report.Run{URL: "http://twin.local", Golden: "g", Declared: 1,
+			Workflows: []report.Workflow{{Name: "sign-in", Verdict: report.VerdictPass, Trace: "/art/sign-in-1.trace.zip"}}}
+		base := env.WorkflowResult{Workflow: "sign-in"}
+		base.Outcome.Verdict, base.Evidence.Trace = report.VerdictPass, "/art/sign-in-1.trace.zip"
+		reader := &fakeReader{profile: codeProfile(), baselineErr: baseErr,
+			baselineTwin: &env.BaselineTwin{Workflows: []env.WorkflowResult{base}, TornDown: true}}
+		run.Findings = securityFindings(context.Background(), testEnv(), reader,
+			reg, report.Configure(nil), &run, nil, []local.Decision{}, "", "runner.js", time.Hour)
+		first, _, _ := strings.Cut(run.Markdown(), "\n\n")
+		return first
+	}
+	require.Contains(t, answer(nil), "Ready to merge", "the control: nothing is missing")
+	require.NotContains(t, answer(errors.New("the daemon refused")), "Ready to merge")
+	require.Contains(t, answer(errors.New("the daemon refused")), "Could not tell")
+}
+
+// A project that set the comparison to fail does not get past it because the
+// comparison was impossible.
+func TestSecurityFindings_AGapHasTheLevelOfTheComparison(t *testing.T) {
+	for _, level := range []report.Level{report.LevelFail, report.LevelWarn} {
+		reg := security.NewRegistry()
+		reg.Register(sideeffect.New())
+		e := testEnv()
+		require.True(t, e.Redactor.Register("hunter2-hunter2"))
+		run := report.Run{URL: "http://twin.local", Golden: "g"}
+		policy := report.Configure(nil)
+		policy.Security = map[report.PolicyKey]report.Level{sideeffect.RuleExternalCall: level}
+		got := securityFindings(context.Background(), e, &fakeReader{profile: codeProfile(), baselineErr: errors.New("refused hunter2-hunter2")},
+			reg, policy, &run, nil, []local.Decision{}, "", "runner.js", time.Hour)
+		require.Len(t, got, 1)
+		require.Equal(t, level, got[0].Level)
+		require.NotContains(t, got[0].Detail, "hunter2")
+		run.Findings = got
+		require.Equal(t, level == report.LevelFail, run.Verdict() == report.VerdictFail)
+	}
 }

@@ -125,6 +125,8 @@ func (family) Keys() []security.KeySpec {
 type stream struct {
 	name string
 	text string
+	// persona is who the goal it was read in was run as, empty when unknown.
+	persona string
 }
 
 // secretDetectors and piiDetectors are the verify detectors each key scans for.
@@ -173,7 +175,9 @@ func (f family) Probe(_ context.Context, in security.Input) ([]report.Finding, e
 		}
 		seen[dedupe] = true
 		out = append(out, report.Finding{
-			Rule: string(key), Level: level, Where: streamName,
+			// The goal and the kind of data are the project's own words, so they
+			// are written as text.
+			FromPage: true, Rule: string(key), Level: level, Where: streamName,
 			Title: titleFor(key), Detail: detail, Fix: fix,
 		})
 	}
@@ -196,8 +200,20 @@ func (f family) Probe(_ context.Context, in security.Input) ([]report.Finding, e
 					"Find where "+s.name+" renders the value and stop it reaching the client. "+
 						"The value itself is not printed here; it lives in the copy of production.")
 			case KindPII:
-				emit(KeyPII, piiLevel, s.name, "canary:pii",
-					"A value planted in the twin as personal data was found in "+s.name+".",
+				// Somebody reading what is theirs is the application working.
+				// This is excused only when the run also saw everybody else be
+				// refused the object it belongs to.
+				// Personal data only, because a page never has to carry a
+				// secret, whoever is reading it.
+				if c.OwnerOnly && c.Owner != "" && c.Owner == s.persona {
+					continue
+				}
+				what := "A value planted in the twin as personal data"
+				if c.ObjectClass != "" {
+					what += " (" + c.ObjectClass + ")"
+				}
+				emit(KeyPII, piiLevel, s.name, "canary:pii:"+c.ObjectClass,
+					what+" was found in "+s.name+".",
 					"Find where "+s.name+" renders the value and remove it or mask it before it reaches the client.")
 			}
 		}
@@ -239,15 +255,34 @@ func evidenceStreams(e security.Evidence) []stream {
 		if dom == "" {
 			continue
 		}
-		streams = append(streams, stream{name: fmt.Sprintf("a rendered page (#%d)", i+1), text: dom})
+		streams = append(streams, streamOf("a rendered page", i, dom, e.DOMBy))
 	}
 	for i, body := range e.Responses {
 		if body == "" {
 			continue
 		}
-		streams = append(streams, stream{name: fmt.Sprintf("a response body (#%d)", i+1), text: body})
+		streams = append(streams, streamOf("a response body", i, body, e.ResponsesBy))
 	}
 	return streams
+}
+
+// streamOf names one page or response by the goal it was read in and who read
+// it, which a developer can go and look at. A position in the whole run says
+// nothing.
+func streamOf(what string, i int, text string, by []security.Reader) stream {
+	var r security.Reader
+	if i < len(by) {
+		r = by[i]
+	}
+	where := fmt.Sprintf("#%d", i+1)
+	if r.Goal != "" {
+		where = fmt.Sprintf("#%d of the goal %s", r.Number, r.Goal)
+	}
+	reader := "reader unknown"
+	if r.Persona != "" {
+		reader = "read as " + r.Persona
+	}
+	return stream{name: fmt.Sprintf("%s (%s, %s)", what, where, reader), text: text, persona: r.Persona}
 }
 
 func titleFor(key report.PolicyKey) string {

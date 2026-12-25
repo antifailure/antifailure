@@ -208,3 +208,24 @@ func checkNames(cs []change.Check) []string {
 	}
 	return out
 }
+
+// Exactly one extra email, with both sides driven the same way, is an email the
+// change sends.
+func TestProbe_OneExtraEmailIsReported(t *testing.T) {
+	mail := func(n int) []local.Message {
+		out := make([]local.Message, n)
+		for i := range out {
+			out[i].Kind = "email"
+		}
+		return out
+	}
+	found := func(change, base int) []report.Finding {
+		fs, err := New().Probe(context.Background(), security.Input{Policy: policy(report.LevelFail, report.LevelFail)}.
+			WithRunArtifacts(security.RunArtifacts{Messages: mail(change), Baseline: &security.Baseline{Messages: mail(base)}}))
+		require.NoError(t, err)
+		return fs
+	}
+	require.Empty(t, found(26, 26))
+	require.Len(t, found(27, 26), 1)
+	require.Equal(t, 1, found(27, 26)[0].Count)
+}

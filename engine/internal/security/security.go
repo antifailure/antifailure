@@ -174,6 +174,16 @@ type Canary struct {
 	Tenant string
 	Kind   string
 	Value  string
+	// Owner is the manifest persona the object belongs to. Empty when the owner
+	// is not a persona, and then no reader is the owner.
+	Owner string
+	// OwnerOnly is that this run saw the owner get the object with its value,
+	// and every other account and nobody be refused it, while a stranger read
+	// the public pages. Without it the owner is not excused either.
+	OwnerOnly bool
+	// ObjectClass is the manifest's label for the object and never a value, so a
+	// finding can say what was handed over.
+	ObjectClass string
 }
 
 // NewGoldenView builds a view over a set of planted tokens.

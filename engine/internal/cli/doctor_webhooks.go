@@ -26,8 +26,8 @@ type webhookRouting struct {
 	// outbound rule is not mistaken for a configured inbound one.
 	Outbound bool
 	// RouteState is what the application's code says about Routed: routeFound,
-	// routeMissing or routeUnchecked. It is empty when the route was not asked
-	// about, which is every provider with no webhook_path.
+	// routeMissing, routeUnchecked or routeUnclear. It is empty when the route
+	// was not asked about, which is every provider with no webhook_path.
 	RouteState string
 }
 
