@@ -174,6 +174,8 @@ func TestReadFrom_TheEndOfALineIsNotADifference(t *testing.T) {
 	require.True(t, read("select 2;\r\n").Edited)
 	require.True(t, read("select 1;").Edited)
 
+	// Git on Windows writes LF into the commit, and then this one has no change.
+	b.git("config", "core.autocrlf", "false")
 	b.put("db/old/1.sql", "select 1;\r\n")
 	b.commitAll()
 	at = checkedOut(context.Background(), b.root)
