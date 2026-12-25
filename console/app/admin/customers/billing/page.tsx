@@ -36,6 +36,7 @@ import {
   type AdminOperation,
   type AdminSubscription,
 } from "@/lib/admin-money";
+import { minorUnitHint } from "@/lib/minor-units";
 import type { ApiError } from "@/lib/api";
 
 /**
@@ -600,7 +601,7 @@ function Charges({
                       label: "Amount in minor units",
                       kind: "number",
                       initial: "",
-                      hint: `Leave it empty to refund the whole charge, ${money(ch.amount, ch.currency)}. In minor units, so ${ch.currency.toUpperCase()} 1.00 is 100.`,
+                      hint: `Leave it empty to refund the whole charge, ${money(ch.amount, ch.currency)}. In minor units, so ${minorUnitHint(ch.currency)}.`,
                     },
                     {
                       name: "category",
@@ -756,7 +757,7 @@ function CreditCard({ data, reload }: { data: AdminBilling; reload: () => void }
               label: "Amount in minor units",
               kind: "number",
               initial: "",
-              hint: `In minor units, so ${currency.toUpperCase()} 1.00 is 100. The currency is the customer's own and is not chosen here.`,
+              hint: `In minor units, so ${minorUnitHint(currency)}. The currency is the customer's own and is not chosen here.`,
             },
           ]}
           onDone={reload}

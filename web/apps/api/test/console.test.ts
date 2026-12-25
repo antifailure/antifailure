@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { available, seedOrg, signInAs, startApi, type ApiHarness, type Org } from './harness.ts'
 import { Keyring } from '../src/providers/seal.ts'
+import { hasUnstorableText } from '../src/trpc.ts'
 
 /**
  * A stand-in for the export.
@@ -399,6 +400,65 @@ describe('provider keys from a browser', { skip: ok ? false : 'no Postgres at AF
       })
       assert.equal(res.status, 400, `${JSON.stringify(body)} should not have set a cap`)
     }
+  })
+
+  test('a cap larger than the column holds is refused in words, and the largest one is kept', async () => {
+    const o = await as('owner')
+    const put = (capUsd: unknown) => {
+      h.clock.advance(60_000)
+      return h.fetch('/console/api/providers/anthropic/budget', {
+        method: 'PUT',
+        headers: { cookie: o.cookie, 'x-antifailure-csrf': o.csrfToken, 'content-type': 'application/json' },
+        body: JSON.stringify({ capUsd }),
+      })
+    }
+    for (const cap of [100_000_000, 9_999_999_999, '1e30']) {
+      const res = await put(cap)
+      assert.equal(res.status, 400, `${cap} was not refused`)
+      assert.match(((await res.json()) as { error: string }).error, /largest cap is 99,999,999 US dollars/)
+    }
+    const kept = await put(99_999_999)
+    assert.equal(kept.status, 200)
+    assert.equal(((await kept.json()) as { capUsd: number }).capUsd, 99_999_999)
+  })
+
+  test('a text no column can hold is answered in words, in a read, in a write and in a stored document', async () => {
+    const o = await as('owner')
+    const write = (path: string, input: unknown, signedIn = true) => {
+      h.clock.advance(60_000)
+      return h.fetch(`/trpc/${path}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...(signedIn ? { cookie: o.cookie, 'x-antifailure-csrf': o.csrfToken } : {}),
+        },
+        body: JSON.stringify(input),
+      })
+    }
+    const read = await h.fetch(
+      `/trpc/network.effective?input=${encodeURIComponent(JSON.stringify({ repository: 'a\u0000b' }))}`,
+      { headers: { cookie: o.cookie } },
+    )
+    assert.equal(read.status, 400)
+    assert.match(await read.text(), /no text here can hold/)
+    // A name goes into a text column and, with the audit entry, into a document.
+    // Half an emoji is refused by the second only.
+    for (const name of ['a\u0000b', 'Paid \ud83d']) {
+      const res = await write('org.setBillingContact', { email: 'billing@example.com', name })
+      assert.equal(res.status, 400, JSON.stringify(name))
+      assert.match(await res.text(), /no text here can hold/)
+    }
+    // Who is asking comes first: what was sent is not looked at for somebody
+    // who is not signed in.
+    const stranger = await write('org.setBillingContact', { email: 'billing@example.com', name: 'a\u0000b' }, false)
+    assert.equal(stranger.status, 401)
+  })
+
+  test('a text no column can hold is found in a key, in a list and at any depth, and other text is left alone', () => {
+    let deep: unknown = 'a\u0000'
+    for (let i = 0; i < 200_000; i++) deep = [deep]
+    for (const v of ['\u0000', '\ud83d', { 'a\u0000': 1 }, [1, { b: ['x\ude00'] }], deep]) assert.equal(hasUnstorableText(v), true)
+    for (const v of ['', 'a\n\u0001', '\ud83d\ude00', null, undefined, 0, { a: [true, 'b'] }]) assert.equal(hasUnstorableText(v), false)
   })
 
   test('a cap of zero can still be asked for on purpose', async () => {

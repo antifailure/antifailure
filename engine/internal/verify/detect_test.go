@@ -314,3 +314,36 @@ func TestReport_CleanStillMeansCleanWhenNothingWasSkipped(t *testing.T) {
 		Findings: []verify.Finding{{Detector: "email", Table: "customers", Column: "email"}},
 	}.Clean())
 }
+
+// A page that says what a key looks like holds no key.
+func TestDetectors_AKeysPrefixInAHintIsNotAKey(t *testing.T) {
+	d := detector(t, "credential")
+	ant, live := "sk"+"-ant-", "sk"+"_live_"
+	for _, hint := range []string{
+		`<input name="key" placeholder="` + ant + `..." autocomplete="off" spellcheck="false">`,
+		"An Anthropic key starts with " + ant + ". Check you have not pasted the OpenAI one.",
+		"Use a key that starts with " + live + " in production and not in a test.",
+		`{"placeholder":"` + live + `...","help":"Copy it from the dashboard of your provider."}`,
+	} {
+		require.False(t, d.Match(hint), hint)
+	}
+}
+
+// What is left of the rule still finds a key wherever it stands, whatever a key
+// of that kind is made of.
+func TestDetectors_AKeyIsFoundBehindAHintAndWithEveryCharacterAKeyHas(t *testing.T) {
+	d := detector(t, "credential")
+	for _, held := range []string{
+		`placeholder="` + "sk" + `-ant-..." value="` + "sk" + `-ant-api03-Zk3xQ9-wLr_7TnBv2"`,
+		`{"token":"` + "dp" + `.st.prd.a8Kd02LmQz71VbXc"}`,
+		"wh" + "sec_MfKQ9r8+KYqrTw/UPD8ILPZI",
+		"xo" + "xb-123456789012-abcdefGHIJ",
+		`{"secret":"` + "wh" + `sec_MfKQ9\/8GKY\u002bTw\/PD8ILPZI"}`,
+		"secret=" + "wh" + "sec_MfKQ9%2F8GKY%2BTw%2FPD8ILPZI",
+		"<td>" + "wh" + "sec_MfKQ9&#x2F;8GKY&#43;Tw&#47;PD8ILPZI</td>",
+		"S" + "G.ngeVfQFYQlKU0ufo8x5d1A.TwL2iGABf9DHoTf09k",
+		"AK" + "IA" + "IOSFODNN7EXAMPLE",
+	} {
+		require.True(t, d.Match(held), held)
+	}
+}

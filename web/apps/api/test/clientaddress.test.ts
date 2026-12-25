@@ -100,6 +100,30 @@ describe('which X-Forwarded-For entry is the client', () => {
     assert.equal(clientIP('999.999.999.999, 198.51.100.4'), '198.51.100.4')
   })
 
+  it('reads an IPv4 client that a dual stack proxy wrote in IPv6 form', () => {
+    // A proxy listening on one socket for both families reports an IPv4 peer
+    // as ::ffff:a.b.c.d, and that is what it appends. That form is an
+    // address, so each IPv4 visitor behind such a proxy keeps a bucket of its
+    // own and its session records where it came from.
+    assert.equal(clientAddress('10.0.0.1, ::ffff:198.51.100.4'), '::ffff:198.51.100.4')
+    assert.equal(clientAddress('[::ffff:198.51.100.4]:443'), '::ffff:198.51.100.4')
+    assert.equal(clientIP('::ffff:198.51.100.4'), '::ffff:198.51.100.4')
+    assert.notEqual(clientIP('::ffff:198.51.100.4'), clientIP('::ffff:198.51.100.5'))
+    // The NAT64 spelling is the same case one network over.
+    assert.equal(clientAddress('64:ff9b::198.51.100.4'), '64:ff9b::198.51.100.4')
+  })
+
+  it('refuses hex and colons that are not an address, because the inet column would', () => {
+    // The other direction. These were let through as IPv6 on their shape, and
+    // Postgres refuses each of them with a 22P02, which is a 500 on the sign-in
+    // that tried to record it. A scoped address names an interface on the
+    // machine that wrote it, which is never where a client is.
+    for (const entry of ['dead:beef', ':', '::::', '1:2:3', 'fe80::1%eth0']) {
+      assert.equal(clientAddress(entry), undefined, `${entry} was read as an address`)
+      assert.equal(clientIP(entry), 'unknown')
+    }
+  })
+
   it('puts a header that is only garbage in the shared unknown bucket, never in its own', () => {
     // The limiter half of the old defect: clientIP was "deliberately NOT
     // validated", so a caller who could reach the process without a proxy in
@@ -233,6 +257,23 @@ describe(
       assert.equal(statuses[AUTH_BURST], 429, 'garbage bought a fresh bucket per request')
       const [direct] = await knock(h, '/auth/github', 1, () => null)
       assert.equal(direct, 429, 'a request with no header did not share the unknown bucket')
+    })
+
+    it('gives an IPv4 client written in IPv6 form a bucket of its own', async () => {
+      // Through the server, because the unit above says what the parser
+      // returns and this says who gets refused. Run after the test above on
+      // purpose: the unknown bucket is empty by now, so a client that still
+      // lands in it is refused on its first request.
+      const client = (n: number) => `10.0.0.1, ::ffff:203.0.113.${n}`
+      const statuses = await knock(h, '/auth/github', AUTH_BURST + 1, () => client(7))
+      assert.deepEqual(
+        statuses.slice(0, AUTH_BURST),
+        new Array(AUTH_BURST).fill(302),
+        'an IPv4 client behind a dual stack proxy did not get a bucket of its own',
+      )
+      assert.equal(statuses[AUTH_BURST], 429, 'the client itself was not limited')
+      const [other] = await knock(h, '/auth/github', 1, () => client(8))
+      assert.equal(other, 302, 'two IPv4 clients behind a dual stack proxy shared one bucket')
     })
 
     it('limits a caller who sends a new user agent on every request', async () => {

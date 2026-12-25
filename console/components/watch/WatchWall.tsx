@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui";
 import { useLiveAgents, type LiveSource, type Connection } from "@/lib/live-client";
 import { statusChipTone, statusChipLabel, type AgentView } from "@/lib/live";
+import { wallTakesKey } from "@/lib/watch-keys";
 import { AgentPane } from "./panes";
 
 const CONNECTION_TONE: Record<Connection, "pass" | "fail" | "warn" | "neutral"> = {
@@ -56,6 +57,20 @@ export function WatchWall({ source, boundaryNote }: { source: LiveSource; bounda
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      const target = e.target instanceof Element ? e.target : null;
+      const takes = wallTakesKey({
+        key: e.key,
+        altKey: e.altKey,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        defaultPrevented: e.defaultPrevented,
+        fromField:
+          target !== null &&
+          (target.closest("input, textarea, select") !== null ||
+            (target instanceof HTMLElement && target.isContentEditable)),
+        fromDialog: target !== null && target.closest("dialog[open]") !== null,
+      });
+      if (!takes) return;
       if (e.key === "Escape") {
         setFocusId(null);
         return;

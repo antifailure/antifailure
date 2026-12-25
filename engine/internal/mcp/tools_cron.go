@@ -100,6 +100,9 @@ type cronFiredResult struct {
 	// words, bounded and neutralised like any other untrusted text.
 	Response      string `json:"application_response,omitempty"`
 	UntrustedNote string `json:"untrusted_content_note,omitempty"`
+	// RedirectsTo is where a 3xx leads: a path of the application, or words for
+	// an address that is not shown.
+	RedirectsTo string `json:"redirects_to,omitempty"`
 }
 
 func newFireScheduledRouteTool(p *Project, fire fireCron) *Tool {
@@ -166,7 +169,7 @@ func newFireScheduledRouteTool(p *Project, fire fireCron) *Tool {
 
 			out := cronFiredResult{
 				Kind: "scheduled_route_fired", Method: run.Job.Method, Status: run.Status,
-				URL: safeHostURL(run.URL),
+				URL: safeHostURL(run.URL), RedirectsTo: safeText(run.RedirectsTo, 200),
 			}
 			out.Name, _ = safeIdentifier(run.Job.Name)
 			out.Path = safeText(run.Job.Path, 200)
@@ -183,8 +186,11 @@ func newFireScheduledRouteTool(p *Project, fire fireCron) *Tool {
 					"does in response has happened.", out.Name, orNotRecorded(out.Service), run.Status)
 			} else {
 				out.Summary = fmt.Sprintf("%s was called on %s and the route answered %d, which is not "+
-					"what was asked for: %s. The response below is where it says why.",
-					out.Name, orNotRecorded(out.Service), run.Status, safeText(problem, 200))
+					"what was asked for: %s.",
+					out.Name, orNotRecorded(out.Service), run.Status, safeText(problem, 700))
+				if out.Response != "" {
+					out.Summary += " The response below is where it says why."
+				}
 			}
 			return out, nil
 		},

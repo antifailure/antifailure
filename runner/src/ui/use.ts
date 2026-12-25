@@ -12,6 +12,7 @@ import { find, judged, pressJudged } from './control.ts';
 import { fillForm, readState, settle, turnedDown } from './conditions.ts';
 import { goTo, look, place, take, template, type FlowState } from './map.ts';
 import { listControls, type Watched } from './sweep.ts';
+import { alike, undone } from './reload.ts';
 import type { OpenOptions, Reading, UIKind, UIObservation } from './types.ts';
 import { UI_KINDS } from './types.ts';
 import { newLines, saysFailure, saysLoading, saysRefused, saysSuccess, saysWhatIsMissing } from './words.ts';
@@ -293,25 +294,36 @@ export async function use(o: UseRun): Promise<Reading> {
     // Walked one step at a time, because the page to report is the one the
     // control is on and not the address it leads to.
     const p = await o.open();
-    let r: { from: string; before: Shown; after: Shown; status: number; drawn: boolean };
+    let r: { from: string; before: Shown; after: Shown; status: number; drawn: boolean; lost: ReturnType<typeof undone> };
     try {
       const read = async (): Promise<Shown> => { const seen = await look(p.pw); return { url: seen.url, title: seen.title, place: place(seen) }; };
       await p.pw.goto(o.state.start, { waitUntil: 'load', timeout: 30_000 }); await settle(p.pw);
       for (const a of o.state.path.slice(0, -1)) await take(p.pw, a, o.seed);
-      const from = p.pw.url(); await p.pw.evaluate(() => { (window as unknown as { __afSame: boolean }).__afSame = true; });
+      const from = p.pw.url(); const words = () => p.pw.evaluate(() => document.body?.innerText ?? '').catch(() => ''); const first = await words(); const was = (await read()).title; await p.pw.evaluate(() => { (window as unknown as { __afSame: boolean }).__afSame = true; });
       await take(p.pw, o.state.path.at(-1)!, o.seed);
       const drawn = await p.pw.evaluate(() => (window as unknown as { __afSame?: boolean }).__afSame === true);
-      const before = await read();
+      let before = await read();
       if (before.place !== o.state.place) return;
+      // Some applications write the title a moment after the page.
+      for (const until = Date.now() + 1_500; before.title === was && Date.now() < until;) { await p.pw.waitForTimeout(150); before = await read(); }
+      const step = await words();
       const status = (await p.pw.reload({ waitUntil: 'load' }))?.status() ?? 0; await settle(p.pw);
-      r = { from, before, after: await read(), status, drawn };
+      // Given time, because a page may be drawn from an answer that comes late.
+      let lost = undone(first, step, await words());
+      for (const until = Date.now() + 5_000; lost && status < 400 && Date.now() < until;) { await p.pw.waitForTimeout(250); lost = undone(first, step, await words()); }
+      r = { from, before, after: await read(), status, drawn, lost };
     } finally { await p.close(); }
     const [here, from] = [new URL(r.before.url), new URL(r.from)]; const name = o.state.path.at(-1)!.name;
     if (r.status >= 400 && !r.drawn) add('dead_link', name, `"${name}" leads to ${here.pathname}, which answers ${r.status}.`, 'Point it at a page that exists, or take it away.', { status: r.status }, 'high', r.from);
     else if (r.status >= 400) add('lost_on_reload', name, `"${name}" leads to ${here.pathname}, and opening that address again answers ${r.status}. A bookmark, a shared link and a refresh all break.`, 'Serve the application for every address it puts in the bar.', { status: r.status }, 'high', r.from);
     // Only an address the page chose to change can be held to what it shows. A
     // dialog that leaves the address alone may close on a reload.
-    else if (here.pathname + here.search !== from.pathname + from.search && r.before.title !== r.after.title) add('lost_on_reload', name, `"${name}" changes the address to ${here.pathname}${here.search ? ' with a query' : ''} and shows "${r.before.title}". Opening that address again shows "${r.after.title}".`, 'Read the address when the page starts, and show what it names.', {}, 'high', r.from);
+    else if (here.pathname + here.search !== from.pathname + from.search && r.lost && (r.lost.sure || !alike(r.before.title, r.after.title))) {
+      // Either what was there before the step is back, or the page is another one by
+      // its name as well. New words alone are what a page of news says each time.
+      const [had, has] = !alike(r.before.title, r.after.title) ? [r.before.title, r.after.title] : [r.lost.gone, r.lost.back];
+      add('lost_on_reload', name, `"${name}" changes the address to ${here.pathname}${here.search ? ' with a query' : ''}${had ? ` and shows "${had.slice(0, 80)}"` : ''}. Opening that address again ${has ? `shows "${has.slice(0, 80)}"` : 'does not'}.`, 'Read the address when the page starts, and show what it names.', {}, 'high', r.from);
+    }
   }));
   await Promise.all(jobs);
   return { observations, missing };

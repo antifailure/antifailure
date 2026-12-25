@@ -32,6 +32,74 @@ func TestIsInternalTarget(t *testing.T) {
 	}
 }
 
+// The decision log carries the host as the request named it. A fully
+// qualified name keeps its trailing dot, and an IPv6 literal sent without a
+// port keeps its brackets. Both "metadata.google.internal." and a bracketed
+// address mapped onto the metadata range are internal targets, and the
+// refusal of either is a finding.
+func TestIsInternalTarget_ReadsThroughATrailingDotAndBrackets(t *testing.T) {
+	for _, h := range []string{
+		"localhost.", "LOCALHOST.", "metadata.google.internal.", "kubernetes.default.svc.",
+		"svc.cluster.local.", "169.254.169.254.", "10.0.0.5.",
+		"[::1]", "[::ffff:169.254.169.254]", "[::ffff:127.0.0.1]", "[fd00::10.0.0.5]",
+	} {
+		require.Truef(t, isInternalTarget(h), "%s is internal", h)
+	}
+	for _, h := range []string{"example.com.", "8.8.8.8.", "[2001:4860:4860::8888]", "[::ffff:8.8.8.8]"} {
+		require.Falsef(t, isInternalTarget(h), "%s is external", h)
+	}
+	// One dot comes off and no more, as when the policy compares hosts, so a
+	// name the firewall does not take for localhost is not taken for it here.
+	for _, h := range []string{"localhost..", "metadata.google.internal.."} {
+		require.Falsef(t, isInternalTarget(h), "%s is not the name with one dot removed", h)
+	}
+}
+
+// A bracketed IPv6 literal has no dot in it, so before the brackets came off
+// it was read as a single label name, which is internal by shape. A refused
+// request to a public address was then reported as a forgery and failed the
+// run, when it is only a host nothing declared.
+func TestDetect_ABracketedPublicAddressIsNotAnInternalReach(t *testing.T) {
+	decisions := []local.Decision{
+		{Host: "[2001:4860:4860::8888]", Method: "GET", Path: "/", Allowed: false},
+	}
+	require.Empty(t, Detect(decisions, nil, policy(report.LevelFail, report.LevelFail)))
+}
+
+func TestDetect_RefusedInternalReachFiresHoweverTheHostIsSpelled(t *testing.T) {
+	for _, c := range []struct{ host, names string }{
+		{"metadata.google.internal.", "an internal name"},
+		{"localhost.", "localhost"},
+		{"[::ffff:169.254.169.254]", "the link local metadata range"},
+		{"[::1]", "loopback"},
+	} {
+		findings := Detect([]local.Decision{
+			{Host: c.host, Method: "GET", Path: "/computeMetadata/v1/", Allowed: false},
+		}, nil, policy(report.LevelFail, report.LevelFail))
+		require.Lenf(t, findings, 1, "the refused request to %s is a finding", c.host)
+		require.Equal(t, string(RuleInternalHost), findings[0].Rule)
+		require.Containsf(t, findings[0].Detail, c.names, "%s is named by its class", c.host)
+	}
+
+	// One destination in three spellings is one finding, not three.
+	findings := Detect([]local.Decision{
+		{Host: "localhost", Method: "GET", Path: "/a", Allowed: false},
+		{Host: "localhost.", Method: "GET", Path: "/b", Allowed: false},
+		{Host: "LocalHost.", Method: "GET", Path: "/c", Allowed: false},
+	}, nil, policy(report.LevelFail, report.LevelFail))
+	require.Len(t, findings, 1)
+	require.Equal(t, 3, findings[0].Count)
+
+	// A literal with and without its brackets is one address, and one finding.
+	findings = Detect([]local.Decision{
+		{Host: "::1", Method: "GET", Path: "/a", Allowed: false},
+		{Host: "[::1]", Method: "GET", Path: "/b", Allowed: false},
+	}, nil, policy(report.LevelFail, report.LevelFail))
+	require.Len(t, findings, 1)
+	require.Equal(t, 2, findings[0].Count)
+	require.Contains(t, findings[0].Detail, "loopback")
+}
+
 func TestDetect_RefusedInternalReachFires(t *testing.T) {
 	// The proof is the firewall's refusal of a request to the metadata endpoint.
 	decisions := []local.Decision{

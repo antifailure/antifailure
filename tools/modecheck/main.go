@@ -619,9 +619,24 @@ func prose(root string) ([]string, error) {
 
 	for _, tree := range trees {
 		base := filepath.Join(root, tree)
+		// A tree that is not there is a failure, and so is a directory this
+		// cannot list. Both were skipped, so the day the documentation moves
+		// this would go on reading the site and the console, find nothing
+		// wrong in pages it never opened, and print the same line with a
+		// smaller number in it.
+		if _, err := os.Stat(base); err != nil {
+			return nil, fmt.Errorf("%s is one of the places this check reads and it could not be read (%w). "+
+				"If it moved, change `trees` in tools/modecheck/main.go to where it went", tree, err)
+		}
+		// The walk does not follow a link, so a tree that is a link to a
+		// directory would be read as one entry with nothing in it.
+		if fi, err := os.Lstat(base); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+			return nil, fmt.Errorf("%s is one of the places this check reads and it is a symbolic link, which this does not follow. "+
+				"Change `trees` in tools/modecheck/main.go to the directory it points at", tree)
+		}
 		err := filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
-				return nil
+				return fmt.Errorf("reading %s: %w", path, err)
 			}
 			if d.IsDir() {
 				name := d.Name()

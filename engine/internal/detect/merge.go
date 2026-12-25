@@ -29,7 +29,7 @@ func Merge(findings []Finding, root string) (*schema.Manifest, []Question, Propo
 	}
 	var questions []Question
 
-	services := mergeServices(findings, &questions)
+	services, published := mergeServices(findings, &questions)
 	m.Services = services
 
 	// The checkout directory is whatever the developer happened to clone into,
@@ -46,7 +46,7 @@ func Merge(findings []Finding, root string) (*schema.Manifest, []Question, Propo
 	// returned so af init can name them, because a manifest declaring an
 	// engine no provider serves is a manifest af up refuses, and af init
 	// promises the opposite.
-	var proposals Proposals
+	proposals := Proposals{Published: published}
 	proposals.Datastores, m.Datastores = mergeDatastores(findings, hasPostgresFinding(findings))
 	m.Egress, proposals.Emulators = mergeEgress(findings, policy.ManifestScopes(m), m.Database.Provider)
 	m.Personas = defaultPersonas(findings)
@@ -112,6 +112,9 @@ type Proposals struct {
 	// Env says what the draft did with each variable the code reads, and why.
 	// The entries themselves are written into the first web service.
 	Env []EnvDecision
+	// Published are the services whose compose file runs an image this
+	// repository publishes, and which the draft builds from the checkout.
+	Published []PublishedImage
 }
 
 // hasPostgresFinding reports whether anything in the repository said Postgres.
@@ -190,9 +193,15 @@ type candidate struct {
 	// contextDefault is the answer an unattended run takes, which is not
 	// always the directory. See detect.contextFor.
 	contextDefault string
+	// published is the image a compose file runs for this service although the
+	// repository builds it, publishedWhy is the evidence, and publishedAsk is
+	// set when the evidence is not proof. See ownimage.go.
+	published    string
+	publishedWhy string
+	publishedAsk bool
 }
 
-func mergeServices(findings []Finding, questions *[]Question) []schema.Service {
+func mergeServices(findings []Finding, questions *[]Question) ([]schema.Service, []PublishedImage) {
 	byName := map[string]*candidate{}
 	order := []string{}
 
@@ -236,6 +245,10 @@ func mergeServices(findings []Finding, questions *[]Question) []schema.Service {
 			}
 			if fw := f.Extra["framework"]; fw != "" && c.framework == "" {
 				c.framework = fw
+			}
+			if image := f.Extra["published"]; image != "" && c.published == "" {
+				c.published, c.publishedWhy = image, f.Extra["published_why"]
+				c.publishedAsk = f.Extra["published_ask"] != ""
 			}
 			c.evidence = appendUnique(c.evidence, f.Evidence)
 
@@ -306,13 +319,20 @@ func mergeServices(findings []Finding, questions *[]Question) []schema.Service {
 				if ctx := f.Extra["context"]; ctx != "" {
 					b.Context = ctx
 				}
+				if c.build != nil && c.build.Strategy == schema.BuildImage {
+					c.sameNameImage(c.build.Image)
+				}
 				c.build = b
 				c.contextWhy = f.Extra["context_why"]
 				c.contextAmbiguous = f.Extra["context_ambiguous"]
 				c.contextDefault = f.Extra["context_default"]
 			}
-			if f.Value == "image" && f.Extra["image"] != "" {
-				c.build = &schema.Build{Strategy: schema.BuildImage, Image: f.Extra["image"]}
+			if image := f.Extra["image"]; f.Value == "image" && image != "" {
+				if c.build != nil && c.build.Strategy == schema.BuildDockerfile {
+					c.sameNameImage(image)
+				} else {
+					c.build = &schema.Build{Strategy: schema.BuildImage, Image: image}
+				}
 			}
 			if d := f.Extra["dir"]; d != "" && c.dir == "" {
 				c.dir = d
@@ -335,6 +355,7 @@ func mergeServices(findings []Finding, questions *[]Question) []schema.Service {
 	reassignRepoWideMigration(byName, order, questions)
 
 	out := make([]schema.Service, 0, len(order))
+	var published []PublishedImage
 	for _, name := range order {
 		c := byName[name]
 		if len(c.declaredBy) == 0 {
@@ -366,6 +387,15 @@ func mergeServices(findings []Finding, questions *[]Question) []schema.Service {
 			}
 		}
 		out = append(out, s)
+		if c.published != "" {
+			if c.publishedAsk {
+				*questions = append(*questions, publishedImageQuestion(c))
+			} else {
+				published = append(published, PublishedImage{
+					Service: c.name, Image: c.published, Why: c.publishedWhy,
+				})
+			}
+		}
 
 		// Questions. A port below high confidence, or a conflict, is asked.
 		if c.kind == schema.ServiceWeb {
@@ -444,7 +474,7 @@ func mergeServices(findings []Finding, questions *[]Question) []schema.Service {
 		}
 	}
 	assignCronTargets(out, byName, questions)
-	return out
+	return out, published
 }
 
 // assignCronTargets says which web service each platform cron calls.
@@ -756,6 +786,9 @@ func (c *candidate) absorb(o *candidate) {
 	}
 	if c.framework == "" {
 		c.framework = o.framework
+	}
+	if c.published == "" {
+		c.published, c.publishedWhy, c.publishedAsk = o.published, o.publishedWhy, o.publishedAsk
 	}
 	if c.migrate == "" {
 		c.migrate = o.migrate

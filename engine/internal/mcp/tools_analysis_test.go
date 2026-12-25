@@ -63,7 +63,7 @@ func TestExplainError_AKnownCodeCarriesItsNextStep(t *testing.T) {
 	res := callExplainError(t, args("code", "AF-MAN-001"))
 
 	require.Len(t, res.Entries, 1)
-	require.Contains(t, res.Entries[0].NextStep, "af init")
+	require.Contains(t, res.Entries[0].NextStep, "af setup")
 }
 
 func TestExplainError_AKnownCodeCarriesItsDocumentationPage(t *testing.T) {

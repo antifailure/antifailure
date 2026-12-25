@@ -97,8 +97,8 @@ func walk(root, example string, budget time.Duration) error {
 
 	steps := []step{
 		{"af start", func(ctx context.Context, w *world) error {
-			// The command the installer points at, run first because it is
-			// what a new reader runs first. Exit 3 is a legitimate answer
+			// Run first, on a machine where nothing has been done, because
+			// that is where a reader most needs a next step. Exit 3 is a legitimate answer
 			// here, so this reads the report rather than the status: it has
 			// to name a next command, or somebody who ran it learned where
 			// they were and not what to do.

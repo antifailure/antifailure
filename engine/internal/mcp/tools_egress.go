@@ -250,6 +250,10 @@ func inspectEgress(
 	if f := egress.Finding(egress.Summarise(decisions), p.Gate); f != nil {
 		findings = append(findings, *f)
 	}
+	for i := range findings {
+		// The application chose which hosts it calls.
+		findings[i].Where, _ = safeIdentifierList(findings[i].Where)
+	}
 	out.Findings = boundFindings(findings)
 	out.Metrics = egressMetrics(c)
 
@@ -433,10 +437,16 @@ func runProbes(eng *policy.Engine, args map[string]any) ([]probeResultDoc, *Faul
 
 		req, err := policy.ParseRequest(method, rawURL)
 		if err != nil {
+			// Redacted, because the probe echoed is the one that did not
+			// parse, and a URL an agent was given is where a token turns up.
+			// The method is echoed only when it is one: in its place is most
+			// often the URL, given in the wrong field, and it was echoed whole.
+			echo := secret.RedactURL(rawURL)
+			if m, mErr := policy.ParseMethod(method, rawURL); mErr == nil {
+				echo = m + " " + echo
+			}
 			out = append(out, probeResultDoc{
-				// Redacted, because the probe echoed is the one that did not
-				// parse, and a URL an agent was given is where a token turns up.
-				Request: clip(strings.ToUpper(method)+" "+secret.RedactURL(rawURL), 200),
+				Request: clip(echo, 200),
 				Error:   "This is not a request the policy can be asked about.",
 			})
 			continue

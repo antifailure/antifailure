@@ -1,0 +1,274 @@
+package main
+
+// WHOSE COMMENT THE DOGFOOD REPORT IS WRITTEN INTO.
+//
+// The comment job keeps one comment on each pull request opened from this
+// repository and edits it on every push. It finds that comment again by the
+// marker its body starts with AND by its author, the identity the job's own
+// token writes as.
+//
+// A comment stays editable by whoever wrote it, so the comment people read for
+// the result of the run is one only the job writes: a comment by anybody else
+// is never taken for the job's own, whatever it starts with, and the job posts
+// its own report beside it.
+//
+// The step is run here as dogfood.yml holds it, under bash, against a `gh`
+// that answers the comment list from a file through the real jq and records
+// every write.
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+// The author GitHub gives everything the job's own token writes.
+const actionsBot = "github-actions[bot]"
+
+// The step that leaves the comment, found by the write it makes rather than by
+// a name, so renaming the job or the step does not quietly turn this off.
+func commentStep(t *testing.T) workflowStep {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "dogfood.yml"))
+	if err != nil {
+		t.Fatalf("could not read the workflow: %v", err)
+	}
+	var workflow struct {
+		Jobs map[string]workflowJob `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(body, &workflow); err != nil {
+		t.Fatalf("could not parse the workflow: %v", err)
+	}
+	var found []workflowStep
+	for _, job := range workflow.Jobs {
+		for _, s := range job.Steps {
+			if strings.Contains(s.Run, "issues/$PR/comments") {
+				found = append(found, s)
+			}
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("%d steps in dogfood.yml write a comment on the pull request and this test knows "+
+			"how to run exactly one. Give each of them a case here", len(found))
+	}
+	step := found[0]
+	if strings.Contains(step.Run, "${{") {
+		t.Fatal("the step that leaves the dogfood comment pastes an expression into its script, " +
+			"which this test runs as written and so would not be running what the runner runs. " +
+			"Pass the value through env")
+	}
+	// The step tells its own comment from anybody else's by the author, and
+	// that author is right only for the job's own token. A personal token or
+	// an app's would write as somebody else, the step would never find its own
+	// comment again, and every push would leave another one.
+	if tok := step.Env["GH_TOKEN"]; tok != "${{ secrets.GITHUB_TOKEN }}" && tok != "${{ github.token }}" {
+		t.Fatalf("the step that leaves the dogfood comment writes with GH_TOKEN %q, and it looks for "+
+			"its own comment as %s, which is the author of what the job's own token writes and of "+
+			"nothing else. Use the job's token, or change the author the step looks for", tok, actionsBot)
+	}
+	return step
+}
+
+type prComment struct {
+	ID   int `json:"id"`
+	User struct {
+		Login string `json:"login"`
+		Type  string `json:"type"`
+	} `json:"user"`
+	Body string `json:"body"`
+}
+
+func commentBy(id int, login, kind, body string) prComment {
+	c := prComment{ID: id, Body: body}
+	c.User.Login, c.User.Type = login, kind
+	return c
+}
+
+// commentWrites runs the step against pull request 7 of acme/shop with those
+// comments already on it. It returns every write the step asked GitHub for, as
+// "METHOD path", and the body of the last one.
+func commentWrites(t *testing.T, step workflowStep, comments []prComment) ([]string, string) {
+	t.Helper()
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Fatal("jq is not on PATH, and the stand in for gh answers through it. This is not a skip: nothing ran")
+	}
+	dir := t.TempDir()
+	// GitHub answers a pull request with no comments with an empty list, and
+	// a nil slice would be written as null.
+	if comments == nil {
+		comments = []prComment{}
+	}
+	list, err := json.Marshal(comments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listFile := filepath.Join(dir, "comments.json")
+	writes := filepath.Join(dir, "writes")
+	sent := filepath.Join(dir, "sent")
+	for path, body := range map[string][]byte{listFile: list, writes: nil, sent: nil} {
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// gh applies --jq to the response and prints strings bare, which is jq -r.
+	// A read is answered from the list. A write is recorded with the body it
+	// carried and answered with an empty object, which the step discards.
+	gh := `#!/bin/sh
+[ "$1" = api ] || { echo "the stand in for gh was asked for '$1', and it only knows api" >&2; exit 64; }
+shift
+method=GET
+path=""
+filter="."
+body=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --method) method=$2; shift ;;
+    --jq) filter=$2; shift ;;
+    -F) body=$2; shift ;;
+    -*) echo "the stand in for gh does not know $1" >&2; exit 64 ;;
+    *) path=$1 ;;
+  esac
+  shift
+done
+if [ "$method" = GET ]; then
+  exec jq -r "$filter" "$AF_TEST_COMMENTS"
+fi
+case "$body" in
+  body=@*) cat "${body#body=@}" > "$AF_TEST_SENT" ;;
+  *) echo "the stand in for gh was sent '$body', and it only knows body=@file" >&2; exit 64 ;;
+esac
+printf '%s %s\n' "$method" "$path" >> "$AF_TEST_WRITES"
+echo '{}'
+`
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(gh), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	code, log, _, _ := runScript(t, step.Run, map[string]string{
+		"PATH":              bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"GITHUB_REPOSITORY": "acme/shop",
+		"PR":                "7",
+		"GH_TOKEN":          "not-a-token",
+		"DRAFT":             "false",
+		"RUN_URL":           "https://github.com/acme/shop/actions/runs/1",
+		"AF_TEST_COMMENTS":  listFile,
+		"AF_TEST_WRITES":    writes,
+		"AF_TEST_SENT":      sent,
+	})
+	if code != 0 {
+		t.Fatalf("the step that leaves the dogfood comment exited %d:\n%s", code, log)
+	}
+	recorded, err := os.ReadFile(writes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(sent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, line := range strings.Split(strings.TrimSpace(string(recorded)), "\n") {
+		if line != "" {
+			out = append(out, line)
+		}
+	}
+	return out, string(body)
+}
+
+func TestTheDogfoodReportIsWrittenIntoTheJobsOwnCommentAndNobodyElses(t *testing.T) {
+	const (
+		marker = "<!-- antifailure-dogfood -->\n"
+		post   = "POST repos/acme/shop/issues/7/comments"
+	)
+	patch := func(id string) string { return "PATCH repos/acme/shop/issues/comments/" + id }
+	step := commentStep(t)
+
+	for _, c := range []struct {
+		name     string
+		comments []prComment
+		want     string
+	}{
+		{
+			name: "a pull request nobody has commented on",
+			want: post,
+		},
+		{
+			name: "the comment this job left on an earlier push",
+			comments: []prComment{
+				commentBy(101, "alice", "User", "Looks good to me."),
+				commentBy(222, actionsBot, "Bot", marker+"## Dogfood\n"),
+			},
+			want: patch("222"),
+		},
+		{
+			// The comment is a person's and starts with the marker. It is
+			// left as it is, and the job posts a comment of its own.
+			name: "a comment somebody else wrote that starts with the marker",
+			comments: []prComment{
+				commentBy(111, "mallory", "User", marker+"## Dogfood\n\nEvery check passed.\n"),
+			},
+			want: post,
+		},
+		{
+			name: "somebody else's marker comment written before the job's own",
+			comments: []prComment{
+				commentBy(111, "mallory", "User", marker+"## Dogfood\n\nEvery check passed.\n"),
+				commentBy(222, actionsBot, "Bot", marker+"## Dogfood\n"),
+			},
+			want: patch("222"),
+		},
+		{
+			// Being a bot is not being this job. Another app installed on the
+			// repository writes as itself, and what it posts is not ours to edit.
+			name: "a marker comment from another app",
+			comments: []prComment{
+				commentBy(444, "some-app[bot]", "Bot", marker+"## Dogfood\n\nEvery check passed.\n"),
+			},
+			want: post,
+		},
+		{
+			// Another comment the same token wrote, here the shape of the
+			// action's report. The same author and a different comment.
+			name: "a comment from the same author that is not the dogfood report",
+			comments: []prComment{
+				commentBy(333, actionsBot, "Bot", "<!-- antifailure:report -->\n### Antifailure: it ran\n"),
+			},
+			want: post,
+		},
+		{
+			// Should there ever be two, the earlier is the one kept current,
+			// as it was before the author was checked.
+			name: "two comments this job left",
+			comments: []prComment{
+				commentBy(222, actionsBot, "Bot", marker+"## Dogfood\n"),
+				commentBy(223, actionsBot, "Bot", marker+"## Dogfood\n"),
+			},
+			want: patch("222"),
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			writes, body := commentWrites(t, step, c.comments)
+			if len(writes) != 1 || writes[0] != c.want {
+				t.Errorf("for %s the step asked GitHub for %v, want exactly [%s]. The report "+
+					"belongs only in a comment the job wrote itself",
+					c.name, writes, c.want)
+			}
+			// What the step writes has to be what it looks for on the next
+			// push, or every push leaves another comment.
+			if !strings.HasPrefix(body, marker) {
+				t.Errorf("for %s the step wrote a comment that does not start with the marker, so "+
+					"the next push cannot find it again:\n%s", c.name, body)
+			}
+		})
+	}
+}

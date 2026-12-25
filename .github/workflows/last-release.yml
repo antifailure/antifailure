@@ -1,0 +1,100 @@
+name: Last release
+
+# Every night: is main's engine weaker anywhere than a published one.
+#
+# engine-judge.yml asks each pull request whether its engine can still catch three
+# planted bugs. This asks the wider question, on the same code with the same bugs:
+# is there anything a published af stops for, or says it could not check, that
+# main's engine lets through. It takes most of an hour, so it runs at night and
+# blocks nobody. Red means that somebody has to look. When the release is the one
+# that is wrong, a line in tools/lastrelease/settled.txt settles that one thing
+# until a release has it. tools/lastrelease/last-release.sh says which release.
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: last-release-${{ github.ref }}
+
+permissions:
+  contents: read
+
+env:
+  # The same source database as in dogfood.yml, which explains it and these.
+  AF_STAGING_DATABASE_URL: postgres://postgres:staging@127.0.0.1:5433/antifailure
+  AF_ADMIN_DATABASE_URL: postgres://antifailure_admin:preview-operator-portal@db:5432/antifailure?sslmode=disable
+  AF_PREVIEW_DATABASE_URL: postgres://antifailure_preview:preview-application@db:5432/antifailure?sslmode=disable
+
+jobs:
+  compare:
+    name: main's engine is no weaker than a published one
+    # A run by hand on another branch would judge that branch by itself.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    services:
+      staging:
+        image: postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
+        env:
+          POSTGRES_PASSWORD: staging
+          POSTGRES_DB: antifailure
+        ports: ['5433:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Whole, because the commit the release was built from is looked for.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: engine/go.mod
+          cache: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: A pg_dump new enough to read that Postgres
+        # As in dogfood.yml, which explains it.
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          sudo install -d /usr/share/postgresql-common/pgdg
+          gpg --show-keys --with-colons .github/keys/apt.postgresql.org.asc \
+            | grep -x "fpr:::::::::B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8:" >/dev/null
+          sudo install -m 0644 .github/keys/apt.postgresql.org.asc /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          tools/ci/apt-network.sh
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq postgresql-client-17
+          test -x /usr/lib/postgresql/17/bin/pg_dump
+
+      - name: A browser and what it needs
+        timeout-minutes: 10
+        run: |
+          npm ci --no-audit --no-fund
+          ../tools/ci/install-browser.sh
+        working-directory: runner
+
+      - name: Run both on the same code and compare them
+        run: tools/lastrelease/last-release.sh night
+
+      - name: Keep what both engines said
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: last-release
+          path: ${{ runner.temp }}/last-release/results
+          retention-days: 14
+          # Nothing was run when the engine has not changed since the release.
+          if-no-files-found: ignore

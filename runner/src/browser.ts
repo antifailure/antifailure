@@ -5,6 +5,7 @@
 // that a screen reader depends on. That is the right way round, and it is the
 // only way to write a workflow as a sentence rather than as a script.
 
+import { limitCalls, unlessSilent } from './ui/limit.ts';
 import {
   chromium, devices, type Browser, type BrowserContext, type Page as PWPage,
 } from 'playwright';
@@ -607,6 +608,7 @@ export class Session {
       await step(context.tracing.start({ screenshots: true, snapshots: true, sources: false }));
 
       page = await step(context.newPage());
+      limitCalls(page);
       // The page can win against a stop whose close is still under way. That
       // open was stopped all the same, and its context is about to be gone, so
       // it waits for the close and is refused with the others.
@@ -1016,9 +1018,9 @@ export class Session {
         });
       }
       return out;
-    }).catch(() => [] as {
+    }).catch(unlessSilent([] as {
       name: string; type: string; filled: boolean; required: boolean;
-    }[]);
+    }[]));
 
     const interactive = await pw.evaluate(() => {
       const out: string[] = [];
@@ -1071,15 +1073,15 @@ export class Session {
         if (name && name.length < 60 && !submits.includes(name)) submits.push(name);
       }
       return { controls: out, unnamed, submits };
-    }).catch(() => ({ controls: [] as string[], unnamed: 0, submits: [] as string[] }));
+    }).catch(unlessSilent({ controls: [] as string[], unnamed: 0, submits: [] as string[] }));
 
-    const text = await pw.locator('body').innerText().catch(() => '');
+    const text = await pw.locator('body').innerText().catch(unlessSilent(''));
     // The rendered text of a page the run observed, kept for a leak family to
     // scan by shape, deduped and bounded like the response bodies.
     this.#keep(this.#dom, MAX_DOM, text);
     return {
       url: pw.url(),
-      title: await pw.title().catch(() => ''),
+      title: await pw.title().catch(unlessSilent('')),
       fields,
       controls: interactive.controls,
       submits: interactive.submits,

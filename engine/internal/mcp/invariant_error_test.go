@@ -29,7 +29,7 @@ func TestInvariantErrors_NeverReachTheAgent(t *testing.T) {
 	run := chaosRun()
 	run.Report.Faults[0].Invariants = []report.ChaosInvariant{{Name: "ids", BeforeError: quoted, AfterError: quoted}}
 	require.NotContains(t, doc(describeChaos(run, false, false)), "okafor", "inject_declared_faults, the faults")
-	require.NotContains(t, doc(withoutInvariantErrors([]report.Finding{{
+	require.NotContains(t, doc(chaosFindings([]report.Finding{{
 		Rule: pgcrash.RuleInvariantUnevaluated, Detail: "invariant ids was not asked: " + quoted}})), "okafor",
 		"inject_declared_faults, the findings")
 

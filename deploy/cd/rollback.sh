@@ -159,7 +159,9 @@ run() {
     echo "::error title=Rollback did not move traffic::$app still serves $red, which failed CI. Shift it onto $target by hand."
     return 1
   fi
-  if ! "$HERE/health-gate.sh" "$base" "$commit" 60 2; then
+  # The revision gone back to served before and may predate commit stamping, so
+  # an answer that names no commit is accepted here; a different commit is not.
+  if ! HEALTH_GATE_ALLOW_UNNAMED=1 "$HERE/health-gate.sh" "$base" "$commit" 60 2; then
     echo "::error title=Rollback is not healthy::traffic was moved to $target and $base does not answer ready on $commit. This needs a person now."
     return 1
   fi

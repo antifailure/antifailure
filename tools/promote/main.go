@@ -35,7 +35,7 @@
 //
 //	promote decide -sha <sha> -tag <build tag>
 //	promote apply  -sha <sha> -tag <build tag> -channel test|live [-move-tag v1]
-//	promote prune  -keep 50 [-dry-run]
+//	promote prune  -keep 50 [-days 7] [-dry-run]
 //
 // Every subcommand needs -repo owner/name, and takes its token from GH_TOKEN,
 // or from GITHUB_TOKEN when GH_TOKEN is unset. -api overrides the API root and
@@ -81,7 +81,7 @@ func usage(w io.Writer) {
 usage:
   promote decide -repo owner/name -sha <sha> -tag build-<id>
   promote apply  -repo owner/name -sha <sha> -tag build-<id> -channel test|live [-move-tag v1]
-  promote prune  -repo owner/name -keep 50 [-dry-run]
+  promote prune  -repo owner/name -keep 50 [-days 7] [-dry-run]
 
 every command reads GH_TOKEN, or GITHUB_TOKEN when GH_TOKEN is unset.`))
 }

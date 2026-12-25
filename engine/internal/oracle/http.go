@@ -9,10 +9,14 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
+	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/urlshape"
 	"github.com/antifailure/antifailure/engine/pkg/airgap"
 )
 
@@ -87,7 +91,91 @@ type Driver struct {
 // hundreds, and a client built per call carries its own connection pool that
 // is thrown away immediately, so every probe would open a fresh connection to
 // both sides.
-var defaultClient = airgap.Client(airgap.SiteOracle, 0)
+var defaultClient = NewClient(0)
+
+// NewClient sends probes. It follows a redirect inside the application, as a
+// visitor would, and never one that leaves it: the redirect is then the answer
+// that is compared.
+func NewClient(timeout time.Duration) *http.Client {
+	return airgap.SameOriginClient(airgap.SiteOracle, timeout, 5)
+}
+
+// unreadable stands for an address that is not one a report can hold.
+const unreadable = "an address that could not be read"
+
+// addressIn finds the address in each header that holds one. A whole value is the
+// address where the pattern is nil.
+var addressIn = map[string]*regexp.Regexp{
+	"Location":          nil,
+	"Content-Location":  nil,
+	"Hx-Redirect":       nil,
+	"X-Nextjs-Redirect": nil,
+	"Refresh":           regexp.MustCompile(`(?i)^\s*[\d.]*\s*[;,]?\s*(?:url\s*=\s*)?["']?(.*?)["']?\s*$`),
+	"Link":              regexp.MustCompile(`<([^>]*)>`),
+}
+
+// cleanAddresses replaces the address in each of those headers with leadsTo. What
+// stands beside it is left out, because only the address says where it leads.
+func cleanAddresses(base string, headers http.Header) {
+	for name, find := range addressIn {
+		values := headers.Values(name)
+		cleaned := make([]string, 0, len(values))
+		for _, value := range values {
+			if find == nil {
+				cleaned = append(cleaned, leadsTo(base, value))
+				continue
+			}
+			found := find.FindAllStringSubmatch(value, -1)
+			if len(found) == 0 {
+				cleaned = append(cleaned, unreadable)
+			}
+			for _, m := range found {
+				cleaned = append(cleaned, leadsTo(base, m[1]))
+			}
+		}
+		if len(cleaned) > 0 {
+			headers[name] = cleaned
+		}
+	}
+}
+
+// leadsTo is where a Location header points, in the parts that may be reported
+// and compared: the scheme, the host, the path and the sorted names of the
+// parameters. A name and password, the values, and everything after the # are
+// left out, because a login puts tokens and codes in all three. A part of the
+// path that has the shape of such a value is left out as well.
+//
+// So two versions that lead to the same path with other values are equal. That
+// is right for a value made for one visit, and it hides a changed value that
+// means something, such as a new ?plan=. Follow such a link with a probe of its
+// own to compare what it opens.
+//
+// The application's own address is written as nothing. The two versions run at
+// two addresses, and would differ on it every time.
+func leadsTo(base, location string) string {
+	to, err := url.Parse(location)
+	from, fromErr := url.Parse(base)
+	if err != nil || fromErr != nil || to.Opaque != "" || (to.Scheme != "" && to.Scheme != "http" && to.Scheme != "https") {
+		return unreadable
+	}
+	path, query, _ := strings.Cut(urlshape.Reduce(location), "?")
+	names := strings.Split(query, "&")
+	sort.Strings(names)
+	if query != "" {
+		path += "?" + strings.Join(names, "&")
+	}
+	if to.Host == "" || (to.Host == from.Host && to.Scheme == from.Scheme) {
+		return path
+	}
+	host := to.Host
+	if host == from.Host {
+		host = "this application"
+	}
+	if to.Scheme == "" {
+		return "//" + host + path
+	}
+	return to.Scheme + "://" + host + path
+}
 
 // DefaultMaxBody is how much of a response body is read.
 //
@@ -116,7 +204,7 @@ func (d *Driver) Send(ctx context.Context, baseURL string, p Probe) Response {
 		c = clock.New()
 	}
 
-	url := strings.TrimSuffix(baseURL, "/") + p.Path
+	target := strings.TrimSuffix(baseURL, "/") + p.Path
 	var body io.Reader
 	if p.Body != "" {
 		body = strings.NewReader(p.Body)
@@ -125,9 +213,9 @@ func (d *Driver) Send(ctx context.Context, baseURL string, p Probe) Response {
 	if method == "" {
 		method = http.MethodGet
 	}
-	req, err := http.NewRequestWithContext(ctx, method, url, body)
+	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
-		return Response{Err: err.Error()}
+		return Response{Err: airgap.NoAnswer(err).Error()}
 	}
 	for k, v := range p.Headers {
 		req.Header.Set(k, v)
@@ -141,7 +229,7 @@ func (d *Driver) Send(ctx context.Context, baseURL string, p Probe) Response {
 	resp, err := client.Do(req)
 	elapsed := c.Since(at).Milliseconds()
 	if err != nil {
-		return Response{Err: err.Error(), DurationMs: elapsed}
+		return Response{Err: airgap.NoAnswer(err).Error(), DurationMs: elapsed}
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -153,8 +241,9 @@ func (d *Driver) Send(ctx context.Context, baseURL string, p Probe) Response {
 		Bytes:      len(read),
 		DurationMs: elapsed,
 	}
+	cleanAddresses(baseURL, out.Headers)
 	if readErr != nil {
-		out.Err = "reading the response body: " + readErr.Error()
+		out.Err = "reading the response body: " + airgap.NoAnswer(readErr).Error()
 	}
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
 		if media, _, mErr := mime.ParseMediaType(ct); mErr == nil {
@@ -241,7 +330,9 @@ func compareResponses(
 
 	d.compareStatus(base.Status, cand.Status)
 	d.compareHeaders(base.Headers, cand.Headers)
-	d.compareBodies(base, cand)
+	if !redirects(base) && !redirects(cand) {
+		d.compareBodies(base, cand)
+	}
 
 	sortFindings(d.findings)
 	return d.findings, d.truncated
@@ -317,9 +408,26 @@ func (d *differ) compareHeaders(base, cand http.Header) {
 			continue
 		}
 		f := newFinding(KindHeader, Minor, d.where, name)
-		f.Baseline, f.Candidate = bv, cv
+		switch _, address := addressIn[http.CanonicalHeaderKey(name)]; {
+		case address:
+			f.Baseline, f.Candidate = bv, cv
+		// The value of any other header is not printed. It can be a token.
+		case len(base.Values(name)) == 0:
+			f.Detail = "only the candidate sends this header"
+		case len(cand.Values(name)) == 0:
+			f.Detail = "only the baseline sends this header"
+		default:
+			f.Detail = "the value changed"
+		}
 		d.add(f)
 	}
+}
+
+// redirects reports whether an answer is a redirect with an address. A framework
+// writes that address into the body, with a value made for one visit, so two
+// equal versions would never agree on it. The header is compared instead.
+func redirects(r Response) bool {
+	return r.Status/100 == 3 && r.Headers.Get("Location") != ""
 }
 
 func (d *differ) compareBodies(base, cand Response) {

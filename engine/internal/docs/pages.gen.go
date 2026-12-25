@@ -2196,10 +2196,17 @@ The log is in ` + "`" + `.antifailure/state.db` + "`" + `, in your repository. `
 folder is writable and private. Keep ` + "`" + `.antifailure/` + "`" + ` in ` + "`" + `.gitignore` + "`" + `, which ` + "`" + `af init` + "`" + `
 does for you. The file holds no secrets.
 
-If the file is damaged, Antifailure moves it to ` + "`" + `state.db.corrupt.<time>` + "`" + ` in the same
-folder and starts an empty one. **It does not print a message, and the new log does
-not know about environments that are already running.** Use ` + "`" + `af env list` + "`" + ` to find them and
-` + "`" + `af env prune` + "`" + ` to remove their containers and networks. Their databases stay.
+If the file is damaged, the next command that opens it moves it to
+` + "`" + `state.db.corrupt.<time>` + "`" + ` in the same folder and starts an empty one. It prints
+` + "`" + `AF-RUN-011` + "`" + ` once, on stderr, with the path of the old file. The command then carries on
+and keeps its own exit code.
+
+**The new log does not know about environments that are already running.** To clean up:
+
+1. Run ` + "`" + `af env list` + "`" + `. It shows what is still running, for every project on this machine.
+2. Run ` + "`" + `af down --branch <branch>` + "`" + ` in this repository for each branch you want to remove.
+3. On Neon or Xata, delete leftover branches in the provider's dashboard. ` + "`" + `af down` + "`" + `
+   cannot find them without the old log.
 
 Related: [the local runtime](/docs/guides/local-runtime), [providers](/docs/providers/overview).
 `,
@@ -2596,7 +2603,7 @@ Masking replaces the values that identify a person with made up ones. It keeps
 what your app depends on: formats, lengths, joins and unique values. Your tests
 then run on realistic data that belongs to nobody.
 
-Masking only changes the copy. Antifailure reads your production database once
+Masking only changes the copy. Antifailure copies your production database once
 with ` + "`" + `pg_dump` + "`" + ` and never writes to it. After masking,
 [a scan](/docs/concepts/verification) looks for personal data that is left. The
 scan cannot recognize names or street addresses, so your rules have to cover
@@ -2733,14 +2740,14 @@ This is what happens to a column that neither you nor a built in rule covers:
 
 | Column | What happens |
 | --- | --- |
-| Text that can be null | Emptied with ` + "`" + `nullify` + "`" + `, or hashed if it must be unique. |
+| ` + "`" + `text` + "`" + `, ` + "`" + `varchar` + "`" + ` or ` + "`" + `char` + "`" + ` that can be null | Emptied with ` + "`" + `nullify` + "`" + `, or hashed if it must be unique. |
 | Text that cannot be null | Copied unchanged, and counted. |
 | JSON | Replaced with empty JSON. |
 | A list of text | Each element is replaced with generated text. |
 | ` + "`" + `bytea` + "`" + ` | Emptied, or hashed if it must be unique or cannot be null. |
 | Enums, and references such as ` + "`" + `regclass` + "`" + ` | Kept. |
 | Numbers, dates, booleans, UUIDs | Kept, and not counted. |
-| Anything else, such as ` + "`" + `inet` + "`" + ` or a list of numbers | Copied unchanged, and counted. |
+| Anything else, such as ` + "`" + `citext` + "`" + `, ` + "`" + `inet` + "`" + ` or a list of numbers | Copied unchanged and counted, even when it can be null. |
 
 The draft from ` + "`" + `af mask init` + "`" + ` already has a rule for text that cannot be null, which
 replaces it with generated text. To keep readable text, use ` + "`" + `free_text` + "`" + `. To keep the real value, use ` + "`" + `preserve` + "`" + ` with
@@ -2979,7 +2986,7 @@ secrets all come from your change's ` + "`" + `antifailure.yaml` + "`" + `.
 | | |
 | --- | --- |
 | Status code | Exactly. |
-| Response headers | All except a short default list, which the report prints. |
+| Response headers | All except a short default list, which the report prints. The report shows where an address leads, and of any other header only that it changed. |
 | JSON bodies | Field by field. The order of keys does not matter. |
 | Other bodies | By content. The report says where they first differ. |
 | Database rows | Every table, matched on the primary key, column by column. |
@@ -3195,6 +3202,42 @@ organisation policy package, the entitlement catalogue and licence gating all ro
 there. A control is as often evaded by an
 absent rule as by a wrong one, so a change anywhere near the security edge is
 treated as a security change rather than as ordinary code.
+
+## Checking that one user cannot read another user's data
+
+` + "`" + `af ci` + "`" + ` opens an object that belongs to one persona as every other persona, and
+as a visitor who is not signed in. It fails the check when the object's own text
+comes back to somebody who should not have it.
+
+It needs at least one object to open, and two personas that sign in. One persona is
+enough when the object belongs to somebody else, such as ` + "`" + `owner: {user: "42"}` + "`" + `:
+
+` + "`" + "`" + "`" + `yaml
+security:
+  access:
+    objects:
+      - route: /api/orders/{id}
+        id: "1001"
+        owner:
+          persona: "owner"
+        object_class: another user's order
+        canary: only-in-order-1001
+` + "`" + "`" + "`" + `
+
+| Field | What to write |
+| --- | --- |
+| ` + "`" + `route` + "`" + ` | The address of the object, with ` + "`" + `{id}` + "`" + ` where its id goes |
+| ` + "`" + `id` + "`" + ` | The id of one object that your seed or your copy really has |
+| ` + "`" + `owner` + "`" + ` | The persona the object belongs to |
+| ` + "`" + `object_class` + "`" + ` | What to call it in the report. Never an id or a value |
+| ` + "`" + `canary` + "`" + ` | A text that is in this object and nowhere else |
+
+The canary is compared on your machine, and the report never repeats it.
+
+When a persona signs in and the manifest has no such object, or when only one
+account signs in and every object is its own, the report says under **Normal limits** that access between
+users was not tested, and gives the lines to add. It does not change the result.
+A project whose personas all have ` + "`" + `login: none` + "`" + ` does not get that line.
 
 ## Configuring what a finding does
 
@@ -6904,9 +6947,11 @@ wrong:
   directions. Configurable per connection.
 - **The recipient and ` + "`" + `InResponseTo` + "`" + `.** A response answering a request nobody
   made is refused, and so is one answering a different request.
-- **Replay.** Each assertion identifier is remembered until it expires, using a
-  unique constraint rather than a read followed by a write, so two requests
-  racing with the same assertion cannot both get through.
+- **Replay.** Each assertion identifier is remembered for as long as the
+  validity window could accept the assertion, clock tolerance included, and a
+  margin past that, using a unique constraint rather than a read followed by a
+  write, so two requests racing with the same assertion cannot both get
+  through.
 
 ## Connecting OIDC
 
@@ -8619,6 +8664,30 @@ web   node   package.json and pnpm-lock.yaml put this on Node 22 with pnpm.
 
 ` + "`" + `af up --only web` + "`" + ` builds and starts one service and everything it depends on. Name several
 with commas, or repeat the flag. ` + "`" + `af up --rebuild` + "`" + ` builds every image again.
+
+## Published images
+
+` + "`" + `strategy: image` + "`" + ` runs an image from a registry and builds nothing. Use it for
+something you do not make, such as a gateway or a mail catcher. Your own
+application needs a build: the registry holds your last release, so a run would
+test that release.
+
+` + "`" + `af init` + "`" + ` looks for this. When a compose file runs an image that this repository
+publishes, the manifest builds the service from your code. If only the name
+matches, ` + "`" + `af init` + "`" + ` asks.
+
+A workflow needs something built from your code to pass. When the page it opens
+runs a published image, and nothing behind that page is built here, its result
+is ` + "`" + `unverified` + "`" + `. A Dockerfile that copies nothing from your code counts as a
+published image too.
+
+When a published image runs beside your application, the report names it. If this
+repository makes the image, or may make it, the report does not say ready to
+merge, because a change to it was not checked. Build that service from your code
+to fix it. If only the name or the owner matches and the image is not built from
+this repository, set ` + "`" + `external: true` + "`" + ` under its ` + "`" + `build` + "`" + `. An image whose name holds a variable with
+no value counts as yours, so write the whole name. A mail catcher or a similar
+tool needs nothing.
 
 ## When a build fails
 
@@ -14660,7 +14729,8 @@ the middle of it.
 ## Expectations
 
 The rules are the browser ones, with one piece of advice that matters more
-here. A quoted sentence is required on the screen character for character:
+here. Text in quotes is required on the screen character for character, a whole
+sentence or a part of one:
 
 ` + "`" + "`" + "`" + `yaml
 expect:
@@ -14916,6 +14986,10 @@ A 4xx or 5xx from your handler ends with the same code. The message then gives t
 status, as in ` + "`" + `the application answered 500` + "`" + `, and the command prints the last lines
 of the response.
 
+A redirect also counts as a failed delivery, and ` + "`" + `af` + "`" + ` does not follow it. Stripe does
+the same, and other senders differ. Set ` + "`" + `webhook_path` + "`" + ` to the final address, often the
+same path with or without a slash at the end.
+
 ## Retries
 
 A provider retries the same event with the same identifier, and a handler that
@@ -14979,7 +15053,8 @@ production. It is never printed: not in a log, an error or ` + "`" + `af explain
 response that echoes it is shown with the value hidden. A route that rejects the header answers 401 and ` + "`" + `af cron run` + "`" + ` exits
 with the response shown. To prove the check works, assert the refusal with
 ` + "`" + `--expect-status 401` + "`" + ` against a request the route should refuse. Without
-` + "`" + `--expect-status` + "`" + ` any 2xx passes. The MCP tools ` + "`" + `list_scheduled_routes` + "`" + ` and
+` + "`" + `--expect-status` + "`" + ` any 2xx passes. A redirect is not followed, as on Vercel, so set
+` + "`" + `health_path` + "`" + ` to the final address. The MCP tools ` + "`" + `list_scheduled_routes` + "`" + ` and
 ` + "`" + `fire_scheduled_route` + "`" + ` do the same for an agent, with the same assertions.
 
 Nothing fires on the clock. The schedule is the record of when the platform
@@ -15085,8 +15160,26 @@ expect:
 ` + "`" + "`" + "`" + `
 
 The page must then show that text exactly, apart from upper case and extra spaces. If it
-is missing, the workflow fails. An ordinary line that is unclear ends as ` + "`" + `unverified` + "`" + `.
-That does not fail the run unless every workflow ends that way.
+is missing, the workflow fails and says what stands there instead. You can also quote
+only the part that has to be exact:
+
+` + "`" + "`" + "`" + `yaml
+expect:
+  - 'The basket shows "Total 12.00"'
+` + "`" + "`" + "`" + `
+
+Text in quotes is not found inside a longer word or number: ` + "`" + `12.00` + "`" + ` is not in ` + "`" + `112.00` + "`" + `,
+and ` + "`" + `paid` + "`" + ` is not in ` + "`" + `unpaid` + "`" + `.
+
+` + "`" + `expect` + "`" + ` confirms what is there. A line that says what should be missing, such as
+` + "`" + `The page does not show "Payment failed"` + "`" + `, is unclear, so quote what the page shows
+instead. The same goes for text somebody typed into a field.
+
+A number without quotes has to be on the page too, however the page writes it: ` + "`" + `1200` + "`" + ` is
+found as ` + "`" + `1,200` + "`" + ` or ` + "`" + `$1,200.00` + "`" + `. If it is not there, the line is unclear.
+
+An ordinary line that is unclear ends as ` + "`" + `unverified` + "`" + `. That does not fail the run unless
+every workflow ends that way.
 
 ## Sign in as more than one person
 
@@ -20156,6 +20249,8 @@ it detected, such as a port. An unknown id is refused, with a list of the valid
 ones. Services that share one directory are treated as one service, unless a
 single file such as a compose file declares them separately.
 
+New here? Run 'af setup'. It does this step and the rest of the first run.
+
 ` + "`" + "`" + "`" + `
 af init [flags]
 ` + "`" + "`" + "`" + `
@@ -21334,6 +21429,8 @@ af runner check
 
 Install the runner and its browser.
 
+'af setup' does this step for you.
+
 ` + "`" + "`" + "`" + `
 af runner install [flags]
 ` + "`" + "`" + "`" + `
@@ -21474,6 +21571,8 @@ the command that does check it. A warning does not stop the next command.
 
 Exits 0 when nothing is broken, even if steps are left to do. Exits 3 when a
 step is broken and must be fixed first.
+
+New here? Run 'af setup'. It does the whole first run.
 
 ` + "`" + "`" + "`" + `
 af start
@@ -21971,7 +22070,7 @@ Send one signed webhook to your app.
 
 Sends the event to the provider's webhook_path in antifailure.yaml, or to
 --path. It is signed with the same secret your app received. Exits non-zero when
-your app answers with a status of 400 or above.
+your app answers with a redirect or with a status of 400 or above.
 
 ` + "`" + "`" + "`" + `
 af webhook trigger <provider> <event> [flags]
@@ -23032,7 +23131,7 @@ Scripts can branch on these. They are stable.
 | ` + "`" + `9` + "`" + ` | Nothing was measured. No workflow reached a verdict, or a workload did not finish. |
 | ` + "`" + `10` + "`" + ` | Interrupted, or a teardown left resources recorded. Run ` + "`" + `af down` + "`" + ` again. |
 
-27 further codes are reserved for features this version does not have. They are in ` + "`" + `engine/internal/errors/catalog.yaml` + "`" + ` and are left out here because this page is for looking up an error you have actually seen.
+26 further codes are reserved for features this version does not have. They are in ` + "`" + `engine/internal/errors/catalog.yaml` + "`" + ` and are left out here because this page is for looking up an error you have actually seen.
 
 ## Agents
 
@@ -24568,7 +24667,7 @@ The comparison with the base branch measured nothing: {detail}
 
 No antifailure.yaml was found in {path} or any parent directory.
 
-**What to do.** Run 'af init' in the repository root to create one.
+**What to do.** Run 'af setup' in the repository root. It creates one and does the rest of the first run.
 
 | | |
 | --- | --- |
@@ -25053,6 +25152,18 @@ Writing to {path} failed because the disk is full; {needed} is required.
 | Exit code | ` + "`" + `1` + "`" + ` |
 | Retryable | Yes. The engine retries automatically where it can. |
 | More | [guides/local-runtime](/docs/guides/local-runtime) |
+
+### AF-RUN-011
+
+The cleanup log at {path} was damaged. Antifailure moved it to {backup} and started an empty one, which does not know about environments that are already running.
+
+**What to do.** Run 'af env list' to see what is still running, and remove an environment with 'af down --branch your-branch'. Then check your database provider for leftover branches.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `0` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/journal](/docs/concepts/journal) |
 
 ### AF-RUN-020
 
@@ -26836,7 +26947,12 @@ held and for how long. It also reports lint warnings based on production's table
 sizes. It returns a ` + "`" + `run_id` + "`" + `.
 
 ` + "`" + `repository_file` + "`" + ` records which migration the run is about. It does not choose
-what runs. Every pending migration is tested, in order.
+what runs. Every pending migration is tested, in order. The result says how many
+were read and in which folder.
+
+The server reads ` + "`" + `antifailure.yaml` + "`" + ` once, when it starts. If the file has changed
+since, the result is ` + "`" + `INCONCLUSIVE` + "`" + `, or ` + "`" + `FAIL` + "`" + ` when a fault was found. Restart the
+server, then run it again.
 
 ### ` + "`" + `inspect_egress_firewall` + "`" + `
 
@@ -27075,6 +27191,13 @@ looked and the ones that did not. You can filter by family, level and location.
 | ` + "`" + `INCONCLUSIVE` + "`" + ` | Nothing at level ` + "`" + `fail` + "`" + `, but some families did not look, or files differ from the commit. |
 | ` + "`" + `PASS` + "`" + ` | Every family you asked about looked at this commit and found nothing at level ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `NOT CHECKED` + "`" + ` | No run looked at this commit. This is not a pass. |
+
+With a ` + "`" + `run_id` + "`" + ` of an earlier commit you still get the findings of that run. The
+result names the commit they are about and is never a ` + "`" + `PASS` + "`" + `. The same is true
+when git cannot say which commit is checked out.
+
+When files differ from the commit, the result names up to five of them. Commit
+or remove what ` + "`" + `git status` + "`" + ` lists, then run the check again.
 
 When ` + "`" + `antifailure.yaml` + "`" + ` sets a rule to ` + "`" + `ignore` + "`" + `, its findings are counted under
 ` + "`" + `turned_off` + "`" + ` and do not change the verdict.
@@ -27589,6 +27712,7 @@ How to turn the service directory into an image. Omitted means detect: a Dockerf
 | ` + "`" + `args` + "`" + ` | object | no | Build arguments. Never secrets: build arguments are recorded in image metadata and are visible to anyone who can pull the image. Secrets are mounted, and the linter rejects a secret shaped argument. Max properties 50. |
 | ` + "`" + `context` + "`" + ` | string | no | Build context directory, relative to the repository root. Defaults to the repository root so that a service can copy from a shared package. Max length 512. |
 | ` + "`" + `dockerfile` + "`" + ` | string | no | Path to the Dockerfile, relative to the repository root. Max length 512. |
+| ` + "`" + `external` + "`" + ` | boolean | no | This image is not built from this repository. Set it when the image has the name or the owner of your repository and is made somewhere else, by you or by somebody else. Without it, a report says that a change to the image was not checked. It has no effect on an image that this repository publishes, or on one whose name cannot be read. Defaults to ` + "`" + `false` + "`" + `. |
 | ` + "`" + `image` + "`" + ` | string | no | A prebuilt image reference, used with the image strategy. Pinned by digest is strongly preferred. Max length 512. |
 | ` + "`" + `strategy` + "`" + ` | ` + "`" + `auto` + "`" + `, ` + "`" + `dockerfile` + "`" + `, ` + "`" + `buildpack` + "`" + `, ` + "`" + `image` + "`" + ` | no | Defaults to ` + "`" + `auto` + "`" + `. |
 | ` + "`" + `target` + "`" + ` | string | no | Stage to build in a multi stage Dockerfile. Max length 128. |
@@ -29294,7 +29418,8 @@ echo "checking build $ID"
 ` + "`" + "`" + "`" + `
 
 To check an older build, set ` + "`" + `ID` + "`" + ` yourself to the id from the releases page, with
-the ` + "`" + `build-` + "`" + ` prefix removed. The newest three builds are listed there. An archive
+the ` + "`" + `build-` + "`" + ` prefix removed. The newest three builds and the last one of each of the
+last seven days are listed there. An archive
 kept from a release numbered before builds existed, such as ` + "`" + `1.10.0` + "`" + `, is checked
 the same way.
 
@@ -29992,6 +30117,15 @@ deploy/cd/health-gate.sh https://app.antifailure.dev <commit-you-rolled-back-to>
 
 It checks two things: that ` + "`" + `/readyz` + "`" + ` answers, and that it names the commit you
 expect. A healthy answer from the wrong commit is what a plain ` + "`" + `curl` + "`" + ` would miss.
+
+An answer that names no commit fails this check. A revision built with an empty
+` + "`" + `AF_COMMIT` + "`" + ` answers that way, so if the one you went back to is such a build,
+run the gate the way the automatic rollback does, which accepts an unnamed
+answer but still refuses a different commit:
+
+` + "`" + "`" + "`" + `sh
+HEALTH_GATE_ALLOW_UNNAMED=1 deploy/cd/health-gate.sh https://app.antifailure.dev <commit-you-rolled-back-to> 20 3
+` + "`" + "`" + "`" + `
 
 **4. The migration that already applied.**
 
@@ -32154,7 +32288,8 @@ newest build, or set it to a build id to pin:
     version: build-20261212-153045-1a2b3c4
 ` + "`" + "`" + "`" + `
 
-Only the newest three builds stay available, plus any that is pinned, so a pin to
+Only the newest three builds and the last one of each of the last seven days stay
+available, plus any that is pinned, so a pin to
 a build stops working once three newer ones exist. Leave the version empty unless
 something needs one exact build.
 
@@ -32195,7 +32330,8 @@ before you roll back across them.
 
 ## Retention and pinning
 
-The workflow keeps the newest three builds, plus any build that is pinned. A build
+The workflow keeps the newest three builds and the last one of each of the last
+seven days, plus any build that is pinned. A build
 is pinned in one of two ways:
 
 - It is the current latest build.
@@ -32209,7 +32345,7 @@ git push origin "keep/<build id>"
 ` + "`" + "`" + "`" + `
 
 Pruning deletes a build's release and its ` + "`" + `build-` + "`" + ` tag once it is outside the
-newest three and is not pinned. Tags that do not start with ` + "`" + `build-` + "`" + ` are never
+newest three, is not the last one of a day in the last seven, and is not pinned. Tags that do not start with ` + "`" + `build-` + "`" + ` are never
 touched. The releases numbered ` + "`" + `v0.1.0` + "`" + ` to ` + "`" + `v1.10.0` + "`" + `, from before builds existed,
 were removed on 2026-12-22; their git tags remain.
 

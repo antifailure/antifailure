@@ -515,8 +515,9 @@ const (
 	// Writing to {path} failed because the disk is full; {needed} is
 	// required.
 	AFRUN010 Code = "AF-RUN-010"
-	// Antifailure's local database at {path} was corrupt, so it was
-	// replaced with an empty one.
+	// The cleanup log at {path} was damaged. Antifailure moved it to
+	// {backup} and started an empty one, which does not know about
+	// environments that are already running.
 	AFRUN011 Code = "AF-RUN-011"
 	// Docker has no room left for the environment: {detail}
 	AFRUN020 Code = "AF-RUN-020"
@@ -1879,7 +1880,7 @@ var catalog = map[Code]Entry{
 		Code:      AFMAN001,
 		Area:      "MAN",
 		Message:   "No antifailure.yaml was found in {path} or any parent directory.",
-		NextStep:  "Run 'af init' in the repository root to create one.",
+		NextStep:  "Run 'af setup' in the repository root. It creates one and does the rest of the first run.",
 		Docs:      "reference/manifest",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -2337,11 +2338,11 @@ var catalog = map[Code]Entry{
 	AFRUN011: {
 		Code:      AFRUN011,
 		Area:      "RUN",
-		Message:   "Antifailure's local database at {path} was corrupt, so it was replaced with an empty one.",
-		NextStep:  "Run 'af env list' to see what is still running. To remove all of it, run 'af env prune --older-than 0s --yes'. The old database was saved to {backup}.",
+		Message:   "The cleanup log at {path} was damaged. Antifailure moved it to {backup} and started an empty one, which does not know about environments that are already running.",
+		NextStep:  "Run 'af env list' to see what is still running, and remove an environment with 'af down --branch your-branch'. Then check your database provider for leftover branches.",
 		Docs:      "concepts/journal",
 		Retryable: false,
-		ExitCode:  ExitFailure,
+		ExitCode:  ExitSuccess,
 	},
 	AFRUN020: {
 		Code:      AFRUN020,

@@ -18,6 +18,7 @@ export {
   type UnscopedOptions,
   type GitHubDeliveryOptions,
 } from './client.ts'
+export { endLostTransactions, TransactionLostError } from './lost-connection.ts'
 export { migrate, migrationsDir, type MigrateResult } from './migrate.ts'
 export {
   appendAudit,

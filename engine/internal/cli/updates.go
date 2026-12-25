@@ -138,7 +138,7 @@ func releaseCheck(ctx context.Context, current, endpoint string, client *http.Cl
 
 func checkProjectManifest(_ context.Context, env *Env, _ Prober) CheckResult {
 	r := CheckResult{Name: "Project manifest", Status: CheckWarn,
-		Remediation: "Run 'af init' to create the manifest, then 'af doctor' again. No project file was changed."}
+		Remediation: "Run 'af setup' in your project. It creates antifailure.yaml and does the rest of the first run. No project file was changed."}
 	path, err := manifest.Find(env.WorkDir)
 	if err != nil {
 		r.Detail = "no readable antifailure.yaml was found; this project is not ready for 'af up'"

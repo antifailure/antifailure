@@ -147,14 +147,25 @@ await h.admin`
 // Egress decisions and no leak. Both read out of `events`, which is
 // partitioned by occurred_at, so these also prove the reader's query reaches a
 // partitioned table rather than only the parent.
+//
+// Stored as network.decision, which is the type the engine's sink sends and
+// therefore the one ingest stores. These rows used to carry the engine's own
+// name for the event, which no real row does, and the reader asked for that
+// name too, so the two agreed with each other and with nothing else.
+//
+// Each carries `allowed`, as the engine's report does, except the last block,
+// which is the older shape that has only the mode. The allow with allowed
+// false is a refusal made under an allow rule, as the proxy does for a request
+// carrying a live credential.
 for (const [i, decision] of [
-  { host: 'api.stripe.com', mode: 'sandbox' },
-  { host: 'api.openai.com', mode: 'block' },
+  { host: 'api.stripe.com', mode: 'sandbox', allowed: true },
+  { host: 'api.openai.com', mode: 'block', allowed: false },
   { host: 'metrics.example.test', mode: 'block' },
+  { host: 'uploads.example.test', mode: 'allow', allowed: false },
 ].entries()) {
   await h.admin`
     INSERT INTO events (org_id, idempotency_key, env_id, type, payload, occurred_at, sequence)
-    VALUES (${clean.orgId}, ${`egress-${i}`}, ${`env-${clean.slug}`}, 'egress.decision',
+    VALUES (${clean.orgId}, ${`egress-${i}`}, ${`env-${clean.slug}`}, 'network.decision',
             ${h.admin.json(decision)}, ${new Date(now - 5 * day)}, ${100 + i})`
 }
 

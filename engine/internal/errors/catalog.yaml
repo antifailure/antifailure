@@ -50,7 +50,7 @@ errors:
   - code: AF-MAN-001
     area: MAN
     message: "No antifailure.yaml was found in {path} or any parent directory."
-    next_step: "Run 'af init' in the repository root to create one."
+    next_step: "Run 'af setup' in the repository root. It creates one and does the rest of the first run."
     docs: reference/manifest
     retryable: false
     exit_code: 3
@@ -843,14 +843,15 @@ errors:
     docs: guides/local-runtime
     retryable: true
     exit_code: 1
+  # A notice, printed on stderr while the command carries on. It never reaches
+  # the command boundary, so the command's own exit code stands.
   - code: AF-RUN-011
-    planned: true
     area: RUN
-    message: "Antifailure's local database at {path} was corrupt, so it was replaced with an empty one."
-    next_step: "Run 'af env list' to see what is still running. To remove all of it, run 'af env prune --older-than 0s --yes'. The old database was saved to {backup}."
+    message: "The cleanup log at {path} was damaged. Antifailure moved it to {backup} and started an empty one, which does not know about environments that are already running."
+    next_step: "Run 'af env list' to see what is still running, and remove an environment with 'af down --branch your-branch'. Then check your database provider for leftover branches."
     docs: concepts/journal
     retryable: false
-    exit_code: 1
+    exit_code: 0
   - code: AF-RUN-020
     area: RUN
     message: "Docker has no room left for the environment: {detail}"

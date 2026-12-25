@@ -465,7 +465,8 @@
     } else {
       Say "Installed antifailure $Bare to $target"
     }
-    Say "To pin this build later: AF_VERSION=$Tag (irm https://antifailure.dev/install.ps1 | iex)"
+    # PowerShell has no NAME=value prefix, so the pin is set in the session first.
+    Say "To pin this build later: `$env:AF_VERSION = '$Tag'; irm https://antifailure.dev/install.ps1 | iex"
     if ($unpinned) {
       Say ''
       Say "warning: $Tag shipped no runner/package-lock.json, so af runner install"
@@ -533,7 +534,7 @@
       }
     }
 
-    # This session too, so `af start` works in the terminal that ran the
+    # This session too, so `af setup` works in the terminal that ran the
     # one line install. Under `irm | iex` this is the reader's own session;
     # under `powershell -File` it is a child that ends with the script, which
     # is why the message below does not promise it.
@@ -559,7 +560,7 @@
         Say "Added $BinDir to PATH for the rest of this job."
         Say ''
         Say 'Next:'
-        Say '  af start           where you are, and what to run next'
+        Say '  af setup           run this in your project. It does the whole first run'
       }
       'wrote' {
         Say "Added $pathRef to your user PATH, so every new terminal finds af."
@@ -567,11 +568,11 @@
         Say 'or install with AF_NO_MODIFY_PATH set to skip this step.'
         Say ''
         Say 'Next:'
-        Say '  af start           where you are, and what to run next'
+        Say '  af setup           run this in your project. It does the whole first run'
       }
       'already' {
         Say 'Next:'
-        Say '  af start           where you are, and what to run next'
+        Say '  af setup           run this in your project. It does the whole first run'
       }
       default {
         if ($reason -eq 'declined') {
@@ -585,10 +586,10 @@
         Say ''
         Say "     $BinDir"
         Say ''
-        Say '2. Until then af answers to its full path. This says where you are on the'
-        Say '   first run and what to run next, every time you run it:'
+        Say '2. Until then af answers to its full path. Run this in your project. It does'
+        Say '   the whole first run:'
         Say ''
-        Say "     & '$target' start"
+        Say "     & '$target' setup"
       }
     }
 

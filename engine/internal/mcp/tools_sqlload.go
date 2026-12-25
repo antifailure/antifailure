@@ -383,7 +383,13 @@ func sqlWorkloadFindings(
 		where := make([]string, 0, len(breaches))
 		detail := make([]string, 0, len(breaches))
 		for _, b := range breaches {
-			where = append(where, b.What)
+			place := b.What
+			// The rest is the name of a transaction, which antifailure.yaml gives.
+			if name, on := strings.CutPrefix(b.What, "mean_increase on "); on {
+				checked, _ := safeIdentifier(name)
+				place = "mean_increase on " + checked
+			}
+			where = append(where, place)
 			detail = append(detail, b.Detail)
 		}
 		findings = append(findings, report.Finding{

@@ -177,22 +177,40 @@ func Find(dir string) (string, error) {
 // The returned manifest has every default applied and every path cleaned and
 // confined to the repository, so callers never repeat that work.
 func Load(path string) (*schema.Manifest, error) {
+	m, _, err := LoadWithSource(path)
+	return m, err
+}
+
+// LoadWithSource is Load, and returns the bytes it read. A caller that keeps the
+// manifest can tell with them whether the file changed since.
+func LoadWithSource(path string) (*schema.Manifest, []byte, error) {
 	st, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, aferrors.Coded(aferrors.AFMAN001, "path", filepath.Dir(path))
+			return nil, nil, aferrors.Coded(aferrors.AFMAN001, "path", filepath.Dir(path))
 		}
-		return nil, fmt.Errorf("manifest: stat %s: %w", path, err)
+		return nil, nil, fmt.Errorf("manifest: stat %s: %w", path, err)
 	}
 	if st.Size() > MaxSize {
-		return nil, aferrors.Coded(aferrors.AFMAN005,
+		return nil, nil, aferrors.Coded(aferrors.AFMAN005,
 			"path", path, "limit", humanBytes(MaxSize))
 	}
-	data, err := os.ReadFile(path) //nolint:gosec // the path is chosen by the user, which is the point
+	// Read through the limit rather than trusting the size above. Stat reports
+	// zero for a pipe and for a device, and a manifest in somebody's pull
+	// request can be a link to either, so the size that was checked is not the
+	// size that is read: a link to /dev/zero was read until the process ran out
+	// of memory. One byte past the limit is enough for Parse to refuse it.
+	f, err := os.Open(path) //nolint:gosec // the path is chosen by the user, which is the point
 	if err != nil {
-		return nil, fmt.Errorf("manifest: read %s: %w", path, err)
+		return nil, nil, fmt.Errorf("manifest: read %s: %w", path, err)
 	}
-	return Parse(data, path, filepath.Dir(path))
+	data, err := io.ReadAll(io.LimitReader(f, MaxSize+1))
+	_ = f.Close()
+	if err != nil {
+		return nil, nil, fmt.Errorf("manifest: read %s: %w", path, err)
+	}
+	m, err := Parse(data, path, filepath.Dir(path))
+	return m, data, err
 }
 
 // Parse validates and normalizes manifest bytes.
@@ -561,7 +579,7 @@ var knownKeys = []string{
 	"load", "policy", "runtime", "github", "infrastructure", "stacks", "workspace", "var_files",
 	"path", "kind", "build", "command", "port", "health_path", "health_timeout",
 	"env", "replicas", "resources", "schedule", "method", "migrate", "depends_on",
-	"strategy", "dockerfile", "target", "context", "image", "args", "allow_hosts",
+	"strategy", "dockerfile", "target", "context", "image", "external", "args", "allow_hosts",
 	"required", "sandbox", "value", "from", "scope", "cpu", "memory",
 	"provider", "source_url_env", "url_env", "masking_rules", "golden", "subset", "seed",
 	// What the Postgres a golden is built in actually is. `image` is already
