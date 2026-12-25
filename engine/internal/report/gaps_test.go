@@ -137,6 +137,9 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"the trace for sign-in was not uploaded: refused", "../env/evidence.go", "the %s for %s was not uploaded: "},
 		{"the remaining recordings were not sent, because", "../env/evidence.go", "the remaining recordings were not sent, "},
 		{"these services run a published image, and nothing here says that this repository makes it: mail (axllent/mailpit:1)", "../env/notbuilt.go", "these services run a published image, and nothing here says that this repository makes it: "},
+		{"uploaded 57 recording(s) for 19 workflow(s), 41 MB, to the control plane", "../env/evidence.go", "uploaded %d recording(s) for %d workflow(s), "},
+		{"the remaining recordings were not uploaded: This organization keeps at most 256 MiB of artifacts", "../env/evidence.go", "the remaining recordings were not uploaded: "},
+		{"the run's recordings were not uploaded: its artifacts directory could not be read", "../env/evidence.go", "the run's recordings were not uploaded: "},
 		{"the drafted manifest assumed db: postgres", "../cli/draft.go", "the drafted manifest assumed "},
 		{"drafted checks, no environment will be brought up: the", "../cli/draft.go", "drafted checks, no environment will be brought up"},
 		{"Keys marked as made up for a test: 2, at a.ts:1", "../credentials/credentials.go", "Keys marked as made up for a test: "},
@@ -341,4 +344,18 @@ func TestTheInterfaceNoteIsEscapedOnce(t *testing.T) {
 	line := "- " + AsText(summary) + "\n"
 	require.Contains(t, with(func(r *Run) { r.Notes = []string{AsText(summary)} }).Markdown(), line)
 	require.Contains(t, with(func(r *Run) { r.Notes = []string{summary} }).Markdown(), line, "and one that was not escaped is")
+}
+
+// The one line every run with stored recordings carries. While nobody had sorted it,
+// no such run could say ready to merge, however well it went.
+func TestARunWhoseRecordingsWereStoredCanBeReady(t *testing.T) {
+	for _, note := range []string{
+		"uploaded 3 recording(s) for 1 workflow(s), 2.1 MB, to the control plane; the run's page in the console shows them",
+		"the remaining recordings were not uploaded: This organization keeps at most 256 MiB of artifacts and holds 256 MiB.",
+	} {
+		run := Run{Declared: 1, Workflows: []Workflow{{Name: "buy", Verdict: VerdictPass}}}
+		require.Contains(t, run.Markdown(), "Ready to merge")
+		run.Notes = []string{note}
+		require.Contains(t, run.Markdown(), "Ready to merge", note)
+	}
 }

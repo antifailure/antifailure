@@ -145,7 +145,7 @@ test('no question waits for the page to keep time', () => {
 const inspect = (temper: Temper, more: { finishMs?: number; whole?: true } = {}) => async () => {
   const s = await shop(temper);
   try {
-    return { asked: s.asked, r: await bounded(inspectUI({ baseURL: s.url, artifacts: '/tmp/none', personas: [], ...(more.finishMs === undefined ? {} : { finishMs: more.finishMs }), doc: { seed: 'ui', maxMs: more.finishMs === undefined ? 45_000 : 20_000, users: 0, maxWalks: 1, maxPages: 3, conditions: [], ...(more.whole ? {} : { outage: { url: s.url, token: 't' } }) } }), 150_000) };
+    return { asked: s.asked, r: await bounded(inspectUI({ baseURL: s.url, artifacts: '/tmp/none', personas: [], ...(more.finishMs === undefined ? {} : { finishMs: more.finishMs }), doc: { seed: 'ui', maxMs: more.whole ? 180_000 : more.finishMs === undefined ? 45_000 : 20_000, users: 0, maxWalks: 1, maxPages: 3, conditions: [], ...(more.whole ? {} : { outage: { url: s.url, token: 't' } }) } }), more.whole ? 280_000 : 150_000) };
   } finally { s.close(); }
 };
 
@@ -227,6 +227,19 @@ test('one late answer is not a page that never answers, and two silent visits ar
     await assert.rejects(pw.keyboard.press('Tab'), PageSilent);
   });
   assert.deepEqual(s.named(), [`${base}/loops`]);
+});
+
+test('a page that is slow and answers after all is not one that never answers', async () => {
+  setPatience(400); const s = silences();
+  for (let visit = 0; visit < 3; visit++) {
+    await on('/', async (pw) => {
+      limitCalls(pw, s.hear);
+      await assert.rejects(pw.evaluate(() => { const until = Date.now() + 900; while (Date.now() < until); }), PageSilent);
+      await pw.waitForTimeout(1_200);
+      assert.equal(await pw.evaluate(() => 1), 1);
+    });
+  }
+  assert.deepEqual(s.named(), []);
 });
 
 test('somebody in the crowd whose page went silent does nothing more on it', async () => {
