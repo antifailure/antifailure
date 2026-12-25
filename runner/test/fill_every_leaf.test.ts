@@ -173,6 +173,7 @@ test('a fully populated workflow result keeps the sentinel out of every reported
     steps: [TEXT],
     evidence: {
       video: 'artifacts/checkout-1.webm',
+      stepsAt: [1.5], failedAt: 1.5,
       trace: 'artifacts/checkout-1.zip',
       screenshot: 'artifacts/checkout-1.png',
       console: [TEXT],
@@ -190,7 +191,7 @@ test('a fully populated workflow result keeps the sentinel out of every reported
   const out = finaliseWorkflowResult(raw, SECRETS);
   assertKeySet(out, Object.keys(WORKFLOW_KEYS), 'WorkflowResult');
   assertKeySet(out.outcome, ['verdict', 'cause', 'detail', 'attempts', 'reproduction'], 'Outcome');
-  assertKeySet(out.evidence, ['video', 'trace', 'screenshot', 'console', 'failed'], 'evidence');
+  assertKeySet(out.evidence, ['video', 'trace', 'screenshot', 'stepsAt', 'failedAt', 'console', 'failed'], 'evidence');
   assertSentinelOnlyWhereAllowed(out);
 });
 

@@ -26,7 +26,8 @@ import { concurrencyFor, schedule, type Task } from './pool.ts';
 /** The part of a browser session one attempt uses. Everything a run needs from
  *  Session and nothing more, so a test can hand in a fake browser that has these
  *  four members and nothing else. */
-export type SessionLike = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 'markSignedIn'>;
+export type SessionLike = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 'markSignedIn'>
+  & Partial<Pick<Session, 'filmed'>>;
 
 /** Everything one run needs. */
 export interface Job {
@@ -82,6 +83,12 @@ export interface WorkflowResult {
     readonly video?: string;
     readonly trace?: string;
     readonly screenshot?: string;
+    /** stepsAt is the second of the video each step was noted at, one for each
+     *  of steps. Absent when the video is not of those steps. */
+    readonly stepsAt?: readonly number[];
+    /** failedAt is the second to open the video at: when the last step of a
+     *  workflow that did not pass was noted. */
+    readonly failedAt?: number;
     readonly console: readonly string[];
     readonly failed: readonly string[];
   };
@@ -255,6 +262,9 @@ async function runOne(
   const desc = agentFor(job, workflow, assignment);
   const attempts: Attempt[] = [];
   const steps: string[] = [];
+  // Of the attempt the video is of, which is the last one. An attempt that threw
+  // leaves the steps of the one before it, and those are not on its video.
+  let stepsAt: readonly number[] = [];
   let evidence: WorkflowResult['evidence'] = { console: [], failed: [] };
   // One meter per workflow and assignment, shared by every attempt, so the
   // usage on the result is this workflow's total across its retries.
@@ -295,7 +305,8 @@ async function runOne(
     const observed = new Observation(identity, secrets);
     // Whether the sign in has ended in this attempt. Set by attemptOnce; until it
     // is, nothing the session reached is reported.
-    const marks: SignInMarks = {};
+    const marks: SignInMarks = { at: [] };
+    stepsAt = [];
     try {
       const attemptRun = (async () => {
         sink.agent(desc, 'connecting');
@@ -334,12 +345,14 @@ async function runOne(
         });
         steps.length = 0;
         steps.push(...taken);
+        stepsAt = [...marks.at];
         break;
       }
       const { cause, detail } = settled;
       attempts.push({ cause, detail, durationMs: Date.now() - at });
       steps.length = 0;
       steps.push(...taken);
+      stepsAt = marks.at;
       if (cause === 'succeeded') {
         // Closed by the finally below, not here. Closing twice returned a
         // second, emptier evidence record that overwrote the good one, so a
@@ -382,6 +395,9 @@ async function runOne(
   // The agent has a verdict now, so the watcher's pane can settle from live to
   // ended and show it. This is the last event an agent sends.
   sink.agent(desc, 'ended', outcome.verdict);
+  if (evidence.video && stepsAt.length > 0 && stepsAt.length === steps.length) {
+    evidence = { ...evidence, stepsAt, ...(outcome.verdict === 'pass' ? {} : { failedAt: stepsAt.at(-1)! }) };
+  }
   const usage = meter.snapshot();
   return finaliseWorkflowResult({
     workflow,
@@ -416,6 +432,8 @@ interface SignInMarks {
   /** Set once the sign in has ended, with the session's reached list cleared at
    *  that moment. Nothing the session reached before it is reported. */
   signedIn?: boolean;
+  /** The second of the video each step was noted at. */
+  readonly at: number[];
 }
 
 /** secretsFor lists the credentials of every persona a workflow signs in as,
@@ -446,6 +464,8 @@ async function attemptOnce(
   const record = (text: string, action?: string) => {
     const reported = scrubReported(text, secrets);
     taken.push(reported);
+    const second = session.filmed?.();
+    if (second !== undefined) marks.at.push(second);
     const url = page.url();
     emit(reported, url ? reduceURL(url, secrets) : url, action);
   };
