@@ -208,7 +208,7 @@ export async function reach(pw: PWPage, want: { readonly name: string; readonly 
 
 /** What a button that opens a menu is called, and nothing else a menu can have
  *  done to it: "Delete menu" is not one. */
-const OPENS = /^((open|show|toggle|expand|main|site|app|the|mobile|navigation|menü|menü öffnen|abrir|ouvrir|apri|öffnen) )*(menu|menü|menú|navigation|navigazione|navegación|navegação)( (button|toggle|öffnen))?$/iu;
+const OPENS = /^((open|show|toggle|expand|main|site|app|the|mobile|navigation|menü|abrir|ouvrir|apri|öffnen) )*(menu|menü|menú|navigation|navigazione|navegación|navegação)( (button|toggle|öffnen))?$/iu;
 
 /** menus are the closed ones a page has its own links in: a button that says so
  *  and no more, or one at the top that says it has something to open. */

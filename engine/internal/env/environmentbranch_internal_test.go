@@ -155,6 +155,27 @@ func TestTeardownLooksThroughTheAccountOnlyForABranchThisCheckoutBegan(t *testin
 	require.Len(t, spy.destroyed, 1)
 }
 
+// A rolling check that was interrupted leaves its copy recorded. af down removes
+// it once; a second af down has nothing of its own left and looks for nothing.
+func TestRollingDownRemovesAnInterruptedCopyOnceAndClosesItsRecord(t *testing.T) {
+	ctx := context.Background()
+	o, s, _, _ := emptySourceFixture(t, nil)
+	spy := &spyDatabase{Database: s.dbProv}
+	s.dbProv = searchingDatabase{spy}
+	child := o.envID + rollingSuffix
+	_, err := s.journal.Intent(ctx, child, spy.Name(), journal.KindDatabaseBranch, child, nil)
+	require.NoError(t, err)
+
+	td := &Teardown{}
+	o.rollingDown(ctx, s, o.envID, td, false)
+	require.Empty(t, td.Pending)
+	require.Len(t, spy.destroyed, 1, "the recorded copy, and not the control one that was never begun")
+	require.Equal(t, child, spy.destroyed[0].EnvID)
+
+	o.rollingDown(ctx, s, o.envID, td, false)
+	require.Len(t, spy.destroyed, 1)
+}
+
 // A store's branch is found by its journalled reference too, and one store's
 // record is not another's.
 func TestDatastoreBranchForReadsTheStoresOwnJournalRecord(t *testing.T) {

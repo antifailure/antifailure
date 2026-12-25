@@ -351,6 +351,10 @@ func (o *Orchestrator) bringUpPreviousRelease(
 		cancel()
 	}
 	if err != nil {
+		if rec.ID != 0 && branch.ProviderRef == "" && codeOf(err) == aferrors.AFDB051 {
+			// Refused before anything was made, so no later teardown may look for it.
+			_ = s.journal.Compensated(context.WithoutCancel(ctx), rec.ID)
+		}
 		return nil, nil, err
 	}
 	torn := false
@@ -943,13 +947,34 @@ func (o *Orchestrator) rollingDown(ctx context.Context, s *session, parent strin
 				td.Pending = append(td.Pending, rt.Pending...)
 			}
 		}
-		if err := o.destroyDatabase(ctx, s, envID); err != nil && !errors.Is(err, errNoBranchMadeHere) {
+		if err := o.destroyDatabase(ctx, s, envID); err == nil {
+			o.closeBranchRecords(ctx, s, envID)
+		} else if !errors.Is(err, errNoBranchMadeHere) {
 			td.Pending = append(td.Pending, provider.PendingResource{
 				Kind: "database", ID: envID, Reason: err.Error(),
 			})
 		}
 	}
 	o.pruneWorktree(parent)
+}
+
+// closeBranchRecords marks the branches this checkout recorded for envID as gone.
+// The journal replay does it for the environment under test and does not read
+// these children, and a record left open would let a later af down look through
+// the account for a branch that by then is another run's.
+func (o *Orchestrator) closeBranchRecords(ctx context.Context, s *session, envID string) {
+	if s.journal == nil {
+		return
+	}
+	records, err := s.journal.All(ctx, envID)
+	if err != nil {
+		return
+	}
+	for _, rec := range records {
+		if rec.Kind == journal.KindDatabaseBranch && rec.State != journal.StateCompensated {
+			_ = s.journal.Compensated(ctx, rec.ID)
+		}
+	}
 }
 
 // pruneWorktree removes the linked worktree the check checks the previous
