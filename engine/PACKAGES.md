@@ -23,6 +23,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/clock` provides the only source of time the engine is allowed to use.
 - `engine/internal/controlplane` talks to a self-hosted or hosted control plane.
 - `engine/internal/coverage` builds a static inventory of the routes an application exposes: its pages, its API endpoints and its scheduled crons.
+- `engine/internal/credentials` is the security check family that reads every file git tracks and reports a live key or a private key written into one.
 - `engine/internal/crossstore` answers one question about a twin that holds more than one store: is the person who is masked in your Postgres masked into the SAME person in your ClickHouse?
 - `engine/internal/datastore/broker` turns a topics_only datastore's declared shape into the command that creates it inside the environment.
 - `engine/internal/datastore/clickhouse` is the ClickHouse datastore, which is the second store an environment can hold and the first one that is not the primary Postgres.

@@ -108,15 +108,19 @@ change.`),
 			// is the security property: an orchestrator resolves providers
 			// and names an environment, so refusing after building one is
 			// refusing after doing part of what was refused.
+			//
+			// The one thing a refused run still does is look for leaked keys. It
+			// reads the files git tracks, inside the repository, as bytes: it runs
+			// none of them, asks no provider, needs no secret and takes no setting
+			// from them, so nothing that was refused has happened.
 			if fork := forkGate(e); fork.Refused {
 				announceComment(e)
-				return skippedRun(e, forkRun(e, branch, docsBase, fork), output, jsonOutput)
+				return refusedRun(ctx, e, forkRun(e, branch, docsBase, fork), branch, output, jsonOutput)
 			}
 			if why := nothingToCheck(ctx, e); why != "" {
 				announceComment(e)
 				run := report.Run{Branch: branchName(e, branch), Commit: commitSHA(e), DocsBase: docsBase, NothingToCheck: why}
-				writeReport(e, run, output, jsonOutput)
-				return ciExit(run)
+				return nothingCheckedRun(ctx, e, run, branch, output, jsonOutput)
 			}
 
 			o, m, err := orchestratorWithManifest(e, branch)
@@ -131,14 +135,15 @@ change.`),
 				drafted, err = draftManifest(ctx, e, gitRoot(e.WorkDir))
 				if err != nil {
 					announceComment(e)
-					return skippedRun(e, undraftableRun(e, branch, docsBase, err), output, jsonOutput)
+					return refusedRun(ctx, e, undraftableRun(e, branch, docsBase, err), branch, output, jsonOutput)
 				}
 				o, m, err = orchestratorWithManifest2(e, lifecycleOptions{
 					branch: branch, manifest: drafted.Manifest, root: drafted.Root,
 				})
 			}
 			if err != nil {
-				return err
+				announceComment(e)
+				return unusableManifest(ctx, e, err, branch, docsBase, output, jsonOutput)
 			}
 			// A crashed af ci is where the money leaks. The teardown below runs
 			// on a return, a panic and an interrupt, but not on a SIGKILL, an
@@ -227,6 +232,15 @@ change.`),
 			// security.Default, to avoid the import cycle.
 			reg.Register(supply.New())
 
+			// Leaked keys are looked for first, in the files alone, so a run whose
+			// environment never starts still reports them. Only here: the family is
+			// not in the registry above, which would report each key twice.
+			var keyResults []report.Finding
+			_ = rec.Run("leaked-keys", func() error {
+				keyResults = leakedKeyFindings(ctx, e, gate, &run, branch)
+				return nil
+			})
+
 			// The static code reviewer runs here, before the environment is
 			// brought up, because it reads the diff and not the twin: an
 			// off-by-one, a nil dereference or a new code path with no caller is
@@ -304,6 +318,9 @@ change.`),
 				// added: what the change does to the database, what it reached
 				// for, what its data looked like, what it cost under load, and
 				// what we failed to clean up.
+				// A leaked key comes before all of them: it works today, whether or
+				// not this change is merged.
+				run.Findings = append(run.Findings, keyResults...)
 				run.Findings = append(run.Findings, migration...)
 				run.Findings = append(run.Findings, egressResults...)
 				for _, f := range []*report.Finding{
@@ -382,7 +399,7 @@ change.`),
 				run.Workflows = nil
 				run.Stopped = e.Redactor.String(upErr.Error())
 				finish()
-				return upErr
+				return stoppedExit(e, upErr, keyResults)
 			}
 
 			// Decided once, here, so the paths below cannot disagree about
