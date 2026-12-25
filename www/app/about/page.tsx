@@ -1,195 +1,114 @@
-import Link from "next/link";
-
+import LINKS from "@/constants/links";
 import { pageMetadata } from "@/lib/seo";
 import { PageJsonLd } from "@/lib/jsonld";
-import { DOCS_URL, REPO_URL } from "@/lib/site";
+import { REPO_URL } from "@/lib/site";
 import { SiteLayout } from "@/components/layout/SiteLayout";
-import Connections from "@/components/pages/about/connections";
-import Cta from "@/components/pages/about/cta";
-import Developers from "@/components/pages/about/developers";
-import AboutHero from "@/components/pages/about/hero";
-import { DiscussionIcon, IssueIcon } from "@/components/pages/about/icons";
-import Timeline from "@/components/pages/about/timeline";
-import Vision from "@/components/pages/about/vision";
+import { NextStep } from "@/components/home/stack/sections";
 import { STATS } from "@/components/pages/case-studies/agentrail-facts";
-import IconMasking from "@/components/pages/about/images/icon-cost.inline.svg";
-import IconAgents from "@/components/pages/about/images/icon-easy.inline.svg";
-import IconData from "@/components/pages/about/images/icon-postgres.inline.svg";
-import IconNetwork from "@/components/pages/about/images/icon-reliable.inline.svg";
-import statDatabase from "@/components/pages/about/images/stat-database.inline.svg";
-import statGear from "@/components/pages/about/images/stat-gear.inline.svg";
-import GithubIcon from "@/icons/github.inline.svg";
+import { Board, Fit, Go, Points, Section, StackPage, Top } from "@/components/stack/kit";
 
 export const metadata = pageMetadata("/about");
 
-const RUN_STEPS = [
-  {
-    label: "STEP 01",
-    title: "Copy your app",
-    description:
-      "Each change gets its own temporary copy of your app. We call it a twin.",
-  },
-  {
-    label: "STEP 02",
-    title: "Mask your data",
-    description:
-      "Personal details in your Postgres data are replaced on your infrastructure. The copy is then scanned before anything uses it.",
-    link: "/docs/concepts/masking",
-  },
-  {
-    label: "STEP 03",
-    title: "Test the change",
-    description:
-      "Agents use the app like customers do. Outside calls are blocked unless you allow them.",
-    link: "/docs/concepts/egress",
-  },
-  {
-    label: "STEP 04",
-    title: "Report and clean up",
-    description:
-      "You see what broke and how to repeat it. Then the twin is deleted.",
-  },
-];
+// Agentrail's own figure, read from the case study's facts file so it cannot
+// drift from the page that publishes it. It is the only number here.
+const [COMMITS] = STATS;
 
-/** The four things a run does, in the words SITE_DESCRIPTION_LONG uses for
- *  them, so this band and what a crawler reads about the product agree. */
-const CAPABILITIES = [
-  {
-    icon: IconData,
-    title: "Masked Postgres",
-    description:
-      "Every pull request gets its own copy of your database, with personal details replaced.",
-  },
-  {
-    icon: IconNetwork,
-    title: "Safe network",
-    description:
-      "Your services can only reach the hosts you allow.",
-  },
-  {
-    icon: IconAgents,
-    title: "Real user flows",
-    description: "Agents sign in and use your app in a real browser.",
-  },
-  {
-    icon: IconMasking,
-    title: "Migrations",
-    description:
-      "Your migrations run on the copy first, so you see locks, table rewrites and slower queries.",
-  },
-];
-
-// The Agentrail figures are read from the case study's facts file, which
-// carries Agentrail's approval and the source note for each, rather than
-// retyped here where they could drift from the page that publishes them. The
-// sentence about what it caught is the case study's quotation, retold.
-const [COMMITS, SAME_DAY] = STATS;
-
-/**
- * The about page.
- *
- * The figures are Agentrail's own, approved by them for the case study, and
- * this page links to that case study rather than restating it. Nothing else
- * here is a number: the run is four stages and the product is four
- * capabilities, and both are what the code does rather than how well.
- */
 export default function Page() {
   return (
     <SiteLayout overlay={false}>
       <PageJsonLd path="/about" />
-      <AboutHero
-        title="Find out what breaks before you deploy."
-        lead="Antifailure lets developers test a change on a temporary copy of their app, with realistic data, before it reaches customers."
-        primary={{ text: "Read the documentation", to: DOCS_URL }}
-        secondary={{ text: "View the source", to: REPO_URL }}
-      />
-      <Timeline
-        heading="Test each change the way production will run it."
-        headingMuted="A pull request can pass its tests and still behave differently on a large database or across several running services."
-        items={RUN_STEPS}
-      />
-      <Vision
-        title="The project in practice"
-        leftLabel="In production use"
-        statement={`Agentrail ran Antifailure across ${COMMITS.value.replace("~", "about ")} commits in four weeks.`}
-        statementMuted="It caught migration merge errors between an open source package and its closed source version before they shipped."
-        stats={[
-          { icon: statGear, value: COMMITS.value, description: sentence(COMMITS.label) },
-          { icon: statDatabase, value: SAME_DAY.value, description: sentence(SAME_DAY.label) },
-        ]}
-        rightLabel="Open where it matters"
-        paragraphs={[
-          <>
-            The repository is MIT licensed except for the separately licensed <code>ee/</code>{" "}
-            directory. The community build excludes that directory{" "}
-            <mark>so the code you download is all MIT.</mark>
-          </>,
-          <>
-            You can read the code that masks your data, blocks outside calls and cleans up.{" "}
-            <mark>Each report lists what ran and what did not.</mark>
-          </>,
-          <>
-            See the <a href={`${REPO_URL}/blob/main/ee/LICENSE.md`}>enterprise license</a>,
-            the{" "}
-            <Link prefetch={false} href="/product/architecture">
-              architecture of the hosted service
-            </Link>{" "}
-            and the <a href={`${REPO_URL}/blob/main/docs/plan/STATUS.md`}>status of each feature</a>, or read{" "}
-            <Link prefetch={false} href="/case-studies/agentrail">
-              how Agentrail used it
-            </Link>
-            .
-          </>,
-        ]}
-      />
-      <Developers
-        srTitle="What a run does"
-        statement="Antifailure tests your change on a copy of your app, while there is still time to fix the code."
-        items={CAPABILITIES}
-      />
-      <Connections
-        title="Work in the open"
-        label="Open source"
-        heading="Work with us in the open."
-        headingMuted="The implementation, plans, and known limits are public in the source repository."
-        cards={[
-          {
-            platform: "Source",
-            description: "The source code, the README and the guide for contributors.",
-            linkText: "View the repository",
-            href: REPO_URL,
-            icon: GithubIcon,
-          },
-          {
-            platform: "Issues",
-            description:
-              "Reproducible bugs and concrete feature requests. Search open and closed issues first.",
-            linkText: "Search existing issues",
-            href: `${REPO_URL}/issues`,
-            icon: IssueIcon,
-          },
-          {
-            platform: "Discussions",
-            description:
-              "Setup questions, ideas, and non-sensitive licensing questions that are not bug reports.",
-            linkText: "Browse discussions",
-            href: `${REPO_URL}/discussions`,
-            icon: DiscussionIcon,
-          },
-        ]}
-      />
-      <Cta
-        label="Careers"
-        title="Help us build Antifailure."
-        description="Join as a founding engineer or help developers discover Antifailure."
-        buttonText="See the two founding roles"
-        buttonUrl="/careers"
-      />
+      <StackPage>
+        <Top
+          title="We find the bug before your customers do."
+          lead="Software breaks in ways nobody planned for. Antifailure tries every change on a copy of your app, so it breaks there and not in front of people."
+          actions={
+            <>
+              <Go to={LINKS.requestDemo}>Book a demo</Go>
+              <Go line to="/product">
+                See how it works
+              </Go>
+            </>
+          }
+        >
+          <Board>
+            <div className="two">
+              <Fit
+                first
+                title="Why it exists."
+                text="A change can pass every test and still fail when real people, real data and real traffic meet it."
+                shot="aboutBridge"
+                alt="An agent stops a crowd in front of a bridge with a hole in the middle."
+              />
+              <Fit
+                first
+                title="Who uses it."
+                text={`Agentrail ran it on ${COMMITS.value.replace("~", "about ")} code changes in four weeks. It caught mistakes before they shipped.`}
+                shot="aboutTrain"
+                alt="A green train pulls wagons of code changes. One of them is marked with a cross."
+                more="Read their story"
+                href={LINKS.agentrailCaseStudy}
+              />
+            </div>
+          </Board>
+        </Top>
+        <Section
+          tint
+          id="open"
+          title="You do not have to take our word for it."
+          lead="A tool that touches your data should be easy to check."
+        >
+          <Board>
+            <div className="two">
+              <Fit
+                title="Read the code."
+                text="All of it is public. You can see how names are replaced, how calls are blocked and how the copy is deleted."
+                shot="aboutBox"
+                alt="An open box, so everybody can see what is inside."
+                more="See it on GitHub"
+                href={REPO_URL}
+              />
+              <Fit
+                title="See what we missed."
+                text="Every report lists what was tested and what was not. We publish what works today and what does not yet."
+                shot="aboutFloor"
+                alt="A floor of green tiles. The few that were not checked are white and have a flag."
+                more="See what works today"
+                href={`${REPO_URL}/blob/main/docs/plan/STATUS.md`}
+              />
+            </div>
+          </Board>
+          <Points
+            items={[
+              {
+                title: "Free to use",
+                text: (
+                  <>
+                    The main product is open source under the MIT license. The features for large companies have{" "}
+                    <a href={`${REPO_URL}/blob/main/ee/LICENSE.md`}>their own license</a>.
+                  </>
+                ),
+              },
+              {
+                title: "Talk to us",
+                text: (
+                  <>
+                    Ask a question or tell us what is missing. <a href="/contact">Contact us</a>
+                  </>
+                ),
+              },
+              {
+                title: "Work with us",
+                text: (
+                  <>
+                    We are looking for two people to build this with us. <a href="/careers">See the roles</a>
+                  </>
+                ),
+              },
+            ]}
+          />
+        </Section>
+        <NextStep />
+      </StackPage>
     </SiteLayout>
   );
-}
-
-/** "commits Antifailure ran across" becomes "Commits Antifailure ran across." */
-function sentence(label: string): string {
-  return `${label.charAt(0).toUpperCase()}${label.slice(1)}.`;
 }

@@ -34,11 +34,13 @@ const ChangelogControls = ({ total }) => {
     const open = () => {
       const id = decodeURIComponent(window.location.hash.replace(/^#/, ''));
       if (!id) return;
-      const details = document.getElementById(id)?.closest('details');
-      if (details && !details.open) {
-        details.open = true;
-        details.scrollIntoView({ block: 'start' });
+      const target = document.getElementById(id);
+      let shut = false;
+      for (let at = target?.closest('details'); at; at = at.parentElement?.closest('details')) {
+        shut ||= !at.open;
+        at.open = true;
       }
+      if (shut) target.scrollIntoView({ block: 'start' });
     };
     open();
     window.addEventListener('hashchange', open);
@@ -82,6 +84,9 @@ const ChangelogControls = ({ total }) => {
       section.hidden = needle !== '' && count === 0;
     }
 
+    // The older entries are folded away. A search looks there too, so it unfolds them.
+    if (needle !== '') for (const fold of document.querySelectorAll('[data-fold]')) fold.open = true;
+
     setShown(visible);
   }, [ready, query, index]);
 
@@ -94,21 +99,12 @@ const ChangelogControls = ({ total }) => {
   };
 
   return (
-    <section className="relative border border-[#C7D4CE] bg-[#E4F1EB]/40 px-5 py-5">
-      <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden" aria-hidden="true">
-        <img
-          className="absolute top-1/2 right-0 bottom-0 h-41 w-auto -translate-y-1/2 object-cover sm:hidden"
-          src="/images/af-changelog/pattern.png"
-          alt=""
-          width={188}
-          height={163}
-        />
-      </div>
-
+    <section className="relative">
       <div className="relative z-10">
         <h2 className="text-xl leading-tight font-medium tracking-tight text-[#0c0d0d] sm:text-lg/tight">
-          Search every change.
+          Looking for something?
         </h2>
+        <p className="cell-text">Type a word, and we look through every change since the beginning, the older ones too.</p>
         <div className="mt-5 flex max-w-[608px] items-start gap-3 sm:max-w-none sm:flex-col">
           <label className="relative block w-full" htmlFor="changelog-search">
             <span className="sr-only">Search the changelog</span>

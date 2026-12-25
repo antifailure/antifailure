@@ -91,9 +91,10 @@ The catalog carries both, and the rule's own key decides which one applies.
 ## Reading findings from a coding agent
 
 The `read_security_findings` tool returns the security findings of a stored run,
-grouped by family and filterable by level and location. Today those are only the
-database security findings of a migration rehearsal. The other families run in
-`af ci`, and their findings are in its report.
-It returns the rule, the level, the title, the bounded description, the fix and
-the location, and never a value, so the loop is read a finding, read its fix
-and its location, change the code, re-run the rehearsal, and read again.
+grouped by family. You can filter them by level and location. Today those are
+only the database security findings of a migration rehearsal. The other families
+run in `af ci`, and their findings are in its report.
+
+It answers only for the commit you have checked out. When no run looked at that
+commit it says `NOT CHECKED`, which is not a pass. It returns the rule, the
+level, a title, a fix and the location, and never a value.

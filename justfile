@@ -184,6 +184,7 @@ gate-full: _reports
     run "every script can be executed"   just execcheck
     run "deploy keeps jobs on one image" just deploycheck
     run "deploy order and rollback"      just deployorder
+    run "who may run on our CI machine"   just cimachine
     run "the deployed edition is the one sold" just editiondeploycheck
     run "configuration applies itself safely" just applycheck
     run "the rotation check command checks" just resealrunbookcheck
@@ -1884,6 +1885,11 @@ deployorder:
     ./deploy/cd/fresh-check_test.sh
     ./deploy/cd/changed-since_test.sh
     ./deploy/cd/rollback_test.sh
+
+# Our CI machine decides for itself which jobs it runs, because a pull request
+# from a fork brings its own workflow file. Every event it must refuse is here.
+cimachine:
+    ./deploy/ci-runner/job-allowed_test.sh
 
 # The deploy refuses an environment that cannot run the edition it is about to
 # be given, and says so after the shift when the origin does not serve it. Runs

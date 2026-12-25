@@ -1,0 +1,23 @@
+<!doctype html>
+<!-- The share card. scripts/make-og.mjs fills in the size, the font and the drawing, and takes the picture.
+     A phone shows it about 260 pixels wide, so it holds the name, one sentence and one drawing. -->
+<meta charset="utf-8" />
+<style>
+  @font-face { font-family: Geist; src: url("{{font}}"); font-weight: 100 900; }
+  * { box-sizing: border-box; margin: 0; }
+  body { position: relative; width: {{w}}px; height: {{h}}px; overflow: hidden; background: #e4f6ea; color: #0b0f0d; font-family: Geist; }
+  .top { position: absolute; inset: 0 0 auto; height: 352px; border-bottom: 3px solid #0b0f0d; background: #3fc000; }
+  .name { position: absolute; left: 50px; top: 32px; display: flex; align-items: center; gap: 16px; font-size: 46px; font-weight: 500; letter-spacing: -0.04em; }
+  svg { width: 46px; height: 46px; }
+  h1 { position: absolute; left: 46px; top: 100px; font-size: 114px; font-weight: 500; letter-spacing: -0.062em; line-height: 0.98; white-space: nowrap; }
+  img { position: absolute; left: 50%; bottom: 8px; width: 850px; translate: -50% 0; }
+</style>
+<div class="top"></div>
+<div class="name">
+  <svg viewBox="0 0 18 18" fill="none" stroke="#0b0f0d" stroke-width="2.3" stroke-linecap="square">
+    <path d="M1.8 6.4V1.8H6.4M11.6 1.8H16.2V6.4M16.2 11.6V16.2H11.6M6.4 16.2H1.8V11.6" />
+  </svg>
+  Antifailure
+</div>
+<h1>Stop your customers<br />from finding your bugs.</h1>
+<img src="{{art}}" />

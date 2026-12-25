@@ -865,7 +865,8 @@ func (r *Runtime) waitReady(
 	}
 
 	deadline := r.clock.Now().Add(timeout)
-	hc := airgap.Client(airgap.SiteServiceProbe, 5*time.Second)
+	// Any status means ready, so a redirect does too, and it is not followed.
+	hc := airgap.SameOriginClient(airgap.SiteServiceProbe, 5*time.Second, 0)
 	wait := readyFirstWait
 	lastReport := r.clock.Now()
 	for {

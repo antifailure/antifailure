@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import type { ReactNode } from "react";
+import { Hello } from "./Hello";
 import { Popup } from "./Popup";
 
 // The film is only fetched by somebody who asks for it.
@@ -15,7 +16,7 @@ export function Explain({ actions }: { actions: ReactNode }) {
       label="Antifailure, explained simply"
       button={
         <>
-          <img src="/home/robot.webp" width={101} height={96} alt="" />
+          <Hello />
           Explain like I’m 5
         </>
       }

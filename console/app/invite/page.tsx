@@ -149,6 +149,22 @@ function Accept() {
     );
   }
 
+  // Not signed out, only not known. Sending somebody who is signed in through
+  // GitHub would bring them back to the same page.
+  if (session.status === "error") {
+    return (
+      <Standalone title="Could not check your account" width={460} alert>
+        <Lede>
+          We could not check whether you are signed in. Your invitation to{" "}
+          {invitation.organization} is still open.
+        </Lede>
+        <div className="mt-7">
+          <Button onClick={session.reload}>Try again</Button>
+        </div>
+      </Standalone>
+    );
+  }
+
   const signedIn = session.status === "ready" && session.data?.signedIn;
   const csrf = session.data?.csrfToken ?? "";
 
