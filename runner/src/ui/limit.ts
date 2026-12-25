@@ -54,8 +54,9 @@ let patience = PATIENCE; let silent = SILENT;
 export function setPatience(ms?: number): void { patience = ms ?? PATIENCE; silent = Math.min(SILENT, patience); }
 
 const quiet = new WeakSet<object>();
-/** SilentAt is told the address of a page that left a question unanswered. */
-export type SilentAt = (url: string) => void;
+/** SilentAt is told the address of a page that left a question unanswered, and
+ *  again, with back, when the same document answers after all. */
+export type SilentAt = (url: string, back?: boolean) => void;
 /** Who is told, by context, so that a tab or a window a page opens is heard
  *  too. And whose keyboard and mouse these are, which they do not say. */
 const told = new WeakMap<object, SilentAt>(); const owner = new WeakMap<object, Page>();
@@ -67,13 +68,18 @@ function fellSilent(page: Page): void {
   quiet.add(page);
   try { told.get(page.context())?.(page.url()); } catch { /* It has closed, and nobody is waiting for it. */ }
 }
+/** spokeAgain takes it back: a page that answers late is slow and not silent. */
+function spokeAgain(page: Page): void {
+  if (!quiet.delete(page)) return;
+  try { told.get(page.context())?.(page.url(), true); } catch { /* It has closed. */ }
+}
 /** silences counts them, and names an address that was silent in two documents.
  *  One late answer on a busy machine is not a page that never answers: the next
  *  visit looks at it, and what the late one was asked for has a line of its own. */
-export function silences(): { hear: (url: string) => void; named: () => string[] } {
+export function silences(): { hear: SilentAt; named: () => string[] } {
   const times = new Map<string, number>();
   return {
-    hear: (url) => { times.set(url, (times.get(url) ?? 0) + 1); },
+    hear: (url, back) => { times.set(url, Math.max(0, (times.get(url) ?? 0) + (back ? -1 : 1))); },
     named: () => [...times].filter(([, n]) => n > 1).map(([url]) => url),
   };
 }
@@ -119,7 +125,7 @@ function limitMethods(kind: string, one: object | null | undefined): void {
       const named = args.map((a) => (a !== null && typeof a === 'object' ? (a as { timeout?: unknown }).timeout : undefined)).find((t): t is number => typeof t === 'number' && t > 0);
       const ms = named !== undefined ? named + GRACE : page && quiet.has(page) ? silent : patience;
       return answerWithin(`${kind}.${name}`, ms, got).then(
-        (v) => { if (page) quiet.delete(page); return v as unknown; },
+        (v) => { if (page) spokeAgain(page); return v as unknown; },
         (e: unknown) => { if (page && e instanceof PageSilent) fellSilent(page); throw e; },
       );
     } });
