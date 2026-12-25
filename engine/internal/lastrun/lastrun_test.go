@@ -174,6 +174,7 @@ func TestLoad_SaysWhenNothingCanBeKept(t *testing.T) {
 	_, err := Load(root, "shop-a")
 	require.ErrorIs(t, err, ErrNotKept)
 	require.NotErrorIs(t, err, fs.ErrNotExist, "not the same as a branch that was never checked")
+	require.NotErrorIs(t, notKept(fs.ErrNotExist), fs.ErrNotExist, "which is what Windows answers here")
 }
 
 // An old answer in a directory that cannot be written any more may not be the last.
