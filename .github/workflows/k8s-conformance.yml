@@ -25,16 +25,77 @@ on:
       - 'tools/runtimeproof.py'
       - 'tools/test_runtimeproof.py'
       - 'justfile'
+  # A push to a branch counts only once the branch has a pull request that is not
+  # a draft, so opening one, and marking one ready, have to ask as well. The
+  # paths are the same as above, and k8s-proof-needed_test.sh holds that.
+  pull_request:
+    types: [opened, reopened, ready_for_review, closed]
+    paths:
+      - '.github/workflows/k8s-conformance.yml'
+      - 'engine/internal/runtime/k8s/**'
+      - 'engine/conformance/runtime.go'
+      - 'engine/cmd/af-proxy/**'
+      - 'engine/internal/proxyimage/**'
+      - 'tools/runtimeproof.py'
+      - 'tools/test_runtimeproof.py'
+      - 'justfile'
 
 permissions:
   contents: read
 
-concurrency:
-  group: k8s-proof-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
+  # The proof holds a machine for about fifty minutes, and the organization has
+  # twenty. On 2026-12-23 it held eight of the eleven at work, for branches that
+  # were merged or already had a newer version, while main's CI waited. So a
+  # branch asks first. Main and a run by hand always run it.
+  needed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: >-
+      github.event_name != 'workflow_dispatch' && github.ref != 'refs/heads/main'
+      && github.event.action != 'closed'
+      && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.ask.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: A pull request that is not a draft changes what the proof reads
+        id: ask
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ github.repository_owner }}:${{ github.event.pull_request.head.ref || github.ref_name }}
+        run: |
+          set -euo pipefail
+          ready="$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f "head=$HEAD" --jq 'any(.[]; .draft | not)')"
+          if [ "$ready" = true ]; then
+            run="$(tools/ci/k8s-proof-needed.sh origin/main HEAD)"
+          else
+            echo "$HEAD has no open pull request that is ready"
+            run=false
+          fi
+          echo "run=$run" | tee -a "$GITHUB_OUTPUT"
+
   conformance:
+    needs: needed
+    # An answer that never came runs the proof. A fork has never run it.
+    if: >-
+      !cancelled()
+      && (github.event_name != 'pull_request'
+      || (github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository))
+      && needs.needed.outputs.run != 'false'
+    # On the job and not on the workflow, so that a push which needs no proof
+    # does not end the one that runs. On main a run that started is never ended,
+    # because it is the proof for code that ships.
+    concurrency:
+      group: k8s-proof-${{ github.event.pull_request.head.ref || github.ref_name }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 115
     steps:
@@ -78,3 +139,18 @@ jobs:
           path: .gate-reports/k8s-runtime.jsonl
           include-hidden-files: true
           if-no-files-found: error
+
+  # A merged or closed pull request needs no proof any more. Joining the group
+  # ends the run that is still going for its branch.
+  closed:
+    if: >-
+      github.event.action == 'closed'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.pull_request.head.ref != 'main'
+    concurrency:
+      group: k8s-proof-${{ github.event.pull_request.head.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "the proof for this branch is ended"
