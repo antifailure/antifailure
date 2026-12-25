@@ -186,6 +186,10 @@ func TestARenamedFileCountsWhereItWas(t *testing.T) {
 
 	// A picture has no line in a diff that gives its name alone.
 	odd := "api/a b/site/\u00fc \"x\".png"
+	if runtime.GOOS == "windows" {
+		// Windows has no file with a quote in its name. The rest of it is what counts.
+		odd = strings.ReplaceAll(odd, `"`, "")
+	}
 	require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(root, odd)), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(root, odd), []byte("\x00\x01"), 0o644))
 	gitIn(t, root, "add", "-A")
