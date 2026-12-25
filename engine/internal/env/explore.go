@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/explore"
@@ -365,7 +366,21 @@ func (o *Orchestrator) runnerDocument(job jobDocument) ([]byte, error) {
 	return json.Marshal(job)
 }
 
+// invokeRunner runs one job. One that inspects the interface has a limit of its
+// own, because it is the one that can stop what it is looking at.
 func (o *Orchestrator) invokeRunner(
+	ctx context.Context, runnerPath string, job jobDocument,
+) ([]byte, error) {
+	if job.UI == nil {
+		return o.runRunner(ctx, runnerPath, job)
+	}
+	given := time.Duration(job.UI.MaxMs) * time.Millisecond
+	return withinInspectionLimit(ctx, given, func(ctx context.Context) ([]byte, error) {
+		return o.runRunner(ctx, runnerPath, job)
+	})
+}
+
+func (o *Orchestrator) runRunner(
 	ctx context.Context, runnerPath string, job jobDocument,
 ) ([]byte, error) {
 	runner, err := o.findRunner(runnerPath)
@@ -399,6 +414,7 @@ func (o *Orchestrator) invokeRunner(
 
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, "node", "--experimental-strip-types", runner)
+	endWithItsBrowser(cmd)
 	cmd.Stdin = bytes.NewReader(body)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

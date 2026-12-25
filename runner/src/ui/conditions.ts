@@ -9,6 +9,7 @@ import type { Page as PWPage, Request } from 'playwright';
 import { destructive } from '../explore.ts';
 import { freshIdentity, identityValueFor } from '../workflow.ts';
 import { controls, find, waiting } from './control.ts';
+import { unlessSilent } from './limit.ts';
 import type { OpenedPage, Reading, UIObservation } from './types.ts';
 import { newLines, saysEmpty, saysFailure, saysLoading, saysRefused, saysSuccess } from './words.ts';
 import { rawErrorIn } from './leak.ts';
@@ -101,7 +102,7 @@ export async function readState(pw: PWPage): Promise<PageState> {
     const busy = [...document.querySelectorAll('[aria-busy="true"], [role="progressbar"]:not([aria-valuenow]), [class*="spinner" i], [class*="skeleton" i]')]
       .some((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && e.getBoundingClientRect().width > 0);
     return { text: document.body.innerText, busy, fields };
-  }).catch(() => ({ text: '', busy: false, fields: {} }));
+  }).catch(unlessSilent({ text: '', busy: false, fields: {} }));
   return { url: pw.url(), ...got };
 }
 
@@ -111,10 +112,17 @@ export async function readState(pw: PWPage): Promise<PageState> {
 export async function settle(pw: PWPage, limitMs = 5_000, stillMs = 400): Promise<void> {
   const end = Date.now() + limitMs;
   // Two frames, so that what a press starts has begun before stillness counts.
-  await pw.evaluate(() => Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))), new Promise((r) => setTimeout(r, 500))])).catch(() => undefined);
+  // Counted here and not waited for in the page: a page may be one that runs no
+  // frame and no timer, and it would never say that they were over. An error
+  // page served with a sandbox policy is one.
+  await pw.evaluate(() => { const w = window as unknown as { __afDrawn: boolean }; w.__afDrawn = false; requestAnimationFrame(() => requestAnimationFrame(() => { w.__afDrawn = true; })); }).catch(unlessSilent(undefined));
+  for (const until = Date.now() + 500; Date.now() < until;) {
+    if (await pw.evaluate(() => (window as unknown as { __afDrawn?: boolean }).__afDrawn !== false).catch(unlessSilent(true))) break;
+    await pw.waitForTimeout(16);
+  }
   let last: string | undefined; let since = Date.now();
   while (Date.now() < end) {
-    const now = await pw.evaluate(() => document.body?.innerText ?? '').catch(() => '');
+    const now = await pw.evaluate(() => document.body?.innerText ?? '').catch(unlessSilent(''));
     if (now !== last) { last = now; since = Date.now(); } else if (Date.now() - since >= stillMs && !waiting(pw)) return;
     await pw.waitForTimeout(80);
   }

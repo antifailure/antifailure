@@ -491,7 +491,7 @@ function observation(p: RawProblem, url: string): UIObservation {
 async function read(pw: PWPage, touch: boolean, geometryOnly: boolean): Promise<RawPage> {
   // Fonts change every width on the page, so a reading before them is of a
   // page nobody sees.
-  await pw.evaluate(() => Promise.race([document.fonts.ready.then(() => null), new Promise((r) => setTimeout(r, 3000))])).catch(() => null);
+  for (const until = Date.now() + 3_000; Date.now() < until && await pw.evaluate(() => document.fonts.status === 'loading').catch(() => false);) await pw.waitForTimeout(40);
   return pw.evaluate(inPage, { touch, geometryOnly });
 }
 

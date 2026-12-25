@@ -60,7 +60,7 @@ export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewpor
         for (let n = w.nextNode(); n; n = w.nextNode()) { const e = n.parentElement!; const t = n.nodeValue!.trim(); if (t.length > 2 && !e.closest('script, style, noscript, [aria-hidden=true]') && e.checkVisibility({ visibilityProperty: true })) { let a = 1; for (let c: Element | null = e; c; c = c.parentElement) a *= Number(getComputedStyle(c).opacity); if (a > 0.1) out.push(t); } }
         return out;
       });
-      const tour = async () => { await pw.evaluate(async () => { for (let y = 0; y <= document.documentElement.scrollHeight; y += innerHeight * 0.8) { scrollTo(0, y); await new Promise((r) => setTimeout(r, 120)); } scrollTo(0, 0); }); await pw.waitForTimeout(1_200); };
+      const tour = async () => { for (let step = 0; step < 400 && await pw.evaluate((n) => { const y = n * innerHeight * 0.8; scrollTo(0, y); return y <= document.documentElement.scrollHeight; }, step); step++) await pw.waitForTimeout(120); await pw.evaluate(() => scrollTo(0, 0)); await pw.waitForTimeout(1_200); };
       await tour(); const usual = new Set(await seen());
       await pw.emulateMedia({ reducedMotion: 'reduce' }); await goTo(pw, o.state, o.seed); await tour();
       const now = new Set(await seen()); return [...usual].filter((t) => !now.has(t));
