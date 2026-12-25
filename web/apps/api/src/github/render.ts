@@ -231,7 +231,10 @@ function teardownLine(state: TeardownState): string {
     case 'none':
       return 'Teardown: nothing to remove.'
     case 'pending':
-      return 'Teardown: asked for, not confirmed yet.'
+      return (
+        'Teardown: asked for, not confirmed yet. Antifailure removes the environment when its ' +
+        'own job ends, and does not cancel your workflow run.'
+      )
     case 'leased':
       return 'Teardown: in progress.'
     case 'acknowledged':

@@ -79,8 +79,9 @@ export interface FakeWorkflowRun {
   status: string
   conclusion: string | null
   headSha: string
-  cancelRequests: number
   reruns: number
+  /** Since when it has been open, for a run of a pull request. */
+  openSince?: Date
 }
 
 export class FakeRepositoryApi implements RepositoryApi {
@@ -118,8 +119,8 @@ export class FakeRepositoryApi implements RepositoryApi {
   }
 
   /** Registers a workflow run, the way GitHub having started one does. */
-  addWorkflowRun(run: Omit<FakeWorkflowRun, 'cancelRequests' | 'reruns'>): void {
-    this.runs.set(run.id, { ...run, cancelRequests: 0, reruns: 0 })
+  addWorkflowRun(run: Omit<FakeWorkflowRun, 'reruns'>): void {
+    this.runs.set(run.id, { ...run, reruns: 0 })
   }
 
   finishWorkflowRun(id: number, conclusion: string): void {
@@ -395,20 +396,6 @@ export class FakeRepositoryApi implements RepositoryApi {
     this.comments.delete(commentId)
   }
 
-  async cancelWorkflowRun(
-    _installationId: number,
-    _repository: string,
-    runId: number,
-  ): Promise<void> {
-    this.require('actions: write')
-    const run = this.runs.get(runId)
-    if (!run) throw new GitHubApiError(`no workflow run ${runId}`, 404)
-    run.cancelRequests += 1
-    // GitHub does not stop the run inside the API call. It records the request
-    // and the run reaches `completed` some time later, which is why the
-    // teardown lease has to come back and look rather than assuming.
-  }
-
   async workflowRun(
     _installationId: number,
     _repository: string,
@@ -418,5 +405,17 @@ export class FakeRepositoryApi implements RepositoryApi {
     const run = this.runs.get(runId)
     if (!run) return null
     return { id: run.id, status: run.status, conclusion: run.conclusion, headSha: run.headSha }
+  }
+
+  async unfinishedSince(
+    _installationId: number,
+    repository: string,
+    headSha: string,
+  ): Promise<Date | null> {
+    this.require('actions: read')
+    const open = [...this.runs.values()].filter(
+      (r) => r.repository === repository && r.headSha === headSha && r.status !== 'completed' && r.openSince,
+    )
+    return open.map((r) => r.openSince!).sort((a, b) => a.getTime() - b.getTime())[0] ?? null
   }
 }
