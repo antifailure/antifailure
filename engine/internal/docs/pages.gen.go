@@ -3198,6 +3198,42 @@ there. A control is as often evaded by an
 absent rule as by a wrong one, so a change anywhere near the security edge is
 treated as a security change rather than as ordinary code.
 
+## Checking that one user cannot read another user's data
+
+` + "`" + `af ci` + "`" + ` opens an object that belongs to one persona as every other persona, and
+as a visitor who is not signed in. It fails the check when the object's own text
+comes back to somebody who should not have it.
+
+It needs at least one object to open, and two personas that sign in. One persona is
+enough when the object belongs to somebody else, such as ` + "`" + `owner: {user: "42"}` + "`" + `:
+
+` + "`" + "`" + "`" + `yaml
+security:
+  access:
+    objects:
+      - route: /api/orders/{id}
+        id: "1001"
+        owner:
+          persona: "owner"
+        object_class: another user's order
+        canary: only-in-order-1001
+` + "`" + "`" + "`" + `
+
+| Field | What to write |
+| --- | --- |
+| ` + "`" + `route` + "`" + ` | The address of the object, with ` + "`" + `{id}` + "`" + ` where its id goes |
+| ` + "`" + `id` + "`" + ` | The id of one object that your seed or your copy really has |
+| ` + "`" + `owner` + "`" + ` | The persona the object belongs to |
+| ` + "`" + `object_class` + "`" + ` | What to call it in the report. Never an id or a value |
+| ` + "`" + `canary` + "`" + ` | A text that is in this object and nowhere else |
+
+The canary is compared on your machine, and the report never repeats it.
+
+When a persona signs in and the manifest has no such object, or when only one
+account signs in and every object is its own, the report says under **Normal limits** that access between
+users was not tested, and gives the lines to add. It does not change the result.
+A project whose personas all have ` + "`" + `login: none` + "`" + ` does not get that line.
+
 ## Configuring what a finding does
 
 Put security keys in the ` + "`" + `security` + "`" + ` map inside ` + "`" + `policy` + "`" + `, with the full name of the

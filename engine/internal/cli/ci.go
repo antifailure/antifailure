@@ -174,6 +174,8 @@ change.`),
 				// behind exactly the failures it exists to describe.
 				Declared: declaredWorkflows(m),
 				Drafted:  drafted != nil,
+
+				AccessNotTested: accessNotTested(m),
 			}
 			if drafted != nil {
 				e.Out.Section("No antifailure.yaml here, so one was drafted")

@@ -53,6 +53,7 @@ const (
 	gapExpectedNote   gapKind = "expected note"
 	gapExpectedChecks gapKind = "checksums off"
 	gapRoutes         gapKind = "routes"
+	gapAccess         gapKind = "access between users"
 )
 
 // gapRule says what one kind of gap does to the answer, and why.
@@ -87,6 +88,7 @@ var gapRules = map[gapKind]gapRule{
 	gapExpectedChecks: {expected: true, why: "a setting of the project's own database, the same on every run: " +
 		"the recovery was checked, and a torn page is the one thing it could not have shown"},
 	gapRoutes: {expected: true, why: "no run opens every route, and policy.coverage is where a project sets the share it wants"},
+	gapAccess: {expected: true, why: "the check needs an object only the project can name, so a project that has not named one is not at fault"},
 }
 
 func (g gap) expected() bool { return gapRules[g.kind].expected }
@@ -319,6 +321,9 @@ func (r Run) gaps() []gap {
 
 	if c := r.Coverage; c != nil && c.Total > c.Exercised {
 		out = append(out, gap{kind: gapRoutes, one: fmt.Sprintf("%d of %d routes were not opened", c.Total-c.Exercised, c.Total)})
+	}
+	if a := r.AccessNotTested; a != nil && r.Stopped == "" && r.Skipped == "" {
+		out = append(out, gap{kind: gapAccess, one: "access between users was not tested", line: a.line(r.Drafted)})
 	}
 	for _, note := range r.allNotes() {
 		kind := noteKind(note)
