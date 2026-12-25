@@ -89,6 +89,39 @@ func readForeignKeys(ctx context.Context, conn *pgx.Conn) ([]foreignKey, error) 
 	return out, nil
 }
 
+// inheritance is one table that inherits from another, both as schema.table.
+type inheritance struct {
+	child, parent string
+}
+
+// readInheritance reads which tables inherit from which. A partition does too, and
+// is listed with the rest.
+func readInheritance(ctx context.Context, conn *pgx.Conn) ([]inheritance, error) {
+	rows, err := conn.Query(ctx, `
+		SELECT cn.nspname, cc.relname, pn.nspname, pc.relname
+		FROM pg_inherits i
+		JOIN pg_class cc ON cc.oid = i.inhrelid JOIN pg_namespace cn ON cn.oid = cc.relnamespace
+		JOIN pg_class pc ON pc.oid = i.inhparent JOIN pg_namespace pn ON pn.oid = pc.relnamespace
+		WHERE cc.relkind IN ('r', 'p', 'f')
+		ORDER BY 1, 2, 3, 4`)
+	if err != nil {
+		return nil, fmt.Errorf("masking: reading which tables inherit: %s", sqlState(err))
+	}
+	defer rows.Close()
+	var out []inheritance
+	for rows.Next() {
+		var child, parent Table
+		if err := rows.Scan(&child.Schema, &child.Name, &parent.Schema, &parent.Name); err != nil {
+			return nil, fmt.Errorf("masking: reading which tables inherit: %s", sqlState(err))
+		}
+		out = append(out, inheritance{child: child.String(), parent: parent.String()})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("masking: reading which tables inherit: %s", sqlState(err))
+	}
+	return out, nil
+}
+
 // rewrittenColumns is every column the plan rewrites, as schema.table -> column.
 func rewrittenColumns(plan Plan) map[string]map[string]bool {
 	out := map[string]map[string]bool{}
@@ -127,6 +160,7 @@ func (e *Executor) prepareForeignKeys(ctx context.Context, conn *pgx.Conn, plan 
 	e.deferredKeys = nil
 	e.deferredTables = map[string]bool{}
 	e.fks = nil
+	e.inherits = nil
 	rewritten := rewrittenColumns(plan)
 	if len(rewritten) == 0 {
 		return nil
@@ -136,6 +170,9 @@ func (e *Executor) prepareForeignKeys(ctx context.Context, conn *pgx.Conn, plan 
 		return err
 	}
 	e.fks = fks
+	if e.inherits, err = readInheritance(ctx, conn); err != nil {
+		return err
+	}
 	deferrable := map[string]bool{}
 	if e.allowDeferred {
 		deferrable = deferrableKeys(plan, fks)

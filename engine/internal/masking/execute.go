@@ -80,6 +80,8 @@ type Executor struct {
 	// fks are the foreign keys prepareForeignKeys read for this run, kept so the
 	// parallel planner does not read them a second time.
 	fks []foreignKey
+	// inherits are the tables that inherit from another one, for the same planner.
+	inherits []inheritance
 	// noReplica maps a table to the constraint that forbids running it under the
 	// replica role (its rewritten columns are referenced, or it cascades).
 	noReplica map[string]string
@@ -629,16 +631,13 @@ func (e *Executor) writeChunk(ctx context.Context, tx pgx.Tx, tp TablePlan, batc
 		}
 		// Each statement addresses one row that was read a moment ago on this
 		// transaction, and Postgres reports no error when it changes nothing: a row
-		// security policy, a rule that acts instead of the update, or a table that
-		// inherits and has no key, whose rows moved when its parent was masked. The
-		// row still holds its real values, and counting it as masked is how that
-		// went unseen.
+		// security policy, or a rule that acts instead of the update. The row still
+		// holds its real values, and counting it as masked is how that went unseen.
 		if tag.RowsAffected() == 0 {
 			_ = br.Close()
 			return nil, fmt.Errorf("masking: a row of %s was read and its update changed no row, so its real values would stay and the run stops. "+
-				"Three things do this. If a row security policy lets this role read a row it may not update, run masking as the table's owner, or "+
-				"as a role the policy does not apply to. If the table has INHERITS, or others inherit from it, give it a primary key, keep its "+
-				"rows out of the copy for now, or end the inheritance on the source (ALTER TABLE ... NO INHERIT ...). If it has a rewrite rule "+
+				"Two things do this. If a row security policy lets this role read a row it may not update, run masking as the table's owner, or "+
+				"as a role the policy does not apply to. If it has a rewrite rule "+
 				"for UPDATE that this role cannot switch off, drop that rule (DROP RULE)", tp.Table)
 		}
 	}
