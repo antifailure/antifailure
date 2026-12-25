@@ -57,6 +57,9 @@ func TestEveryGapHasARow(t *testing.T) {
 			r.Findings = []Finding{{Rule: "chaos.integrity.checksums_off", Level: LevelWarn, Title: "Checksums are off."}}
 		}), "1 warning"},
 		{gapRoutes, ready, with(func(r *Run) { r.Coverage = &coverage.Report{Total: 5, Exercised: 2} }), "**Normal limits:** 3 of 5 routes were not opened"},
+		{gapAccess, ready, with(func(r *Run) {
+			r.AccessNotTested = &AccessNotTested{Block: "security:\n  access:\n"}
+		}), "**Normal limits:** access between users was not tested"},
 	}
 	covered := map[gapKind]bool{}
 	for _, row := range rows {
