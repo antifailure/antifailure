@@ -26,10 +26,11 @@ let server: Server; let base = ''; let browser: Browser;
 before(async () => {
   server = createServer((req, res) => {
     if (req.url === '/pressed') pressed++;
-    const [, kind = '', page = ''] = /^\/(\w+)\/?(\w*)/.exec(req.url ?? '') ?? [];
+    const [, asked = '', page = ''] = /^\/(\w+)\/?(\w*)/.exec(req.url ?? '') ?? [];
+    const kind = Object.keys(menus).find((name) => name === asked) ?? 'none';
     const body = (menus[kind] ?? '').replaceAll('href="/', `href="/${kind}/`);
     res.setHeader('content-type', 'text/html');
-    res.end(`<!doctype html><meta name=viewport content="width=device-width"><title>t</title>${LOOK}${body}<nav class=side>${LINKS.replaceAll('href="/', `href="/${kind}/`)}</nav><h1>${page || 'home'}</h1>`);
+    res.end(`<!doctype html><meta name=viewport content="width=device-width"><title>t</title>${LOOK}${body}<nav class=side>${LINKS.replaceAll('href="/', `href="/${kind}/`)}</nav><h1>${page === 'runs' ? 'runs' : 'home'}</h1>`);
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
