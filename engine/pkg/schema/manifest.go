@@ -1071,6 +1071,10 @@ type Check struct {
 	// is never on this list. Pass what a check needs through its own
 	// configuration where possible.
 	Env []string `json:"env,omitempty" yaml:"env,omitempty"`
+	// Beside says that the check needs nothing from another check and changes
+	// nothing that others read, so it may run at the same time as any of them.
+	// Without it checks run one after another in the order written.
+	Beside bool `json:"beside,omitempty" yaml:"beside,omitempty"`
 }
 
 // DefaultCheckTimeout is how long a check may run when its manifest names no

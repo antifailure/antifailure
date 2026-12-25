@@ -1278,6 +1278,11 @@
             "maxLength": 128
           },
           "description": "Names of environment variables the check may read from the engine's environment, and only those. Names, never values, read when the check runs. Only a host check takes them: a service check runs in its container's environment. A check is the repository's own code and must not receive the engine's credentials, so the engine refuses its own credentials here, the variable named by database.source_url_env and every other *_env field, and the names of the provider and token families. Pass what the check needs through its own configuration where possible."
+        },
+        "beside": {
+          "type": "boolean",
+          "default": false,
+          "description": "The check needs nothing from another check and changes nothing that others read, so it may run at the same time as any of them, as many as the free processors allow. Without it checks run one after another in the order written. A beside check that fails is run once more alone, and that answer counts."
         }
       }
     },

@@ -9201,6 +9201,10 @@ When a test suite fails, the report names the tests that broke and shows their
 messages. A suite that exits without an error but says it ran no tests is
 reported as blocked, because it proved nothing.
 
+Checks run one after another in the order written. Add ` + "`" + `beside: true` + "`" + ` to a check
+that needs nothing from the others and changes nothing they read, and it runs at
+the same time as them.
+
 ## A Go library
 
 ` + "`" + "`" + "`" + `yaml
@@ -27747,6 +27751,7 @@ One command the verdict counts. The command is argv[0] and is run directly, neve
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | ` + "`" + `args` + "`" + ` | list of string | no | The arguments, one per entry, passed to the program exactly as written. A space inside an entry stays inside that argument, and nothing is expanded behind your back. Max items 100. |
+| ` + "`" + `beside` + "`" + ` | boolean | no | The check needs nothing from another check and changes nothing that others read, so it may run at the same time as any of them, as many as the free processors allow. Without it checks run one after another in the order written. A beside check that fails is run once more alone, and that answer counts. Defaults to ` + "`" + `false` + "`" + `. |
 | ` + "`" + `command` + "`" + ` | string | **yes** | The program to run, as argv[0]. A single word with no whitespace and no shell metacharacter, because it names an executable rather than a command line. Resolved against the PATH the engine runs with, so ./node_modules/.bin/tsc and go both work. The arguments go in args. Min length 1, max length 512, matches ` + "`" + `^[^\s\|&;<>$` + "`" + `(){}*?!\\"'~]+$` + "`" + `. |
 | ` + "`" + `cwd` + "`" + ` | string | no | Where the command runs, relative to the directory holding the manifest. It may not be absolute and may not climb out with a .. segment. Empty is the manifest's own directory. Max length 512. |
 | ` + "`" + `description` + "`" + ` | string | no | What the check proves, in words a reader of the report can use. Optional, because the command is usually description enough. Max length 512. |

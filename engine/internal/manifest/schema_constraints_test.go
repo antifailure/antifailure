@@ -1699,7 +1699,9 @@ func TestSchemaConstraintReport(t *testing.T) {
 // come back ENFORCED.
 //
 // 1001 is 1000 plus services.build.external, a boolean, and it is ENFORCED.
-const wantConstraints = 1001
+//
+// 1002 is 1001 plus checks.beside, a boolean, and it is ENFORCED.
+const wantConstraints = 1002
 
 // wantExceptions is how many constraints schemabounds.go deliberately does not
 // enforce. Every one is a published row that is wrong rather than a gap, and

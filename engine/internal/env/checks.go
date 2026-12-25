@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/check"
+	"github.com/antifailure/antifailure/engine/internal/freecpu"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -30,6 +31,7 @@ type CheckResult struct {
 	CachedSHA   string `json:"cachedSha,omitempty"`
 	ImageDigest string `json:"imageDigest,omitempty"`
 	CacheNote   string `json:"cacheNote,omitempty"`
+	Note        string `json:"note,omitempty"`
 	InputsKey   string `json:"inputsKey,omitempty"`
 }
 
@@ -43,7 +45,7 @@ func CheckResultsOf(results []check.Result) []CheckResult {
 			Name: r.Name, Verdict: r.Verdict, Detail: r.Detail, Command: r.Command,
 			Service: r.Service, DurationMs: r.Duration.Milliseconds(), ExitCode: r.ExitCode,
 			Output: r.Output, Cached: r.Cached, CachedSHA: r.CachedSHA, ImageDigest: r.ImageDigest,
-			CacheNote: r.CacheNote, InputsKey: r.InputsKey,
+			CacheNote: r.CacheNote, Note: r.Note, InputsKey: r.InputsKey,
 		}
 		if !r.CachedAt.IsZero() {
 			c.CachedAt = r.CachedAt.UTC().Format(time.RFC3339)
@@ -144,6 +146,13 @@ func selectChecks(checks []schema.Check, only []string) []check.Spec {
 	return specs
 }
 
+// cpusPerCheck is how many free processors each check beside another needs. Four
+// is what a GitHub hosted runner has, so no check gets less than it would there.
+const cpusPerCheck = 4
+
+// checksAtOnce is how many checks marked beside may run at the same time.
+func checksAtOnce(free int) int { return max(1, free/cpusPerCheck) }
+
 // checkRunner is the runner for this orchestrator's repository and environment.
 // Redaction is the orchestrator's own, so a check's output is scrubbed by the
 // same rules as every log and artifact the run writes.
@@ -163,6 +172,7 @@ func (o *Orchestrator) checkRunner() *check.Runner {
 		NoCache:         o.noCache,
 		InstallPackages: inCI(os.Getenv),
 		ReadCache:       cacheReadsEnabled(os.Getenv),
+		AtOnce:          checksAtOnce(freecpu.Count()),
 	}
 	if dir, repoID, key, err := check.CacheLocation(o.opts.Root); err == nil {
 		r.CacheDir, r.RepoID, r.CacheKey = dir, repoID, key

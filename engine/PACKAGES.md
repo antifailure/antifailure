@@ -49,6 +49,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/explore` holds what an exploratory run found.
 - `engine/internal/fault` injects real failures into the containers one environment owns, so that a claim about recovery is measured against a system that actually broke.
 - `engine/internal/fidelity` answers one question about an environment: which parts of production does this copy actually reproduce, and which parts does it not.
+- `engine/internal/freecpu` says how many processors a run may count on.
 - `engine/internal/gate` turns what a rehearsal observed into findings ranked by the project's own policy.
 - `engine/internal/ghevent` reads the pull request GitHub Actions is running us for.
 - `engine/internal/golden` decides when a masked copy is refreshed and which old ones may be removed.

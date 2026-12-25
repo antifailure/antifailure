@@ -19,6 +19,10 @@ When a test suite fails, the report names the tests that broke and shows their
 messages. A suite that exits without an error but says it ran no tests is
 reported as blocked, because it proved nothing.
 
+Checks run one after another in the order written. Add `beside: true` to a check
+that needs nothing from the others and changes nothing they read, and it runs at
+the same time as them.
+
 ## A Go library
 
 ```yaml

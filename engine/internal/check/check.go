@@ -4,17 +4,17 @@
 // the output: a test runner that exits zero and says it ran no tests has shown
 // nothing, and is blocked instead of passed.
 //
-// The commands run one after another in the order the manifest declares them.
-// That is deliberate and not a missed optimisation: checks share the database
-// branch and the service containers, and two of them running together can
-// write over each other's rows. Running them in parallel is a separate
-// decision, to be made when a check is shown to need it.
+// The commands run one after another in the order the manifest declares them,
+// because one may leave behind what the next one reads, and because checks share
+// the database branch. A check the manifest marks beside is the exception, see
+// beside.go.
 package check
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,6 +51,8 @@ type Spec struct {
 	// Inputs are the globs, relative to Root, of the files the result depends on.
 	// A check with inputs is cached: see Runner.CacheDir and cacheKey.
 	Inputs []string
+	// Beside marks a check that may run at the same time as any other.
+	Beside bool
 	// Env names the engine's environment variables a host check may read. It is
 	// the only way a check gets one of them: see AllowedEnv.
 	Env []string
@@ -69,6 +71,7 @@ func FromSchema(c schema.Check) Spec {
 		ExpectExit: c.ExpectExit,
 		Inputs:     append([]string(nil), c.Inputs...),
 		Env:        append([]string(nil), c.Env...),
+		Beside:     c.Beside,
 	}
 }
 
@@ -102,6 +105,9 @@ type Result struct {
 	// CacheNote says what the cache did that a person should know about, such as
 	// an entry that failed its integrity check and was ignored. Empty otherwise.
 	CacheNote string
+	// Note says that the check was run a second time alone, and why. See
+	// runBeside. Empty otherwise.
+	Note string
 	// ImageDigest is the image the service's container was built from, for a
 	// service check, so a result says which build of the toolchain ran it.
 	ImageDigest string
@@ -196,6 +202,13 @@ type Runner struct {
 	// job, where the checkout is fresh and nobody else will.
 	InstallPackages bool
 
+	// AtOnce is how many checks may run at the same time when some are marked
+	// beside. One or less runs every check in turn.
+	AtOnce int
+
+	// preparing is held while a project's packages are looked for and installed,
+	// so that checks running side by side install them once.
+	preparing sync.Mutex
 	// installed holds what installing in each directory came to, so that three
 	// checks of one project install once and give the same reason.
 	installed map[string]string
@@ -215,6 +228,14 @@ type Runner struct {
 // report says what did not happen rather than leaving rows out.
 func (r *Runner) Run(ctx context.Context, specs []Spec) []Result {
 	defer r.removePython()
+	if r.AtOnce > 1 && slices.ContainsFunc(specs, func(s Spec) bool { return s.Beside }) {
+		return r.runBeside(ctx, specs)
+	}
+	return r.inTurn(ctx, specs)
+}
+
+// inTurn runs the specs one after another.
+func (r *Runner) inTurn(ctx context.Context, specs []Spec) []Result {
 	results := make([]Result, 0, len(specs))
 	for _, s := range specs {
 		if err := ctx.Err(); err != nil {

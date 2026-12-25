@@ -35,10 +35,7 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 		return outcome{blocked: err.Error()}
 	}
 
-	if why := r.preparePackages(ctx, s, dir); why != "" {
-		return outcome{blocked: why}
-	}
-	venv, why := r.preparePython(ctx, s, dir)
+	venv, why := r.prepare(ctx, s, dir)
 	if why != "" {
 		return outcome{blocked: why}
 	}
@@ -91,6 +88,16 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 		return outcome{blocked: fmt.Sprintf("could not read the exit status of %s: %v", s.Command, waitErr)}
 	}
 	return outcome{exitCode: cmd.ProcessState.ExitCode(), signal: signalOf(cmd.ProcessState), output: out.String(), seam: out.seam()}
+}
+
+// prepare makes sure the check's packages are there, one check at a time.
+func (r *Runner) prepare(ctx context.Context, s Spec, dir string) (venv, why string) {
+	r.preparing.Lock()
+	defer r.preparing.Unlock()
+	if why := r.preparePackages(ctx, s, dir); why != "" {
+		return "", why
+	}
+	return r.preparePython(ctx, s, dir)
 }
 
 // resolveCwd turns a check's working directory into a real path inside the

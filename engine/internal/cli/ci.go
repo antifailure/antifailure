@@ -304,6 +304,8 @@ change.`),
 			var earlyUI *earlyInterface
 			var inspected interfaceResult
 			defer func() { earlyUI.stop() }()
+			var earlyHost *earlyChecks
+			defer func() { earlyHost.stop() }()
 			finish := func() {
 				if finished {
 					return
@@ -374,7 +376,10 @@ change.`),
 			// down. Set before finish, so the teardown it would otherwise run is a no op.
 			if m.ChecksOnly() {
 				tornDown = true
-				run.Checks = runCIChecks(ctx, e, o, &run)
+				_ = rec.Run("checks", func() error {
+					run.Checks = runCIChecks(ctx, e, o, m, nil, &run)
+					return nil
+				})
 				finish()
 				return ciExit(run)
 			}
@@ -425,6 +430,13 @@ change.`),
 				earlyUI = startInterface(ctx, o, env.InterfaceTwinOptions{
 					Golden: run.Golden, RunnerPath: runner, TTL: ciRunTTL(timeout, m),
 				}, func(fn func() error) error { return rec.Run("interface-twin", fn) })
+			}
+
+			// The checks marked beside, such as a unit suite. They are waited for
+			// before anything is timed against a threshold.
+			if free >= hostCheckCPUs && !concurrentLoad {
+				earlyHost = startHostChecks(ctx, o, m,
+					func(fn func() error) error { return rec.Run("host-checks", fn) })
 			}
 
 			// Before the workflows, not after. The scan is about what came out
@@ -504,7 +516,10 @@ change.`),
 				run.Notes = append(run.Notes, test.Notes...)
 				run.Invariants = append(run.Invariants, reportInvariants(test.Invariants)...)
 			}
-			run.Checks = append(run.Checks, runCIChecks(ctx, e, o, &run)...)
+			_ = rec.Run("checks", func() error {
+				run.Checks = append(run.Checks, runCIChecks(ctx, e, o, m, earlyHost, &run)...)
+				return nil
+			})
 
 			// Joined here, after the agents have returned and before anything
 			// else reads or writes the run. Waiting is unconditional: the load is

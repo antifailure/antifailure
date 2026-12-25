@@ -167,6 +167,9 @@ func printCheckRows(e *Env, results []check.Result, now time.Time) {
 		if r.Verdict != check.VerdictPass && r.Detail != "" {
 			e.Out.Printf("      %s\n", e.Out.Wrap(checkDetailText(r), 6))
 		}
+		if r.Note != "" {
+			e.Out.Printf("      %s\n", e.Out.S(StyleDim, e.Out.Wrap(r.Note, 6)))
+		}
 		if r.CacheNote != "" {
 			e.Out.Printf("      %s\n", e.Out.S(StyleDim, e.Out.Wrap(r.CacheNote, 6)))
 		}
@@ -202,9 +205,12 @@ func printChecksSummary(e *Env, results []check.Result) {
 // runCIChecks runs the manifest's checks inside af ci and returns them in the
 // report's shape. It runs after the workflows, because a check that names a
 // service needs the environment as the workflows left it. A run that could not
-// start the checks at all is noted on the run, not silently dropped.
-func runCIChecks(ctx context.Context, e *Env, o *env.Orchestrator, run *report.Run) []report.Check {
-	results, err := o.RunChecks(ctx, nil)
+// start the checks at all is noted on the run, not silently dropped. early is
+// the checks already begun beside the environment, or nil.
+func runCIChecks(
+	ctx context.Context, e *Env, o checksRunner, m *schema.Manifest, early *earlyChecks, run *report.Run,
+) []report.Check {
+	results, err := early.collect(ctx, o, m)
 	if err != nil {
 		run.Unfinished = append(run.Unfinished, report.Unfinished{Check: "The checks did not run", Reason: err.Error()})
 		e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), err.Error())
@@ -216,5 +222,10 @@ func runCIChecks(ctx context.Context, e *Env, o *env.Orchestrator, run *report.R
 	now := e.Clock.Now()
 	e.Out.Section("Running checks")
 	printCheckRows(e, results, now)
+	for _, r := range results {
+		if r.Note != "" {
+			run.Notes = append(run.Notes, fmt.Sprintf("the check %s %s", r.Name, r.Note))
+		}
+	}
 	return reportChecks(results, now)
 }

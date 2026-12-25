@@ -224,7 +224,7 @@ func TestRunCIChecks_ChecksThatNeverBeganAreUnfinished(t *testing.T) {
 	run := workflow(report.VerdictPass)
 	e := &Env{Clock: clock.New(), Out: NewOutput(&strings.Builder{}, &strings.Builder{})}
 
-	require.Empty(t, runCIChecks(t.Context(), e, o, &run))
+	require.Empty(t, runCIChecks(t.Context(), e, o, m, nil, &run))
 	require.Len(t, run.Unfinished, 1)
 	require.Contains(t, run.Comment(), "The checks did not run: checks: the repository root cannot be read")
 	require.Equal(t, "could_not_tell", run.Conclude(report.Policy{}).Answer)

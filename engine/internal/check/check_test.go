@@ -325,3 +325,10 @@ func TestDisplayCommand_QuotesWhatNeedsQuoting(t *testing.T) {
 	require.Equal(t, `npm run "a b" "" "x\"y"`, got)
 	require.Equal(t, "npm", displayCommand("npm", nil))
 }
+
+func TestFromSchema_CarriesBeside(t *testing.T) {
+	c := checkNamed("unit", "")
+	require.False(t, FromSchema(c).Beside)
+	c.Beside = true
+	require.True(t, FromSchema(c).Beside)
+}

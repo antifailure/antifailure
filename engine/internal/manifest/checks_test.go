@@ -342,6 +342,7 @@ func TestChecks_YAMLRoundTripIsLossless(t *testing.T) {
     service: web
     timeout: 5m
     expect_exit: 3
+    beside: true
     inputs: ["**/*.go", "go.mod"]
 `))
 	raw, err := yaml.Marshal(m)
@@ -350,6 +351,7 @@ func TestChecks_YAMLRoundTripIsLossless(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal(raw, &again))
 	require.Equal(t, m.Checks, again.Checks)
 	require.Equal(t, 3, again.Checks[0].ExpectExit)
+	require.True(t, again.Checks[0].Beside)
 	require.Equal(t, []string{"**/*.go", "go.mod"}, again.Checks[0].Inputs)
 }
 
