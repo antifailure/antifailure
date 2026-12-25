@@ -21,6 +21,13 @@ type extent struct {
 	// loose is the first file that is not committed, when such files alone stand
 	// between this checkout and the base.
 	loose string
+	// removed is whether the change deletes or moves a file of any kind, which is
+	// the only way it can take a page away that is a file. files has only code,
+	// and a page can be written in Markdown.
+	removed bool
+	// takesHome is why the change could have taken the page at "/" away from each
+	// web service, and empty for one where it could not have.
+	takesHome map[string]string
 }
 
 // ReadChange reads the change once, before anything else runs. A package
@@ -51,6 +58,9 @@ func (o *Orchestrator) readChange(ctx context.Context, onDisk bool) extent {
 	}
 	if len(e.files) == 0 {
 		e.same, e.loose = o.noDifference(ctx)
+	}
+	if !e.same {
+		e.removed, e.takesHome = o.removesFiles(ctx), o.homesTaken(ctx)
 	}
 	return e
 }
@@ -87,12 +97,7 @@ func (o *Orchestrator) noDifference(ctx context.Context) (same bool, loose strin
 	if err != nil || !o.isTheTarget(base) {
 		return false, ""
 	}
-	// By its full name. A tag called origin/main would be taken before the branch,
-	// and whoever opens a pull request may push a tag.
-	branch := "refs/heads/" + base
-	if strings.HasPrefix(base, "origin/") {
-		branch = "refs/remotes/" + base
-	}
+	branch := fullName(base)
 	// One merge base. With several, being equal to one of them says nothing about
 	// what the merge brings in from the others.
 	from, err := o.askGit(ctx, "merge-base", "--all", "HEAD", branch)
@@ -130,6 +135,16 @@ func (o *Orchestrator) noDifference(ctx context.Context) (same bool, loose strin
 		}
 	}
 	return true, ""
+}
+
+// fullName is the full name of a base branch. By the short one, a tag called
+// origin/main would be taken before the branch, and whoever opens a pull request
+// may push a tag.
+func fullName(base string) string {
+	if strings.HasPrefix(base, "origin/") {
+		return "refs/remotes/" + base
+	}
+	return "refs/heads/" + base
 }
 
 // isTheTarget reports that base is where this change is going. ResolveBase takes

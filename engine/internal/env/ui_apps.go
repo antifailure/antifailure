@@ -55,7 +55,7 @@ func (o *Orchestrator) inspectApps(
 			service = ""
 		}
 		rep, err := inspect(ctx, service, inv.RoutesOf(app.Service))
-		if rep != nil && rep.Verdict == "skipped" && app.Unlisted {
+		if rep != nil && rep.Verdict == "skipped" && app.Unlisted && len(rep.Findings) == 0 {
 			closed = append(closed, fmt.Sprintf("The pages of %s were not opened: %s.", app.Service, uiinspect.AnswersData))
 			continue
 		}

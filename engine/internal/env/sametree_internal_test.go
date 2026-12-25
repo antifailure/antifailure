@@ -290,7 +290,7 @@ func inspected(t *testing.T, o *Orchestrator) *uiinspect.Report {
 	}
 	runner := filepath.Join(t.TempDir(), "runner.ts")
 	require.NoError(t, os.WriteFile(runner, []byte(`console.log(JSON.stringify({ ui: { verdict: "fail", findings: [{ kind: "text_clipped", severity: "defect", url: "/a" }] } }))`), 0o600))
-	rep, err := o.inspectUI(context.Background(), runner, jobDocument{Artifacts: t.TempDir()}, nil)
+	rep, err := o.inspectUI(context.Background(), runner, jobDocument{Artifacts: t.TempDir()}, "", nil)
 	require.NoError(t, err)
 	return rep
 }

@@ -84,6 +84,9 @@ type Report struct {
 	} `json:"walks"`
 	Missing    []string `json:"missing"`
 	DurationMs int64    `json:"durationMs"`
+	// HomeMissing is what "/" answers when it is missing and nothing in the
+	// project says that a page belongs there. 0 when it is not so.
+	HomeMissing int `json:"homeMissing,omitempty"`
 	// NoChange is set by the engine when it is proven that nothing differs from
 	// the base. Unread is why the change could not be read, which excuses nothing.
 	NoChange bool   `json:"noChange,omitempty"`
@@ -143,11 +146,14 @@ func Decode(raw json.RawMessage) (*Report, error) {
 	return &out, nil
 }
 
-// words is text from a page with its addresses reduced, and without the
-// characters that are not text: a page can put a terminal's own commands, or
-// letters that turn the line around, in the name of a button.
-func words(s string) string {
-	return urlshape.ScrubText(strings.Map(func(r rune) rune {
+// words is text from a page with its addresses reduced, and only its letters.
+func words(s string) string { return urlshape.ScrubText(letters(s)) }
+
+// letters is text without the characters that are not text: a page can put a
+// terminal's own commands, or letters that turn the line around, in the name of
+// a button, and a change can do so in the name of a file.
+func letters(s string) string {
+	return strings.Map(func(r rune) rune {
 		switch {
 		case r == '\n' || r == '\t':
 			return ' '
@@ -155,7 +161,7 @@ func words(s string) string {
 			return -1
 		}
 		return r
-	}, s))
+	}, s)
 }
 
 func wordsOf(list []string) []string {
@@ -270,9 +276,6 @@ func reaches(changed []string, f Finding) bool {
 // Findings gives every finding its level. A nil report is an inspection that
 // never came back, which is reported and never read as a clean one.
 func Findings(r *Report, cfg *schema.UI, policy report.Policy) []report.Finding {
-	if r != nil && r.Verdict == "skipped" {
-		return nil
-	}
 	if r == nil || r.Verdict == "blocked" {
 		detail := "The runner returned no inspection of the interface."
 		if r != nil {
@@ -334,6 +337,30 @@ func Findings(r *Report, cfg *schema.UI, policy report.Policy) []report.Finding 
 		})...)
 	}
 	return out
+}
+
+// HomeUnknown says that "/" is missing. why is how this change could have taken a
+// page away from there, and then it is a warning, put first. An API with nothing
+// at "/" is healthy, so it never fails a check, and without a reason it is only
+// named among the limits of the inspection.
+//
+// why quotes the name of a file, which whoever wrote the change chose, so it is
+// cleaned here, where the finding is made. Its slashes are a path and no address,
+// so nothing in it is reduced. The comment writes it as text.
+func (r *Report) HomeUnknown(why string) {
+	if r.HomeMissing == 0 {
+		return
+	}
+	if why == "" {
+		r.Missing = append(r.Missing, fmt.Sprintf(`"/" answers %d, and no page was looked for there.`, r.HomeMissing))
+		return
+	}
+	why = letters(coverage.Sanitize(why))
+	r.Findings = append([]Finding{{
+		Kind: "home_missing", Severity: "advice", URL: "/", Confidence: "medium",
+		Detail: fmt.Sprintf(`"/" answers %d, and %s. Nobody could tell whether there was a page before.`, r.HomeMissing, why),
+		Fix:    `Look whether "/" showed a page before this change, and put it back if it did.`,
+	}}, r.Findings...)
 }
 
 // Refusal is a call the application made to somebody else and this environment
