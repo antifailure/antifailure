@@ -29,6 +29,10 @@ import (
 
 const unrecordedGolden = "gv_20260101000000_abcd1234"
 
+// recordedAt is when af up wrote that it was about to make the branch, and a branch
+// in these fakes is made three seconds later unless a test says otherwise.
+var recordedAt = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
 // unrecordedProject is a small stateful Xata project: it lists branches,
 // creates one on POST, answers a branch's status read with the status it is
 // told to, and deletes on DELETE.
@@ -40,6 +44,7 @@ type unrecordedProject struct {
 	statusCode int
 	// listCode and deleteCode, when not zero, are what every listing and
 	// every delete answer.
+	madeAt     time.Time // when every branch says it was made
 	listCode   int
 	deleteCode int
 	lists      int
@@ -48,7 +53,7 @@ type unrecordedProject struct {
 
 func newUnrecordedProject(t *testing.T) (*Provider, *unrecordedProject) {
 	t.Helper()
-	up := &unrecordedProject{branches: map[string]string{
+	up := &unrecordedProject{madeAt: recordedAt.Add(3 * time.Second), branches: map[string]string{
 		"br-root": "main",
 		"br-gold": PrefixGolden + branchSafe(unrecordedGolden),
 	}}
@@ -90,7 +95,7 @@ func (up *unrecordedProject) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		branches := []map[string]any{}
 		for id, name := range up.branches {
-			branches = append(branches, map[string]any{"id": id, "name": name})
+			branches = append(branches, map[string]any{"id": id, "name": name, "createdAt": up.madeAt})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"branches": branches})
 	case r.Method == http.MethodPost && r.URL.Path == collection:
@@ -101,7 +106,7 @@ func (up *unrecordedProject) serve(w http.ResponseWriter, r *http.Request) {
 		id := "br-made-" + body.Name
 		up.branches[id] = body.Name
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "name": body.Name})
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "name": body.Name, "createdAt": up.madeAt})
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, collection+"/"):
 		if up.statusCode != 0 {
 			w.WriteHeader(up.statusCode)
@@ -137,13 +142,13 @@ func TestDestroyWithNoReferenceRemovesTheBranchNamedForTheEnvironment(t *testing
 	up.branches["br-env-2"] = PrefixEnv + "env-2"
 	ctx := context.Background()
 
-	require.NoError(t, p.Destroy(ctx, provider.Branch{EnvID: "env-1"}))
+	require.NoError(t, p.Destroy(ctx, provider.Branch{EnvID: "env-1", CreatedAt: recordedAt}))
 	require.Equal(t, []string{"br-env-1"}, up.deleted,
 		"af down had no reference for env-1 and its branch at Xata is still billed")
 
 	// Again, which is what a retried teardown does: the branch is gone, so
 	// there is nothing to remove and that is success.
-	require.NoError(t, p.Destroy(ctx, provider.Branch{EnvID: "env-1"}))
+	require.NoError(t, p.Destroy(ctx, provider.Branch{EnvID: "env-1", CreatedAt: recordedAt}))
 	require.Equal(t, []string{"br-env-1"}, up.deleted)
 	require.Equal(t, []string{"br-env-2", "br-gold", "br-root"}, up.ids())
 }
@@ -159,7 +164,8 @@ func TestABranchWhoseWaitForReadyFailedIsHandedBackWithTheError(t *testing.T) {
 	b, err := p.Branch(ctx, unrecordedGolden, "env-3")
 	require.Error(t, err)
 	require.Contains(t, up.ids(), "br-made-af-env-env-3", "Xata kept the branch the create made")
-	require.Equal(t, provider.Branch{EnvID: "env-3", From: unrecordedGolden, ProviderRef: "br-made-af-env-env-3"}, b)
+	require.Equal(t, provider.Branch{EnvID: "env-3", From: unrecordedGolden, ProviderRef: "br-made-af-env-env-3",
+		CreatedAt: recordedAt.Add(3 * time.Second)}, b)
 
 	require.NoError(t, p.Destroy(ctx, b))
 	require.Equal(t, []string{"br-made-af-env-env-3"}, up.deleted)
@@ -175,7 +181,7 @@ func TestABranchWhoseWaitForReadyFailedIsRemovedWhenNothingRecordedIt(t *testing
 	_, err := p.Branch(ctx, unrecordedGolden, "env-3")
 	require.Error(t, err)
 
-	require.NoError(t, p.Destroy(ctx, provider.Branch{EnvID: "env-3"}))
+	require.NoError(t, p.Destroy(ctx, provider.Branch{EnvID: "env-3", CreatedAt: recordedAt}))
 	require.Equal(t, []string{"br-made-af-env-env-3"}, up.deleted)
 }
 
@@ -184,7 +190,7 @@ func TestDestroyThatCannotLookSaysSoAndNamesTheBranchToRemove(t *testing.T) {
 	up.branches["br-env-1"] = PrefixEnv + "env-1"
 	up.listCode = http.StatusForbidden
 
-	err := p.Destroy(context.Background(), provider.Branch{EnvID: "env-1"})
+	err := p.Destroy(context.Background(), provider.Branch{EnvID: "env-1", CreatedAt: recordedAt})
 	require.Error(t, err, "af down would print removed for a branch nobody looked for")
 	require.Contains(t, err.Error(), "env-1")
 	require.Contains(t, err.Error(), "delete the branch af-env-env-1 of Xata project org/proj",
@@ -201,7 +207,7 @@ func TestDestroyWithNoReferenceLeavesABranchWithAnotherName(t *testing.T) {
 	up.branches["br-env-10"] = PrefixEnv + "env-10"
 	up.branches["br-by-hand"] = "env-1"
 
-	require.NoError(t, p.Destroy(context.Background(), provider.Branch{EnvID: "env-1"}))
+	require.NoError(t, p.Destroy(context.Background(), provider.Branch{EnvID: "env-1", CreatedAt: recordedAt}))
 	require.Empty(t, up.deleted)
 }
 
@@ -213,7 +219,7 @@ func TestDestroyWithNoReferenceRemovesEveryBranchMadeForTheEnvironment(t *testin
 	up.branches["br-env-1"] = PrefixEnv + "env-1"
 	up.branches["br-env-1-raced"] = PrefixEnv + "env-1"
 
-	require.NoError(t, p.Destroy(context.Background(), provider.Branch{EnvID: "env-1"}))
+	require.NoError(t, p.Destroy(context.Background(), provider.Branch{EnvID: "env-1", CreatedAt: recordedAt}))
 	sort.Strings(up.deleted)
 	require.Equal(t, []string{"br-env-1", "br-env-1-raced"}, up.deleted)
 }
@@ -223,7 +229,7 @@ func TestDestroyWhoseDeleteIsRefusedSaysWhichBranchAndWhy(t *testing.T) {
 	up.branches["br-env-1"] = PrefixEnv + "env-1"
 	up.deleteCode = http.StatusConflict
 
-	err := p.Destroy(context.Background(), provider.Branch{EnvID: "env-1"})
+	err := p.Destroy(context.Background(), provider.Branch{EnvID: "env-1", CreatedAt: recordedAt})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "br-env-1")
 	require.Contains(t, err.Error(), "the branch has children")
@@ -246,4 +252,26 @@ func TestDestroyByReferenceRemovesThatBranchWithoutListing(t *testing.T) {
 	require.NoError(t, p.Destroy(context.Background(), provider.Branch{EnvID: "env-1", ProviderRef: "br-env-2"}))
 	require.Equal(t, []string{"br-env-2"}, up.deleted, "a recorded reference is the branch to remove")
 	require.Zero(t, up.lists)
+}
+
+// Two runs of one pull request share the environment's name. A branch that was there
+// before this checkout's record, that came long after it, or whose time is unknown is
+// another run's: it is named and left.
+func TestDestroyWithNoReferenceLeavesABranchThisCheckoutDidNotBegin(t *testing.T) {
+	for name, at := range map[string]time.Time{
+		"made before the record": recordedAt.Add(-10 * time.Second),
+		"made long after it":     recordedAt.Add(time.Hour),
+		"made nobody knows when": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, up := newUnrecordedProject(t)
+			up.branches["br-env-1"] = PrefixEnv + "env-1"
+			up.madeAt = at
+			err := p.Destroy(context.Background(), provider.Branch{EnvID: "env-1", CreatedAt: recordedAt})
+			var left *provider.LeftAloneError
+			require.ErrorAs(t, err, &left)
+			require.Equal(t, []string{"af-env-env-1"}, left.Names)
+			require.Empty(t, up.deleted, "another run's live database was deleted")
+		})
+	}
 }

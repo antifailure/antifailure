@@ -3,12 +3,13 @@ package env
 import (
 	"context"
 	"errors"
-	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/events"
 	"github.com/antifailure/antifailure/engine/internal/journal"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -166,6 +167,39 @@ func TestOnlyACreateThatMadeNothingIsClosedWhenItFails(t *testing.T) {
 		require.Equal(t, !made, refusedBeforeMaking(aferrors.Coded(code, "test")), code)
 	}
 	require.False(t, refusedBeforeMaking(context.DeadlineExceeded), "no answer is not a refusal")
+}
+
+// leavingDatabase finds a branch by the environment's name that is another run's.
+type leavingDatabase struct{ *spyDatabase }
+
+func (leavingDatabase) DestroySearchesAccount() bool { return true }
+
+func (d leavingDatabase) Destroy(ctx context.Context, b provider.Branch) error {
+	_ = d.spyDatabase.Destroy(ctx, b)
+	return &provider.LeftAloneError{Names: []string{"af-env-1"}}
+}
+
+// A branch that is another run's is named and is no failure, for the teardown and for
+// the replay of the journal after it, and both hand over when the record was written.
+func TestABranchOfAnotherRunIsNamedAndIsNoFailure(t *testing.T) {
+	ctx := context.Background()
+	o, s, progress, _ := emptySourceFixture(t, nil)
+	spy := &spyDatabase{Database: s.dbProv}
+	s.dbProv = leavingDatabase{spy}
+	rec, err := s.journal.Intent(ctx, o.envID, spy.Name(), journal.KindDatabaseBranch, o.envID, nil)
+	require.NoError(t, err)
+
+	require.ErrorIs(t, o.destroyDatabase(ctx, s, o.envID), errNoBranchMadeHere)
+	require.Contains(t, strings.Join(*progress, "\n"), "af-env-1")
+
+	reg := o.databaseDeleters(journal.NewRegistry(), s)
+	res, err := s.journal.Replay(ctx, o.envID, reg)
+	require.NoError(t, err)
+	require.Empty(t, res.Failed)
+	require.Len(t, spy.destroyed, 2)
+	for _, b := range spy.destroyed {
+		require.WithinDuration(t, rec.CreatedAt, b.CreatedAt, time.Second)
+	}
 }
 
 // refusingDatabase refuses every branch because the limit is reached.

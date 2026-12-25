@@ -4309,29 +4309,47 @@ type accountSearcher interface {
 	DestroySearchesAccount() bool
 }
 
-// mayHaveMadeBranch reports whether this checkout's journal holds a branch of
+// openBranchRecord finds the oldest record in this checkout's journal of a branch of
 // envID that is not known to be gone: one it made, or one it began to make and
 // never heard back about. A journal that cannot be read answers neither, so the
 // caller says so instead of deleting on a guess.
-func (o *Orchestrator) mayHaveMadeBranch(ctx context.Context, s *session, envID string) (bool, error) {
+func (o *Orchestrator) openBranchRecord(ctx context.Context, s *session, envID string) (journal.Record, bool, error) {
 	j := s.journal
 	if j == nil && s.db != nil {
 		j = journal.New(s.db, o.opts.Clock, nil)
 	}
 	if j == nil {
-		return false, nil
+		return journal.Record{}, false, nil
 	}
 	records, err := j.All(ctx, envID)
 	if err != nil {
-		return false, fmt.Errorf("what this checkout made could not be read, so no database branch was looked for: %w", err)
+		return journal.Record{}, false, fmt.Errorf("what this checkout made could not be read, so no database branch was looked for: %w", err)
 	}
 	for _, rec := range records {
 		if rec.Kind == journal.KindDatabaseBranch && rec.Provider == s.dbProv.Name() &&
 			rec.State != journal.StateCompensated {
-			return true, nil
+			return rec, true, nil
 		}
 	}
-	return false, nil
+	return journal.Record{}, false, nil
+}
+
+// mayHaveMadeBranch reports whether openBranchRecord finds one.
+func (o *Orchestrator) mayHaveMadeBranch(ctx context.Context, s *session, envID string) (bool, error) {
+	_, open, err := o.openBranchRecord(ctx, s, envID)
+	return open, err
+}
+
+// leftAlone says which branches a removal found and did not take, and reports whether
+// that is all err was: there was nothing of this checkout's to remove.
+func (o *Orchestrator) leftAlone(err error) bool {
+	var left *provider.LeftAloneError
+	if !errors.As(err, &left) {
+		return false
+	}
+	o.progress("The database branch " + strings.Join(left.Names, ", ") + " has this environment's name and was not made by this checkout, " +
+		"so it was left alone. If nobody uses it, delete it where your databases are hosted.")
+	return true
 }
 
 // destroyDatabase removes an environment's database branch by the provider's
@@ -4348,16 +4366,19 @@ func (o *Orchestrator) destroyDatabase(ctx context.Context, s *session, envID st
 	// that identifier, and delete it.
 	if as, ok := s.dbProv.(accountSearcher); ok && as.DestroySearchesAccount() &&
 		b.ProviderRef == "" {
-		mine, err := o.mayHaveMadeBranch(ctx, s, envID)
+		rec, mine, err := o.openBranchRecord(ctx, s, envID)
 		if err != nil {
 			return err
 		}
 		if !mine {
 			return errNoBranchMadeHere
 		}
+		b.CreatedAt = rec.CreatedAt
 	}
 	return o.guardedDestroy(ctx, s, envID, b.ProviderRef, func(c context.Context) error {
-		if err := s.dbProv.Destroy(c, b); err != nil {
+		if err := s.dbProv.Destroy(c, b); o.leftAlone(err) {
+			return errNoBranchMadeHere
+		} else if err != nil {
 			return err
 		}
 		if chk, ok := s.dbProv.(branchChecker); ok {

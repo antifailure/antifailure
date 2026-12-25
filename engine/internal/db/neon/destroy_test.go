@@ -27,6 +27,10 @@ import (
 
 const destroyGolden = "gv_20260101000000_abcd1234"
 
+// recordedAt is when af up wrote that it was about to make the branch, and a branch
+// in these fakes is made three seconds later unless a test says otherwise.
+var recordedAt = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
 // branchStore is a small stateful Neon project: it lists branches with their
 // annotations, creates one on POST and reports the create's operation with the
 // status it is told to, and deletes on DELETE.
@@ -40,6 +44,7 @@ type branchStore struct {
 	createRefused bool
 	// listStatus and deleteStatus, when not zero, are what every listing
 	// and every delete answer.
+	madeAt       time.Time // when every branch says it was made
 	listStatus   int
 	deleteStatus int
 	lists        int
@@ -54,7 +59,7 @@ type storedBranch struct {
 func newBranchStore(t *testing.T) (*neon.Provider, *branchStore) {
 	t.Helper()
 	bs := &branchStore{
-		createStatus: "finished",
+		createStatus: "finished", madeAt: recordedAt.Add(3 * time.Second),
 		branches: map[string]storedBranch{
 			"br-gold": {name: "af-gv-gv-20260101000000-abcd1234", annotation: map[string]string{
 				neon.AnnVersion: destroyGolden,
@@ -108,7 +113,7 @@ func (bs *branchStore) serve(w http.ResponseWriter, r *http.Request) {
 		branches := []map[string]any{}
 		annotations := map[string]any{}
 		for id, b := range bs.branches {
-			branches = append(branches, map[string]any{"id": id, "name": b.name, "parent_id": b.parent})
+			branches = append(branches, map[string]any{"id": id, "name": b.name, "parent_id": b.parent, "created_at": bs.madeAt})
 			annotations[id] = map[string]any{"value": b.annotation}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"branches": branches, "annotations": annotations})
@@ -129,7 +134,7 @@ func (bs *branchStore) serve(w http.ResponseWriter, r *http.Request) {
 		id := "br-made-" + body.Branch.Name
 		bs.branches[id] = storedBranch{name: body.Branch.Name, parent: body.Branch.ParentID, annotation: body.Annotation}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"branch":     map[string]any{"id": id, "name": body.Branch.Name},
+			"branch":     map[string]any{"id": id, "name": body.Branch.Name, "created_at": bs.madeAt},
 			"operations": []map[string]any{{"id": "op-1", "action": "create_branch", "status": bs.createStatus}},
 		})
 	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, collection+"/"):
@@ -159,13 +164,13 @@ func TestDestroyWithNoReferenceRemovesTheEnvironmentsOwnBranch(t *testing.T) {
 	bs.add("br-env-2", "af-env-env-2", "env-2")
 	ctx := context.Background()
 
-	require.NoError(t, p.Destroy(ctx, provider.Branch{EnvID: "env-1"}))
+	require.NoError(t, p.Destroy(ctx, provider.Branch{EnvID: "env-1", CreatedAt: recordedAt}))
 	require.Equal(t, []string{"br-env-1"}, bs.deleted,
 		"af down had no reference for env-1 and its branch at Neon is still billed")
 
 	// Again, which is what a retried teardown does: the branch is gone, so
 	// there is nothing to remove and that is success.
-	require.NoError(t, p.Destroy(ctx, provider.Branch{EnvID: "env-1"}))
+	require.NoError(t, p.Destroy(ctx, provider.Branch{EnvID: "env-1", CreatedAt: recordedAt}))
 	require.Equal(t, []string{"br-env-1"}, bs.deleted)
 	require.Equal(t, []string{"br-env-2", "br-gold", "br-main"}, bs.ids())
 }
@@ -179,9 +184,9 @@ func TestDestroyWithNoReferenceGoesByTheAnnotationNotTheFoldedName(t *testing.T)
 	// And a branch somebody made by hand is not ours, whatever it carries.
 	bs.add("br-by-hand", "env-1-debugging", "env-1")
 
-	require.NoError(t, p.Destroy(context.Background(), provider.Branch{EnvID: "env_1"}))
+	require.NoError(t, p.Destroy(context.Background(), provider.Branch{EnvID: "env_1", CreatedAt: recordedAt}))
 	require.Empty(t, bs.deleted)
-	require.NoError(t, p.Destroy(context.Background(), provider.Branch{EnvID: "env-1"}))
+	require.NoError(t, p.Destroy(context.Background(), provider.Branch{EnvID: "env-1", CreatedAt: recordedAt}))
 	require.Equal(t, []string{"br-env-1"}, bs.deleted)
 }
 
@@ -196,7 +201,8 @@ func TestABranchWhoseCreateFailedHalfWayIsHandedBackWithTheError(t *testing.T) {
 	b, err := p.Branch(ctx, destroyGolden, "env-3")
 	require.Error(t, err)
 	require.Contains(t, bs.ids(), "br-made-af-env-env-3", "Neon kept the branch the create made")
-	require.Equal(t, provider.Branch{EnvID: "env-3", From: destroyGolden, ProviderRef: "br-made-af-env-env-3"}, b)
+	require.Equal(t, provider.Branch{EnvID: "env-3", From: destroyGolden, ProviderRef: "br-made-af-env-env-3",
+		CreatedAt: recordedAt.Add(3 * time.Second)}, b)
 
 	require.NoError(t, p.Destroy(ctx, b))
 	require.Equal(t, []string{"br-made-af-env-env-3"}, bs.deleted)
@@ -212,7 +218,7 @@ func TestABranchWhoseCreateFailedHalfWayIsRemovedWhenNothingRecordedIt(t *testin
 	_, err := p.Branch(ctx, destroyGolden, "env-3")
 	require.Error(t, err)
 
-	require.NoError(t, p.Destroy(ctx, provider.Branch{EnvID: "env-3"}))
+	require.NoError(t, p.Destroy(ctx, provider.Branch{EnvID: "env-3", CreatedAt: recordedAt}))
 	require.Equal(t, []string{"br-made-af-env-env-3"}, bs.deleted)
 }
 
@@ -230,7 +236,7 @@ func TestDestroyThatCannotLookSaysSoAndNamesTheBranchToRemove(t *testing.T) {
 	bs.add("br-env-1", "af-env-env-1", "env-1")
 	bs.listStatus = http.StatusForbidden
 
-	err := p.Destroy(context.Background(), provider.Branch{EnvID: "env-1"})
+	err := p.Destroy(context.Background(), provider.Branch{EnvID: "env-1", CreatedAt: recordedAt})
 	require.Error(t, err, "af down would print removed for a branch nobody looked for")
 	require.Contains(t, err.Error(), "env-1")
 	require.Contains(t, err.Error(), "delete the branch af-env-env-1 of Neon project proj",
@@ -248,7 +254,7 @@ func TestDestroyWithNoReferenceRemovesEveryBranchMadeForTheEnvironment(t *testin
 	bs.add("br-env-1", "af-env-env-1", "env-1")
 	bs.add("br-env-1-raced", "af-env-env-1", "env-1")
 
-	require.NoError(t, p.Destroy(context.Background(), provider.Branch{EnvID: "env-1"}))
+	require.NoError(t, p.Destroy(context.Background(), provider.Branch{EnvID: "env-1", CreatedAt: recordedAt}))
 	sort.Strings(bs.deleted)
 	require.Equal(t, []string{"br-env-1", "br-env-1-raced"}, bs.deleted)
 }
@@ -258,7 +264,7 @@ func TestDestroyWhoseDeleteIsRefusedSaysWhichBranchAndWhy(t *testing.T) {
 	bs.add("br-env-1", "af-env-env-1", "env-1")
 	bs.deleteStatus = http.StatusUnprocessableEntity
 
-	err := p.Destroy(context.Background(), provider.Branch{EnvID: "env-1"})
+	err := p.Destroy(context.Background(), provider.Branch{EnvID: "env-1", CreatedAt: recordedAt})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "br-env-1")
 	require.Contains(t, err.Error(), "the branch has children")
@@ -281,4 +287,26 @@ func TestDestroyByReferenceRemovesThatBranchWithoutListing(t *testing.T) {
 	require.NoError(t, p.Destroy(context.Background(), provider.Branch{EnvID: "env-1", ProviderRef: "br-env-2"}))
 	require.Equal(t, []string{"br-env-2"}, bs.deleted, "a recorded reference is the branch to remove")
 	require.Zero(t, bs.lists)
+}
+
+// Two runs of one pull request share the environment's name. A branch that was there
+// before this checkout's record, that came long after it, or whose time is unknown is
+// another run's: it is named and left.
+func TestDestroyWithNoReferenceLeavesABranchThisCheckoutDidNotBegin(t *testing.T) {
+	for name, at := range map[string]time.Time{
+		"made before the record": recordedAt.Add(-10 * time.Second),
+		"made long after it":     recordedAt.Add(time.Hour),
+		"made nobody knows when": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, bs := newBranchStore(t)
+			bs.add("br-env-1", "af-env-env-1", "env-1")
+			bs.madeAt = at
+			err := p.Destroy(context.Background(), provider.Branch{EnvID: "env-1", CreatedAt: recordedAt})
+			var left *provider.LeftAloneError
+			require.ErrorAs(t, err, &left)
+			require.Equal(t, []string{"af-env-env-1"}, left.Names)
+			require.Empty(t, bs.deleted, "another run's live database was deleted")
+		})
+	}
 }

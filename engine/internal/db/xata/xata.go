@@ -527,6 +527,9 @@ func (p *Provider) Reset(context.Context, provider.Branch) error {
 
 // Destroy removes a branch. Removing one that is already gone succeeds.
 //
+// b.CreatedAt is when the caller recorded that it began the branch, and only a branch
+// created from then on is removed (provider.FromRecord). Another is named and left.
+//
 // A branch with no reference is looked for, not assumed absent. The engine
 // records a branch's Xata id only once Branch has returned it, so a create
 // Xata accepted whose wait for ready then failed, an af up stopped in between,
@@ -552,14 +555,22 @@ func (p *Provider) Destroy(ctx context.Context, b provider.Branch) error {
 			"delete the branch %s of Xata project %s/%s by hand", b.EnvID, err, want,
 			p.client.OrgID, p.client.ProjectID)
 	}
+	var left []string
 	for _, found := range branches {
 		if found.Name != want {
+			continue
+		}
+		if !provider.FromRecord(found.CreatedAt, b.CreatedAt) {
+			left = append(left, found.Name)
 			continue
 		}
 		if err := p.client.DeleteBranch(ctx, found.ID); err != nil {
 			return fmt.Errorf("db.xata: remove the branch %s (%s) of environment %s: %w",
 				found.Name, found.ID, b.EnvID, err)
 		}
+	}
+	if len(left) > 0 {
+		return &provider.LeftAloneError{Names: left}
 	}
 	return nil
 }
