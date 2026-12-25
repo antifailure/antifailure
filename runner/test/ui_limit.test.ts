@@ -242,6 +242,18 @@ test('a page that is slow and answers after all is not one that never answers', 
   assert.deepEqual(s.named(), []);
 });
 
+test('the late answer to the only question a page was asked counts as an answer', async () => {
+  setPatience(400); const s = silences();
+  for (let visit = 0; visit < 3; visit++) {
+    await on('/', async (pw) => {
+      limitCalls(pw, s.hear);
+      await assert.rejects(pw.evaluate(() => { const until = Date.now() + 900; while (Date.now() < until); }), PageSilent);
+      await new Promise((ok) => setTimeout(ok, 1_200));
+    });
+  }
+  assert.deepEqual(s.named(), []);
+});
+
 test('somebody in the crowd whose page went silent does nothing more on it', async () => {
   setPatience(900); let pressed = 0;
   const app = createServer((q, r) => {

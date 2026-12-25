@@ -126,7 +126,15 @@ function limitMethods(kind: string, one: object | null | undefined): void {
       const ms = named !== undefined ? named + GRACE : page && quiet.has(page) ? silent : patience;
       return answerWithin(`${kind}.${name}`, ms, got).then(
         (v) => { if (page) spokeAgain(page); return v as unknown; },
-        (e: unknown) => { if (page && e instanceof PageSilent) fellSilent(page); throw e; },
+        (e: unknown) => {
+          if (page && e instanceof PageSilent) {
+            fellSilent(page);
+            // The question is still with the page. Its answer counts when it comes, also
+            // when nobody asks this page anything more.
+            got.then(() => spokeAgain(page), () => undefined);
+          }
+          throw e;
+        },
       );
     } });
   }
