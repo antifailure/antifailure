@@ -168,6 +168,34 @@ func TestOnlyACreateThatMadeNothingIsClosedWhenItFails(t *testing.T) {
 	require.False(t, refusedBeforeMaking(context.DeadlineExceeded), "no answer is not a refusal")
 }
 
+// refusingDatabase refuses every branch because the limit is reached.
+type refusingDatabase struct{ *spyDatabase }
+
+func (refusingDatabase) Branch(context.Context, string, string) (provider.Branch, error) {
+	return provider.Branch{}, aferrors.Coded(aferrors.AFDB006, "limit", "1")
+}
+
+// An af up that is refused closes the record it opened itself, and leaves the one of
+// a branch an earlier af up made: that branch is still there.
+func TestARefusedCreateLeavesTheRecordOfAnEarlierBranchOpen(t *testing.T) {
+	ctx := context.Background()
+	o, s, _, _ := emptySourceFixture(t, nil)
+	s.dbProv = refusingDatabase{&spyDatabase{Database: s.dbProv}}
+
+	_, _, _, _, err := o.branchFrom(ctx, s, "v1", "a test")
+	require.Error(t, err)
+	mine, err := o.mayHaveMadeBranch(ctx, s, o.envID)
+	require.NoError(t, err)
+	require.False(t, mine, "nothing was made, so nothing is left to look for")
+
+	rec, err := s.journal.Intent(ctx, o.envID, s.dbProv.Name(), journal.KindDatabaseBranch, o.envID, nil)
+	require.NoError(t, err)
+	require.NoError(t, s.journal.Commit(ctx, rec.ID, "br-777"))
+	_, _, _, _, err = o.branchFrom(ctx, s, "v1", "a test")
+	require.Error(t, err)
+	require.Equal(t, "br-777", o.branchFor(ctx, s, o.envID).ProviderRef, "the earlier branch is still recorded")
+}
+
 // A rolling check that was interrupted leaves its copy recorded. af down removes
 // it once; a second af down has nothing of its own left and looks for nothing.
 func TestRollingDownRemovesAnInterruptedCopyOnceAndClosesItsRecord(t *testing.T) {

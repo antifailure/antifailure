@@ -334,11 +334,13 @@ func (o *Orchestrator) bringUpPreviousRelease(
 	// Recorded like the environment's own branch, so that a check interrupted here
 	// leaves a record af down can remove the branch by (rollingDown).
 	var rec journal.Record
+	begunHere := false // the record is this call's own, and not one an earlier run left open
 	before := func(c context.Context) error {
 		if s.journal == nil {
 			return nil
 		}
-		var e error
+		earlier, e := o.mayHaveMadeBranch(c, s, in.envID)
+		begunHere = e == nil && !earlier
 		rec, e = s.journal.Intent(c, in.envID, s.dbProv.Name(), journal.KindDatabaseBranch, in.envID, nil)
 		return e
 	}
@@ -351,7 +353,7 @@ func (o *Orchestrator) bringUpPreviousRelease(
 		cancel()
 	}
 	if err != nil {
-		if rec.ID != 0 && branch.ProviderRef == "" && refusedBeforeMaking(err) {
+		if rec.ID != 0 && begunHere && branch.ProviderRef == "" && refusedBeforeMaking(err) {
 			// Refused before anything was made, so no later teardown may look for it.
 			_ = s.journal.Compensated(context.WithoutCancel(ctx), rec.ID)
 		}

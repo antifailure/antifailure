@@ -3040,8 +3040,10 @@ func (o *Orchestrator) branchFrom(
 	// and would have been a leak per environment on Neon the moment something
 	// did.
 	var rec journal.Record
+	begunHere := false // the record is this call's own, and not one an earlier run left open
 	before := func(c context.Context) error {
-		var e error
+		earlier, e := o.mayHaveMadeBranch(c, s, o.envID)
+		begunHere = e == nil && !earlier
 		rec, e = s.journal.Intent(
 			c, o.envID, s.dbProv.Name(), journal.KindDatabaseBranch, o.envID, nil)
 		return e
@@ -3055,7 +3057,7 @@ func (o *Orchestrator) branchFrom(
 			if commitErr != nil {
 				return "", zero, secrets.Value{}, secrets.Value{}, fmt.Errorf("branch failed (%w) and its partial resource could not be journalled: %w", err, commitErr)
 			}
-		} else if rec.ID != 0 && branch.ProviderRef == "" && refusedBeforeMaking(err) {
+		} else if rec.ID != 0 && begunHere && branch.ProviderRef == "" && refusedBeforeMaking(err) {
 			// Refused: the intent was recorded but nothing was created, so no later
 			// replay may try to delete the branch by name. Its error is ignored; the
 			// refusal is what the caller sees.
