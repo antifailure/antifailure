@@ -672,8 +672,10 @@ starts.
 a valid signature the endpoint refuses the delivery.
 
 **What breaks.** Every delivery between the change in GitHub and the new
-revision serving. GitHub records each one as a failed delivery and they can be
-redelivered by hand from the App's advanced settings.
+revision serving. GitHub records each one as a failed delivery and does not send
+it again by itself. The control plane asks for each one again, up to six times
+within three days, and you can also redeliver one by hand from the App's advanced
+settings.
 
 **Steps.**
 

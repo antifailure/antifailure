@@ -457,12 +457,16 @@ Nothing has a tenant until an installation exists.
 
 **Installing is not the same as being installed, and the difference is a webhook
 this control plane may have refused.** Installing sends one `installation`
-delivery, once. GitHub does not retry a webhook. So if the App was installed
+delivery, once. GitHub does not send a failed delivery again by itself, and this
+control plane can ask for it only once it holds the App's private key, and for no
+longer than the three days GitHub keeps it. So if the App was installed
 before step 11, which is the order the App's own setup page encourages, because
 Install App is on the page you are already looking at, then the delivery arrived
 at a control plane whose `AF_GITHUB_APP_WEBHOOK_SECRET` was unset, was answered
-**503**, and is gone. `github_installations` stays empty, every sign-in
-lands with no organization, and nothing anywhere says why.
+**503**. Once all three App settings are in place, the control plane asks for it
+again within about a minute, if it is not older than three days. After that it is
+gone: `github_installations` stays empty and every sign-in lands with no
+organization.
 
 So check it. The App's **Advanced** tab lists every delivery with the status
 code this control plane returned, and each row has a **Redeliver** button. Use

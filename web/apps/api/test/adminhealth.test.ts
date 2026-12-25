@@ -6,6 +6,7 @@
 // can turn red, and a health page whose rows cannot turn red is decoration.
 
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import test, { after, before, describe } from 'node:test'
 import type { Db } from '@antifailure/db'
 import { available, seedOrg, startApi, type ApiHarness, type Org } from './harness.ts'
@@ -161,7 +162,13 @@ describe('the health page can go red', { concurrency: 1 }, async () => {
   })
 
   test('a delivery in flight is not unhandled, and one from an hour ago is', async () => {
-    const clean = await scoped((db) => unhandledDeliveries(db, NOW))
+    // As an operator, because no tenant may read which deliveries failed. A pass
+    // finished just now, or the answer to every one of these is "not known".
+    const asOperator = <T>(fn: (db: Db) => Promise<T>): Promise<T> =>
+      h.adminPool.withOperator({ adminUserId: randomUUID(), label: 'ops@antifailure.test' }, fn)
+    await h.admin`UPDATE github_redelivery_sweep SET last_finished_at = ${NOW}`
+
+    const clean = await asOperator((db) => unhandledDeliveries(db, NOW))
     assert.equal(clean.verdict, 'ok')
 
     // Two minutes old and unhandled is a request in flight. Counting it would
@@ -170,19 +177,19 @@ describe('the health page can go red', { concurrency: 1 }, async () => {
       INSERT INTO github_deliveries (delivery_id, org_id, account_login, event, received_at)
       VALUES ('d-inflight', ${org.orgId}, ${org.slug}, 'pull_request',
               ${new Date(NOW.getTime() - 2 * 60_000)})`
-    assert.equal((await scoped((db) => unhandledDeliveries(db, NOW))).verdict, 'ok')
+    assert.equal((await asOperator((db) => unhandledDeliveries(db, NOW))).verdict, 'ok')
 
     await h.admin`
       INSERT INTO github_deliveries (delivery_id, org_id, account_login, event, received_at)
       VALUES ('d-dropped', ${org.orgId}, ${org.slug}, 'pull_request',
               ${new Date(NOW.getTime() - 3600_000)})`
-    const dropped = await scoped((db) => unhandledDeliveries(db, NOW))
+    const dropped = await asOperator((db) => unhandledDeliveries(db, NOW))
     assert.equal(dropped.verdict, 'degraded')
     assert.equal(dropped.value, 1)
 
     // Handled is handled, however long it took.
     await h.admin`UPDATE github_deliveries SET handled_at = ${NOW} WHERE delivery_id = 'd-dropped'`
-    assert.equal((await scoped((db) => unhandledDeliveries(db, NOW))).verdict, 'ok')
+    assert.equal((await asOperator((db) => unhandledDeliveries(db, NOW))).verdict, 'ok')
 
     await h.admin`DELETE FROM github_deliveries WHERE delivery_id IN ('d-inflight', 'd-dropped')`
   })

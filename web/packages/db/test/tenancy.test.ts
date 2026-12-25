@@ -93,6 +93,12 @@ describe('cross-tenant isolation', { skip: hasDatabase ? false : 'no Postgres at
       ['organizations', 'isolated by id rather than by org_id'],
       ['oauth_states', 'no tenant exists yet; rows are single-use secrets deleted on use'],
       [
+        'github_redeliveries',
+        'an event that failed before anybody knew whose it was; only the sweep may read it, ' +
+          'and a delivery may read the one row about itself',
+      ],
+      ['github_redelivery_sweep', 'one row about this control plane; only the sweep may read it'],
+      [
         'email_signin_tokens',
         'no tenant exists yet; a row is reachable only by presenting the hash of the token it was sent in',
       ],

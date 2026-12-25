@@ -16,9 +16,12 @@ import {
   GitHubPermissionError,
   grantRemedy,
   type CheckRunInput,
+  type CommitRun,
+  type InstalledRepository,
   type IssueComment,
   type OpenedPullRequest,
   type PullRequestInput,
+  type PullRequestNow,
   type PutFileInput,
   type RepositoryApi,
   type WorkflowRunStatus,
@@ -81,6 +84,9 @@ export interface FakeWorkflowRun {
   headSha: string
   cancelRequests: number
   reruns: number
+  name?: string
+  path?: string
+  event?: string
 }
 
 export class FakeRepositoryApi implements RepositoryApi {
@@ -94,6 +100,14 @@ export class FakeRepositoryApi implements RepositoryApi {
   private readonly files = new Map<string, FakeFile>()
   private readonly pulls: FakePullRequest[] = []
   readonly calls: RecordedCall[] = []
+  /** What GitHub would answer now, keyed `repository#number`. */
+  readonly pullsNow = new Map<string, PullRequestNow>()
+  /** An installation nobody put here is live, with no repositories. */
+  readonly installationsNow = new Map<number, 'live' | 'suspended' | 'gone'>()
+  readonly repositoriesNow = new Map<number, InstalledRepository[]>()
+  /** Runs before each of the "now" answers, for the test in which something
+   *  newer is handled between the question and the write. */
+  beforeAnswering: (() => Promise<void>) | null = null
   private nextId = 1000
   private failure: { message: string; status: number } | null = null
 
@@ -417,6 +431,47 @@ export class FakeRepositoryApi implements RepositoryApi {
     this.require('actions: read')
     const run = this.runs.get(runId)
     if (!run) return null
-    return { id: run.id, status: run.status, conclusion: run.conclusion, headSha: run.headSha }
+    return {
+      id: run.id, status: run.status, conclusion: run.conclusion, headSha: run.headSha,
+      runAttempt: run.reruns + 1,
+    }
+  }
+
+  async pullRequestNow(
+    _installationId: number,
+    repository: string,
+    number: number,
+  ): Promise<PullRequestNow | null> {
+    this.require('pull requests: write')
+    const answer = structuredClone(this.pullsNow.get(`${repository}#${number}`) ?? null)
+    await this.beforeAnswering?.()
+    return answer
+  }
+
+  async installationNow(installationId: number): Promise<'live' | 'suspended' | 'gone'> {
+    const answer = this.installationsNow.get(installationId) ?? 'live'
+    await this.beforeAnswering?.()
+    return answer
+  }
+
+  async installedRepositories(installationId: number): Promise<InstalledRepository[]> {
+    const answer = structuredClone(this.repositoriesNow.get(installationId) ?? [])
+    await this.beforeAnswering?.()
+    return answer
+  }
+
+  async workflowRunsFor(
+    _installationId: number,
+    repository: string,
+    headSha: string,
+  ): Promise<CommitRun[]> {
+    this.require('actions: read')
+    return [...this.runs.values()]
+      .filter((r) => r.repository === repository && r.headSha === headSha)
+      .reverse()
+      .map((r) => ({
+        id: r.id, status: r.status, conclusion: r.conclusion, headSha: r.headSha,
+        runAttempt: r.reruns + 1, name: r.name, path: r.path, event: r.event,
+      }))
   }
 }

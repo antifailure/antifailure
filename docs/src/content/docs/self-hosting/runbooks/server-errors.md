@@ -57,9 +57,11 @@ behind a traffic shift to the previous revision.
 `/readyz` first, because a 503 there names the reason.
 
 **Only `/webhooks/github` failing** is the GitHub App. A missing private key or
-webhook secret makes that endpoint refuse every delivery, and GitHub retries,
-which is why one broken credential produces a steady stream rather than a
-spike.
+webhook secret makes that endpoint refuse every delivery. GitHub does not send a
+failed one again by itself. The control plane asks for it again, up to six times
+within three days, so what failed comes back once the cause is gone. **System
+health** in the operator portal counts what is still waiting and what was given up
+on.
 
 Split the Azure metric by status code when the application's own counters
 disagree with it, because a 5xx produced by the ingress never reaches the

@@ -18,6 +18,7 @@
 // for the installation. That seam is why there is no second copy of these
 // queries for the per-organization console.
 
+import { GIVEN_UP_SHOWN_MS } from '../github/redeliver.ts'
 import { sql } from 'drizzle-orm'
 import type { Db } from '@antifailure/db'
 
@@ -229,38 +230,86 @@ export async function ingestionLag(db: Db): Promise<Check> {
   }
 }
 
+/** How old the last finished pass may be before nothing is known. It runs every
+ *  minute, so this is fifteen missed in a row. */
+const REDELIVERY_SILENT_MS = 15 * 60 * 1000
+
 /**
- * Webhook deliveries that arrived and were never handled.
+ * GitHub deliveries that failed and are not handled.
  *
- * A delivery with no handled_at is one this control plane accepted and did not
- * finish, which is how a pull request ends up with no check and no explanation.
- * GitHub will not send it again: the delivery was answered.
+ * GitHub does not send a failed delivery again by itself. github/redeliver.ts
+ * reads GitHub's own log of failures and asks for each one, so the rows it keeps
+ * are the count that matters: a delivery that failed cleanly leaves nothing in
+ * our ledger, and one that never reached us leaves nothing here at all.
+ *
+ * Three different answers, because a reader does three different things. Waiting
+ * mends itself. Given up on is a check somebody never got. And when no pass has
+ * finished lately the number is only what was known then, which must not read as
+ * nothing being wrong.
  */
 export async function unhandledDeliveries(db: Db, now: Date): Promise<Check> {
-  // A window rather than all time. A delivery received two seconds ago and not
-  // yet handled is a request in flight, and counting it would make the row
-  // flicker red under ordinary load.
-  const since = new Date(now.getTime() - 24 * 60 * 60 * 1000)
-  const rows = await db.execute<{ n: string }>(sql`
-    SELECT count(*) AS n FROM github_deliveries
-    WHERE handled_at IS NULL
-      AND received_at < ${new Date(now.getTime() - 5 * 60 * 1000).toISOString()}::timestamptz
-      AND received_at >= ${since.toISOString()}::timestamptz`)
-  const n = Number(rows[0]?.n ?? 0)
+  const ago = (ms: number): string => new Date(now.getTime() - ms).toISOString()
+  const rows = await db.execute<{
+    waiting: number; given_up: number; abandoned: number
+    any_delivery: boolean; finished_at: Date | string | null
+  }>(sql`
+    SELECT
+      -- One that was found a moment ago and is about to be asked for is in
+      -- flight, and counting it would make the row flicker under ordinary load.
+      (SELECT count(*) FROM github_redeliveries
+        WHERE state = 'waiting' AND first_failed_at < ${ago(5 * 60 * 1000)}::timestamptz)::int AS waiting,
+      (SELECT count(*) FROM github_redeliveries
+        WHERE state = 'given_up' AND settled_at >= ${ago(GIVEN_UP_SHOWN_MS)}::timestamptz)::int AS given_up,
+      -- Taken and never finished, and not known to have failed either.
+      (SELECT count(*) FROM github_deliveries d
+        WHERE d.handled_at IS NULL
+          AND d.received_at < ${ago(5 * 60 * 1000)}::timestamptz
+          AND d.received_at >= ${ago(24 * 60 * 60 * 1000)}::timestamptz
+          AND NOT EXISTS (SELECT 1 FROM github_redeliveries r WHERE r.delivery_id = d.delivery_id))::int AS abandoned,
+      -- An installation with no GitHub App receives none and asks for none.
+      EXISTS (SELECT 1 FROM github_deliveries) AS any_delivery,
+      (SELECT last_finished_at FROM github_redelivery_sweep) AS finished_at`)
+  const row = rows[0]!
+  const lost = Number(row.given_up)
+  const pending = Number(row.waiting) + Number(row.abandoned)
+  const n = lost + pending
+  const silent =
+    row.any_delivery &&
+    (row.finished_at === null || now.getTime() - new Date(row.finished_at).getTime() > REDELIVERY_SILENT_MS)
+
+  const said: string[] = []
+  if (lost > 0) {
+    said.push(
+      `${lost} ${lost === 1 ? 'delivery was' : 'deliveries were'} given up on in the last seven days: ` +
+        'GitHub sent each one again until it would not any more, and none was handled.',
+    )
+  }
+  if (pending > 0) {
+    said.push(`${pending} ${pending === 1 ? 'delivery' : 'deliveries'} failed and ${pending === 1 ? 'is' : 'are'} not handled yet.`)
+  }
+  if (silent) {
+    said.push(
+      'Whether anything else failed is not known: ' +
+        (row.finished_at === null
+          ? 'GitHub has never been asked for its list of failed deliveries.'
+          : `GitHub was last asked for its list of failed deliveries at ${new Date(row.finished_at).toISOString()}.`),
+    )
+  }
   return {
     id: 'unhandled-deliveries',
-    title: 'GitHub deliveries accepted and never handled',
-    verdict: n === 0 ? 'ok' : n < 5 ? 'degraded' : 'failing',
+    title: 'GitHub deliveries that failed',
+    verdict: lost > 0 || pending >= 5 ? 'failing' : pending > 0 || silent ? 'degraded' : 'ok',
     value: n,
     unit: n === 1 ? 'delivery' : 'deliveries',
-    detail:
-      n === 0
-        ? 'Every delivery in the last day that is older than five minutes was handled.'
-        : `${n} ${n === 1 ? 'delivery' : 'deliveries'} in the last day ${n === 1 ? 'was' : 'were'} accepted and never finished. GitHub will not send ${n === 1 ? 'it' : 'them'} again, because the delivery was answered.`,
+    detail: said.join(' ') || 'No GitHub delivery is waiting to be handled, and none was lost in the last seven days.',
     remedy:
-      n === 0
-        ? null
-        : 'Open the delivery ledger, filter to unhandled, and read the event and action. Each one is a pull request that silently got no check.',
+      lost > 0
+        ? 'Read event, action, last_status and reason in github_redeliveries where state is given_up. Each pull request event there is a check somebody did not get: push a commit or press Re-run on it.'
+        : pending > 0
+          ? 'Nothing to do yet: each one is asked for again, up to six times. If the number does not go down, read the failing handler in the logs.'
+          : silent
+            ? 'Look in the logs for "github redelivery sweep". A GitHub App whose ID or private key is wrong cannot be asked for its deliveries.'
+            : null,
   }
 }
 

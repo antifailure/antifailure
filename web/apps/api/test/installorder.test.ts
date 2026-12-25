@@ -14,7 +14,7 @@
 //   install then sign in      the ordering that already worked
 //   sign in then install      the ordering that did not, and self-resolves now
 //   install, nobody signed in the installer has no account here yet
-//   install twice             GitHub redelivers, and retries are not a promotion
+//   install twice             we ask for failed ones again, and a repeat is not a promotion
 //   install elsewhere         a session already in a tenant is not moved
 //
 // Plus the two ways an account could never be entered at all: a personal
@@ -220,7 +220,7 @@ describe('signing in and installing, in both orders', {
   })
 
   it('the same installation delivered twice does not promote anybody a second time', async () => {
-    // GitHub redelivers, for hours, on any delivery that failed. A retry that
+    // A delivery that failed is asked for again, for days. A repeat that
     // re-ran the first-member bootstrap would hand ownership out again, and a
     // second audit entry would say ownership was granted twice for one act.
     const orgLogin = accountLogin('twice')
