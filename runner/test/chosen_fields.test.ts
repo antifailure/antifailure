@@ -39,9 +39,12 @@ const PLAN = `<!doctype html><html><body><h1>Pick a plan</h1><form action="/done
   <option value="pro">Pro</option></select>
 <button type="submit">Continue</button></form></body></html>`;
 
+const OFFERED = [...`${JOIN}${PLAN}`.matchAll(/<option value="(\w+)"/g)].map((m) => m[1]!);
+
 function done(url: URL): string {
   // The page says what the form sent, so a test can see the choice was made.
-  const country = url.searchParams.get('country');
+  // Only a value one of the forms offers, so the page never repeats an address.
+  const country = OFFERED.find((value) => value === url.searchParams.get('country'));
   return `<!doctype html><html><body><h1>Welcome aboard</h1>${country ? `<p>Country: ${country}</p><p>sent-${country}</p>` : ''}</body></html>`;
 }
 
