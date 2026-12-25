@@ -16,10 +16,9 @@
 
 import type { Page as PWPage } from 'playwright';
 import { destructive } from '../explore.ts';
-import { everyControl, find, type Control } from './control.ts';
+import { everyControl, find, reach, type Control } from './control.ts';
 import { fnv1a } from '../random.ts';
 import { fillForm, settle } from './conditions.ts';
-import { reach } from './control.ts';
 import { inBatches, type Watched } from './sweep.ts';
 import type { Reading } from './types.ts';
 
@@ -30,6 +29,9 @@ export interface Action {
   readonly role?: Control['role'];
   /** nth tells apart controls that share a name in one state. */
   readonly nth: number;
+  /** closes is set on a press that took something away and brought nothing: the
+   *  place it left, where the page stands as well when there was nothing to close. */
+  readonly closes?: string;
 }
 export interface FlowState {
   readonly id: string;
@@ -41,6 +43,10 @@ export interface FlowState {
   /** path is the shortest way here from the start. */
   readonly path: readonly Action[];
   readonly start: string;
+  /** addressed is true when the step that led here changed the address. */
+  readonly addressed?: boolean;
+  /** base is the last page before it on the way that has an address of its own. */
+  readonly base?: FlowState;
 }
 export interface Transition {
   readonly from: string;
@@ -128,18 +134,92 @@ export const PATIENT = 15_000;
 export async function take(pw: PWPage, a: Action, seed: string, patience = 3_000): Promise<void> {
   if (a.kind === 'back') { await pw.goBack({ waitUntil: 'load', timeout: 10_000 }); await settle(pw, 6_000, 350); return; }
   if (a.kind === 'submit') await fillForm(pw, seed);
-  const loc = await reach(pw, { name: a.name, role: a.role ?? (a.kind === 'follow' ? 'link' : 'button'), nth: a.nth });
+  const loc = await appear(pw, a, patience);
   await loc.click({ timeout: patience, noWaitAfter: true });
   await pw.waitForLoadState('load', { timeout: 10_000 }).catch(() => undefined);
   await settle(pw, 6_000, 350);
 }
 
-/** goTo walks to a state the way the map says to, for anything that wants to
- *  inspect it. It answers false when the walk ends somewhere else. */
-export async function goTo(pw: PWPage, state: Pick<FlowState, 'start' | 'path' | 'place'>, seed: string, patience = 3_000): Promise<boolean> {
-  await pw.goto(state.start, { waitUntil: 'load', timeout: 30_000 });
-  await settle(pw, 6_000, 350);
-  for (const a of state.path) await take(pw, a, seed, patience);
+/** closed is whether a press only took something away: the control itself is
+ *  gone, the address is the same, and what was open is not, or nothing is new. */
+function closed({ action, here, seen }: { readonly action: Action; readonly here: Seen; readonly seen: Seen }): boolean {
+  const names = (s: Seen) => new Set(s.actions.map((a) => `${a.kind}|${a.name}`)); const [was, is] = [names(here), names(seen)];
+  if (action.kind !== 'press' || seen.url !== here.url || is.has(`${action.kind}|${action.name}`)) return false;
+  return here.open !== '' && here.open !== seen.open ? seen.open === '' || here.open.endsWith(` + ${seen.open}`) : here.open === seen.open && [...is].every((n) => was.has(n));
+}
+
+/** appear is a control once it is there. A page stands still for a moment before
+ *  its script has drawn anything, and on a slow machine that moment is long. What is
+ *  still missing after a second may be in the menu of a small screen, so that is
+ *  opened once. */
+async function appear(pw: PWPage, a: Action, patience: number): ReturnType<typeof find> {
+  const want = { name: a.name, role: a.role ?? (a.kind === 'follow' ? 'link' as const : 'button' as const), nth: a.nth };
+  let folded = Date.now() + Math.min(1_000, patience);
+  for (const until = Date.now() + patience; ;) {
+    const now = Date.now();
+    try { return await (now >= folded ? reach(pw, want) : find(pw, want)); } catch (e) { if (now > until) throw e; }
+    if (now >= folded) folded = Infinity;
+    await pw.waitForTimeout(150);
+  }
+}
+
+/** step takes one step of a recorded way. One that only closes something, a
+ *  welcome box or a banner, is done when that is not there and the page already
+ *  stands where closing it leads. */
+async function step(pw: PWPage, a: Action, seed: string, patience: number): Promise<void> {
+  try { await take(pw, a, seed, patience); } catch (e) {
+    if (!/ is not on the page$/.test(e instanceof Error ? e.message : '') || place(await look(pw)) !== a.closes) throw e;
+  }
+}
+
+/** alike is where the way failed and the address still showed the same page, by
+ *  the kind of screen, because a phone folds a menu away that a laptop shows. */
+const alike = new WeakMap<object, Set<string>>();
+
+export type Reached = Pick<FlowState, 'start' | 'path' | 'place'> & Partial<Pick<FlowState, 'id' | 'url' | 'title' | 'base' | 'addressed'>>;
+
+/** wayTo stands a page in a state, or leave steps before it. A page with an
+ *  address of its own is opened by it, when that shows the very controls and
+ *  fields the map saw there. That is quicker, and what is offered only once, as
+ *  "Skip for now" is, is not needed again. Otherwise it goes the way the map
+ *  took, and where that cannot be gone any more the address is still good if it
+ *  shows the same place under the same heading. */
+export async function wayTo(pw: PWPage, state: Reached, seed: string, patience = 3_000, leave = 0): Promise<void> {
+  const steps = state.path.slice(0, state.path.length - leave);
+  const base = state.addressed && leave === 0 ? state : state.base;
+  const screen = (pw.viewportSize()?.width ?? 1280) < 700 ? 'phone' : 'laptop';
+  const rest = async (from: Reached) => { for (const a of steps.slice(from.path.length)) await step(pw, a, seed, patience); };
+  const byAddress = async (from: Reached): Promise<'the same' | 'alike' | 'other'> => {
+    await pw.goto(from.url!, { waitUntil: 'load', timeout: 30_000 }); await settle(pw, 6_000, 350);
+    const same = (s: string | undefined) => (s ?? '').replace(/\d+/g, '#');
+    for (const until = Date.now() + 1_500; ;) {
+      const here = await look(pw);
+      if (idOf(here) === from.id) return 'the same';
+      const near = place(here) === from.place && same(here.title) === same(from.title);
+      if (near && alike.get(from)?.has(screen)) return 'alike';
+      if (Date.now() > until) return near ? 'alike' : 'other';
+      await pw.waitForTimeout(250);
+    }
+  };
+  let shows: 'the same' | 'alike' | 'other' = 'other';
+  if (base?.url && base.path.length > 0 && base.path.length <= steps.length) {
+    shows = await byAddress(base);
+    if (shows === 'the same' || (shows === 'alike' && alike.get(base)?.has(screen))) return rest(base);
+  }
+  try {
+    await pw.goto(state.start, { waitUntil: 'load', timeout: 30_000 }); await settle(pw, 6_000, 350);
+    for (const a of steps) await step(pw, a, seed, patience);
+  } catch (e) {
+    if (shows !== 'alike' || await byAddress(base!) === 'other') throw e;
+    alike.set(base!, (alike.get(base!) ?? new Set<string>()).add(screen));
+    await rest(base!);
+  }
+}
+
+/** goTo stands a page in a state, for anything that wants to inspect it. It
+ *  answers false when that ended somewhere else. */
+export async function goTo(pw: PWPage, state: Reached, seed: string, patience = 3_000): Promise<boolean> {
+  await wayTo(pw, state, seed, patience);
   return place(await look(pw)) === state.place;
 }
 
@@ -179,12 +259,14 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
   let past = 0; let deep = 0; let untaken = 0;
   const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0]!;
 
-  const learn = (s: Seen, path: readonly Action[], start: string): { state?: FlowState; fresh: boolean } => {
+  const learn = (s: Seen, path: readonly Action[], start: string, from?: FlowState): { state?: FlowState; fresh: boolean } => {
     const id = idOf(s);
     const had = states.get(id);
     if (had) return { state: had, fresh: false };
     if (states.size >= maxStates) { past++; return { fresh: false }; }
-    const state = { id, place: place(s), url: s.url, title: s.title, path, start };
+    const addressed = from !== undefined && (path.at(-1)?.kind === 'follow' || new URL(s.url).pathname !== new URL(from.url).pathname);
+    const base = from ? (from.addressed ? from : from.base) : undefined;
+    const state: FlowState = { id, place: place(s), url: s.url, title: s.title, path, start, ...(addressed ? { addressed } : {}), ...(base ? { base } : {}) };
     states.set(id, state);
     return { state, fresh: true };
   };
@@ -210,14 +292,15 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
       if (Date.now() > end) return { state, action, late: true as const };
       const p = await o.open();
       try {
-        if (!await goTo(p.pw, state, o.seed, patience)) return { state, action, error: 'the way there did not lead there a second time' };
+        await wayTo(p.pw, state, o.seed, patience); const here = await look(p.pw);
+        if (place(here) !== state.place) return { state, action, error: 'the way there did not lead there a second time' };
         p.watch.did(`${action.kind.replace('_', ' ')} "${action.name}"`);
         const used = resourcesOf(p.pw);
         await take(p.pw, action, o.seed, patience);
         if (new URL(p.pw.url()).origin !== new URL(state.start).origin) return { state, action, left: p.pw.url() };
         const seen = await look(p.pw);
         o.heard?.(await p.watch.take());
-        return { state, action, seen, used };
+        return { state, action, here, seen, used };
       } catch (e) { return { state, action, error: why(e), covered: /intercepts pointer events/.test(String(e)) }; } finally { await p.close(); }
     };
     const done = await inBatches(jobs, o.atOnce ?? 4, (j) => attempt(j));
@@ -234,8 +317,8 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
       if ('late' in d) { untaken++; continue; }
       if ('left' in d && d.left) { transitions.push({ ...base, result: 'left', detail: new URL(d.left).origin }); continue; }
       if (!('seen' in d) || !d.seen) { transitions.push({ ...base, result: 'failed', detail: d.error ?? '' }); missing.push(`Could not take "${name}" on ${d.state.place}: ${d.error}`); continue; }
-      const path = [...d.state.path, action];
-      const l = learn(d.seen, path, d.state.start);
+      const path = [...d.state.path, { ...action, ...(closed(d) ? { closes: place(d.seen) } : {}) }];
+      const l = learn(d.seen, path, d.state.start, d.state);
       transitions.push({ ...base, ...(l.state ? { to: l.state.id } : {}), result: l.state?.id === d.state.id ? 'stayed' : 'moved', reads: [...d.used.reads].sort(), writes: [...d.used.writes].sort() });
       if (!l.fresh || !l.state) continue;
       if (path.length >= maxDepth) { deep++; continue; }

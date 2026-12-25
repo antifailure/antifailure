@@ -11,11 +11,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/coverage"
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
+	"github.com/antifailure/antifailure/engine/internal/egress"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/fault"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
@@ -118,6 +120,7 @@ func (o *Orchestrator) inspectUI(
 	// server error is reported as one, which is the strict reading.
 	if decisions, dErr := o.Decisions(ctx, -1); dErr == nil {
 		rep.Refused = refusals(decisions, began)
+		rep.Unruled = unruled(decisions, began)
 	}
 	if note != "" {
 		rep.Missing = append([]string{note}, rep.Missing...)
@@ -129,8 +132,20 @@ func (o *Orchestrator) inspectUI(
 func refusals(decisions []local.Decision, since time.Time) []uiinspect.Refusal {
 	var out []uiinspect.Refusal
 	for _, d := range decisions {
-		if !d.Allowed && d.Mode == string(schema.ModeBlock) && !d.At.Before(since) {
+		// A host kept from the page did not make the server fail.
+		if !d.Browser && !d.Allowed && d.Mode == string(schema.ModeBlock) && !d.At.Before(since) {
 			out = append(out, uiinspect.Refusal{Host: d.Host, At: d.At})
+		}
+	}
+	return out
+}
+
+// unruled are the hosts the pages asked for and no rule mentions.
+func unruled(decisions []local.Decision, since time.Time) []string {
+	var out []string
+	for _, d := range decisions {
+		if d.Browser && !d.Allowed && d.Mode == string(schema.ModeBlock) && d.Rule == "" && d.Via != "internal" && !egress.OnThisMachine(d.Host) && !d.At.Before(since) && !slices.Contains(out, d.Host) {
+			out = append(out, d.Host)
 		}
 	}
 	return out

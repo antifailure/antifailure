@@ -94,7 +94,8 @@ func (s *recordState) claim(k recordKey) bool {
 // call. The manifest refuses record on any other mode, and this check holds the
 // same line for a decision that somehow carries it anyway.
 func (p *proxy) recordResponse(d policy.Decision, host, method, path string, resp *http.Response) {
-	if !d.Record || (d.Mode != schema.ModeAllow && d.Mode != schema.ModeSandbox) {
+	// A pack is made of what the application asks, so what a page asks is left out.
+	if p.parent != nil || !d.Record || (d.Mode != schema.ModeAllow && d.Mode != schema.ModeSandbox) {
 		return
 	}
 	key := recordKey{host: strings.ToLower(host), method: method, path: path, status: resp.StatusCode}

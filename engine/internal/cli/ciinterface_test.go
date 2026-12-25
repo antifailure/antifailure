@@ -188,3 +188,7 @@ func TestDraftingAManifestWritesNothingIntoTheCheckout(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, before, list())
 }
+
+func TestWhatTheBrowsersSayIsInTheNotesOnce(t *testing.T) {
+	require.Equal(t, []string{"other", "no exec"}, browserNotes([]string{"no exec", "other", "old runner"}, []string{"no exec"}, []string{"old runner"}))
+}

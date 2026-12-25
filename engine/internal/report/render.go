@@ -216,7 +216,11 @@ func (r Run) warningSection(docs string) string {
 	for _, f := range warned {
 		b.WriteString(findingBlock(f, ""))
 	}
-	if len(warned) > 0 {
+	switch {
+	case len(warned) == 0:
+	case !slices.ContainsFunc(warned, func(f Finding) bool { return !f.Setup }):
+		fmt.Fprintf(&b, "This is about the setup, and says nothing about this change. [What the verdicts mean](%s/concepts/verdicts)\n\n", docs)
+	default:
 		fmt.Fprintf(&b,
 			"A warning is a real finding about this change that does not fail the check. "+
 				"The `policy` block in antifailure.yaml sets which findings fail it. "+
@@ -557,6 +561,28 @@ func (i *Insights) markdown() string {
 	return fmt.Sprintf("Insights: %s.\n\n", strings.Join(parts, "; "))
 }
 
+// hostToPaste is a host as a rule can name it. A page chose these words, and this is
+// the one place of the section where they are not escaped.
+var hostToPaste = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$`)
+
+// browserRules is every host a page asked for and no rule mentions, as one block to
+// paste. A project that meets these rules for the first time needs one paste for all
+// of them, and not one run for each.
+func browserRules(hosts []string) string {
+	var b strings.Builder
+	for _, h := range hosts {
+		if hostToPaste.MatchString(h) {
+			b.WriteString("    - host: " + h + "\n      mode: allow\n")
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return "Pages asked for hosts no rule mentions, and were refused. Paste the ones your pages need under " +
+		"`egress.rules`, and use `mode: block` for the rest. A rule with `mode: allow` opens the host for your services " +
+		"too, so look twice at a host that this change added.\n\n```yaml\n" + b.String() + "```\n\n"
+}
+
 func (e *Egress) markdown() string {
 	if e == nil {
 		return ""
@@ -564,6 +590,9 @@ func (e *Egress) markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Outbound: %d allowed, %d refused, %d captured, %d mocked.\n",
 		e.Allowed, e.Refused, e.Captured, e.Mocked)
+	for _, why := range e.BrowserUnwatched {
+		b.WriteString("These counts are not all that left. " + AsText(why) + "\n")
+	}
 	if e.Sandbox > 0 {
 		// Stated either way. "All 4 sandbox calls had the credential replaced"
 		// is worth a line precisely because its absence is the thing that
@@ -584,6 +613,36 @@ func (e *Egress) markdown() string {
 		fmt.Fprintf(&b, "%s opened to %s. What was sent inside was not looked at.\n",
 			plural(e.Sockets, "websocket was", "websockets were"), AsText(strings.Join(e.SocketHosts, ", ")))
 	}
+	if e.BrowserUnsubstituted > 0 {
+		fmt.Fprintf(&b,
+			"%d of those came from a page in the test browser, to %s. The application hands that credential to its "+
+				"front end, where every visitor can read it.\n",
+			e.BrowserUnsubstituted, AsText(strings.Join(e.BrowserCredentials, ", ")))
+	}
+	if len(e.BrowserLive) > 0 {
+		fmt.Fprintf(&b,
+			"A page in the test browser tried to send a live credential to %s, and was refused. The application "+
+				"hands it to its front end. Give this environment a test one.\n",
+			AsText(strings.Join(e.BrowserLive, ", ")))
+	}
+	if len(e.BrowserUnknown) > 0 {
+		fmt.Fprintf(&b,
+			"Could not tell whether a page sent a credential of its own to %s.\n",
+			AsText(strings.Join(e.BrowserUnknown, ", ")))
+	}
+	if len(e.BrowserInside) > 0 {
+		fmt.Fprintf(&b,
+			"A page asked for %s, a name only the services know. A visitor's browser cannot open it either. Use the "+
+				"application's public address.\n",
+			AsText(strings.Join(e.BrowserInside, ", ")))
+	}
+	if len(e.BrowserLocal) > 0 {
+		fmt.Fprintf(&b,
+			"A page asked for %s, on the machine the test ran on, and was refused. It is not an address of the "+
+				"application, and no rule opens it.\n",
+			AsText(strings.Join(e.BrowserLocal, ", ")))
+	}
+	b.WriteString(browserRules(e.BrowserSurprises))
 	if len(e.Surprises) > 0 {
 		fmt.Fprintf(&b,
 			"Refused hosts nothing in the manifest mentions: %s. If this change means to reach one, add a rule.\n",
