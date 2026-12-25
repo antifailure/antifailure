@@ -184,7 +184,8 @@ func (f *fakeCopy) Test(ctx context.Context, opts env.TestOptions) (*env.TestRep
 	if f.testErr != nil {
 		return nil, f.testErr
 	}
-	rep := &env.TestReport{Results: f.results, Phases: []phasetime.Timing{{Phase: "status"}, {Phase: "agents"}}}
+	rep := &env.TestReport{Results: f.results, Phases: []phasetime.Timing{{Phase: "status"}, {Phase: "agents"}},
+		Notes: slices.Concat(f.browserNotes, f.unwatched)}
 	for _, r := range f.results {
 		switch r.Outcome.Verdict {
 		case report.VerdictPass:
@@ -582,7 +583,15 @@ func TestBothCommandsSayWhatTheBrowserHadToSay(t *testing.T) {
 		require.Contains(t, run.Notes, "a page was refused a host", name)
 		require.NotNil(t, run.Egress, name)
 		require.Equal(t, []string{"the runner is older"}, run.Egress.BrowserUnwatched, name)
+		require.NotContains(t, run.Notes, "the runner is older", name+" says it with the counts")
 	}
+
+	quick := newFakeCopy("app.js")
+	quick.up, quick.browserNotes, quick.unwatched = true, []string{"a page was refused a host"}, []string{"the runner is older"}
+	out, err = testCopy(context.Background(), e, quick, quick.m, e.WorkDir, CheckOptions{Only: []string{"pay"}})
+	require.NoError(t, err)
+	require.Nil(t, out.Run.Egress)
+	require.Subset(t, out.Run.Notes, []string{"a page was refused a host", "the runner is older"}, "no counts to say it with")
 }
 
 func TestAfCI_LooksAtEverythingWhateverTheChangeIs(t *testing.T) {
