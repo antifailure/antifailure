@@ -72,7 +72,9 @@ const FAILS: readonly (readonly [string, string, string, RegExp])[] = [
   ['a chat box beside a button that does nothing', '/chat', 'Press Save profile.', /was not found/],
   ['a chat box that is on the page before and on the page after', '/save-with-chat', 'Press Save profile.', /was not found/],
   ['a chat box on a page where nothing was pressed', '/order-with-chat', 'Look at the order.', /was not found/],
-  ['a chat box with an Email field, on both pages, where the page has lost its own', '/home-with-chat', 'Press Sign up and enter the email address.', /was not found/],
+  ['a chat box with an Email field, on both pages, where the page has lost its own', '/home-with-chat', 'Enter the email address and press Sign up.', /was not found/],
+  ['a chat box with an Email field, at one address, where the page has lost its own', '/form-vanishes', 'Enter the email address and press Sign up.', /was not found/],
+  ['a chat box that says Email address, where the page has lost its E-mail', '/form-vanishes-in-full', 'Enter the email address and press Sign up.', /was not found/],
   ['the Send of a chat box where the page has no Send invoice', '/order-with-chat', 'Press Send invoice.', /was not found/],
   ['a tab that was opened before a button that does nothing', '/tab-then-breaks', 'Press Read the terms, then press Accept terms.', /was not found/],
 ];
@@ -83,6 +85,31 @@ for (const [what, path, task, says] of FAILS) {
     assert.match(outcome.detail, says);
   });
 }
+
+for (const [what, path, task] of [
+  ['the same card form on two addresses', '/checkout/address', 'Press Continue to payment and enter the card number.'],
+  ['a card form in the fourth frame', '/card-in-the-fourth-frame', 'Pay with the card number.'],
+] as const) {
+  test(`${what} is blocked and named`, async () => {
+    const { outcome, steps } = await drive(path, task, 'Payment received');
+    assert.equal(outcome.verdict, 'blocked', `${outcome.detail}\n${steps.join('\n')}`);
+    assert.match(outcome.detail, /^The runner cannot use the form in the frame "Card details"/);
+    if (path === '/checkout/address') assert.ok(steps.some((s) => s.includes('Continue to payment')), steps.join('\n'));
+    assert.doesNotMatch(outcome.detail, /Chat with us/);
+  });
+}
+
+test('a page that has lost its own field on the last step of the budget does not name a chat box', async () => {
+  const { outcome, steps } = await drive('/form-vanishes', 'Enter the email address and press Sign up.', 'Order finished', [], 1, 2);
+  assert.ok(steps.at(-1)?.includes('Sign up'), steps.join('\n'));
+  assert.equal(outcome.cause, 'budget-exhausted', outcome.detail);
+  assert.doesNotMatch(outcome.detail, /Chat with us/);
+});
+
+test('of many frames that a workflow needs three are named', async () => {
+  const { outcome } = await drive('/five-card-frames', 'Pay with the card number.', 'Payment received');
+  assert.equal(outcome.detail.match(/the form in the frame/g)?.length, 3, outcome.detail);
+});
 
 test('a question from a link to nowhere, and a card form that a press opened, are in the way', async () => {
   const link = await drive('/asks-from-a-hash-link', 'Press Delete order.', 'Order 7 was deleted');

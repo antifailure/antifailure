@@ -27,7 +27,7 @@ export interface Held { readonly name: string; readonly fields: readonly string[
 /** How many questions are kept, and how much of each. A page can ask without end. */
 const MOST_ASKED = 3;
 /** How many tabs, and how many frames, are named. */
-const MOST_NAMED = 3;
+export const MOST_NAMED = 3;
 const MOST_SAID = 2_000;
 
 /** How long a frame gets to say what is in it. A frame that is still loading holds
@@ -52,9 +52,6 @@ export class Barriers {
    *  is only reported once its page answers, so without this a slow one would be read as
    *  nothing having opened. */
   readonly #opening = new Map<Request, number>();
-  /** Each frame with a form in it, by its name and address, and the page it was first seen
-   *  on. One that was on an earlier page too is part of the site and in nobody's way. */
-  readonly #firstSeen = new Map<string, string>();
   /** scrub takes this attempt's secrets out of a text. */
   #scrub: (text: string) => string = (text) => scrubReported(text, []);
 
@@ -127,16 +124,11 @@ export class Barriers {
     ];
   }
 
+  /** forms are all the frames with one. Which of them the task needs is asked in
+   *  finalJudgement, so none is left out here. */
   async #forms(): Promise<Held[]> {
     const frames = this.#page.frames().filter((f) => f !== this.#page.mainFrame());
-    const page = withoutQuery(this.#page.url());
-    const held = await Promise.all(frames.map(async (f) => ({ url: withoutQuery(f.url()), form: await within(formIn(f), undefined) })));
-    return held.flatMap(({ url, form }) => {
-      if (form === undefined) return [];
-      const key = `${form.name} ${url}`;
-      if (!this.#firstSeen.has(key)) this.#firstSeen.set(key, page);
-      return this.#firstSeen.get(key) === page ? [form] : [];
-    }).slice(0, MOST_NAMED);
+    return (await Promise.all(frames.map((f) => within(formIn(f), undefined)))).filter((f) => f !== undefined);
   }
 }
 
@@ -193,19 +185,26 @@ function cut(text: string): string {
 /** Words of a name that a task can hold without meaning the thing. */
 const PLAIN = new Set(['your', 'this', 'that', 'with', 'from', 'here', 'type', 'enter', 'write', 'please', 'name', 'text', 'first', 'last', 'more', 'have']);
 
-/** words are the ones in a name that say what it is. */
+/** words are the ones in a name that say what it is. "Email", "E-mail" and "Email address"
+ *  are one name. */
 function words(name: string): string[] {
-  return (name.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length > 3 && !PLAIN.has(w));
+  return (name.toLowerCase().replace(/e-?mail(?: address)?/g, 'email').match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length > 3 && !PLAIN.has(w));
 }
 
 /** needs says whether a workflow needs what a frame holds: its own words name a field that
- *  the page itself does not have and the frame does, or name a button in the frame. "Press
- *  Send invoice" does not name the Send of a chat box, so a button counts only when its
- *  whole name stands there and is not the start of a longer one. */
+ *  the frame has and the page itself has not shown in this attempt, or name a button in the
+ *  frame. One field of the page has to answer for all the words, because "Phone number" and
+ *  "Gift card" together are no "Card number". "Press Send invoice" does not name the Send of
+ *  a chat box, so a button counts only when its whole name stands there and is not the start
+ *  of a longer one. */
 export function needs(said: string, page: { readonly fields: readonly string[]; readonly controls: readonly string[] }, holds: Held): boolean {
   const task = new Set(words(said));
-  const here = new Set(page.fields.flatMap(words));
-  if (holds.fields.flatMap(words).some((w) => task.has(w) && !here.has(w))) return true;
+  const here = page.fields.map(words);
+  const missing = holds.fields.some((name) => {
+    const asked = words(name).filter((w) => task.has(w));
+    return asked.length > 0 && !here.some((field) => asked.every((w) => field.includes(w)));
+  });
+  if (missing) return true;
   return holds.controls.some((name) => name !== '' && !page.controls.includes(name)
     && new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\s*(?:$|[.,;:!?"']|(?:and|then|to|with|by|in|on|for|at|the)\\b))`, 'iu').test(said));
 }

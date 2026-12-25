@@ -8,7 +8,7 @@
 
 import { availableParallelism } from 'node:os';
 import { BrowserHost, Session, clipReported } from './browser.ts';
-import { UnusableControl, excused, needs } from './barriers.ts';
+import { MOST_NAMED, UnusableControl, excused, needs } from './barriers.ts';
 import { signIn, credentialsOf, type Persona, type Page } from './login.ts';
 import type { InboxSource } from './inbox.ts';
 import {
@@ -518,11 +518,15 @@ async function attemptOnce(
   // The error the page showed when the last step began. One that was there already is not
   // the page's answer to that step.
   let before: string | undefined;
+  // Every field the page itself has shown. One that is gone was the application's to keep, so
+  // a chat box that asks for the same is not what stood in the way.
+  const shown = new Set<string>();
   const history: Action[] = [];
   const limit = workflow.maxSteps ?? MAX_STEPS;
   for (let step = 0; step < limit; step++) {
     const snapshot = await session.snapshot();
     observed.visit(snapshot.url);
+    for (const f of snapshot.fields) shown.add(f.name);
     const action = await planner.next(workflow, snapshot, history);
     history.push(action);
     if (action.kind !== 'done' && action.kind !== 'stuck') before = failureSentence(snapshot.text);
@@ -531,7 +535,7 @@ async function attemptOnce(
       case 'done':
         return finished(workflow, snapshot, action.why, taken);
       case 'stuck':
-        return finalJudgement(workflow, snapshot, action.why, taken, before);
+        return finalJudgement(workflow, snapshot, action.why, taken, before, shown);
       case 'fill':
         await page.fill(action.field, action.value);
         record(`Fill ${action.field.source.replace(/[\^$]/g, '')}: ${action.why}`, 'fill');
@@ -554,7 +558,7 @@ async function attemptOnce(
 
   const snapshot = await session.snapshot();
   observed.visit(snapshot.url);
-  return stepsExhausted(workflow, snapshot, limit, taken, before);
+  return stepsExhausted(workflow, snapshot, limit, taken, before, shown);
 }
 
 /** finished is the verdict when the planner says the workflow is done. With nothing
@@ -575,11 +579,11 @@ export function finished(
  * workflow that simply ran out of steps read as a failure of the change. */
 export function stepsExhausted(
   workflow: Workflow, snapshot: Snapshot, limit: number, taken: readonly string[],
-  before?: string,
+  before?: string, shown: Iterable<string> = [],
 ): AttemptResult {
   const why = `Stopped at its budget of ${limit} ${limit === 1 ? 'step' : 'steps'}: ` +
     'the page it reached does not show what was expected.';
-  const judged = finalJudgement(workflow, snapshot, why, taken, before);
+  const judged = finalJudgement(workflow, snapshot, why, taken, before, shown);
   if (judged.cause === 'succeeded' || judged.cause === 'application-error' || judged.cause === 'control-not-usable') return judged;
   return { cause: 'budget-exhausted', detail: judged.detail, taken };
 }
@@ -682,7 +686,7 @@ export function sessionsFor(
  */
 export function finalJudgement(
   workflow: Workflow, snapshot: Snapshot, why: string, taken: readonly string[],
-  before?: string,
+  before?: string, shown: Iterable<string> = [],
 ): AttemptResult {
   // A server error outranks the expectation check entirely, and has to be
   // decided before judgeAll ever runs. The control plane's own launch day
@@ -709,8 +713,9 @@ export function finalJudgement(
   // The runner's own limit is blocked and names the control, but only for the step that
   // met it. See barriers.ts.
   const said = [workflow.description, ...workflow.expect, ...Object.keys(workflow.answers ?? {})].join('. ');
-  const page = { fields: snapshot.fields.map((f) => f.name), controls: snapshot.controls };
-  const met = (snapshot.barriers ?? []).filter((b) => b.holds === undefined || needs(said, page, b.holds));
+  const page = { fields: [...shown, ...snapshot.fields.map((f) => f.name)], controls: snapshot.controls };
+  let frames = 0;
+  const met = (snapshot.barriers ?? []).filter((b) => b.holds === undefined || (needs(said, page, b.holds) && ++frames <= MOST_NAMED));
   const excuse = judged === 'met' ? undefined : excused(met, failureSentence(snapshot.text), before);
   if (excuse !== undefined) return { cause: 'control-not-usable', detail: excuse, taken };
   switch (judged) {

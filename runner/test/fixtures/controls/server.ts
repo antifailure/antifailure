@@ -68,7 +68,16 @@ const OTHERS: Readonly<Record<string, string>> = {
   '/tab-then-breaks': doc('Join', '<a target=_blank href="/said?text=The%20terms">Read the terms</a> <button onclick="void 0">Accept terms</button>'),
   '/chatbox': '<label>Message <input required></label><button type=submit>Send</button>',
   '/mailbox': '<label>Email <input required></label><button type=submit>Send</button>',
-  '/home-with-chat': doc('Welcome', `<button onclick="location.href = '/join-with-chat'">Sign up</button><iframe title="Chat with us" src="/mailbox"></iframe>`),
+  '/home-with-chat': doc('Welcome', `<label>Email <input></label><button onclick="location.href = '/join-with-chat'">Sign up</button><iframe title="Chat with us" src="/mailbox"></iframe>`),
+  // One address throughout: the form goes away after the press and nothing takes its place.
+  '/form-vanishes': doc('Sign up', '<div id=gone><label>Email <input></label><button onclick="gone.remove()">Sign up</button></div><iframe title="Chat with us" src="/mailbox"></iframe>'),
+  '/mailbox-in-full': '<label>Email address <input required></label><button type=submit>Send</button>',
+  '/form-vanishes-in-full': doc('Sign up', '<div id=gone><label>E-mail <input></label><button onclick="gone.remove()">Sign up</button></div><iframe title="Chat with us" src="/mailbox-in-full"></iframe>'),
+  // A healthy shop with its card form in the same frame on two addresses.
+  '/checkout/address': doc('Address', `<label>Street <input></label><label>Phone number <input></label><label>Gift card <input></label><button onclick="location.href = '/checkout/payment'">Continue to payment</button><iframe title="Card details" src="/card"></iframe>`),
+  '/checkout/payment': doc('Payment', '<iframe title="Card details" src="/card"></iframe>'),
+  '/card-in-the-fourth-frame': doc('Checkout', '<iframe title="Chat with us" src="/chatbox"></iframe>'.repeat(3) + '<iframe title="Card details" src="/card"></iframe>'),
+  '/five-card-frames': doc('Checkout', '<iframe title="Card details" src="/card"></iframe>'.repeat(5)),
   '/join-with-chat': doc('Sign up', '<p>Your details</p><iframe title="Chat with us" src="/mailbox"></iframe>'),
   '/five-tabs': doc('Reports', `<button onclick="for (let i = 0; i < 5; i++) window.open('/said?text=' + i, 't' + i)">Open the reports</button>`),
   '/save-with-chat': doc('Profile', `<button onclick="location.href = '/order-with-chat'">Save profile</button><iframe title="Chat with us" src="/chatbox"></iframe>`),
