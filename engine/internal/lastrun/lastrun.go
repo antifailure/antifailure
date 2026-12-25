@@ -34,6 +34,11 @@ const format = 1
 // would have found says nothing about the last check.
 var ErrNotKept = errors.New("no result was kept")
 
+// notKept leaves the cause out of the chain. On Windows a home that cannot hold
+// the record answers "not found", which is what Load says of a branch that was
+// never checked.
+func notKept(cause error) error { return fmt.Errorf("%w: %v", ErrNotKept, cause) }
+
 // Part is one part of the check that the change did not need, and why.
 type Part struct {
 	Check string `json:"check"`
@@ -71,7 +76,7 @@ func name(environment string) (string, error) {
 func place(dir func(string) (string, error), root string) (string, error) {
 	at, err := dir(root)
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrNotKept, err)
+		return "", notKept(err)
 	}
 	return at, nil
 }
@@ -112,7 +117,7 @@ func write(root, file string, what any) error {
 	}
 	if err != nil {
 		_, _ = os.Remove(tmp), os.Remove(file)
-		return fmt.Errorf("%w: %w", ErrNotKept, err)
+		return notKept(err)
 	}
 	return nil
 }
