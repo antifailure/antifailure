@@ -356,7 +356,7 @@ func (s *Store) LatestSecurityRun(ctx context.Context, caller, project, commit s
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
 		var err error
 		run, found, err = scanOne(tx.QueryRowContext(ctx,
-			selectRunSQL+` WHERE caller = ? AND project = ? AND status = ? AND `+at+` <> ''`+
+			selectRunSQL+` WHERE caller = ? AND project = ? AND status = ? AND `+at+` IS NOT NULL`+
 				` AND (? = '' OR `+at+` = ?) ORDER BY updated_at DESC, id DESC LIMIT 1`,
 			caller, project, string(StatusFinished), commit, commit))
 		return err

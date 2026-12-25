@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -363,7 +364,7 @@ func loadFindings(out loadOutcome, p report.Policy) []report.Finding {
 	}
 	where := make([]string, 0, len(breaches))
 	for _, b := range breaches {
-		where = append(where, b.What)
+		where = append(where, breachedPlace(b.What))
 	}
 	return []report.Finding{{
 		Rule: ruleLoadRegression, Level: p.LoadRegression, Count: len(breaches),
@@ -374,6 +375,18 @@ func loadFindings(out loadOutcome, p report.Policy) []report.Finding {
 			out.Mix.Sent, out.Mix.Rate, out.Mix.Overall.P95Ms, out.Mix.ErrorRate*100),
 		Fix: "Raise the threshold in load.thresholds, or fix the regression.",
 	}}
+}
+
+// breachPattern is a route with a method, or without one.
+var breachPattern = regexp.MustCompile(`^(?:(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) )?/[A-Za-z0-9_./:{}\[\]-]{0,120}$`)
+
+// breachedPlace is what crossed a limit: the error rate, or a route that looks like
+// one. antifailure.yaml or a record of production's traffic wrote the route.
+func breachedPlace(what string) string {
+	if what == "error rate" || breachPattern.MatchString(what) {
+		return what
+	}
+	return withheldName
 }
 
 // ruleLoadRegression is the manifest policy key this finding is ranked by.

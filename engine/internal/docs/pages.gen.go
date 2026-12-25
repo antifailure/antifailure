@@ -26936,7 +26936,12 @@ held and for how long. It also reports lint warnings based on production's table
 sizes. It returns a ` + "`" + `run_id` + "`" + `.
 
 ` + "`" + `repository_file` + "`" + ` records which migration the run is about. It does not choose
-what runs. Every pending migration is tested, in order.
+what runs. Every pending migration is tested, in order. The result says how many
+were read and in which folder.
+
+The server reads ` + "`" + `antifailure.yaml` + "`" + ` once, when it starts. If the file has changed
+since, the result is ` + "`" + `INCONCLUSIVE` + "`" + `, or ` + "`" + `FAIL` + "`" + ` when a fault was found. Restart the
+server, then run it again.
 
 ### ` + "`" + `inspect_egress_firewall` + "`" + `
 
@@ -27175,6 +27180,13 @@ looked and the ones that did not. You can filter by family, level and location.
 | ` + "`" + `INCONCLUSIVE` + "`" + ` | Nothing at level ` + "`" + `fail` + "`" + `, but some families did not look, or files differ from the commit. |
 | ` + "`" + `PASS` + "`" + ` | Every family you asked about looked at this commit and found nothing at level ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `NOT CHECKED` + "`" + ` | No run looked at this commit. This is not a pass. |
+
+With a ` + "`" + `run_id` + "`" + ` of an earlier commit you still get the findings of that run. The
+result names the commit they are about and is never a ` + "`" + `PASS` + "`" + `. The same is true
+when git cannot say which commit is checked out.
+
+When files differ from the commit, the result names up to five of them. Commit
+or remove what ` + "`" + `git status` + "`" + ` lists, then run the check again.
 
 When ` + "`" + `antifailure.yaml` + "`" + ` sets a rule to ` + "`" + `ignore` + "`" + `, its findings are counted under
 ` + "`" + `turned_off` + "`" + ` and do not change the verdict.

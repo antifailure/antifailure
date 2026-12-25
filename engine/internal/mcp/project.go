@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -34,6 +36,9 @@ type Project struct {
 	ManifestPath string
 	// Manifest is the loaded, validated manifest.
 	Manifest *schema.Manifest
+	// settings are the bytes of antifailure.yaml that Manifest was read from. The
+	// server reads the file once, when it starts.
+	settings []byte
 	// Gate is the project's own thresholds, resolved from the manifest's
 	// policy block.
 	//
@@ -55,7 +60,7 @@ func BindProject(workDir string) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	m, err := manifest.Load(path)
+	m, settings, err := manifest.LoadWithSource(path)
 	if err != nil {
 		return nil, err
 	}
@@ -76,8 +81,20 @@ func BindProject(workDir string) (*Project, error) {
 	}
 	return &Project{
 		Root: root, ID: id, ManifestPath: path,
-		Manifest: m, Gate: report.Configure(m.Policy),
+		Manifest: m, Gate: report.Configure(m.Policy), settings: settings,
 	}, nil
+}
+
+// settingsChanged says that antifailure.yaml is no longer what this server read when
+// it started. Every tool still uses the old settings then, so a run can look in a
+// folder that the project has left. They are not read again here, because a change
+// to that file must not be able to widen what a running server may do.
+func (p *Project) settingsChanged() bool {
+	if p.ManifestPath == "" {
+		return false
+	}
+	now, err := os.ReadFile(p.ManifestPath)
+	return err != nil || !bytes.Equal(now, p.settings)
 }
 
 // checkAssertion refuses a call that does not name this project.

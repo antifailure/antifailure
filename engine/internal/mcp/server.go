@@ -297,7 +297,7 @@ You choose what to test. You cannot turn off masking, open the network, lower a 
 
 Start with check_prerequisites and plan_checks_for_change. Most tests need a running environment, so call start_environment first and teardown_environment when you finish.
 
-A tool that takes minutes returns a run_id at once. Poll it with get_rehearsal_run. The result is PASS, FAIL or INCONCLUSIVE. INCONCLUSIVE means the test did not finish, so it says nothing about the change. Never treat it as a PASS.`, s.project)
+A tool that takes minutes returns a run_id at once. Poll it with get_rehearsal_run. The result is PASS, FAIL or INCONCLUSIVE. INCONCLUSIVE means the test did not finish, so it says nothing about the change. NOT CHECKED means that nothing looked. Never treat either as a PASS.`, s.project)
 }
 
 func (s *Server) handleToolsList(req request) {
