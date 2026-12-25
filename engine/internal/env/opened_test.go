@@ -11,6 +11,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/coverage"
 	"github.com/antifailure/antifailure/engine/pkg/extension"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 // Two web services, with a worker declared before them. The one that is opened
@@ -153,4 +154,31 @@ func TestAnotherServiceIsNeverOpenedInItsPlace(t *testing.T) {
 		release()
 		assert.ErrorContains(t, err, "no web service in the previous release answered", how)
 	}
+}
+
+// The pages, the address and the service that markNotBuilt judges are one choice. The
+// runtime lists its services in an order of its own.
+func TestWhichServiceARunOpens(t *testing.T) {
+	m := &schema.Manifest{Services: []schema.Service{
+		{Name: "jobs", Kind: schema.ServiceWorker}, {Name: "site", Kind: schema.ServiceWeb}, {Name: "api", Kind: schema.ServiceWeb},
+	}}
+	web := func(name, url string) provider.RunningService {
+		return provider.RunningService{Name: name, Kind: "web", URL: url}
+	}
+	for name, c := range map[string]struct {
+		running   []provider.RunningService
+		want, url string
+	}{
+		"the manifest's first, listed last":        {[]provider.RunningService{web("api", "http://api"), web("site", "http://site")}, "site", "http://site"},
+		"it has no address":                        {[]provider.RunningService{web("api", "http://api"), web("site", "")}, "", ""},
+		"it is gone":                               {[]provider.RunningService{web("api", "http://api")}, "", ""},
+		"it is gone, and an unknown one is there":  {[]provider.RunningService{web("old", "http://old"), web("api", "http://api")}, "", ""},
+		"an environment from before the manifest":  {[]provider.RunningService{{Name: "jobs", Kind: "worker"}, web("old", ""), web("shop", "http://shop"), web("blog", "http://blog")}, "shop", "http://shop"},
+		"nothing with an address, nothing to open": {[]provider.RunningService{{Name: "jobs", Kind: "worker"}}, "", ""},
+	} {
+		got, url := openedService(m, c.running)
+		assert.Equal(t, []string{c.want, c.url}, []string{got, url}, name)
+	}
+	got, url := openedService(nil, []provider.RunningService{web("site", "http://site")})
+	assert.Equal(t, "", got+url, "no manifest")
 }

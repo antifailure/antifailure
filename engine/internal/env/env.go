@@ -3872,7 +3872,8 @@ func (o *Orchestrator) Status(ctx context.Context) (*Result, error) {
 // openedURL is the address of the service a run opens, the same one whose pages
 // coverage lists.
 func (o *Orchestrator) openedURL(env provider.Env) string {
-	return env.URLOf(o.opts.Manifest.OpenedService())
+	_, url := openedService(o.opts.Manifest, env.Services)
+	return url
 }
 
 // orderByManifest puts running services into the order they were declared in.
