@@ -56,6 +56,9 @@ type StoredArtifact struct {
 	// Created is false for a file the control plane already held, which is
 	// what a retry of an upload that landed the first time is answered with.
 	Created bool `json:"created"`
+	// Watch is the console's page that plays the file. Empty from a control
+	// plane that predates it, and for a file that is not a video.
+	Watch string `json:"watch"`
 }
 
 // Codes the control plane refuses an upload with, the ones the caller acts on.

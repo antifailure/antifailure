@@ -95,8 +95,8 @@ func TestCollectEvidence_SendsOnlyRegularFilesInsideTheArtifactsDirectory(t *tes
 	}
 	require.Equal(t, []string{
 		"Checkout video video/webm",
-		"Checkout trace application/zip",
 		"Checkout screenshot image/png",
+		"Checkout trace application/zip",
 	}, sent)
 
 	joined := strings.Join(notes, "\n")
@@ -121,6 +121,7 @@ func TestCollectEvidence_SendsOnlyRegularFilesInsideTheArtifactsDirectory(t *tes
 // uploads. Each upload is answered by the next scripted reply, and 201 once
 // the script runs out.
 type fakeControlPlane struct {
+	watch   string
 	mu      sync.Mutex
 	script  []func(w http.ResponseWriter)
 	uploads []uploadSeen
@@ -173,7 +174,7 @@ func newFakeControlPlane(t *testing.T) *fakeControlPlane {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id": "0b8f4a7e-9d2c-4b1a-8e3f-" + hex.EncodeToString(sum[:6]), "kind": r.Header.Get("x-artifact-kind"),
 				"size_bytes": len(body), "sha256": hex.EncodeToString(sum[:]),
-				"expires_at": "2026-11-23T00:00:00Z", "created": true,
+				"expires_at": "2026-11-23T00:00:00Z", "created": true, "watch": f.watch,
 			})
 			return
 		}

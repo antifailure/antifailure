@@ -7,13 +7,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/controlplane"
 	"github.com/antifailure/antifailure/engine/internal/events"
+	"github.com/antifailure/antifailure/engine/internal/ghevent"
 )
 
 // A run's recordings, sent to the control plane once the run is over.
@@ -64,6 +68,9 @@ type evidenceFile struct {
 	path        string
 	contentType string
 	size        int64
+	// result is which of the run's results the file is of, and order where it
+	// comes in the queue.
+	result, order int
 }
 
 // evidenceSleep waits between attempts. A variable so a test does not wait in
@@ -107,6 +114,16 @@ func (o *Orchestrator) uploadEvidence(
 			"the run's recordings stayed on this machine because %s=local", ArtifactsEnv)}
 	}
 
+	// A fork's code decides what its pages show, and nothing it shows is kept.
+	pr, err := ghevent.Read(o.getenv)
+	if err != nil {
+		return []string{"the run's recordings stayed on this machine, because the pull request's event " +
+			"could not be read: " + o.opts.Redactor.String(err.Error())}
+	}
+	if pr != nil && pr.FromFork() {
+		return []string{"the run's recordings stayed on this machine, because this pull request comes from a fork"}
+	}
+
 	files, skipped := collectEvidence(artifactsDir, report.Results)
 	if len(files) == 0 {
 		return skipped
@@ -125,14 +142,27 @@ func (o *Orchestrator) uploadEvidence(
 		workflows       = map[string]bool{}
 		notes           = skipped
 		networkFailures int
+		// tooBig is the size of the smallest file there was no room for, and left
+		// is how many were not sent for that reason.
+		tooBig int64
+		left   int
+		full   string
 	)
 	for _, f := range files {
+		if tooBig > 0 && f.size >= tooBig {
+			left++
+			continue
+		}
 		stored, err := o.sendEvidence(ctx, s, client, runID, f)
 		if err == nil {
 			networkFailures = 0
 			sent++
 			sentBytes += stored.SizeBytes
 			workflows[f.workflow] = true
+			if f.kind == "video" {
+				r := &report.Results[f.result]
+				r.Watch = watchLink(stored.Watch, r.Evidence.FailedAt)
+			}
 			o.event(s, events.ArtifactStored,
 				fmt.Sprintf("the %s for %s was uploaded", f.kind, f.workflow),
 				append(o.runFields(runID, "workflows"),
@@ -147,6 +177,14 @@ func (o *Orchestrator) uploadEvidence(
 		var refused *controlplane.ArtifactRefused
 		if errors.As(err, &refused) {
 			networkFailures = 0
+			if refused.Code == controlplane.ArtifactQuota {
+				// About this file's size as much as about the organization: a
+				// smaller one may still fit, and the ones that matter most came
+				// first.
+				tooBig, full = f.size, finalRefusal(refused)
+				left++
+				continue
+			}
 			if refused.Final() {
 				// About the organization, not the file, so every file after
 				// this one would be refused the same way. Said once.
@@ -169,6 +207,9 @@ func (o *Orchestrator) uploadEvidence(
 		}
 	}
 
+	if left > 0 {
+		notes = append(notes, fmt.Sprintf("%s. %d stayed on this machine", strings.TrimRight(o.opts.Redactor.String(full), ". "), left))
+	}
 	if sent > 0 {
 		// The artifact.stored events are the timeline's record of the uploads,
 		// and they are only worth emitting if they arrive.
@@ -250,11 +291,12 @@ func collectEvidence(artifactsDir string, results []WorkflowResult) ([]evidenceF
 			"could not be read"}
 	}
 	var (
+		all   []evidenceFile
 		out   []evidenceFile
 		notes []string
 		seen  = map[string]bool{}
 	)
-	for _, r := range results {
+	for i, r := range results {
 		for _, item := range []struct{ kind, path string }{
 			{"video", r.Evidence.Video},
 			{"trace", r.Evidence.Trace},
@@ -268,18 +310,63 @@ func collectEvidence(artifactsDir string, results []WorkflowResult) ([]evidenceF
 				notes = append(notes, fmt.Sprintf("the %s for %s was not uploaded: %s", item.kind, r.Workflow, why))
 				continue
 			}
-			// A workflow retried within one run reports its last attempt's
-			// files; one slot per workflow and kind is what the control plane
-			// keeps, so a second path for the same slot is not sent.
-			key := r.Workflow + "\x00" + item.kind
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			out = append(out, f)
+			f.result, f.order = i, evidenceOrder(r.Outcome.Verdict, item.kind)
+			all = append(all, f)
 		}
 	}
+	sort.SliceStable(all, func(i, j int) bool { return all[i].order < all[j].order })
+	for _, f := range all {
+		// One slot per workflow and kind is what the control plane keeps. A
+		// workflow run as several people has a file for each, and the one that
+		// failed is the one to see.
+		key := f.workflow + "\x00" + f.kind
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, f)
+	}
 	return out, notes
+}
+
+// evidenceOrder is what is sent first when there may not be room for all of it:
+// the video of what failed, then the other pictures, then the traces, which are
+// the largest and which nobody can watch.
+func evidenceOrder(verdict, kind string) int {
+	order := 2
+	switch verdict {
+	case "fail":
+		order = 0
+	case "pass":
+		order = 4
+	}
+	switch kind {
+	case "video":
+		return order
+	case "screenshot":
+		return order + 1
+	default:
+		return order + 6
+	}
+}
+
+// watchLink is the address a report offers for a stored video, or nothing when
+// the control plane named none. It goes into a pull request comment, so it is
+// taken apart and built again rather than passed on.
+func watchLink(page string, failedAt *float64) string {
+	u, err := url.Parse(page)
+	if err != nil || u.Host == "" || u.User != nil || strings.ContainsAny(page, "()<>[]\"\\ \t\n") {
+		return ""
+	}
+	if u.Scheme != "https" && (u.Scheme != "http" || u.Hostname() != "localhost") {
+		return ""
+	}
+	q := u.Query()
+	if failedAt != nil {
+		q.Set("at", strconv.FormatFloat(*failedAt, 'f', 1, 64))
+	}
+	u.RawQuery, u.Fragment = q.Encode(), ""
+	return u.String()
 }
 
 func checkEvidence(root, workflow, kind, path string) (evidenceFile, string) {

@@ -45,6 +45,14 @@ read. The engine sends the file's size and SHA-256 with it, and the control
 plane refuses a body that matches neither, or one whose first bytes are not
 the type it claims.
 
+The video of a failed workflow is sent first, then its screenshot, then the
+videos and screenshots of the others, and the traces last. When there is no room
+for a file, smaller ones after it are still tried, so a trace is what stays
+behind.
+
+A run for a pull request from a fork sends nothing, because the fork's code
+decides what its pages show.
+
 The run's report says what happened:
 
 ```text
@@ -65,6 +73,16 @@ AF_ARTIFACTS=local af test
 
 Use it on a machine whose recordings must never leave it. The run's report says
 the recordings stayed there and why.
+
+## From the pull request
+
+Under each failed workflow the comment has a link, **Watch it happen**. It opens
+the page of the run in the console with the video three seconds before the last
+step, or at its start when that second is not known. Somebody who is not signed in signs in first and then lands on the same
+second. Only a member who can see the environment can open it.
+
+There is a link only when the video was stored. A failed upload leaves the
+comment without one and changes nothing about the result.
 
 ## Opening one
 
@@ -96,7 +114,8 @@ and leaves the files that are already kept until they expire.
 ## Limits
 
 An organization keeps at most 256 MiB of recordings. An upload that would pass
-that is refused, and the report says how much the organization holds. Space
+that is refused, and the report says how much the organization holds and how
+many files stayed on the machine. Nothing is deleted to make room. Space
 comes back as kept files expire. The check and the write happen under one lock
 per organization, so uploads from several runs at once cannot together keep
 more than the quota. A self-hosted installation can change the quota with

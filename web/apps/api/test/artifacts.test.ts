@@ -440,6 +440,17 @@ describe('artifacts over HTTP', { skip: hasDatabase ? false : 'no Postgres at AF
       workflow: 'Checkout', kind: 'screenshot', contentType: 'image/png',
     })
     assert.equal(shot.status, 201)
+
+    // The page that plays the video. The run in it is the one the console asks
+    // for, so it is asked for the way the console does, and has the file.
+    const watch = new URL(first.body.watch)
+    assert.equal(watch.origin + watch.pathname, 'http://app.test/runs')
+    assert.equal(watch.searchParams.get('file'), first.body.id)
+    assert.equal(retry.body.watch, first.body.watch, 'a retry names the same page')
+    assert.equal('watch' in shot.body, false, 'a screenshot has nothing to watch')
+    const member = await signInAs(h, org, 'viewer')
+    const listed = await callProcedure(h, member, 'runs.artifacts', 'query', { runId: watch.searchParams.get('run') })
+    assert.ok(JSON.stringify(listed).includes(first.body.id), JSON.stringify(listed).slice(0, 300))
     assert.equal(await count(`SELECT count(*)::text AS n FROM artifacts WHERE id = $1 AND retained`, first.body.id), 1)
     assert.equal(await count(`SELECT count(*)::text AS n FROM artifact_chunks WHERE artifact_id = $1`, first.body.id), 1)
   })

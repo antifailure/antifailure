@@ -170,6 +170,8 @@ export interface ArtifactRouteOptions {
   stores: ArtifactStores
   /** The plan a hosted organization needs, or null when there is no gate. */
   hostedRequiredPlan: HostedRequiredPlan | null
+  /** Where the console lives, for the link to a recording. Null offers none. */
+  consoleBase?: string | null
   /** How many retained bytes an organization may hold. */
   orgQuotaBytes?: number
   /** How many upload bytes this process may hold in memory at once. */
@@ -338,6 +340,9 @@ interface ArtifactRecord {
   size_bytes: number
   sha256: string | null
   expires_at: string | null
+  /** The console's page that plays this file. Only for a video, and only when
+   *  this installation says where its console is. */
+  watch?: string
 }
 
 function describe(row: {
@@ -384,6 +389,10 @@ function refusalBody(err: ArtifactRefusal) {
 export function mountArtifacts<E extends Env>(app: Hono<E>, options: ArtifactRouteOptions): void {
   const { pool, clock, stores } = options
   const quota = options.orgQuotaBytes ?? DEFAULT_ORG_QUOTA_BYTES
+  const watch = (kind: string, run: string, id: string): { watch?: string } =>
+    kind === 'video' && options.consoleBase
+      ? { watch: `${options.consoleBase.replace(/\/+$/, '')}/runs?run=${encodeURIComponent(run)}&file=${encodeURIComponent(id)}` }
+      : {}
   const budget = new ByteBudget(options.inFlightBytes ?? DEFAULT_IN_FLIGHT_BYTES)
   const orgShare = options.orgInFlightBytes ?? DEFAULT_ORG_IN_FLIGHT_BYTES
   const orgBudgets = new OrgByteBudgets(
@@ -467,7 +476,7 @@ export function mountArtifacts<E extends Env>(app: Hono<E>, options: ArtifactRou
         const found = existing[0]
         if (found) {
           if (found.sha256 === declared.sha256 && found.retained) {
-            return { existing: describe(found), retentionDays: row.retention_days }
+            return { existing: { ...describe(found), ...watch(found.kind, runRow, found.id) }, retentionDays: row.retention_days }
           }
           throw new ArtifactRefusal(409, 'artifact_exists',
             `This run already holds a ${declared.kind} for ${declared.workflow}, and it is a different ` +
@@ -587,7 +596,7 @@ export function mountArtifacts<E extends Env>(app: Hono<E>, options: ArtifactRou
             AND kind = ${declared.kind} AND COALESCE(step, -1) = ${stepKey}`)
         if (again[0]) {
           if (again[0].sha256 === declared.sha256 && again[0].retained) {
-            return { ...describe(again[0]), created: false }
+            return { ...describe(again[0]), ...watch(again[0].kind, runRow, again[0].id), created: false }
           }
           throw new ArtifactRefusal(409, 'artifact_exists',
             `This run already holds a ${declared.kind} for ${declared.workflow}, and it is a different file.`)
@@ -635,7 +644,7 @@ export function mountArtifacts<E extends Env>(app: Hono<E>, options: ArtifactRou
         return {
           id, kind: declared.kind, workflow: declared.workflow, step: declared.step,
           content_type: declared.contentType, size_bytes: bytes.byteLength, sha256: digest,
-          expires_at: expiresAt.toISOString(), created: true,
+          expires_at: expiresAt.toISOString(), created: true, ...watch(declared.kind, runRow, id),
         }
       })
       return c.json(record, record.created ? 201 : 200)

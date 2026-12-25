@@ -202,7 +202,11 @@ type WorkflowResult struct {
 		Console  []string  `json:"console"`
 		Failed   []string  `json:"failed"`
 	} `json:"evidence"`
-	DurationMs int64 `json:"durationMs"`
+	// Watch opens the stored video in the console, at the failing second when
+	// there is one. Set after an upload that was answered, never read from the
+	// runner's document.
+	Watch      string `json:"-"`
+	DurationMs int64  `json:"durationMs"`
 	// StartedAt and FinishedAt are when the runner ran this workflow, RFC 3339
 	// in UTC. They exist so an outbound request can be attributed to the
 	// workflow that caused it; see markSynthesized.
