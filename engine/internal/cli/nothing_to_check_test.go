@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -409,6 +410,9 @@ func TestNothingToCheckOnDisk_ReadsWhatIsNotCommitted(t *testing.T) {
 		"code taken away": {func(t *testing.T, dir string) { require.NoError(t, os.Remove(filepath.Join(dir, "app.js"))) }, false},
 	} {
 		t.Run(name, func(t *testing.T) {
+			if name == "a new executable" && runtime.GOOS == "windows" {
+				t.Skip("Windows has no mode that says a file can be run")
+			}
 			dir := changedRepo(t, map[string]string{"antifailure.yaml": servedFrom("app", "app"), "app/Dockerfile": "FROM alpine\n", "Dockerfile": "FROM alpine\n",
 				"app.js": "x\n", "README.md": "# r\n", ".gitignore": "ignored.js\n"}, map[string]*string{"README.md": to("# s\n")})
 			c.after(t, dir)
