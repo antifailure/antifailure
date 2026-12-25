@@ -16,6 +16,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/load"
 	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/internal/sqlload"
 	"github.com/antifailure/antifailure/engine/internal/state"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -427,3 +428,212 @@ func (h *runsToolHarness) newRun(t *testing.T, tool string) string {
 
 // newToolHarness is the short name the tests in this domain use.
 func newToolHarness(t *testing.T) *runsToolHarness { return newRunsToolHarness(t) }
+
+func TestCompareLoad_RefusesSQLWithoutManifestBlock(t *testing.T) {
+	t.Parallel()
+	h := newToolHarness(t)
+	called := false
+	compare := func(context.Context, env.LoadCompareOptions) (*env.LoadCompareResult, error) {
+		called = true
+		return &env.LoadCompareResult{}, nil
+	}
+
+	_, fault := newCompareLoadTool(h.project, h.engine, compare).Handler(
+		context.Background(), &Call{}, map[string]any{
+			"project_id": h.project.ID,
+			"sql":        true,
+		})
+	require.NotNil(t, fault)
+	require.Equal(t, FaultSafetyUnavailable, fault.Code)
+	require.Contains(t, fault.Detail, "load.sql")
+	require.False(t, called)
+}
+
+func TestCompareLoad_AcceptsSQLWithManifestBlock(t *testing.T) {
+	t.Parallel()
+	h := newToolHarness(t)
+	h.project.Manifest.Load = &schema.Load{
+		SQL: &schema.LoadSQL{},
+	}
+	compare := func(context.Context, env.LoadCompareOptions) (*env.LoadCompareResult, error) {
+		return &env.LoadCompareResult{
+			SQL:              true,
+			BaselineTornDown: true,
+			BaselineSQL:      &sqlload.Result{TPS: 120.5},
+			CandidateSQL:     &sqlload.Result{TPS: 135.0},
+		}, nil
+	}
+
+	out, fault := newCompareLoadTool(h.project, h.engine, compare).Handler(
+		context.Background(), &Call{}, map[string]any{
+			"project_id": h.project.ID,
+			"sql":        true,
+		})
+	require.Nil(t, fault)
+	require.NotNil(t, out)
+}
+
+func TestBuildLoadCompareOptions_PreservesOmittedAndMapsProvided(t *testing.T) {
+	t.Parallel()
+
+	omitted := buildLoadCompareOptions(map[string]any{}, "", false, false, nil)
+	require.Equal(t, time.Duration(0), omitted.Duration)
+	require.Equal(t, float64(0), omitted.Scale)
+	require.Equal(t, 0, omitted.Rounds)
+	require.Equal(t, time.Duration(0), omitted.Warmup)
+	require.False(t, omitted.NoWarmup)
+	require.Equal(t, int64(0), omitted.Seed)
+	require.Equal(t, 0, omitted.Clients)
+	require.Equal(t, 0, omitted.Transactions)
+	require.Equal(t, time.Duration(0), omitted.ThinkTime)
+
+	noWarmup := buildLoadCompareOptions(map[string]any{"warmup_seconds": json.Number("0")}, "main", true, true, nil)
+	require.True(t, noWarmup.NoWarmup)
+	require.Equal(t, time.Duration(0), noWarmup.Warmup)
+	require.Equal(t, "main", noWarmup.BaseRef)
+	require.True(t, noWarmup.Keep)
+	require.True(t, noWarmup.SQL)
+
+	full := buildLoadCompareOptions(map[string]any{
+		"duration_seconds":        json.Number("45"),
+		"scale":                   json.Number("1.5"),
+		"rounds":                  json.Number("8"),
+		"warmup_seconds":          json.Number("3"),
+		"seed":                    json.Number("42"),
+		"concurrency":             json.Number("12"),
+		"transactions_per_client": json.Number("250"),
+		"think_time_ms":           json.Number("15"),
+	}, "origin/main", false, true, nil)
+	require.Equal(t, 45*time.Second, full.Duration)
+	require.Equal(t, 1.5, full.Scale)
+	require.Equal(t, 8, full.Rounds)
+	require.Equal(t, 3*time.Second, full.Warmup)
+	require.False(t, full.NoWarmup)
+	require.Equal(t, int64(42), full.Seed)
+	require.Equal(t, 12, full.Clients)
+	require.Equal(t, 250, full.Transactions)
+	require.Equal(t, 15*time.Millisecond, full.ThinkTime)
+}
+
+func TestLoadCompareVerdict(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, report.VerdictUnverified, loadCompareVerdict(&env.LoadCompareResult{}))
+	require.Equal(t, report.VerdictUnverified, loadCompareVerdict(&env.LoadCompareResult{
+		Baseline: &load.Result{Sent: 1},
+	}))
+	require.Equal(t, report.VerdictPass, loadCompareVerdict(&env.LoadCompareResult{
+		Baseline:  &load.Result{Sent: 1},
+		Candidate: &load.Result{Sent: 1},
+	}))
+	require.Equal(t, report.VerdictUnverified, loadCompareVerdict(&env.LoadCompareResult{
+		SQL:         true,
+		BaselineSQL: &sqlload.Result{TPS: 10},
+	}))
+	require.Equal(t, report.VerdictPass, loadCompareVerdict(&env.LoadCompareResult{
+		SQL:          true,
+		BaselineSQL:  &sqlload.Result{TPS: 10},
+		CandidateSQL: &sqlload.Result{TPS: 11},
+	}))
+}
+
+func TestRunLoadCompare_ErrorsAndHappyPaths(t *testing.T) {
+	t.Parallel()
+
+	t.Run("error does not leak host details", func(t *testing.T) {
+		t.Parallel()
+		h := newToolHarness(t)
+		compare := func(context.Context, env.LoadCompareOptions) (*env.LoadCompareResult, error) {
+			return nil, errNothingRunning
+		}
+		native, body, fault := runLoadCompare(
+			context.Background(), h.project, h.engine, compare,
+			h.newRun(t, "compare_load"), map[string]any{}, "main", "", false, false)
+		require.NotNil(t, fault)
+		require.Equal(t, FaultSafetyUnavailable, fault.Code)
+		require.True(t, fault.Retryable)
+		require.Empty(t, native)
+		require.Nil(t, body)
+		require.NotContains(t, fault.Detail, errNothingRunning.Error())
+		require.ErrorIs(t, fault, errNothingRunning)
+	})
+
+	t.Run("nil result faults", func(t *testing.T) {
+		t.Parallel()
+		h := newToolHarness(t)
+		compare := func(context.Context, env.LoadCompareOptions) (*env.LoadCompareResult, error) {
+			return nil, nil
+		}
+		_, _, fault := runLoadCompare(
+			context.Background(), h.project, h.engine, compare,
+			h.newRun(t, "compare_load"), map[string]any{}, "main", "", false, false)
+		require.NotNil(t, fault)
+		require.Equal(t, FaultSafetyUnavailable, fault.Code)
+		require.True(t, fault.Retryable)
+	})
+
+	t.Run("http comparison records hypothesis and detail", func(t *testing.T) {
+		t.Parallel()
+		h := newToolHarness(t)
+		compare := func(context.Context, env.LoadCompareOptions) (*env.LoadCompareResult, error) {
+			return &env.LoadCompareResult{
+				Rev:              "abc1234567890",
+				CandidateRev:     "def9876543210",
+				How:              "merge base",
+				Axis:             env.AxisRevision,
+				Golden:           "golden_1",
+				BaselineTornDown: true,
+				Rounds:           4,
+				RoundDuration:    5 * time.Second,
+				Warmup:           2 * time.Second,
+				Baseline: &load.Result{
+					Sent: 100, Rate: 20, ErrorRate: 0.01,
+					Overall: load.Latency{P95Ms: 40},
+					Routes:  []load.RouteResult{{Route: "GET /items", Sent: 100, Latency: load.Latency{P95Ms: 40}}},
+				},
+				Candidate: &load.Result{
+					Sent: 100, Rate: 20, ErrorRate: 0.02,
+					Overall: load.Latency{P95Ms: 55},
+					Routes: []load.RouteResult{{
+						Route: "GET /items", Sent: 100, Errors: 2,
+						Latency: load.Latency{P95Ms: 55}, BaselineP95Ms: 40, HasBaseline: true,
+					}},
+				},
+			}, nil
+		}
+		native, body, fault := runLoadCompare(
+			context.Background(), h.project, h.engine, compare,
+			h.newRun(t, "compare_load"), map[string]any{}, "main", "new query adds latency", false, false)
+		require.Nil(t, fault)
+		require.Equal(t, report.VerdictPass, native)
+		require.Contains(t, body.Summary, "unevaluated")
+		require.Contains(t, body.Summary, "new query adds latency")
+		require.Contains(t, body.Summary, "4 interleaved rounds")
+		require.Contains(t, body.Summary, "Comparison thresholds were not evaluated here")
+
+		doc, ok := body.Detail.(*loadCompareDoc)
+		require.True(t, ok)
+		require.Equal(t, "golden_1", doc.Golden)
+		require.Len(t, doc.Candidate.Routes, 1)
+		require.True(t, doc.Candidate.Routes[0].HasBaseline)
+		require.Equal(t, float64(40), doc.Candidate.Routes[0].BaselineP95Ms)
+	})
+}
+
+func TestLoadCompareEvidence_GuardsUnsafeBranch(t *testing.T) {
+	t.Parallel()
+
+	safe := loadCompareEvidence(&env.LoadCompareResult{
+		BaselineTornDown: false,
+		BaselineBranch:   "af-base-123",
+	})
+	require.Len(t, safe, 2)
+	require.Equal(t, "af://environment/af-base-123", safe[1].URI)
+	require.Equal(t, "leaked_environment", safe[1].Kind)
+	require.Contains(t, safe[1].Note, "af down --branch af-base-123")
+
+	unsafe := loadCompareEvidence(&env.LoadCompareResult{
+		BaselineTornDown: false,
+		BaselineBranch:   "bad branch with spaces!",
+	})
+	require.Len(t, unsafe, 1)
+}

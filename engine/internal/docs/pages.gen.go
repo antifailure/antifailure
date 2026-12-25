@@ -27018,6 +27018,47 @@ A route is sent only if ` + "`" + `load.safe_routes` + "`" + ` lists it. The ref
 always in the result. If nothing was sent, or a ` + "`" + `p95_increase` + "`" + ` limit had no
 baseline to compare with, the result is ` + "`" + `INCONCLUSIVE` + "`" + `.
 
+
+### ` + "`" + `compare_load` + "`" + `
+
+Starts a second environment from the base branch, sends both environments the
+same requests under the same seed, and reports what got slower or faster. Both
+sides branch the same masked database snapshot, so a difference in the numbers
+is a difference in the code, not in the data. It is the same as
+` + "`" + `af load compare` + "`" + `. Use it when you need to know whether your change is slower
+than the branch it replaces.
+
+The result reports each side's per-route p95 latency and error counts. More
+` + "`" + `rounds` + "`" + ` or a longer ` + "`" + `duration_seconds` + "`" + ` reduces measurement noise, and
+` + "`" + `af load compare -o json` + "`" + ` has the full per-round margin of error.
+
+| Argument | Default |
+| --- | --- |
+| ` + "`" + `baseline_ref` + "`" + ` | ` + "`" + `load.comparison.base_ref` + "`" + `, or the merge base |
+| ` + "`" + `duration_seconds` + "`" + ` | ` + "`" + `load.duration` + "`" + `, or 30 seconds per side |
+| ` + "`" + `scale` + "`" + ` | ` + "`" + `load.scale` + "`" + `, or 1.0 |
+| ` + "`" + `rounds` + "`" + ` | 16 |
+| ` + "`" + `warmup_seconds` + "`" + ` | 5 |
+| ` + "`" + `seed` + "`" + ` | 0 (random) |
+| ` + "`" + `sql` + "`" + ` | false |
+| ` + "`" + `keep` + "`" + ` | false |
+
+With ` + "`" + `sql: true` + "`" + ` it compares the SQL workload from ` + "`" + `load.sql` + "`" + ` instead of the
+HTTP mix. The project must declare a ` + "`" + `load.sql` + "`" + ` block. ` + "`" + `concurrency` + "`" + `,
+` + "`" + `transactions_per_client` + "`" + ` and ` + "`" + `think_time_ms` + "`" + ` are accepted alongside ` + "`" + `sql` + "`" + ` and
+are ignored otherwise.
+
+The same seed on both sides makes each round send the same request sequence to
+both. Use the same seed to repeat a comparison.
+
+The base environment is always deleted at the end unless ` + "`" + `keep` + "`" + ` is true. If the
+base environment could not be torn down, the result names it and gives the
+command to remove it. Your own environment keeps running.
+
+It takes many minutes and returns a ` + "`" + `run_id` + "`" + `. Poll with ` + "`" + `get_rehearsal_run` + "`" + `, or
+stop with ` + "`" + `cancel_rehearsal_run` + "`" + `. ` + "`" + `INCONCLUSIVE` + "`" + ` means the comparison did not
+finish and says nothing about the change.
+
 ### ` + "`" + `run_sql_workload` + "`" + `
 
 Runs many clients at once against the branch's database, each sending whole SQL

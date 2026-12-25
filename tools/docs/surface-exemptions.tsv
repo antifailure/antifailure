@@ -43,12 +43,6 @@ BaselineTwin	cli-only	Builds a SECOND environment from the base revision so the 
 ReadChange	cli-only	Reads the change once, before af ci starts anything, so that a lock file which an install rewrites is not taken for a change. It decides how that run's findings are blamed, and nothing on the MCP server makes such a run.
 DependencyFiles	cli-only	Reads the dependency manifests af ci's security pass scans. The third of the same pass, and it arrives here when a tool runs the pass rather than reading its findings.
 
-# Found by this gate on the day it was written, on a capability nobody aimed it
-# at. af load compare landed in #511 the same day, and it is on the command line
-# alone. The row is what this file is for: the gap is written down, with what
-# would close it, instead of being silent the way the SQL workload was.
-LoadCompare	cli-only	Brings a SECOND environment up from the base revision, pinned to the candidate's golden, sends the same mix at both under one seed and reports what moved. It arrives on this surface as a profile on run_load_test or a tool of its own, and until then an agent can send traffic at the candidate and cannot difference it against the base branch.
-
 # The three that WRITE A FILE into the checkout. No tool on the MCP server
 # writes one, and that is checked rather than assumed: engine/internal/mcp calls
 # neither os.WriteFile nor os.Create anywhere. A tool that wrote into the
