@@ -254,6 +254,47 @@ test('the late answer to the only question a page was asked counts as an answer'
   assert.deepEqual(s.named(), []);
 });
 
+for (const [how, act] of [
+  ['the page itself', (pw: Page) => pw.evaluate(() => { window.open('/unread'); })],
+  // As the inspection does it. A tab that is closed goes on holding the process.
+  ['a click with Ctrl, and closed at once', async (pw: Page) => {
+    const tab = pw.context().waitForEvent('page', { timeout: 1_500 }).then((p) => p.close(), () => undefined);
+    await pw.locator('a', { hasText: 'Unread' }).first().click({ modifiers: ['ControlOrMeta'], timeout: 2_500 }).catch(() => undefined); await tab;
+  }],
+] as const) {
+  test(`a tab that freezes is named itself, and not the healthy page beside it, opened by ${how}`, async () => {
+    setPatience(700); const heard: string[] = []; const s = await shop('frozen');
+    const context = await browser.newContext();
+    try {
+      const pw = await context.newPage(); limitCalls(pw, (url) => { heard.push(new URL(url).pathname); });
+      await pw.goto(`${s.url}/starred`);
+      await act(pw);
+      await new Promise((ok) => setTimeout(ok, 500));
+      await assert.rejects(pw.evaluate(() => 1), PageSilent);
+    } finally { await context.close(); s.close(); }
+    assert.deepEqual(heard, ['/unread']);
+  });
+}
+
+test('a page that asked to go somewhere and stayed is named by its own address', async () => {
+  setPatience(600); const heard: string[] = [];
+  const s = createServer((q, r) => { if (q.url === '/nothing') { r.writeHead(204); r.end(); return; } r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!doctype html><title>t</title><a href="/nothing">Go</a>'); });
+  await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok));
+  const context = await browser.newContext();
+  try {
+    const pw = await context.newPage(); limitCalls(pw, (url) => { heard.push(new URL(url).pathname); });
+    await pw.goto(`http://127.0.0.1:${(s.address() as { port: number }).port}/`);
+    const answered = context.waitForEvent('response', (r) => /nothing/.test(r.url())); await pw.locator('a').click({ noWaitAfter: true }); await answered;
+    await new Promise((ok) => setTimeout(ok, 200));
+    await assert.rejects(pw.evaluate(() => new Promise(() => undefined)), PageSilent);
+    // An address that a script wrote was never asked for.
+    await pw.goto(`http://127.0.0.1:${(s.address() as { port: number }).port}/`);
+    await pw.evaluate(() => history.pushState({}, '', '/written'));
+    await assert.rejects(pw.evaluate(() => new Promise(() => undefined)), PageSilent);
+  } finally { await context.close(); s.closeAllConnections(); s.close(); }
+  assert.deepEqual(heard, ['/', '/written']);
+});
+
 test('somebody in the crowd whose page went silent does nothing more on it', async () => {
   setPatience(900); let pressed = 0;
   const app = createServer((q, r) => {
