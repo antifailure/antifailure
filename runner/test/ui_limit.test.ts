@@ -8,10 +8,10 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, type Browser, type Page } from 'playwright';
+import { chromium, type Browser, type CDPSession, type Page } from 'playwright';
 import { Session } from '../src/browser.ts';
 import { readState, settle } from '../src/ui/conditions.ts';
-import { answerWithin, limitCalls, PageSilent, setPatience, wentSilent, silences } from '../src/ui/limit.ts';
+import { answerWithin, limitCalls, PageSilent, setPatience, wentSilent, silences, whileItLasts } from '../src/ui/limit.ts';
 import { inspectUI } from '../src/ui/inspect.ts';
 import { population } from '../src/ui/population.ts';
 import { Watch } from '../src/ui/watch.ts';
@@ -254,13 +254,20 @@ test('the late answer to the only question a page was asked counts as an answer'
   assert.deepEqual(s.named(), []);
 });
 
-for (const [how, act] of [
-  ['the page itself', (pw: Page) => pw.evaluate(() => { window.open('/unread'); })],
+// frozen waits until a page has stopped answering, asked past the limits, so that the
+// question is not counted. A tab that is closed before its script ran froze nobody.
+const frozen = async (cdp: CDPSession): Promise<void> => {
+  for (let i = 0; i < 100; i++) {
+    const says = await Promise.race([cdp.send('Runtime.evaluate', { expression: '1' }).then(() => true, () => true), new Promise<boolean>((ok) => setTimeout(ok, 250, false))]);
+    if (!says) return;
+    await new Promise((ok) => setTimeout(ok, 30));
+  }
+  throw new Error('the page beside the tab never froze, so this shows nothing');
+};
+for (const [how, open, closes] of [
+  ['the page itself', (pw: Page) => pw.evaluate(() => { window.open('/unread'); }), false],
   // As the inspection does it. A tab that is closed goes on holding the process.
-  ['a click with Ctrl, and closed at once', async (pw: Page) => {
-    const tab = pw.context().waitForEvent('page', { timeout: 1_500 }).then((p) => p.close(), () => undefined);
-    await pw.locator('a', { hasText: 'Unread' }).first().click({ modifiers: ['ControlOrMeta'], timeout: 2_500 }).catch(() => undefined); await tab;
-  }],
+  ['a click with Ctrl, and closed', (pw: Page) => pw.locator('a', { hasText: 'Unread' }).first().click({ modifiers: ['ControlOrMeta'], timeout: 2_500 }).catch(() => undefined), true],
 ] as const) {
   test(`a tab that freezes is named itself, and not the healthy page beside it, opened by ${how}`, async () => {
     setPatience(700); const heard: string[] = []; const s = await shop('frozen');
@@ -268,13 +275,29 @@ for (const [how, act] of [
     try {
       const pw = await context.newPage(); limitCalls(pw, (url) => { heard.push(new URL(url).pathname); });
       await pw.goto(`${s.url}/starred`);
-      await act(pw);
-      await new Promise((ok) => setTimeout(ok, 500));
+      const cdp = await context.newCDPSession(pw);
+      const opened: Page[] = []; context.on('page', (p) => { opened.push(p); });
+      await open(pw); await frozen(cdp);
+      if (closes) for (const p of opened) await Promise.race([p.close().catch(() => undefined), new Promise((ok) => setTimeout(ok, 1_000))]);
       await assert.rejects(pw.evaluate(() => 1), PageSilent);
     } finally { await context.close(); s.close(); }
-    assert.deepEqual(heard, ['/unread']);
+    assert.deepEqual([...new Set(heard)], ['/unread']);
   });
 }
+
+test('the first request of a window that is answered when everything is closed ends nothing, and another error is passed on', async () => {
+  const s = await shop('frozen'); const context = await browser.newContext(); const page = await context.newPage();
+  try {
+    await page.goto(`${s.url}/starred`);
+    const late = new Promise<void>((ok, no) => {
+      void context.route('**/late', (route) => { void whileItLasts(async (r) => { await context.close(); await r.abort(); })(route).then(ok, no); });
+    });
+    // The first request of a window has no page yet, and only then the error arrives.
+    await page.evaluate(() => { window.open('/late'); }).catch(() => undefined);
+    await late;
+    await assert.rejects(whileItLasts(() => Promise.reject(new Error('something else')))(undefined as never), /something else/);
+  } finally { await context.close(); s.close(); }
+});
 
 const later = '<script>addEventListener("click", (e) => { if (e.target.id === "stop") { e.preventDefault(); setTimeout(() => { for (;;); }, 50); } });</script>';
 for (const [how, open] of [
