@@ -121,6 +121,34 @@ func TestTeardownDestroysTheBranchByItsJournalledReferenceAndChecksItIsGone(t *t
 	require.Contains(t, err.Error(), "still listed")
 }
 
+// searchingDatabase is a hosted provider that finds a branch by its environment
+// when it is given no reference, as Neon and Xata do.
+type searchingDatabase struct{ *spyDatabase }
+
+func (searchingDatabase) DestroySearchesAccount() bool { return true }
+
+// Two runs of one pull request have the same environment identifier. The second
+// one, stopped before it made a database, must not have the provider look for the
+// first one's by that identifier.
+func TestTeardownLooksThroughTheAccountOnlyForABranchThisCheckoutBegan(t *testing.T) {
+	ctx := context.Background()
+	o, s, _, _ := emptySourceFixture(t, nil)
+	spy := &spyDatabase{Database: s.dbProv}
+	s.dbProv = searchingDatabase{spy}
+
+	require.ErrorIs(t, o.destroyDatabase(ctx, s, o.envID), errNoBranchMadeHere)
+	require.Empty(t, spy.destroyed, "nothing was begun here, so another run's database may be the one it finds")
+
+	rec, err := s.journal.Intent(ctx, o.envID, spy.Name(), journal.KindDatabaseBranch, o.envID, nil)
+	require.NoError(t, err)
+	require.NoError(t, o.destroyDatabase(ctx, s, o.envID))
+	require.Len(t, spy.destroyed, 1, "a create that never reported back may have left a branch")
+
+	require.NoError(t, s.journal.Compensated(ctx, rec.ID))
+	require.ErrorIs(t, o.destroyDatabase(ctx, s, o.envID), errNoBranchMadeHere)
+	require.Len(t, spy.destroyed, 1, "that one is gone, so there is nothing left to look for")
+}
+
 // A store's branch is found by its journalled reference too, and one store's
 // record is not another's.
 func TestDatastoreBranchForReadsTheStoresOwnJournalRecord(t *testing.T) {

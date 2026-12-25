@@ -3783,7 +3783,9 @@ func (o *Orchestrator) teardown(ctx context.Context, s *session, envID string, f
 	td := &Teardown{EnvID: envID}
 
 	// a. Provider side first: database branch (paid, remote, billed by the hour).
-	if err := o.destroyDatabase(ctx, s, envID); err != nil {
+	if err := o.destroyDatabase(ctx, s, envID); errors.Is(err, errNoBranchMadeHere) {
+		o.progress("no database was made here for this environment, so none was removed")
+	} else if err != nil {
 		td.Pending = append(td.Pending, provider.PendingResource{
 			Kind: "database", ID: envID, Reason: err.Error(),
 		})
@@ -4283,6 +4285,42 @@ type branchChecker interface {
 	BranchExists(ctx context.Context, b provider.Branch) (bool, error)
 }
 
+// errNoBranchMadeHere is destroyDatabase leaving the account alone: this checkout
+// never began a database for the environment, so there is nothing of its to remove.
+var errNoBranchMadeHere = errors.New("this checkout made no database for this environment")
+
+// accountSearcher is what a database provider offers when Destroy, given no
+// reference, looks through the whole account for the environment's branch and
+// deletes what it finds.
+type accountSearcher interface {
+	DestroySearchesAccount() bool
+}
+
+// mayHaveMadeBranch reports whether this checkout's journal holds a branch of
+// envID that is not known to be gone: one it made, or one it began to make and
+// never heard back about. A journal that cannot be read answers yes, so the
+// provider is asked and a failure is said rather than hidden.
+func (o *Orchestrator) mayHaveMadeBranch(ctx context.Context, s *session, envID string) bool {
+	j := s.journal
+	if j == nil && s.db != nil {
+		j = journal.New(s.db, o.opts.Clock, nil)
+	}
+	if j == nil {
+		return false
+	}
+	records, err := j.All(ctx, envID)
+	if err != nil {
+		return true
+	}
+	for _, rec := range records {
+		if rec.Kind == journal.KindDatabaseBranch && rec.Provider == s.dbProv.Name() &&
+			rec.State != journal.StateCompensated {
+			return true
+		}
+	}
+	return false
+}
+
 // destroyDatabase removes an environment's database branch by the provider's
 // own reference, from the journal, and checks afterwards where the provider can
 // that the branch is no longer listed. Destroy answers nil for "deleted" and
@@ -4291,6 +4329,14 @@ type branchChecker interface {
 // after Destroy is an error, not a removal.
 func (o *Orchestrator) destroyDatabase(ctx context.Context, s *session, envID string) error {
 	b := o.branchFor(ctx, s, envID)
+	// An environment's identifier is made from the project and the git branch, so
+	// a second run of one pull request has the same one. A run that stopped before
+	// it made a database would otherwise find the live database of the first run by
+	// that identifier, and delete it.
+	if as, ok := s.dbProv.(accountSearcher); ok && as.DestroySearchesAccount() &&
+		b.ProviderRef == "" && !o.mayHaveMadeBranch(ctx, s, envID) {
+		return errNoBranchMadeHere
+	}
 	return o.guardedDestroy(ctx, s, envID, b.ProviderRef, func(c context.Context) error {
 		if err := s.dbProv.Destroy(c, b); err != nil {
 			return err

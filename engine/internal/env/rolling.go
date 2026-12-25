@@ -923,7 +923,7 @@ func (o *Orchestrator) rollingDown(ctx context.Context, s *session, parent strin
 				td.Pending = append(td.Pending, rt.Pending...)
 			}
 		}
-		if err := o.destroyDatabase(ctx, s, envID); err != nil {
+		if err := o.destroyDatabase(ctx, s, envID); err != nil && !errors.Is(err, errNoBranchMadeHere) {
 			td.Pending = append(td.Pending, provider.PendingResource{
 				Kind: "database", ID: envID, Reason: err.Error(),
 			})

@@ -458,6 +458,11 @@ func (p *Provider) Destroy(ctx context.Context, b provider.Branch) error {
 	return nil
 }
 
+// DestroySearchesAccount says that Destroy without a Neon branch id deletes
+// whatever branch carries the environment's identifier, whoever made it, so the
+// engine asks for that only when this checkout began a branch of its own.
+func (p *Provider) DestroySearchesAccount() bool { return true }
+
 // ConnString returns a connection string for a branch, as a secret.
 func (p *Provider) ConnString(ctx context.Context, b provider.Branch, mode provider.ConnMode) (secrets.Value, error) {
 	return p.client.ConnectionURI(ctx, b.ProviderRef, p.database, p.role, mode == provider.ConnPooled)
