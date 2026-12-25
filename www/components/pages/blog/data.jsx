@@ -1,7 +1,5 @@
 import { Children, cloneElement, isValidElement } from 'react';
 
-import { POSTS_BY_DATE } from '@/lib/blog';
-
 import { slugify } from '@/components/pages/blog/utils';
 
 /**
@@ -10,11 +8,6 @@ import { slugify } from '@/components/pages/blog/utils';
  * holds a post of its own: the redesign shipped three posts copied in as JSX,
  * and a copy is the one that goes stale the first time a post is edited.
  */
-
-// Every tag that appears on a post, in first-seen order of the newest posts.
-export const CATEGORIES = POSTS_BY_DATE.flatMap((post) => post.tags)
-  .filter((tag, index, all) => all.indexOf(tag) === index)
-  .map((name) => ({ name, slug: slugify(name) }));
 
 const nodeText = (node) => {
   if (node == null || typeof node === 'boolean') return '';

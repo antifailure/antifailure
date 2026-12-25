@@ -3156,12 +3156,13 @@ The catalog carries both, and the rule's own key decides which one applies.
 ## Reading findings from a coding agent
 
 The ` + "`" + `read_security_findings` + "`" + ` tool returns the security findings of a stored run,
-grouped by family and filterable by level and location. Today those are only the
-database security findings of a migration rehearsal. The other families run in
-` + "`" + `af ci` + "`" + `, and their findings are in its report.
-It returns the rule, the level, the title, the bounded description, the fix and
-the location, and never a value, so the loop is read a finding, read its fix
-and its location, change the code, re-run the rehearsal, and read again.
+grouped by family. You can filter them by level and location. Today those are
+only the database security findings of a migration rehearsal. The other families
+run in ` + "`" + `af ci` + "`" + `, and their findings are in its report.
+
+It answers only for the commit you have checked out. When no run looked at that
+commit it says ` + "`" + `NOT CHECKED` + "`" + `, which is not a pass. It returns the rule, the
+level, a title, a fix and the location, and never a value.
 `,
 	"concepts/sql-workloads.md": `---
 title: Database load tests
@@ -10668,7 +10669,7 @@ Authorization: Bearer <the workflow identity GitHub signed>
 The ` + "`" + `run_id` + "`" + ` inside that identity is GitHub's own claim about the job, not
 something the workflow asserts, so no job can introduce itself as another one.
 From then on that run is the check: its completion decides the verdict when it
-did not report, and cancelling it is how an environment gets torn down.
+did not report, and its end is how we know that the environment is gone.
 
 **Ask for it before the work, not beside the report.** The example workflow does
 this in its second step, and the three things it buys are all lost by asking at
@@ -10676,8 +10677,8 @@ the end:
 
 - the check reads "Building the environment and running the agents" for the
   minutes that is true, rather than "Waiting for a runner" while one is working;
-- a job that dies halfway is a run this control plane can name and cancel, which
-  is its only route into the runtime holding your environment;
+- a job that dies halfway is a run this control plane can name, so it knows when
+  the environment behind it is gone;
 - a run that dies is reported in seconds rather than at the deadline.
 
 A commit where no run ever introduces itself is not passed and not failed.
@@ -10685,8 +10686,10 @@ When the repository's own Antifailure workflow finishes on the pull request
 without having claimed the commit, the check concludes then: "Nothing was
 verified", with a sentence naming ` + "`" + `AF_CONTROL_PLANE` + "`" + `, this control plane's
 address and this page, because the run reported somewhere else or nowhere.
-When no such run finishes either, the check sits until the deadline and then
-reads "Nothing was verified: the run never reported back", which is
+When no run claims the commit within 45 minutes, the check asks GitHub. While a
+run of the pull request is unfinished, the check stays open and says how long that
+run has been open: a busy queue is not the fault of your change. When every run has
+ended, or after a day, it reads "Nothing was verified: the run never reported back", which is
 ` + "`" + `timed_out` + "`" + ` and true: nothing came back at all. A skipped or cancelled run of
 the workflow concludes nothing, because a label that is not the approval label
 skips the job by design and a push cancels the run it supersedes.
@@ -10941,20 +10944,21 @@ An environment that outlives its pull request is the leak this product exists to
 prevent, so teardown is asked for when the pull request closes or merges, when a
 newer commit supersedes the run, and when a check times out.
 
-**The only route this control plane has into the machine holding your
-environment is asking GitHub to cancel the run.** It holds no cluster
-credential, no kubeconfig and no address, by design, and ` + "`" + `af ci` + "`" + ` tears the
-environment down on every exit including a cancelled one. So teardown is:
-cancel, then come back and check, and it is not finished until GitHub says the
-run reached a terminal state.
+**This control plane never cancels a workflow run.** GitHub can cancel a whole
+run and not one job of it, so a cancel would also end your tests, your build or a
+deploy. ` + "`" + `af ci` + "`" + ` tears the environment down on every exit, so the control plane
+waits for that: it looks every five minutes, for at most a day, until the engine
+says the environment is gone or GitHub says the run ended. The published workflow
+stops its own old job when you push again, through its concurrency group. When a
+pull request closes, a job that is running ends by itself.
 
 The console reports the state it is actually in, and none of them is a guess:
 
 | Teardown | What it means |
 | --- | --- |
 | nothing to remove | no environment was ever reported for this commit |
-| asked for | recorded, not confirmed |
-| in progress | a cancel has been sent and the run has not stopped yet |
+| asked for | recorded, and waiting for the job to end |
+| in progress | it is being looked at right now |
 | done | the runtime confirmed it. The environment is gone |
 | gave up | there was no route to it. Says so, and names ` + "`" + `af down` + "`" + ` |
 
@@ -26975,14 +26979,27 @@ It gives no pass or fail, and never says a change is safe.
 
 ### ` + "`" + `read_security_findings` + "`" + `
 
-Returns the security findings of a finished run, grouped by family. Give a
-` + "`" + `run_id` + "`" + `, or leave it out for the latest finished run. You can filter by family,
-level and location. Each finding has a rule, a level, a title, a description, a
-fix and a location.
+Returns what the security checks found for the commit you have checked out,
+grouped by family. It names the run, its commit, its time, the families that
+looked and the ones that did not. You can filter by family, level and location.
+
+| Verdict | Meaning |
+| --- | --- |
+| ` + "`" + `FAIL` + "`" + ` | A check found a problem at level ` + "`" + `fail` + "`" + `. |
+| ` + "`" + `INCONCLUSIVE` + "`" + ` | Nothing at level ` + "`" + `fail` + "`" + `, but some families did not look, or files differ from the commit. |
+| ` + "`" + `PASS` + "`" + ` | Every family you asked about looked at this commit and found nothing at level ` + "`" + `fail` + "`" + `. |
+| ` + "`" + `NOT CHECKED` + "`" + ` | No run looked at this commit. This is not a pass. |
+
+When ` + "`" + `antifailure.yaml` + "`" + ` sets a rule to ` + "`" + `ignore` + "`" + `, its findings are counted under
+` + "`" + `turned_off` + "`" + ` and do not change the verdict.
+
+Today ` + "`" + `rehearse_migration_safety` + "`" + ` is the only tool whose runs do a security
+check, and it covers the ` + "`" + `db_security` + "`" + ` family. The other families run in
+` + "`" + `af ci` + "`" + `. Read its report in the terminal, because this tool cannot see it.
 
 It never returns the request body, the response or the database row. To fix a
-finding, change the code, run the test again and read the findings again. If your
-agent has not run anything yet, the tool says so.
+finding, change the code, commit it, run the check again and read the findings
+again.
 
 ### ` + "`" + `check_data_invariants` + "`" + `
 

@@ -20,6 +20,6 @@ for i in $(seq 1 "$count"); do
     cp -a --no-preserve=ownership /opt/actions-runner-dist/. /home/runner/actions/
     cd /home/runner/actions
     ./config.sh --unattended --replace --url https://github.com/antifailure/antifailure \
-      --token \"\$RUNNER_TOKEN\" --name af-ci-$i --labels af-ci --work /home/runner/work" > /dev/null
+      --token \"\$RUNNER_TOKEN\" --name af-ci-$i --no-default-labels --labels af-ci --work /home/runner/work" > /dev/null
   echo "registered af-ci-$i"
 done

@@ -1,4 +1,5 @@
 
+import { Shot } from '@/components/home/stack/Shot';
 import Link from '@/components/shared/link';
 import { cn } from '@/utils/cn';
 
@@ -21,6 +22,7 @@ const column = 'col-start-4 col-end-10 mx-5 xl:col-start-1 xl:col-end-9 lg:mx-0'
  *   title: import('react').ReactNode, description: import('react').ReactNode,
  *   metaLeft?: import('react').ReactNode, metaRight?: import('react').ReactNode,
  *   meta?: import('react').ReactNode, aside?: import('react').ReactNode,
+ *   cover?: import('@/components/home/stack/Shot').ShotName | null,
  *   footer?: import('react').ReactNode, children?: import('react').ReactNode,
  * }} props
  */
@@ -35,6 +37,7 @@ const ArticleLayout = ({
   meta,
   aside,
   footer,
+  cover = null,
   children,
 }) => (
   <div className="bg-white safe-paddings">
@@ -74,6 +77,11 @@ const ArticleLayout = ({
                 {metaRight}
               </div>
             )}
+          </div>
+        )}
+        {cover && (
+          <div className="mt-2 mb-10 border border-[#0c0d0d] bg-[#e4f6ea] px-[8%] py-8 md:mb-7 md:px-5 md:py-5">
+            <Shot first name={cover} className="mx-auto h-auto max-h-[340px] w-full object-contain" sizes="(max-width: 860px) 88vw, 640px" />
           </div>
         )}
       </header>

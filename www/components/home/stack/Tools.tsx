@@ -25,7 +25,7 @@ const TOOLS: [string, string][] = [
 ];
 
 /** A tool's own mark, in the page's ink. The file is black, so the color comes from a mask. */
-function Mark({ file }: { file: string }) {
+export function Mark({ file }: { file: string }) {
   const url = `url(/home/tools/${file})`;
   return <i className="tl-mark" style={{ maskImage: url, WebkitMaskImage: url }} aria-hidden="true" />;
 }

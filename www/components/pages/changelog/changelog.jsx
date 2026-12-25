@@ -1,3 +1,5 @@
+import { Shot } from '@/components/home/stack/Shot';
+import { Board, Cell, StackPage, Top } from '@/components/stack/kit';
 import Link from '@/components/shared/link';
 import LINKS from '@/constants/links';
 import { cn } from '@/utils/cn';
@@ -209,50 +211,66 @@ const Group = ({ id, label, dateTime = null, count, noun, blurb = null, children
   </article>
 );
 
+/** How many days show at once. The rest is one press away, and in the page for a search or a crawler. */
+const OPEN_DAYS = 10;
+
+const dayGroup = (day) => {
+  const id = day.day ? `day-${day.day}` : 'undated';
+  return (
+    <Group
+      key={id}
+      id={id}
+      label={day.day ? formatDate(day.day) : 'Undated'}
+      dateTime={day.day}
+      count={day.entries.length}
+      noun={day.entries.length === 1 ? 'change' : 'changes'}
+    >
+      {day.entries.map((entry) => (
+        <EntryRow key={entry.slug} entry={entry} showMeta={false} />
+      ))}
+    </Group>
+  );
+};
+
 const Changelog = ({ view, cutoffLabel }) => {
   const days = mergeDays(view.days);
   const { archive, total } = view;
 
   return (
-    <div className="bg-white safe-paddings">
-      <div className="mx-auto w-full max-w-208 pt-20 pb-40 xl:pt-16 xl:pb-32 lg:px-8 lg:pt-12 lg:pb-28 md:px-5 md:pt-10 md:pb-20">
-        <div className="mb-6 sm:mb-7">
-          <h1 className="text-[48px] leading-dense tracking-tighter text-[#0c0d0d] xl:text-4xl">
-            Changelog
-          </h1>
-          <p className="mt-3.5 text-xl leading-snug tracking-extra-tight text-gray-new-40 md:text-lg">
-            What is new in Antifailure: new features, improvements and fixes, newest first.
-          </p>
-        </div>
-
-        {total === 0 ? (
-          <p className="border-t border-gray-new-90 pt-8 text-lg leading-snug tracking-extra-tight text-gray-new-40">
-            Nothing has been recorded yet. The first entry appears here when the first change
-            lands.
-          </p>
-        ) : (
-          <ChangelogControls total={total} />
-        )}
-
+    <div className="bg-white">
+      <StackPage>
+        <Top
+          title="What is new in Antifailure."
+          lead="Features, improvements and fixes, newest first. Every change we ship ends up here by itself."
+        >
+          <Board>
+            <div className="two told seek">
+              <Cell>
+                {total === 0 ? (
+                  <p className="cell-text">
+                    Nothing has been recorded yet. The first entry appears here when the first change lands.
+                  </p>
+                ) : (
+                  <ChangelogControls total={total} />
+                )}
+              </Cell>
+              <Cell>
+                <Shot first name="changeCrane" alt="A crane puts one more block on a growing stack." sizes="(max-width: 860px) 88vw, 700px" />
+              </Cell>
+            </div>
+          </Board>
+        </Top>
+      </StackPage>
+      <div className="mx-auto w-full max-w-208 pb-40 xl:pb-32 lg:px-8 lg:pb-28 md:px-5 md:pb-20">
         {days.length > 0 && (
           <section data-section className="mt-14" aria-label="Changes by day">
-            {days.map((day) => {
-              const id = day.day ? `day-${day.day}` : 'undated';
-              return (
-                <Group
-                  key={id}
-                  id={id}
-                  label={day.day ? formatDate(day.day) : 'Undated'}
-                  dateTime={day.day}
-                  count={day.entries.length}
-                  noun={day.entries.length === 1 ? 'change' : 'changes'}
-                >
-                  {day.entries.map((entry) => (
-                    <EntryRow key={entry.slug} entry={entry} showMeta={false} />
-                  ))}
-                </Group>
-              );
-            })}
+            {days.slice(0, OPEN_DAYS).map(dayGroup)}
+            {days.length > OPEN_DAYS && (
+              <details data-fold className={s.fold}>
+                <summary>Show older changes</summary>
+                {days.slice(OPEN_DAYS).map(dayGroup)}
+              </details>
+            )}
           </section>
         )}
 
@@ -289,6 +307,8 @@ const Changelog = ({ view, cutoffLabel }) => {
                 ))}
               </ul>
             </nav>
+            <details data-fold className={s.fold}>
+              <summary>Show earlier changes</summary>
             {archive.map((group) => (
               <Group
                 key={group.category}
@@ -303,6 +323,7 @@ const Changelog = ({ view, cutoffLabel }) => {
                 ))}
               </Group>
             ))}
+            </details>
           </section>
         )}
 

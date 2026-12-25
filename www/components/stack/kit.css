@@ -725,3 +725,96 @@
     border: 0;
   }
 }
+
+/* ---------- the two roles: drawings of one height, buttons on one line ---------- */
+.hm.in .roles .cell {
+  display: flex;
+  flex-direction: column;
+}
+.hm .roles .cell > .shot {
+  width: 100%;
+  height: clamp(190px, 19vw, 340px);
+  margin: auto 0 0;
+  padding-top: 18px;
+  object-fit: contain;
+  object-position: 0 100%;
+}
+.hm .roles .acts {
+  margin-top: 20px;
+}
+/* ---------- long answers in two columns: the claim, then what is behind it ---------- */
+.hm .rows > div {
+  display: grid;
+  gap: 8px var(--gut);
+  padding-block: 22px;
+  border-top: 1px solid var(--pg-line-2);
+}
+.hm .rows dt {
+  font-size: clamp(20px, 1.5vw, 25px);
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+}
+.hm .rows dd {
+  max-width: 46em;
+  color: var(--pg-ink-2);
+  font-size: 17px;
+  line-height: 1.5;
+}
+.hm .tint .rows dd {
+  color: oklch(0.36 0.02 160);
+}
+.hm .rows dd p + p {
+  margin-top: 10px;
+}
+.hm .rows a {
+  color: var(--pg-ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.hm .rows code {
+  font-family: var(--pg-mono);
+  font-size: 0.88em;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 861px) {
+  .hm .rows > div {
+    grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+  }
+}
+
+/* ---------- writing, changelog, a story ---------- */
+.hm.in .posts .cell h2 {
+  font-size: clamp(23px, 1.85vw, 34px);
+  letter-spacing: -0.045em;
+  line-height: 1.06;
+}
+.hm .posts h2 a {
+  text-decoration: none;
+}
+.hm .posts h2 a:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 5px;
+}
+.hm .posts time {
+  color: var(--pg-ink-2);
+}
+.hm .told .cell:last-child {
+  display: grid;
+  align-items: center;
+  background: var(--pg-mint);
+}
+.hm .told .cell > .shot {
+  width: 100%;
+  height: auto;
+  max-height: 420px;
+  margin: 0;
+  object-fit: contain;
+}
+.hm .tint .told .cell:last-child {
+  background: var(--pg-paper);
+}
+.hm .seek .cell:first-child {
+  display: grid;
+  align-items: center;
+}

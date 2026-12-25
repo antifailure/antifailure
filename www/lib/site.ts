@@ -179,8 +179,9 @@ export function absoluteUrl(pathname: string): string {
 
 /** The social card. A real file at a real path, checked by the build. */
 export const OG_IMAGE = {
-  url: "/og.png",
+  // The number changes with the picture: chat apps keep a card for as long as its address stays the same.
+  url: "/og.png?v=2",
   width: 1200,
   height: 630,
-  alt: "Antifailure: a temporary copy of your app for every pull request",
+  alt: "Stop your customers from finding your bugs. Three ladybugs crawl toward a crowd, and a green Antifailure wall stops them.",
 } as const;

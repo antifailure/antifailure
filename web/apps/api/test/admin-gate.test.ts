@@ -19,7 +19,7 @@
 import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import postgres from 'postgres'
-import { createAdminPool, type AdminPool } from '@antifailure/db'
+import { createAdminPool, migrate, type AdminPool } from '@antifailure/db'
 import { adminProcedure, type AdminActor } from '../src/admin/trpc.ts'
 import { router, type Context } from '../src/trpc.ts'
 import { adminUrl, available } from './harness.ts'
@@ -109,6 +109,9 @@ describe(
 
     before(async () => {
       admin = postgres(adminUrl, { max: 2, onnotice: () => {} })
+      // Its own migrations. Without them this file passed only when another one
+      // had run first.
+      await migrate(admin)
       await admin.unsafe(`
         DO $$ BEGIN
           IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'antifailure_admin') THEN
@@ -125,7 +128,9 @@ describe(
     })
 
     after(async () => {
-      await operator.close()
+      // Absent when the setup failed. Throwing here would leave the connection
+      // below open, and the process would wait on it for ever.
+      await (operator as AdminPool | undefined)?.close()
       await admin.end({ timeout: 5 })
     })
 

@@ -5,6 +5,7 @@ import { BlogMeta } from "@/components/cms/BlogMeta";
 import { notFound } from "next/navigation";
 import { SiteLayout } from "@/components/layout/SiteLayout";
 import ArticleLayout from "@/components/pages/blog/article-layout";
+import { coverOf } from "@/components/pages/blog/covers";
 import { withHeadingIds } from "@/components/pages/blog/data";
 import MoreArticles from "@/components/pages/blog/more-articles";
 import TableOfContents from "@/components/pages/blog/table-of-contents";
@@ -100,6 +101,7 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
       <PostJsonLd post={post} />
 
       <ArticleLayout
+        cover={coverOf(post.slug)}
         backHref="/blog"
         backLabel="Blog"
         category={post.tags[0]}

@@ -224,8 +224,11 @@ function Detail({ envId, onClose }: { envId: string; onClose: () => void }) {
             >
               <p>
                 <span className="font-mono text-ink">{envId}</span> will be deleted, with
-                its containers and copied data, the next time the machine running it checks in. Any
-                workflow still running on it stops.
+                its containers and copied data, the next time the machine running it checks in.
+              </p>
+              <p>
+                Nothing on GitHub is cancelled. If the environment lives on a GitHub runner, it goes
+                when the Antifailure job there ends.
               </p>
               <p>
                 You cannot undo this. You can create a new environment for{" "}

@@ -1,29 +1,13 @@
 import LINKS from '@/constants/links';
 import { NextStep } from '@/components/home/stack/sections';
-import PLATES from '@/components/pages/solutions/plates';
-import { Board, Cell, Go, Section, StackPage, Top } from '@/components/stack/kit';
+import { Board, Fit, Go, Section, StackPage, Top } from '@/components/stack/kit';
 
-const slugify = (s) =>
-  s
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/(^-|-$)/g, '');
-
-const Plate = ({ name, label = undefined }) => {
-  const Drawing = PLATES[name];
-  return Drawing ? (
-    <figure className="plate" aria-label={label}>
-      <Drawing />
-    </figure>
-  ) : null;
-};
-
-const VerticalPage = ({ vertical }) => (
+const VerticalPage = ({ vertical: { title, subtitle, top, section, related } }) => (
   <StackPage>
     <Top
       id="page-title"
-      title={vertical.title}
-      lead={vertical.subtitle}
+      title={title}
+      lead={subtitle}
       actions={
         <>
           <Go to={LINKS.requestDemo}>Book a demo</Go>
@@ -33,43 +17,31 @@ const VerticalPage = ({ vertical }) => (
         </>
       }
     >
-      <div className="pane plate-pane">
-        <Plate name={vertical.heroPlate} label={vertical.heroAlt} />
-      </div>
+      <Board>
+        <div className="two">
+          {top.map((cell) => (
+            <Fit first key={cell.title} {...cell} />
+          ))}
+        </div>
+      </Board>
     </Top>
-    {vertical.sections.map((section, index) => (
-      <Section
-        id={section.id}
-        key={section.id}
-        lead={section.lead ?? (index === 0 ? vertical.intro : null)}
-        tint={index % 2 === 0}
-        title={section.title}
-      >
-        <Board>
-          <div className="two lean">
-            <Cell>
-              <dl className="tools">
-                {section.items.map(({ title, body }) => (
-                  <div id={`${section.id}-${slugify(title)}`} key={title}>
-                    <dt>{title}</dt>
-                    <dd>{body}</dd>
-                  </div>
-                ))}
-              </dl>
-            </Cell>
-            <Cell>
-              <Plate name={section.plate} />
-            </Cell>
+    <Section tint id={section.id} title={section.title} lead={section.lead}>
+      <Board>
+        {[section.cells.slice(0, 2), section.cells.slice(2)].map((row) => (
+          <div className="two" key={row[0].title}>
+            {row.map((cell) => (
+              <Fit key={cell.title} {...cell} />
+            ))}
           </div>
-        </Board>
-      </Section>
-    ))}
-    <Section id="keep-reading" tint={vertical.sections.length % 2 === 0} title="Keep reading">
+        ))}
+      </Board>
+    </Section>
+    <Section id="keep-reading" title="Read more">
       <dl className="points">
-        {vertical.related.map(({ href, title, description }) => (
-          <div key={title}>
+        {related.map(({ href, title: name, description }) => (
+          <div key={name}>
             <dt>
-              <a href={href}>{title}</a>
+              <a href={href}>{name}</a>
             </dt>
             <dd>{description}</dd>
           </div>

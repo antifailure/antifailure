@@ -157,10 +157,6 @@ export interface RepositoryApi {
     commentId: number,
     body: string,
   ): Promise<void>
-  /** Asks GitHub to stop a workflow run. The only route this control plane has
-   *  into the customer's runtime, and the reason it is enough: `af ci` tears
-   *  the environment down on a cancelled job. */
-  cancelWorkflowRun(installationId: number, repository: string, runId: number): Promise<void>
   /** Asks GitHub to run the same workflow run again, on the same commit.
    *
    *  Re-running the run rather than dispatching the workflow, because a
@@ -175,6 +171,9 @@ export interface RepositoryApi {
     repository: string,
     runId: number,
   ): Promise<WorkflowRunStatus | null>
+  /** Since when the oldest unfinished pull request run of a commit has been open,
+   *  counted from its latest attempt. Null when every one has ended. */
+  unfinishedSince(installationId: number, repository: string, headSha: string): Promise<Date | null>
 
   // The five below exist for one job: the pull request that adds the workflow
   // file to a newly installed repository. See github/setup.ts. Together they
@@ -453,32 +452,6 @@ export class RealRepositoryApi implements RepositoryApi {
     if (!res.ok) await RealRepositoryApi.refuse(res, `update comment ${commentId}`)
   }
 
-  async cancelWorkflowRun(
-    installationId: number,
-    repository: string,
-    runId: number,
-  ): Promise<void> {
-    const res = await this.call(
-      installationId,
-      'POST',
-      RealRepositoryApi.path(repository, `/actions/runs/${runId}/cancel`),
-      undefined,
-      'actions: write',
-    )
-    // 202 is the ordinary answer. 409 is GitHub saying the run is already in a
-    // terminal state, which is the outcome asked for rather than a failure:
-    // cancelling something that has already stopped is done.
-    if (res.status === 202 || res.status === 409) return
-    if (res.status === 404) {
-      throw new GitHubApiError(
-        `GitHub has no workflow run ${runId} in ${repository}. A run whose logs have been ` +
-          `deleted answers this, and so does a run in a repository the App can no longer see.`,
-        404,
-      )
-    }
-    await RealRepositoryApi.refuse(res, `cancel workflow run ${runId}`)
-  }
-
   async rerunWorkflowRun(installationId: number, repository: string, runId: number): Promise<void> {
     const res = await this.call(
       installationId,
@@ -531,6 +504,39 @@ export class RealRepositoryApi implements RepositoryApi {
       conclusion: typeof json.conclusion === 'string' ? json.conclusion : null,
       headSha: typeof json.head_sha === 'string' ? json.head_sha : '',
     }
+  }
+
+  async unfinishedSince(
+    installationId: number,
+    repository: string,
+    headSha: string,
+  ): Promise<Date | null> {
+    const res = await this.call(
+      installationId,
+      'GET',
+      RealRepositoryApi.path(
+        repository,
+        `/actions/runs?head_sha=${encodeURIComponent(headSha)}&per_page=100`,
+      ),
+      undefined,
+      'actions: read',
+    )
+    if (!res.ok) await RealRepositoryApi.refuse(res, `list the workflow runs of ${headSha}`)
+    const json = (await res.json()) as { workflow_runs?: unknown }
+    let since: number | null = null
+    for (const item of Array.isArray(json.workflow_runs) ? json.workflow_runs : []) {
+      const run = item as {
+        status?: unknown
+        event?: unknown
+        run_started_at?: unknown
+        created_at?: unknown
+      } | null
+      if (typeof run?.status !== 'string' || run.status === 'completed') continue
+      if (run.event !== 'pull_request' && run.event !== 'pull_request_target') continue
+      const at = Date.parse(String(run.run_started_at ?? run.created_at))
+      if (!Number.isNaN(at) && (since === null || at < since)) since = at
+    }
+    return since === null ? null : new Date(since)
   }
 
   private static contentsPath(repository: string, path: string, ref?: string): string {

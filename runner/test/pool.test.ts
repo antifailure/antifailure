@@ -13,19 +13,33 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
 
 interface Recorder {
   readonly events: string[];
+  /** Called with a task's name when it ends, to let go of whoever waits on it. */
+  readonly waiting: Map<string, Array<() => void>>;
   active: number;
   peak: number;
 }
 
 function recorder(): Recorder {
-  return { events: [], active: 0, peak: 0 };
+  return { events: [], waiting: new Map(), active: 0, peak: 0 };
 }
 
-/** A task that logs its start and end, holds for `ms`, and resolves to `name`. */
+/** Resolves once the named task has recorded its end. */
+function ended(rec: Recorder, name: string): Promise<void> {
+  if (rec.events.includes(`end:${name}`)) return Promise.resolve();
+  return new Promise((resolve) => {
+    rec.waiting.set(name, [...(rec.waiting.get(name) ?? []), resolve]);
+  });
+}
+
+/** A task that logs its start and end, holds for `ms`, and resolves to `name`.
+ *
+ *  `after` names a task that has to end first. A test that needs one task to
+ *  outlast another says so with it: a longer `ms` only makes that likely, and on
+ *  a busy machine a 30ms timer has ended before a 15ms one. */
 function fake(
   rec: Recorder,
   name: string,
-  opts: { independent: boolean; locks?: readonly string[]; ms?: number; fail?: boolean },
+  opts: { independent: boolean; locks?: readonly string[]; ms?: number; after?: string; fail?: boolean },
 ): Task<string> {
   return {
     independent: opts.independent,
@@ -34,9 +48,11 @@ function fake(
       rec.events.push(`start:${name}`);
       rec.active += 1;
       rec.peak = Math.max(rec.peak, rec.active);
+      if (opts.after !== undefined) await ended(rec, opts.after);
       await wait(opts.ms ?? 0);
       rec.active -= 1;
       rec.events.push(`end:${name}`);
+      for (const letGo of rec.waiting.get(name) ?? []) letGo();
       if (opts.fail) throw new Error(`${name} failed`);
       return name;
     },
@@ -55,9 +71,9 @@ function overlapped(events: readonly string[], a: string, b: string): boolean {
 test('results come back in input order, whatever order the tasks finished in', async () => {
   const rec = recorder();
   const tasks = [
-    fake(rec, 'slow', { independent: true, ms: 30 }),
-    fake(rec, 'fast', { independent: true, ms: 1 }),
-    fake(rec, 'middle', { independent: true, ms: 15 }),
+    fake(rec, 'slow', { independent: true, after: 'middle' }),
+    fake(rec, 'fast', { independent: true }),
+    fake(rec, 'middle', { independent: true, after: 'fast' }),
   ];
   const results = await schedule(tasks, 3);
   assert.deepEqual(results, ['slow', 'fast', 'middle'], 'input order, not finish order');
@@ -185,7 +201,7 @@ test('when a task rejects, the running ones finish, nothing new starts, and the 
   await assert.rejects(
     schedule([
       fake(rec, 'boom', { independent: true, ms: 5, fail: true }),
-      fake(rec, 'still', { independent: true, ms: 25 }),
+      fake(rec, 'still', { independent: true, after: 'boom', ms: 25 }),
       fake(rec, 'never', { independent: true, ms: 5 }),
     ], 2),
     /boom failed/,

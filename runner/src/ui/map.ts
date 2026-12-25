@@ -16,7 +16,7 @@
 
 import type { Page as PWPage } from 'playwright';
 import { destructive } from '../explore.ts';
-import { controls, find, type Control } from './control.ts';
+import { everyControl, find, type Control } from './control.ts';
 import { fnv1a } from '../random.ts';
 import { fillForm, settle } from './conditions.ts';
 import { inBatches, type Watched } from './sweep.ts';
@@ -81,7 +81,10 @@ export function template(url: string): string {
   return `/${parts.join('/')}`;
 }
 
-interface Seen { readonly url: string; readonly title: string; readonly open: string; readonly shape: string; readonly actions: readonly (Action & { readonly to: string })[]; readonly away: readonly string[] }
+/** Way is an action as it was read off a page. alone is another name it has that
+ *  says it destroys something. */
+type Way = Action & { readonly to: string; readonly alone?: string };
+interface Seen { readonly url: string; readonly title: string; readonly open: string; readonly shape: string; readonly actions: readonly Way[]; readonly away: readonly string[] }
 
 export async function look(pw: PWPage): Promise<Seen> {
   const raw = await pw.evaluate(() => {
@@ -94,9 +97,9 @@ export async function look(pw: PWPage): Promise<Seen> {
     const fields = [...modal.querySelectorAll<HTMLInputElement>('input:not([type=hidden]), select, textarea')].filter(vis).map((e) => `${e.type}:${e.name || e.labels?.[0]?.textContent?.trim() || ''}`);
     return { url: location.href, title: ((document.querySelector('h1') as HTMLElement | null)?.innerText ?? document.title).trim().slice(0, 80), open: top ? heading(top) : '', on, fields };
   });
-  const list = (await controls(pw)).filter((c) => c.name.length <= 80).map((c) => ({ kind: c.role === 'link' ? 'follow' as const : c.form ? 'submit' as const : 'press' as const, name: c.name, role: c.role, nth: c.nth, href: c.href, away: c.away }));
+  const list = (await everyControl(pw)).filter((c) => c.name.length <= 80).map((c) => ({ kind: c.role === 'link' ? 'follow' as const : c.form ? 'submit' as const : 'press' as const, name: c.name, role: c.role, nth: c.nth, href: c.href, away: c.away, alone: c.alone }));
   const digits = (s: string) => s.replace(/\d+/g, '#');
-  const actions: (Action & { to: string })[] = [];
+  const actions: Way[] = [];
   const kinds = new Set<string>();
   for (const a of list) {
     if (a.away) continue;
@@ -106,8 +109,8 @@ export async function look(pw: PWPage): Promise<Seen> {
     const same = a.kind === 'follow' && to.includes(':id') ? `follow|${to}` : `${a.kind}|${digits(a.name)}|${to}`;
     if (kinds.has(same)) continue;
     kinds.add(same);
-    actions.push({ kind: a.kind, name: a.name, role: a.role, nth: a.nth, to });
-    if (a.kind === 'submit' && raw.fields.length > 0) actions.push({ kind: 'submit_empty', name: a.name, role: a.role, nth: a.nth, to });
+    actions.push({ kind: a.kind, name: a.name, role: a.role, nth: a.nth, to, ...(a.alone ? { alone: a.alone } : {}) });
+    if (a.kind === 'submit' && raw.fields.length > 0) actions.push({ kind: 'submit_empty', name: a.name, role: a.role, nth: a.nth, to, ...(a.alone ? { alone: a.alone } : {}) });
   }
   const open = [raw.open, ...raw.on].filter(Boolean).join(' + ');
   return { url: raw.url, title: raw.title, open, shape: [...kinds, ...raw.fields.map(digits)].sort().join('\n'), actions, away: list.filter((a) => a.away).map((a) => a.name) };
@@ -185,7 +188,7 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
     return { state, fresh: true };
   };
 
-  let frontier: { state: FlowState; actions: readonly Action[] }[] = [];
+  let frontier: { state: FlowState; actions: readonly Way[] }[] = [];
   for (const start of o.starts) {
     const p = await o.open();
     try {
@@ -197,7 +200,7 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
 
   while (frontier.length > 0) {
     const jobs = frontier.flatMap(({ state, actions }) => actions.flatMap((action) => {
-      if (destructive(action.name)) { refused.add(`"${action.name}" on ${state.place}`); if (/^(?:sign|log) ?(?:out|off)\b/i.test(action.name) && action.kind !== 'submit_empty') exits.push({ name: action.name, state }); return []; }
+      if (destructive(action.name) || action.alone) { refused.add(`"${action.name}" on ${state.place}${action.alone ? `, which is also called "${action.alone}"` : ''}`); if (/^(?:sign|log) ?(?:out|off)\b/i.test(action.name) && action.kind !== 'submit_empty') exits.push({ name: action.name, state }); return []; }
       return [{ state, action }];
     }));
     // Every action starts from a fresh page walked to its state, so what one

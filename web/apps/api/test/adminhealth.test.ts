@@ -116,6 +116,14 @@ describe('the health page can go red', { concurrency: 1 }, async () => {
     assert.equal(find(stuck, 'teardown-waiting').verdict, 'failing', 'different age')
     assert.match(find(stuck, 'teardown-waiting').detail, /180 minutes/)
 
+    // One with a time to look again waits for a customer's workflow run to end.
+    await h.admin`
+      UPDATE teardown_requests SET leased_until = ${new Date(NOW.getTime() + 60_000)}
+      WHERE id = ${fresh!.id}`
+    const held = await scoped((db) => teardownBacklog(db, NOW))
+    assert.equal(find(held, 'teardown-waiting').value, 1)
+    assert.equal(find(held, 'teardown-waiting').verdict, 'ok')
+
     // Abandoned has no tolerable quantity: one is failing.
     await h.admin`UPDATE teardown_requests SET state = 'abandoned' WHERE id = ${fresh!.id}`
     const abandoned = await scoped((db) => teardownBacklog(db, NOW))
