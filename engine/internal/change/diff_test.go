@@ -323,9 +323,14 @@ func TestResolveBase_NeverQuotesABranchNameMarkdownCouldActOn(t *testing.T) {
 	run(t, dir, "git", "config", "user.name", "t")
 	run(t, dir, "git", "commit", "-q", "--allow-empty", "-m", "one")
 	run(t, dir, "git", "branch", "@alice/fix")
-	run(t, dir, "git", "branch", "x<img>`code`")
+	// Written into the packed list, because a branch made by git is a file of its name
+	// first, and Windows has no file with an angle bracket in its name.
+	head, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".git", "packed-refs"),
+		[]byte(strings.TrimSpace(string(head))+" refs/heads/x<img>`code`\n"), 0o600))
 
-	_, err := change.ResolveBase(context.Background(), dir, func(string) string { return "" })
+	_, err = change.ResolveBase(context.Background(), dir, func(string) string { return "" })
 	var coded *aferrors.Error
 	require.ErrorAs(t, err, &coded)
 	assert.NotContains(t, coded.Message(), "@alice")
