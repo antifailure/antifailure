@@ -12,7 +12,7 @@
 // limit is not left to whoever writes the next one. It is put on the client's
 // own methods, once, for every page this process ever has.
 
-import type { BrowserContext, Page, Request } from 'playwright';
+import type { BrowserContext, Page, Request, Route } from 'playwright';
 
 /** PATIENCE is how long a page has to answer one question. Every question the
  *  runner asks is answered in well under a second by a page that can answer at
@@ -198,4 +198,14 @@ export function limitCalls(pw: Page, silentAt?: SilentAt): void {
   limitMethods('frame', pw.mainFrame());
   limitMethods('locator', pw.locator('html'));
   limitMethods('keyboard', pw.keyboard); limitMethods('mouse', pw.mouse); limitMethods('touchscreen', pw.touchscreen);
+}
+
+/** whileItLasts is an answer to a request, which can come when the page that asked is
+ *  closed. Then nobody waits for it and nothing is sent, and the error of it, which no
+ *  call of ours receives, would end the whole inspection. Any other error is passed on. */
+export function whileItLasts(answer: (route: Route) => Promise<unknown>): (route: Route) => Promise<void> {
+  return async (route) => {
+    try { await answer(route); }
+    catch (e) { if (!/has been closed|Target closed/.test(e instanceof Error ? e.message : String(e))) throw e; }
+  };
 }

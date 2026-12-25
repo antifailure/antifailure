@@ -5,7 +5,7 @@
 // below and not a claim about anybody's real visitors: a rate from here means
 // "of the people described by that table", and carries its interval.
 
-import { PageSilent, unlessSilent } from './limit.ts';
+import { PageSilent, unlessSilent, whileItLasts } from './limit.ts';
 import type { Request } from 'playwright';
 import type { Viewport } from '../explore.ts';
 import { destructive } from '../explore.ts';
@@ -115,7 +115,7 @@ async function walkAs(o: PopulationRun, user: UserProfile) {
     const posts = trackPosts(pw);
     const cdp = user.cpu > 1 ? await pw.context().newCDPSession(pw).catch(() => undefined) : undefined;
     await cdp?.send('Emulation.setCPUThrottlingRate', { rate: user.cpu }).catch(() => undefined);
-    await pw.route('**/*', async (route) => {
+    await pw.route('**/*', whileItLasts(async (route) => {
       const r: Request = route.request();
       if (!/^(?:fetch|xhr)$/.test(r.resourceType())) { await route.fallback(); return; }
       open++;
@@ -125,7 +125,7 @@ async function walkAs(o: PopulationRun, user: UserProfile) {
         if (user.network.loses > 0 && fnv1a(`${o.seed}|${user.index}|${calls++}`) % 1000 < user.network.loses * 1000) { watch.owns(r); await route.abort('connectionreset'); return; }
         await route.fallback().catch(() => undefined);
       } finally { open--; }
-    });
+    }));
     const start = o.starts[user.index % o.starts.length]!;
     const origin = new URL(start).origin;
     await pw.goto(start, { waitUntil: 'load', timeout: 30_000 });
