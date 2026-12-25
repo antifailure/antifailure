@@ -550,6 +550,31 @@ func (c *Client) ConnectionURI(ctx context.Context, branchID, database, role str
 	return secrets.NewFrom(env.URI, "neon"), nil
 }
 
+// ResetPassword gives a role on one branch a new password and waits until the
+// old one no longer opens the branch.
+//
+// Neon keeps passwords per branch, so the parent's stays as it is. The answer
+// names the branch whose password it changed, and an answer that names another
+// one is an error and not a success.
+func (c *Client) ResetPassword(ctx context.Context, branchID, role string) error {
+	var env struct {
+		Role struct {
+			BranchID string `json:"branch_id"`
+			Name     string `json:"name"`
+		} `json:"role"`
+		Operations []Operation `json:"operations"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/projects/"+c.ProjectID+"/branches/"+url.PathEscape(branchID)+
+		"/roles/"+url.PathEscape(role)+"/reset_password", nil, &env); err != nil {
+		return err
+	}
+	if env.Role.BranchID != branchID || env.Role.Name != role {
+		return fmt.Errorf("neon: asked for a new password for role %q on branch %s, and the answer is about role %q on branch %s",
+			role, branchID, env.Role.Name, env.Role.BranchID)
+	}
+	return c.Await(ctx, env.Operations)
+}
+
 // ListDatabases returns the databases on a branch.
 func (c *Client) ListDatabases(ctx context.Context, branchID string) ([]string, error) {
 	var env struct {

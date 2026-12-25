@@ -118,6 +118,14 @@ type branch struct {
 	dbName string
 	// pending is how many more gets report this branch as still creating.
 	pending int
+
+	// login opens the branch. A child starts with its parent's, which the
+	// document neither states nor rules out, so the fake does the worse of the
+	// two. previous is what the credentials call still answers for stale more
+	// gets after a rotation, because the document says a rotation is only
+	// initiated when it is accepted.
+	login, previous *url.Userinfo
+	stale           int
 }
 
 // shortBranch is a branch as a listing, a create and a rename answer it. The
@@ -154,6 +162,7 @@ type Server struct {
 	mu       sync.Mutex
 	branches map[string]*branch
 	next     int
+	roles    []string
 	requests []recordedRequest
 	bodies   []map[string]any
 	token    string
@@ -200,6 +209,7 @@ func New(opts Options) (*Server, error) {
 	}
 	root := s.newBranch("main", "", "")
 	root.pending = 0
+	root.login = u.User
 	if err := s.createDatabase(root.dbName, ""); err != nil {
 		return nil, fmt.Errorf("fakexata: create the database behind the project's root branch: %w", err)
 	}
@@ -228,10 +238,17 @@ func (s *Server) Close() []error {
 	for _, b := range s.branches {
 		names = append(names, b.dbName)
 	}
+	roles := s.roles
 	s.mu.Unlock()
 	var problems []error
 	for _, n := range names {
 		if err := s.dropDatabase(n); err != nil {
+			problems = append(problems, err)
+		}
+	}
+	// After the databases, because what a role made in one of them is its own.
+	for _, role := range roles {
+		if err := s.execAdmin(`DROP ROLE IF EXISTS "` + role + `"`); err != nil {
 			problems = append(problems, err)
 		}
 	}
@@ -315,6 +332,9 @@ func (s *Server) newBranch(name, parent, description string) *branch {
 	if parent != "" {
 		p := parent
 		b.ParentID = &p
+		if above, ok := s.branches[parent]; ok {
+			b.login = above.login
+		}
 	}
 	b.Status.StatusType = "STATUS_TYPE_HEALTHY"
 	b.Status.Lifecycle.State = "ready"
@@ -361,6 +381,18 @@ func (s *Server) createDatabase(name, template string) error {
 	return err
 }
 
+func (s *Server) execAdmin(statement string) error {
+	db, err := s.adminDB()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec(statement); err != nil {
+		return fmt.Errorf("fakexata: %w", err)
+	}
+	return nil
+}
+
 func (s *Server) dropDatabase(name string) error {
 	db, err := s.adminDB()
 	if err != nil {
@@ -381,6 +413,10 @@ func (s *Server) dropDatabase(name string) error {
 func (s *Server) connString(b *branch) string {
 	u := *s.adminURL
 	u.Path = "/" + b.dbName
+	u.User = b.login
+	if b.stale > 0 {
+		u.User = b.previous
+	}
 	return u.String()
 }
 
@@ -436,6 +472,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		s.create(w, body)
 	case strings.HasSuffix(rest, "/credentials") && r.Method == http.MethodGet:
 		s.credentials(w, strings.TrimSuffix(rest, "/credentials"))
+	case strings.HasSuffix(rest, "/credentials/rotate") && r.Method == http.MethodPost:
+		s.rotate(w, strings.TrimSuffix(rest, "/credentials/rotate"), body)
 	case r.Method == http.MethodGet:
 		s.get(w, rest)
 	case r.Method == http.MethodPatch:
@@ -597,23 +635,60 @@ func (s *Server) credentials(w http.ResponseWriter, id string) {
 	s.mu.Lock()
 	b, ok := s.branches[id]
 	var conn, dbName string
+	var login *url.Userinfo
 	if ok {
-		conn, dbName = s.connString(b), b.dbName
+		conn, dbName, login = s.connString(b), b.dbName, b.login
+		if b.stale > 0 {
+			login = b.previous
+			b.stale--
+		}
 	}
 	s.mu.Unlock()
 	if !ok {
 		writeError(w, http.StatusNotFound, "no such branch: "+id)
 		return
 	}
-	password, _ := s.adminURL.User.Password()
+	password, _ := login.Password()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"username":         s.adminURL.User.Username(),
+		"username":         login.Username(),
 		"password":         password,
 		"hostname":         s.adminURL.Hostname(),
 		"port":             portOf(s.adminURL),
 		"dbname":           dbName,
 		"connectionString": conn,
 	})
+}
+
+// rotate gives one branch a password no other branch has.
+//
+// The login is a new role on the local Postgres, so the name changes with the
+// password. On Xata it does not: every branch is a server of its own there,
+// and one local server cannot hold two passwords for one name.
+func (s *Server) rotate(w http.ResponseWriter, id string, body map[string]any) {
+	s.mu.Lock()
+	b, ok := s.branches[id]
+	if !ok {
+		s.mu.Unlock()
+		writeError(w, http.StatusNotFound, "no such branch: "+id)
+		return
+	}
+	if name, _ := body["username"].(string); name != b.login.Username() {
+		s.mu.Unlock()
+		writeError(w, http.StatusBadRequest, "no such user on the branch")
+		return
+	}
+	role := fmt.Sprintf("af_fake_xata_login_%s_%d", processTag, databaseSeq.Add(1))
+	password := newProcessTag() + newProcessTag()
+	s.roles = append(s.roles, role)
+	s.mu.Unlock()
+	if err := s.execAdmin(`CREATE ROLE "` + role + `" SUPERUSER LOGIN PASSWORD '` + password + `'`); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.mu.Lock()
+	b.previous, b.login, b.stale = b.login, url.UserPassword(role, password), 1
+	s.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func portOf(u *url.URL) int {

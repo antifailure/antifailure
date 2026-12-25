@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
@@ -58,6 +59,10 @@ type Provider struct {
 	database    string
 	role        string
 	maxBranches int
+
+	// checked holds the branches known to have a password of their own.
+	mu      sync.Mutex
+	checked map[string]bool
 }
 
 // Options configure a provider.
@@ -121,6 +126,7 @@ func New(opts Options) (*Provider, error) {
 		database:    database,
 		role:        role,
 		maxBranches: opts.MaxBranches,
+		checked:     map[string]bool{},
 	}, nil
 }
 
@@ -149,6 +155,7 @@ func (p *Provider) Capabilities() provider.Caps {
 		// Declared false rather than left to look like an oversight.
 		Subsetting:            false,
 		PooledEndpoints:       true,
+		SharedAddress:         true,
 		MaxConcurrentBranches: p.maxBranches,
 		// Generous, because it crosses the public internet to a compute that
 		// may be starting cold. Tight enough that a hung call fails the test
@@ -195,9 +202,7 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 		},
 	})
 	if err != nil {
-		if candidate.ID != "" {
-			_ = p.client.DeleteBranch(context.WithoutCancel(ctx), candidate.ID)
-		}
+		p.discard(context.WithoutCancel(ctx), candidate.ID)
 		return provider.GoldenVersion{}, err
 	}
 
@@ -207,10 +212,15 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 	published := false
 	defer func() {
 		if !published {
-			_ = p.client.DeleteBranch(context.WithoutCancel(ctx), candidate.ID)
+			p.discard(context.WithoutCancel(ctx), candidate.ID)
 		}
 	}()
 
+	// Every environment is a branch of this one, so what it opens with matters
+	// as much as what it holds.
+	if err := p.giveOwnLogin(ctx, candidate.ID); err != nil {
+		return provider.GoldenVersion{}, err
+	}
 	conn, err := p.client.ConnectionURI(ctx, candidate.ID, p.database, p.role, false)
 	if err != nil {
 		return provider.GoldenVersion{}, err
@@ -340,10 +350,11 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	// retry that creates a second branch is how an orphan is made.
 	for _, b := range branches {
 		if b.Annotation[AnnEnvID] == envID && strings.HasPrefix(b.Name, PrefixEnv) {
-			return provider.Branch{
+			found := provider.Branch{
 				EnvID: envID, From: b.Annotation[AnnFrom],
 				ProviderRef: b.ID, CreatedAt: b.CreatedAt,
-			}, nil
+			}
+			return found, p.ownLogin(ctx, b.ID)
 		}
 	}
 
@@ -394,10 +405,12 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		return provider.Branch{}, err
 	}
 
+	// Returned with the branch on a failure, so that teardown can remove it.
+	// No connection string is handed out for it: see requireOwnLogin.
 	return provider.Branch{
 		EnvID: envID, From: version, ProviderRef: created.ID,
 		CreatedAt: created.CreatedAt,
-	}, nil
+	}, p.giveOwnLogin(ctx, created.ID)
 }
 
 // Reset returns a branch to its golden's state, sequences included.
@@ -410,7 +423,15 @@ func (p *Provider) Reset(ctx context.Context, b provider.Branch) error {
 	if !ok {
 		return aferrors.Coded(aferrors.AFDB004, "version", b.From)
 	}
-	return p.client.RestoreBranch(ctx, b.ProviderRef, golden.ID)
+	if err := p.client.RestoreBranch(ctx, b.ProviderRef, golden.ID); err != nil {
+		return err
+	}
+	// Neon does not say what a restore does to passwords, and a golden made by
+	// an earlier version still holds the one it was copied with.
+	p.mu.Lock()
+	delete(p.checked, b.ProviderRef)
+	p.mu.Unlock()
+	return p.ownLogin(ctx, b.ProviderRef)
 }
 
 // Destroy removes a branch. Removing one that is already gone succeeds.
@@ -423,6 +444,9 @@ func (p *Provider) Destroy(ctx context.Context, b provider.Branch) error {
 
 // ConnString returns a connection string for a branch, as a secret.
 func (p *Provider) ConnString(ctx context.Context, b provider.Branch, mode provider.ConnMode) (secrets.Value, error) {
+	if err := p.requireOwnLogin(ctx, b); err != nil {
+		return secrets.Value{}, err
+	}
 	return p.client.ConnectionURI(ctx, b.ProviderRef, p.database, p.role, mode == provider.ConnPooled)
 }
 

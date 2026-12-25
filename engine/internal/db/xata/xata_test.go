@@ -158,6 +158,8 @@ func TestTheRequestShapesAreTheOnesXataDocuments(t *testing.T) {
 	require.Contains(t, paths, "GET "+base+"/"+b.ProviderRef+"/credentials",
 		"and a connection string comes from the branch's credentials endpoint, which is "+
 			"the one path in this provider that returns a secret")
+	require.Contains(t, paths, "POST "+base+"/"+b.ProviderRef+"/credentials/rotate",
+		"and a copy that opens with its parent's password is given one of its own")
 	require.Contains(t, paths, "PATCH "+base+"/",
 		"and publishing a golden is a rename, which is a PATCH")
 

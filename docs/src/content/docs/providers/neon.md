@@ -81,6 +81,31 @@ a pooled connection to something that needed a direct one, and the failure
 looks like a restore that half worked. This provider sends it explicitly in
 both directions.
 
+## What keeps an environment away from production
+
+A Neon branch starts with the roles and passwords of its parent, and Neon
+answers for many databases at one address. So two things stand between the code
+under test and the database it was copied from:
+
+- **The copy has a password of its own.** A golden gets a new password as soon
+  as its branch exists, and so does every environment. The provider resets it
+  on that branch only, after reading the branch back by its identifier, and then
+  checks that it differs from the password of the branch the copy came from. The
+  password of your production branch is read for that comparison and never
+  changed.
+- **The environment can only ask for its own copy.** Its database connection
+  goes through a relay that reads which database is asked for, from the server
+  name in TLS and from the startup options, and refuses any other. A refused
+  connection is a line in the egress log that names what was asked for. A client
+  that sends no server name is refused too, since nothing then says which
+  database it wants. psql, and every library that uses PostgreSQL's own client
+  library, sends it from version 14 on.
+
+Goldens made by an earlier version keep working, because each new environment
+gets its own password. An environment made by an earlier version may still open
+with production's password. The engine then gives out no connection string for
+it, and says to run `af down` and `af up`.
+
 ## Limits
 
 Neon's branch ceiling is a property of your plan and the API does not report it

@@ -43,6 +43,7 @@ var sources = []string{
 	"cmd/af-proxy/dial.go",
 	"cmd/af-proxy/destination.go",
 	"cmd/af-proxy/database.go",
+	"cmd/af-proxy/database_opening.go",
 	"cmd/af-proxy/dns.go",
 	"cmd/af-proxy/transparent.go",
 	"cmd/af-proxy/mitm.go",

@@ -17,7 +17,7 @@ func TestDatabaseRelayPreservesTLSNamesAndSeparatesPoolAndMigration(t *testing.T
 	app := secret.New("postgres://user:AF_FAKE_PASSWORD@pool.example.test/app?sslmode=verify-full&hostaddr=10.40.1.2")
 	migration := secret.New("postgres://user:AF_FAKE_PASSWORD@direct.example.test/app?sslmode=verify-full")
 	policy := &schema.Egress{Rules: []schema.EgressRule{{Host: "other.example.test:45000"}}}
-	inside, insideMigration, routes, err := relayDatabaseURLs(app, migration, policy)
+	inside, insideMigration, routes, err := relayDatabaseURLs(app, migration, policy, false)
 	require.NoError(t, err)
 	parsed, err := url.Parse(inside.Reveal())
 	require.NoError(t, err)
@@ -29,12 +29,12 @@ func TestDatabaseRelayPreservesTLSNamesAndSeparatesPoolAndMigration(t *testing.T
 	require.NoError(t, err)
 	require.Equal(t, "direct.example.test", parsed.Hostname())
 	require.Equal(t, "45002", parsed.Port())
-	require.Equal(t, []provider.DatabaseRoute{{Port: 45001, Upstream: "10.40.1.2:5432"}, {Port: 45002, Upstream: "direct.example.test:5432"}}, routes)
+	require.Equal(t, []provider.DatabaseRoute{{Port: 45001, Upstream: "10.40.1.2:5432", ServerName: "pool.example.test"}, {Port: 45002, Upstream: "direct.example.test:5432", ServerName: "direct.example.test"}}, routes)
 }
 
 func TestDatabaseRelayMakesLiteralIPsUseContainedDNS(t *testing.T) {
 	address := secret.New("postgres://user:AF_FAKE_PASSWORD@10.40.1.2:5432/app?sslmode=verify-ca")
-	inside, migration, routes, err := relayDatabaseURLs(address, address, nil)
+	inside, migration, routes, err := relayDatabaseURLs(address, address, nil, false)
 	require.NoError(t, err)
 	parsed, err := url.Parse(inside.Reveal())
 	require.NoError(t, err)
@@ -42,11 +42,36 @@ func TestDatabaseRelayMakesLiteralIPsUseContainedDNS(t *testing.T) {
 	require.Equal(t, inside.Reveal(), migration.Reveal())
 	require.Len(t, routes, 1)
 	require.Equal(t, "10.40.1.2:5432", routes[0].Upstream)
+	require.Equal(t, "database-45000.af-database.invalid", routes[0].ServerName, "the relay would refuse the name the application was given")
 }
 
 func TestDatabaseRelayRefusesAnIPWhoseTLSNameWouldChange(t *testing.T) {
-	_, _, _, err := relayDatabaseURLs(secret.New("postgres://10.40.1.2/app?sslmode=verify-full"), secret.Value{}, nil)
+	_, _, _, err := relayDatabaseURLs(secret.New("postgres://10.40.1.2/app?sslmode=verify-full"), secret.Value{}, nil, false)
 	require.ErrorContains(t, err, "DNS hostname")
+}
+
+func TestDatabaseRelayKeepsTwoNamesBehindOneAddressApart(t *testing.T) {
+	one := secret.New("postgres://user@ep-one.example.test/app?hostaddr=10.40.1.2")
+	two := secret.New("postgres://user@ep-two.example.test/app?hostaddr=10.40.1.2")
+	_, _, routes, err := relayDatabaseURLs(one, two, nil, true)
+	require.NoError(t, err)
+	require.Equal(t, []provider.DatabaseRoute{
+		{Port: 45000, Upstream: "10.40.1.2:5432", ServerName: "ep-one.example.test", Shared: true},
+		{Port: 45001, Upstream: "10.40.1.2:5432", ServerName: "ep-two.example.test", Shared: true},
+	}, routes)
+}
+
+func TestDatabaseRelayKnowsANeonHostWhateverTheProvider(t *testing.T) {
+	for host, shared := range map[string]bool{
+		"ep-one.eu-central-1.aws.neon.tech":  true,
+		"EP-ONE.eu-central-1.aws.NEON.tech.": true,
+		"neon.tech.example.test":             false,
+		"notneon.tech":                       false,
+	} {
+		_, _, routes, err := relayDatabaseURLs(secret.New("postgres://user@"+host+"/app"), secret.Value{}, nil, false)
+		require.NoError(t, err)
+		require.Equal(t, shared, routes[0].Shared, host)
+	}
 }
 
 type partialDB struct {

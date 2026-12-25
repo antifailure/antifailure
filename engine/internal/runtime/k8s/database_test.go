@@ -17,8 +17,8 @@ import (
 
 func TestDatabasePoliciesOnlyOpenFixedTargetsThroughTheSidecar(t *testing.T) {
 	routes := []provider.DatabaseRoute{
-		{Port: 45000, Upstream: "10.20.30.40:5432"},
-		{Port: 45001, Upstream: "[fd12::10]:6543"},
+		{Port: 45000, Upstream: "10.20.30.40:5432", ServerName: "db.example.test"},
+		{Port: 45001, Upstream: "[fd12::10]:6543", ServerName: "db.example.test"},
 	}
 	policies, err := databaseNetworkPolicies("e1", "af-env-e1", routes)
 	require.NoError(t, err)
@@ -60,7 +60,7 @@ func TestDatabasePoliciesOnlyOpenFixedTargetsThroughTheSidecar(t *testing.T) {
 
 func TestDatabasePoliciesRejectUnpinnedAndMetadataTargets(t *testing.T) {
 	for _, upstream := range []string{"db.example.test:5432", "169.254.169.254:80", "[fd00:ec2::254]:80"} {
-		policies, err := databaseNetworkPolicies("e1", "af-env-e1", []provider.DatabaseRoute{{Port: 45000, Upstream: upstream}})
+		policies, err := databaseNetworkPolicies("e1", "af-env-e1", []provider.DatabaseRoute{{Port: 45000, Upstream: upstream, ServerName: "db.example.test"}})
 		require.Error(t, err)
 		require.Nil(t, policies)
 	}
@@ -71,7 +71,7 @@ func TestDatabaseTargetRefusalPrecedesAnyClusterAction(t *testing.T) {
 	runtime := &Runtime{cli: client}
 	_, err := runtime.Up(context.Background(), provider.EnvSpec{
 		EnvID:          "refused-database",
-		DatabaseRoutes: []provider.DatabaseRoute{{Port: 45000, Upstream: "169.254.169.254:80"}},
+		DatabaseRoutes: []provider.DatabaseRoute{{Port: 45000, Upstream: "169.254.169.254:80", ServerName: "db.example.test"}},
 	})
 	require.ErrorContains(t, err, "link-local")
 	require.Empty(t, client.Actions(), "unsafe database input created or queried cluster resources")
@@ -79,7 +79,7 @@ func TestDatabaseTargetRefusalPrecedesAnyClusterAction(t *testing.T) {
 
 func TestDatabaseRouteReachesProxyConfigurationAndServicePorts(t *testing.T) {
 	runtime := &Runtime{prefix: DefaultNamespacePrefix, proxyRef: "proxy:test"}
-	routes := []provider.DatabaseRoute{{Port: 45000, Upstream: "10.20.30.40:5432"}}
+	routes := []provider.DatabaseRoute{{Port: 45000, Upstream: "10.20.30.40:5432", ServerName: "db.example.test"}}
 	secret, deployment, service, err := runtime.proxyObjects(context.Background(), "e1", "af-env-e1", "10.42.0.0/16", "10.96.0.10", provider.EnvSpec{DatabaseRoutes: routes})
 	require.NoError(t, err)
 	var config sidecarConfig

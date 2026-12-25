@@ -45,6 +45,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver
@@ -102,6 +103,10 @@ type Provider struct {
 	seedSQL     string
 	parentName  string
 	maxBranches int
+
+	// checked holds the branches known to have a password of their own.
+	mu      sync.Mutex
+	checked map[string]bool
 }
 
 // Options configure a provider.
@@ -175,6 +180,7 @@ func New(opts Options) (*Provider, error) {
 		seedSQL:     opts.SeedSQL,
 		parentName:  opts.ParentBranch,
 		maxBranches: opts.MaxBranches,
+		checked:     map[string]bool{},
 	}, nil
 }
 
@@ -219,7 +225,10 @@ func (p *Provider) Capabilities() provider.Caps {
 		// could only be made by rewriting that hostname by a convention, and a
 		// provider that built addresses from a convention nobody here could
 		// check against an account would be handing out guesses as endpoints.
-		PooledEndpoints:       false,
+		PooledEndpoints: false,
+		// Xata puts the branch into the host name and does not say whether two
+		// branches share an address, so the careful answer is given.
+		SharedAddress:         true,
 		MaxConcurrentBranches: p.maxBranches,
 		// Generous, because it crosses the public internet to a branch that may
 		// be waking from scale to zero, and Xata's own figure is "seconds".
@@ -295,11 +304,14 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 	published := false
 	defer func() {
 		if !published {
-			_ = p.client.DeleteBranch(context.WithoutCancel(ctx), candidate.ID)
+			p.discard(context.WithoutCancel(ctx), candidate.ID)
 		}
 	}()
 
 	if _, err := p.client.AwaitReady(ctx, candidate.ID); err != nil {
+		return provider.GoldenVersion{}, err
+	}
+	if err := p.ownLogin(ctx, candidate.ID); err != nil {
 		return provider.GoldenVersion{}, err
 	}
 	conn, err := p.client.ConnectionString(ctx, candidate.ID)
@@ -460,7 +472,7 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 			return provider.Branch{
 				EnvID: envID, From: b.Description,
 				ProviderRef: b.ID, CreatedAt: b.CreatedAt,
-			}, nil
+			}, p.ownLogin(ctx, b.ID)
 		}
 	}
 
@@ -502,10 +514,12 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		return provider.Branch{}, err
 	}
 
+	// Returned with the branch on a failure, so that teardown can remove it.
+	// No connection string is handed out for it: see requireOwnLogin.
 	return provider.Branch{
 		EnvID: envID, From: version, ProviderRef: created.ID,
 		CreatedAt: created.CreatedAt,
-	}, nil
+	}, p.ownLogin(ctx, created.ID)
 }
 
 // Reset is unsupported, and Caps.Reset says so.
@@ -535,6 +549,9 @@ func (p *Provider) Destroy(ctx context.Context, b provider.Branch) error {
 func (p *Provider) ConnString(ctx context.Context, b provider.Branch, _ provider.ConnMode) (secrets.Value, error) {
 	if b.ProviderRef == "" {
 		return secrets.Value{}, aferrors.Coded(aferrors.AFDB014, "env", b.EnvID)
+	}
+	if err := p.requireOwnLogin(ctx, b); err != nil {
+		return secrets.Value{}, err
 	}
 	return p.client.ConnectionString(ctx, b.ProviderRef)
 }

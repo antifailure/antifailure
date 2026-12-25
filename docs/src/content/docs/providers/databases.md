@@ -84,6 +84,14 @@ provider has an Aurora account, and its benchmark prints every wall clock cell
 as unmeasured rather than guessing one, so the table's "flat" is an
 expectation, and the [provider page](/docs/providers/aurora) says the same.
 
+### What keeps an environment away from production
+
+Each copy has an address or a password of its own, and each provider's page says
+which. With `docker` the copy is a container inside the environment's own
+network, and nothing in it leads to the database it was copied from. A cloud
+database is reached through a relay that goes to one address and refuses a
+connection asking for another database there.
+
 ### What is proved, and what is not
 
 The table mixes providers that have answered their real service with one that
