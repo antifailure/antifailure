@@ -963,7 +963,13 @@ func runPhases(
 			run.Egress.BrowserUnwatched = unwatched
 		}
 	}
-	run.Notes = browserNotes(run.Notes, o.BrowserNotes(), o.BrowserUnwatched())
+	// Without counts, as in a quick run or beside a log nobody could read, the notes
+	// are the only place left that says what was not watched.
+	var withCounts []string
+	if run.Egress != nil {
+		withCounts = run.Egress.BrowserUnwatched
+	}
+	run.Notes = browserNotes(run.Notes, o.BrowserNotes(), withCounts)
 
 	finish()
 	return out
