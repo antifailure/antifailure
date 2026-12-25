@@ -107,3 +107,25 @@ func TestCompare_NoFindingHoldsAValueFromAnAddress(t *testing.T) {
 		}
 	}
 }
+
+// Go and Express write the address of a redirect into its body, so a value made
+// for one visit made two equal versions differ on every run.
+func TestCompare_TheBodyOfARedirectIsNotCompared(t *testing.T) {
+	compare := func(base, cand Response) []Finding {
+		return Compare(Input{Probes: []ProbeResult{{Name: "go", Baseline: base, Candidate: cand}}}).Findings
+	}
+	answer := func(status int, location, body string) Response {
+		h := http.Header{}
+		if location != "" {
+			h.Set("Location", location)
+		}
+		return Response{Status: status, Headers: h, Body: []byte(body), Bytes: len(body), ContentType: "text/html"}
+	}
+	require.Empty(t, compare(answer(302, "/in?state=", "to /in?state=a1"), answer(302, "/in?state=", "to /in?state=b2")))
+	require.NotEmpty(t, compare(answer(302, "/in", "x"), answer(302, "/out", "x")), "another address is a difference")
+	require.NotEmpty(t, compare(answer(200, "/in", "one"), answer(200, "/in", "two")), "any other answer is compared")
+	require.NotEmpty(t, compare(answer(300, "", "one"), answer(300, "", "two")), "without an address the body is all there is")
+
+	one := compare(answer(200, "", "same"), answer(302, "/in", "to /in?code=tok3nplanted"))
+	require.Len(t, one, 2, "the status and the address, and not the body")
+}

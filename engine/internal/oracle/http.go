@@ -295,7 +295,9 @@ func compareResponses(
 
 	d.compareStatus(base.Status, cand.Status)
 	d.compareHeaders(base.Headers, cand.Headers)
-	d.compareBodies(base, cand)
+	if !redirects(base) && !redirects(cand) {
+		d.compareBodies(base, cand)
+	}
 
 	sortFindings(d.findings)
 	return d.findings, d.truncated
@@ -471,4 +473,11 @@ func orNone(s string) string {
 		return "(none)"
 	}
 	return s
+}
+
+// redirects reports whether an answer is a redirect with an address. A framework
+// writes that address into the body, with a value made for one visit, so two
+// equal versions would never agree on it. The header is compared instead.
+func redirects(r Response) bool {
+	return r.Status/100 == 3 && r.Headers.Get("Location") != ""
 }
