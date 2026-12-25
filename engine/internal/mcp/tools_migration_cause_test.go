@@ -51,7 +51,7 @@ func TestRehearseMigration_AFailedRunSaysWhatFailedAndWhatToDo(t *testing.T) {
 	detail, _ := errDoc["detail"].(string)
 	t.Logf("error.detail: %s", detail)
 	require.Contains(t, detail, "AF-DB-014", "the cause's code, which a caller can look up")
-	require.Contains(t, detail, "No database branch exists for antifailure-default-d29eb0.",
+	require.Contains(t, detail, "The environment antifailure-default-d29eb0 has no database yet.",
 		"the cause's own sentence")
 	require.Contains(t, detail, "Run 'af up' to create one.", "and what to do about it")
 	require.Equal(t, 1, strings.Count(detail, "AF-DB-014"))
