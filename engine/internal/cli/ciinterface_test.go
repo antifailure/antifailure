@@ -242,3 +242,7 @@ func TestAPageNobodyOpenedIsNeverReadyToMerge(t *testing.T) {
 		}
 	}
 }
+
+func TestWhatTheBrowsersSayIsInTheNotesOnce(t *testing.T) {
+	require.Equal(t, []string{"other", "no exec"}, browserNotes([]string{"no exec", "other", "old runner"}, []string{"no exec"}, []string{"old runner"}))
+}

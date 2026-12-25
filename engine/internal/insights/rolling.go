@@ -283,6 +283,10 @@ func narrowingIn(st Statement) []SchemaChange {
 			old := identAfter(action, "RENAME COLUMN")
 			out = append(out, at(ChangeRenameColumn, table, old, identAfter(action, " TO "), ""))
 
+		case isBareRename(action):
+			old := identAfter(action, "RENAME")
+			out = append(out, at(ChangeRenameColumn, table, old, identAfter(action, " TO "), ""))
+
 		case strings.HasPrefix(action, "RENAME TO"):
 			out = append(out, at(ChangeRenameTable, table, "", identAfter(action, "RENAME TO"), ""))
 
@@ -341,6 +345,16 @@ func isBareAddColumn(action string) bool {
 		return false
 	}
 	return true
+}
+
+// isBareRename recognises `RENAME <name> TO <name>`, the way Alembic and Knex
+// write a column rename. Without it the check took theirs for a migration that
+// only adds things, and never ran.
+func isBareRename(action string) bool {
+	words := strings.Fields(action)
+	// The other forms have a word more, as in RENAME CONSTRAINT a TO b, or one
+	// less, as in RENAME TO b.
+	return len(words) > 3 && words[0] == "RENAME" && words[2] == "TO"
 }
 
 // splitActions cuts the action list of an ALTER TABLE on top level commas.

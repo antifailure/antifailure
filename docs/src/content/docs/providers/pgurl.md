@@ -36,6 +36,9 @@ database per golden and one database per environment on it. A spare box, a
 second instance beside production, or a container on the machine running `af`
 are all fine. Production is not.
 
+Copies on one server are not kept apart from each other: a migration or a service in one
+can reach the others. So keep nothing else on that server.
+
 There is no `project`. A manifest that sets one for `pgurl` is refused at
 validation rather than ignored, because a field that is accepted and never read
 is a field somebody writes and believes.

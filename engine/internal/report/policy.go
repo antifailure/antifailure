@@ -318,6 +318,8 @@ type Finding struct {
 	// chose: a page, a name in a migration, a message of a build or a database.
 	// They are written out as text in a comment, never as markup.
 	FromPage bool `json:"-"`
+	// Setup says that this is a gap in the project's setup, and nothing the change did.
+	Setup bool `json:"setup,omitempty"`
 	// NotChecked says that this finding reports something nobody could look at,
 	// and not something that was looked at and is wrong. The report then never
 	// says ready to merge, at any level.

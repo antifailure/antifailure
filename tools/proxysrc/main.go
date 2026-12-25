@@ -38,6 +38,8 @@ var sources = []string{
 	"pkg/provider/database_route.go",
 	"internal/policy/policy.go",
 	"cmd/af-proxy/main.go",
+	"cmd/af-proxy/browser.go",
+	"cmd/af-proxy/pagecredential.go",
 	"cmd/af-proxy/network_gate.go",
 	"cmd/af-proxy/forward.go",
 	"cmd/af-proxy/dial.go",

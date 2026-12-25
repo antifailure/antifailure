@@ -92,7 +92,11 @@ type Report struct {
 	Loose string `json:"loose,omitempty"`
 	// Changed is where the inspection began, filled in by the engine.
 	Refused []Refusal `json:"-"`
-	Changed []string  `json:"changed,omitempty"`
+	// Unruled are the hosts a page asked for that the egress rules refused without a
+	// rule that names them. A host somebody blocked by name is not here: the page is
+	// meant to work without it, and is judged as it is.
+	Unruled []string `json:"-"`
+	Changed []string `json:"changed,omitempty"`
 }
 
 // Decode reads the field, one finding at a time, so a finding this engine
@@ -304,6 +308,13 @@ func Findings(r *Report, cfg *schema.UI, policy report.Policy) []report.Finding 
 		if r.NoChange {
 			detail += " No file that git tracks differs from the base, so this change did not cause it."
 		}
+		why := withheld(r, f)
+		if why != "" {
+			detail += why
+			if level == report.LevelFail {
+				level = report.LevelWarn
+			}
+		}
 		if len(f.Viewports) > 0 {
 			detail += " Seen on " + strings.Join(f.Viewports, ", ") + "."
 		}
@@ -316,7 +327,7 @@ func Findings(r *Report, cfg *schema.UI, policy report.Policy) []report.Finding 
 		}
 		out = append(out, keep(report.Finding{
 			FromPage: true, Rule: RulePrefix + f.Kind, Level: level, Title: Title(f),
-			Detail: detail, Fix: f.Fix, Count: 1, Where: f.URL,
+			Detail: detail, Fix: f.Fix, Count: 1, Where: f.URL, NotChecked: why != "",
 		})...)
 	}
 	return out

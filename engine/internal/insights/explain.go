@@ -63,8 +63,11 @@ func (f Full) Explain() string {
 func (r Rehearsal) Explain() string {
 	var sb strings.Builder
 	b := &sb
-	if r.Failed {
+	switch {
+	case r.Broke():
 		fmt.Fprintf(b, "The migrations did not apply:\n  %s\n\n", r.Error)
+	case r.Failed:
+		fmt.Fprintf(b, "The migrations were not checked:\n  %s\n\n", r.Error)
 	}
 
 	if len(r.Pending) == 0 && !r.Failed {
