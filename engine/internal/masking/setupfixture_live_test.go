@@ -415,10 +415,10 @@ func TestSetupFixture_MaskingRunsAndReplacesValues(t *testing.T) {
 	require.Zero(t, queryCount(t, conn,
 		`SELECT count(*) FROM mcp_oauth_tokens t WHERE t.code_hash IS NOT NULL AND NOT EXISTS (SELECT 1 FROM mcp_oauth_codes c WHERE c.hash = t.code_hash)`),
 		"a token points at a code that is not there")
-	// The draft empties mcp_oauth_tokens.code_hash (nothing recognised it), so
-	// the link is NULL rather than dangling. That is what the draft said to do,
-	// and the foreign key allows it.
-	require.Equal(t, int64(5), queryCount(t, conn, `SELECT count(*) FROM mcp_oauth_tokens WHERE code_hash IS NULL`))
+	// mcp_oauth_tokens.code_hash accepts NULL and references a hash the draft
+	// preserves, so it holds that same value and keeps it. It used to be emptied,
+	// and every token lost its code for nothing.
+	require.Equal(t, int64(5), queryCount(t, conn, `SELECT count(*) FROM mcp_oauth_tokens JOIN mcp_oauth_codes ON mcp_oauth_codes.hash = mcp_oauth_tokens.code_hash`))
 	require.Equal(t, hashesBefore, snapshotColumn(t, conn, "mcp_oauth_codes", "hash", "hash"), "the preserved hashes changed")
 	require.Equal(t, accountsBefore, snapshotColumn(t, conn, "maker_accounts", "id", "id"), "the preserved account ids changed")
 	require.Zero(t, queryCount(t, conn, `SELECT count(*) FROM spend_snapshots WHERE source <> 'azure'`))

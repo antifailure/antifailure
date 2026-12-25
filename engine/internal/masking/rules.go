@@ -1465,6 +1465,12 @@ func adaptToReferences(a Assignment) Assignment {
 		"or a secret is never kept for you. Either make each constraint ON UPDATE CASCADE on the source so the rows pointing "+
 		"at it follow the new value, exclude the rows, or decide the column is safe with a preserve rule of your own",
 		a.Table.Name+"."+a.Column.Name, a.Transform, list)
+	if a.unknown {
+		a.Problem = fmt.Sprintf("no rule names %s, so it is replaced, and these foreign keys reference it without ON UPDATE CASCADE: %s. "+
+			"The database refuses that update, so the run would stop partway. Text is never kept for you. If it is an identifier that says nothing about a person, keep it: "+
+			"'af mask decide %s.%s preserve --why \"...\"'. Otherwise make each constraint ON UPDATE CASCADE on the source",
+			a.Table.Name+"."+a.Column.Name, list, a.Table, a.Column.Name)
+	}
 	a.refusal = &referenceRefusal{problem: a.Problem, refs: blocking}
 	return a
 }
