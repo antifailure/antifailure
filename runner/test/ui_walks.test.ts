@@ -5,6 +5,7 @@ import { chromium, type Browser } from 'playwright';
 import { Watch } from '../src/ui/watch.ts';
 import { mapFlows, type FlowMap, type FlowState, type Transition } from '../src/ui/map.ts';
 import { changedStates, endlessWalks, everyWalk, takeWalks, walkName } from '../src/ui/walks.ts';
+import { steady } from './fixtures/steady.ts';
 
 const state = (id: string): FlowState => ({ id, place: `/${id}`, url: `http://x/${id}`, title: id, path: [], start: 'http://x/a' });
 const go = (from: string, to: string, more: Partial<Transition> = {}): Transition => ({ from, to, action: { kind: 'follow', name: to, nth: 0 }, result: 'moved', ...more });
@@ -65,7 +66,7 @@ before(async () => {
 after(async () => { await browser.close(); server.closeAllConnections(); server.close(); });
 
 test('a change that works and breaks something three steps away', async () => {
-  const open = async () => { const c = await browser.newContext(); const pw = await c.newPage(); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() }; };
+  const open = async () => { const c = await browser.newContext(); const pw = steady(await c.newPage()); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() }; };
   const run = async (base: string) => {
     const map = await mapFlows({ open, starts: [`${url}${base}/`], seed: 's' });
     return takeWalks({ open, map, changed: [`${base}/team`], seed: 's', known: new Set(), maxMs: 100_000, maxWalks: 24 });

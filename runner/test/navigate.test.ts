@@ -5,6 +5,7 @@ import {
   isNetworkChanged,
   retryNetworkChange,
 } from '../src/navigate.ts';
+import { steady } from './fixtures/steady.ts';
 
 const NETWORK_ERROR = new Error('page.goto: net::ERR_NETWORK_CHANGED at http://127.0.0.1:1/');
 
@@ -95,4 +96,18 @@ test('retryNetworkChange succeeds on the first try with one call and no pause', 
   assert.equal(value, 'done');
   assert.equal(calls, 1);
   assert.deepEqual(pauses, []);
+});
+
+test('a page the tests open is loaded again when the network changed, and only then', async () => {
+  const page = (error: Error) => {
+    let asked = 0;
+    const pw = steady({ goto: async () => { if (++asked === 1) throw error; return null; } } as never);
+    return { load: () => pw.goto('http://x/'), asked: () => asked };
+  };
+  const changed = page(NETWORK_ERROR);
+  await changed.load();
+  assert.equal(changed.asked(), 2);
+  const refused = page(new Error('page.goto: net::ERR_CONNECTION_REFUSED'));
+  await assert.rejects(refused.load(), /ERR_CONNECTION_REFUSED/);
+  assert.equal(refused.asked(), 1);
 });

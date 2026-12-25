@@ -7,6 +7,7 @@ import { find } from '../src/ui/control.ts';
 import { judgeUnderFailure, runCondition, type NetworkCondition, type PageState } from '../src/ui/conditions.ts';
 import { newLines, saysEmpty, saysFailure, saysLoading, saysSuccess } from '../src/ui/words.ts';
 import { probe } from '../src/ui/probe.ts';
+import { steady } from './fixtures/steady.ts';
 
 let browser: Browser;
 let broken: DefectApp;
@@ -16,7 +17,7 @@ after(async () => { await Promise.all([browser.close(), broken.close(), healthy.
 
 const open = async () => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-  const pw = await context.newPage();
+  const pw = steady(await context.newPage());
   const watch = await Watch.attach(context, pw);
   return { pw, watch, close: () => context.close() };
 };

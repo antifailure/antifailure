@@ -5,6 +5,7 @@ import { onPhones, use } from '../src/ui/use.ts';
 import { mapFlows } from '../src/ui/map.ts';
 import { sweep } from '../src/ui/sweep.ts';
 import { Watch } from '../src/ui/watch.ts';
+import { steady } from './fixtures/steady.ts';
 
 let browser: Browser;
 before(async () => { browser = await chromium.launch(); });
@@ -19,7 +20,7 @@ async function on(html: string) {
   const open = async (o: { viewport?: typeof LAPTOP } = {}) => {
     const v = o.viewport ?? LAPTOP;
     const c = await browser.newContext({ viewport: { width: v.width, height: v.height }, isMobile: v.mobile, hasTouch: v.mobile });
-    const pw = await c.newPage();
+    const pw = steady(await c.newPage());
     await pw.route('http://app.test/**', async (r) => { const u = new URL(r.request().url()); if (u.pathname.startsWith('/did/')) { touched.push(u.pathname.slice(5)); await r.fulfill({ body: '' }); return; } await r.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"></head><body>${html}<script>const did=x=>fetch('/did/'+x)</script></body></html>` }); });
     return { pw, watch: await Watch.attach(c, pw), close: () => c.close() };
   };
@@ -81,7 +82,7 @@ test('a button is judged by every name it has, by every check, and what was left
   const more = `<button title="Delete project" onclick="did('title')">Go</button><button aria-label="Next" onclick="did('icon')"><svg width="20" height="20"><title>Remove row</title></svg></button><button onclick="did('plain');o.textContent='It was kept for you.'">Keep</button><p id="o"></p>`;
   const r = await on(more); assert.deepEqual(r.touched, ['plain']);
   const swept: string[] = []; const c = await browser.newContext();
-  const open = async () => { const pw = await c.newPage(); await pw.route('http://app.test/**', async (q) => { const u = new URL(q.request().url()); if (u.pathname.startsWith('/did/')) swept.push(u.pathname.slice(5)); await q.fulfill({ contentType: 'text/html', body: `<!doctype html><body>${more}<script>const did=x=>fetch('/did/'+x)</script>` }); }); return { pw, watch: await Watch.attach(c, pw), close: () => pw.close() }; };
+  const open = async () => { const pw = steady(await c.newPage()); await pw.route('http://app.test/**', async (q) => { const u = new URL(q.request().url()); if (u.pathname.startsWith('/did/')) swept.push(u.pathname.slice(5)); await q.fulfill({ contentType: 'text/html', body: `<!doctype html><body>${more}<script>const did=x=>fetch('/did/'+x)</script>` }); }); return { pw, watch: await Watch.attach(c, pw), close: () => pw.close() }; };
   try {
     await sweep({ open, url: 'http://app.test/', seed: 's' });
     const map = await mapFlows({ open, starts: ['http://app.test/'], seed: 's', maxMs: 30_000 });

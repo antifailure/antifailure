@@ -6,13 +6,14 @@ import { Watch } from '../src/ui/watch.ts';
 import { probe } from '../src/ui/probe.ts';
 import { drawUser, MIX, population } from '../src/ui/population.ts';
 import type { OpenOptions } from '../src/ui/types.ts';
+import { steady } from './fixtures/steady.ts';
 
 let browser: Browser; let broken: DefectApp; let healthy: DefectApp;
 before(async () => { [browser, broken, healthy] = await Promise.all([chromium.launch(), startDefectApp(['double-submit', 'overflow', 'crash']), startDefectApp([])]); });
 after(async () => { await Promise.all([browser.close(), broken.close(), healthy.close()]); });
 const open = async (o: OpenOptions) => {
   const c = await browser.newContext({ viewport: { width: o.viewport.width, height: o.viewport.height }, isMobile: o.viewport.mobile, hasTouch: o.viewport.mobile, ...(o.colorScheme ? { colorScheme: o.colorScheme } : {}), ...(o.reducedMotion ? { reducedMotion: o.reducedMotion } : {}) });
-  const pw = await c.newPage(); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() };
+  const pw = steady(await c.newPage()); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() };
 };
 const crowd = (app: DefectApp, users = 12) => population({ open, starts: ['double-submit', 'overflow', 'crash'].map((p) => `${app.url}/${p}`), seed: 'crowd', users, steps: 4, inspect: (pw, touch) => probe(pw, { touch }) });
 

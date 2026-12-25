@@ -4,6 +4,7 @@ import { chromium, type Browser } from 'playwright';
 import { habits } from '../src/ui/habits.ts';
 import { sense } from '../src/ui/sense.ts';
 import { Watch } from '../src/ui/watch.ts';
+import { steady } from './fixtures/steady.ts';
 
 // Small pages of my own for the rules the hard fixture has no page for. Each has
 // a neighbour that does the same thing properly.
@@ -15,7 +16,7 @@ const PHONE = { name: 'phone', width: 390, height: 844, mobile: true };
 async function on(check: typeof habits | typeof sense, body: string, api: (path: string, method: string, data: string) => string = () => '{}'): Promise<string[]> {
   const open = async (o: { viewport?: typeof PHONE } = {}) => {
     const v = o.viewport; const c = await browser.newContext(v ? { viewport: { width: v.width, height: v.height }, isMobile: true, hasTouch: true } : {}); c.setDefaultTimeout(4_000);
-    const pw = await c.newPage(); const said: string[] = [];
+    const pw = steady(await c.newPage()); const said: string[] = [];
     await pw.route('http://app.test/**', (r) => { const u = new URL(r.request().url()); return u.pathname.startsWith('/api') ? r.fulfill({ contentType: 'application/json', body: api(u.pathname + u.search, r.request().method(), said.join() + (r.request().postData() ?? '')) }).then(() => { said.push(r.request().postData() ?? ''); }) : r.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>x</title><meta name="viewport" content="width=device-width"></head><body><main tabindex="-1">${body}</main></body></html>` }); });
     return { pw, watch: await Watch.attach(c, pw), close: () => c.close() };
   };

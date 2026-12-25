@@ -5,11 +5,12 @@ import { startDefectApp, DEFECTS, type DefectApp } from './fixtures/uidefects/se
 import { Watch } from '../src/ui/watch.ts';
 import { repeated, sweep } from '../src/ui/sweep.ts';
 import { rate, wilson } from '../src/ui/stats.ts';
+import { steady } from './fixtures/steady.ts';
 
 let browser: Browser; let broken: DefectApp; let healthy: DefectApp;
 before(async () => { [browser, broken, healthy] = await Promise.all([chromium.launch(), startDefectApp(), startDefectApp([])]); });
 after(async () => { await Promise.all([browser.close(), broken.close(), healthy.close()]); });
-const open = async () => { const c = await browser.newContext(); const pw = await c.newPage(); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() }; };
+const open = async () => { const c = await browser.newContext(); const pw = steady(await c.newPage()); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() }; };
 const kinds = (r: { observations: readonly { kind: string }[] }) => r.observations.map((o) => o.kind);
 
 describe('pressing everything in a hurry', { concurrency: 3 }, () => {
