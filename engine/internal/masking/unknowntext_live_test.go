@@ -124,10 +124,10 @@ CREATE UNIQUE INDEX ON u (a, b); CREATE UNIQUE INDEX ON u (lower(c)); CREATE IND
 	require.Equal(t, map[string]bool{"a": true, "b": true, "c": true, "d": false, "e": false}, got)
 }
 
-// A row that sits in an inheriting table is read through its parent and not reached by
-// the parent's update, without an error, and the table was reported as masked with the
-// row still real.
-func TestApply_ARowTheUpdateDoesNotReachStopsTheRun(t *testing.T) {
+// A row that sits in an inheriting table is read through its parent. Without a key it
+// was not reached by the parent's update, and stayed real. It is addressed by the table
+// it sits in now.
+func TestApply_ARowInAnInheritingTableIsMaskedThroughItsParent(t *testing.T) {
 	conn, done := openLiveDatabase(t, `CREATE TABLE swallowed (id int NOT NULL, word text NOT NULL);
 INSERT INTO swallowed SELECT i, 'Zanzibar ' || i FROM generate_series(1, 5) i;
 CREATE TABLE swallowed_more () INHERITS (swallowed);
@@ -147,10 +147,11 @@ INSERT INTO swallowed_more SELECT i, 'Zanzibar ' || i FROM generate_series(6, 9)
 	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New()})
 	require.NoError(t, err)
 	_, err = exec.Apply(ctx, conn, masking.BuildPlan(mine, rs.Assign(mine), "test"))
-	require.ErrorContains(t, err, "public.swallowed was read and its update changed no row")
-	require.ErrorContains(t, err, "INHERITS")
-	require.ErrorContains(t, err, "DROP RULE")
-	require.NotContains(t, err.Error(), "Zanzibar")
+	require.NoError(t, err)
+	var rows, real int
+	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE word LIKE 'Zanzibar%') FROM swallowed`).Scan(&rows, &real))
+	require.Equal(t, 9, rows)
+	require.Zero(t, real, "rows of the inheriting table kept what production had")
 }
 
 func TestReadCatalog_KnowsAConstraintNobodyValidated(t *testing.T) {

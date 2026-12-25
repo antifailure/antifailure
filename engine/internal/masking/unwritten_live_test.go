@@ -92,6 +92,7 @@ ALTER TABLE ledger ENABLE ALWAYS RULE ledger_is_append_only;
 	require.Error(t, err, "a run whose statements changed no row stops with an error")
 	require.Contains(t, err.Error(), "public.ledger")
 	require.Contains(t, err.Error(), "changed no row")
+	require.Contains(t, err.Error(), "DROP RULE", "what to do about it")
 	require.NotContains(t, err.Error(), "Real Name", "the refusal quotes a value")
 	require.EqualValues(t, 20, queryOne(t, conn, `SELECT count(*) FROM ledger WHERE full_name LIKE 'Real Name%'`))
 }

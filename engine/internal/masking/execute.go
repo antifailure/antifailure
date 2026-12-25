@@ -629,16 +629,14 @@ func (e *Executor) writeChunk(ctx context.Context, tx pgx.Tx, tp TablePlan, batc
 		}
 		// Each statement addresses one row that was read a moment ago on this
 		// transaction, and Postgres reports no error when it changes nothing: a row
-		// security policy, a rule that acts instead of the update, or a row that sits
-		// in a table inheriting from this one. The row still holds its real values,
-		// and counting it as masked is how that went unseen.
+		// security policy, or a rule that acts instead of the update. The row still
+		// holds its real values, and counting it as masked is how that went unseen.
 		if tag.RowsAffected() == 0 {
 			_ = br.Close()
 			return nil, fmt.Errorf("masking: a row of %s was read and its update changed no row, so its real values would stay and the run stops. "+
-				"Three things do this. If a row security policy lets this role read a row it may not update, run masking as the table's owner, or "+
-				"as a role the policy does not apply to. If the table has INHERITS, or others inherit from it, keep its rows out of the copy for "+
-				"now, or end the inheritance on the source (ALTER TABLE ... NO INHERIT ...). If it has a rewrite rule for UPDATE that this role "+
-				"cannot switch off, drop that rule (DROP RULE)", tp.Table)
+				"Two things do this. If a row security policy lets this role read a row it may not update, run masking as the table's owner, or "+
+				"as a role the policy does not apply to. If the table has a rewrite rule for UPDATE that this role cannot switch off, drop that "+
+				"rule (DROP RULE)", tp.Table)
 		}
 	}
 	if err := br.Close(); err != nil {
