@@ -29216,7 +29216,8 @@ echo "checking build $ID"
 ` + "`" + "`" + "`" + `
 
 To check an older build, set ` + "`" + `ID` + "`" + ` yourself to the id from the releases page, with
-the ` + "`" + `build-` + "`" + ` prefix removed. The newest three builds are listed there. An archive
+the ` + "`" + `build-` + "`" + ` prefix removed. The newest three builds and the last one of each of the
+last seven days are listed there. An archive
 kept from a release numbered before builds existed, such as ` + "`" + `1.10.0` + "`" + `, is checked
 the same way.
 
@@ -32076,7 +32077,8 @@ newest build, or set it to a build id to pin:
     version: build-20261212-153045-1a2b3c4
 ` + "`" + "`" + "`" + `
 
-Only the newest three builds stay available, plus any that is pinned, so a pin to
+Only the newest three builds and the last one of each of the last seven days stay
+available, plus any that is pinned, so a pin to
 a build stops working once three newer ones exist. Leave the version empty unless
 something needs one exact build.
 
@@ -32117,7 +32119,8 @@ before you roll back across them.
 
 ## Retention and pinning
 
-The workflow keeps the newest three builds, plus any build that is pinned. A build
+The workflow keeps the newest three builds and the last one of each of the last
+seven days, plus any build that is pinned. A build
 is pinned in one of two ways:
 
 - It is the current latest build.
@@ -32131,7 +32134,7 @@ git push origin "keep/<build id>"
 ` + "`" + "`" + "`" + `
 
 Pruning deletes a build's release and its ` + "`" + `build-` + "`" + ` tag once it is outside the
-newest three and is not pinned. Tags that do not start with ` + "`" + `build-` + "`" + ` are never
+newest three, is not the last one of a day in the last seven, and is not pinned. Tags that do not start with ` + "`" + `build-` + "`" + ` are never
 touched. The releases numbered ` + "`" + `v0.1.0` + "`" + ` to ` + "`" + `v1.10.0` + "`" + `, from before builds existed,
 were removed on 2026-12-22; their git tags remain.
 
