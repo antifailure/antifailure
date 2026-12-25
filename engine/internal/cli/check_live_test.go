@@ -109,6 +109,14 @@ func newShop(t *testing.T) *shop {
 	}
 	runner, err := filepath.Abs(filepath.Join("..", "..", "..", "runner", "src", "main.ts"))
 	require.NoError(t, err)
+	// Without its packages the runner cannot start, and every run here would end
+	// with no answer.
+	if _, err := os.Stat(filepath.Join(filepath.Dir(runner), "..", "node_modules")); err != nil {
+		if os.Getenv("AF_REQUIRE_RUNNER") != "" {
+			t.Fatal("the runner has no packages: run npm ci in runner")
+		}
+		t.Skip("skipped: the runner has no packages; set AF_REQUIRE_RUNNER to make this a failure")
+	}
 	s := &shop{t: t, dir: t.TempDir(), runner: runner}
 	s.git("init", "-q", "-b", "main")
 	// A name of its own, so that no copy made by another test is reused here.
