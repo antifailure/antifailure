@@ -777,6 +777,10 @@ type Delivery struct {
 	// Body is the start of the response, which is where an application puts
 	// the reason it rejected an event.
 	Body string
+	// RedirectsTo is where a 3xx leads: a path of the application's own without
+	// its parameters, or words for an address that is not shown. Empty for any
+	// other answer.
+	RedirectsTo string
 	// Duration is how long the application took.
 	Duration time.Duration
 }
@@ -823,10 +827,11 @@ func (r *Runtime) Request(
 	return r.requestTo(ctx, target, method, path, body, headers, timeout)
 }
 
-// requestTo sends the request, and a redirect is its answer. The real senders
-// say the same: Stripe counts a 3xx as a failed delivery and Vercel does not
-// follow one from a cron. The body and the headers are also signed for this
-// address, so no other gets them.
+// requestTo sends the request, and a redirect is its answer, because the body and
+// the headers are signed for this address and the application would choose who
+// else gets them. Senders differ in production: Stripe counts a redirect as a
+// failed delivery, Vercel does not follow one from a cron, and Slack follows a
+// 301 or a 302.
 func (r *Runtime) requestTo(
 	ctx context.Context, target provider.RunningService, method, path string, body []byte,
 	headers map[string]string, timeout time.Duration,
@@ -838,6 +843,7 @@ func (r *Runtime) requestTo(
 	started := r.clock.Now()
 	req, err := http.NewRequestWithContext(ctx, method, target.URL+path, bytes.NewReader(body))
 	if err != nil {
+		err = airgap.NoAnswer(err)
 		return Delivery{}, aferrors.Wrap(err, aferrors.AFNET012,
 			"service", target.Name, "detail", err.Error())
 	}
@@ -854,6 +860,14 @@ func (r *Runtime) requestTo(
 			"service", target.Name, "detail", err.Error())
 	}
 	defer func() { _ = resp.Body.Close() }()
+
+	if to := redirectsTo(resp); to != "" {
+		// Without the body: a framework writes the whole address into it.
+		return Delivery{
+			Service: target.Name, URL: target.URL + path, Status: resp.StatusCode,
+			RedirectsTo: to, Duration: r.clock.Since(started),
+		}, nil
+	}
 
 	// Bounded, because the interesting part of a rejection is the first line
 	// and an application that answers with a whole HTML page should not fill

@@ -215,6 +215,8 @@ type CronRun struct {
 	Status   int     `json:"status"`
 	Body     string  `json:"body,omitempty"`
 	Duration string  `json:"duration"`
+	// RedirectsTo is where a 3xx leads. See local.Delivery.
+	RedirectsTo string `json:"redirects_to,omitempty"`
 }
 
 // Crons lists the manifest's scheduled routes in declaration order.
@@ -321,7 +323,7 @@ func (o *Orchestrator) fireWith(ctx context.Context, job CronJob, requester cron
 			"detail", err.Error())
 	}
 	return CronRun{Job: job, URL: d.URL, Status: d.Status,
-		Body:     o.opts.Redactor.String(d.Body),
+		Body: o.opts.Redactor.String(d.Body), RedirectsTo: d.RedirectsTo,
 		Duration: d.Duration.Round(time.Millisecond).String()}, nil
 }
 
@@ -332,12 +334,14 @@ func (o *Orchestrator) fireWith(ctx context.Context, job CronJob, requester cron
 // status any 2xx passes: a 401 from a route that rejects the secret is the
 // finding this exists to produce.
 func JudgeCronRun(run CronRun, expectStatus int, expectBody string) string {
+	redirect := local.RedirectWords(run.RedirectsTo, run.Job.Path, "health_path",
+		"Vercel does not follow a redirect from a cron")
 	var problems []string
 	switch {
 	case expectStatus != 0 && run.Status != expectStatus:
-		problems = append(problems, fmt.Sprintf("expected status %d, got %d", expectStatus, run.Status))
+		problems = append(problems, fmt.Sprintf("expected status %d, got %d%s", expectStatus, run.Status, redirect))
 	case expectStatus == 0 && (run.Status < 200 || run.Status > 299):
-		problems = append(problems, fmt.Sprintf("expected a 2xx, got %d", run.Status))
+		problems = append(problems, fmt.Sprintf("expected a 2xx, got %d%s", run.Status, redirect))
 	}
 	if expectBody != "" && !strings.Contains(run.Body, expectBody) {
 		problems = append(problems, fmt.Sprintf("the response does not contain %q", expectBody))

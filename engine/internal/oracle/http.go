@@ -178,7 +178,7 @@ func (d *Driver) Send(ctx context.Context, baseURL string, p Probe) Response {
 	}
 	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
-		return Response{Err: err.Error()}
+		return Response{Err: airgap.NoAnswer(err).Error()}
 	}
 	for k, v := range p.Headers {
 		req.Header.Set(k, v)
@@ -208,7 +208,7 @@ func (d *Driver) Send(ctx context.Context, baseURL string, p Probe) Response {
 		out.Headers.Set("Location", leadsTo(baseURL, at))
 	}
 	if readErr != nil {
-		out.Err = "reading the response body: " + readErr.Error()
+		out.Err = "reading the response body: " + airgap.NoAnswer(readErr).Error()
 	}
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
 		if media, _, mErr := mime.ParseMediaType(ct); mErr == nil {
