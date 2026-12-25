@@ -14655,7 +14655,8 @@ the middle of it.
 ## Expectations
 
 The rules are the browser ones, with one piece of advice that matters more
-here. A quoted sentence is required on the screen character for character:
+here. Text in quotes is required on the screen character for character, a whole
+sentence or a part of one:
 
 ` + "`" + "`" + "`" + `yaml
 expect:
@@ -15080,8 +15081,26 @@ expect:
 ` + "`" + "`" + "`" + `
 
 The page must then show that text exactly, apart from upper case and extra spaces. If it
-is missing, the workflow fails. An ordinary line that is unclear ends as ` + "`" + `unverified` + "`" + `.
-That does not fail the run unless every workflow ends that way.
+is missing, the workflow fails and says what stands there instead. You can also quote
+only the part that has to be exact:
+
+` + "`" + "`" + "`" + `yaml
+expect:
+  - 'The basket shows "Total 12.00"'
+` + "`" + "`" + "`" + `
+
+Text in quotes is not found inside a longer word or number: ` + "`" + `12.00` + "`" + ` is not in ` + "`" + `112.00` + "`" + `,
+and ` + "`" + `paid` + "`" + ` is not in ` + "`" + `unpaid` + "`" + `.
+
+` + "`" + `expect` + "`" + ` confirms what is there. A line that says what should be missing, such as
+` + "`" + `The page does not show "Payment failed"` + "`" + `, is unclear, so quote what the page shows
+instead. The same goes for text somebody typed into a field.
+
+A number without quotes has to be on the page too, however the page writes it: ` + "`" + `1200` + "`" + ` is
+found as ` + "`" + `1,200` + "`" + ` or ` + "`" + `$1,200.00` + "`" + `. If it is not there, the line is unclear.
+
+An ordinary line that is unclear ends as ` + "`" + `unverified` + "`" + `. That does not fail the run unless
+every workflow ends that way.
 
 ## Sign in as more than one person
 
