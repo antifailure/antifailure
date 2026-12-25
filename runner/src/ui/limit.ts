@@ -87,11 +87,18 @@ function follow(context: BrowserContext): void {
   context.on('page', watch);
 }
 /** heldAgainst is the address of the page that is to blame. A page and the tab it
- *  opened run in one process, so a tab that freezes takes the healthy page beside it
- *  along. That one answered until the tab came, so it is the newest that is named. */
+ *  opened run in one process, so a tab that freezes as it opens takes the healthy page
+ *  beside it along. A tab that was read to its end is well, and is not named. */
 function heldAgainst(page: Page): string {
-  const newest = asked.get(page.context())?.url ?? page.context().pages().at(-1)?.url() ?? '';
+  const newest = asked.get(page.context())?.url ?? '';
   return /^https?:/.test(newest) ? newest : page.url();
+}
+/** goneBefore is what an answer to a question asked now will prove: that a tab which is
+ *  closed already has let go of the process. */
+function goneBefore(page: Page | undefined): () => void {
+  const context = page?.context(); const last = context && asked.get(context);
+  if (!context || !last?.page?.isClosed()) return () => undefined;
+  return () => { if (asked.get(context) === last) asked.delete(context); };
 }
 /** fellSilent remembers it once, here, because the callers cannot be relied on:
  *  many take a question that failed for a page that has moved on. */
@@ -158,10 +165,11 @@ function limitMethods(kind: string, one: object | null | undefined): void {
       // What answers at once, a locator or an address, is handed back as it is.
       if (!(got instanceof Promise)) return got;
       const page = pageOf(this, kind);
+      const released = goneBefore(page);
       const named = args.map((a) => (a !== null && typeof a === 'object' ? (a as { timeout?: unknown }).timeout : undefined)).find((t): t is number => typeof t === 'number' && t > 0);
       const ms = named !== undefined ? named + GRACE : page && quiet.has(page) ? silent : patience;
       return answerWithin(`${kind}.${name}`, ms, got).then(
-        (v) => { if (page) spokeAgain(page); return v as unknown; },
+        (v) => { released(); if (page) spokeAgain(page); return v as unknown; },
         (e: unknown) => {
           if (page && e instanceof PageSilent) {
             fellSilent(page);
