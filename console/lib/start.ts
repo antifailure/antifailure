@@ -232,9 +232,9 @@ export function guideFor(path: Path, origin: string, installUrl: string | null |
             note: "Prints a short code and opens a browser. Approve it here while you are signed in. The credential goes into your machine's credential store, so there is no secret to copy.",
           },
           {
-            value: "af up",
-            said: "af up copied to the clipboard",
-            note: "Run this in your project folder. If it has no antifailure.yaml yet, run af init first, which writes one from what it finds in the repository.",
+            value: "af setup",
+            said: "af setup copied to the clipboard",
+            note: "Run this in your project folder. It writes antifailure.yaml from your repository, starts an environment and runs your first test.",
           },
         ],
         permissions:

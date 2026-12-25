@@ -20243,6 +20243,8 @@ it detected, such as a port. An unknown id is refused, with a list of the valid
 ones. Services that share one directory are treated as one service, unless a
 single file such as a compose file declares them separately.
 
+New here? Run 'af setup'. It does this step and the rest of the first run.
+
 ` + "`" + "`" + "`" + `
 af init [flags]
 ` + "`" + "`" + "`" + `
@@ -21421,6 +21423,8 @@ af runner check
 
 Install the runner and its browser.
 
+'af setup' does this step for you.
+
 ` + "`" + "`" + "`" + `
 af runner install [flags]
 ` + "`" + "`" + "`" + `
@@ -21561,6 +21565,8 @@ the command that does check it. A warning does not stop the next command.
 
 Exits 0 when nothing is broken, even if steps are left to do. Exits 3 when a
 step is broken and must be fixed first.
+
+New here? Run 'af setup'. It does the whole first run.
 
 ` + "`" + "`" + "`" + `
 af start
@@ -24655,7 +24661,7 @@ The comparison with the base branch measured nothing: {detail}
 
 No antifailure.yaml was found in {path} or any parent directory.
 
-**What to do.** Run 'af init' in the repository root to create one.
+**What to do.** Run 'af setup' in the repository root. It creates one and does the rest of the first run.
 
 | | |
 | --- | --- |
@@ -26935,7 +26941,12 @@ held and for how long. It also reports lint warnings based on production's table
 sizes. It returns a ` + "`" + `run_id` + "`" + `.
 
 ` + "`" + `repository_file` + "`" + ` records which migration the run is about. It does not choose
-what runs. Every pending migration is tested, in order.
+what runs. Every pending migration is tested, in order. The result says how many
+were read and in which folder.
+
+The server reads ` + "`" + `antifailure.yaml` + "`" + ` once, when it starts. If the file has changed
+since, the result is ` + "`" + `INCONCLUSIVE` + "`" + `, or ` + "`" + `FAIL` + "`" + ` when a fault was found. Restart the
+server, then run it again.
 
 ### ` + "`" + `inspect_egress_firewall` + "`" + `
 
@@ -27174,6 +27185,13 @@ looked and the ones that did not. You can filter by family, level and location.
 | ` + "`" + `INCONCLUSIVE` + "`" + ` | Nothing at level ` + "`" + `fail` + "`" + `, but some families did not look, or files differ from the commit. |
 | ` + "`" + `PASS` + "`" + ` | Every family you asked about looked at this commit and found nothing at level ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `NOT CHECKED` + "`" + ` | No run looked at this commit. This is not a pass. |
+
+With a ` + "`" + `run_id` + "`" + ` of an earlier commit you still get the findings of that run. The
+result names the commit they are about and is never a ` + "`" + `PASS` + "`" + `. The same is true
+when git cannot say which commit is checked out.
+
+When files differ from the commit, the result names up to five of them. Commit
+or remove what ` + "`" + `git status` + "`" + ` lists, then run the check again.
 
 When ` + "`" + `antifailure.yaml` + "`" + ` sets a rule to ` + "`" + `ignore` + "`" + `, its findings are counted under
 ` + "`" + `turned_off` + "`" + ` and do not change the verdict.

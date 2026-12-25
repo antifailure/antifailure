@@ -3,6 +3,7 @@ package mcp
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
@@ -38,6 +39,9 @@ func refineLockFault(f *Fault) *Fault {
 	}
 }
 
+// ownCommand is a command of this program, which is all that takes the lock.
+var ownCommand = regexp.MustCompile(`^af( [a-z][a-z0-9-]{0,20}){1,3}$`)
+
 // describeHolder renders the lock refusal in the command line's words, the
 // code, the catalog sentence, the next step and the link, through the same
 // explainCause every other catalogued cause goes through, with the holder's
@@ -51,8 +55,8 @@ func describeHolder(coded *aferrors.Error) string {
 	var b strings.Builder
 	b.WriteString("This call was refused rather than allowed to run against a branch " +
 		"another process is using, so it says nothing about the change.")
-	if command := strings.TrimSpace(coded.Fields["command"]); command != "" {
-		fmt.Fprintf(&b, " That process is running %q.", safeText(command, 120))
+	if command := strings.TrimSpace(coded.Fields["command"]); ownCommand.MatchString(command) {
+		fmt.Fprintf(&b, " That process is running %q.", command)
 	}
 	b.WriteString(" ")
 	b.WriteString(explainCause(coded))

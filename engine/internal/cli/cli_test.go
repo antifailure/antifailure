@@ -242,7 +242,7 @@ func TestRoot_NoArgumentsPrintsHelp(t *testing.T) {
 	t.Parallel()
 	got := runCLI(t, t.TempDir(), nil)
 	require.Zero(t, got.code, "af with no arguments is how people find out what it does")
-	require.Contains(t, got.stdout, "af init")
+	require.Contains(t, got.stdout, "af setup")
 	require.Contains(t, got.stdout, "af up")
 }
 
@@ -326,7 +326,7 @@ func TestError_RenderingCarriesTheCodeCauseAndNextStep(t *testing.T) {
 	require.Contains(t, got.stderr, "AF-MAN-001")
 	require.Contains(t, got.stderr, "No antifailure.yaml was found")
 	require.Contains(t, got.stderr, "Next:")
-	require.Contains(t, got.stderr, "af init")
+	require.Contains(t, got.stderr, "af setup")
 	require.Contains(t, got.stderr, "https://antifailure.dev/docs/")
 }
 

@@ -161,6 +161,9 @@ treated the same way.
 		if long := strings.TrimSpace(c.Long); long != "" && long != strings.TrimSpace(c.Short) {
 			fmt.Fprintf(&b, "%s\n\n", long)
 		}
+		if note := cli.NoteOf(c); note != "" {
+			fmt.Fprintf(&b, "%s\n\n", note)
+		}
 		fmt.Fprintf(&b, "```\n%s\n```\n\n", strings.TrimSpace(c.UseLine()))
 
 		// The example goes on the page for the same reason it goes in the
