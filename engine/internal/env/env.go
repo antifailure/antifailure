@@ -214,6 +214,8 @@ type Orchestrator struct {
 	opts     Options
 	envID    string
 	progress func(string)
+	// change is what ReadChange read, nil until it is called.
+	change *extent
 	// readDecisions reads the egress log. Nil in production, where Decisions is
 	// used; the tests set it to feed markSynthesized a log or a read failure.
 	readDecisions func(ctx context.Context, limit int) ([]local.Decision, error)
