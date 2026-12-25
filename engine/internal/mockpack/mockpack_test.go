@@ -261,6 +261,12 @@ func TestSkeleton_IsAPackSomebodyCanPaste(t *testing.T) {
 	require.Equal(t, "POST", pack.Routes[0].Method)
 }
 
+func TestSkeletonOfAPathWithAQuoteStillParses(t *testing.T) {
+	p, err := mockpack.Parse([]byte(mockpack.Skeleton("api.example.com", "get", `/v1/a"b&c`)))
+	require.NoError(t, err)
+	require.Equal(t, `/v1/a"b&c`, p.Routes[0].Path)
+}
+
 func decodeField(t *testing.T, body []byte, field string) string {
 	t.Helper()
 	var obj map[string]any
