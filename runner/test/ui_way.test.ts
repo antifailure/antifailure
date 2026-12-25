@@ -91,7 +91,7 @@ test('the pages a change touches are checked to the end before the others begin'
     asked.push({ at: Date.now(), path: q.url!, phone: /iPhone/.test(q.headers['user-agent'] ?? '') });
     if (q.url === '/api/a') { r.end('{}'); return; }
     html(q.url === '/a' ? page('Changed', `<p id="o">Your orders are on the way.</p><script>fetch('/api/a').then((r)=>{if(!r.ok)throw 0}).catch(()=>{o.textContent='This could not be loaded. Try again.'})</script>`)
-      : q.url === '/' ? page('Home', '<p><a href="/a">Changed</a></p><p><a href="/b">Other</a></p><p><a href="/c">Third</a></p>') : page(`Page ${q.url}`, '<p>Nothing new here.</p>'))(q, r);
+      : q.url === '/' ? page('Home', '<p><a href="/a">Changed</a></p><p><a href="/b">Other</a></p><p><a href="/c">Third</a></p>') : page(q.url === '/b' ? 'Page b' : 'Page c', '<p>Nothing new here.</p>'))(q, r);
   }, async (url) => {
     const r = await inspectUI({ baseURL: url.slice(0, -1), artifacts: '/tmp', personas: [], doc: { seed: 's', users: 0, maxWalks: 0, changed: ['/a', '/'], maxMs: 240_000 } });
     const last = Math.max(...asked.filter((x) => x.path === '/a').map((x) => x.at)); const others = asked.filter((x) => x.phone && /^\/[bc]$/.test(x.path)).map((x) => x.at);
