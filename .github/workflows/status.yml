@@ -109,6 +109,13 @@ jobs:
       - name: The renderer over the states this page will actually be in
         run: deploy/status/render_test.sh
 
+      - name: The probe over the answers a target can give
+        # The renderer is tested on readings and nothing tested what writes
+        # them, so a probe that called a transfer cut part way healthy went
+        # onto the page as a green bar. curl is a stand in here and nothing
+        # is fetched.
+        run: deploy/status/probe_test.sh
+
   probe:
     name: probe and publish
     runs-on: ubuntu-latest

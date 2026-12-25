@@ -398,6 +398,69 @@ func TestAMergeThatCannotBeConfirmedIsNotASuccess(t *testing.T) {
 	}
 }
 
+// The merge has to name the commit whose contexts were read. Without
+// `--match-head-commit` the command means whatever the head is when GitHub
+// gets to it, so a push landing between the reads and the merge can be
+// squashed onto main with eleven green contexts that were all about the commit
+// before it. Whoever runs this could read protection, so they are an
+// administrator, and protection lets an administrator through unless it has
+// been told not to.
+func TestTheMergeIsPinnedToTheHeadWhoseChecksWereRead(t *testing.T) {
+	const head = "550534a6aa0e5c9b5f1a0f2e1d4c3b2a19087766"
+	f := ready(green(), "CLEAN")
+	out, err := attempt(f)
+	if err != nil {
+		t.Fatalf("a green pull request was refused: %v\n%s", err, out)
+	}
+	pinned, ok := f.argument("--match-head-commit")
+	if !ok {
+		t.Fatal("the merge names no head commit, so it would squash whatever was pushed after the checks were read")
+	}
+	if pinned != head {
+		t.Errorf("the merge is pinned to %q and the pull request's head is %q", pinned, head)
+	}
+	// And the sha it pins is the one the contexts were read on, or the pin
+	// would be to a commit nothing here looked at.
+	read := false
+	for _, cmd := range f.issued {
+		if joined := strings.Join(cmd, " "); strings.Contains(joined, "/check-runs") {
+			read = true
+			if !strings.Contains(joined, "/commits/"+pinned+"/check-runs") {
+				t.Errorf("the check runs were read with %v, not on the pinned head %s", cmd, pinned)
+			}
+		}
+	}
+	if !read {
+		t.Fatal("no check runs were read at all, so the pin is to a commit nothing examined")
+	}
+}
+
+// The pin is only worth something if GitHub's refusal of a moved head reaches
+// the person running this as a refusal, with GitHub's reason in it. Read past,
+// it would be followed by the readback, which finds the pull request still
+// open, waits out its whole budget and then says only that the merge could not
+// be confirmed, when GitHub had said plainly that it did not happen.
+func TestAMergeRefusedBecauseTheHeadMovedIsReportedAsRefused(t *testing.T) {
+	f := ready(green(), "CLEAN")
+	f.mergeErr = errors.New("gh pr merge 231: exit status 1: " +
+		"GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)")
+	out, err := attempt(f)
+	if err == nil {
+		t.Fatalf("a merge GitHub refused was reported as done:\n%s", out)
+	}
+	for _, want := range []string{"the merge was refused", "Head branch was modified"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the failure never says %q: %v", want, err)
+		}
+	}
+	if strings.Contains(out, "merged #231") {
+		t.Errorf("a refused merge printed the line that says it merged:\n%s", out)
+	}
+	if last := f.issued[len(f.issued)-1]; len(last) < 3 || last[1] != "pr" || last[2] != "merge" {
+		t.Errorf("after the merge was refused it went on to run %v", last)
+	}
+}
+
 // `gh pr merge --delete-branch` deletes the branch even when the merge is
 // REFUSED, and deleting the branch closes the pull request. Every command this
 // command issues is recorded, in the refusing case and in the merging case,

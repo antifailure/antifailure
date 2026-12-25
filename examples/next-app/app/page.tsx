@@ -12,7 +12,9 @@ type Row = {
   name: string;
   email: string;
   orders: number;
-  spent_cents: number;
+  /** A bigint, which node-postgres returns as a string so that no digit is
+   *  lost. */
+  spent_cents: string;
 };
 
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
@@ -28,7 +30,10 @@ async function customers(): Promise<Row[]> {
            c.name,
            c.email,
            COUNT(o.id)::int              AS orders,
-           COALESCE(SUM(o.total_cents), 0)::int AS spent_cents
+           -- bigint, not int. Each order fits an integer, but one customer's
+           -- sum need not: past 2,147,483,647 cents a cast to int fails
+           -- the whole query, and the page with it.
+           COALESCE(SUM(o.total_cents), 0)::bigint AS spent_cents
     FROM customers c
     LEFT JOIN orders o ON o.customer_id = c.id
     GROUP BY c.id, c.name, c.email
@@ -82,7 +87,7 @@ export default async function Page() {
                   </td>
                   <td className="email col-email">{r.email}</td>
                   <td className="num">{r.orders}</td>
-                  <td className="num">{money.format(r.spent_cents / 100)}</td>
+                  <td className="num">{money.format(Number(r.spent_cents) / 100)}</td>
                 </tr>
               ))}
             </tbody>

@@ -84,12 +84,37 @@ echo "building again, in another directory, with a cold cache"
 build "$two" "$work/cache-two"
 
 failed=0
+absent=0
+unhashed=0
 
+# A file that is not there is refused before anything is hashed. shasum prints
+# nothing for a missing file, so two missing files hashed to two empty strings,
+# the comparison below called them the same, and this check reported "same"
+# for an artifact neither build had produced. That is the state build.sh was in
+# when it wrote the binary under engine/ instead of into the staged directory:
+# both builds were missing the same file, which is agreement about nothing.
 compare() {
   local what="$1" a="$2" b="$3"
-  local ha hb
+  local ha hb f
+  for f in "$a" "$b"; do
+    if [ ! -s "$f" ]; then
+      echo "MISSING  $what"
+      echo "        $f was not built, or is empty"
+      absent=1
+      return 1
+    fi
+  done
   ha=$(shasum -a 256 "$a" | cut -d' ' -f1)
   hb=$(shasum -a 256 "$b" | cut -d' ' -f1)
+  # An empty hash is no hash. compare runs under || true, which turns off
+  # errexit inside it, so a shasum that failed on a file it could not read
+  # would leave two empty strings that agree.
+  if [ -z "$ha" ] || [ -z "$hb" ]; then
+    echo "UNHASHED  $what"
+    echo "        shasum gave no hash for it"
+    unhashed=1
+    return 1
+  fi
   if [ "$ha" = "$hb" ]; then
     echo "same  $what  $ha"
     return 0
@@ -109,6 +134,23 @@ for p in $platforms; do
   compare "the $p binary"  "$one/stage/$name/$bin"  "$two/stage/$name/$bin"  || true
   compare "the $p archive" "$one/dist/$name.$ext"   "$two/dist/$name.$ext"   || true
 done
+
+if [ "$absent" = "1" ]; then
+  echo
+  echo "A build did not produce every artifact this check compares, so there was"
+  echo "nothing to hash and nothing was proved about reproducibility. Either"
+  echo "tools/release/build.sh stopped writing the file named above, or it now"
+  echo "writes it somewhere this script does not look. Fix whichever moved."
+  exit 1
+fi
+
+if [ "$unhashed" = "1" ]; then
+  echo
+  echo "shasum gave no hash for an artifact named above, so nothing was proved"
+  echo "about reproducibility. Check that shasum is installed and that the file"
+  echo "can be read."
+  exit 1
+fi
 
 if [ "$failed" = "0" ]; then
   echo

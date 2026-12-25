@@ -37,7 +37,10 @@ type fakeGH struct {
 	// is what a machine with no lane working in any fixture looks like.
 	lsof    string
 	lsofErr error
-	calls   []string
+	// lsFilesFails makes git unable to list what a worktree tracks, which is
+	// what a corrupt index answers.
+	lsFilesFails bool
+	calls        []string
 }
 
 func (f *fakeGH) run(dir, name string, args ...string) result {
@@ -57,6 +60,9 @@ func (f *fakeGH) run(dir, name string, args ...string) result {
 	}
 	if f.fetchFails && len(args) > 0 && args[0] == "fetch" {
 		return result{code: 128, stderr: "could not read from remote repository"}
+	}
+	if f.lsFilesFails && name == "git" && len(args) > 1 && args[1] == "ls-files" {
+		return result{code: 128, stderr: "fatal: index file corrupt"}
 	}
 	return f.inner.run(dir, name, args...)
 }
@@ -854,6 +860,122 @@ func TestBuildOutputAloneDoesNotKeepAWorktree(t *testing.T) {
 	}
 	f.assertBranch("w-built", false)
 	f.assertDir(path, false)
+}
+
+// sourceNamedBuild lands a branch whose tree holds a package in a directory
+// named build, which is what engine/internal/build is, and returns the path of
+// its worktree.
+func (f *fixture) sourceNamedBuild(branch string) string {
+	f.t.Helper()
+	tip := f.commitOn(branch, "engine/internal/build/buildkit.go", "package build\n", "the build package")
+	squash := f.squashOntoMain(branch, "landed "+branch)
+	f.addWorktree(branch+"-lane", branch)
+	f.setPulls(mergedPull(300, branch, tip, squash))
+	return f.worktreeOf(branch)
+}
+
+// TestIgnoredNotesBesideSourceInADirectoryNamedBuildKeepTheWorktree is the
+// ignored file signal failing on a name. engine/internal/build is a package,
+// and notes a lane leaves beside the code it is working on have `build` in
+// their path. They were counted as something a build writes, the worktree was
+// called removable, and the only copy went with it.
+func TestIgnoredNotesBesideSourceInADirectoryNamedBuildKeepTheWorktree(t *testing.T) {
+	f := newFixture(t)
+	path := f.sourceNamedBuild("w-build")
+	f.exclude("HANDOVER.md")
+	notes := filepath.Join(path, "engine", "internal", "build", "HANDOVER.md")
+	if err := os.WriteFile(notes, []byte("the only copy of a handover\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if st := f.run(path, "git", "status", "--porcelain"); st != "" {
+		t.Fatalf("the fixture is not clean to git, so it is not the case under test: %q", st)
+	}
+
+	_, report := f.act(true)
+
+	f.assertBranch("w-build", true)
+	if _, err := os.Stat(notes); err != nil {
+		t.Fatalf("the ignored handover was deleted: %v\n%s", err, report)
+	}
+	if !strings.Contains(section(report, "KEPT"), "engine/internal/build/HANDOVER.md") {
+		t.Fatalf("the ignored notes were not named as the reason:\n%s", report)
+	}
+}
+
+// TestIgnoredNotesWithASpaceInTheirNameBesideSourceKeepTheWorktree is the same
+// handover under a name git status prints in quotes. The quoted path has to be
+// read as the path it names, or it matches nothing git tracks and its build
+// segment counts it as build output again.
+func TestIgnoredNotesWithASpaceInTheirNameBesideSourceKeepTheWorktree(t *testing.T) {
+	f := newFixture(t)
+	path := f.sourceNamedBuild("w-build")
+	f.exclude("handover notes.md")
+	notes := filepath.Join(path, "engine", "internal", "build", "handover notes.md")
+	if err := os.WriteFile(notes, []byte("the only copy of a handover\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if st := f.run(path, "git", "status", "--porcelain", "--ignored=matching"); !strings.Contains(st, `"engine/internal/build/handover notes.md"`) {
+		t.Fatalf("git did not quote the path, so it is not the case under test: %q", st)
+	}
+
+	_, report := f.act(true)
+
+	f.assertBranch("w-build", true)
+	if _, err := os.Stat(notes); err != nil {
+		t.Fatalf("the ignored handover was deleted: %v\n%s", err, report)
+	}
+	if !strings.Contains(section(report, "KEPT"), "engine/internal/build/handover notes.md") {
+		t.Fatalf("the ignored notes were not named as the reason:\n%s", report)
+	}
+}
+
+// TestBuildOutputInsideADirectoryNamedBuildDoesNotKeepAWorktree is the other
+// half. What a build writes inside a package is still what a build writes, so
+// a package being named build must not keep every worktree that installed
+// dependencies under it.
+func TestBuildOutputInsideADirectoryNamedBuildDoesNotKeepAWorktree(t *testing.T) {
+	f := newFixture(t)
+	path := f.sourceNamedBuild("w-build")
+	f.exclude("node_modules/")
+	f.exclude("dist/")
+	for _, rel := range []string{"engine/internal/build/node_modules/pkg/index.js", "engine/internal/build/dist/bundle.js"} {
+		full := filepath.Join(path, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("built\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	code, report := f.act(true)
+
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, report)
+	}
+	f.assertBranch("w-build", false)
+	f.assertDir(path, false)
+}
+
+// TestAWorktreeWhoseIndexCannotBeListedIsNotCheckedRatherThanSkipped because
+// the index is what tells a package named build from a build's output. With no
+// listing there is no telling, and an empty listing would read every ignored
+// file under such a name as disposable.
+func TestAWorktreeWhoseIndexCannotBeListedIsNotCheckedRatherThanSkipped(t *testing.T) {
+	f := newFixture(t)
+	path := f.sourceNamedBuild("w-build")
+	f.gh.lsFilesFails = true
+
+	code, report := f.act(true)
+
+	f.assertBranch("w-build", true)
+	f.assertDir(path, true)
+	if !strings.Contains(section(report, "NOT CHECKED"), path) {
+		t.Fatalf("a worktree whose tracked files could not be listed was not reported as unchecked:\n%s", report)
+	}
+	if code == 0 {
+		t.Fatalf("the run passed with something unchecked:\n%s", report)
+	}
 }
 
 func TestAProcessWorkingInsideTheWorktreeKeepsIt(t *testing.T) {

@@ -465,7 +465,8 @@
     } else {
       Say "Installed antifailure $Bare to $target"
     }
-    Say "To pin this build later: AF_VERSION=$Tag (irm https://antifailure.dev/install.ps1 | iex)"
+    # PowerShell has no NAME=value prefix, so the pin is set in the session first.
+    Say "To pin this build later: `$env:AF_VERSION = '$Tag'; irm https://antifailure.dev/install.ps1 | iex"
     if ($unpinned) {
       Say ''
       Say "warning: $Tag shipped no runner/package-lock.json, so af runner install"

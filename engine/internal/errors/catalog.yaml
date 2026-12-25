@@ -589,7 +589,7 @@ errors:
     planned: true
     area: MSK
     message: "The columns {columns} hold free text and have no masking rule."
-    next_step: "Add a masking rule for each column. If a column never holds personal data, allowlist it."
+    next_step: "Give each column a rule. One you have reviewed and found to hold no personal data takes preserve, with a why that says so."
     docs: concepts/masking
     retryable: false
     exit_code: 7
