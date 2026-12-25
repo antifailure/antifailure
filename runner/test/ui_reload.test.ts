@@ -15,7 +15,9 @@ interface Page { readonly title: string; readonly body: string; readonly script?
  *  what the application draws by itself, and again what the server sends. */
 async function visit(step: Page, again: Page, to = '/environments'): Promise<{ kind: string; detail: string }[]> {
   const html = (p: Page) => `<!doctype html><html lang="en"><head><title>${p.title}</title><link rel="icon" href="data:,"></head><body>${p.body}<script>${p.script ?? ''}</script></body></html>`;
-  const start = html({ title: 'Home', body: '<div id="m"><p>Everything is quiet.</p><p>Two people are here.</p></div><button id="g">Go on</button>', script: `g.onclick=()=>{history.pushState({},'',${JSON.stringify(to)});setTimeout(()=>{document.title=${JSON.stringify(step.title)}},${step.lateMs ?? 0});document.body.innerHTML=${JSON.stringify(step.body).replaceAll('<', '\\u003c')}}` });
+  // As a script on a page has to write a text: no "<" that could end the script.
+  const js = (text: string) => JSON.stringify(text).replace(/[<>\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  const start = html({ title: 'Home', body: '<div id="m"><p>Everything is quiet.</p><p>Two people are here.</p></div><button id="g">Go on</button>', script: `g.onclick=()=>{history.pushState({},'',${js(to)});setTimeout(()=>{document.title=${js(step.title)}},${step.lateMs ?? 0});document.body.innerHTML=${js(step.body)}}` });
   const open = async () => {
     const c = await browser.newContext(); const pw = await c.newPage();
     await pw.route('http://app.test/**', (r) => { const u = new URL(r.request().url()); return r.fulfill({ contentType: 'text/html; charset=utf-8', body: u.pathname + u.search === to ? html(again) : start }); });
