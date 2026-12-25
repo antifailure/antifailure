@@ -3055,7 +3055,7 @@ func (o *Orchestrator) branchFrom(
 			if commitErr != nil {
 				return "", zero, secrets.Value{}, secrets.Value{}, fmt.Errorf("branch failed (%w) and its partial resource could not be journalled: %w", err, commitErr)
 			}
-		} else if rec.ID != 0 && branch.ProviderRef == "" && codeOf(err) == aferrors.AFDB051 {
+		} else if rec.ID != 0 && branch.ProviderRef == "" && refusedBeforeMaking(err) {
 			// Refused: the intent was recorded but nothing was created, so no later
 			// replay may try to delete the branch by name. Its error is ignored; the
 			// refusal is what the caller sees.
@@ -4283,6 +4283,17 @@ func lastLine(s string) string {
 // environment's branch is still there.
 type branchChecker interface {
 	BranchExists(ctx context.Context, b provider.Branch) (bool, error)
+}
+
+// refusedBeforeMaking reports whether err says that a branch was refused before the
+// provider was asked to make one: it belongs to another checkout, the masked copy is
+// gone or unverified, or the limit is reached. Any other failure may have left one.
+func refusedBeforeMaking(err error) bool {
+	switch codeOf(err) {
+	case aferrors.AFDB051, aferrors.AFDB004, aferrors.AFDB006, aferrors.AFMSK001:
+		return true
+	}
+	return false
 }
 
 // errNoBranchMadeHere is destroyDatabase leaving the account alone: this checkout

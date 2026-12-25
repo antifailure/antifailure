@@ -351,7 +351,7 @@ func (o *Orchestrator) bringUpPreviousRelease(
 		cancel()
 	}
 	if err != nil {
-		if rec.ID != 0 && branch.ProviderRef == "" && codeOf(err) == aferrors.AFDB051 {
+		if rec.ID != 0 && branch.ProviderRef == "" && refusedBeforeMaking(err) {
 			// Refused before anything was made, so no later teardown may look for it.
 			_ = s.journal.Compensated(context.WithoutCancel(ctx), rec.ID)
 		}

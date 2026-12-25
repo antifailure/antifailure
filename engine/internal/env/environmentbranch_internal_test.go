@@ -3,6 +3,7 @@ package env
 import (
 	"context"
 	"errors"
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"testing"
 	"time"
 
@@ -153,6 +154,18 @@ func TestTeardownLooksThroughTheAccountOnlyForABranchThisCheckoutBegan(t *testin
 	require.Error(t, err)
 	require.NotErrorIs(t, err, errNoBranchMadeHere, "a record that cannot be read is said, not taken for an empty one")
 	require.Len(t, spy.destroyed, 1)
+}
+
+// A create that was refused made nothing, so its record is closed; one that failed
+// any other way may have left a branch, so its record stays open.
+func TestOnlyACreateThatMadeNothingIsClosedWhenItFails(t *testing.T) {
+	for code, made := range map[aferrors.Code]bool{
+		aferrors.AFDB004: false, aferrors.AFDB006: false, aferrors.AFDB051: false, aferrors.AFMSK001: false,
+		aferrors.AFDB001: true,
+	} {
+		require.Equal(t, !made, refusedBeforeMaking(aferrors.Coded(code, "test")), code)
+	}
+	require.False(t, refusedBeforeMaking(context.DeadlineExceeded), "no answer is not a refusal")
 }
 
 // A rolling check that was interrupted leaves its copy recorded. af down removes
