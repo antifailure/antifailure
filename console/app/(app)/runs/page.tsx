@@ -6,6 +6,8 @@ import { bytes, when } from "@/lib/format";
 import { apiHref, mutate, query, useApi, usePages } from "@/lib/api";
 import { may } from "@/lib/roles";
 import { useSessionContext } from "@/components/session";
+import { Recording } from "@/components/run-recording";
+import { momentOf, type Moment } from "@/lib/watch-moment";
 import { More } from "@/components/pagination";
 import {
   Badge,
@@ -162,7 +164,7 @@ function Reproduction({ value }: { value: unknown }) {
 /** The verdicts table's columns, which the reproduction line under a row spans. */
 const VERDICT_COLUMNS = 6;
 
-function Detail({ runId, onClose }: { runId: string; onClose: () => void }) {
+function Detail({ runId, moment = null, onClose }: { runId: string; moment?: Moment | null; onClose: () => void }) {
   const run = useApi<Run>(() => query("runs.get", { runId }), [runId]);
   const verdicts = useApi<Verdict[]>(() => query("runs.verdicts", { runId }), [runId]);
   const artifacts = useApi<Artifact[]>(() => query("runs.artifacts", { runId }), [runId]);
@@ -189,6 +191,15 @@ function Detail({ runId, onClose }: { runId: string; onClose: () => void }) {
 
   return (
     <div className="space-y-6">
+      {moment ? (
+        <Loaded state={artifacts} skeleton={<CardSkeleton count={1} />} framed>
+          {(rows) => {
+            const file = rows.find((a) => a.id === moment.file && a.kind === "video");
+            return <Recording moment={moment} href={file ? artifactHref(file) : null} workflow={file?.workflow || "This workflow"} />;
+          }}
+        </Loaded>
+      ) : null}
+
       <Card
         title="Run"
         note={runId}
@@ -773,7 +784,7 @@ function Runs() {
   if (selected) {
     return (
       <Page title="Run" lede="The results and files from this run.">
-        <Detail runId={selected} onClose={() => router.push("/runs")} />
+        <Detail runId={selected} moment={momentOf(params)} onClose={() => router.push("/runs")} />
       </Page>
     );
   }
