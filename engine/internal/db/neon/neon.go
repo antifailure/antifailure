@@ -333,7 +333,7 @@ func (p *Provider) DestroyGolden(ctx context.Context, version string) error {
 func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.Branch, error) {
 	branches, err := p.client.ListBranches(ctx)
 	if err != nil {
-		return provider.Branch{}, err
+		return provider.Branch{}, &provider.NotAskedError{Err: err}
 	}
 
 	// Idempotent by environment. The engine retries after a timeout, and a

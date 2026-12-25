@@ -4289,8 +4289,12 @@ type branchChecker interface {
 
 // refusedBeforeMaking reports whether err says that a branch was refused before the
 // provider was asked to make one: it belongs to another checkout, the masked copy is
-// gone or unverified, or the limit is reached. Any other failure may have left one.
+// gone or unverified, the limit is reached, or the branches could not be listed. Any other failure may have left one.
 func refusedBeforeMaking(err error) bool {
+	var notAsked *provider.NotAskedError
+	if errors.As(err, &notAsked) {
+		return true
+	}
 	switch codeOf(err) {
 	case aferrors.AFDB051, aferrors.AFDB004, aferrors.AFDB006, aferrors.AFMSK001:
 		return true

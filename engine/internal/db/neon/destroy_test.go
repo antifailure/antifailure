@@ -3,6 +3,7 @@ package neon_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -309,4 +310,19 @@ func TestDestroyWithNoReferenceLeavesABranchThisCheckoutDidNotBegin(t *testing.T
 			require.Empty(t, bs.deleted, "another run's live database was deleted")
 		})
 	}
+}
+
+// When the branches cannot be listed the create is never sent, and the caller is told
+// so; when the create is sent and refused, it is not.
+func TestBranchSaysWhenTheServiceWasNeverAsked(t *testing.T) {
+	p, bs := newBranchStore(t)
+	var notAsked *provider.NotAskedError
+	bs.listStatus = http.StatusForbidden
+	_, err := p.Branch(context.Background(), destroyGolden, "env-1")
+	require.ErrorAs(t, err, &notAsked)
+	bs.listStatus = 0
+	bs.createStatus = "failed"
+	_, err = p.Branch(context.Background(), destroyGolden, "env-1")
+	require.Error(t, err)
+	require.False(t, errors.As(err, &notAsked), "the create was sent: %v", err)
 }

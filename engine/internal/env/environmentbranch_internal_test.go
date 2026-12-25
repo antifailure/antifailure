@@ -3,6 +3,7 @@ package env
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -167,6 +168,8 @@ func TestOnlyACreateThatMadeNothingIsClosedWhenItFails(t *testing.T) {
 		require.Equal(t, !made, refusedBeforeMaking(aferrors.Coded(code, "test")), code)
 	}
 	require.False(t, refusedBeforeMaking(context.DeadlineExceeded), "no answer is not a refusal")
+	require.True(t, refusedBeforeMaking(fmt.Errorf("af up: %w", &provider.NotAskedError{Err: context.DeadlineExceeded})),
+		"the branches could not be listed, so nothing was asked for")
 }
 
 // leavingDatabase finds a branch by the environment's name that is another run's.

@@ -85,6 +85,13 @@ func FromRecord(created, recorded time.Time) bool {
 	return !created.Before(recorded.Add(-2*time.Second)) && created.Before(recorded.Add(createWindow))
 }
 
+// NotAskedError wraps a failure of Branch from before the service was asked to make
+// anything, so that nobody later looks for a branch that was never requested.
+type NotAskedError struct{ Err error }
+
+func (e *NotAskedError) Error() string { return e.Err.Error() }
+func (e *NotAskedError) Unwrap() error { return e.Err }
+
 // LeftAloneError says that branches carrying the environment's identifier were found
 // and not removed, because nothing shows that this checkout made them.
 type LeftAloneError struct{ Names []string }
