@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
@@ -97,12 +98,40 @@ test('a file that is made to fail fails, although it was kept, and a window with
     await pw.goto(at); await Promise.all(kept); const title = await pw.title(); await c.close(); return title;
   };
   try {
-    assert.equal(await visit(false), 'ran'); assert.equal(await visit(false), 'ran'); assert.equal(asked, 1, 'the control: the second window had the kept file');
+    assert.equal(await visit(false), 'ran'); assert.equal(await visit(false), 'ran'); assert.equal(asked, 2, 'the control: once by the first window and once to keep it');
     assert.equal(await visit(true), 'none');
     const c = await browser.newContext(); const pw = await c.newPage(); const watch = await Watch.attach(c, pw);
     await c.route('**/*', async (route) => { if (!await files.give(route)) await route.fallback(); });
     const later = () => pw.evaluate(() => new Promise<string>((ok) => { const s = document.createElement('script'); s.src = '/app.js'; s.onload = () => ok('ran'); s.onerror = () => ok('failed'); document.head.append(s); }));
     await pw.goto(`${at}empty`); const broke = await fail({ pw, watch, close: () => c.close() }, 'offline');
-    assert.equal(await later(), 'failed'); await broke.lift(); assert.equal(await later(), 'ran'); assert.equal(asked, 1, 'and with the network back it is given again'); await c.close();
+    assert.equal(await later(), 'failed'); await broke.lift(); assert.equal(await later(), 'ran'); assert.equal(asked, 2, 'and with the network back it is given again'); await c.close();
+  } finally { await browser.close(); app.close(); }
+});
+
+test('a kept file is the same bytes, in its own encoding and with the mark at its start', { timeout: 60_000 }, async () => {
+  const marked = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("document.body.dataset.marked='ran'")]);
+  const files: Record<string, [string, Buffer]> = {
+    '/old.js': ['text/javascript; charset=iso-8859-1', Buffer.from("document.title='Grüße'", 'latin1')],
+    '/marked.js': ['text/javascript', marked],
+  };
+  const asked: string[] = [];
+  const app = createServer((q, r) => {
+    const file = files[q.url ?? ''];
+    if (file) { asked.push(q.url!); r.writeHead(200, { 'content-type': file[0], 'content-encoding': 'gzip', 'cache-control': FOREVER }); r.end(gzipSync(file[1])); return; }
+    r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    r.end(`<!doctype html><title>none</title><body><script src="/old.js"></script><script src="/marked.js" integrity="sha256-${createHash('sha256').update(marked).digest('base64')}"></script>`);
+  });
+  await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok));
+  const browser = await chromium.launch(); const kept = new Kept();
+  try {
+    for (const window of ['first', 'later']) {
+      const c = await browser.newContext(); const pw = await c.newPage(); const all: Promise<void>[] = [];
+      await c.route('**/*', async (route) => { if (!await kept.give(route)) await route.fallback(); });
+      pw.on('requestfinished', (r) => { all.push(kept.take(r)); });
+      await pw.goto(`http://127.0.0.1:${(app.address() as { port: number }).port}/`); await Promise.all(all);
+      assert.deepEqual([await pw.title(), await pw.evaluate(() => document.body.dataset['marked'])], ['Grüße', 'ran'], `the ${window} window`);
+      await c.close();
+    }
+    assert.deepEqual(asked.sort(), ['/marked.js', '/marked.js', '/old.js', '/old.js'], 'the control: the later window was given both');
   } finally { await browser.close(); app.close(); }
 });
