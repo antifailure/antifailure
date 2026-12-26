@@ -155,6 +155,7 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"Antifailure has no supply chain rules for these files yet: go.mod changed", "../supply/files.go", "Antifailure has no supply chain rules for these files yet: "},
 		{"Keys marked as made up for a test: 2, at a.ts:1", "../credentials/credentials.go", "Keys marked as made up for a test: "},
 		{"Git LFS pointers read: 3. The files", "../credentials/credentials.go", "Git LFS pointers read: "},
+		{"the database af-db-shop was started by an older af, with a password that is public. Other", "../db/docker/password.go", " was started by an older af, "},
 		{"the side-effect base environment is still up; run", "../cli/security.go", "the side-effect base environment is still up"},
 	}
 	used := map[int]bool{}

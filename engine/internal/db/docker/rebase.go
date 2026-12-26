@@ -367,18 +367,21 @@ func (p *Provider) CheckImage(ctx context.Context, image string) error {
 // valuable finding this file can produce into a generic timeout.
 var errPostmasterGone = errors.New("the database container stopped before it accepted a connection")
 
-// running reports whether a container is still running. An inspect that fails
-// is "could not tell", never "it stopped": a daemon that would not answer must
-// not be read as evidence about the postmaster.
-func (p *Provider) running(ctx context.Context, id string) (bool, error) {
+// stopped is an errPostmasterGone when a container no longer runs, and nil when
+// it does. An inspect that fails is "could not tell", never "it stopped": a daemon
+// that would not answer must not be read as evidence about the postmaster.
+//
+// It does not quote the log, although the container is about to be removed:
+// Postgres writes a statement that failed there, with its values.
+func (p *Provider) stopped(ctx context.Context, id string) error {
 	insp, err := p.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
-	if err != nil {
-		return false, err
+	if err != nil || insp.Container.State == nil || insp.Container.State.Running {
+		return nil
 	}
-	if insp.Container.State == nil {
-		return false, errors.New("db.docker: the daemon described the container without a state")
+	if insp.Container.State.OOMKilled {
+		return fmt.Errorf("%w, because it needed more memory than it may have", errPostmasterGone)
 	}
-	return insp.Container.State.Running, nil
+	return fmt.Errorf("%w, with exit code %d", errPostmasterGone, insp.Container.State.ExitCode)
 }
 
 // postmasterRefusal is what the server itself said about the data directory.
