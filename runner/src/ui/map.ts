@@ -194,11 +194,14 @@ export async function wayTo(pw: PWPage, state: Reached, seed: string, patience =
     await pw.goto(from.url!, { waitUntil: 'load', timeout: 30_000 }); await settle(pw, 6_000, 350);
     const same = (s: string | undefined) => (s ?? '').replace(/\d+/g, '#');
     for (const asked = Date.now(); ;) {
-      const here = await look(pw);
-      if (idOf(here) === from.id) return 'the same';
-      const near = place(here) === from.place && same(here.title) === same(from.title);
+      const here = await look(pw); const titled = same(here.title) === same(from.title);
+      // A page that still loads has the menu of the finished one, so its controls
+      // are the same. Only the heading tells them apart, and one that greets by
+      // name or counts in words may change, so then the controls decide.
+      const known = idOf(here) === from.id; if (known && titled) return 'the same';
+      const near = place(here) === from.place && titled;
       if (near && alike.get(from)?.has(screen)) return 'alike';
-      if (Date.now() - asked > (near ? 1_500 : ms)) return near ? 'alike' : 'other';
+      if (Date.now() - asked > (near || (known && here.shape !== '') ? 1_500 : ms)) return known && here.shape !== '' ? 'the same' : near ? 'alike' : 'other';
       await pw.waitForTimeout(250);
     }
   };

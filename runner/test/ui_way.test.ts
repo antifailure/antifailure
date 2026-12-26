@@ -76,6 +76,15 @@ test('a page that draws late is still reached by its address when the way there 
   });
 });
 
+test('a page is still known by its controls when its heading has changed', { timeout: 120_000 }, async () => {
+  let gone = false;
+  await serve((q, r) => html(q.url === '/runs' ? page(gone ? 'Good evening' : 'Good morning', '<p>Three runs.</p><button>Start a run</button>')
+    : page('Home', gone ? '<p>Your work.</p>' : '<a href="/runs">Runs</a>'))(q, r), async (url) => {
+    const m = await map(url); gone = true;
+    assert.match(await stand(at(m, '/runs'), says), /Good evening/);
+  });
+});
+
 test('a page whose menu entry a phone folds away is reached on a phone', { timeout: 120_000 }, async () => {
   const menu = '<style>@media(max-width:700px){nav{display:none}}</style><nav><a href="/runs">Runs</a></nav>';
   await serve((q, r) => html(q.url === '/runs' ? page('Runs', `${menu}<p>Three runs.</p>`) : page('Home', menu))(q, r), async (url) => {
