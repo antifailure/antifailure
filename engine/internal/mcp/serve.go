@@ -344,7 +344,11 @@ func (f *orchestratorFactory) build() (*env.Orchestrator, error) {
 func (f *orchestratorFactory) observe(
 	ctx context.Context, limit int,
 ) ([]local.Decision, bool, error) {
-	o, err := f.build()
+	get, use := f.current, copyUseOf(ctx)
+	if use.asIs {
+		get = func(context.Context, ...refusal) (*env.Orchestrator, error) { return f.build() }
+	}
+	o, err := get(ctx)
 	if err != nil {
 		return nil, false, err
 	}
@@ -362,7 +366,10 @@ func (f *orchestratorFactory) observe(
 		// an observation, so it is reported as unavailable with no error.
 		return nil, false, nil
 	}
-	return decisions, true, nil
+	if use.asIs {
+		f.compare(ctx, o)
+	}
+	return use.driven(decisions), true, nil
 }
 
 // rehearse runs the migration rehearsal through the orchestrator.

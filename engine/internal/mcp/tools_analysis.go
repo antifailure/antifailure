@@ -1024,16 +1024,16 @@ func newInvariantsTool(p *Project, run runInvariants) *Tool {
 	return &Tool{
 		Name:  "check_data_invariants",
 		Title: "Check that the data is still correct",
-		// Read only, and enforced rather than promised: every statement runs
-		// inside a transaction Postgres opened READ ONLY, so a write is
-		// refused by the database rather than trusted not to happen.
-		ReadOnly: true,
+		// Not read only, because it brings the copy up to date with the code first.
+		// The statements are: each runs inside a transaction Postgres opened READ
+		// ONLY, so a write is refused by the database.
 		Description: "Run this project's invariants against the environment's database and " +
 			"report which ones fail. An invariant is a SQL query that must return no " +
 			"rows, such as orders with no customer. Use it after a migration, after a " +
 			"workflow fails, or while you write an invariant. It catches a flow that " +
 			"looks fine on screen and saves bad data. Needs a running environment. " +
-			"Each query runs in a read-only transaction, so it changes nothing. It " +
+			"Each query runs in a read-only transaction. If you edited the code, it " +
+			"first rebuilds the services that changed and keeps the database. It " +
 			"shows up to 60 results, broken rules first, with names and row counts. " +
 			"It never returns the rows, because they come from a copy of " +
 			"production. To see them, a person can run af invariants. A project with " +
@@ -1073,6 +1073,8 @@ type invariantsResult struct {
 	// instead of concluding there were none.
 	RowsWithheld bool   `json:"rows_withheld"`
 	EvidenceNote string `json:"evidence_note,omitempty"`
+	// Copy says which code the running copy had. Absent when the call used no copy.
+	Copy *copyDoc `json:"copy,omitempty"`
 }
 
 type invariantResultDoc struct {
@@ -1144,11 +1146,15 @@ func checkInvariants(ctx context.Context, p *Project, run runInvariants) (any, *
 		return out, nil
 	}
 
+	ctx, use := withCopyUse(ctx)
 	results, available, err := run(ctx)
+	if fault := notCurrentFault(err); fault != nil {
+		return nil, fault
+	}
 	out.Asked = available
 	if !available {
 		out.Verdict = VerdictInconclusive
-		out.Unavailable = invariantsUnavailable(err)
+		out.Unavailable, out.Copy = invariantsUnavailable(err), use.answer()
 		out.Summary = "The invariants could not be put to the database, so this says " +
 			"nothing about the data. " + out.Unavailable
 		return out, nil
@@ -1209,6 +1215,7 @@ func checkInvariants(ctx context.Context, p *Project, run runInvariants) (any, *
 	if out.Truncated {
 		out.Summary += " " + omitted + " Run af invariants locally to see them."
 	}
+	out.Verdict, out.Summary, out.Copy = use.settled(ctx, p, out.Verdict, out.Summary)
 	out.EvidenceNote = "Run af invariants for the same questions with the offending rows " +
 		"printed, which this result withholds."
 	return out, nil
@@ -1718,10 +1725,11 @@ func (f *orchestratorFactory) analyseChange(
 func (f *orchestratorFactory) invariants(
 	ctx context.Context,
 ) ([]env.InvariantResult, bool, error) {
-	o, err := f.build()
+	o, err := f.current(ctx)
 	if err != nil {
 		return nil, false, err
 	}
+	copyUseOf(ctx).unusedAfterRebuild()
 	results, err := o.RunInvariants(ctx)
 	if err != nil {
 		return nil, false, err

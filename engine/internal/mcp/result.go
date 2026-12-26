@@ -82,6 +82,8 @@ type Result struct {
 	// Detail is the tool specific evidence: for a migration rehearsal, the
 	// locks and the statement timings, with the SQL withheld.
 	Detail json.RawMessage `json:"detail,omitempty"`
+	// Copy says which code the running copy had. Absent when the call used no copy.
+	Copy *copyDoc `json:"copy,omitempty"`
 	// Error describes why a failed run failed. Present only when the status
 	// is failed.
 	Error *faultDocument `json:"error,omitempty"`

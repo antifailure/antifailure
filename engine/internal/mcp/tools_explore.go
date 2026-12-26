@@ -74,8 +74,9 @@ func newRunWorkflowsTool(p *Project, eng *Engine, drive driveWorkflows) *Tool {
 			"INCONCLUSIVE, so it says nothing about your change. Needs a running " +
 			"environment, so call start_environment first. Without one it reports " +
 			"INCONCLUSIVE. It never touches production, but it can change data in the " +
-			"environment. It takes minutes, so it returns a run_id at once. Poll it " +
-			"with get_rehearsal_run.",
+			"environment. If you edited the code, it first rebuilds the services that " +
+			"changed and keeps the database. It takes minutes, so it returns a " +
+			"run_id at once. Poll it with get_rehearsal_run.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -736,8 +737,10 @@ func newExploreTool(p *Project, eng *Engine, drive driveExploration) *Tool {
 			"and write nothing. The same seed makes the same choices, so you can " +
 			"repeat a finding. The result says which persona, start path and viewport " +
 			"it used. Needs a running environment and at least one goal. Without them " +
-			"it reports INCONCLUSIVE. It never touches production. It takes minutes, " +
-			"so it returns a run_id at once. Poll it with get_rehearsal_run.",
+			"it reports INCONCLUSIVE. It never touches production. If you edited the " +
+			"code, it first rebuilds the services that changed and keeps the " +
+			"database. It takes minutes, so it returns a run_id at once. Poll it " +
+			"with get_rehearsal_run.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -1146,7 +1149,7 @@ func explorationSummary(rep *explore.Report, declared []string, native string) s
 func (f *orchestratorFactory) driveWorkflows(
 	ctx context.Context, only []string, attempts int, noCache bool,
 ) (*env.TestReport, error) {
-	o, err := f.build()
+	o, err := f.current(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1178,13 +1181,14 @@ func (f *orchestratorFactory) driveWorkflows(
 func (f *orchestratorFactory) driveExploration(
 	ctx context.Context, opts env.ExploreOptions,
 ) (*explore.Report, []string, error) {
-	o, err := f.build()
+	// Only the fields a call may set are copied, so that Headed and
+	// RunnerPath cannot arrive here whatever the caller sent.
+	opts = env.ExploreOptions{Only: opts.Only, Seed: opts.Seed, Steer: opts.Steer}
+	o, err := f.current(ctx, func(o *env.Orchestrator) error { return o.CanExplore(opts) })
 	if err != nil {
 		return nil, nil, err
 	}
-	// Only the fields a call may set are copied, so that Headed and
-	// RunnerPath cannot arrive here whatever the caller sent.
-	rep, err := o.Explore(ctx, env.ExploreOptions{Only: opts.Only, Seed: opts.Seed, Steer: opts.Steer})
+	rep, err := o.Explore(ctx, opts)
 	if err != nil {
 		return nil, nil, err
 	}

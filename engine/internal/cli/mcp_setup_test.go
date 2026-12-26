@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -70,6 +71,25 @@ func TestSetUpForAgent_WritesAUsableManifestAndReturnsNoValue(t *testing.T) {
 	require.NotContains(t, string(written), valueInTheEnvironment)
 	require.Empty(t, *asked, "set up read a variable's value from the shell")
 	require.NoFileExists(t, filepath.Join(e.WorkDir, "masking.yaml"), "that needs the production database")
+}
+
+// An agent that is not told believes that the whole application was set up.
+func TestSetUpForAgent_NamesWhatWasLeftOut(t *testing.T) {
+	t.Parallel()
+	e, _ := agentCheckout(t, map[string]string{
+		"examples/demo/package.json": `{"name":"demo","scripts":{"start":"node server.js"},"dependencies":{"express":"4.0.0"}}`,
+		"examples/demo/server.js":    "require('express')().listen(4000)\n",
+		"docker-compose.yml":         "services:\n  billing:\n    image: me:" + valueInTheEnvironment + "@registry.example.com/billing\n    ports: ['5000:5000']\n",
+	})
+	out, err := setUpForAgent(context.Background(), e, nil)
+	require.NoError(t, err)
+	byName := map[string]string{}
+	for _, l := range out.LeftOut {
+		byName[l.Name] = l.Why
+	}
+	require.Contains(t, byName["examples/demo"], "examples", "%+v", out.LeftOut)
+	require.Contains(t, byName["billing"], "a login or a key", "%+v", out.LeftOut)
+	require.NotContains(t, fmt.Sprint(out.LeftOut), valueInTheEnvironment)
 }
 
 func TestSetUpForAgent_NeverReplacesAManifest(t *testing.T) {

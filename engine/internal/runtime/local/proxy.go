@@ -24,6 +24,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/envcert"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/proxyimage"
+	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/airgap"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -189,6 +190,39 @@ func (r *Runtime) startProxy(
 		"egress proxy ready with %d %s, everything else takes the default",
 		rules, plural(rules, "rule", "rules")))
 	return selfIP, nil
+}
+
+// Authority reads back the certificate authority a running environment was given, and
+// nil when it has none. The sidecar's own file is the one place that holds the key.
+func (r *Runtime) Authority(ctx context.Context, envID string) (*envcert.Authority, error) {
+	found, err := r.cli.ContainerInspect(ctx, proxyName(envID), client.ContainerInspectOptions{})
+	if cerrdefs.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	c := found.Container
+	if c.Config == nil || !dockerutil.IsOurs(c.Config.Labels) || c.Config.Labels[dockerutil.LabelEnv] != envID {
+		return nil, nil
+	}
+	file, err := r.cli.CopyFromContainer(ctx, c.ID, client.CopyFromContainerOptions{SourcePath: configPath})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Content.Close() }()
+	files := tar.NewReader(file.Content)
+	if _, err := files.Next(); err != nil {
+		return nil, err
+	}
+	var cfg sidecarConfig
+	if err := json.NewDecoder(files).Decode(&cfg); err != nil {
+		return nil, err
+	}
+	if cfg.CACert == "" {
+		return nil, nil
+	}
+	return &envcert.Authority{CertPEM: cfg.CACert, KeyPEM: secrets.New(cfg.CAKey)}, nil
 }
 
 func plural(n int, one, many string) string {

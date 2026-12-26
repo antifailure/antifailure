@@ -279,6 +279,12 @@ type cronRequester interface {
 		headers map[string]string, timeout time.Duration) (local.Delivery, error)
 }
 
+// CanFireCron says why a scheduled route cannot be called at all, whatever is running.
+func (o *Orchestrator) CanFireCron(name string) error {
+	_, err := o.cronJob(name)
+	return err
+}
+
 // cronJob finds a fireable job by name, or says which names exist.
 func (o *Orchestrator) cronJob(name string) (CronJob, error) {
 	jobs := o.Crons()

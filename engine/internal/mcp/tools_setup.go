@@ -31,11 +31,17 @@ type SetUpOutcome struct {
 	Variables []string
 	// Assumed is what was guessed, by the id of the question.
 	Assumed map[string]string
+	// LeftOut are the programs that were found and not added as services.
+	LeftOut []SetUpLeftOut
 	// Database says the draft declares a database.
 	Database bool
 	// Partial says the repository was too large to read in the time allowed.
 	Partial bool
 }
+
+// SetUpLeftOut is one program that antifailure.yaml does not have. Name is its folder,
+// or its name when it has none. Why is a sentence of this program.
+type SetUpLeftOut struct{ Name, Why string }
 
 // setUpProject writes antifailure.yaml from what the repository says. It never
 // replaces one, and it never opens the production database.
@@ -57,7 +63,16 @@ type setUpDoc struct {
 	Outside   int          `json:"outside_hosts_with_a_rule"`
 	Variables []string     `json:"variables_without_a_value"`
 	Assumed   []assumedDoc `json:"assumed"`
-	Next      []string     `json:"next"`
+	// NotAdded is what the file does not have as a service, and why. Total is all of
+	// them, and Names the first ones.
+	NotAdded []notAddedDoc `json:"not_added_as_services"`
+	Next     []string      `json:"next"`
+}
+
+type notAddedDoc struct {
+	Why   string   `json:"why"`
+	Total int      `json:"total"`
+	Names []string `json:"names"`
 }
 
 const (
@@ -270,6 +285,13 @@ func describeSetUp(o SetUpOutcome) setUpDoc {
 		doc.Summary += " The repository was too large to read in the time allowed, so parts of it are missing."
 	}
 	doc.Next = []string{"Open antifailure.yaml and check every item in assumed."}
+	doc.NotAdded = notAdded(o.LeftOut)
+	if n := len(o.LeftOut); n > 0 {
+		doc.Summary += fmt.Sprintf(" %d %s found and not added as a service, so nothing tests %s.",
+			n, plural(n, "program was", "programs were"), plural(n, "it", "them"))
+		doc.Next = append(doc.Next, "Read not_added_as_services. If one of them is part of the application, "+
+			"add it under services in antifailure.yaml.")
+	}
 	if o.Database {
 		doc.Next = append(doc.Next, "Ask the person where the production data comes from. Until "+
 			"database.source_url_env names a variable that holds it, checks run on a database with no production data.")
@@ -278,6 +300,26 @@ func describeSetUp(o SetUpOutcome) setUpDoc {
 		"Never write a password or a key into antifailure.yaml. It is committed.",
 		"Call check_change.")
 	return doc
+}
+
+// notAdded groups what was left out by the reason, in the order it was found.
+func notAdded(left []SetUpLeftOut) []notAddedDoc {
+	const shown = 10
+	out := []notAddedDoc{}
+	at := map[string]int{}
+	for _, l := range left {
+		i, seen := at[l.Why]
+		if !seen {
+			i = len(out)
+			at[l.Why] = i
+			out = append(out, notAddedDoc{Why: l.Why, Names: []string{}})
+		}
+		out[i].Total++
+		if len(out[i].Names) < shown {
+			out[i].Names = append(out[i].Names, safeNames([]string{l.Name})...)
+		}
+	}
+	return out
 }
 
 // safeNames repeats the names and paths that look like one.

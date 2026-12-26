@@ -25,13 +25,13 @@ type observeDecisions func(ctx context.Context, limit int) (decisions []local.De
 
 // newInspectEgressTool builds inspect_egress_firewall.
 //
-// Synchronous and read only. It observes what already happened rather than
-// running an experiment, so there is nothing to submit and nothing to poll.
+// Synchronous. It observes what already happened rather than running an
+// experiment, so there is nothing to submit and nothing to poll. Not read only,
+// because it brings the copy up to date with the code first.
 func newInspectEgressTool(p *Project, observe observeDecisions) *Tool {
 	return &Tool{
-		Name:     "inspect_egress_firewall",
-		Title:    "Check what the environment reached outside",
-		ReadOnly: true,
+		Name:  "inspect_egress_firewall",
+		Title: "Check what the environment reached outside",
 		Description: "Report which outside hosts the environment may reach, which ones it did " +
 			"reach, and whether the network rules held. For each call under a sandbox " +
 			"rule, it says whether your app's own key was swapped for a sandbox key " +
@@ -40,7 +40,8 @@ func newInspectEgressTool(p *Project, observe observeDecisions) *Tool {
 			"do with each. That needs no running environment and sends nothing. The " +
 			"rules come from antifailure.yaml and cannot be changed from here. If the " +
 			"log cannot be read, the result is INCONCLUSIVE and the counts are left " +
-			"out. It changes nothing.",
+			"out. If you edited the code, it first rebuilds the services that changed, " +
+			"and it is INCONCLUSIVE until the new code has been used.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -101,6 +102,8 @@ type egressResult struct {
 	Probes       []probeResultDoc `json:"probes,omitempty"`
 	Metrics      []Metric         `json:"metrics,omitempty"`
 	EvidenceNote string           `json:"evidence_note,omitempty"`
+	// Copy says which code the running copy had. Absent when the call used no copy.
+	Copy *copyDoc `json:"copy,omitempty"`
 }
 
 type egressPolicyDoc struct {
@@ -224,7 +227,13 @@ func inspectEgress(
 		}
 	}
 
+	ctx, use := withCopyUse(ctx)
+	// Asking what the rules would do needs no copy, so it does not rebuild one.
+	use.asIs = len(probes) > 0
 	decisions, available, obsErr := observe(ctx, limit)
+	if fault := notCurrentFault(obsErr); fault != nil {
+		return nil, fault
+	}
 	out.Observed = available
 	var findings []report.Finding
 
@@ -234,7 +243,7 @@ func inspectEgress(
 		// or reporting zero requests as though that were a measurement, would
 		// be a monitoring failure presented as a clean bill of health.
 		out.Verdict = VerdictInconclusive
-		out.Unavailable = unavailableReason(obsErr)
+		out.Unavailable, out.Copy = unavailableReason(obsErr), use.answer()
 		out.Summary = "The decision log could not be read, so this says nothing about what " +
 			"the environment reached. The declared policy below is what the manifest asks " +
 			"for, not evidence that it was enforced. " + out.Unavailable
@@ -275,6 +284,7 @@ func inspectEgress(
 		out.Verdict = VerdictPass
 	}
 	out.Summary = egressSummary(c, fail, warn, len(decisions))
+	out.Verdict, out.Summary, out.Copy = use.settled(ctx, p, out.Verdict, out.Summary)
 
 	if c.Total > 0 {
 		out.EvidenceNote = "The full decision log is on the environment. Read it with " +

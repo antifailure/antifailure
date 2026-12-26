@@ -86,7 +86,9 @@ func newInjectFaultsTool(p *Project, eng *Engine, run runChaos) *Tool {
 			"not verified has not passed. It is INCONCLUSIVE and says nothing about " +
 			"your change. A failure that changed nothing is refused. You cannot " +
 			"choose, weaken or skip a failure from here. Needs a running environment, " +
-			"so call start_environment first. It can take minutes, so it returns a " +
+			"so call start_environment first. If you edited the code, it first " +
+			"rebuilds the services that changed and keeps the database. It can take " +
+			"minutes, so it returns a " +
 			"run_id at once. Poll it with get_rehearsal_run.",
 		Input: &Schema{
 			Type:     "object",
@@ -673,7 +675,7 @@ func describeDurability(run *env.ChaosRun) string {
 // reaches any of them. There is nothing a caller can say that makes a fault
 // gentler, skips one, or turns the durability proof off.
 func (f *orchestratorFactory) runChaos(ctx context.Context) (chaosOutcome, error) {
-	o, err := f.build()
+	o, err := f.current(ctx)
 	if err != nil {
 		return chaosOutcome{}, err
 	}

@@ -135,7 +135,9 @@ func newRunSQLWorkloadTool(p *Project, eng *Engine, send sendSQLWorkload) *Tool 
 			"so it generates values of the right type. Writes are refused unless " +
 			"antifailure.yaml allows them. It never touches production. Needs a " +
 			"running environment and a load.sql block. Without them it reports " +
-			"INCONCLUSIVE, which says nothing about your change. It runs for the " +
+			"INCONCLUSIVE, which says nothing about your change. If you edited the " +
+			"code, it first rebuilds the services that changed and keeps the " +
+			"database. It runs for the " +
 			"duration you choose, so it returns a run_id at once. Poll it with " +
 			"get_rehearsal_run.",
 		Input: &Schema{
@@ -961,7 +963,7 @@ func sqlLoadOptions(req sqlWorkloadRequest) env.SQLLoadOptions {
 func (f *orchestratorFactory) sendSQLWorkload(
 	ctx context.Context, req sqlWorkloadRequest,
 ) (sqlWorkloadOutcome, error) {
-	o, err := f.build()
+	o, err := f.current(ctx)
 	if err != nil {
 		return sqlWorkloadOutcome{}, err
 	}

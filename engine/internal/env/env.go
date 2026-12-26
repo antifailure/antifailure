@@ -482,6 +482,11 @@ type Result struct {
 	Golden string
 	// Built counts images built, and Cached counts those already present.
 	Built, Cached int
+	// Images is what each service was made from, by service. Up fills it in.
+	Images map[string]string
+	// Replaced are the services that ran when a run that brings a copy up to date
+	// got the lock, and run in another container now.
+	Replaced []string
 	// Duration is how long the whole thing took.
 	Duration time.Duration
 	// Proxied reports whether the egress sidecar is deciding outbound traffic.
@@ -529,6 +534,9 @@ type session struct {
 	stores  []*datastoreHandle
 	runtime provider.Runtime
 	builder *build.DockerBuilder
+	// keep is a run that brings a copy that is up to date and touches nothing else:
+	// its database stays, and production is not read. See BringUpToDate.
+	keep bool
 }
 
 func (s *session) close() {
@@ -993,6 +1001,23 @@ func (o *Orchestrator) codeWords(resolved *secrets.Resolved) codewords.List {
 		}
 	}
 	return codewords.Gather(o.opts.Root, slices.DeleteFunc(known, func(v string) bool { return v == "" }))
+}
+
+// currentAuthority is the certificate authority of the environment that is up, and nil
+// when there is none to keep. A new one on every af up replaced every service, and the
+// sidecar with the record of what the environment had called.
+func (o *Orchestrator) currentAuthority(ctx context.Context, s *session) *envcert.Authority {
+	rt, ok := s.runtime.(interface {
+		Authority(context.Context, string) (*envcert.Authority, error)
+	})
+	if !ok {
+		return nil
+	}
+	ca, err := rt.Authority(ctx, o.envID)
+	if err != nil || !ca.Current(o.envID, o.opts.Clock.Now()) {
+		return nil
+	}
+	return ca
 }
 
 // needsInspection reports whether any rule requires reading inside TLS.
@@ -1999,13 +2024,29 @@ func (o *Orchestrator) checkPolicy(ctx context.Context) error {
 // with empty fields would send it down a branch it currently skips, and
 // deciding what it should do there is a real change rather than a mechanical
 // one. Whoever takes it should start with that caller.
-func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
+func (o *Orchestrator) Up(ctx context.Context) (*Result, error) { return o.up(ctx, false) }
+
+// up is Up. With onlyIfUp it starts nothing: a branch with no copy up is ErrNotUp.
+// That is asked under the lock, so an af down that ran a moment ago is seen.
+func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool) (result *Result, rerr error) {
 	started := o.opts.Clock.Now()
 	s, err := o.open(ctx, "af up")
 	if err != nil {
 		return nil, err
 	}
 	defer s.close()
+	var before []provider.RunningService
+	if onlyIfUp {
+		s.keep = true
+		now, err := s.runtime.Status(ctx, o.envID)
+		if err != nil {
+			return nil, err
+		}
+		if !CopyIsUp(&Result{URL: o.openedURL(now), Services: now.Services}) {
+			return nil, ErrNotUp
+		}
+		before = now.Services
+	}
 	ctx = s.tel.StartCommand(ctx, "af up")
 
 	result = &Result{EnvID: o.envID}
@@ -2156,6 +2197,7 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	storeVars, providedStores, platform := p.storeVars, p.providedStores, p.platform
 	specs := p.specs
 	result.Built, result.Cached = p.built, p.cached
+	result.Images = imagesOf(specs)
 
 	// The production mail provider was cleared from the branch inside
 	// prepareDatabases, straight after the branch was returned: before the
@@ -2392,13 +2434,16 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 			return serr
 		}
 		if needsInspection(o.opts.Manifest.Egress) {
-			ca, caErr := envcert.Generate(o.envID, o.opts.Clock.Now())
-			if caErr != nil {
-				return caErr
+			ca := o.currentAuthority(ctx, s)
+			if ca == nil {
+				var caErr error
+				if ca, caErr = envcert.Generate(o.envID, o.opts.Clock.Now()); caErr != nil {
+					return caErr
+				}
+				o.progress("issued an environment certificate so the proxy can read inside TLS where the policy needs it")
 			}
 			spec.CACertPEM, spec.CAKeyPEM = ca.CertPEM, ca.KeyPEM
 			o.opts.Redactor.Register(ca.KeyPEM.Reveal())
-			o.progress("issued an environment certificate so the proxy can read inside TLS where the policy needs it")
 		}
 		if serr := installDatabaseTrust(&spec, trust); serr != nil {
 			return serr
@@ -2495,6 +2540,8 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	result.URL = o.openedURL(env)
 	result.Proxied = env.ProxyReady
 	result.Duration = o.opts.Clock.Since(started)
+	result.Replaced = ReplacedServices(before, result.Services)
+	o.rememberUp(result, resolved)
 	return result, nil
 }
 
@@ -2900,6 +2947,15 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 		return "", zero, secrets.Value{}, secrets.Value{}, false, provErr
 	}
 	want := prov.digest()
+	if s.keep {
+		// The database is there and stays, so which golden is newest and whether one
+		// is due says nothing about it.
+		version, _, err := o.branchGolden(ctx, s)
+		if err != nil {
+			return "", zero, secrets.Value{}, secrets.Value{}, false, err
+		}
+		return withEmpty(prov.empty())(o.branchFrom(ctx, s, version, "which this environment has already"))
+	}
 	version, refused := pickGolden(goldens, want)
 	if version == "" {
 		if old := o.goldenFromOldDefaults(goldens); old != "" {
