@@ -75,6 +75,44 @@ test('a file this machine lost is not a finding, nor is what the page did withou
   assert.deepEqual((await visit('connectionreset')).first.kinds, ['script_failed', 'server_error', 'uncaught_error']);
 });
 
+// A handler that dies takes its connection along. The page is told of no status, and nothing
+// was said of it.
+test('a server that closes the connection without an answer is a server error', { timeout: 60_000 }, async () => {
+  let asked = 0;
+  const shop = createServer((q, r) => {
+    const at = new URL(q.url!, 'http://x').pathname;
+    if (at === '/api/order' || at === '/orders') { asked++; q.socket.destroy(); return; }
+    // Answered, and then cut off in the middle of what it was saying.
+    if (at === '/api/feed') { r.writeHead(200, { 'content-type': 'text/plain', 'content-length': '900' }); r.write('one'); setTimeout(() => q.socket.resetAndDestroy(), 100); return; }
+    r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!doctype html><title>x</title><link rel="icon" href="data:,"><p>Shop</p>');
+  });
+  await new Promise<void>((ok) => shop.listen(0, '127.0.0.1', ok));
+  const at = `http://127.0.0.1:${(shop.address() as { port: number }).port}`;
+  const c = await browser.newContext(); const pw = await c.newPage(); const w = await Watch.attach(c, pw);
+  const ask = (path: string, method = 'GET') => pw.evaluate(([path, method]) => fetch(path!, { method: method! }).then((r) => r.text()).then(() => 'answered', () => 'failed'), [path, method]);
+  const said = async () => (await w.take()).observations.map((o) => [o.kind, o.severity, new URL(o.url).pathname, o.control, o.measured['cut']]);
+  try {
+    await pw.goto(at); w.did('pressing "Order"');
+    assert.equal(await ask('/api/order', 'POST'), 'failed');
+    const [order] = (await w.take()).observations;
+    assert.deepEqual([order?.kind, order?.severity, order?.url, order?.control], ['server_error', 'defect', `${at}/`, 'POST /api/order']);
+    assert.equal(order?.detail, 'POST /api/order was cut off without an answer while pressing "Order", with nothing made to fail on purpose.');
+    await pw.goto(`${at}/orders`).catch(() => undefined);
+    // The browser's own error page still has to come, and would interrupt the next one.
+    while (!pw.url().startsWith('chrome-error:')) await pw.waitForTimeout(50);
+    assert.deepEqual(await said(), [['server_error', 'defect', '/orders', 'GET /orders', 1]]);
+    assert.ok(asked >= 2);
+
+    // What is no answer of the server's: ours, this machine's, and a page that moved on.
+    await pw.goto(at); w.injecting = true; assert.equal(await ask('/api/order', 'PUT'), 'failed'); w.injecting = false;
+    await pw.route('**/api/owned', async (r) => { w.owns(r.request()); await r.abort('connectionreset'); }); assert.equal(await ask('/api/owned'), 'failed');
+    for (const how of ['internetdisconnected', 'aborted', 'timedout', 'connectionrefused'] as const) { await pw.route(`**/api/${how}`, (r) => r.abort(how)); assert.equal(await ask(`/api/${how}`), 'failed'); }
+    await pw.route('http://elsewhere.test/**', (r) => r.abort('connectionreset')); assert.equal(await ask('http://elsewhere.test/api'), 'failed');
+    assert.equal(await ask('/api/feed'), 'failed', 'an answer that was begun is another matter');
+    assert.deepEqual(await said(), []);
+  } finally { await c.close(); shop.closeAllConnections(); shop.close(); }
+});
+
 test('one page asking, then another, is not one page asking too much', async () => {
   const c = await browser.newContext(); const pw = await c.newPage(); const w = await Watch.attach(c, pw);
   try {
