@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
+	"github.com/antifailure/antifailure/engine/pkg/airgap"
 )
 
 // puller is a daemon that gives one answer after another, and its last for ever.
@@ -187,4 +188,17 @@ func TestPullImage_ThroughTheClient(t *testing.T) {
 	defer func() { _ = cli.Close() }()
 	require.EqualError(t, dockerutil.PullImage(t.Context(), cli, "acme/db:17", nil), "toomanyrequests: slow down")
 	require.Equal(t, 2, pulls)
+}
+
+// A sealed installation asks the daemon for nothing, also when the caller did
+// not look, and the answer is not tried again.
+func TestASealedInstallationPullsNothing(t *testing.T) {
+	airgap.Reset()
+	t.Cleanup(airgap.Reset)
+	airgap.Seal("the image pull test")
+	p := &puller{answers: []answer{{body: `{"status":"done"}`}}}
+	start := time.Now()
+	require.ErrorIs(t, dockerutil.PullImage(context.Background(), p, "example/image:latest", nil), airgap.ErrSealed)
+	require.Empty(t, p.at)
+	require.Less(t, time.Since(start), time.Second, "it was tried again")
 }

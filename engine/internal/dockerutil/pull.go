@@ -14,6 +14,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/antifailure/antifailure/engine/internal/redact"
+	"github.com/antifailure/antifailure/engine/pkg/airgap"
 	"github.com/antifailure/antifailure/engine/pkg/secret"
 )
 
@@ -82,7 +83,13 @@ func PullImage(ctx context.Context, cli ImagePuller, ref string, heard func(stat
 // It reads the messages itself. The client's own Wait looks at errorDetail
 // alone, and a daemon that sends only the older error field would be heard as a
 // pull that succeeded.
+//
+// The air gap is asked here as well as by the callers. They ask first to say it
+// in their own words, and one that forgets still reaches no registry.
 func pullOnce(ctx context.Context, cli ImagePuller, ref string, heard func(string)) error {
+	if err := airgap.CheckImage(airgap.SiteImagePull, ref); err != nil {
+		return err
+	}
 	body, err := cli.ImagePull(ctx, ref, client.ImagePullOptions{})
 	if err != nil {
 		return err
