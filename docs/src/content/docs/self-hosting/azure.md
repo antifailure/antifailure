@@ -484,6 +484,11 @@ one from the same image, at zero traffic, checked before it takes any.
 
 **2. Move traffic to it.**
 
+If that revision is from before `AF_GITHUB_REDELIVER` existed, first set
+`AF_GITHUB_REDELIVER=0` on the newer one or deactivate it. Otherwise the newer one
+goes on asking GitHub for failed webhooks, and the older one takes them for events
+that happened just now.
+
 ```sh
 az containerapp ingress traffic set -n afcp-app -g af-cp-centralus \
   --revision-weight <good-revision>=100

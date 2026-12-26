@@ -134,9 +134,10 @@ counts. The moment it began is `asks_from` in `github_redelivery_sweep`, and a
 restart does not change it.
 
 Set it to `0` while a release from before this setting can still receive
-webhooks, which is during the first rolling upgrade and after a rollback to such a
-release. The older one takes an event that comes late for one that happened just
-now.
+webhooks, which is during the first rolling upgrade. Before you roll back to such a
+release, set it to `0` or stop the newer one. The older one takes an event that
+comes late for one that happened just now, and could count an approval that was
+withdrawn since.
 
 The first alert means something has been waiting for an hour. The second means a
 delivery was given up on, and what it asked for did not happen, usually a pull

@@ -31297,6 +31297,11 @@ one from the same image, at zero traffic, checked before it takes any.
 
 **2. Move traffic to it.**
 
+If that revision is from before ` + "`" + `AF_GITHUB_REDELIVER` + "`" + ` existed, first set
+` + "`" + `AF_GITHUB_REDELIVER=0` + "`" + ` on the newer one or deactivate it. Otherwise the newer one
+goes on asking GitHub for failed webhooks, and the older one takes them for events
+that happened just now.
+
 ` + "`" + "`" + "`" + `sh
 az containerapp ingress traffic set -n afcp-app -g af-cp-centralus \
   --revision-weight <good-revision>=100
@@ -32134,9 +32139,10 @@ counts. The moment it began is ` + "`" + `asks_from` + "`" + ` in ` + "`" + `git
 restart does not change it.
 
 Set it to ` + "`" + `0` + "`" + ` while a release from before this setting can still receive
-webhooks, which is during the first rolling upgrade and after a rollback to such a
-release. The older one takes an event that comes late for one that happened just
-now.
+webhooks, which is during the first rolling upgrade. Before you roll back to such a
+release, set it to ` + "`" + `0` + "`" + ` or stop the newer one. The older one takes an event that
+comes late for one that happened just now, and could count an approval that was
+withdrawn since.
 
 The first alert means something has been waiting for an hour. The second means a
 delivery was given up on, and what it asked for did not happen, usually a pull
