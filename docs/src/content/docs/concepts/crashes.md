@@ -24,10 +24,11 @@ while load runs and while the security checks run.
 
 Each finding shows the line that says why, and the last lines the service wrote.
 Secrets are removed first, also when a colour code or a line break divides them.
-From a private key no line is kept. A value that is neither registered as a
-secret nor recognised by its form can still be shown when its name stands on the
-line before it. A crash that happens many times is one
-finding with a count.
+From a private key no line is kept. Everything else in these lines is shown as
+the service wrote it. That can be a value that is neither registered as a secret
+nor recognised by its form, an email address, or what stands in a row of the
+database. These lines go wherever the report goes, which includes the pull
+request comment. A crash that happens many times is one finding with a count.
 
 ## What fails the check
 
@@ -39,8 +40,16 @@ another reason fails the check.
 
 The base branch is not always measured. A change that touches no code has no
 second environment, for example. A crash then fails the check, and the report
-says that nothing was compared. A worker that ended with exit code 0 is only a
-note in that case, because it may be meant to finish.
+says that nothing was compared.
+
+A worker that ended with exit code 0 may be meant to finish. It is only a note
+when it ended on the base branch too, however it ended there, when the base
+branch does not have it, or when there was nothing to compare it with. It fails
+the check when the base branch keeps it running.
+
+When a workflow did not finish on the base branch, the base never reached what
+came after. A new crash is then a warning, and the report opens with "Could not
+tell if this is ready to merge".
 
 The base environment is explored and probed for access like yours, and runs your
 workflows. It gets nothing else. A service that ends during your `checks`, the
@@ -54,7 +63,9 @@ warning and nothing more.
 
 `policy.service_crash: warn` reports without failing, and `ignore` turns it off.
 What nobody could look at follows `policy.unevaluated`, which also fails by
-default. With `ignore` the report still names it, in the folded part.
+default. With `ignore` the report still names it, in the folded part. A service
+that wrote more than 256 MB between two looks was read in part. That is a warning
+at most, and the report says that nobody could tell.
 
 ## What it does not count
 
@@ -66,9 +77,13 @@ default. With `ignore` the report still names it, in the folded part.
 
 ## What it does not see
 
+These can still pass:
+
+- A crash that is only logged while load or the security checks run. It is a
+  warning.
 - Nothing watches the services after the security checks. The interface
   inspection and the declared faults come next, and they stop services on
-  purpose.
+  purpose. A crash after that is not seen.
 - A crash in a log format it does not know.
 - A child process that died and was replaced while the service itself kept
   running, unless the service logged it as a crash.

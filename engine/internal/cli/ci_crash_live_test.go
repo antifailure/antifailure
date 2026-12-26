@@ -152,6 +152,8 @@ func TestCI_ACrashNobodyLookedAtIsAFinding(t *testing.T) {
 			orders: healthyOrders, worker: healthyWorker, account: panicAccount, baseAccount: panicAccount, extra: "# a comment\n",
 			manifest: probesIt, code: 0,
 			rule: "service.logged_crash", level: "warn", says: "as it does on the base branch"},
+		{name: "a worker that crashed and now finishes", baseWorker: dyingWorker,
+			orders: healthyOrders, worker: "sleep 2; exit 0\n", code: 0},
 		{name: "a change that crashes nothing", baseWorker: healthyWorker,
 			orders: healthyOrders, worker: healthyWorker, extra: "# a comment\n", code: 0},
 	}

@@ -38,7 +38,9 @@ func (h *heldBaseline) serviceFindings(
 ) []report.Finding {
 	var base *servicehealth.Reading
 	if h.twin != nil {
-		base = &h.twin.Services
+		reading := h.twin.Services
+		reading.DroveLess = unfinishedOnBase(run.Workflows, h.twin.Workflows)
+		base = &reading
 	}
 	findings, notes := servicehealth.Findings(seen, base, gate)
 	if gate.ServiceCrash != report.LevelIgnore {
@@ -53,6 +55,24 @@ func (h *heldBaseline) serviceFindings(
 		run.Notes = append(run.Notes, e.Redactor.String(n))
 	}
 	return findings
+}
+
+// unfinishedOnBase names a workflow that the base did not get through, or nothing.
+// What the services do after the place where it stopped is not known there. A
+// workflow that was only tried again went through the same steps.
+func unfinishedOnBase(change []report.Workflow, base []env.WorkflowResult) string {
+	through := map[string]int{}
+	for _, w := range base {
+		if v := w.Outcome.Verdict; driveOf(v, "").finished() || v == report.VerdictUnverified {
+			through[w.Workflow]++
+		}
+	}
+	for _, w := range change {
+		if through[w.Name]--; through[w.Name] < 0 {
+			return "workflow " + w.Name + " did not finish on the base branch"
+		}
+	}
+	return ""
 }
 
 // partOfAgents is what the base twin gets of the part in which the workflows

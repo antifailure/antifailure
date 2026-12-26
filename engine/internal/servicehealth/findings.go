@@ -18,7 +18,8 @@ const (
 	fresh verdict = iota
 	// uncompared: there is no base, or it was not watched for long enough.
 	uncompared
-	// unsure: the base's log could not be read, so its silence proves nothing.
+	// unsure: the base's log could not be read, or the base did not get as far as
+	// the change, so its silence proves nothing.
 	unsure
 	// alone: seen in a part of the run the base is not driven through, or not
 	// with the same load. Nobody asked the base, so the change is not blamed, and
@@ -35,9 +36,9 @@ type groupKey struct {
 
 // Findings judges a change's reading against the base's. base is nil when no
 // base was measured. A crash has the level policy.service_crash gives it, and
-// something nobody could look at the one policy.unevaluated gives it, so that
-// writing a log too big to read is no way out of a crash. The notes are ends
-// that may be what the service is meant to do.
+// something nobody could look at the one policy.unevaluated gives it. A log that
+// was read in part only warns, because writing a lot is no crash. The notes are
+// ends that may be what the service is meant to do.
 func Findings(change Reading, base *Reading, gate report.Policy) ([]report.Finding, []string) {
 	if gate.ServiceCrash == report.LevelIgnore {
 		return nil, nil
@@ -49,12 +50,7 @@ func Findings(change Reading, base *Reading, gate report.Policy) ([]report.Findi
 			continue
 		}
 		v := judge(e, base)
-		if e.Rule == RuleStopped && e.ExitCode == 0 && (v == old || (base == nil && e.Kind != "web")) {
-			// A worker that ends with 0 may be one that is meant to finish.
-			why := "It ended on the base branch too."
-			if v != old {
-				why = "It may be meant to finish, and there was no base branch to compare it with."
-			}
+		if why := finished(e, v, base); why != "" {
 			notes = append(notes, fmt.Sprintf("The %s service ended with exit code 0 after %s. %s",
 				e.Service, spent(e.After), why))
 			continue
@@ -97,7 +93,7 @@ func Findings(change Reading, base *Reading, gate report.Policy) ([]report.Findi
 		if k.verdict == unsure || k.verdict == alone || k.verdict == old {
 			f.Level = report.LevelWarn
 		}
-		f.NotChecked = k.verdict == alone && k.rule != RuleLogged
+		f.NotChecked = (k.verdict == alone && k.rule != RuleLogged) || (k.verdict == unsure && base.DroveLess != "")
 		out = append(out, f)
 	}
 	for _, u := range change.Unread {
@@ -110,18 +106,49 @@ func Findings(change Reading, base *Reading, gate report.Policy) ([]report.Findi
 		if where == "" {
 			where = "every service"
 		}
+		level := gate.Unevaluated
+		if u.InPart {
+			level = report.LevelWarn
+		}
 		out = append(out, report.Finding{
-			FromPage: true, NotChecked: true, Rule: RuleNotChecked, Level: gate.Unevaluated, Where: where, Count: 1,
+			FromPage: true, NotChecked: true, Rule: RuleNotChecked, Level: level, Where: where, Count: 1,
 			Title: u.What, Detail: "The reason: " + cut(u.Why, 300) + ".", Fix: fixes[RuleNotChecked],
 		})
 	}
 	return out, notes
 }
 
+// finished says why an end with exit code 0 is only a note, or nothing when it is
+// a finding. A worker that ends with 0 may be one that is meant to finish.
+func finished(e Event, v verdict, base *Reading) string {
+	switch {
+	case e.Rule != RuleStopped || e.ExitCode != 0:
+		return ""
+	case v == old:
+		return "It ended on the base branch too."
+	case e.Kind == "web":
+		return ""
+	case base == nil:
+		return "It may be meant to finish, and there was no base branch to compare it with."
+	case base.Services != nil && !base.Services[e.Service]:
+		return "It may be meant to finish, and the base branch does not have it."
+	case v == uncompared:
+		return "It may be meant to finish, and the base branch was not watched for as long."
+	}
+	return ""
+}
+
 func judge(e Event, base *Reading) verdict {
 	if base != nil {
 		for _, b := range base.Events {
-			if b.Service != e.Service || b.Rule != e.Rule {
+			if b.Service != e.Service {
+				continue
+			}
+			if e.Rule == RuleStopped && e.ExitCode == 0 && b.Rule != RuleLogged {
+				// It did not stay up on the base either, however it ended there.
+				return old
+			}
+			if b.Rule != e.Rule {
 				continue
 			}
 			if b.Signature == e.Signature || (b.ExitCode == e.ExitCode && (b.Unexplained || e.Unexplained)) {
@@ -137,6 +164,8 @@ func judge(e Event, base *Reading) verdict {
 	case e.Rule != RuleLogged && base.Watched < e.After:
 		return uncompared
 	case e.Rule == RuleLogged && base.missed(e.Service):
+		return unsure
+	case base.DroveLess != "":
 		return unsure
 	default:
 		return fresh
@@ -221,6 +250,11 @@ func detail(k groupKey, events []Event, base *Reading) string {
 				spent(base.Watched)))
 		}
 	case unsure:
+		if base.DroveLess != "" {
+			parts = append(parts, "The base branch was not put through the same steps, because "+cut(base.DroveLess, 150)+
+				", so this may be older than the change.")
+			break
+		}
 		parts = append(parts, "A log of the base branch could not be read, so this may be older than the change.")
 	case alone:
 		parts = append(parts, "The base branch was not driven through that part of the run in the same way, so nobody "+

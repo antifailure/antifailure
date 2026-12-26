@@ -254,6 +254,16 @@ func TestAHugeLogIsCutAndReadOn(t *testing.T) {
 	w.Look(context.Background(), Repeated)
 	require.Empty(t, w.Reading().Events)
 	require.Contains(t, w.Reading().Unread[0].Why, "more than 1 MB")
+	require.Equal(t, map[string]bool{"s": true}, w.Reading().Services)
+	found, _ := Findings(w.Reading(), nil, report.Policy{ServiceCrash: report.LevelFail, Unevaluated: report.LevelFail})
+	require.Len(t, found, 1)
+	require.Equal(t, report.LevelWarn, found[0].Level, "it was read, and a lot of log is no crash")
+	require.True(t, found[0].NotChecked)
+	require.Contains(t, found[0].Title, "Not all of the log")
+	f.logErr["s"] = errors.New("gone")
+	w.Look(context.Background(), Repeated)
+	require.Len(t, w.Reading().Unread, 2, "a log nobody could read is still said")
+	delete(f.logErr, "s")
 	w.Look(context.Background(), Repeated)
 	require.Equal(t, []string{RuleLogged}, rules(w.Reading()))
 }
@@ -310,6 +320,9 @@ func TestComparedWithTheBase(t *testing.T) {
 func TestAServiceThatFinished(t *testing.T) {
 	quiet := &Reading{Watched: time.Minute}
 	stopped := func(kind string) Reading { return story(t, ended("s", kind, 0, 5)) }
+	onBase := func(rule string, code int) *Reading {
+		return &Reading{Watched: time.Minute, Events: []Event{{Service: "s", Rule: rule, ExitCode: code, Count: 1}}}
+	}
 	for name, c := range map[string]struct {
 		kind            string
 		base            *Reading
@@ -319,6 +332,17 @@ func TestAServiceThatFinished(t *testing.T) {
 		"a worker with nothing to compare":       {"worker", nil, 0, 1},
 		"a worker that finishes on the base too": {"worker", ptr(stopped("worker")), 0, 1},
 		"a web service with nothing to compare":  {"web", nil, 1, 0},
+		// The change repaired it.
+		"a worker that crashes on the base":        {"worker", onBase(RuleCrashed, 1), 0, 1},
+		"a worker out of memory on the base":       {"worker", onBase(RuleOutOfMemory, 137), 0, 1},
+		"a worker killed on the base":              {"worker", onBase(RuleStopped, 137), 0, 1},
+		"a web service that crashes on the base":   {"web", onBase(RuleCrashed, 1), 0, 1},
+		"a worker that lives and logs on the base": {"worker", onBase(RuleLogged, 0), 1, 0},
+		// A job the change adds has no past, and one that takes long outlives the base.
+		"a worker the base does not have":      {"worker", &Reading{Watched: time.Minute, Services: map[string]bool{"api": true}}, 0, 1},
+		"a web service the base does not have": {"web", &Reading{Watched: time.Minute, Services: map[string]bool{"api": true}}, 1, 0},
+		"a worker the base has and keeps":      {"worker", &Reading{Watched: time.Minute, Services: map[string]bool{"s": true}}, 1, 0},
+		"a worker that outlives the base":      {"worker", &Reading{Watched: time.Second}, 0, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			found, notes := Findings(stopped(c.kind), c.base, gate(report.LevelFail))

@@ -86,7 +86,9 @@ func TestPartOfAgents(t *testing.T) {
 // The first line of the report and the exit code, for a service that ends in a
 // part the base was driven through and in one it was not.
 func TestServiceFindings_TheAnswerForAnEndNobodyAskedTheBaseAbout(t *testing.T) {
-	quiet := &heldBaseline{twin: &env.BaselineTwin{Services: servicehealth.Reading{Watched: time.Minute}}}
+	quiet := &heldBaseline{twin: &env.BaselineTwin{
+		Services: servicehealth.Reading{Watched: time.Minute}, Workflows: []env.WorkflowResult{ranOnBase("w", report.VerdictPass)},
+	}}
 	for name, c := range map[string]struct {
 		part   servicehealth.Part
 		answer string
@@ -104,6 +106,47 @@ func TestServiceFindings_TheAnswerForAnEndNobodyAskedTheBaseAbout(t *testing.T) 
 			}, report.Configure(nil))
 			require.Contains(t, run.Markdown(), c.answer)
 			require.Equal(t, c.fails, ciExit(run) != nil)
+		})
+	}
+}
+
+func ranOnBase(name, verdict string) env.WorkflowResult {
+	w := env.WorkflowResult{Workflow: name}
+	w.Outcome.Verdict = verdict
+	return w
+}
+
+// A base that stopped halfway never reached what the change did, so its silence
+// does not make an old panic a new one.
+func TestServiceFindings_ABaseThatGotLessFarProvesNothing(t *testing.T) {
+	panicked := servicehealth.Reading{Events: []servicehealth.Event{{
+		Service: "api", Kind: "web", Rule: servicehealth.RuleLogged, Count: 1, Lines: []string{"panic: old"}, Signature: "panic: old",
+	}}}
+	for name, c := range map[string]struct {
+		base  []env.WorkflowResult
+		level report.Level
+	}{
+		"blocked":           {[]env.WorkflowResult{ranOnBase("w", report.VerdictBlocked)}, report.LevelWarn},
+		"failed there":      {[]env.WorkflowResult{ranOnBase("w", report.VerdictFail)}, report.LevelWarn},
+		"no answer from it": {nil, report.LevelWarn},
+		"another one ran":   {[]env.WorkflowResult{ranOnBase("other", report.VerdictPass)}, report.LevelWarn},
+		"passed":            {[]env.WorkflowResult{ranOnBase("w", report.VerdictPass)}, report.LevelFail},
+		"passed again":      {[]env.WorkflowResult{ranOnBase("w", report.VerdictFlaky)}, report.LevelFail},
+		"proved nothing":    {[]env.WorkflowResult{ranOnBase("w", report.VerdictUnverified)}, report.LevelFail},
+	} {
+		t.Run(name, func(t *testing.T) {
+			held := &heldBaseline{twin: &env.BaselineTwin{Services: servicehealth.Reading{Watched: time.Minute}, Workflows: c.base}}
+			run := report.Run{Declared: 1, Workflows: []report.Workflow{{Name: "w", Verdict: report.VerdictPass}}}
+			run.Findings = held.serviceFindings(&Env{Redactor: redact.New()}, &run, panicked, report.Configure(nil))
+			require.Len(t, run.Findings, 1)
+			require.Equal(t, c.level, run.Findings[0].Level)
+			if c.level == report.LevelFail {
+				require.Contains(t, run.Findings[0].Detail, "The base branch did not do this.")
+				return
+			}
+			require.Contains(t, run.Findings[0].Detail, "because workflow w did not finish on the base branch, so this may be older")
+			require.Contains(t, run.Markdown(), "### Antifailure: Could not tell if this is ready to merge\n")
+			require.NoError(t, ciExit(run))
 		})
 	}
 }

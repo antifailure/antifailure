@@ -88,10 +88,19 @@ type Reading struct {
 	Unread []Unread
 	// Watched is the time from the first look to the last one that worked.
 	Watched time.Duration
+	// Services are the ones that were there.
+	Services map[string]bool
+	// DroveLess is why a base was not put through what the change was, when it
+	// was not. The caller knows it, not the watcher.
+	DroveLess string
 }
 
 // Unread is one thing nobody could look at, and why.
-type Unread struct{ Service, What, Why string }
+type Unread struct {
+	Service, What, Why string
+	// InPart is a log that was read, but not all of it.
+	InPart bool
+}
 
 // Watcher follows the services of one environment. It is not safe for use by
 // two goroutines.
@@ -103,13 +112,18 @@ type Watcher struct {
 	begun  time.Time
 	limit  int
 	tracks map[string]*track
-	unread map[string]bool
+	unread map[unreadKey]bool
 	// most is how many copies of each service have run at once.
 	most    map[string]int
 	running map[string]int
 	seen    Reading
 	index   map[eventKey]int
 	kinds   map[string]int
+}
+
+type unreadKey struct {
+	service string
+	inPart  bool
 }
 
 type eventKey struct {
@@ -146,7 +160,7 @@ type logged struct {
 func Watch(src provider.ServiceWatcher, envID string, now func() time.Time, red *redact.Redactor) *Watcher {
 	return &Watcher{
 		src: src, envID: envID, now: now, red: red, limit: logLimit,
-		tracks: map[string]*track{}, unread: map[string]bool{}, most: map[string]int{},
+		tracks: map[string]*track{}, unread: map[unreadKey]bool{}, most: map[string]int{},
 		running: map[string]int{}, index: map[eventKey]int{}, kinds: map[string]int{},
 	}
 }
@@ -157,9 +171,11 @@ func (w *Watcher) Reading() Reading {
 	out := w.seen
 	out.Events = append([]Event(nil), w.seen.Events...)
 	out.Unread = append([]Unread(nil), w.seen.Unread...)
+	out.Services = map[string]bool{}
 	away := map[string]int{}
 	for service, most := range w.most {
 		away[service] = most - w.running[service]
+		out.Services[service] = true
 	}
 	for _, id := range sortedKeys(w.tracks) {
 		if t := w.tracks[id]; t.killed != nil && !t.alive && away[t.service] > 0 {
@@ -282,8 +298,8 @@ func (w *Watcher) read(
 	case errors.Is(err, provider.ErrRunGone):
 		return false
 	case errors.Is(err, errEnough):
-		w.missed(in.Service, "Not all of the log of the "+in.Service+" service was searched for crashes",
-			fmt.Sprintf("it wrote more than %d MB at once", w.limit>>20))
+		w.missedPart(in.Service, "Not all of the log of the "+in.Service+" service was searched for crashes",
+			fmt.Sprintf("it wrote more than %d MB between two looks", w.limit>>20))
 	case err != nil:
 		w.missed(in.Service, "The log of the "+in.Service+" service could not be read, so nobody knows whether "+
 			"it logged a crash", err.Error())
@@ -404,9 +420,21 @@ func lastOf(lines []string, n int) []string {
 }
 
 func (w *Watcher) missed(service, what, why string) {
-	if !w.unread[service] {
-		w.unread[service] = true
-		w.seen.Unread = append(w.seen.Unread, Unread{Service: service, What: what, Why: w.red.String(why)})
+	w.note(Unread{Service: service, What: what, Why: why})
+}
+
+func (w *Watcher) missedPart(service, what, why string) {
+	w.note(Unread{Service: service, What: what, Why: why, InPart: true})
+}
+
+// note says each kind once for a service, so that a log read in part does not
+// hide one that could not be read at all.
+func (w *Watcher) note(u Unread) {
+	k := unreadKey{u.Service, u.InPart}
+	if !w.unread[k] {
+		w.unread[k] = true
+		u.Why = w.red.String(u.Why)
+		w.seen.Unread = append(w.seen.Unread, u)
 	}
 }
 
