@@ -117,10 +117,19 @@ These are not tried:
 - NoSQL operators in the name of a parameter, on an address that was asked with another
   method than `GET`. Such an operator matches every record.
 
+The value `{"$ne":null}` is an operator too, and it is sent with every method. A page
+that decodes it on a `DELETE` can match every record of the copy.
+
 If no address answered any of the attacks, for example because a firewall refused them,
-the report says that injection was not tested. If only some of them refused every attack,
-it does not list which ones. A page that was too slow or too uneven to judge, ended the
-wait early, or did not answer, is named as not tested.
+the report says that injection was not tested. One refusal counts as an answer: a `GET`
+address that accepts a number, and refuses a harmless word and an attack with the same
+status, 400, 404 or 422. It asks for a number, so the attack reached no query. An
+application that accepts words and refuses quotes cannot be told from a firewall, and
+counts as not tested.
+
+If only some addresses refused every attack, the report does not list which ones. A page
+that was too slow or too uneven to judge, ended the wait early, or did not answer, is
+named as not tested.
 
 The values do not write to the database. A page that saves what it receives still
 saves them, in the copy that the run deletes.

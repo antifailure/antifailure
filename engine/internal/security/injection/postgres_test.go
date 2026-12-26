@@ -388,3 +388,30 @@ func TestPostgres_AnUnsafePageThatDeletesKeepsItsRecords(t *testing.T) {
 	require.NoError(t, pool.QueryRow(context.Background(), "SELECT count(*) FROM items").Scan(&left))
 	require.Equal(t, 42, left, "records left")
 }
+
+// blames answers 400 where the page would have said that something went wrong.
+type blames struct{ http.ResponseWriter }
+
+func (b blames) WriteHeader(int) { b.ResponseWriter.WriteHeader(http.StatusBadRequest) }
+
+// An unsafe page can answer 400 to every value that its database refuses. It
+// looks like one that checks its input, and is still found by its sleep.
+func TestPostgres_AnUnsafePageThatBlamesTheVisitorIsFound(t *testing.T) {
+	pool := testDatabase(t)
+	for _, p := range places() {
+		t.Run(p.name, func(t *testing.T) {
+			t.Parallel()
+			page := func(w http.ResponseWriter, r *http.Request) {
+				answer(r.Context(), blames{w}, pool, false, p.unsafe(r.URL.Query().Get("q")))
+			}
+			srv := httptest.NewServer(http.HandlerFunc(page))
+			defer srv.Close()
+			routes := []security.Route{{Method: http.MethodGet, Path: "/", Params: []string{"q"}}}
+			got, unjudged := foundOrUnjudged(t, srv.URL, routes, sqlOnly())
+			for tries := 0; tries < 3 && got["/"] == "" && unjudged["/"]; tries++ {
+				got, unjudged = foundOrUnjudged(t, srv.URL, routes, sqlOnly())
+			}
+			require.NotEmpty(t, got["/"], "named as not tested: %v", unjudged["/"])
+		})
+	}
+}

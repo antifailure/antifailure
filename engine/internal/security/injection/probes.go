@@ -38,8 +38,18 @@ type vector struct {
 
 // fits reports whether the vector may be sent with a method.
 func (v vector) fits(method string) bool {
-	return !v.readsOnly || method == "" || method == http.MethodGet || method == http.MethodHead
+	return !v.readsOnly || readsOnlyMethod(method)
 }
+
+// readsOnlyMethod reports whether a method asks for something and changes nothing.
+func readsOnlyMethod(method string) bool {
+	return method == "" || method == http.MethodGet || method == http.MethodHead
+}
+
+// harmlessNumber is a number that an application which asks for one accepts, and
+// that no record has. It is the largest one that fits an int column. Many
+// applications refuse a negative one.
+const harmlessNumber = "2147483647"
 
 // timeUnits stands for the seconds to sleep in a payload below.
 const timeUnits = "@"

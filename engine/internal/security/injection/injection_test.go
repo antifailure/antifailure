@@ -635,11 +635,6 @@ func TestProbe_WhenEveryAddressRefusesInjectionWasNotTested(t *testing.T) {
 		}
 		fmt.Fprint(w, "Sign in")
 	}
-	numbersOnly := func(w http.ResponseWriter, r *http.Request) {
-		if _, err := strconv.Atoi(r.URL.Query().Get("_rsc")); err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-		}
-	}
 	for name, page := range map[string]http.HandlerFunc{"refused": refuse, "sent to sign in": signIn} {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(page)
@@ -669,12 +664,217 @@ func TestProbe_WhenEveryAddressRefusesInjectionWasNotTested(t *testing.T) {
 		_, err := newTestFamily().Probe(context.Background(), inputWithRoutes(srv.URL, rscRoutes(1), allFail()))
 		require.NoError(t, err)
 	})
-	t.Run("a page that takes only numbers", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(numbersOnly))
-		defer srv.Close()
-		_, err := newTestFamily().Probe(context.Background(), inputWithRoutes(srv.URL, rscRoutes(1), allFail()))
+}
+
+// statusPage answers each value of q with the status that a rule gives it, and
+// counts the harmless numbers it was asked.
+func statusPage(rule func(value string) int) (http.HandlerFunc, *int) {
+	numbers := 0
+	return func(w http.ResponseWriter, r *http.Request) {
+		value := r.URL.Query().Get("q")
+		if isNumber(value) {
+			numbers++
+		}
+		w.WriteHeader(rule(value))
+	}, &numbers
+}
+
+func isNumber(value string) bool { _, err := strconv.Atoi(value); return err == nil }
+
+func isAttack(value string) bool { return request{value: value}.attacks() }
+
+// numbersOnly is an application that refuses everything but a number.
+func numbersOnly(status int) func(string) int {
+	return func(value string) int {
+		if isNumber(value) {
+			return http.StatusOK
+		}
+		return status
+	}
+}
+
+// An application that asks for a number refuses an attack as it refuses a word,
+// so the attack reached no query. The same refusal with another status can come
+// from something in front of it.
+func TestProbe_AnApplicationThatAsksForANumberIsTested(t *testing.T) {
+	// Without the SQL class the first value sent is an attack and not a word.
+	attackFirst := allFail()
+	attackFirst.Security[RuleSQL] = report.LevelIgnore
+	for order, pol := range map[string]report.Policy{
+		"word first": allFail(), "attack first": attackFirst, "words only": only(RuleDynamicQuery),
+	} {
+		for status, tested := range map[int]bool{
+			http.StatusBadRequest: true, http.StatusNotFound: true, http.StatusUnprocessableEntity: true,
+			http.StatusUnauthorized: false, http.StatusForbidden: false, http.StatusNotAcceptable: false,
+			http.StatusInternalServerError: false, http.StatusServiceUnavailable: false,
+		} {
+			t.Run(fmt.Sprintf("%s, %d", order, status), func(t *testing.T) {
+				first := ""
+				page, numbers := statusPage(func(value string) int {
+					if first == "" {
+						first = value
+					}
+					return numbersOnly(status)(value)
+				})
+				got, err := probeOnce(t, newTestFamily(), http.MethodGet, pol, page)
+				require.Empty(t, got)
+				require.Equal(t, order == "attack first", isAttack(first), "the first value was %q", first)
+				if tested {
+					require.NoError(t, err)
+					require.Equal(t, 1, *numbers, "numbers sent")
+					return
+				}
+				require.ErrorContains(t, err, "injection was not tested")
+				require.Zero(t, *numbers, "numbers sent")
+			})
+		}
+	}
+	// It never sees q[$ne], and answers as it does when nothing was asked.
+	t.Run("a parameter that may be left out", func(t *testing.T) {
+		_, err := probeOnce(t, newTestFamily(), http.MethodGet, allFail(), func(w http.ResponseWriter, r *http.Request) {
+			if q := r.URL.Query(); q.Has("q") {
+				w.WriteHeader(numbersOnly(http.StatusBadRequest)(q.Get("q")))
+			}
+		})
+		require.NoError(t, err)
+	})
+}
+
+// A refusal that does not show what the application asks for is no answer. It may
+// be an address that is gone, or a firewall.
+func TestProbe_ARefusalThatProvesNothingIsNamed(t *testing.T) {
+	attackFirst := allFail()
+	attackFirst.Security[RuleSQL] = report.LevelIgnore
+	type rule = func(string) int
+	pages := map[string]rule{}
+	numbers := map[string]int{}
+	for _, status := range []int{http.StatusBadRequest, http.StatusNotFound, http.StatusUnprocessableEntity} {
+		everything := fmt.Sprintf("%d to everything", status)
+		pages[everything], numbers[everything] = func(string) int { return status }, 1
+		pages[fmt.Sprintf("%d to attacks only", status)] = func(value string) int {
+			if isAttack(value) {
+				return status
+			}
+			return http.StatusOK
+		}
+	}
+	pages["404 to words, 400 to attacks"] = func(value string) int {
+		if isAttack(value) {
+			return http.StatusBadRequest
+		}
+		return numbersOnly(http.StatusNotFound)(value)
+	}
+	pages["404 to one word, 400 to the others and to attacks"] = func(value string) int {
+		if value == "id" {
+			return http.StatusNotFound
+		}
+		return numbersOnly(http.StatusBadRequest)(value)
+	}
+	pages["400 to one word and to attacks"] = func(value string) int {
+		if value == "id" {
+			return http.StatusOK
+		}
+		return numbersOnly(http.StatusBadRequest)(value)
+	}
+	for name, page := range pages {
+		for order, pol := range map[string]report.Policy{"word first": allFail(), "attack first": attackFirst} {
+			t.Run(name+", "+order, func(t *testing.T) {
+				handler, asked := statusPage(page)
+				got, err := probeOnce(t, newTestFamily(), http.MethodGet, pol, handler)
+				require.Empty(t, got)
+				require.ErrorContains(t, err, "injection was not tested")
+				require.Equal(t, numbers[name], *asked, "numbers sent")
+			})
+		}
+	}
+	t.Run("404 to everything, words only", func(t *testing.T) {
+		_, err := probeOnce(t, newTestFamily(), http.MethodGet, only(RuleDynamicQuery), http.NotFound)
 		require.ErrorContains(t, err, "injection was not tested")
 	})
+	t.Run("no word was sent", func(t *testing.T) {
+		page, asked := statusPage(numbersOnly(http.StatusBadRequest))
+		_, err := probeOnce(t, newTestFamily(), http.MethodGet, only(RuleCommand), page)
+		require.ErrorContains(t, err, "injection was not tested")
+		require.Zero(t, *asked, "numbers sent")
+	})
+	t.Run("each to its own parameter", func(t *testing.T) {
+		// One asks for a number and is behind a firewall, the other is gone.
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			switch {
+			case q.Has("gone"):
+				w.WriteHeader(http.StatusNotFound)
+			case isAttack(q.Get("id")):
+				w.WriteHeader(http.StatusForbidden)
+			default:
+				w.WriteHeader(numbersOnly(http.StatusNotFound)(q.Get("id")))
+			}
+		}))
+		defer srv.Close()
+		for _, params := range [][]string{{"gone", "id"}, {"id", "gone"}} {
+			routes := []security.Route{{Method: http.MethodGet, Path: "/", Params: params}}
+			_, err := newTestFamily().Probe(context.Background(), inputWithRoutes(srv.URL, routes, allFail()))
+			require.ErrorContains(t, err, "injection was not tested", "%v", params)
+		}
+	})
+	t.Run("sent to a page that is not there", func(t *testing.T) {
+		_, err := probeOnce(t, newTestFamily(), http.MethodGet, allFail(), func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path == "/login":
+				w.WriteHeader(http.StatusNotFound)
+			case !isNumber(r.URL.Query().Get("q")):
+				http.Redirect(w, r, "/login", http.StatusSeeOther)
+			}
+		})
+		require.ErrorContains(t, err, "injection was not tested")
+	})
+}
+
+// An application acts on a number that it accepts, so only an address that was
+// asked with GET or HEAD gets one.
+func TestProbe_TheHarmlessNumberGoesOnlyWhereItChangesNothing(t *testing.T) {
+	for method, want := range map[string]int{
+		"": 1, http.MethodGet: 1, http.MethodHead: 1,
+		http.MethodPost: 0, http.MethodPut: 0, http.MethodPatch: 0, http.MethodDelete: 0,
+	} {
+		t.Run(method, func(t *testing.T) {
+			page, numbers := statusPage(func(value string) int {
+				if isNumber(value) && value != "2147483647" {
+					t.Errorf("%s can name a record", value)
+				}
+				return numbersOnly(http.StatusBadRequest)(value)
+			})
+			_, err := probeOnce(t, newTestFamily(), method, allFail(), page)
+			require.Equal(t, want, *numbers, "numbers sent")
+			if want == 1 {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, "injection was not tested")
+		})
+	}
+}
+
+// One address that answered is enough for the run, wherever it stands.
+func TestProbe_AnAddressThatIsGoneBesideOneThatAnswers(t *testing.T) {
+	for _, gone := range []string{"/page0.txt", "/page1.txt"} {
+		for name, other := range map[string]func(string) int{
+			"answers": func(string) int { return http.StatusOK }, "asks for a number": numbersOnly(http.StatusBadRequest),
+		} {
+			t.Run(gone+" gone, the other "+name, func(t *testing.T) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == gone {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					w.WriteHeader(other(r.URL.Query().Get("_rsc")))
+				}))
+				defer srv.Close()
+				_, err := newTestFamily().Probe(context.Background(), inputWithRoutes(srv.URL, rscRoutes(2), allFail()))
+				require.NoError(t, err)
+			})
+		}
+	}
 }
 
 // One proof is enough. Each further one would cost a page many seconds of sleep.

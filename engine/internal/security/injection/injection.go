@@ -79,6 +79,61 @@ type Response struct {
 	Moved   bool
 }
 
+// answered reports whether the application gave the value a real answer.
+func (r Response) answered() bool { return r.Status < http.StatusBadRequest && !r.Moved }
+
+// refusal is the status of an answer that an application gives to a value it does
+// not accept: 400, 404 or 422. It is 0 for every other answer. Those can come from
+// something in front of the application, such as a firewall or a sign-in.
+func (r Response) refusal() int {
+	switch r.Status {
+	case http.StatusBadRequest, http.StatusNotFound, http.StatusUnprocessableEntity:
+		if !r.Moved {
+			return r.Status
+		}
+	}
+	return 0
+}
+
+// refusals holds how one parameter of one address refused the values it was sent:
+// the statuses for harmless words and those for attacks. A 0 is any answer that is
+// no refusal of the application's own.
+type refusals struct{ words, attacks map[int]bool }
+
+// note remembers one answer. A value under another name than the parameter's own
+// says nothing about the parameter.
+func (s refusals) note(r request, got Response) {
+	switch {
+	case r.suffix != "":
+	case r.attacks():
+		s.attacks[got.refusal()] = true
+	default:
+		s.words[got.refusal()] = true
+	}
+}
+
+// likeWords reports whether each harmless word was refused, and an attack with the
+// same status. If the parameter also answers a number, the application asks for a
+// number and refused the attack for not being one, so the attack reached no query.
+// Where no attack was answered the words decide alone: either none was sent, or
+// the missing answer is named by itself.
+//
+// A status alone does not show that. An address that is gone answers 404 to
+// everything, and a firewall can answer 400 to attacks only. What stays open:
+//   - An application whose pattern takes words and refuses quotes looks like that
+//     firewall. It counts as not tested.
+//   - An unsafe page that answers 400 to a word because its database refused it,
+//     behind a firewall that answers 400 to attacks, looks like an application that
+//     asks for a number. It counts as tested.
+func (s refusals) likeWords() bool {
+	for status := range s.words {
+		if status == 0 || len(s.attacks) > 0 && !s.attacks[status] {
+			return false
+		}
+	}
+	return len(s.words) > 0
+}
+
 // Distinctive markers the oracles look for. The template product is a pair of
 // primes whose product is large enough that an application is very unlikely to
 // contain it by coincidence, and the sentinel is a token planted nowhere a
@@ -341,8 +396,9 @@ func (f *family) Probe(ctx context.Context, in security.Input) ([]report.Finding
 	}
 	compared, limited := 0, 0
 	// attacked is true once a value was sent that a firewall would refuse, and
-	// answered once any address answered such a value itself. Until then no such
-	// value can have reached a query, whatever became of the harmless ones.
+	// answered once any application dealt with such a value itself, by an answer or
+	// by a refusal of everything that is no number. Until then no such value can have
+	// reached a query, whatever became of the harmless ones.
 	attacked, answered := false, false
 	plainAnswered := false
 	// unclear holds each address and parameter that was too slow to judge, or gave
@@ -354,6 +410,7 @@ fuzz:
 		for _, param := range route.Params {
 			dragging := 0     // requests in a row that took very long
 			slowPage := false // a page that is slow whatever it is asked
+			refused := refusals{words: map[int]bool{}, attacks: map[int]bool{}}
 			ask := func(r request) (Response, error) {
 				if dragging >= dragRequests {
 					return Response{}, errTooSlow
@@ -368,7 +425,10 @@ fuzz:
 					dragging = 0
 				}
 				attacked = attacked || r.attacks()
-				if err == nil && got.Status < http.StatusBadRequest && !got.Moved {
+				if err == nil {
+					refused.note(r, got)
+				}
+				if err == nil && got.answered() {
 					answered = answered || r.attacks()
 					plainAnswered = plainAnswered || !r.attacks()
 				}
@@ -430,6 +490,13 @@ fuzz:
 					order = append(order, k)
 				}
 				fnd.Count++
+			}
+			// One more request, only while nothing else shows that a value was dealt
+			// with. An application can act on a number it accepts, so the number goes
+			// only where the operators that match every record go.
+			if !answered && refused.likeWords() && readsOnlyMethod(route.Method) {
+				got, err := ask(request{value: harmlessNumber})
+				answered = err == nil && got.answered()
 			}
 		}
 	}
