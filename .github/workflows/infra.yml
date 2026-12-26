@@ -60,7 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           url="https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
-          curl -fsSL -o /tmp/tf.zip "$url"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o /tmp/tf.zip "$url"
           echo "${TERRAFORM_SHA256}  /tmp/tf.zip" | sha256sum -c -
           sudo unzip -o -q /tmp/tf.zip -d /usr/local/bin
           terraform version
@@ -149,7 +149,7 @@ jobs:
         run: |
           set -euo pipefail
           url="https://github.com/aquasecurity/tfsec/releases/download/${TFSEC_VERSION}/tfsec-linux-amd64"
-          curl --fail --silent --show-error --location --retry 3 -o /tmp/tfsec "$url"
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --retry-delay 3 -o /tmp/tfsec "$url"
           echo "${TFSEC_SHA256}  /tmp/tfsec" | sha256sum --check --status || {
             echo "::error title=tfsec checksum::The download did not match the published checksum for ${TFSEC_VERSION}. Refusing to run it."
             exit 1
@@ -257,7 +257,7 @@ jobs:
         run: |
           set -euo pipefail
           url="https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
-          curl -fsSL -o /tmp/tf.zip "$url"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o /tmp/tf.zip "$url"
           echo "${TERRAFORM_SHA256}  /tmp/tf.zip" | sha256sum -c -
           sudo unzip -o -q /tmp/tf.zip -d /usr/local/bin
 
