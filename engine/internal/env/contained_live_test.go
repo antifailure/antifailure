@@ -149,6 +149,58 @@ print("FOUND", found)
 sys.exit(1 if found else 0)
 `
 
+type hostInterface struct {
+	name  string
+	addrs []net.Addr
+}
+
+// hostAddresses are the addresses this machine answers on, Docker's own bridge
+// first. No range can be assumed: a machine whose network is in 172.16.0.0/12
+// makes Docker choose another one for its bridge. The networks of single
+// projects come and go while the test runs, so they are left out.
+func hostAddresses(interfaces []hostInterface) []string {
+	var docker, own []string
+	for _, i := range interfaces {
+		if strings.HasPrefix(i.name, "br-") || strings.HasPrefix(i.name, "veth") {
+			continue
+		}
+		for _, a := range i.addrs {
+			ip, ok := a.(*net.IPNet)
+			if !ok || ip.IP.To4() == nil || ip.IP.IsLoopback() {
+				continue
+			}
+			if i.name == "docker0" {
+				docker = append(docker, ip.IP.String())
+			} else {
+				own = append(own, ip.IP.String())
+			}
+		}
+	}
+	return append(docker, own...)
+}
+
+func TestHostAddresses_AssumeNoRange(t *testing.T) {
+	at := func(name string, cidrs ...string) hostInterface {
+		i := hostInterface{name: name}
+		for _, c := range cidrs {
+			ip, n, err := net.ParseCIDR(c)
+			require.NoError(t, err)
+			i.addrs = append(i.addrs, &net.IPNet{IP: ip, Mask: n.Mask})
+		}
+		return i
+	}
+	lo := at("lo", "127.0.0.1/8", "::1/128")
+	require.Equal(t, []string{"192.168.0.1", "172.17.4.9"}, hostAddresses([]hostInterface{
+		lo, at("eth0", "172.17.4.9/16", "fe80::1/64"), at("docker0", "192.168.0.1/20"),
+	}), "a machine in the range Docker prefers")
+	require.Equal(t, []string{"172.17.0.1", "10.1.0.4"}, hostAddresses([]hostInterface{
+		lo, at("eth0", "10.1.0.4/16"), at("docker0", "172.17.0.1/16"),
+		at("br-0a1b2c", "172.18.0.1/16"), at("veth9f", "169.254.7.7/16"),
+	}))
+	require.Equal(t, []string{"192.168.1.20"}, hostAddresses([]hostInterface{lo, at("en0", "192.168.1.20/24")}),
+		"a machine without Docker's bridge")
+}
+
 // The promise of a check with an image, on the real runtime: neither a package
 // that is being installed nor a test that runs can read a credential of the
 // run, reach the real database, the machine's Docker or its metadata address,
@@ -175,15 +227,16 @@ func TestContainedLive_ATestFindsNothingOfTheEngine(t *testing.T) {
 		}
 	}()
 	port := real.Addr().(*net.TCPAddr).Port
-	hosts := []string{"172.17.0.1"}
-	addrs, err := net.InterfaceAddrs()
+	ifaces, err := net.Interfaces()
 	require.NoError(t, err)
-	for _, a := range addrs {
-		if ip, ok := a.(*net.IPNet); ok && ip.IP.To4() != nil && !ip.IP.IsLoopback() && !strings.HasPrefix(ip.IP.String(), "172.") {
-			hosts = append(hosts, ip.IP.String())
-			break
-		}
+	var found []hostInterface
+	for _, i := range ifaces {
+		addrs, err := i.Addrs()
+		require.NoError(t, err)
+		found = append(found, hostInterface{i.Name, addrs})
 	}
+	hosts := hostAddresses(found)
+	require.NotEmpty(t, hosts, "this machine has no address a container could try")
 	probe := strings.NewReplacer(`"REALHOSTS"`, `"`+strings.Join(hosts, `", "`)+`"`, "REALHOSTS", hosts[0], "REALPORT", fmt.Sprint(port)).Replace(containedProbe)
 
 	root := t.TempDir()
@@ -287,7 +340,7 @@ func TestID(t *testing.T) { if uuid.NewString() == "" { t.Fail() } }
 	})
 	// Include the private bridge itself. The listener belongs to this test.
 	var bridges []string
-	ifaces, err := net.Interfaces()
+	ifaces, err = net.Interfaces()
 	require.NoError(t, err)
 	for _, iface := range ifaces {
 		if !strings.HasPrefix(iface.Name, "br-") {
@@ -321,7 +374,9 @@ func TestID(t *testing.T) { if uuid.NewString() == "" { t.Fail() } }
 	require.Less(t, res[1].Duration, 2*time.Minute, "it is stopped then, and not when it ends")
 	// The same probe on the host, to show that it finds what is there.
 	require.Equal(t, check.VerdictFail, res[2].Verdict, res[2].Detail)
-	require.Contains(t, res[2].Output, fmt.Sprintf("%s:%d", hosts[len(hosts)-1], port))
+	for _, host := range hosts {
+		require.Contains(t, res[2].Output, fmt.Sprintf("'%s:%d'", host, port))
+	}
 	if _, err := os.Stat("/proc/self/environ"); err == nil {
 		require.Contains(t, res[2].Output, fmt.Sprintf("/proc/%d/environ", shell.Process.Pid))
 	}
