@@ -17,13 +17,13 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
 // `/docs`, not `/docs/`, matching www/lib/nav.ts. See SiteChrome.astro.
 const nav = [
   { id: "product", text: "Product", href: "/product" },
-  { id: "solutions", text: "Use cases", href: "/solutions" },
+  { id: "solutions", text: "Solutions", href: "/solutions" },
   // `base`, not `${base}/`. This is the phone copy of the same list in
   // SiteChrome.astro, and it kept the slash after that one lost it, which
   // is what two copies of a list do.
   { id: "docs", text: "Docs", href: base || "/docs" },
   { id: "writing", text: "Writing", href: "/blog" },
-  { id: "pricing", text: "Pricing", href: "/pricing" },
+  { id: "pricing", text: "Pricing", href: "/#cost" },
   { id: "github", text: "GitHub", href: "https://github.com/antifailure/antifailure", external: true },
 ];
 ---
@@ -48,8 +48,8 @@ const nav = [
     }
   </ul>
   <div class="af-menu-actions">
-    <a data-cms-key="header.actions.signin.text" data-cms-href="header.actions.signin.href" class="af-menu-btn" href="/signin">Sign in</a>
-    <a data-cms-key="header.actions.demo.text" data-cms-href="header.actions.demo.href" class="af-menu-btn af-menu-btn-primary" href="/request-demo">Request a demo</a>
+    <a data-cms-key="header.actions.signin.text" data-cms-href="header.actions.signin.href" class="af-menu-btn" href="/signin">Log in</a>
+    <a data-cms-key="header.actions.demo.text" data-cms-href="header.actions.demo.href" class="af-menu-btn af-menu-btn-primary" href="/request-demo">Book a demo</a>
   </div>
 </div>
 

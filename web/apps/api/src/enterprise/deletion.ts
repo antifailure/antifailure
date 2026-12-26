@@ -874,6 +874,24 @@ async function revokeCredentials(deps: DeletionDeps, orgId: string): Promise<boo
   return deps.pool.withTenant({ orgId }, async (db) => {
     const now = deps.clock.now().toISOString()
 
+    // The claim comes first, for the reason stopWork gives, and here the
+    // other caller is the owner rather than a second resumer.
+    //
+    // The uninstall above is a network call, so an owner calling the
+    // deletion off can commit while it is in flight. Because the claim is
+    // made before anything is revoked, a deletion that has been called off
+    // matches nothing here, and no engine token, provider key or session of
+    // the organization, which is live again, is taken away.
+    const marked = await db.execute<{ id: string }>(sql`
+      UPDATE organization_deletions
+      SET credentials_revoked_at = ${now}, installations_revoked = ${removed}, updated_at = ${now}
+      WHERE org_id = ${orgId}::uuid AND credentials_revoked_at IS NULL
+        AND subscription_cancelled_at IS NOT NULL
+        AND (entitlement_ends_at IS NULL OR entitlement_ends_at <= ${now})
+        AND purged_at IS NULL AND cancelled_at IS NULL
+      RETURNING id`)
+    if (marked.length === 0) return false
+
     const tokens = await db.execute<{ id: string }>(sql`
       UPDATE engine_tokens SET revoked_at = ${now} WHERE revoked_at IS NULL RETURNING id`)
     const keys = await db.execute<{ id: string }>(sql`
@@ -885,17 +903,13 @@ async function revokeCredentials(deps: DeletionDeps, orgId: string): Promise<boo
       UPDATE github_installations SET suspended_at = ${now}, updated_at = ${now}
       WHERE suspended_at IS NULL`)
 
-    const marked = await db.execute<{ id: string }>(sql`
+    // Counted by the caller that holds the claim, which is the only one that
+    // did the work.
+    await db.execute(sql`
       UPDATE organization_deletions
-      SET credentials_revoked_at = ${now}, engine_tokens_revoked = ${tokens.length},
-          provider_keys_revoked = ${keys.length}, sessions_revoked = ${sessions.length},
-          installations_revoked = ${removed}, updated_at = ${now}
-      WHERE org_id = ${orgId}::uuid AND credentials_revoked_at IS NULL
-        AND subscription_cancelled_at IS NOT NULL
-        AND (entitlement_ends_at IS NULL OR entitlement_ends_at <= ${now})
-        AND purged_at IS NULL AND cancelled_at IS NULL
-      RETURNING id`)
-    if (marked.length === 0) return false
+      SET engine_tokens_revoked = ${tokens.length}, provider_keys_revoked = ${keys.length},
+          sessions_revoked = ${sessions.length}, updated_at = ${now}
+      WHERE id = ${marked[0]!.id}::uuid`)
 
     await appendAudit(db, {
       orgId,
@@ -944,11 +958,25 @@ async function produceExport(deps: DeletionDeps, orgId: string): Promise<boolean
     const entryCount = Object.values(document.counts).reduce((a, b) => a + b, 0)
 
     const now = deps.clock.now().toISOString()
+    // THE WINDOW STARTS HERE, when there is something to download. The row was
+    // given an expiry when the deletion was requested, which for an
+    // organization with nothing to wait for is the same moment as this one,
+    // and for one waiting out a paid period is weeks earlier. Counted from the
+    // request, the expiry sweep reached the still empty row, marked it
+    // destroyed, and this then wrote the document into a row the download
+    // refuses: the owner held a link that could never open, and the copy sat
+    // in a row no sweep looks at again.
+    //
+    // A ROW THAT WAS DESTROYED STAYS EMPTY. An owner can destroy the held copy
+    // while the deletion waits, and writing the export into that row afterwards
+    // kept a full copy of an organization whose owner had asked for none to be
+    // held. The step is still recorded below, because the purge waits on it.
     await db.execute(sql`
       UPDATE organization_deletion_exports
       SET document = ${text}::jsonb, entry_count = ${entryCount},
-          size_bytes = ${Buffer.byteLength(text, 'utf8')}
-      WHERE deletion_id = ${deletionId}::uuid`)
+          size_bytes = ${Buffer.byteLength(text, 'utf8')},
+          expires_at = ${new Date(deps.clock.now().getTime() + EXPORT_RETENTION_MS).toISOString()}
+      WHERE deletion_id = ${deletionId}::uuid AND destroyed_at IS NULL`)
 
     const marked = await db.execute<{ id: string }>(sql`
       UPDATE organization_deletions
@@ -999,6 +1027,17 @@ async function purge(deps: DeletionDeps, orgId: string): Promise<boolean> {
       WHERE org_id = ${orgId}::uuid AND purged_at IS NULL AND cancelled_at IS NULL
         AND exported_at IS NOT NULL`)
     if (ready.length === 0) return false
+
+    // The organization's invitations are locked BEFORE its row, the order an
+    // acceptance takes them in: the invitation first, then a share of the
+    // organization's row through the foreign key on the membership it adds.
+    // Left to the cascade, the DELETE took the organization's row first and the
+    // invitation second, and an acceptance between its two locks deadlocked
+    // with it; Postgres aborted one side, failing this step or the acceptance.
+    // In this order the purge waits for an acceptance in progress to commit
+    // and then removes its membership with everything else.
+    await db.execute(sql`
+      SELECT id FROM invitations WHERE org_id = ${orgId}::uuid ORDER BY id FOR UPDATE`)
 
     const gone = await db.execute<{ id: string }>(sql`
       DELETE FROM organizations WHERE id = ${orgId}::uuid RETURNING id`)
@@ -1096,13 +1135,9 @@ export async function readHeldExport(
           reason: 'That export has been destroyed. Downloads are only available for a limited time.',
         }
       }
-      if (asDate(row.expires_at).getTime() <= clock.now().getTime()) {
-        return {
-          found: false as const,
-          state: 'expired' as const,
-          reason: 'That export has expired. Downloads are only available for a limited time.',
-        }
-      }
+      // Before the expiry: until the export is written the row still carries
+      // the date set at the request, and the sweep only moves it on every few
+      // minutes, so a past date here does not mean the window has run out.
       if (!row.exported_at) {
         return {
           found: false as const,
@@ -1110,6 +1145,13 @@ export async function readHeldExport(
           reason:
             'The export is not ready yet. It is produced once the deletion has stopped work, ' +
             'ended billing and revoked credentials.',
+        }
+      }
+      if (asDate(row.expires_at).getTime() <= clock.now().getTime()) {
+        return {
+          found: false as const,
+          state: 'expired' as const,
+          reason: 'That export has expired. Downloads are only available for a limited time.',
         }
       }
 
@@ -1205,14 +1247,41 @@ export async function resumeDeletions(
   )
   for (const row of expired) {
     try {
-      await deps.pool.withTenant({ orgId: row.org_id }, async (db) => {
-        await db.execute(sql`
+      const destroyed = await deps.pool.withTenant({ orgId: row.org_id }, async (db) => {
+        const now = deps.clock.now()
+        // An export that has not been written yet has no window to have ended.
+        // Its deletion has not reached the export step, usually because it is
+        // waiting out a paid period, and destroying the empty row now is what
+        // made the document unreachable once it was written. The date is moved
+        // on rather than the row merely skipped, because the expired list is
+        // read oldest first and a limited number at a time: a row skipped on
+        // every pass would keep its place at the head of it, in front of
+        // exports that really have run out.
+        const unwritten = await db.execute<{ deletion_id: string }>(sql`
+          UPDATE organization_deletion_exports e
+          SET expires_at = ${new Date(now.getTime() + EXPORT_RETENTION_MS).toISOString()}
+          FROM organization_deletions d
+          WHERE e.deletion_id = ${row.deletion_id}::uuid AND d.id = e.deletion_id
+            AND e.destroyed_at IS NULL
+            AND d.exported_at IS NULL AND d.purged_at IS NULL AND d.cancelled_at IS NULL
+          RETURNING e.deletion_id`)
+        if (unwritten.length > 0) return false
+
+        // The expiry is compared again here, because the list was read before
+        // this transaction began, and the export step may have written the
+        // document and started its window in between: run by another pass of
+        // this sweep, by another control plane, or by an owner pressing
+        // Continue now.
+        const gone = await db.execute<{ deletion_id: string }>(sql`
           UPDATE organization_deletion_exports
           SET document = '{}'::jsonb, size_bytes = 0, entry_count = 0,
-              destroyed_at = ${deps.clock.now().toISOString()}
-          WHERE deletion_id = ${row.deletion_id}::uuid AND destroyed_at IS NULL`)
+              destroyed_at = ${now.toISOString()}
+          WHERE deletion_id = ${row.deletion_id}::uuid AND destroyed_at IS NULL
+            AND expires_at <= ${now.toISOString()}
+          RETURNING deletion_id`)
+        return gone.length > 0
       })
-      report.exportsDestroyed += 1
+      if (destroyed) report.exportsDestroyed += 1
     } catch (err) {
       deps.log?.(`deletion export ${row.deletion_id} could not be destroyed`, err)
     }

@@ -79,10 +79,10 @@ describe('the SQL box on the home page', () => {
   })
 
   it('stays out of session recordings and makes no request, because the page says "Nothing is sent"', () => {
-    const box = source(`${STACK}sections.tsx`).match(/<div[^>]*\sdata-box[^>]*>/)?.[0]
+    const box = source(`${STACK}SqlBox.tsx`).match(/<div[^>]*\sdata-box[^>]*>/)?.[0]
     assert.ok(box, 'the box is on the page')
     assert.match(box, /className="[^"]*\bph-no-capture\b/)
-    for (const file of ['sql-box.js', 'sql-lint.js', 'sql-rewrite.js', 'boxes.js'])
+    for (const file of ['sql-box.js', 'sql-lint.js', 'sql-rewrite.js', 'SqlBox.tsx'])
       assert.doesNotMatch(source(STACK + file), /\bfetch\(|XMLHttpRequest|sendBeacon|WebSocket|localStorage|posthog\s*[.(]/, file)
   })
 })
@@ -99,7 +99,7 @@ describe('the home page', () => {
 
   it('has its own section ids, so no saved edit of the page before it lands in it', () => {
     const ids = [...source('components/cms/HomePage.tsx').matchAll(/\{ id: "([^"]+)"/g)].map((m) => m[1]!)
-    assert.equal(ids.length, 8)
+    assert.equal(ids.length, 9)
     assert.equal(new Set(ids).size, ids.length)
     const before = ['hero', 'operate-with-agents', 'scale-your-app', 'ui-testing', 'architecture', 'autoscaling', 'built-by', 'agent-platform', 'cta']
     assert.deepEqual(ids.filter((id) => before.includes(id)), [])
@@ -116,25 +116,72 @@ describe('the home page', () => {
   it('puts a section design on the section, not on the wrapper without a box', () => {
     const document = emptyWebsiteDocument()
     document.styles.fits = { desktop: { paddingTop: 200, x: 40 } }
-    document.styles.copy = { desktop: { layout: 'stack' } }
+    document.styles.how = { desktop: { layout: 'stack' } }
     const css = cmsStyles(document, () => '')
     assert.match(css, /\[data-cms-contents\]\[data-cms-section="fits"\]>\.hm>section\{padding-top:200px!important;position:relative;left:40px/)
     assert.match(css, /\[data-cms-section="fits"\]:not\(\[data-cms-contents\]\)/)
-    const stacked = css.match(/\[data-cms-contents\]\[data-cms-section="copy"\]>\.hm>section\{([^}]*)\}/)?.[1]
+    const stacked = css.match(/\[data-cms-contents\]\[data-cms-section="how"\]>\.hm>section\{([^}]*)\}/)?.[1]
     assert.match(stacked ?? '', /grid-template-columns/)
     assert.doesNotMatch(stacked ?? '', /display/, 'the phone and the wide version would both show')
   })
 
-  it('keeps the SQL box out of the rules that broke its menu and its text', () => {
+  it('keeps the SQL box and the diagrams out of the rules that put their text on the border', () => {
     const css = source(`${STACK}stack.css`)
     // the menu, the code and the command use this radius, so a pill here turns them into blobs
     for (const [, value] of css.matchAll(/--bx-radius(?:-small)?:\s*([^;]+);/g)) assert.equal(value, '0px')
-    assert.match(css, /\.hm :where\(h1, h2, h3, p[^)]*\):where\(:not\(\.bx \*\)\)/)
+    assert.match(css, /\.hm :where\(h1, h2, h3, p[^)]*\):where\(:not\(\.bx \*, \.plate \*\)\)/)
+  })
+
+  it('shows its drawings as images, so nobody waits for them to be drawn', () => {
+    // [data-pic] is what makes StackMotion download three.js
+    for (const file of ['sections.tsx', 'Shot.tsx']) assert.doesNotMatch(source(STACK + file), /data-pic=/)
+    const names = [...source(`${STACK}Shot.tsx`).matchAll(/^  (\w+): \d+,$/gm)].map((m) => m[1]!)
+    assert.equal(names.length, 68)
+    for (const name of names)
+      for (const width of [720, 1400]) assert.ok(existsSync(here(`public/home/drawings/${name}-${width}.webp`)), `${name}-${width}`)
+  })
+
+  it('answers three questions in the example chat, with tools that exist and code that is explained', () => {
+    const chat = source(`${STACK}AgentChat.tsx`)
+    const talks = chat.slice(chat.indexOf('const TALKS'), chat.indexOf('/** One thing the agent did'))
+    assert.equal([...talks.matchAll(/^    ask: "/gm)].length, 3)
+    const tools = [...chat.matchAll(/(?:tool="|, ")([a-z]+(?:_[a-z]+)+)"/g)].map((m) => m[1]!)
+    assert.equal(tools.length, 4)
+    const server = ['explore', 'lifecycle', 'load', 'migration'].map((part) => source(`../engine/internal/mcp/tools_${part}.go`)).join('')
+    for (const tool of tools) assert.match(server, new RegExp(`Name:\\s+"${tool}"`))
+    assert.equal([...talks.matchAll(/(?:was|now): \{ code: "[^"]+", means: "[^"]+" \}/g)].length, 6)
+  })
+
+  it('leads from the logo of each customer to its website', () => {
+    const sections = source(`${STACK}sections.tsx`)
+    for (const [site, logo] of [['https://www.agentrail.co', 'agentrail-logo.svg'], ['https://heedeo.com', 'heedeo-logo.png']]) {
+      assert.match(sections, new RegExp(`<a href="${site}"[^>]*>\\s*<img src="/customers/${logo}"`))
+      assert.ok(existsSync(here(`public/customers/${logo}`)))
+    }
+  })
+
+  it('asks for a demo first, on every page that asks for something', () => {
+    // the filled button is the one to press; "go line" is the quiet one beside it
+    const filled = (path: string) =>
+      [...source(path).matchAll(/<Go to=\{([^}]+)\}[^>]*>\s*([^<]+?)\s*<\/Go>/g)].map((m) => `${m[1]} ${m[2]}`)
+    const demo = 'LINKS.requestDemo Book a demo'
+    assert.deepEqual(filled(`${STACK}sections.tsx`), [demo, demo, demo, demo], 'the first screen, the end of the film, the paid plan and the end of the home page')
+    for (const page of ['product/product-page.jsx', 'solutions/vertical.jsx', 'solutions/solutions-page.jsx'])
+      assert.deepEqual(filled(`components/pages/${page}`), [demo], page)
+  })
+
+  it('calls the demo by one name', () => {
+    const files = ['app', 'components', 'lib'].flatMap((dir) =>
+      readdirSync(here(dir), { recursive: true }).map((file) => `${dir}/${file}`).filter((file) => /\.(tsx?|jsx?)$/.test(file)),
+    )
+    assert.ok(files.length > 100)
+    assert.deepEqual(files.filter((file) => source(file).includes('Request a demo')), [])
   })
 
   it('shows files that exist', () => {
-    const files = [...source(`${STACK}sections.tsx`).matchAll(/"(\/(?:home|customers)\/[^"]+)"/g)].map((m) => m[1]!)
-    assert.ok(files.length >= 3)
+    const files = [...(source('components/home/bridge/Explain.tsx') + source(`${STACK}sections.tsx`)).matchAll(/"(\/home\/[^"]+)"/g)].map((m) => m[1]!)
+    for (const [, tool] of (source(`${STACK}sections.tsx`) + source(`${STACK}Tools.tsx`) + source(`${STACK}Whole.tsx`)).matchAll(/\["[^"]+", "([\w.]+)"\]/g)) files.push(`/home/tools/${tool!.includes('.') ? tool : `${tool}.svg`}`)
+    assert.ok(files.length >= 44)
     for (const file of files) assert.ok(existsSync(here(`public${file}`)), file)
   })
 })

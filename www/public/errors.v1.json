@@ -1382,7 +1382,7 @@
       "area": "MAN",
       "areaName": "Manifest",
       "message": "No antifailure.yaml was found in {path} or any parent directory.",
-      "resolution": "Run 'af init' in the repository root to create one.",
+      "resolution": "Run 'af setup' in the repository root. It creates one and does the rest of the first run.",
       "docs": "https://antifailure.dev/docs/reference/manifest",
       "retryable": false,
       "exitCode": 3,
@@ -1815,6 +1815,17 @@
       "docs": "https://antifailure.dev/docs/guides/local-runtime",
       "retryable": true,
       "exitCode": 1,
+      "planned": false
+    },
+    {
+      "code": "AF-RUN-011",
+      "area": "RUN",
+      "areaName": "Runtime",
+      "message": "The cleanup log at {path} was damaged. Antifailure moved it to {backup} and started an empty one, which does not know about environments that are already running.",
+      "resolution": "Run 'af env list' to see what is still running, and remove an environment with 'af down --branch your-branch'. Then check your database provider for leftover branches.",
+      "docs": "https://antifailure.dev/docs/concepts/journal",
+      "retryable": false,
+      "exitCode": 0,
       "planned": false
     },
     {

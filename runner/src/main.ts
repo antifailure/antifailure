@@ -20,7 +20,8 @@ import { inspectUI } from './ui/inspect.ts';
 import type { UIReport } from './ui/types.ts';
 import { engineInbox } from './inbox.ts';
 import { exitCodeFor } from './verdict.ts';
-import { callModel, fromEnvironment, type ModelConfig } from './model.ts';
+import { callModel, fromEnvironment, type Complete, type ModelConfig } from './model.ts';
+import { PromptGuard } from './promptguard.ts';
 import { cassetteFromEnvironment } from './cassette.ts';
 import { emit } from './emit.ts';
 import { nullSink, socketSink, type LiveSink } from './live.ts';
@@ -32,6 +33,7 @@ import { iosPlatform, listSimulators, prepareSimulator, iosTargetFor } from './d
 import {
   androidPlatform, avds, bootEmulator, devices, installApk, toolsPresent,
 } from './drivers/android.ts';
+import { gateAnswer, useGate } from './gate.ts';
 import { parseJobDocument, type JobDocument, type MobileDoc } from './jobdoc.ts';
 
 const exec = promisify(execFile);
@@ -139,6 +141,9 @@ interface ResultDocument {
    *  Omitted when no result carried usage: a run with no model calls has no
    *  usage field, not a free run. */
   readonly usage?: Usage;
+  /** gate says that every browser of this run used the engine's gate, and what each
+   *  session was refused. Absent when the engine sent none. */
+  readonly gate?: ReturnType<typeof gateAnswer>['gate'];
 }
 
 async function main(): Promise<number> {
@@ -148,6 +153,7 @@ async function main(): Promise<number> {
     return 2;
   }
   const doc = parseJobDocument(raw);
+  useGate(doc.gate);
   mkdirSync(doc.artifacts, { recursive: true });
 
   // The live channel, if the engine gave us a socket to reach a watcher on.
@@ -171,7 +177,7 @@ async function main(): Promise<number> {
   // In replay the network is not merely unused, it is unreachable: a miss
   // throws rather than falling through to this, and this exists so that a
   // future edit which removes that guard fails loudly instead of spending.
-  const complete = cassette
+  const answers: Complete = cassette
     ? cassette.wrap(
         cassette.mode === 'record'
           ? callModel
@@ -181,7 +187,16 @@ async function main(): Promise<number> {
               );
             },
       )
-    : undefined;
+    : callModel;
+
+  // The guard is the outermost layer and it is always there, so no prompt of
+  // any driver reaches the network or a recording without passing it. The
+  // address and the number of a test user are not kept back: they are made up,
+  // and a page that says who is signed in has to be readable.
+  const guard = new PromptGuard();
+  guard.learn((doc.personas ?? []).flatMap((p) => [p.password, p.totpSecret]));
+  guard.learn(doc.secrets ?? []);
+  const complete = guard.wrap(answers);
 
   if (model && doc.workflows?.length) {
     const how = cassette
@@ -209,7 +224,8 @@ async function main(): Promise<number> {
     // key never passes through a file the engine wrote or a document anybody
     // logged.
     ...(model ? { model } : {}),
-    ...(complete ? { complete } : {}),
+    complete,
+    learned: (values) => guard.learn(values),
     ...(doc.diversity ? { diversity: doc.diversity } : {}),
     live,
     ...(doc.headless === undefined ? {} : { headless: doc.headless }),
@@ -295,7 +311,8 @@ async function main(): Promise<number> {
       live,
       ...(doc.attempts === undefined ? {} : { attempts: doc.attempts }),
       ...(model ? { model } : {}),
-      ...(complete ? { complete } : {}),
+      complete,
+      learned: (values) => guard.learn(values),
     })];
     driven = true;
   }
@@ -413,7 +430,7 @@ async function main(): Promise<number> {
   live.done(counted);
   await live.close();
 
-  const out: ResultDocument = { results, explorations, ...(ui ? { ui } : {}), ...counted, ...(totalUsage ? { usage: totalUsage } : {}) };
+  const out: ResultDocument = { results, explorations, ...(ui ? { ui } : {}), ...counted, ...(totalUsage ? { usage: totalUsage } : {}), ...gateAnswer() };
   // Awaited, not fired and forgotten: the document must reach the operating
   // system before this function returns, because its caller exits the process
   // the moment it does, and process.exit truncates a document still draining.

@@ -168,7 +168,7 @@ func injectFaults(
 	held, verified := gate.ChaosHolds(out.Run.Findings)
 	native := chaosVerdict(out.Run, held, verified)
 	body := &ResultBody{
-		Findings: boundFindings(out.Run.Findings),
+		Findings: boundFindings(chaosFindings(out.Run.Findings)),
 		Metrics:  chaosMetrics(out.Run),
 		Evidence: chaosEvidence(out.Run),
 		Detail:   describeChaos(out.Run, held, verified),
@@ -490,7 +490,7 @@ func describeChaos(run *env.ChaosRun, held, verified bool) *chaosDoc {
 		entry := chaosFaultDoc{
 			Name: neutralize(f.Name, 128), Kind: neutralize(f.Kind, 64),
 			Target: neutralize(f.Target, 128), Injected: f.Injected, Undone: f.Undone,
-			Error: neutralize(f.Error, maxChaosNoteLength),
+			Error: storedError(f.Error, "af chaos"),
 			// The evidence is what backs the claim, so it travels even when
 			// the fault failed: a refusal with no reason attached is a refusal
 			// nobody can act on.
@@ -542,6 +542,7 @@ func describeInvariants(invs []report.ChaosInvariant) []chaosInvariantDoc {
 	}
 	out := make([]chaosInvariantDoc, 0, len(invs))
 	for _, i := range invs {
+		i.BeforeError, i.AfterError = invariantNotAsked(i.BeforeError), invariantNotAsked(i.AfterError)
 		out = append(out, chaosInvariantDoc{
 			Name:         neutralize(i.Name, 128),
 			Before:       neutralize(i.BeforeSays(), maxChaosNoteLength),
@@ -556,15 +557,14 @@ func describeRecovery(rec *report.ChaosRecovery) *chaosRecoveryDoc {
 	return &chaosRecoveryDoc{
 		Verified: rec.Verified, Crashed: rec.Crashed, Signal: rec.Signal,
 		Replayed: rec.Replayed,
-		// The positions come out of the database's own log and control file,
-		// so they are neutralised like everything else that crossed that
-		// boundary, and they are short by construction.
-		RedoStart: neutralize(rec.RedoStart, 64), RedoEnd: neutralize(rec.RedoEnd, 64),
-		StateBefore: neutralize(rec.StateBefore, 64), StateAfter: neutralize(rec.StateAfter, 64),
+		// The positions come out of the database's own log and control file, so
+		// they are repeated only when they have the shape of one.
+		RedoStart: walPositionOf(rec.RedoStart), RedoEnd: walPositionOf(rec.RedoEnd),
+		StateBefore: controlState(rec.StateBefore), StateAfter: controlState(rec.StateAfter),
 		Acknowledged: rec.Acknowledged, Lost: rec.Lost, Phantom: rec.Phantom,
 		InFlightLanded: rec.InFlightLanded,
 		HeapRows:       rec.HeapRows, IndexRows: rec.IndexRows,
-		Amcheck:     neutralize(rec.Amcheck, 200),
+		Amcheck:     amcheckSays(rec.Amcheck),
 		ChecksumsOn: rec.ChecksumsOn, DowntimeMs: rec.DowntimeMs,
 		BecameUnreachable: rec.Unreachable, Recovered: rec.Recovered,
 		ProbeIntervalMs: rec.ProbeIntervalMs, Unreachable: rec.UnreachableSays(),

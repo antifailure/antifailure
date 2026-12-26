@@ -497,7 +497,7 @@ details.bx-safe .bx-cp {
   padding: 16px !important;
   border-top: 1px solid var(--_line) !important;
 }
-.bx-rules {
+.bx .bx-rules {
   border-top: 1px solid var(--_line);
   padding: 16px 24px;
   font-size: 14px;
@@ -656,7 +656,7 @@ details.bx-safe .bx-cp {
     padding-block: 10px;
   }
   .bx-found-head,
-  .bx-rules {
+  .bx .bx-rules {
     padding: 16px;
   }
   .bx-st {

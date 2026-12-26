@@ -116,7 +116,28 @@ runs:
         # brace: the `{}` a pull request sends reached jq as `{}}`.
         dispatch="${AF_DISPATCH:-}"
         if [ "$dispatch" = "null" ] || [ -z "$dispatch" ]; then dispatch='{}'; fi
-        pick() { printf '%s' "$dispatch" | jq -r --arg k "$1" '.[$k] // empty'; }
+        # One line, whatever the dispatch holds. Each value picked here becomes
+        # a line of $GITHUB_OUTPUT below, the runner keeps the last line written
+        # for a name, and the command is checked before any of them is written.
+        # So every value is made into one line here, and the command the step
+        # that runs af reads is always the one that was checked. A value that
+        # is not a string is made into one string first as well, because jq
+        # prints an object or an array over several lines, and the runner fails
+        # the step on a line that names no output.
+        #
+        # Line feeds at the very end are dropped rather than made into spaces,
+        # because the $(...) that reads this has always dropped them: a command
+        # of "agents" and a line feed ran agents, and as "agents " it would be
+        # refused. So a value that holds no line break, or only line feeds at
+        # its end, is written exactly as it was. split and join rather than a
+        # pattern, because a jq built without its regular expression library
+        # cannot run gsub and would fail every run here.
+        pick() {
+          printf '%s' "$dispatch" | jq -r --arg k "$1" '
+            .[$k] // empty | tostring
+            | split("\n") | until(length == 0 or .[-1] != ""; .[:-1]) | join(" ")
+            | split("\r") | join(" ")'
+        }
         command=$(pick command)
         command="${command:-${AF_COMMAND_INPUT:-ci}}"
         case "$command" in
@@ -260,8 +281,11 @@ runs:
         AF_REPORT: ${{ inputs.report }}
       run: af change --write "$AF_REPORT"
 
+    # No condition, on purpose. `af ci` decides by itself whether the change needs
+    # an environment, and answers in seconds when it does not. A condition here
+    # was a second place that decided, and it said no for a repository with no
+    # manifest, so the job was green and nothing had been checked.
     - name: Run the check
-      if: steps.plan.outputs.command != 'ci' || github.event_name != 'pull_request' || steps.change.outputs.environment == 'true'
       shell: bash
       env:
         AF_COMMAND: ${{ steps.plan.outputs.command }}
@@ -432,8 +456,16 @@ runs:
       run: |
         set -euo pipefail
         marker='<!-- antifailure:report -->'
+        # The comment this action wrote, which is the marker AND the author.
+        # Both together, so every run writes the report into the comment the
+        # action posted itself and no other, and what the pull request says
+        # about this check is what the action wrote, whoever else has
+        # commented. GH_TOKEN above is the job's token, and what that token
+        # writes is always authored by github-actions[bot]. The login is
+        # compared whole: any app comments as a bot, and a person's account
+        # name may begin with github-actions.
         existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
-          --jq "map(select(.body | startswith(\"$marker\"))) | .[0].id // empty")
+          --jq "map(select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\")))) | .[0].id // empty")
         if [ -n "$existing" ]; then
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" \
             -F body=@"$AF_REPORT" > /dev/null
@@ -475,10 +507,10 @@ runs:
               echo "The control plane has this run's verdict on ${HEAD_SHA}."
               exit 0
             fi
-            # Two innocent ways to get here and one that is not, and this step
+            # One innocent way to get here and two that are not, and this step
             # cannot tell them apart: a command other than `af ci`, which owes no
-            # verdict, a change the manifest says needs no environment, so the
-            # check never ran, or a report that was never produced. Said as a
+            # verdict, a run that stopped before it wrote its report, or a report
+            # that was never produced. Said as a
             # warning rather than guessed at, because whether a verdict was owed
             # is the manifest's business and not this file's. The check on the
             # commit says nothing came back either way, which is true.

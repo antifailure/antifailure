@@ -168,6 +168,21 @@ type Evidence struct {
 	DOM []string
 	// Responses is the body of each response the browser received.
 	Responses []string
+	// DOMBy and ResponsesBy say who read each entry above, by position. An
+	// entry with none has an unknown reader.
+	DOMBy       []Reader
+	ResponsesBy []Reader
+}
+
+// Reader is the goal a page or a response was read in.
+type Reader struct {
+	// Persona is who the goal was run as, empty when that is not known. It does
+	// not prove that they were signed in at that moment.
+	Persona string
+	// Goal is the exploration, and Number the position of the page or response
+	// within it.
+	Goal   string
+	Number int
 }
 
 // Route is one ingress route the workflows reached, for a fuzzer to vary. It is

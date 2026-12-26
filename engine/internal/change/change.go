@@ -305,6 +305,11 @@ type Profile struct {
 	Unclassified []string `json:"unclassified,omitempty"`
 	// Plan is one entry per check, in Checks order.
 	Plan []Selection `json:"plan"`
+	// OwnChecks are the names of the checks the project declares itself, such as
+	// its unit tests. They are not in Plan, because no rule here knows what they
+	// read: af ci runs all of them whenever it runs. Empty when the plan selects
+	// nothing, because af ci may then answer without running them.
+	OwnChecks []string `json:"own_checks,omitempty"`
 	// Blind is what this analysis cannot see, stated rather than implied.
 	Blind []string `json:"blind"`
 	// Truncated reports that the diff was larger than MaxFiles.
@@ -387,6 +392,11 @@ func Analyze(opts Options) *Profile {
 
 	p.Everything = p.runEverything()
 	p.Plan = plan(p, opts.Manifest)
+	if opts.Manifest != nil && len(p.Selected()) > 0 {
+		for _, c := range opts.Manifest.Checks {
+			p.OwnChecks = append(p.OwnChecks, c.Name)
+		}
+	}
 	p.Blind = blindSpots(p, sorted, opts.Manifest)
 	if policyErr != nil {
 		p.Blind = append(p.Blind, "The egress policy in this manifest would not compile ("+

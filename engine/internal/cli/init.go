@@ -132,6 +132,12 @@ type InitReport struct {
 	// whether the drafted manifest carries each one. A check that is not
 	// carried says why.
 	Checks []detect.ProposedCheck `json:"checks,omitempty"`
+	// PublishedImages are the services whose compose file runs an image this
+	// repository publishes, and which are built from the checkout instead.
+	PublishedImages []detect.PublishedImage `json:"published_images,omitempty"`
+	// Withheld are the services left out because their image holds what looks
+	// like a login or a key. It says where, and never what.
+	Withheld []InitWithheld `json:"withheld,omitempty"`
 }
 
 // InitDatastore is one store detection found beside the primary database.
@@ -367,6 +373,8 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 		Checks:           res.Checks,
 		Env:              res.Env,
 		CloudGaps:        cloudGaps(res.Findings),
+		PublishedImages:  res.Published,
+		Withheld:         withheldServices(res.Findings),
 		Assumed:          assumed, Findings: len(res.Findings), Partial: res.Partial,
 		Written: []string{manifestPath}, Workflow: "none", NoTerminal: noTerminal,
 	}
@@ -629,6 +637,12 @@ func resolveQuestions(env *Env, res *detect.Result, opts initOptions, assumed ma
 			}
 			continue
 		}
+		if q.Image != "" {
+			if !useImage(res.Draft, *q, answer) {
+				return aferrors.Coded(aferrors.AFDET006, "id", q.ID+"="+answer, "known", strings.Join(q.Options, ", "))
+			}
+			continue
+		}
 		_ = applyAnswer(res.Draft, q.ID, answer)
 	}
 	return nil
@@ -815,6 +829,9 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 		env.Out.Table([]Column{
 			Col("SERVICE"), Col("KIND"), Num("PORT"), Col("PATH"), Flex("COMMAND"),
 		}, rows)
+	}
+	for _, line := range imageSources(res) {
+		env.Out.Note(line.style, line.text)
 	}
 	if len(res.Checks) > 0 {
 		env.Out.Section("Checks")
@@ -1088,7 +1105,7 @@ func renderManifestWithNotes(m *schema.Manifest, notes []string) ([]byte, error)
 		"A check passes when it exits with expect_exit (zero unless set) and fails with",
 		"any other status. Without 'service' a check runs on the machine that runs it,",
 		"not in a container. 'cwd' is the directory it runs in, relative to this file.",
-		"In CI, a Node project's locked packages are installed first if they are missing.",
+		"In CI, a Node or Python project's packages are installed first if they are missing.",
 		"'inputs' is optional: globs of the files a result depends on. Declare them only",
 		"for a check that depends on nothing else, and a later run whose inputs are",
 		"unchanged can reuse the recorded result.",

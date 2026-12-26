@@ -470,10 +470,12 @@ It does not send the request.`),
 // URL is where people put a token.
 func parseRequest(method, raw string) (policy.Request, error) {
 	var req policy.Request
-	method = strings.ToUpper(strings.TrimSpace(method))
-	if method == "" || strings.ContainsAny(method, " \t/:") {
+	method, err := policy.ParseMethod(method, raw)
+	if err != nil {
+		// Only the address is quoted. What was in the method's place is most
+		// often the address itself, given first, and it was quoted whole.
 		return req, aferrors.Coded(aferrors.AFNET002,
-			"request", method+" "+secret.RedactURL(raw), "detail", fmt.Sprintf("%q is not an HTTP method", method))
+			"request", secret.RedactURL(raw), "detail", err.Error())
 	}
 
 	if !strings.Contains(raw, "://") {
@@ -580,6 +582,11 @@ type DecisionJSON struct {
 	// reader comparing a rule to a decision needs to know the rule could only
 	// half apply.
 	HostOnly bool `json:"host_only,omitempty"`
+	// Browser says the test browser asked, and not a service.
+	Browser bool `json:"browser,omitempty"`
+	// Credential says whether a page carried a credential of its own under a sandbox
+	// rule: yes, no or unknown.
+	Credential string `json:"credential,omitempty"`
 	// Stream marks a connection that was not HTTP, decided on the name in its
 	// handshake with nothing inside it read.
 	Stream bool `json:"stream,omitempty"`
@@ -678,6 +685,7 @@ func decisionDoc(d local.Decision) DecisionJSON {
 		Emulator: d.Emulator, KeyID: d.KeyID,
 		Duration: d.Duration, WaitedMs: d.WaitedMs, Limit: d.Limit,
 		Via: d.Via, HostOnly: d.HostOnly, Stream: d.Stream, Seq: d.Seq,
+		Browser: d.Browser, Credential: d.Credential,
 	}
 }
 
@@ -748,6 +756,15 @@ func outcomeOf(d local.Decision) string {
 			received += " " + d.RequestType
 		}
 		out = join(out, received+", discarded")
+	}
+	if d.Browser {
+		out = join(out, "asked by the test browser")
+		switch d.Credential {
+		case "yes":
+			out += " with a credential of the page's own"
+		case "unknown":
+			out += ", and whether it carried a credential could not be seen"
+		}
 	}
 	if d.WaitedMs > 0 {
 		held := fmt.Sprintf("held %dms", d.WaitedMs)

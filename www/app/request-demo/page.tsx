@@ -1,10 +1,11 @@
 import { pageMetadata } from "@/lib/seo";
 import { PageJsonLd } from "@/lib/jsonld";
 import { SiteLayout } from "@/components/layout/SiteLayout";
-import ContactHero from "@/components/pages/contact/hero";
-import { CheckIcon } from "@/components/pages/contact/icons";
-import { inlineLinkClassName } from "@/components/pages/contact/form-kit";
+import { SPOKESPERSON } from "@/components/pages/case-studies/agentrail-facts";
 import DemoForm from "@/components/pages/request-demo/demo-form";
+import "@/components/home/stack/stack.css";
+import "@/components/stack/kit.css";
+import "@/components/pages/request-demo/demo.css";
 
 export const metadata = pageMetadata("/request-demo");
 
@@ -60,46 +61,43 @@ export default function RequestDemoPage() {
   return (
     <SiteLayout overlay={false}>
       <PageJsonLd path="/request-demo" />
-      <ContactHero
-        label="Request a demo"
-        title="Know what happens before you deploy."
-        lead="Tell us about your stack and the changes you want to test. We will arrange a walkthrough for your team."
-        items={[
-          {
-            title: "A copy of your app for each change.",
-            description:
-              "Test each change on a temporary copy of your app. The copy is deleted afterwards.",
-            icon: CheckIcon,
-          },
-          {
-            title: "Your data stays in your infrastructure.",
-            description:
-              "Mask production data in your own environment and control which external services each test can reach.",
-            icon: CheckIcon,
-          },
-          {
-            title: "Results you can inspect.",
-            description: "See what broke, with videos and steps to repeat it.",
-            icon: CheckIcon,
-          },
-        ]}
-        form={
-          <>
-            <DemoForm />
-            <p className="mt-5 text-sm leading-[1.6] tracking-tight text-gray-new-30">
-              Already have an organization?{" "}
-              <a className={inlineLinkClassName} href="/signin">
-                Sign in with GitHub
-              </a>
-              . The engine itself is open source and its{" "}
-              <a className={inlineLinkClassName} href="/docs/getting-started/quickstart">
-                quickstart
-              </a>{" "}
-              needs no account at all.
+      <div className="hm in">
+        <section className="demo">
+          <div className="demo-words">
+            <h1>See it catch a bug in your app.</h1>
+            <p className="lead">
+              Bring a recent code change. We try it on a copy of your app, and you watch what breaks.
             </p>
-          </>
-        }
-      />
+            <ol>
+              <li>
+                <b>Tell us who you are.</b> It takes a minute.
+              </li>
+              <li>
+                <b>We find a time.</b> You talk to the person who builds Antifailure.
+              </li>
+              <li>
+                <b>We run it with you.</b> You leave knowing what it would catch for your team.
+              </li>
+            </ol>
+          </div>
+          <div className="demo-form">
+            <DemoForm />
+            <p className="demo-more">
+              Already with us? <a href="/signin">Sign in</a>. Want to try it alone first?{" "}
+              <a href="/docs/getting-started/quickstart">Start free</a>, no account needed.
+            </p>
+          </div>
+          <figure className="demo-quote">
+            <img src={SPOKESPERSON.photo} width={720} height={720} alt="" loading="lazy" />
+            <div>
+              <blockquote>“Without it, we would be shipping about 25% more errors.”</blockquote>
+              <figcaption>
+                {SPOKESPERSON.name}, {SPOKESPERSON.role}. Their own estimate.
+              </figcaption>
+            </div>
+          </figure>
+        </section>
+      </div>
     </SiteLayout>
   );
 }

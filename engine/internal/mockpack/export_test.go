@@ -48,3 +48,11 @@ func SanitizeBoundedForTest(contentType string, body []byte, limit time.Duration
 	out, _ := sanitizeBounded(contentType, body, limit, now)
 	return out
 }
+
+// CountReadForTest counts the bytes that filling placeholders goes through, until stop
+// is called. A test that uses it is not parallel.
+func CountReadForTest() (read *int, stop func()) {
+	read = new(int)
+	testHookRead = func(n int) { *read += n }
+	return read, func() { testHookRead = nil }
+}

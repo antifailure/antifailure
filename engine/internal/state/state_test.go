@@ -45,7 +45,6 @@ func TestOpen_CreatesTheDirectoryAndSchema(t *testing.T) {
 	v, err := db.Version(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, state.SchemaVersion(), v)
-	require.Empty(t, db.RebuiltFrom())
 
 	info, err := os.Stat(dir)
 	require.NoError(t, err)
@@ -110,13 +109,16 @@ func TestOpen_RebuildsACorruptDatabaseAndKeepsTheOriginal(t *testing.T) {
 	path := filepath.Join(dir, state.FileName)
 	require.NoError(t, os.WriteFile(path, []byte("this is not a SQLite database at all"), 0o600))
 
-	db2, err := state.Open(ctx, dir)
+	notices, told := rebuildNotices(ctx)
+	db2, err := state.Open(told, dir)
 	require.NoError(t, err, "a corrupt database must be rebuilt rather than refused")
 	defer func() { require.NoError(t, db2.Close()) }()
 
-	require.NotEmpty(t, db2.RebuiltFrom(), "the caller needs the backup path for AF-RUN-011")
-	_, err = os.Stat(db2.RebuiltFrom())
+	require.Len(t, *notices, 1, "the person needs the backup path for AF-RUN-011")
+	require.Equal(t, path, (*notices)[0].path)
+	kept, err := os.ReadFile((*notices)[0].backup)
 	require.NoError(t, err, "the corrupt file must be kept, not deleted")
+	require.Equal(t, "this is not a SQLite database at all", string(kept))
 
 	got, err := db2.Meta(ctx, "before")
 	require.NoError(t, err)
@@ -148,8 +150,10 @@ func TestOpen_ReportsAnUncreatableDirectory(t *testing.T) {
 	t.Parallel()
 	f := filepath.Join(t.TempDir(), "a-file")
 	require.NoError(t, os.WriteFile(f, []byte("x"), 0o600))
-	_, err := state.Open(context.Background(), filepath.Join(f, "sub"))
+	notices, told := rebuildNotices(context.Background())
+	_, err := state.Open(told, filepath.Join(f, "sub"))
 	require.Error(t, err)
+	require.Empty(t, *notices)
 }
 
 func TestMeta_RoundTripsAndTreatsMissingAsEmpty(t *testing.T) {
@@ -309,10 +313,39 @@ func TestCorruptError_NamesThePathAndTheDetail(t *testing.T) {
 	// integrity check is what rejects it.
 	require.NoError(t, os.WriteFile(path, []byte("SQLite format 3\x00garbage"), 0o600))
 
-	db, err := state.Open(context.Background(), dir)
+	notices, told := rebuildNotices(context.Background())
+	db, err := state.Open(told, dir)
 	require.NoError(t, err, "corruption is rebuilt, not refused")
 	defer func() { require.NoError(t, db.Close()) }()
-	require.NotEmpty(t, db.RebuiltFrom())
+	require.Len(t, *notices, 1)
+}
+
+type rebuildNotice struct{ path, backup string }
+
+func rebuildNotices(ctx context.Context) (*[]rebuildNotice, context.Context) {
+	var got []rebuildNotice
+	return &got, state.WithRebuildNotice(ctx, func(path, backup string) {
+		got = append(got, rebuildNotice{path, backup})
+	})
+}
+
+// The file has moved by the time this open fails, and the next command finds a
+// healthy database. A notice held back until success would never be printed.
+func TestOpen_ReportsTheRebuildWhenItCannotFinish(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), state.DirName)
+	path := filepath.Join(dir, state.FileName)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(path, []byte("not a database"), 0o600))
+	// A folder with something in it cannot be removed as a stale -shm file.
+	require.NoError(t, os.MkdirAll(filepath.Join(path+"-shm", "x"), 0o700))
+
+	notices, told := rebuildNotices(context.Background())
+	_, err := state.Open(told, dir)
+	require.Error(t, err)
+	require.Len(t, *notices, 1)
+	_, err = os.Stat((*notices)[0].backup)
+	require.NoError(t, err)
 }
 
 func TestOpen_RebuildRemovesTheWriteAheadLogOfTheOldDatabase(t *testing.T) {

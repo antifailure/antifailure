@@ -60,17 +60,14 @@ function sourcesFor(routePath: string): string[] {
   } else if (routePath === "/product") {
     candidates.push("app/product/page.tsx", "components/pages/product");
   } else if (routePath.startsWith("/solutions/")) {
-    // One data file and one template serve all four use cases, and each
-    // has its own plate file, so the vertical's plates and the shared
-    // content are what can date it.
+    // One data file and one template serve all four use cases.
     candidates.push(
-      `components/pages/solutions/plates/${routePath.slice("/solutions/".length)}.jsx`,
       "components/pages/solutions/data.js",
       "components/pages/solutions/vertical.jsx",
       "app/solutions/[slug]/page.tsx",
     );
   } else if (routePath === "/solutions") {
-    candidates.push("app/solutions/page.tsx", "components/pages/solutions/hub.jsx");
+    candidates.push("app/solutions/page.tsx", "components/pages/solutions/solutions-page.jsx", "components/pages/solutions/data.js");
   } else if (routePath === "/case-studies/agentrail") {
     candidates.push(
       "app/case-studies/agentrail/page.tsx",
@@ -82,8 +79,7 @@ function sourcesFor(routePath: string): string[] {
     // Legal.tsx, a file neither page renders.
     candidates.push(
       "app/case-studies/page.tsx",
-      "components/pages/case-studies/hero.jsx",
-      "components/pages/case-studies/testimonials.jsx",
+      "components/pages/case-studies/case-studies-page.jsx",
       "components/pages/case-studies/agentrail-facts.ts",
     );
   } else if (routePath.startsWith("/blog/")) {
@@ -99,7 +95,6 @@ function sourcesFor(routePath: string): string[] {
       "app/blog/page.tsx",
       "lib/blog.ts",
       "components/pages/blog/blog-index.jsx",
-      "components/pages/blog/blog-header.jsx",
     );
   } else if (routePath === "/changelog") {
     // The controls as well, because this list is written by hand and a file
@@ -117,12 +112,8 @@ function sourcesFor(routePath: string): string[] {
     // The page restates SECURITY.md, so an edit to the policy is an edit to
     // the page even when no www file changed.
     candidates.push("app/security/page.tsx", "components/pages/security/security.jsx", "../SECURITY.md");
-  } else if (routePath === "/pricing") {
-    // data.js reads lib/plan-facts.ts, so a change to a published limit moves
-    // the date as well as a change to the words.
-    candidates.push("app/pricing/page.tsx", "components/pages/pricing", "lib/plan-facts.ts");
   } else if (routePath === "/about") {
-    candidates.push("app/about/page.tsx", "components/pages/about");
+    candidates.push("app/about/page.tsx");
   } else if (routePath === "/careers") {
     candidates.push("app/careers/page.tsx", "components/pages/careers");
   } else if (routePath === "/contact") {

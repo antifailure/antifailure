@@ -39,10 +39,21 @@ download.
 
 ## Who may run here
 
-Only branches of this repository. The `machine` job in `.github/workflows/ci.yml`
-sends forks, Dependabot and `main` to GitHub's machines. A privileged container
-is not a wall against somebody trying to get out of it, so this is the rule that
-matters, and it is why nothing that publishes or deploys runs here.
+Only pull requests from branches of this repository. The `machine` job in
+`.github/workflows/ci.yml` sends forks, Dependabot and `main` to GitHub's
+machines. A fork brings its own workflow file, though, and can ask for this
+machine by name, so every runner here also decides for itself. Before the first
+step `job-allowed.sh` reads the event GitHub sent, and `job-started.sh` ends any
+job that is not such a pull request. A privileged container is not a wall
+against somebody trying to get out of it, so this is the rule that matters, and
+it is why nothing that publishes or deploys runs here.
+
+GitHub's runner carries on when that script is missing or broken, so a runner
+starts only when `guard-check.sh` has seen it refuse a fork.
+
+Open: a job that may run here is root in its container, and the runner's own
+folder is kept between jobs. So a job of ours could take this check out for the
+jobs after it. A fork's job never gets that far.
 
 The machine's Azure identity can turn this one machine on and off and nothing
 else. Jobs cannot reach the address that hands out its token.
@@ -61,6 +72,12 @@ gh api -X POST repos/antifailure/antifailure/actions/runners/registration-token 
 The first run builds the image, the second command registers the runners that
 are missing, and the last starts them. Run `install.sh` again after any change
 in this directory.
+
+`install.sh` restarts every runner at once and stops their jobs. When only the
+scripts that keep forks out or `af-runner@.service` changed, run
+`install-guard.sh`, which restarts nothing, and then `roll.sh` where `gh` and
+`az` are signed in. It restarts one runner at a time after its job is done, and
+stops a runner that does not refuse a fork.
 
 Set the repository variable `AF_CI_MACHINE` to anything but `on` to send every
 run to GitHub's machines.

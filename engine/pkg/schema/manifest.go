@@ -206,11 +206,14 @@ const (
 
 // Build describes how to produce a service's image.
 type Build struct {
-	Strategy   BuildStrategy     `json:"strategy,omitempty" yaml:"strategy,omitempty"`
-	Dockerfile string            `json:"dockerfile,omitempty" yaml:"dockerfile,omitempty"`
-	Target     string            `json:"target,omitempty" yaml:"target,omitempty"`
-	Context    string            `json:"context,omitempty" yaml:"context,omitempty"`
-	Image      string            `json:"image,omitempty" yaml:"image,omitempty"`
+	Strategy   BuildStrategy `json:"strategy,omitempty" yaml:"strategy,omitempty"`
+	Dockerfile string        `json:"dockerfile,omitempty" yaml:"dockerfile,omitempty"`
+	Target     string        `json:"target,omitempty" yaml:"target,omitempty"`
+	Context    string        `json:"context,omitempty" yaml:"context,omitempty"`
+	Image      string        `json:"image,omitempty" yaml:"image,omitempty"`
+	// External says that the image is not built from this repository. It is a
+	// person's answer, kept for when only the name or the owner is this project's.
+	External   bool              `json:"external,omitempty" yaml:"external,omitempty"`
 	Args       map[string]string `json:"args,omitempty" yaml:"args,omitempty"`
 	AllowHosts []string          `json:"allow_hosts,omitempty" yaml:"allow_hosts,omitempty"`
 }
@@ -1951,6 +1954,9 @@ type Policy struct {
 	MigrationFailed PolicyLevel `json:"migration_failed,omitempty" yaml:"migration_failed,omitempty"`
 	// MigrationRewrite is a statement Postgres reported as rewriting a table.
 	MigrationRewrite PolicyLevel `json:"migration_rewrite,omitempty" yaml:"migration_rewrite,omitempty"`
+	// RollingCompatibility is the previous release breaking on the migrated
+	// database. A workflow counts only when it passes without the migrations.
+	RollingCompatibility PolicyLevel `json:"rolling_compatibility,omitempty" yaml:"rolling_compatibility,omitempty"`
 	// MigrationLint governs all seventeen lint rules together. They are one setting
 	// because a project that wants the lint wants all of it: the rules are
 	// already scoped by table size, so the noisy case is handled by

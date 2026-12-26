@@ -93,6 +93,8 @@ func newForwardTransport(protocols *http.Protocols) *http.Transport {
 		// the client can no longer do it itself.
 		TLSHandshakeTimeout: 20 * time.Second,
 		Protocols:           protocols,
+		// Otherwise net/http asks for gzip in the client's name and unpacks the answer.
+		DisableCompression: true,
 	}
 }
 
@@ -119,8 +121,8 @@ func looksLikeH2C(br *bufio.Reader) bool {
 }
 
 // serveInspectedH2 serves one terminated connection that negotiated h2.
-func (p *proxy) serveInspectedH2(conn net.Conn, sni string) {
-	p.serveH2Conn(conn, sni, 443, true, "inspect", p.transportH2, "https")
+func (p *proxy) serveInspectedH2(conn net.Conn, sni string, port int) {
+	p.serveH2Conn(conn, sni, port, true, "inspect", p.transportH2, "https")
 }
 
 // serveTransparentH2C serves one cleartext connection that opened with the
@@ -132,8 +134,8 @@ func (p *proxy) serveInspectedH2(conn net.Conn, sni string) {
 // into a request whose method was PRI and whose Host header was absent, and
 // refused it for carrying no host. The refusal was correct about what it saw
 // and said nothing about what had actually happened.
-func (p *proxy) serveTransparentH2C(conn net.Conn, br *bufio.Reader) {
-	p.serveH2Conn(&prefixedConn{Conn: conn, r: br}, "", 80, false, "transparent", p.transportH2C, "http")
+func (p *proxy) serveTransparentH2C(conn net.Conn, br *bufio.Reader, d door) {
+	p.serveH2Conn(&prefixedConn{Conn: conn, r: br}, d.host, d.port, false, d.via, p.transportH2C, "http")
 }
 
 // serveH2Conn runs an HTTP/2 server over one connection and decides every
@@ -149,10 +151,15 @@ func (p *proxy) serveH2Conn(
 			// The two can disagree, and the request is going where the
 			// authority says, which is the same reason the HTTP/1.1 reader
 			// prefers the Host header over the server name.
-			host := sni
-			if r.Host != "" {
-				host, _ = splitHostPort(r.Host, port)
+			if r.Host == "" {
+				r.Host = sni
 			}
+			host, _, header, ok := p.sentHost(r.Host, port, isTLS, r.Method, via)
+			if !ok {
+				http.Error(w, unclearHost, http.StatusBadRequest)
+				return
+			}
+			r.Host = header
 			p.decideH2(w, r, host, port, isTLS, via, transport, scheme)
 		}),
 		// A connection that never finishes a request must not hold a
@@ -197,7 +204,16 @@ func (p *proxy) decideH2(
 	transport *http.Transport, scheme string,
 ) {
 	started := time.Now()
-	preq := policy.Request{Host: host, Port: port, Method: r.Method, Path: r.URL.Path, TLS: isTLS}
+	if p.refusesTunnel(r.Method, host, door{port: port, tls: isTLS, via: via}) {
+		http.Error(w, tunnelInside, http.StatusBadRequest)
+		return
+	}
+	path, ok := p.sentPath(r, host, port, isTLS, via)
+	if !ok {
+		http.Error(w, opaqueAddress, http.StatusBadRequest)
+		return
+	}
+	preq := policy.Request{Host: host, Port: port, Method: r.Method, Path: path, TLS: isTLS}
 	d := p.engine.Evaluate(preq)
 
 	rec := record{
@@ -205,7 +221,8 @@ func (p *proxy) decideH2(
 		TLS: isTLS, Mode: string(d.Mode), Rule: d.RuleHost, Reason: d.Reason(),
 		Allowed: d.Allowed(), Via: via,
 	}
-	if found, scanErr := p.tripwire(r, host); scanErr != nil {
+	p.notePageCredential(&rec, r, d)
+	if found, scanErr := p.liveCredentials(r, host); scanErr != nil {
 		rec.Status = http.StatusForbidden
 		rec.Allowed = false
 		rec.Reason = "Credential inspection could not complete: " + scanErr.Error()
@@ -219,6 +236,9 @@ func (p *proxy) decideH2(
 		rec.Status = http.StatusForbidden
 		rec.Allowed = false
 		rec.Reason = "This request carries a live credential: " + livekey.Describe(found)
+		if rec.Credential != "" {
+			rec.Credential = carriedYes
+		}
 		rec.Duration = time.Since(started).String()
 		p.emit(rec)
 		relayRaw(w, func(raw io.Writer) {
@@ -227,22 +247,11 @@ func (p *proxy) decideH2(
 		return
 	}
 
-	switch d.Mode {
-	case schema.ModeCapture:
+	if answer, ok := insideModes[d.Mode]; ok {
 		// Emitted after the answer rather than before it, so a capture this
 		// build refuses is logged as the refusal it was, exactly as on the
 		// other paths.
-		relayRaw(w, func(raw io.Writer) { p.capture(raw, r, preq, d, &rec) })
-		rec.Duration = time.Since(started).String()
-		p.emit(rec)
-		return
-	case schema.ModeSynth:
-		relayRaw(w, func(raw io.Writer) { p.serveSynth(raw, r, host, &rec) })
-		rec.Duration = time.Since(started).String()
-		p.emit(rec)
-		return
-	case schema.ModeMock:
-		relayRaw(w, func(raw io.Writer) { p.serveMock(raw, r, host, &rec) })
+		relayRaw(w, func(raw io.Writer) { answer(p, raw, r, preq, d, &rec) })
 		rec.Duration = time.Since(started).String()
 		p.emit(rec)
 		return
@@ -259,7 +268,7 @@ func (p *proxy) decideH2(
 	outbound := r.Clone(r.Context())
 	outbound.RequestURI = ""
 	outbound.URL.Scheme = scheme
-	outbound.URL.Host = host
+	outbound.URL.Host = door{port: port, tls: isTLS}.authority(host)
 	// TE is hop by hop everywhere else and is the one exception HTTP/2 makes,
 	// under RFC 9113 section 8.2.2, for the single value "trailers". Every
 	// gRPC client sends it, so it is put back after the hop by hop sweep
@@ -283,7 +292,7 @@ func (p *proxy) decideH2(
 		}
 	}
 
-	resp, err := transport.RoundTrip(outbound)
+	resp, err := roundTrip(transport, outbound)
 	if err != nil {
 		rec.Error = err.Error()
 		rec.Status = http.StatusBadGateway
@@ -293,6 +302,7 @@ func (p *proxy) decideH2(
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
+	dropOurHeaders(resp.Header)
 	p.recordResponse(d, host, r.Method, r.URL.Path, resp)
 
 	rec.Status = resp.StatusCode

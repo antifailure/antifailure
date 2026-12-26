@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/load"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/state"
@@ -361,8 +362,51 @@ func newRunsToolHarness(t *testing.T) *runsToolHarness {
 		Gate:     report.Configure(nil),
 	}
 	h.store = NewStore(db, clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)))
-	h.engine = NewEngine(context.Background(), h.project, h.store, h.logs)
+	base, stop := context.WithCancel(context.Background())
+	h.engine = NewEngine(base, h.project, h.store, h.logs)
+	// The server waits for its runs before it closes the store, and so does
+	// this. A test that ends once its run has started otherwise closes the
+	// database under that run, and on Windows the open file fails the test.
+	// Registered after the store's own cleanup, so it happens before it.
+	t.Cleanup(func() {
+		done := make(chan struct{})
+		go func() { h.engine.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			stop()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Error("a run this test started never stopped")
+			}
+		}
+		stop()
+	})
 	return h
+}
+
+func TestTheHarnessWaitsForTheRunsItStarted(t *testing.T) {
+	t.Parallel()
+	started, ended := make(chan struct{}), make(chan struct{})
+	t.Run("a test that ends while its run goes on", func(t *testing.T) {
+		h := newToolHarness(t)
+		drive := func(context.Context, []string, int, bool) (*env.TestReport, error) {
+			close(started)
+			time.Sleep(200 * time.Millisecond)
+			close(ended)
+			return &env.TestReport{}, nil
+		}
+		_, fault := newRunWorkflowsTool(h.project, h.engine, drive).Handler(
+			context.Background(), &Call{}, map[string]any{"project_id": h.project.ID})
+		require.Nil(t, fault)
+		<-started
+	})
+	select {
+	case <-ended:
+	default:
+		t.Fatal("the store was closed while the run was still going")
+	}
 }
 
 // newRun records a run so the experiment functions have one to report against.

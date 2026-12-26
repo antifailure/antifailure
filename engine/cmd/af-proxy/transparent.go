@@ -9,12 +9,9 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/policy"
-	"github.com/antifailure/antifailure/engine/pkg/livekey"
-	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 // The transparent listeners are the other half of what the DNS server starts.
@@ -36,7 +33,6 @@ import (
 // origin.
 func (p *proxy) serveTransparentHTTP(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
-	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 
 	br := bufio.NewReader(conn)
 	// Before the HTTP/1.1 reader, because a cleartext HTTP/2 connection opens
@@ -45,129 +41,32 @@ func (p *proxy) serveTransparentHTTP(conn net.Conn) {
 	// which was true about what the reader saw and said nothing about what had
 	// happened, and it is how every gRPC client built with insecure
 	// credentials met this sidecar.
-	if looksLikeH2C(br) {
-		_ = conn.SetReadDeadline(time.Time{})
-		p.serveTransparentH2C(conn, br)
-		return
-	}
-	req, err := http.ReadRequest(br)
+	_, isH2C, err := opening(conn, br, 30*time.Second)
 	if err != nil {
 		return
 	}
-	_ = conn.SetReadDeadline(time.Time{})
-
-	// The name comes from the Host header and the port does not.
-	//
-	// A transparent connection arrived on this listener, so the client dialed
-	// port 80: the name it wrote in the header is a claim about where it
-	// wanted to go, and the port it wrote there is a claim about nothing at
-	// all. Taking the port from the header let a client pick both the port
-	// the sidecar dialed upstream and the port the policy was evaluated
-	// against, so Host: allowed.example.com:6379 opened a raw socket to
-	// somebody's Redis through a rule whose author had written down a web
-	// API, and a rule scoped to :80 could be stepped around by naming any
-	// other number.
-	host, _ := splitHostPort(req.Host, 80)
-	const port = 80
-	if host == "" {
-		writeRawError(conn, http.StatusBadRequest,
-			"Antifailure could not tell which host this request was for, because it carried no Host header.")
+	d := door{port: 80, via: "transparent"}
+	if isH2C {
+		p.serveTransparentH2C(conn, br, d)
 		return
 	}
+	p.serveRequests(conn, br, d)
+}
 
-	started := time.Now()
-	preq := policy.Request{Host: host, Port: port, Method: req.Method, Path: req.URL.Path, TLS: false}
-	d := p.engine.Evaluate(preq)
-
-	rec := record{
-		Event: "decision", Method: req.Method, Host: host, Port: port, Path: req.URL.Path,
-		Mode: string(d.Mode), Rule: d.RuleHost, Reason: d.Reason(),
-		Allowed: d.Allowed(), Via: "transparent",
-	}
-	if found, scanErr := p.tripwire(req, host); scanErr != nil {
-		rec.Status = http.StatusForbidden
-		rec.Allowed = false
-		rec.Reason = "Credential inspection could not complete: " + scanErr.Error()
-		rec.Duration = time.Since(started).String()
-		p.emit(rec)
-		writeRawForbidden(conn, "Antifailure refused a request it could not inspect for live credentials.")
-		return
-	} else if len(found) > 0 {
-		rec.Status = http.StatusForbidden
-		rec.Allowed = false
-		rec.Reason = "This request carries a live credential: " + livekey.Describe(found)
-		rec.Duration = time.Since(started).String()
-		p.emit(rec)
-		writeRawForbidden(conn, refusalForLiveCredential(preq, found))
-		return
-	}
-
-	if d.Mode == schema.ModeCapture {
-		// Emitted after the capture, so that a capture this build refuses is
-		// logged as the refusal it was rather than as the 200 it is not.
-		p.capture(conn, req, preq, d, &rec)
-		rec.Duration = time.Since(started).String()
-		p.emit(rec)
-		return
-	}
-
-	if d.Mode == schema.ModeSynth {
-		p.serveSynth(conn, req, host, &rec)
-		rec.Duration = time.Since(started).String()
-		p.emit(rec)
-		return
-	}
-
-	if d.Mode == schema.ModeMock {
-		p.serveMock(conn, req, host, &rec)
-		rec.Duration = time.Since(started).String()
-		p.emit(rec)
-		return
-	}
-
-	if d.Mode == schema.ModeEmulate {
-		p.serveEmulated(conn, req, host, d, &rec)
-		rec.Duration = time.Since(started).String()
-		p.emit(rec)
-		return
-	}
-	if !d.Allowed() {
-		rec.Status = http.StatusForbidden
-		rec.Duration = time.Since(started).String()
-		p.emit(rec)
-		writeRefusalRaw(conn, d, preq)
-		return
-	}
-
-	if d.RateLimit != "" {
-		if waited := p.limits.wait(d.RuleHost, d.RateLimit); waited > 0 {
-			rec.WaitedMs = waited.Milliseconds()
-			rec.Limit = describeRate(d.RateLimit)
-		}
-	}
-
-	upstream, err := p.dialGuarded(context.Background(), "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+// opening looks at the first bytes of a connection and reports whether they begin a TLS
+// handshake or a cleartext HTTP/2 connection. A client that stops in the middle of them
+// is waited for only so long.
+func opening(conn net.Conn, br *bufio.Reader, wait time.Duration) (isTLS, isH2C bool, err error) {
+	_ = conn.SetReadDeadline(time.Now().Add(wait))
+	defer func() { _ = conn.SetReadDeadline(time.Time{}) }()
+	first, err := br.Peek(1)
 	if err != nil {
-		rec.Error = err.Error()
-		rec.Status = http.StatusBadGateway
-		rec.Duration = time.Since(started).String()
-		p.emit(rec)
-		writeRawError(conn, http.StatusBadGateway, "Antifailure could not reach "+host+": "+err.Error())
-		return
+		return false, false, err
 	}
-	defer func() { _ = upstream.Close() }()
-
-	// The request that was already read has to be replayed, along with
-	// anything the client buffered behind it.
-	if err := req.Write(upstream); err != nil {
-		rec.Error = err.Error()
-		p.emit(rec)
-		return
+	if first[0] == tlsHandshake {
+		return true, false, nil
 	}
-	rec.Status = http.StatusOK
-	rec.Bytes = pipeBuffered(conn, br, upstream)
-	rec.Duration = time.Since(started).String()
-	p.emit(rec)
+	return false, looksLikeH2C(br), nil
 }
 
 // serveTransparentTLS handles a connection whose destination is in its
@@ -192,6 +91,11 @@ func (p *proxy) serveTransparentTLS(conn net.Conn) {
 		return
 	}
 
+	sni, _, _, ok := p.sentHost(sni, 443, true, http.MethodConnect, "transparent")
+	if !ok {
+		return
+	}
+
 	// Whether to read inside is decided from the host alone, because that is
 	// all a handshake shows and the choice has to be made before it completes.
 	// A rule naming a path, or any mode that has to read or replace the
@@ -199,7 +103,7 @@ func (p *proxy) serveTransparentTLS(conn net.Conn) {
 	// tunnelling those keeps the environment working for clients that pin
 	// their own certificates.
 	if p.ca != nil && p.engine.InspectsHost(sni, 443) {
-		p.inspectTLS(conn, br, sni)
+		p.inspectTLS(conn, br, sni, 443)
 		return
 	}
 
@@ -256,6 +160,9 @@ func pipeBuffered(client net.Conn, buffered *bufio.Reader, upstream net.Conn) in
 	return sent
 }
 
+// tlsHandshake is the first byte of a TLS connection.
+const tlsHandshake = 0x16
+
 var errNoSNI = errors.New("the handshake carried no server name")
 
 // peekSNI reads the server name out of a TLS ClientHello without consuming it.
@@ -270,7 +177,7 @@ func peekSNI(br *bufio.Reader) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if head[0] != 0x16 {
+	if head[0] != tlsHandshake {
 		return "", errors.New("not a TLS handshake")
 	}
 	recordLen := int(binary.BigEndian.Uint16(head[3:5]))

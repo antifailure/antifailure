@@ -57,6 +57,13 @@ number can tell "your change broke something" from "nothing was tested", and the
 two want opposite responses: the first is evidence, the second means the setup
 needs fixing before there is any.
 
+A run that was stopped before it started exits `9` too: a pull request from a
+fork that still needs the `antifailure:allow` label, a pull request event that
+could not be read, and a repository with no `antifailure.yaml` that one could
+not be drafted for. The one exception is `fork_policy: never`, which exits `0`
+because the owner chose not to check forks. Such a pull request is
+[not protected](/docs/guides/github#where-it-is-enforced).
+
 Individual verdicts are untouched by this. One blocked workflow beside one that
 passed is still a passing run, because the run did test the application.
 
@@ -135,7 +142,7 @@ workflow reached a verdict. When it does exit non zero, the code names why:
 | `6` | An unknown destination, with `egress_surprise` at `fail`. |
 | `7` | The branch read back with data that still parses as real. |
 | `8` | A workflow, an invariant, a migration finding, or a load threshold. |
-| `9` | No workflow reached a verdict, so nothing about the application was tested. |
+| `9` | Nothing about the application was tested: no workflow reached a verdict, or the run was stopped before it started. |
 | `10` | Teardown left resources behind. The journal remembers them; `af down` finishes the job. |
 
 The full list of exit codes is in the [error reference](/docs/reference/errors).

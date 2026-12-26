@@ -336,6 +336,29 @@ export class AdminSignInError extends Error {}
  */
 const REFUSED = 'That email and password do not match an operator account.'
 
+/**
+ * The longest address an operator account can hold, which is the number
+ * operators.create in router.ts bounds one at, and bootstrap.ts too.
+ */
+const LONGEST_ADDRESS = 320
+
+/**
+ * Whether an address, trimmed and lowercased, could belong to an operator: no
+ * longer than LONGEST_ADDRESS, and without a control, format or line separator
+ * character, none of which an address operators.create accepts can hold.
+ * Both ways of creating an operator check this, so sign-in may rely on it.
+ */
+export function couldBeOperatorAddress(email: string): boolean {
+  return email.length <= LONGEST_ADDRESS && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(email)
+}
+
+/**
+ * What a failed attempt is recorded under when what was typed could not have
+ * been an address. It holds no at sign, and both ways of creating an operator
+ * demand one, so this can never be somebody's own.
+ */
+const NOT_AN_ADDRESS = 'not an address'
+
 export interface AdminSignInResult {
   token: string
   /** What a mutating request must present, derived from the token the caller
@@ -359,8 +382,22 @@ export async function adminSignIn(
   input: { email: string; password: string; ip?: string | null; userAgent?: string | null },
   now: Date,
 ): Promise<AdminSignInResult> {
-  const email = input.email.trim().toLowerCase()
-  if (!email || !input.password) throw new AdminSignInError(REFUSED)
+  const typed = input.email.trim().toLowerCase()
+  if (!typed || !input.password) throw new AdminSignInError(REFUSED)
+
+  // THE ADDRESS IS BOUNDED BEFORE IT BECOMES THE ACTOR ON A ROW NOBODY CAN
+  // DELETE. A failed attempt is recorded under the address it named, on the
+  // route that needs no session, in the operator chain, which is append only
+  // and hashed link to link. So only text that could be an operator's address
+  // is recorded as one, and the lookup is never handed a character no text
+  // column holds.
+  //
+  // Anything longer than an operator's address can be, or holding a control,
+  // format or line separator character, names no operator. It is refused like
+  // any unknown address, after the same password work, and recorded as what
+  // it is with its length in place of its text.
+  const nameable = couldBeOperatorAddress(typed)
+  const email = nameable ? typed : NOT_AN_ADDRESS
 
   const rows = await pool.withAdminSignin(email, async (db) =>
     db.execute<{
@@ -377,13 +414,21 @@ export async function adminSignIn(
   )
 
   const row = rows[0] ?? null
-  const ok =
-    row !== null &&
-    row.suspended_at === null &&
-    (await passwordMatches(input.password, {
-      hash: row.password_hash,
-      salt: row.password_salt,
-    }))
+  // THE COMPARISON RUNS FOR EVERY ATTEMPT, before anything about the row
+  // decides the answer, so an address with no operator account, a suspended
+  // operator and a wrong password all cost the same scrypt, and the scrypt is
+  // nearly all of what a refusal costs. Every refusal carries the same
+  // sentence and takes the same work, so neither the words nor the time an
+  // answer takes says whether an address holds an operator account that can
+  // still sign in. passwordMatches already does the work for a NULL
+  // hash for the same reason; this is the same rule one level up, for the row
+  // that is not there at all and for the row that will be refused whatever the
+  // password is.
+  const passwordOk = await passwordMatches(input.password, {
+    hash: row?.password_hash ?? null,
+    salt: row?.password_salt ?? null,
+  })
+  const ok = row !== null && row.suspended_at === null && passwordOk
 
   if (!ok) {
     // Recorded before the refusal is thrown, on the scope that has no session.
@@ -404,6 +449,7 @@ export async function adminSignIn(
               : row.suspended_at !== null
                 ? 'account suspended'
                 : 'wrong password',
+          ...(nameable ? {} : { typedCharacters: typed.length }),
         },
         occurredAt: now,
       })

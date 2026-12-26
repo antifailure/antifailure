@@ -5,6 +5,7 @@
 // that a screen reader depends on. That is the right way round, and it is the
 // only way to write a workflow as a sentence rather than as a script.
 
+import { limitCalls, unlessSilent } from './ui/limit.ts';
 import {
   chromium, devices, type Browser, type BrowserContext, type Page as PWPage,
 } from 'playwright';
@@ -17,6 +18,8 @@ import { applySessionBundle } from './sessionstore.ts';
 import { FramePump, type LiveSink } from './live.ts';
 import { retryNetworkChange } from './navigate.ts';
 import { ReachedLog } from './observe.ts';
+import { cleanTrace } from './tracezip.ts';
+import { file, gateArgs, gateSecrets, introduce, throughGate, watchRefusals, type Refusals, type RefusedRequest } from './gate.ts';
 
 /** The same pattern with its anchors taken off.
  *
@@ -354,7 +357,7 @@ export class BrowserHost {
   constructor(options: { headless?: boolean; launch?: BrowserLauncher; launchWithinMs?: number } = {}) {
     this.headless = options.headless ?? true;
     this.#launchWithinMs = options.launchWithinMs;
-    this.#launch = options.launch ?? ((o) => chromium.launch(o));
+    this.#launch = options.launch ?? ((o) => chromium.launch({ ...o, args: gateArgs() }));
   }
 
   /** get returns the shared browser, starting it on first use. */
@@ -433,6 +436,8 @@ export class Session {
    *  undefined until the first goto. See snapshot's own field for why this
    *  exists at all. */
   #lastStatus: number | undefined;
+  /** What the egress rules kept this session from. */
+  #refusals: Refusals | undefined;
   readonly #artifacts: string;
   /** The width and height of the window, so a live frame can name its own
    *  dimensions without asking the page on every shot. */
@@ -513,6 +518,7 @@ export class Session {
       ? await host.get()
       : await chromium.launch({
         headless: options.headless ?? true,
+        args: gateArgs(),
         // Playwright reads a timeout of 0 as no limit at all, so a budget already
         // spent is a one millisecond limit rather than the opposite of one.
         ...(options.launchWithinMs === undefined
@@ -593,6 +599,7 @@ export class Session {
       // A preview environment serves its own certificate for any host the
       // policy inspects, and the browser is inside that environment.
       ignoreHTTPSErrors: true,
+      ...throughGate(),
     });
     if (host) {
       contextOf = contextMaking.then((c) => { contextReady = true; return c; }, () => undefined);
@@ -607,6 +614,8 @@ export class Session {
       await step(context.tracing.start({ screenshots: true, snapshots: true, sources: false }));
 
       page = await step(context.newPage());
+      limitCalls(page);
+      await step(introduce(page));
       // The page can win against a stop whose close is still under way. That
       // open was stopped all the same, and its context is about to be gone, so
       // it waits for the close and is refused with the others.
@@ -621,6 +630,7 @@ export class Session {
       throw err;
     }
     const session = new Session(browser, !host, context, page, options.artifacts, viewport);
+    session.#refusals = watchRefusals(context);
 
     page.on('request', (r) => {
       session.#inFlight++;
@@ -669,6 +679,12 @@ export class Session {
     }
     options.stop?.removeEventListener('abort', stopped);
     return session;
+  }
+
+  /** refused is what the egress rules kept the open page from. Asked before close,
+   *  because the page itself says what it could not do without. */
+  async refused(): Promise<RefusedRequest[]> {
+    return await this.#refusals?.list() ?? [];
   }
 
   /** liveFrame takes one low-fidelity JPEG of the current viewport for a
@@ -1016,9 +1032,9 @@ export class Session {
         });
       }
       return out;
-    }).catch(() => [] as {
+    }).catch(unlessSilent([] as {
       name: string; type: string; filled: boolean; required: boolean;
-    }[]);
+    }[]));
 
     const interactive = await pw.evaluate(() => {
       const out: string[] = [];
@@ -1071,15 +1087,15 @@ export class Session {
         if (name && name.length < 60 && !submits.includes(name)) submits.push(name);
       }
       return { controls: out, unnamed, submits };
-    }).catch(() => ({ controls: [] as string[], unnamed: 0, submits: [] as string[] }));
+    }).catch(unlessSilent({ controls: [] as string[], unnamed: 0, submits: [] as string[] }));
 
-    const text = await pw.locator('body').innerText().catch(() => '');
+    const text = await pw.locator('body').innerText().catch(unlessSilent(''));
     // The rendered text of a page the run observed, kept for a leak family to
     // scan by shape, deduped and bounded like the response bodies.
     this.#keep(this.#dom, MAX_DOM, text);
     return {
       url: pw.url(),
-      title: await pw.title().catch(() => ''),
+      title: await pw.title().catch(unlessSilent('')),
       fields,
       controls: interactive.controls,
       submits: interactive.submits,
@@ -1104,6 +1120,7 @@ export class Session {
     // the full page shot the evidence needs. Stopping is idempotent and safe
     // even when no pump was ever started.
     this.#pump?.stop();
+    file(name, await this.refused().catch(() => []));
     const evidence: { video?: string; trace?: string; screenshot?: string } = {};
     const safe = name.replace(/[^a-z0-9._-]/gi, '-');
 
@@ -1124,7 +1141,7 @@ export class Session {
 
     const trace = artifactPath(this.#artifacts, `${safe}.trace.zip`);
     await this.#context.tracing.stop({ path: trace }).then(
-      () => { evidence.trace = trace; },
+      async () => { if (await cleanTrace(trace, gateSecrets())) evidence.trace = trace; },
       () => undefined,
     );
 

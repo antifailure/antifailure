@@ -3,12 +3,14 @@ package env
 import (
 	"context"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/insights"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -112,6 +114,7 @@ type rollingDecision struct {
 	run bool
 	// verdict and reason are what to report when it is not.
 	verdict insights.RollingVerdict
+	gap     insights.RollingGap
 	reason  string
 	// manifestOff says the reason belongs in the report's "turned off in the
 	// manifest" list. Only a manifest that turned the check off does: a
@@ -129,8 +132,8 @@ func decideRolling(rc insights.RollingConfig, r *insights.Rehearsal) rollingDeci
 	off := func(reason string) rollingDecision {
 		return rollingDecision{verdict: insights.RollingOff, reason: reason}
 	}
-	blocked := func(reason string) rollingDecision {
-		return rollingDecision{verdict: insights.RollingBlocked, reason: reason}
+	blocked := func(kind insights.RollingGap, reason string) rollingDecision {
+		return rollingDecision{verdict: insights.RollingBlocked, gap: kind, reason: reason}
 	}
 
 	if rc.When == insights.RollingNever {
@@ -143,15 +146,20 @@ func decideRolling(rc insights.RollingConfig, r *insights.Rehearsal) rollingDeci
 	// the second as the first would hide a migration that did not apply behind
 	// a line that reads like a clean bill of health.
 	if r == nil {
-		return blocked("the migrations were not rehearsed, so there is no migrated schema to " +
+		return blocked(insights.GapNotRehearsed, "the migrations were not rehearsed, so there is no migrated schema to "+
 			"run the previous release against")
 	}
 	if r.Failed {
-		return blocked("the migrations did not apply, so there is no migrated schema to run " +
+		return blocked(insights.GapNotApplied, "the migrations did not apply, so there is no migrated schema to run "+
 			"the previous release against")
 	}
 
 	stmts := rollingStatements(r)
+	if len(stmts) == 0 && r.Unseen {
+		// The tool applied something and this database would not show what, so
+		// nobody can say that it only adds things. The previous release can.
+		return rollingDecision{run: true}
+	}
 	if len(stmts) == 0 {
 		return off("this branch has no migration pending against the golden the environment " +
 			"came from, so there is nothing for the previous release to meet")
@@ -166,6 +174,13 @@ func decideRolling(rc insights.RollingConfig, r *insights.Rehearsal) rollingDeci
 			"Set insights.rolling_compatibility.when to always to run it regardless")
 	}
 	return rollingDecision{run: true, statements: stmts}
+}
+
+// asksOnlyAboutNew reports that the previous release may already have every change
+// that removes something, which newStatements then settles. A tool whose changes
+// nobody could see gives no statements, and an empty list settles nothing.
+func (d rollingDecision) asksOnlyAboutNew(rc insights.RollingConfig) bool {
+	return rc.When != insights.RollingAlways && len(d.statements) > 0
 }
 
 // rolling decides whether the rolling deploy check runs, and runs it.
@@ -191,25 +206,90 @@ func (o *Orchestrator) rolling(
 	if !d.run {
 		off := full.Off
 		if d.manifestOff {
-			off = append(off, "the rolling deploy check, because "+d.reason)
+			off = append(off, insights.RollingOffEntry+d.reason)
 		}
-		return &insights.Rolling{Verdict: d.verdict, Reason: d.reason}, off
+		return &insights.Rolling{Verdict: d.verdict, Gap: d.gap, Reason: d.reason}, off
+	}
+
+	if d.asksOnlyAboutNew(rc) && !insights.Narrowing(o.newStatements(rc.Against, full.Rehearsal)) {
+		return &insights.Rolling{Verdict: insights.RollingOff, Reason: "the previous release " +
+			"already has every migration here that removes or narrows something"}, full.Off
 	}
 
 	golden, why, err := o.environmentGolden(ctx, s)
 	if err != nil {
 		return &insights.Rolling{
 			Verdict: insights.RollingBlocked,
+			Gap:     insights.GapNoGolden,
 			Reason:  o.opts.Redactor.String(err.Error()),
 		}, full.Off
 	}
 	if golden == "" {
-		return &insights.Rolling{Verdict: insights.RollingBlocked, Reason: why}, full.Off
+		return &insights.Rolling{Verdict: insights.RollingBlocked, Gap: insights.GapNoGolden, Reason: why}, full.Off
 	}
-	return o.rollingCheck(ctx, s, rollingInputs{
+	return scrubRolling(o.rollingCheck(ctx, s, rollingInputs{
 		Config: rc, Golden: golden, Statements: d.statements,
-		Set: insights.Locate(os.DirFS(o.opts.Root), o.opts.Manifest), RunnerPath: opts.RunnerPath,
-	}), full.Off
+		Rehearsal: full.Rehearsal,
+		Set:       insights.Locate(os.DirFS(o.opts.Root), o.opts.Manifest), RunnerPath: opts.RunnerPath,
+	}), o.opts.Redactor), full.Off
+}
+
+// scrubRolling takes the secrets out of the two fields that reach a pull request
+// comment. Some of the errors in them arrive as they were written.
+func scrubRolling(r *insights.Rolling, red *redact.Redactor) *insights.Rolling {
+	r.Reason = red.String(r.Reason)
+	for i, m := range r.Missing {
+		r.Missing[i] = red.String(m)
+	}
+	return r
+}
+
+// newStatements is what the pending migrations hold that the previous release
+// did not ship.
+//
+// A database that starts empty has every migration pending, so a column dropped
+// a year ago would send each pull request through this check. The previous
+// release already runs without that column. A file that is missing there or
+// reads differently is new, and so is everything when the previous release
+// cannot be found: the check then says why it could not run.
+func (o *Orchestrator) newStatements(against string, r *insights.Rehearsal) []insights.Statement {
+	ref := o.previousRef(against)
+	fresh := *r
+	fresh.Pending = nil
+	for _, m := range r.Pending {
+		if ref != "" && m.SQL != "" && m.Path != "" {
+			before, err := o.git("show", ref+":./"+m.Path)
+			if err == nil && before == strings.TrimSpace(m.SQL) {
+				continue
+			}
+		}
+		fresh.Pending = append(fresh.Pending, m)
+	}
+	if len(r.Pending) > 0 && len(fresh.Pending) == 0 {
+		return nil
+	}
+	return rollingStatements(&fresh)
+}
+
+// previousRef is the commit previousCommit settles on, also when that is this
+// commit. Empty means that it could not be found.
+func (o *Orchestrator) previousRef(against string) string {
+	if against != "" && against != insights.DefaultRollingAgainst {
+		ref, _, err := o.previousCommit(against)
+		if err != nil {
+			return ""
+		}
+		return ref
+	}
+	base := o.baseBranch()
+	if base == "" {
+		return ""
+	}
+	ref, err := o.git("merge-base", "HEAD", base)
+	if err != nil {
+		return ""
+	}
+	return ref
 }
 
 // rehearsalBranch makes a throwaway branch of the golden and everything the
@@ -302,7 +382,44 @@ func (o *Orchestrator) rehearsalBranch(
 	}
 	return &insights.Target{
 		Conn: conn, Watch: watch, URL: url, Set: set, Applier: applier,
+		Base: o.baseMigrations(ctx, set), Files: os.DirFS(o.opts.Root),
 	}, release, "", nil
+}
+
+// baseMigrations is what the base branch has in the migration directory.
+//
+// A setting that could not be read counts as a production database, because then
+// nothing is left out.
+func (o *Orchestrator) baseMigrations(ctx context.Context, set insights.MigrationSet) *insights.Base {
+	if !set.SQLAvailable() {
+		return nil
+	}
+	source, err := o.sourceURL(ctx)
+	production := err != nil || !source.IsZero()
+	unreadable := func(why string) *insights.Base {
+		return &insights.Base{Production: production, Unreadable: o.opts.Redactor.String(why)}
+	}
+	ref := o.previousRef(insights.DefaultRollingAgainst)
+	if ref == "" {
+		return unreadable("no commit is shared with a base branch here. In GitHub Actions, " +
+			"set fetch-depth: 0 on actions/checkout")
+	}
+	listed, err := o.git("ls-tree", "-r", "-z", "--name-only", ref, "--", "./"+set.Dir)
+	if err != nil {
+		return unreadable(err.Error())
+	}
+	base := &insights.Base{SQL: map[string]string{}, Production: production}
+	for _, name := range strings.Split(listed, "\x00") {
+		if !strings.HasSuffix(name, ".sql") {
+			continue
+		}
+		body, err := o.git("show", ref+":./"+name)
+		if err != nil {
+			return unreadable(err.Error())
+		}
+		base.SQL[name] = body
+	}
+	return base
 }
 
 // applierFor decides how the pending migrations get applied.
@@ -326,10 +443,10 @@ func (o *Orchestrator) applierFor(
 			"this repository. A project that applies its own directory of SQL files can " +
 			"name it under database.migrations.dir in antifailure.yaml", nil
 	}
-	if set.Tool == insights.ToolSQLDir && set.Reason != "" {
-		// A declared directory that is empty or absent. Nothing to replay,
-		// and the reason names the manifest key that points at the wrong
-		// place, which is the fix.
+	if (set.Tool == insights.ToolSQLDir || set.Tool == insights.ToolDrizzle) && set.Reason != "" {
+		// A declared directory that is empty or absent, or a Drizzle journal
+		// that does not fit its files. Nothing to replay, and the reason names
+		// what to fix.
 		return nil, "the migrations were not rehearsed: " + set.Reason, nil
 	}
 

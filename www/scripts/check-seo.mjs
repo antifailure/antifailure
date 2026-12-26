@@ -613,23 +613,19 @@ console.log("\nMarkdown twins carry the page's tables and definition lists");
 // What the home page draws and plays must also be readable without JavaScript.
 // The page's Markdown twin is generated from initial HTML, so words that exist
 // only after a script ran silently disappear from both surfaces. The home page
-// draws its story on a canvas and shows it as a board on a wide screen and as
-// steps on a phone; the words of both, the recorded figures and Agentrail's
-// have to be in the HTML. A CMS revision may intentionally replace the home
+// says most of its story next to drawings, and the drawings are images: the words
+// have to be in the HTML, one passage here from each part that makes a promise. A CMS revision may intentionally replace the home
 // page's copy and owns its own.
-//
-// Agentrail's sentence is the one the case study uses
-// (components/pages/case-studies/agentrail-facts.ts, STARTING_POINT).
 if (JSON.parse(read("cms-version.json")).revision === 0) {
   console.log("\nHomepage story in static output");
   const htmlText = extract(read("index.html")).join("\n");
   const markdown = read("index.md");
   for (const passage of [
-    "Your tests ran on 5 orders. Production has 5,999,697.",
-    "The copy locks. Production keeps running.",
-    "It locks orders for at least 9.5 seconds. The limit is 2.",
-    "Antifailure ran on about 7,000 Agentrail commits in four weeks.",
-    "Your SQL stays in your browser.",
+    "from finding your bugs.",
+    "If something breaks, only the copy breaks.",
+    "Every part of your app gets tested.",
+    "It stays in your browser.",
+    "From $500 a month, depending on your size and needs.",
   ]) {
     assert(
       htmlText.includes(passage) && markdown.includes(passage),

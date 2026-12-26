@@ -38,6 +38,10 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 	if why := r.preparePackages(ctx, s, dir); why != "" {
 		return outcome{blocked: why}
 	}
+	venv, why := r.preparePython(ctx, s, dir)
+	if why != "" {
+		return outcome{blocked: why}
+	}
 
 	// The timeout is the check's own, and it is applied here rather than left to
 	// the caller so that a check stopped by its timeout is told apart from one
@@ -48,9 +52,15 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 
 	var out Output
 	argv := throughCorepack(append([]string{s.Command}, s.Args...))
+	if venv != "" {
+		argv[0] = venvProgram(venv, s.Command)
+	}
 	cmd := exec.CommandContext(cctx, argv[0], argv[1:]...)
 	cmd.Dir = dir
 	cmd.Env = AllowedEnv(os.Environ(), s.Env, r.Env, r.Refused)
+	if venv != "" {
+		cmd.Env = append(cmd.Env, venvEnv(venv)...)
+	}
 	// Stdin is left nil, which os/exec connects to the null device. A check that
 	// waits for input would otherwise hang until its timeout, and a prompt that
 	// nobody can answer is a hang, not a finding.
@@ -80,7 +90,7 @@ func (r *Runner) runOnHost(ctx context.Context, s Spec) outcome {
 	if cmd.ProcessState == nil {
 		return outcome{blocked: fmt.Sprintf("could not read the exit status of %s: %v", s.Command, waitErr)}
 	}
-	return outcome{exitCode: cmd.ProcessState.ExitCode(), output: out.String(), seam: out.seam()}
+	return outcome{exitCode: cmd.ProcessState.ExitCode(), signal: signalOf(cmd.ProcessState), output: out.String(), seam: out.seam()}
 }
 
 // resolveCwd turns a check's working directory into a real path inside the

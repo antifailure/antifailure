@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -54,8 +55,8 @@ type BaselineTwinOptions struct {
 	// BaseRef overrides the ref the base is resolved from. Empty resolves
 	// origin/HEAD, origin/main and the rest, in the order resolveBaseline uses.
 	BaseRef string
-	// Limit is how many decisions and messages to read back. Zero reads the
-	// default window, the same one the candidate's egress summary uses.
+	// Limit is how many messages to read back. Zero reads the default window.
+	// Decisions are always read whole.
 	Limit int
 }
 
@@ -68,6 +69,9 @@ type BaselineTwin struct {
 	// captured message log, the two sources side_effect classifies.
 	Decisions []local.Decision
 	Messages  []local.Message
+	// Workflows are the results of the workflows, so that a retry on one side
+	// only is seen before the two are compared.
+	Workflows []WorkflowResult
 	// Rev is the base revision the twin was built from, and How is how that ref
 	// was resolved, for the note the collector writes.
 	Rev string
@@ -166,30 +170,87 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 		return result, errors.New("the base twin came up with no URL, so nothing could be driven against it")
 	}
 
-	// The same drive the candidate ran, in the same order: exploration can submit
-	// forms, so it runs before the workflows, and both provoke the outbound
-	// effects the base is measured by. Their structured results are discarded;
-	// only the effects they cause, read back below, are what the family counts.
-	// Exploration failing is tolerated exactly as the candidate tolerates it, but
-	// the workflows failing is not: a base whose workflows did not run made fewer
-	// effects for a reason that is not the change, which would read as effects the
-	// change added.
-	if o.opts.Manifest.Explore != nil && o.opts.Manifest.Explore.Enabled {
-		_, _ = baseline.Explore(ctx, ExploreOptions{RunnerPath: opts.RunnerPath})
-	}
-	_, testErr := baseline.Test(ctx, TestOptions{Attempts: 2, RunnerPath: opts.RunnerPath, InterfaceLater: true})
+	workflows, driveErr := driveBaseline(ctx, baseline, o.opts.Manifest, opts.RunnerPath)
 
 	limit := opts.Limit
 	if limit <= 0 {
 		limit = baselineDefaultLimit
 	}
-	decisions, dReadErr := baseline.Decisions(ctx, limit)
+	// Every decision, because the candidate's are all read too. Cutting only
+	// this side short would count the rest as calls the change added.
+	decisions, dReadErr := baseline.Decisions(ctx, -1)
 	messages, mReadErr := baseline.Messages(ctx, limit)
-	if measureErr := baselineMeasured(testErr, dReadErr, mReadErr); measureErr != nil {
+	if measureErr := baselineMeasured(driveErr, dReadErr, mReadErr); measureErr != nil {
 		return result, measureErr
 	}
-	result.Decisions, result.Messages = decisions, messages
+	result.Decisions, result.Messages, result.Workflows = decisions, messages, workflows
 	return result, nil
+}
+
+// baselineDriver is the part of an environment that provokes its effects.
+type baselineDriver interface {
+	Explore(context.Context, ExploreOptions) (*explore.Report, error)
+	AccessProbe(context.Context, AccessProbeOptions) (*explore.Report, error)
+	Test(context.Context, TestOptions) (*TestReport, error)
+}
+
+// driveBaseline does to the base what af ci does to the change, in the same
+// order, because the two are compared by how much each of them sent.
+//
+// The access probe was missing here. It signs in as every persona, so a change
+// that sent nothing new was reported for the sign in mails of the probe: 26
+// against 24. A pass that did not run is an error for the same reason. The
+// change ran it, so a base without it sent less for a reason that is not the
+// change.
+func driveBaseline(ctx context.Context, d baselineDriver, m *schema.Manifest, runner string) ([]WorkflowResult, error) {
+	if m.Explore != nil && m.Explore.Enabled && len(m.Explore.Goals) > 0 {
+		got, err := d.Explore(ctx, ExploreOptions{RunnerPath: runner})
+		if err == nil {
+			err = PassRan(explorationsOf(got))
+		}
+		if err != nil {
+			return nil, fmt.Errorf("exploring the configured goals: %w", err)
+		}
+	}
+	if HasAccessProbes(m) {
+		got, err := d.AccessProbe(ctx, AccessProbeOptions{RunnerPath: runner})
+		if err == nil {
+			err = PassRan(explorationsOf(got))
+		}
+		if err != nil {
+			return nil, fmt.Errorf("the access probe: %w", err)
+		}
+	}
+	rep, err := d.Test(ctx, TestOptions{Attempts: 2, RunnerPath: runner, InterfaceLater: true})
+	if err != nil {
+		return nil, fmt.Errorf("the workflows: %w", err)
+	}
+	if rep == nil {
+		return nil, nil
+	}
+	return rep.Results, nil
+}
+
+func explorationsOf(r *explore.Report) []explore.Exploration {
+	if r == nil {
+		return nil
+	}
+	return r.Explorations
+}
+
+// PassRan is an error when a pass came back without having done its work. The
+// runner answers without an error when it could not sign in, and then it sent
+// less mail than the other side of a comparison did.
+func PassRan(results []explore.Exploration) error {
+	if len(results) == 0 {
+		return errors.New("it returned nothing")
+	}
+	for _, r := range results {
+		if r.Outcome.Verdict == "blocked" {
+			return fmt.Errorf("%s was blocked", r.Name)
+		}
+	}
+	return nil
 }
 
 // baselineMeasured reports whether a base run's raw reads are a faithful
@@ -205,7 +266,7 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 // a measured base of nothing and is not a failure here; only an error is.
 func baselineMeasured(testErr, dReadErr, mReadErr error) error {
 	if testErr != nil {
-		return fmt.Errorf("the base twin's workflows did not run, so its effect count is not comparable: %w", testErr)
+		return fmt.Errorf("one of the base twin's steps or workflows did not run, so its effect count is not comparable: %w", testErr)
 	}
 	if dReadErr != nil {
 		return fmt.Errorf("the base twin's egress log could not be read, so its effect count is incomplete: %w", dReadErr)

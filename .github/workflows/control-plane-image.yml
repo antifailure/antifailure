@@ -111,18 +111,17 @@ jobs:
 
       - name: Work out the tag
         id: meta
+        # The input arrives through the environment, never pasted into the
+        # script. The runner substitutes an expression into a `run:` block as
+        # text before bash reads it, so read through the environment the input
+        # is only ever data, and the check below is the first thing to look at
+        # it.
+        env:
+          REQUESTED_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          requested="${{ inputs.tag }}"
+          requested="${REQUESTED_TAG}"
           if [[ -n "$requested" ]]; then
-            # A tag reaches a registry path and an OCI reference. Anything
-            # outside this set either fails deep inside `docker push` with a
-            # message about a malformed reference, or does not fail at all and
-            # publishes something nobody meant to.
-            [[ "$requested" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || {
-              echo "::error::refusing tag '$requested': a tag is 1 to 128 characters of letters, digits, dot, dash and underscore, and may not start with a separator"
-              exit 1
-            }
             tag="$requested"
           elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             tag="${GITHUB_REF#refs/tags/}"
@@ -131,6 +130,21 @@ jobs:
           else
             tag="pr-${{ github.event.number }}"
           fi
+          # A tag reaches a registry path and an OCI reference. Anything
+          # outside this set either fails deep inside `docker push` with a
+          # message about a malformed reference, or does not fail at all and
+          # publishes something nobody meant to.
+          #
+          # Checked WHATEVER the tag came from: the manual input and a pushed
+          # git tag alike. Every job below pastes this output into its own
+          # scripts as an expression, so nothing leaves this step but letters,
+          # digits, dots, dashes and underscores, which no shell reads as
+          # anything but text, and the pattern is anchored at both ends so the
+          # whole tag is held to it and not only its first and last characters.
+          [[ "$tag" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || {
+            echo "::error::refusing to build under the tag '$tag': an image tag is 1 to 128 letters, digits, dots, dashes and underscores, and starts with a letter or digit. Nothing was built or published. Run the workflow again with a tag input that fits, or push a git tag whose name does."
+            exit 1
+          }
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "building $tag from $(git rev-parse HEAD)"
 

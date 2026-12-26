@@ -217,6 +217,8 @@ func checkFailedFinding(run report.Run, p report.Policy) *report.Finding {
 	detail := fmt.Sprintf("The check %q exited with status %d.", first.Name, first.ExitCode)
 	if strings.HasPrefix(first.Detail, "timed out") {
 		detail = fmt.Sprintf("The check %q timed out.", first.Name)
+	} else if strings.HasPrefix(first.Detail, "exited on a signal") {
+		detail = fmt.Sprintf("The check %q was killed before it finished.", first.Name)
 	}
 	return &report.Finding{
 		Rule: ruleCheckFailed, Level: p.CheckFailed,

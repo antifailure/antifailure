@@ -2,7 +2,9 @@ package insights
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -73,14 +75,32 @@ type Rehearsal struct {
 	// when there is no profile, which Missing then says.
 	Extrapolations     []Extrapolation `json:"extrapolations,omitempty"`
 	ProfileCollectedAt time.Time       `json:"profile_collected_at,omitempty"`
+	// Recorded is what the project's own tool had written to its history when it
+	// finished. The rolling deploy check compares its own copy with it, because
+	// a command that ends well may still have applied nothing. Nil when the
+	// history could not be read, and for a tool whose files are SQL.
+	Recorded map[string]bool `json:"-"`
+	// Unmoved says that the history reads the same as before the tool ran. The
+	// project's command can still have changed something its tool does not record.
+	Unmoved bool `json:"-"`
+	// Unseen says that the project's own tool ran, and that nobody knows what it
+	// changed: the tool's files are not SQL and the server could not be asked.
+	Unseen bool `json:"unseen,omitempty"`
 	// Failed and Error record a migration that did not apply. This is the
 	// AF-DB-030 case, and it is a finding rather than an error from the
 	// rehearsal itself: the rehearsal did its job.
 	Failed bool   `json:"failed"`
 	Error  string `json:"error,omitempty"`
+	// Declined says that it did not apply because Antifailure refused to run one of
+	// its statements. Nobody knows then whether it works.
+	Declined bool `json:"declined,omitempty"`
 	// Missing says what could not be measured, and why.
 	Missing []string `json:"missing,omitempty"`
 }
+
+// Broke reports a migration that was run and did not apply, which is what would have
+// happened in production.
+func (r *Rehearsal) Broke() bool { return r != nil && r.Failed && !r.Declined }
 
 // LargeTableRows is the default row count above which a table is large enough
 // that a rewrite or a blocking lock on it is an outage rather than a pause.
@@ -119,7 +139,7 @@ func Rehearse(
 		r.Missing = append(r.Missing,
 			"the migration tool's history table could not be read, so every migration on "+
 				"disk is treated as pending: "+short(err))
-	} else if applied == nil && set.Tool == ToolSQLDir {
+	} else if applied == nil && set.Tool == ToolSQLDir && set.shipped == nil {
 		// Said out loud, because a rehearsal of forty files that production
 		// applied months ago would fail on the first CREATE TABLE and read
 		// as a broken migration rather than as a ledger nobody named.
@@ -129,6 +149,9 @@ func Rehearse(
 				"project's runner writes under database.migrations.table")
 	}
 	r.Pending = set.Pending(applied)
+	if clash := set.clashNote(applied); clash != "" {
+		r.Missing = append(r.Missing, clash)
+	}
 
 	// The schema is captured before anything runs, because that is the state
 	// the migrations will meet. Capturing it afterwards would lint the new
@@ -184,6 +207,8 @@ func Rehearse(
 	}
 	collect := watchLocks(ctx, watch, exclude, LockSampleInterval)
 
+	before := Recorded(ctx, conn, set.Tool)
+
 	clock := startStopwatch()
 	timings, applyErr := applier.Apply(ctx, url, r.Pending)
 	r.TotalMS = clock.elapsedMS()
@@ -209,9 +234,18 @@ func Rehearse(
 		attachRewrites(&r, watcher.rewrites(ctx))
 	}
 
+	if !set.SQLAvailable() {
+		r.Recorded = Recorded(ctx, conn, set.Tool)
+		same := before != nil && r.Recorded != nil && maps.Equal(before, r.Recorded)
+		r.Unmoved = same
+		r.Unseen = watcher == nil && len(r.Statements) == 0 && !same
+	}
+
 	if applyErr != nil {
 		r.Failed = true
 		r.Error = short(applyErr)
+		var refused declined
+		r.Declined = errors.As(applyErr, &refused)
 	}
 	return r, nil
 }
@@ -341,9 +375,10 @@ func (*SQLApplier) Name() string { return "sql" }
 
 // Apply runs every statement, stopping at the first failure.
 //
-// Each migration runs in its own transaction, which is what every tool in the
-// list does, so a failure leaves the branch in the state a real failed deploy
-// would leave production in rather than halfway through a file.
+// Each migration runs in its own transaction, so a failure leaves the branch in
+// the state a real failed deploy would leave production in. A file that holds a
+// statement Postgres refuses inside a transaction, such as CREATE INDEX
+// CONCURRENTLY, is the exception: see fileTx.
 func (a *SQLApplier) Apply(
 	ctx context.Context, url secrets.Value, pending []Migration,
 ) ([]StatementTiming, error) {
@@ -358,46 +393,27 @@ func (a *SQLApplier) Apply(
 		if a.Progress != nil {
 			a.Progress("rehearsing " + m.Name)
 		}
-		tx, err := conn.Begin(ctx)
-		if err != nil {
-			return out, err
-		}
+		// Only Drizzle's migrations carry a time, and Drizzle keeps every
+		// statement in a transaction.
+		tx := &fileTx{conn: conn, whole: m.When > 0}
 		for _, st := range Split(m.Name, m.SQL) {
-			if isTransactionControl(st.SQL) {
-				// The file carries its own BEGIN and COMMIT, which is what a
-				// runner that sends the whole file as one simple query wants
-				// from it. Here each file already runs inside one transaction,
-				// so the file's COMMIT would end that transaction early and
-				// leave the statements after it, and the Commit below, outside
-				// of it. Skipped rather than executed, and not timed, because
-				// a COMMIT that takes no time is not a finding.
-				continue
-			}
 			clock := startStopwatch()
-			_, err := tx.Exec(ctx, st.SQL)
+			ran, err := tx.exec(ctx, st.SQL)
 			ms := clock.elapsedMS()
-			out = append(out, StatementTiming{
-				Migration: st.Migration, Index: st.Index,
-				SQL: normalise(st.SQL), MS: ms,
-			})
+			if ran {
+				out = append(out, StatementTiming{
+					Migration: st.Migration, Index: st.Index,
+					SQL: normalise(st.SQL), MS: ms,
+				})
+			}
 			if err != nil {
-				_ = tx.Rollback(ctx)
+				tx.rollback(ctx)
 				return out, fmt.Errorf("%s statement %d: %w", m.Name, st.Index, err)
 			}
 		}
-		if err := tx.Commit(ctx); err != nil {
+		if err := tx.commit(ctx); err != nil {
 			return out, fmt.Errorf("%s: %w", m.Name, err)
 		}
 	}
 	return out, nil
-}
-
-// isTransactionControl reports whether a statement opens or closes a
-// transaction, which the SQL applier does on the file's behalf.
-func isTransactionControl(sql string) bool {
-	switch firstWord(sql) {
-	case "BEGIN", "COMMIT", "END", "START", "ROLLBACK":
-		return true
-	}
-	return false
 }

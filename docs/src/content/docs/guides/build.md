@@ -22,7 +22,8 @@ services:
       context: .
 ```
 
-`auto` is usually right. Use `dockerfile` or `buildpack` to force one.
+Antifailure uses your Dockerfile if there is one, and writes one if not. `dockerfile` and
+`buildpack` do not change that today.
 
 `af init` prints what it found and why. If it is wrong, correct `antifailure.yaml`:
 
@@ -32,6 +33,30 @@ web   node   package.json and pnpm-lock.yaml put this on Node 22 with pnpm.
 
 `af up --only web` builds and starts one service and everything it depends on. Name several
 with commas, or repeat the flag. `af up --rebuild` builds every image again.
+
+## Published images
+
+`strategy: image` runs an image from a registry and builds nothing. Use it for
+something you do not make, such as a gateway or a mail catcher. Your own
+application needs a build: the registry holds your last release, so a run would
+test that release.
+
+`af init` looks for this. When a compose file runs an image that this repository
+publishes, the manifest builds the service from your code. If only the name
+matches, `af init` asks.
+
+A workflow needs something built from your code to pass. When the page it opens
+runs a published image, and nothing behind that page is built here, its result
+is `unverified`. A Dockerfile that copies nothing from your code counts as a
+published image too.
+
+When a published image runs beside your application, the report names it. If this
+repository makes the image, or may make it, the report does not say ready to
+merge, because a change to it was not checked. Build that service from your code
+to fix it. If only the name or the owner matches and the image is not built from
+this repository, set `external: true` under its `build`. An image whose name holds a variable with
+no value counts as yours, so write the whole name. A mail catcher or a similar
+tool needs nothing.
 
 ## When a build fails
 
@@ -79,7 +104,7 @@ A generated image has your language and your dependencies. It has no database to
 stops with `AF-BLD-013` if it needs one. You can do one of these:
 
 - Write a Dockerfile that installs the program.
-- Set `build.image` to an image that has it.
+- Set `build.strategy: image`, and `build.image` to an image that has it.
 - Remove `migrate`, and use the tables in your [masked copy](/docs/concepts/goldens).
 
 If your project lists the `supabase` package as a dependency, `supabase` commands work.

@@ -1,0 +1,146 @@
+// Nothing asked of a page is waited for without a limit.
+//
+// The browser's own client gives most of what it does a time limit and gives
+// none to the plainest question of all: page.evaluate waits until the page has
+// answered, and a page can be in a state where it never will. An application
+// that answered with its error page under `Content-Security-Policy: sandbox` was
+// one. A page like that runs no timers, so a promise that waits for one inside
+// it is never kept. A script that loops is another. Three such questions held
+// af test open until somebody stopped it.
+//
+// There are more than a hundred of these calls and there will be more, so the
+// limit is not left to whoever writes the next one. It is put on the client's
+// own methods, once, for every page this process ever has.
+
+import type { Page } from 'playwright';
+
+/** PATIENCE is how long a page has to answer one question. Every question the
+ *  runner asks is answered in well under a second by a page that can answer at
+ *  all, and the longest, a scroll through a tall page, takes a few. */
+export const PATIENCE = 30_000;
+/** SILENT is how long it has once it has left one unanswered. It is given the
+ *  whole patience again as soon as it answers. */
+export const SILENT = 1_000;
+/** GRACE is what a call that names its own limit gets on top of it, so that the
+ *  client's own message, which says more, is the one that is seen. */
+const GRACE = 5_000;
+
+/** PageSilent is a page that did not answer. It is not a fault that was seen in
+ *  the application: it says that something could not be looked at. */
+export class PageSilent extends Error {
+  constructor(what: string, ms: number) {
+    super(`the page did not answer within ${ms >= 1_000 ? `${Math.round(ms / 1_000)} seconds` : `${ms} ms`} (${what})`);
+    this.name = 'PageSilent';
+  }
+}
+
+/** unlessSilent stands in for an answer that failed because the page had moved
+ *  on, and passes on the one case that is not an answer at all. A page that said
+ *  nothing is not an empty page, and reading it as one invents a defect. */
+export function unlessSilent<T>(instead: T): (e: unknown) => T {
+  return (e) => { if (e instanceof PageSilent) throw e; return instead; };
+}
+
+/** OWN are the calls whose waiting is the point, and which always end by a limit
+ *  the client itself holds: a navigation, a wait, and closing. */
+const OWN = /^(?:goto|reload|goBack|goForward|setContent|waitFor\w*|pause|close|route\w*|unroute\w*|on|once|off|addListener|removeListener|removeAllListeners|expect\w*)$/;
+
+/** ARRIVES are the calls that end on another document, which has not been asked
+ *  anything yet and is given the whole patience. */
+const ARRIVES = /^(?:goto|reload|goBack|goForward)$/;
+
+let patience = PATIENCE; let silent = SILENT;
+/** setPatience is for tests, which cannot wait half a minute. */
+export function setPatience(ms?: number): void { patience = ms ?? PATIENCE; silent = Math.min(SILENT, patience); }
+
+const quiet = new WeakSet<object>();
+/** SilentAt is told the address of a page that left a question unanswered, and
+ *  again, with back, when the same document answers after all. */
+export type SilentAt = (url: string, back?: boolean) => void;
+/** Who is told, by context, so that a tab or a window a page opens is heard
+ *  too. And whose keyboard and mouse these are, which they do not say. */
+const told = new WeakMap<object, SilentAt>(); const owner = new WeakMap<object, Page>();
+/** fellSilent remembers it once, here, because the callers cannot be relied on:
+ *  many take a question that failed for a page that has moved on. */
+function fellSilent(page: Page): void {
+  // Once for each document: what is asked after it is about the same silence.
+  if (quiet.has(page)) return;
+  quiet.add(page);
+  try { told.get(page.context())?.(page.url()); } catch { /* It has closed, and nobody is waiting for it. */ }
+}
+/** spokeAgain takes it back: a page that answers late is slow and not silent. */
+function spokeAgain(page: Page): void {
+  if (!quiet.delete(page)) return;
+  try { told.get(page.context())?.(page.url(), true); } catch { /* It has closed. */ }
+}
+/** silences counts them, and names an address that was silent in two documents.
+ *  One late answer on a busy machine is not a page that never answers: the next
+ *  visit looks at it, and what the late one was asked for has a line of its own. */
+export function silences(): { hear: SilentAt; named: () => string[] } {
+  const times = new Map<string, number>();
+  return {
+    hear: (url, back) => { times.set(url, Math.max(0, (times.get(url) ?? 0) + (back ? -1 : 1))); },
+    named: () => [...times].filter(([, n]) => n > 1).map(([url]) => url),
+  };
+}
+/** wentSilent is whether the last question this page was asked went unanswered. */
+export function wentSilent(pw: Page): boolean { return quiet.has(pw); }
+
+/** answerWithin is one answer, or PageSilent at the limit. What was asked is not
+ *  taken back, because it cannot be. Nobody listens to it any more. */
+export async function answerWithin<T>(what: string, ms: number, asked: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new PageSilent(what, ms)), ms); });
+  asked.catch(() => undefined);
+  try { return await Promise.race([asked, late]); } finally { clearTimeout(timer); }
+}
+
+const LIMITED = Symbol('limited');
+type Methods = Record<PropertyKey, unknown>;
+
+/** pageOf is the page a client object belongs to, where it can say so. */
+function pageOf(of: { page?: unknown }, kind: string): Page | undefined {
+  if (kind === 'page') return of as Page;
+  try { return typeof of.page === 'function' ? (of.page() as Page | null) ?? undefined : owner.get(of); } catch { return undefined; }
+}
+
+function limitMethods(kind: string, one: object | null | undefined): void {
+  const proto = one && (Object.getPrototypeOf(one) as Methods | null);
+  if (!proto || Object.hasOwn(proto, LIMITED)) return;
+  Object.defineProperty(proto, LIMITED, { value: true });
+  for (const name of Object.getOwnPropertyNames(proto)) {
+    const had = Object.getOwnPropertyDescriptor(proto, name);
+    if (kind === 'page' && ARRIVES.test(name) && typeof had?.value === 'function') {
+      const go = had.value as (...args: unknown[]) => Promise<unknown>;
+      Object.defineProperty(proto, name, { ...had, async value(this: object, ...args: unknown[]) { const got = await go.apply(this, args); quiet.delete(this); return got; } });
+      continue;
+    }
+    if (name === 'constructor' || name.startsWith('_') || OWN.test(name) || typeof had?.value !== 'function') continue;
+    const act = had.value as (...args: unknown[]) => unknown;
+    Object.defineProperty(proto, name, { ...had, value(this: { page?: unknown }, ...args: unknown[]) {
+      const got = act.apply(this, args);
+      // What answers at once, a locator or an address, is handed back as it is.
+      if (!(got instanceof Promise)) return got;
+      const page = pageOf(this, kind);
+      const named = args.map((a) => (a !== null && typeof a === 'object' ? (a as { timeout?: unknown }).timeout : undefined)).find((t): t is number => typeof t === 'number' && t > 0);
+      const ms = named !== undefined ? named + GRACE : page && quiet.has(page) ? silent : patience;
+      return answerWithin(`${kind}.${name}`, ms, got).then(
+        (v) => { if (page) spokeAgain(page); return v as unknown; },
+        (e: unknown) => { if (page && e instanceof PageSilent) fellSilent(page); throw e; },
+      );
+    } });
+  }
+}
+
+/** limitCalls puts the limit on every call into a page. The methods belong to
+ *  the client and not to one page, so the first page is enough and any later
+ *  one costs nothing. When silentAt is given it hears of every page of this
+ *  one's context that does not answer. */
+export function limitCalls(pw: Page, silentAt?: SilentAt): void {
+  if (silentAt) told.set(pw.context(), silentAt);
+  for (const hand of [pw.keyboard, pw.mouse, pw.touchscreen]) owner.set(hand, pw);
+  limitMethods('page', pw);
+  limitMethods('frame', pw.mainFrame());
+  limitMethods('locator', pw.locator('html'));
+  limitMethods('keyboard', pw.keyboard); limitMethods('mouse', pw.mouse); limitMethods('touchscreen', pw.touchscreen);
+}

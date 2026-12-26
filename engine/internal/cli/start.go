@@ -222,10 +222,17 @@ func firstRun(ctx context.Context, e *Env, p startProbe) []stage {
 	// the list and needs the answer, because whether an unset source blocks
 	// depends on whether there is already a golden to branch.
 	g := findGolden(ctx, e, m, root, p)
+	runner := runnerState(ctx, e, p)
+	// With no manifest either, one command does both steps, and it is the first
+	// step every other page names. Naming af runner install here gave a new
+	// reader a second place to begin.
+	if manifestStage.state == StagePending && runner.state == StagePending {
+		runner.command, runner.prose = manifestStage.command, manifestStage.prose
+	}
 	return []stage{
 		installState(e, p),
 		dockerState(ctx, e, p),
-		runnerState(ctx, e, p),
+		runner,
 		manifestStage,
 		databaseState(ctx, e, m, g),
 		maskingRulesState(m, root, g),
@@ -443,16 +450,20 @@ func runnerState(ctx context.Context, e *Env, p startProbe) stage {
 	return s
 }
 
+// setupProse is what a reader is told about af setup before they run it.
+const setupProse = "Does the whole first run: installs the agent runner, writes " +
+	"antifailure.yaml from your repository, starts an environment and tests it. " +
+	"Run it again if it stops, and it continues where it left off."
+
 // manifestState loads the manifest once and hands it to every rung below, so a
 // run of af start parses it exactly once.
 func manifestState(e *Env) (m *schema.Manifest, root string, s stage) {
-	s = stage{name: "a manifest", command: "af init"}
+	s = stage{name: "a manifest", command: "af setup"}
 	path, err := manifest.Find(e.WorkDir)
 	if err != nil {
 		s.state = StagePending
 		s.detail = "no antifailure.yaml here or in any parent directory"
-		s.prose = "Reads the repository and writes antifailure.yaml: your services, how they " +
-			"build, where the database comes from, and what the environment may reach."
+		s.prose = setupProse
 		return nil, "", s
 	}
 	root = repoRoot(path)

@@ -119,7 +119,7 @@ export function SiteJsonLd() {
         price: "0",
         priceCurrency: "USD",
         category: "Community",
-        url: absoluteUrl("/pricing"),
+        url: absoluteUrl("/"),
       },
     },
   ];

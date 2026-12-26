@@ -62,7 +62,7 @@ export function fromYAML(text: string): PolicyFile {
     throw new PolicyFileError('the file is empty')
   }
 
-  const doc = raw as Partial<PolicyFile>
+  const doc = raw as Record<string, unknown>
   if (doc.version !== 1) {
     throw new PolicyFileError(
       `this file says version ${String(doc.version)} and this build understands version 1`,
@@ -71,10 +71,40 @@ export function fromYAML(text: string): PolicyFile {
 
   const file: PolicyFile = {
     version: 1,
-    roles: doc.roles ?? [],
-    groups: doc.groups ?? [],
-    grants: doc.grants ?? [],
-    approvals: doc.approvals ?? [],
+    roles: section<PolicyFile['roles'][number]>(doc, 'roles'),
+    groups: section<PolicyFile['groups'][number]>(doc, 'groups'),
+    grants: section<PolicyFile['grants'][number]>(doc, 'grants'),
+    approvals: section<ApprovalPolicy>(doc, 'approvals'),
+  }
+
+  // The shape, before anything reads into it. The validation below is written
+  // against a model, where a role always has a list of permissions and a grant
+  // always has a scope. A file written by hand has neither guarantee, and a
+  // role with its permissions left off used to end as a TypeError three calls
+  // down, which the routes can only report as a failure of the control plane.
+  for (const role of file.roles) {
+    if (!Array.isArray(role.permissions)) {
+      throw new PolicyFileError(
+        `role ${String(role.id)} has no permissions list. Give it one, with a dash in front of ` +
+          'each permission, or write permissions: [] for a role that grants nothing yet.',
+      )
+    }
+  }
+  for (const group of file.groups) {
+    if (!Array.isArray(group.repositories)) {
+      throw new PolicyFileError(
+        `group ${String(group.name)} has no repositories list. Give it one, with a dash in ` +
+          'front of each repository.',
+      )
+    }
+  }
+  for (const grant of file.grants) {
+    if (!isMapping(grant.scope)) {
+      throw new PolicyFileError(
+        `the grant of ${String(grant.roleId)} to ${String(grant.userId)} has no scope. Write ` +
+          'scope: { kind: organization }, or a kind and the name it applies to.',
+      )
+    }
   }
 
   // The role model's own validation, so a file and a model cannot be judged by
@@ -102,6 +132,31 @@ export function fromYAML(text: string): PolicyFile {
     }
   }
   return file
+}
+
+function isMapping(value: unknown): boolean {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/**
+ * One section of the file as a list of mappings, which is what everything after
+ * this point takes it to be. A section left out is an empty one.
+ */
+function section<T>(doc: Record<string, unknown>, name: string): T[] {
+  const value = doc[name]
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) {
+    throw new PolicyFileError(
+      `${name} must be a list. Put each of the ${name} on its own line starting with a dash.`,
+    )
+  }
+  if (!value.every(isMapping)) {
+    throw new PolicyFileError(
+      `${name} has an entry that is empty or is a single value. Every entry under ${name} is ` +
+        'a set of named fields; remove the stray dash or fill the entry in.',
+    )
+  }
+  return value as T[]
 }
 
 export interface Change {

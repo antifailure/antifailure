@@ -66,6 +66,9 @@ starts an environment, in two cases:
 - The newest copy is older than `max_age`.
 - The `schedule` came due since the last refresh.
 
+With the Docker provider, a newer copy that another project made on the same machine
+counts too. It can delay the `max_age` refresh of yours.
+
 No background process runs the schedule. The next command that needs a copy
 checks it and tells you why it is refreshing:
 

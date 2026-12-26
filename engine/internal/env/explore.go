@@ -8,7 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/explore"
@@ -132,7 +134,19 @@ func (o *Orchestrator) Explore(ctx context.Context, opts ExploreOptions) (*explo
 	if err != nil {
 		return nil, err
 	}
-	return decodeExplorationReport(out)
+	return o.explored(ctx, out)
+}
+
+// explored decodes what was explored and says where the egress rules were in the way.
+func (o *Orchestrator) explored(ctx context.Context, out []byte) (*explore.Report, error) {
+	report, err := decodeExplorationReport(out)
+	if err == nil {
+		o.explainExplored(ctx, report)
+		for _, line := range slices.Concat(o.BrowserNotes(), o.BrowserUnwatched()) {
+			o.progress(line)
+		}
+	}
+	return report, err
 }
 
 // Decode one result at a time so a malformed neighbor cannot erase evidence
@@ -358,10 +372,28 @@ func (o *Orchestrator) runnerDocument(job jobDocument) ([]byte, error) {
 	// environment that has an identifier and no branch of its own, so its job
 	// names the candidate, which is what the runner read before.
 	job.Branch = o.opts.Branch
+	// A model may read what a workflow shows, in a browser or in a terminal.
+	if len(job.Workflows) > 0 || len(job.Terminal) > 0 {
+		job.Secrets = o.opts.Redactor.Registered()
+	}
 	return json.Marshal(job)
 }
 
+// invokeRunner runs one job. One that inspects the interface has a limit of its
+// own, because it is the one that can stop what it is looking at.
 func (o *Orchestrator) invokeRunner(
+	ctx context.Context, runnerPath string, job jobDocument,
+) ([]byte, error) {
+	if job.UI == nil {
+		return o.runRunner(ctx, runnerPath, job)
+	}
+	given := time.Duration(job.UI.MaxMs) * time.Millisecond
+	return withinInspectionLimit(ctx, given, func(ctx context.Context) ([]byte, error) {
+		return o.runRunner(ctx, runnerPath, job)
+	})
+}
+
+func (o *Orchestrator) runRunner(
 	ctx context.Context, runnerPath string, job jobDocument,
 ) ([]byte, error) {
 	runner, err := o.findRunner(runnerPath)
@@ -388,6 +420,12 @@ func (o *Orchestrator) invokeRunner(
 	// Fixed on both sides. Here, so the shape the engine promises is the shape
 	// it sends, and in the runner, which is tolerant on a boundary it does not
 	// control.
+	gate, closeGate, err := o.openBrowserGate(ctx, job)
+	if err != nil {
+		return nil, err
+	}
+	defer closeGate()
+	job.Gate = gate
 	body, err := o.runnerDocument(job)
 	if err != nil {
 		return nil, err
@@ -395,6 +433,7 @@ func (o *Orchestrator) invokeRunner(
 
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, "node", "--experimental-strip-types", runner)
+	endWithItsBrowser(cmd)
 	cmd.Stdin = bytes.NewReader(body)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -416,6 +455,7 @@ func (o *Orchestrator) invokeRunner(
 		return nil, aferrors.Coded(aferrors.AFAGT003,
 			"detail", strings.TrimSpace(o.opts.Redactor.String(stderr.String())))
 	}
+	o.browser.answered(job.Surface, gate != nil, stdout.Bytes())
 	return stdout.Bytes(), nil
 }
 

@@ -247,17 +247,195 @@ export class Forwarder {
     const now = this.opts.clock.now()
     const from = await this.cursor()
 
-    // An organization is read when it has a destination row of its own, or when
-    // the installation has a sink that covers everybody without one. Nobody else
-    // is read at all, so a hosted installation where no organization has
-    // configured anything reads nothing on every pass rather than reading every
-    // entry and discarding it.
+    let read = 0
+    let delivered = 0
+    let unlicensed = 0
+    let disabled = 0
+    let refused = 0
+    // The lowest sequence number that was neither delivered nor deliberately
+    // skipped. The cursor stops below it, so the next pass reads it again.
+    let blocked: number | null = null
+    let highest = from
+    const touched = new Set<string>()
+    // What each organization's stream did this pass, written once at the end.
+    // An organization can be in more than one read of a pass, and a later
+    // read that delivers must not erase the reason an earlier one gave up on
+    // a batch: last_error is where a lossy stream is seen.
+    const attempts = new Map<string, { sent: number; error: string | null }>()
+    const attempted = (orgId: string, sent: number, error: string | null): void => {
+      const before = attempts.get(orgId)
+      attempts.set(orgId, {
+        sent: (before?.sent ?? 0) + sent,
+        error: before?.error ?? error,
+      })
+    }
+
+    // ONE ORGANIZATION'S BACKLOG MUST NOT BE EVERYBODY'S OUTAGE.
     //
-    // `greatest` with the destination's `from_seq` is what makes "entries arrive
-    // and then a destination is configured" start at the configuration rather
-    // than at the beginning of the organization's history. See migration 0044.
+    // The read is one statement over every organization, lowest sequence first,
+    // with one limit. Positions are per organization, and an organization whose
+    // collector is failing or whose destination is refused does not advance, so
+    // its entries stay at the front of every read until they are delivered.
+    //
+    // So an organization this pass could not move is left out of the rest of
+    // the pass, and the pass reads again when the read came back full with
+    // somebody stuck in it. Every further read needs a newly stuck
+    // organization, so there are at most as many of them as there are stuck
+    // organizations. A read that comes back full with nobody stuck ends the
+    // pass as it always did, and the next interval carries on from there.
+    const stuck: string[] = []
+
+    for (;;) {
+      const rows = await this.read(stuck)
+      const stuckBefore = stuck.length
+      const entries = rows.map(toEntry)
+      const routed = new Set(rows.filter((r) => r.routed === true).map((r) => r.org_id))
+      if (entries.length === 0) break
+      read += entries.length
+      highest = Math.max(highest, entries[entries.length - 1]!.seq)
+
+      // Grouped in sequence order within each organization, which is what the
+      // queue delivers in and what `verify` checks a batch for.
+      const byOrg = new Map<string, Entry[]>()
+      for (const entry of entries) {
+        const held = byOrg.get(entry.orgId)
+        if (held) held.push(entry)
+        else byOrg.set(entry.orgId, [entry])
+      }
+
+      for (const [orgId, forOrg] of byOrg) {
+        touched.add(orgId)
+        if (!(await this.opts.permitted(orgId, now))) {
+          unlicensed += forOrg.length
+          await this.advanceOrganization(orgId, forOrg[forOrg.length - 1]!.seq)
+          continue
+        }
+
+        // Which sink, decided for THIS organization and only for it. The one
+        // property the whole per organization design rests on is that the sink
+        // built here is handed this organization's entries and nothing else, and
+        // `byOrg` is what guarantees it: a queue never sees two organizations.
+        const target = await this.resolve(orgId, routed.has(orgId))
+        if (target.state === 'off') {
+          disabled += forOrg.length
+          await this.advanceOrganization(orgId, forOrg[forOrg.length - 1]!.seq)
+          continue
+        }
+        if (target.state === 'refused') {
+          // Held below the position, NOT advanced past. A credential that will not
+          // open after a sealing key rotation looks exactly like a tampered row,
+          // and either way the entries must still be there when it is repaired.
+          refused += forOrg.length
+          const waiting = forOrg[0]!.seq
+          blocked = blocked === null ? waiting : Math.min(blocked, waiting)
+          stuck.push(orgId)
+          attempted(orgId, 0, target.reason)
+          this.log(`audit stream: ${orgId} has a destination that cannot be used: ${target.reason}`)
+          continue
+        }
+
+        const queue = new Queue({
+          sink: target.sink,
+          clock: this.opts.clock,
+          key: target.key,
+          batchSize: this.deliveryBatchSize,
+          capacity: Math.max(10_000, forOrg.length),
+        })
+        for (const entry of forOrg) queue.enqueue(entry)
+
+        const sent = await queue.flush()
+        delivered += sent
+        const completed = forOrg.length - queue.depth
+        if (completed > 0) {
+          await this.advanceOrganization(orgId, forOrg[completed - 1]!.seq)
+        }
+        const outcome = queue.state
+        attempted(
+          orgId, sent,
+          sent === forOrg.length ? null : 'reason' in outcome ? outcome.reason : `${outcome.state}`,
+        )
+
+        // WHAT STILL WAITS, NOT WHAT WAS NOT DELIVERED, and the difference is the
+        // whole correctness of the cursor.
+        //
+        // `flush` has three outcomes per batch and only one of them means "come
+        // back for this". Delivered is delivered. A PermanentError, meaning a
+        // credential or a payload the endpoint will never accept, DROPS the batch
+        // and carries on, because one entry nobody will ever take must not stop
+        // every entry behind it. Only a transient failure leaves the batch at the
+        // front, and `depth` is the count of exactly those.
+        //
+        // Reading `forOrg.length - sent` here instead would treat a dropped batch
+        // as still owed, so the cursor would stop below it, the next pass would
+        // read it again, drop it again, and the stream would stall on it forever
+        // while reporting a healthy sink.
+        //
+        // Delivery is in order and drops happen from the front, so what is left
+        // is always a suffix and the first entry of that suffix is the one the
+        // cursor must stop below.
+        if (queue.depth > 0) {
+          const waiting = forOrg[forOrg.length - queue.depth]!.seq
+          blocked = blocked === null ? waiting : Math.min(blocked, waiting)
+          stuck.push(orgId)
+        }
+        if (sent < forOrg.length) {
+          // `state` carries the sink's own words, which is the only place a
+          // reason for a stalled or a lossy stream exists.
+          const state = queue.state
+          this.log(
+            `audit stream: ${target.sink.name()} took ${String(sent)} of ` +
+              `${String(forOrg.length)} entries for ${orgId}, ${String(queue.depth)} waiting, ` +
+              `${String(queue.dropped)} given up on, and is ${state.state}` +
+              ('reason' in state ? `: ${state.reason}` : ''),
+          )
+        }
+      }
+
+      if (rows.length < this.batchSize || stuck.length === stuckBefore) break
+    }
+
+    for (const [orgId, attempt] of attempts) {
+      await this.recordAttempt(orgId, now, attempt.sent, attempt.error)
+    }
+
+    if (read === 0) {
+      return {
+        read: 0, delivered: 0, unlicensed: 0, disabled: 0, refused: 0,
+        from, to: from, organizations: [],
+      }
+    }
+
+    const to = Math.max(from, blocked === null ? highest : blocked - 1)
+    if (to > from) await this.advance(to)
+
+    return {
+      read,
+      delivered,
+      unlicensed,
+      disabled,
+      refused,
+      from,
+      to,
+      organizations: [...touched].sort(),
+    }
+  }
+
+  /**
+   * The next entries owed, lowest sequence first, leaving some organizations out.
+   *
+   * An organization is read when it has a destination row of its own, or when
+   * the installation has a sink that covers everybody without one. Nobody else
+   * is read at all, so a hosted installation where no organization has
+   * configured anything reads nothing on every pass rather than reading every
+   * entry and discarding it.
+   *
+   * `greatest` with the destination's `from_seq` is what makes "entries arrive
+   * and then a destination is configured" start at the configuration rather
+   * than at the beginning of the organization's history. See migration 0044.
+   */
+  private async read(without: readonly string[]): Promise<Row[]> {
     const installation = this.opts.sink ? sql`true` : sql`false`
-    const rows = await this.opts.pool.withAuditForwarder(async (db) =>
+    return this.opts.pool.withAuditForwarder(async (db) =>
       db.execute<Row>(sql`
         SELECT a.seq, a.org_id, a.actor_label, a.action, a.target_type, a.target_id,
                a.origin, a.detail, a.occurred_at, a.entry_hash,
@@ -267,135 +445,10 @@ export class Forwarder {
         LEFT JOIN audit_stream_destinations d ON d.org_id = a.org_id
         WHERE a.seq > greatest(coalesce(p.delivered_seq, 0), coalesce(d.from_seq, 0))
           AND (d.org_id IS NOT NULL OR ${installation})
+          AND a.org_id <> ALL(${sql.param([...without])}::uuid[])
         ORDER BY a.seq ASC
         LIMIT ${this.batchSize}`),
     )
-
-    const entries = rows.map(toEntry)
-    const routed = new Set(rows.filter((r) => r.routed === true).map((r) => r.org_id))
-    if (entries.length === 0) {
-      return {
-        read: 0, delivered: 0, unlicensed: 0, disabled: 0, refused: 0,
-        from, to: from, organizations: [],
-      }
-    }
-
-    // Grouped in sequence order within each organization, which is what the
-    // queue delivers in and what `verify` checks a batch for.
-    const byOrg = new Map<string, Entry[]>()
-    for (const entry of entries) {
-      const held = byOrg.get(entry.orgId)
-      if (held) held.push(entry)
-      else byOrg.set(entry.orgId, [entry])
-    }
-
-    let delivered = 0
-    let unlicensed = 0
-    let disabled = 0
-    let refused = 0
-    // The lowest sequence number that was neither delivered nor deliberately
-    // skipped. The cursor stops below it, so the next pass reads it again.
-    let blocked: number | null = null
-
-    for (const [orgId, forOrg] of byOrg) {
-      if (!(await this.opts.permitted(orgId, now))) {
-        unlicensed += forOrg.length
-        await this.advanceOrganization(orgId, forOrg[forOrg.length - 1]!.seq)
-        continue
-      }
-
-      // Which sink, decided for THIS organization and only for it. The one
-      // property the whole per organization design rests on is that the sink
-      // built here is handed this organization's entries and nothing else, and
-      // `byOrg` is what guarantees it: a queue never sees two organizations.
-      const target = await this.resolve(orgId, routed.has(orgId))
-      if (target.state === 'off') {
-        disabled += forOrg.length
-        await this.advanceOrganization(orgId, forOrg[forOrg.length - 1]!.seq)
-        continue
-      }
-      if (target.state === 'refused') {
-        // Held below the position, NOT advanced past. A credential that will not
-        // open after a sealing key rotation looks exactly like a tampered row,
-        // and either way the entries must still be there when it is repaired.
-        refused += forOrg.length
-        const stuck = forOrg[0]!.seq
-        blocked = blocked === null ? stuck : Math.min(blocked, stuck)
-        await this.recordAttempt(orgId, now, 0, target.reason)
-        this.log(`audit stream: ${orgId} has a destination that cannot be used: ${target.reason}`)
-        continue
-      }
-
-      const queue = new Queue({
-        sink: target.sink,
-        clock: this.opts.clock,
-        key: target.key,
-        batchSize: this.deliveryBatchSize,
-        capacity: Math.max(10_000, forOrg.length),
-      })
-      for (const entry of forOrg) queue.enqueue(entry)
-
-      const sent = await queue.flush()
-      delivered += sent
-      const completed = forOrg.length - queue.depth
-      if (completed > 0) {
-        await this.advanceOrganization(orgId, forOrg[completed - 1]!.seq)
-      }
-      const outcome = queue.state
-      await this.recordAttempt(
-        orgId, now, sent,
-        sent === forOrg.length ? null : 'reason' in outcome ? outcome.reason : `${outcome.state}`,
-      )
-
-      // WHAT STILL WAITS, NOT WHAT WAS NOT DELIVERED, and the difference is the
-      // whole correctness of the cursor.
-      //
-      // `flush` has three outcomes per batch and only one of them means "come
-      // back for this". Delivered is delivered. A PermanentError, meaning a
-      // credential or a payload the endpoint will never accept, DROPS the batch
-      // and carries on, because one entry nobody will ever take must not stop
-      // every entry behind it. Only a transient failure leaves the batch at the
-      // front, and `depth` is the count of exactly those.
-      //
-      // Reading `forOrg.length - sent` here instead would treat a dropped batch
-      // as still owed, so the cursor would stop below it, the next pass would
-      // read it again, drop it again, and the stream would stall on it forever
-      // while reporting a healthy sink.
-      //
-      // Delivery is in order and drops happen from the front, so what is left
-      // is always a suffix and the first entry of that suffix is the one the
-      // cursor must stop below.
-      if (queue.depth > 0) {
-        const stuck = forOrg[forOrg.length - queue.depth]!.seq
-        blocked = blocked === null ? stuck : Math.min(blocked, stuck)
-      }
-      if (sent < forOrg.length) {
-        // `state` carries the sink's own words, which is the only place a
-        // reason for a stalled or a lossy stream exists.
-        const state = queue.state
-        this.log(
-          `audit stream: ${target.sink.name()} took ${String(sent)} of ` +
-            `${String(forOrg.length)} entries for ${orgId}, ${String(queue.depth)} waiting, ` +
-            `${String(queue.dropped)} given up on, and is ${state.state}` +
-            ('reason' in state ? `: ${state.reason}` : ''),
-        )
-      }
-    }
-
-    const highest = entries[entries.length - 1]!.seq
-    const to = Math.max(from, blocked === null ? highest : blocked - 1)
-    if (to > from) await this.advance(to)
-
-    return {
-      read: entries.length,
-      delivered,
-      unlicensed,
-      disabled,
-      refused,
-      from,
-      to,
-      organizations: [...byOrg.keys()].sort(),
-    }
   }
 
   /**

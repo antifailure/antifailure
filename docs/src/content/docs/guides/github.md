@@ -136,9 +136,11 @@ Antifailure beside an amber Antifailure with nothing to say which to believe.
 | The check says | GitHub's conclusion | Merges behind a required check? |
 | --- | --- | --- |
 | Every check passed | `success` | yes |
+| Passed, with something your policy accepts | `success` | yes |
 | A check failed | `failure` | no |
 | Blocked before anything could be checked | `action_required` | no |
 | Nothing was verified | `action_required` | no |
+| One workflow comes and goes | `action_required` | no |
 | Nothing was verified: the run never reported back | `timed_out` | no |
 | Superseded by a newer commit | `cancelled` | no |
 | Waiting for a runner / Building the environment | not concluded | not yet |
@@ -153,6 +155,14 @@ anything was checked.
 GitHub's conclusion vocabulary is smaller than ours, so two of ours share
 `action_required`. They stay apart in the check's title, which is the first line
 anybody reads, and in the comment.
+
+The check is never greener than the first line of the report. When the report
+says "Could not tell if this is ready to merge", the check is not green, with one
+exception. `policy.unevaluated` set to `warn` or `ignore` says that you accept a
+check that could not start or an invariant that could not be asked. If nothing
+else is missing, the check is then green, and its title says that your policy
+accepts something. The same title is used when a check failed and
+`policy.check_failed` accepts that.
 
 ## Which of your workflow runs is the check
 
@@ -176,7 +186,7 @@ Authorization: Bearer <the workflow identity GitHub signed>
 The `run_id` inside that identity is GitHub's own claim about the job, not
 something the workflow asserts, so no job can introduce itself as another one.
 From then on that run is the check: its completion decides the verdict when it
-did not report, and cancelling it is how an environment gets torn down.
+did not report, and its end is how we know that the environment is gone.
 
 **Ask for it before the work, not beside the report.** The example workflow does
 this in its second step, and the three things it buys are all lost by asking at
@@ -184,8 +194,8 @@ the end:
 
 - the check reads "Building the environment and running the agents" for the
   minutes that is true, rather than "Waiting for a runner" while one is working;
-- a job that dies halfway is a run this control plane can name and cancel, which
-  is its only route into the runtime holding your environment;
+- a job that dies halfway is a run this control plane can name, so it knows when
+  the environment behind it is gone;
 - a run that dies is reported in seconds rather than at the deadline.
 
 A commit where no run ever introduces itself is not passed and not failed.
@@ -193,8 +203,10 @@ When the repository's own Antifailure workflow finishes on the pull request
 without having claimed the commit, the check concludes then: "Nothing was
 verified", with a sentence naming `AF_CONTROL_PLANE`, this control plane's
 address and this page, because the run reported somewhere else or nowhere.
-When no such run finishes either, the check sits until the deadline and then
-reads "Nothing was verified: the run never reported back", which is
+When no run claims the commit within 45 minutes, the check asks GitHub. While a
+run of the pull request is unfinished, the check stays open and says how long that
+run has been open: a busy queue is not the fault of your change. When every run has
+ended, or after a day, it reads "Nothing was verified: the run never reported back", which is
 `timed_out` and true: nothing came back at all. A skipped or cancelled run of
 the workflow concludes nothing, because a label that is not the approval label
 skips the job by design and a push cancels the run it supersedes.
@@ -262,14 +274,59 @@ the `antifailure:allow` label, which is a person deciding. `never` refuses forks
 whatever anybody labels. `always` runs everything, and is only reasonable for a
 repository where every contributor already has write access.
 
+### An approval is for one commit
+
+The label approves the commit that is on the pull request when you add it. A
+later push, or closing and reopening the pull request, needs a new approval,
+because the label may then be older than the code: remove the label and add it
+again. The check says so when that is what it waits for. Look at the newest
+commit just before you add the label, since a push a moment earlier is part of
+what you approve.
+
+### What an approved run can reach
+
+With GitHub's defaults, a `pull_request` run from a fork has a read only token,
+none of your secrets and no workflow identity, on a machine GitHub throws away.
+Three setups give it more:
+
+- **A self-hosted runner.** The code can reach whatever that machine can: its
+  Docker daemon, its network, and files that earlier jobs left behind. Use a
+  machine that is thrown away after each job, or keep forks on GitHub's.
+- **A private repository that sends secrets or write tokens to forks.** Both are
+  settings under Actions. The code then has them, and that includes the address
+  of your production database if it is a secret.
+- **`pull_request_target`.** The run has the base repository's secrets and token.
+
+**Read the fork's workflow files before you approve its run in GitHub.** On
+`pull_request`, GitHub uses the workflow files in the pull request, so a fork can
+change the machine a job runs on or remove this check. The label cannot stop
+that. GitHub's own approval of a fork's run can: under Settings, Actions,
+require it for all external contributors.
+
 ### Where it is enforced
 
 `af ci`, `af up`, `af test` and `af load run` all refuse, before an environment
 is named and before the Docker daemon is touched. The refusal is `AF-GH-003`,
-and `af ci` writes a report saying the check did not run rather than exiting
-non zero, because a fork waiting on a maintainer is not a finding about the
-change and `never` would otherwise leave every fork pull request permanently
-red.
+and `af ci` also writes a report saying the check did not run.
+
+What the check shows depends on the policy:
+
+| Policy | A fork without the label | `af ci` exits |
+| --- | --- | --- |
+| `label` | Red until a maintainer adds `antifailure:allow` | `9`, nothing was verified |
+| `never` | Green, and **nothing was tested** | `0` |
+| `always` | Checked like any other pull request | the result of the check |
+
+A pull request event whose payload cannot be read is red under every policy,
+because nobody can tell whose code it is.
+
+**`never` does not protect you from a fork's pull request.** It keeps the fork's
+code off your runner and it leaves the job green, because no label could ever
+turn a red one green. If this job is the check your branch requires, a fork's
+pull request can be merged untested. Use `label` if a fork must be checked
+before it is merged. With a control plane, the `Antifailure` check it posts
+stays blocked until a maintainer approves that exact commit with the label,
+whatever this setting says.
 
 It applies to `pull_request` and to `pull_request_target`. The second one
 matters most: it hands the base repository's secrets to a job checking out a
@@ -290,7 +347,7 @@ a contributor cannot edit.
 
 Two consequences worth knowing before they surprise you. Changing the policy
 takes effect when the change lands on the base branch, not when it is proposed.
-And a checkout that does not carry the base branch cannot be read, so the gate
+And a checkout that does not carry the base commit cannot be read, so the gate
 falls back to `label` and says so in the report; the workflow template checks out
 with `fetch-depth: 0`, which is also what `af change` needs.
 
@@ -305,8 +362,12 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
 ```
 
-Without `labeled`, the approval is real and nothing acts on it until the next
-push.
+Without `labeled`, no approval can work, because only that event says which commit
+was approved.
+
+A label the check does not know changes nothing. The job runs for a few seconds
+under the name `Antifailure, label ignored`, and the last result stays. It is not
+skipped, because GitHub counts a skipped job as a success.
 
 The control plane's own gate in front of this one is not configurable: it
 applies `label` behaviour to every repository, because it never reads your
@@ -413,20 +474,21 @@ An environment that outlives its pull request is the leak this product exists to
 prevent, so teardown is asked for when the pull request closes or merges, when a
 newer commit supersedes the run, and when a check times out.
 
-**The only route this control plane has into the machine holding your
-environment is asking GitHub to cancel the run.** It holds no cluster
-credential, no kubeconfig and no address, by design, and `af ci` tears the
-environment down on every exit including a cancelled one. So teardown is:
-cancel, then come back and check, and it is not finished until GitHub says the
-run reached a terminal state.
+**This control plane never cancels a workflow run.** GitHub can cancel a whole
+run and not one job of it, so a cancel would also end your tests, your build or a
+deploy. `af ci` tears the environment down on every exit, so the control plane
+waits for that: it looks every five minutes, for at most a day, until the engine
+says the environment is gone or GitHub says the run ended. The published workflow
+stops its own old job when you push again, through its concurrency group. When a
+pull request closes, a job that is running ends by itself.
 
 The console reports the state it is actually in, and none of them is a guess:
 
 | Teardown | What it means |
 | --- | --- |
 | nothing to remove | no environment was ever reported for this commit |
-| asked for | recorded, not confirmed |
-| in progress | a cancel has been sent and the run has not stopped yet |
+| asked for | recorded, and waiting for the job to end |
+| in progress | it is being looked at right now |
 | done | the runtime confirmed it. The environment is gone |
 | gave up | there was no route to it. Says so, and names `af down` |
 

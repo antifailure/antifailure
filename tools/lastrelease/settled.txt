@@ -1,0 +1,10 @@
+# Disagreements with the last release that a person has settled.
+#
+# .github/workflows/last-release.yml runs the last published af and the one from
+# main on the same code every night. When the release stops for something main's
+# engine lets through, and the release is the one that is wrong, add a line:
+#
+#   the item as the check printed it | why the release is wrong
+#
+# A line works until a release has it. That release has the change too, so the
+# two agree again. Delete the line then.

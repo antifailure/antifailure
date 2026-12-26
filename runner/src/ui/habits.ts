@@ -8,7 +8,7 @@
 
 import { destructive } from '../explore.ts';
 import { fillForm, settle, turnedDown } from './conditions.ts';
-import { controls, find } from './control.ts';
+import { controls, find, judged, pressJudged } from './control.ts';
 import { goTo, look } from './map.ts';
 import type { Watched } from './sweep.ts';
 import type { OpenOptions, Reading, UIKind, UIObservation } from './types.ts';
@@ -60,7 +60,7 @@ export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewpor
         for (let n = w.nextNode(); n; n = w.nextNode()) { const e = n.parentElement!; const t = n.nodeValue!.trim(); if (t.length > 2 && !e.closest('script, style, noscript, [aria-hidden=true]') && e.checkVisibility({ visibilityProperty: true })) { let a = 1; for (let c: Element | null = e; c; c = c.parentElement) a *= Number(getComputedStyle(c).opacity); if (a > 0.1) out.push(t); } }
         return out;
       });
-      const tour = async () => { await pw.evaluate(async () => { for (let y = 0; y <= document.documentElement.scrollHeight; y += innerHeight * 0.8) { scrollTo(0, y); await new Promise((r) => setTimeout(r, 120)); } scrollTo(0, 0); }); await pw.waitForTimeout(1_200); };
+      const tour = async () => { for (let step = 0; step < 400 && await pw.evaluate((n) => { const y = n * innerHeight * 0.8; scrollTo(0, y); return y <= document.documentElement.scrollHeight; }, step); step++) await pw.waitForTimeout(120); await pw.evaluate(() => scrollTo(0, 0)); await pw.waitForTimeout(1_200); };
       await tour(); const usual = new Set(await seen());
       await pw.emulateMedia({ reducedMotion: 'reduce' }); await goTo(pw, o.state, o.seed); await tour();
       const now = new Set(await seen()); return [...usual].filter((t) => !now.has(t));
@@ -363,9 +363,9 @@ export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewpor
         all.forEach((e, i) => e.setAttribute('data-af-mouse', String(i))); return all.map((e) => (e.getAttribute('aria-label') ?? e.innerText).replace(/\s+/g, ' ').trim().slice(0, 60));
       });
       for (let i = 0; i < n.length; i++) {
-        if (destructive(n[i]!)) continue;
+        const j = await judged(pw, pw.locator(`[data-af-mouse="${i}"]`)); if (j.harms || destructive(n[i]!)) continue;
         await pw.evaluate(() => { const w = window as unknown as { __afMoved: boolean }; w.__afMoved = false; new MutationObserver(() => { w.__afMoved = true; }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true }); });
-        const was = pw.url(); await pw.locator(`[data-af-mouse="${i}"]`).click({ timeout: 2_000 }).catch(() => undefined); await pw.waitForTimeout(400);
+        const was = pw.url(); if (!await pressJudged(pw, j, 2_000).catch(() => false)) continue; await pw.waitForTimeout(400);
         if (pw.url() !== was || await pw.evaluate(() => (window as unknown as { __afMoved?: boolean }).__afMoved !== false)) return n[i];
       }
       return undefined;

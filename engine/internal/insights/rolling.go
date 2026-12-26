@@ -283,6 +283,10 @@ func narrowingIn(st Statement) []SchemaChange {
 			old := identAfter(action, "RENAME COLUMN")
 			out = append(out, at(ChangeRenameColumn, table, old, identAfter(action, " TO "), ""))
 
+		case isBareRename(action):
+			old := identAfter(action, "RENAME")
+			out = append(out, at(ChangeRenameColumn, table, old, identAfter(action, " TO "), ""))
+
 		case strings.HasPrefix(action, "RENAME TO"):
 			out = append(out, at(ChangeRenameTable, table, "", identAfter(action, "RENAME TO"), ""))
 
@@ -341,6 +345,16 @@ func isBareAddColumn(action string) bool {
 		return false
 	}
 	return true
+}
+
+// isBareRename recognises `RENAME <name> TO <name>`, the way Alembic and Knex
+// write a column rename. Without it the check took theirs for a migration that
+// only adds things, and never ran.
+func isBareRename(action string) bool {
+	words := strings.Fields(action)
+	// The other forms have a word more, as in RENAME CONSTRAINT a TO b, or one
+	// less, as in RENAME TO b.
+	return len(words) > 3 && words[0] == "RENAME" && words[2] == "TO"
 }
 
 // splitActions cuts the action list of an ALTER TABLE on top level commas.
@@ -441,6 +455,27 @@ const (
 	RollingOff RollingVerdict = "off"
 )
 
+// RollingGap is why nobody knows whether the previous release still works. It is
+// chosen where the reason is written. Reason can hold a build log or a database
+// message, so a reader that must not see those gets this word.
+type RollingGap string
+
+const (
+	GapNotRehearsed   RollingGap = "migrations_not_tested"
+	GapUnseen         RollingGap = "migration_changes_not_visible"
+	GapNotApplied     RollingGap = "migrations_not_applied"
+	GapNoGolden       RollingGap = "masked_copy_not_found"
+	GapNoCommit       RollingGap = "previous_release_not_found"
+	GapNothingToRun   RollingGap = "previous_release_has_nothing_to_run"
+	GapNoRunner       RollingGap = "test_runner_failed"
+	GapNotBuilt       RollingGap = "previous_release_did_not_build"
+	GapNotStarted     RollingGap = "previous_release_did_not_start"
+	GapNoWorkflow     RollingGap = "no_workflow_finished"
+	GapNoSecondRun    RollingGap = "failure_not_compared"
+	GapAlreadyFailing RollingGap = "previous_release_fails_without_the_migrations"
+	GapUnknown        RollingGap = "unknown"
+)
+
 // RollingWorkflow is one workflow's answer.
 type RollingWorkflow struct {
 	Name string `json:"name"`
@@ -520,11 +555,16 @@ func (i Incompatibility) Sentence(release string) string {
 	}
 }
 
+// RollingOffEntry opens the entry in Full.Off for this check.
+const RollingOffEntry = "the rolling deploy check, because "
+
 // Rolling is the whole check.
 type Rolling struct {
 	Verdict RollingVerdict `json:"verdict"`
 	// Reason explains a verdict of off or blocked, and is empty otherwise.
 	Reason string `json:"reason,omitempty"`
+	// Gap is the kind of a blocked answer. See WhyUnknown.
+	Gap RollingGap `json:"gap,omitempty"`
 	// Against is the commit the previous release was taken from, and How says
 	// which question that answers, because merge base and last tag are
 	// different questions with different answers.
@@ -551,6 +591,69 @@ type Rolling struct {
 
 // Failed reports whether the previous release provably breaks.
 func (r *Rolling) Failed() bool { return r != nil && r.Verdict == RollingFail }
+
+// Unanswered sorts the workflows that did not pass and are no proof either.
+// alone failed here, and no second run says whether the migrations are the
+// cause. both failed without the migrations too. rest never reached an answer.
+func (r *Rolling) Unanswered() (alone, both, rest []string) {
+	for _, w := range r.Workflows {
+		switch {
+		case w.Verdict == RollingPass || w.Verdict == RollingFail:
+		case w.Migrated == "fail" && w.Control == "fail":
+			both = append(both, w.Name)
+		case w.Migrated == "fail":
+			alone = append(alone, w.Name)
+		default:
+			rest = append(rest, w.Name)
+		}
+	}
+	return alone, both, rest
+}
+
+// WhyUnknown is why the check has no answer, or empty when it has one.
+func (r *Rolling) WhyUnknown() RollingGap {
+	switch r.Verdict {
+	case RollingFail, RollingOff:
+		return ""
+	case RollingPass, RollingUnverified:
+		if alone, _, _ := r.Unanswered(); len(alone) > 0 {
+			return GapNoSecondRun
+		}
+		if r.Verdict == RollingUnverified {
+			return GapAlreadyFailing
+		}
+		return ""
+	}
+	if r.Gap == "" {
+		return GapUnknown
+	}
+	return r.Gap
+}
+
+// Broken says what stopped working, one sentence for each workflow that broke.
+//
+// af insights and af ci both print these, so they cannot describe one break in
+// two ways. The MCP server holds them back, because the names come from the
+// manifest and the migration, and sends its own fields. The application's own
+// output is left to Explain, because it can hold anything.
+func (r *Rolling) Broken() []string {
+	if !r.Failed() {
+		return nil
+	}
+	release := shortRef(r.Against)
+	var out []string
+	for _, w := range r.Workflows {
+		switch {
+		case w.Verdict != RollingFail:
+		case w.Cause != nil:
+			out = append(out, w.Name+" fails against the migrated schema, and "+w.Cause.Sentence(release))
+		default:
+			out = append(out, w.Name+" fails against the migrated schema and passes without the "+
+				"migrations, on "+describeRelease(release))
+		}
+	}
+	return out
+}
 
 // RunnerOutcome is one workflow as the runner reported it.
 type RunnerOutcome struct {
@@ -641,6 +744,7 @@ func GradeRolling(
 	switch {
 	case len(migrated) == 0:
 		r.Verdict = RollingBlocked
+		r.Gap = GapNoWorkflow
 		r.Reason = "no workflow ran against the previous release, so nothing was proved"
 	case counts[RollingFail] > 0:
 		r.Verdict = RollingFail
@@ -656,6 +760,7 @@ func GradeRolling(
 		r.Verdict = RollingUnverified
 	default:
 		r.Verdict = RollingBlocked
+		r.Gap = GapNoWorkflow
 		r.Reason = "every workflow was blocked before it could exercise the previous release"
 	}
 	return r

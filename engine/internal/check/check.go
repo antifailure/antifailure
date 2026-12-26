@@ -1,6 +1,8 @@
 // Package check runs the plain commands a manifest declares: a unit suite, a
-// type checker, a linter. Each one is judged by its exit status and nothing
-// else, so the verdict does not depend on how the command words its output.
+// type checker, a linter. Each one is judged by its exit status, so a failure
+// does not depend on how the command words its output. One thing is read from
+// the output: a test runner that exits zero and says it ran no tests has shown
+// nothing, and is blocked instead of passed.
 //
 // The commands run one after another in the order the manifest declares them.
 // That is deliberate and not a missed optimisation: checks share the database
@@ -88,6 +90,10 @@ type Result struct {
 	// Output is the excerpt of what the command printed: the first and last part
 	// of its redacted capture, with a marker for what was dropped between them.
 	Output string
+	// Failures is the failing tests the output names, each with the start of its
+	// message, redacted. Empty when the check did not fail or names none. Like
+	// Output it is the command's own text, so it never goes into Detail.
+	Failures string
 	// Cached reports that the result was reused from an earlier run whose inputs
 	// were identical. Always a pass, and Duration is zero because nothing ran.
 	Cached    bool
@@ -185,14 +191,17 @@ type Runner struct {
 	// engine's environment. Tests set it to control the values.
 	LookupEnv func(string) (string, bool)
 
-	// InstallPackages lets the runner install a Node project's locked packages
-	// when a check needs them and they are missing. The caller sets it in a CI
+	// InstallPackages lets the runner install a Node or Python project's locked
+	// packages when a check needs them and they are missing. The caller sets it in a CI
 	// job, where the checkout is fresh and nobody else will.
 	InstallPackages bool
 
 	// installed holds what installing in each directory came to, so that three
 	// checks of one project install once and give the same reason.
 	installed map[string]string
+	// python holds the virtual environment made for each Python project. Run
+	// removes them all when it ends.
+	python map[string]pythonPackages
 
 	// headOnce and headSHA hold the commit Root is checked out at, read once for
 	// the whole Runner so a run of many checks does not start git once per check.
@@ -205,6 +214,7 @@ type Runner struct {
 // was running is blocked as not run, and so is every check after it, so the
 // report says what did not happen rather than leaving rows out.
 func (r *Runner) Run(ctx context.Context, specs []Spec) []Result {
+	defer r.removePython()
 	results := make([]Result, 0, len(specs))
 	for _, s := range specs {
 		if err := ctx.Err(); err != nil {
@@ -222,6 +232,9 @@ type outcome struct {
 	blocked  string
 	exitCode int
 	timedOut bool
+	// signal names what killed the command, such as "killed" when the machine
+	// ran out of memory. Empty when the command exited by itself.
+	signal string
 	// output is the raw capture, not yet redacted or cut. The runner does both.
 	output string
 	// seam is the bytes at the dropped middle of a capture that exceeded its
@@ -260,7 +273,12 @@ func (r *Runner) finish(s Spec, o outcome, start time.Time) Result {
 		res.Verdict = VerdictFail
 		res.Detail = fmt.Sprintf("timed out after %s; the command and everything it started were stopped", s.Timeout)
 		res.Output = shown
-	case o.exitCode == s.ExpectExit:
+		res.Failures = r.failures(o)
+	case o.signal == "" && o.exitCode == s.ExpectExit && ranNoTests(o.output):
+		res.Verdict = VerdictBlocked
+		res.Detail = "it exited as expected, but its own summary says that no test ran"
+		res.Output = shown
+	case o.signal == "" && o.exitCode == s.ExpectExit:
 		res.Verdict = VerdictPass
 		res.Output = shown
 	default:
@@ -270,7 +288,14 @@ func (r *Runner) finish(s Spec, o outcome, start time.Time) Result {
 		// untrusted. The excerpt is in Output, and a person at the terminal sees
 		// its tail there.
 		res.Detail = fmt.Sprintf("exited %d, expected %d", o.exitCode, s.ExpectExit)
+		if o.signal != "" {
+			res.Detail = fmt.Sprintf("exited on a signal (%s) before it finished", o.signal)
+		}
 		res.Output = shown
+		res.Failures = r.failures(o)
+		if res.Failures == "" && looksLikeTests(s) && !r.splitsSecret(o) {
+			res.Detail += ", and its output names no failing test"
+		}
 	}
 	res.Detail = r.scrub(res.Detail)
 	return res
@@ -281,11 +306,34 @@ func (r *Runner) finish(s Spec, o outcome, start time.Time) Result {
 // it held a secret that the capture had split, and the excerpt is withheld
 // rather than shown with a part of that secret in it.
 func (r *Runner) excerpt(o outcome) string {
-	if o.seam != "" && r.scrub(o.seam) != o.seam {
+	if r.splitsSecret(o) {
 		return "[output withheld: a secret straddled the part of the output that was not kept]"
 	}
-	return excerptOf(r.scrub(o.output))
+	return excerptOf(r.clean(o.output))
 }
+
+// failures is the failing tests the output names, read from the whole redacted
+// capture, because a suite can name one long before its last lines.
+func (r *Runner) failures(o outcome) string {
+	if r.splitsSecret(o) {
+		return ""
+	}
+	// Once more at the end: undoing the escapes of a test name can put a value
+	// together that was not whole in the output.
+	return r.scrub(failuresIn(r.clean(o.output)))
+}
+
+// splitsSecret reports that the dropped middle of the capture cut a secret in
+// two, so nothing of the output may be shown.
+func (r *Runner) splitsSecret(o outcome) bool {
+	seam := plain(o.seam)
+	return seam != "" && r.scrub(seam) != seam
+}
+
+// clean takes the colours out of a command's output and then redacts it. In the
+// other order a value with a colour code inside is not recognised, and is whole
+// again once the code is gone.
+func (r *Runner) clean(s string) string { return r.scrub(plain(s)) }
 
 // scrub removes private key blocks, then whatever the injected redactor
 // recognises. The key pass goes first because a key's body is many lines long

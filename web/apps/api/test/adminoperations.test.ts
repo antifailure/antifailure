@@ -405,6 +405,50 @@ describe('the operations routes', { skip: hasDb ? false : 'no Postgres at AF_TES
     assert.deepEqual(seen.slice().sort(), seeded.slice().sort(), 'a row was never returned')
   })
 
+  test('paging the event stream keeps the rows that share a millisecond with the last one shown', async () => {
+    // What an engine actually sends, which the test above does not: an
+    // occurredAt with digits past the millisecond, and several of them inside
+    // one. The cursor used to be built through a JavaScript date, which holds
+    // milliseconds, so it named an instant slightly earlier than the row it was
+    // taken from and the next page skipped everything left in that millisecond.
+    // The page before the gap was full, which is why nothing said so.
+    //
+    // Bound as text and cast in the statement, because this suite's own client
+    // would round a timestamp parameter to the millisecond on the way in.
+    const type = `paging.micro.${RUN}`
+    const millisecond = SAME_INSTANT.toISOString().slice(0, -1)
+    const seeded: string[] = []
+    for (let i = 0; i < 9; i++) {
+      // Three instants inside the one millisecond, three rows on each, so a
+      // page boundary falls both between instants and inside one.
+      const at = `${millisecond}${100 + (i % 3) * 300}Z`
+      const [row] = await h.admin<{ id: string }[]>`
+        INSERT INTO events (org_id, idempotency_key, env_id, type, payload,
+                            occurred_at, received_at)
+        VALUES (${other.orgId}, ${randomUUID()}, ${other.envId}, ${type},
+                ${h.admin.json({})}, ${at}::text::timestamptz, ${SAME_INSTANT})
+        RETURNING id`
+      seeded.push(row!.id)
+    }
+
+    const caller = await callerFor('infrastructure')
+    const seen: string[] = []
+    let cursor: string | null = null
+    for (let guard = 0; guard < 20; guard++) {
+      const page = await caller.admin.operations.logs.events({ hours: 24, type, limit: 2, cursor })
+      seen.push(...page.rows.map((r) => r.id))
+      cursor = page.nextCursor
+      if (cursor === null) break
+    }
+    assert.equal(cursor, null, 'the walk did not reach the end of the list')
+    assert.equal(seen.length, new Set(seen).size, 'a row came back on two pages')
+    assert.deepEqual(
+      seen.slice().sort(),
+      seeded.slice().sort(),
+      `${seeded.length - new Set(seen).size} of ${seeded.length} events inside one millisecond were never returned`,
+    )
+  })
+
   test('the stream filters by organization, which is what makes it usable in an incident',
     async () => {
       const caller = await callerFor('infrastructure')
@@ -501,6 +545,11 @@ describe('the operations routes', { skip: hasDb ? false : 'no Postgres at AF_TES
     // instant as everything else here, so the window filter below is being
     // asked the question it is for.
     const { createFailureStore } = await import('../src/failures.ts')
+    // This group is removed before it is written. The store adds to a group it
+    // already holds, and nothing in this file empties the table, so a second
+    // run against the same database read four occurrences where this run
+    // wrote two and failed on a number that was right about the database.
+    await h.admin`DELETE FROM control_plane_failures WHERE route = 'POST /v1/events'`
     const store = createFailureStore({ pool: h.pool, clock: h.clock, version: 'v-test' })
     store.record({
       source: 'http',

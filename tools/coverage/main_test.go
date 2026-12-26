@@ -1,7 +1,11 @@
 package main
 
 import (
+	"errors"
+	"flag"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -210,5 +214,139 @@ func TestASubpackageSatisfiesATreeEntry(t *testing.T) {
 	}
 	if missing := unmeasured(cfg, map[string]counts{"internal/maskingother": {covered: 1, total: 1}}); len(missing) != 1 {
 		t.Fatalf("a package that merely shares a prefix satisfied the entry: %v", missing)
+	}
+}
+
+// The strict tier is held at every statement, and rounding to one decimal let
+// a large package keep a few unrun: 99.95 percent rounds to 100.0. Two thousand
+// statements was enough to keep one and four thousand to keep two, and
+// internal/masking is past four thousand.
+func TestOneUnrunStatementIsBelowAFloorOfOneHundred(t *testing.T) {
+	for _, c := range []counts{
+		{covered: 1999, total: 2000},
+		{covered: 3998, total: 4000},
+		{covered: 4999, total: 5000},
+		{covered: 0, total: 1},
+	} {
+		if meets(c, 100) {
+			t.Errorf("%d of %d statements met a floor of 100", c.covered, c.total)
+		}
+		if got := fmt.Sprintf("%.1f", shown(c)); got == "100.0" {
+			t.Errorf("%d of %d statements is printed as %s, beside a verdict that it is below 100",
+				c.covered, c.total, got)
+		}
+	}
+	if full := (counts{covered: 5000, total: 5000}); !meets(full, 100) || shown(full) != 100 {
+		t.Errorf("every statement run did not meet a floor of 100: shown as %.1f", shown(full))
+	}
+}
+
+// The other tiers keep the rounding, and keep it for the reason it was
+// written: a package the report prints as 85.0 must not fail a check for 85.
+// They keep their printed figure too, which is the measured one.
+func TestAFloorBelowOneHundredIsComparedAsPrinted(t *testing.T) {
+	printedAsEightyFive := counts{covered: 8496, total: 10000}
+	if !meets(printedAsEightyFive, 85) {
+		t.Error("84.96 percent prints as 85.0 and failed a floor of 85")
+	}
+	if meets(counts{covered: 8494, total: 10000}, 85) {
+		t.Error("84.94 percent prints as 84.9 and met a floor of 85")
+	}
+	if !meets(counts{covered: 8996, total: 10000}, 90) {
+		t.Error("89.96 percent prints as 90.0 and failed a floor of 90")
+	}
+	for _, c := range []counts{{covered: 8496, total: 10000}, {covered: 13, total: 16}} {
+		if shown(c) != c.percent() {
+			t.Errorf("%d of %d statements is printed as %v, not as the %v it measured",
+				c.covered, c.total, shown(c), c.percent())
+		}
+	}
+}
+
+// TestCoverageProcess is this tool, run as a child of runCoverage so a test
+// reads what `just coverage` reads: what the tool printed and how it exited.
+// In an ordinary run it does nothing.
+func TestCoverageProcess(t *testing.T) {
+	if os.Getenv("AF_COVERAGE_TEST_PROCESS") != "1" {
+		return
+	}
+	os.Args = append([]string{"coverage"}, flag.Args()...)
+	main()
+	os.Exit(0)
+}
+
+func runCoverage(t *testing.T, args ...string) (string, int) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestCoverageProcess$", "--"}, args...)...)
+	cmd.Env = append(os.Environ(), "AF_COVERAGE_TEST_PROCESS=1")
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return string(out), 0
+	case errors.As(err, &exit):
+		return string(out), exit.ExitCode()
+	}
+	t.Fatalf("the coverage tool did not run: %v\n%s", err, out)
+	return "", 0
+}
+
+// The meets and shown tests above hold the rule. This holds the gate to it: a
+// strict package with one statement of two thousand unrun has to fail the run,
+// be marked under -all, and be printed as something other than 100.0, while
+// a default package the report prints as 85.0 still passes beside it.
+func TestTheGateFailsAStrictPackageWithOneStatementUnrun(t *testing.T) {
+	dir := t.TempDir()
+	rules := filepath.Join(dir, "thresholds.yaml")
+	if err := os.WriteFile(rules, []byte(
+		"strict:\n  min: 100\n  packages: [internal/masking]\ndefault:\n  min: 85\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	profile := writeProfile(t, `mode: set
+`+mod+`/internal/masking/a.go:1.1,2.2 1999 1
+`+mod+`/internal/masking/a.go:3.1,4.2 1 0
+`+mod+`/internal/clock/a.go:1.1,2.2 8496 1
+`+mod+`/internal/clock/a.go:3.1,4.2 1504 0
+`)
+
+	out, code := runCoverage(t, "-profile", profile, "-thresholds", rules, "-all")
+	if code != 1 {
+		t.Fatalf("exit %d, want 1: one statement unrun passed a floor of 100\n%s", code, out)
+	}
+	if strings.Contains(out, "100.0%") {
+		t.Errorf("a package with a statement unrun was printed as 100.0:\n%s", out)
+	}
+	if !strings.Contains(out, "coverage: 1 below") {
+		t.Errorf("the report does not count exactly one package below:\n%s", out)
+	}
+	var marked, listed bool
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		if fields[0] == "!" && fields[1] == "internal/masking" {
+			marked = true
+		}
+		if fields[0] == "!" && fields[1] == "internal/clock" {
+			t.Errorf("internal/clock prints as 85.0 and was marked below a floor of 85:\n%s", out)
+		}
+		if fields[0] == "internal/masking" && strings.HasSuffix(line, " 1 statements") {
+			listed = true
+		}
+	}
+	if !marked {
+		t.Errorf("-all did not mark internal/masking below its floor:\n%s", out)
+	}
+	if !listed {
+		t.Errorf("the shortfall list does not name internal/masking and its one statement:\n%s", out)
+	}
+
+	if err := os.WriteFile(profile, []byte("mode: set\n"+mod+"/internal/masking/a.go:1.1,2.2 2000 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := runCoverage(t, "-profile", profile, "-thresholds", rules); code != 0 ||
+		!strings.Contains(out, "every package meets its threshold") {
+		t.Errorf("every statement run did not pass a floor of 100: exit %d\n%s", code, out)
 	}
 }

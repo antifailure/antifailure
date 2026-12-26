@@ -19,6 +19,7 @@ import path from 'node:path'
 import { once } from 'node:events'
 import postgres from 'postgres'
 import {
+  endLostTransactions,
   ANALYTICS_EVENTS,
   applyPartitions,
   currentPartitions,
@@ -95,7 +96,7 @@ export async function runMaintenance(
   config: MaintenanceConfig,
   clock: Clock,
 ): Promise<MaintenanceRun> {
-  const admin = postgres(config.adminUrl, { max: 1, onnotice: () => {} })
+  const admin = endLostTransactions(postgres(config.adminUrl, { max: 1, onnotice: () => {} }))
   try {
     const now = clock.now()
 

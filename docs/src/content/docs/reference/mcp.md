@@ -270,7 +270,12 @@ held and for how long. It also reports lint warnings based on production's table
 sizes. It returns a `run_id`.
 
 `repository_file` records which migration the run is about. It does not choose
-what runs. Every pending migration is tested, in order.
+what runs. Every pending migration is tested, in order. The result says how many
+were read and in which folder.
+
+The server reads `antifailure.yaml` once, when it starts. If the file has changed
+since, the result is `INCONCLUSIVE`, or `FAIL` when a fault was found. Restart the
+server, then run it again.
 
 ### `inspect_egress_firewall`
 
@@ -499,14 +504,34 @@ It gives no pass or fail, and never says a change is safe.
 
 ### `read_security_findings`
 
-Returns the security findings of a finished run, grouped by family. Give a
-`run_id`, or leave it out for the latest finished run. You can filter by family,
-level and location. Each finding has a rule, a level, a title, a description, a
-fix and a location.
+Returns what the security checks found for the commit you have checked out,
+grouped by family. It names the run, its commit, its time, the families that
+looked and the ones that did not. You can filter by family, level and location.
+
+| Verdict | Meaning |
+| --- | --- |
+| `FAIL` | A check found a problem at level `fail`. |
+| `INCONCLUSIVE` | Nothing at level `fail`, but some families did not look, or files differ from the commit. |
+| `PASS` | Every family you asked about looked at this commit and found nothing at level `fail`. |
+| `NOT CHECKED` | No run looked at this commit. This is not a pass. |
+
+With a `run_id` of an earlier commit you still get the findings of that run. The
+result names the commit they are about and is never a `PASS`. The same is true
+when git cannot say which commit is checked out.
+
+When files differ from the commit, the result names up to five of them. Commit
+or remove what `git status` lists, then run the check again.
+
+When `antifailure.yaml` sets a rule to `ignore`, its findings are counted under
+`turned_off` and do not change the verdict.
+
+Today `rehearse_migration_safety` is the only tool whose runs do a security
+check, and it covers the `db_security` family. The other families run in
+`af ci`. Read its report in the terminal, because this tool cannot see it.
 
 It never returns the request body, the response or the database row. To fix a
-finding, change the code, run the test again and read the findings again. If your
-agent has not run anything yet, the tool says so.
+finding, change the code, commit it, run the check again and read the findings
+again.
 
 ### `check_data_invariants`
 

@@ -430,6 +430,20 @@ describe('enforcement and break-glass', { skip: hasDatabase ? false : 'no Postgr
     assert.equal(decision.note, 'sso_required')
   })
 
+  it('leaves a sign-in by a link sent by email signed in with no organization too', async () => {
+    // The community server asks the policy about a link as well, and names it.
+    // The policy answers the link as it answers GitHub, so every way into
+    // this organization is one the identity provider has a say in.
+    const { decideSignIn } = await import('@antifailure/api')
+    const decision = await decideSignIn({
+      userId: org.ownerUserId,
+      orgId: org.orgId,
+      method: 'email_link',
+    })
+    assert.equal(decision.orgId, null, 'a link is still a way into an organization that requires single sign-on')
+    assert.equal(decision.note, 'sso_required')
+  })
+
   it('refuses a code from somebody who is not an owner', async () => {
     const [member] = await h.admin<{ id: string }[]>`
       INSERT INTO users (github_id, github_login, email, name)

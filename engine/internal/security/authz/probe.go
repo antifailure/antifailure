@@ -36,11 +36,7 @@ type Doer interface {
 // misread as a leak. The timeout bounds a hung endpoint so one unreachable
 // target cannot stall the fleet.
 func defaultDoer() Doer {
-	c := airgap.Client(airgap.SiteOracle, 15*time.Second)
-	c.CheckRedirect = func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}
-	return c
+	return airgap.SameOriginClient(airgap.SiteOracle, 15*time.Second, 0)
 }
 
 // maxBodyBytes bounds how much of a response the family reads to decide content

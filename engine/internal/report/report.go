@@ -10,9 +10,11 @@ package report
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/antifailure/antifailure/engine/internal/coverage"
 	"github.com/antifailure/antifailure/engine/internal/explore"
@@ -85,6 +87,12 @@ type Run struct {
 	// Unfinished are checks that were meant to run and have no answer, from any
 	// part of the run with no field of its own to say so.
 	Unfinished []Unfinished `json:"unfinished,omitempty"`
+	// Conclusion is the answer the comment opens with, for the control plane.
+	// writeReport fills it, so every report af ci writes has one.
+	Conclusion *Conclusion `json:"conclusion,omitempty"`
+	// AccessNotTested is set when people sign in to the application and nothing
+	// in this run looks at whether one of them can read what belongs to another.
+	AccessNotTested *AccessNotTested `json:"access_not_tested,omitempty"`
 	// Stopped is what kept the environment from coming up, when something did.
 	//
 	// The comment used to say "No workflows ran" and send the reader to "the
@@ -99,8 +107,13 @@ type Run struct {
 	// fork gate is what fills this: a pull request from a fork that no
 	// maintainer has approved gets a report saying so, rather than a green
 	// tick over an environment that was never created.
-	Skipped  string
-	Duration string
+	Skipped string
+	// NothingToCheck is why no check was needed, in one sentence, when the
+	// change touches only plain prose. It is not Skipped: that run
+	// was refused and nobody can tell what the change does. This one looked at
+	// the change and is ready to merge, unless a finding says otherwise.
+	NothingToCheck string `json:"nothing_to_check,omitempty"`
+	Duration       string
 	// Phases is where the time went during af ci, one entry per phase, in
 	// the order they started. The JSON report carries it; Comment and
 	// Markdown leave it out so the pull request comment does not change.
@@ -302,6 +315,26 @@ type Egress struct {
 	// Surprises are refused hosts nothing in the manifest mentions, which is
 	// usually a dependency somebody added without noticing.
 	Surprises []string
+	// BrowserSurprises are the same for the browser that tests the application:
+	// hosts a page asked for and no rule mentions. No service asked for them.
+	BrowserSurprises []string
+	// BrowserLocal are places on the machine the browser runs on that a page asked
+	// for and that are not the application, each a host and a port. No rule opens one.
+	BrowserLocal []string
+	// BrowserCredentials are the hosts a page sent a credential of its own to under a
+	// sandbox rule, and BrowserUnsubstituted is how many such calls there were. They
+	// are part of Unsubstituted. BrowserLive are the hosts such a call was kept from,
+	// because the credential was a live one. BrowserUnknown are the hosts where the
+	// connection could not be read.
+	BrowserCredentials   []string
+	BrowserUnsubstituted int
+	BrowserLive          []string
+	BrowserUnknown       []string
+	// BrowserInside are names only the services know that a page asked for.
+	BrowserInside []string
+	// BrowserUnwatched is why these counts do not cover everything that was driven: a
+	// runner that does not follow the rules, a phone, a desktop application.
+	BrowserUnwatched []string
 	// Sandbox is how many requests a sandbox rule decided.
 	Sandbox int
 	// Substituted is how many of those had their credential replaced on the
@@ -321,6 +354,11 @@ type Egress struct {
 	Unsubstituted int
 	// UnsubstitutedHosts names where those went, so the line is actionable.
 	UnsubstitutedHosts []string
+	// Sockets is how many websockets were let out. The request that opens one is decided
+	// like any other, and nothing that is sent inside it is looked at.
+	Sockets int
+	// SocketHosts names where those went.
+	SocketHosts []string
 }
 
 // Verification is the environment's own branch read back.
@@ -521,6 +559,8 @@ func (r Run) Verdict() string {
 		return VerdictBlocked
 	case counts[VerdictUnverified] > 0:
 		return VerdictUnverified
+	case r.nothingNeeded():
+		return VerdictPass
 	case len(r.Workflows) == 0 && !r.checksStandIn():
 		return VerdictBlocked
 	default:
@@ -671,6 +711,9 @@ func (r Run) Headline() string {
 // exactly as it always did, because the clauses it has are the ones it always
 // had.
 func (r Run) passHeadline() string {
+	if r.nothingNeeded() {
+		return r.NothingToCheck
+	}
 	passed := r.checksWith(VerdictPass)
 	cached := r.cachedPasses()
 	var lead string
@@ -988,12 +1031,59 @@ func flatten(s string) string {
 // that only looks like it.
 var pageText = strings.NewReplacer(
 	"&", "&amp;", "<", "&lt;", ">", "&gt;", "\\", "\\\\", "`", "'", "*", "\\*", "_", "\\_",
-	"[", "\\[", "]", "\\]", "~", "\\~", "|", "\\|", "#", "\\#", "@", "@\u200b",
+	"[", "\\[", "]", "\\]", "~", "\\~", "|", "\\|", "#", "\\#", "@", "@"+unseen,
 )
 
 // AsText writes words the application chose as words, so a page cannot mention
-// somebody, load a picture or open a tag in a pull request.
-func AsText(s string) string { return pageText.Replace(s) }
+// somebody, load a picture, open a tag or place a link in a pull request.
+//
+// GitHub turns a bare address into a link with no markup around it, so an address
+// is broken up with a character nobody sees. An address of our own documentation
+// stays whole, because our error messages name the page that helps.
+func AsText(s string) string {
+	s = strings.Map(visible, s)
+	var b strings.Builder
+	end := 0
+	for _, at := range ownDocs.FindAllStringIndex(s, -1) {
+		b.WriteString(quoted(s[end:at[0]]) + s[at[0]:at[1]])
+		end = at[1]
+	}
+	b.WriteString(quoted(s[end:]))
+	return b.String()
+}
+
+func quoted(s string) string {
+	return bareAddress.ReplaceAllStringFunc(pageText.Replace(s), func(m string) string {
+		if m == "://" {
+			return ":" + unseen + "//"
+		}
+		return m[:len(m)-1] + unseen + "."
+	})
+}
+
+// unseen has no width. It stops what stands on both sides of it from being read
+// as one address or one mention.
+const unseen = "\u200b"
+
+var (
+	bareAddress = regexp.MustCompile(`://|(?i:www)\.`)
+	// Nothing that is markup is in here, because what matches is not escaped.
+	ownDocs = regexp.MustCompile(`https://antifailure\.dev/docs(?:/[A-Za-z0-9/-]*(?:#[A-Za-z0-9-]+)?)?`)
+)
+
+// visible drops what a reader cannot see: control characters, and formatting ones
+// that hide text or turn its direction around. A line stays a line.
+func visible(r rune) rune {
+	switch {
+	case r == '\n' || r == '\t':
+		return r
+	case unicode.IsSpace(r):
+		return ' '
+	case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
+		return -1
+	}
+	return r
+}
 
 // oneLine keeps a table cell a table cell.
 func oneLine(s string) string {

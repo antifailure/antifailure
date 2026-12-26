@@ -11,7 +11,7 @@ const LINKS = {
   docsHome: `${SITE}/docs`,
   quickstart: `${SITE}/docs/getting-started/quickstart`,
   mcp: `${SITE}/docs/reference/mcp`,
-  pricing: '/pricing',
+  pricing: '/#cost',
   product: '/product',
   architecture: '/product',
   blog: '/blog',
@@ -40,6 +40,9 @@ const LINKS = {
   sqlWorkloads: `${SITE}/docs/concepts/sql-workloads`,
   load: `${SITE}/docs/concepts/load`,
   insights: `${SITE}/docs/concepts/insights`,
+  interface: `${SITE}/docs/concepts/interface`,
+  exploration: `${SITE}/docs/concepts/exploration`,
+  securityChecks: `${SITE}/docs/concepts/security`,
   enterprise: `${SITE}/docs/enterprise/licensing`,
 };
 

@@ -26,7 +26,9 @@ func (p *Profile) Headline() string {
 			plural(p.Files, "file", "files"))
 	}
 
-	var runs, gaps int
+	// The project's own checks run whatever the diff selects. Without them a
+	// library with a test suite was told that no check would run.
+	runs, gaps := len(p.OwnChecks), 0
 	for _, s := range p.Plan {
 		switch {
 		case s.Run():
@@ -167,6 +169,10 @@ func (p *Profile) Markdown() string {
 	}
 	b.WriteString("\n")
 
+	if own := p.ownChecks(); own != "" {
+		b.WriteString(own + "\n\n")
+	}
+
 	if gaps := p.Gaps(); len(gaps) > 0 {
 		b.WriteString("**Selected and unavailable.** ")
 		var parts []string
@@ -199,6 +205,26 @@ func (p *Profile) Markdown() string {
 	}
 	b.WriteString("\n</details>\n\n")
 	return b.String()
+}
+
+// ownChecks names the project's own checks, which the table does not hold.
+func (p *Profile) ownChecks() string {
+	if len(p.OwnChecks) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(p.OwnChecks))
+	for _, n := range p.OwnChecks {
+		names = append(names, "`"+n+"`")
+	}
+	return "**The project's own " + pick(len(names), "check", "checks") + ".** " + englishList(names) +
+		" " + pick(len(names), "runs", "run") + " as well."
+}
+
+func pick(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 // statusNote marks a path the diff did something other than edit. Left off
@@ -236,6 +262,10 @@ func (p *Profile) Explain() string {
 			detail = "nothing this change touches is exercised by it"
 		}
 		fmt.Fprintf(&b, "  %-5s %-12s %s\n", mark, s.Check, detail)
+	}
+
+	for _, name := range p.OwnChecks {
+		fmt.Fprintf(&b, "  %-5s %-12s the project's own check\n", "run", name)
 	}
 
 	b.WriteString("\nWhy\n")

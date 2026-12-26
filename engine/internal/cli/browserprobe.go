@@ -1,4 +1,3 @@
-// Package cli contains the command line interface for the engine.
 package cli
 
 import (

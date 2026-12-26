@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -89,8 +90,9 @@ interrupt, because an environment that outlives its pull request is the leak
 this product exists to prevent. It happens before the report is written, so a
 teardown that left something behind is in the report rather than after it.
 
-Only a real finding exits non zero. A blocked run says what was missing and
-exits zero, so an incomplete environment is not indistinguishable from a broken
+A real finding exits non zero, and so does a run that verified nothing, with a
+code of its own. One blocked workflow beside one that passed says what was
+missing and exits zero, so a gap in the environment does not read as a broken
 change.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -107,9 +109,19 @@ change.`),
 			// is the security property: an orchestrator resolves providers
 			// and names an environment, so refusing after building one is
 			// refusing after doing part of what was refused.
+			//
+			// The one thing a refused run still does is look for leaked keys. It
+			// reads the files git tracks, inside the repository, as bytes: it runs
+			// none of them, asks no provider, needs no secret and takes no setting
+			// from them, so nothing that was refused has happened.
 			if fork := forkGate(e); fork.Refused {
 				announceComment(e)
-				return skippedRun(e, forkRun(e, branch, docsBase, fork), output, jsonOutput)
+				return refusedRun(ctx, e, forkRun(e, branch, docsBase, fork), branch, output, jsonOutput)
+			}
+			if why := nothingToCheck(ctx, e); why != "" {
+				announceComment(e)
+				run := report.Run{Branch: branchName(e, branch), Commit: commitSHA(e), DocsBase: docsBase, NothingToCheck: why}
+				return nothingCheckedRun(ctx, e, run, branch, output, jsonOutput)
 			}
 
 			o, m, err := orchestratorWithManifest(e, branch)
@@ -118,20 +130,21 @@ change.`),
 				// No manifest is not the end of the check. The repository
 				// has the workflow file, which is the one thing that could
 				// not be drafted for it, and everything else can be. A
-				// draft that cannot be made is a skipped run and not a red
-				// one, for the reason every skipped run exits zero: nothing
-				// was learned about the change.
+				// draft that cannot be made is a skipped run, which exits as
+				// not judged and never as a pass: nothing was learned about
+				// the change.
 				drafted, err = draftManifest(ctx, e, gitRoot(e.WorkDir))
 				if err != nil {
 					announceComment(e)
-					return skippedRun(e, undraftableRun(e, branch, docsBase, err), output, jsonOutput)
+					return refusedRun(ctx, e, undraftableRun(e, branch, docsBase, err), branch, output, jsonOutput)
 				}
 				o, m, err = orchestratorWithManifest2(e, lifecycleOptions{
 					branch: branch, manifest: drafted.Manifest, root: drafted.Root,
 				})
 			}
 			if err != nil {
-				return err
+				announceComment(e)
+				return unusableManifest(ctx, e, err, branch, docsBase, output, jsonOutput)
 			}
 			// A crashed af ci is where the money leaks. The teardown below runs
 			// on a return, a panic and an interrupt, but not on a SIGKILL, an
@@ -146,6 +159,7 @@ change.`),
 				o.MarkNoCache()
 			}
 			o.MarkFreshDatabase()
+			o.ReadChange(ctx)
 			// github.comment, which nothing read until now. Resolved once
 			// here rather than at each of the three places a report is
 			// written, so the two exits from this command cannot disagree
@@ -161,6 +175,8 @@ change.`),
 				// behind exactly the failures it exists to describe.
 				Declared: declaredWorkflows(m),
 				Drafted:  drafted != nil,
+
+				AccessNotTested: accessNotTested(m),
 			}
 			if drafted != nil {
 				e.Out.Section("No antifailure.yaml here, so one was drafted")
@@ -218,6 +234,15 @@ change.`),
 			// per run; like the others it registers here, not in
 			// security.Default, to avoid the import cycle.
 			reg.Register(supply.New())
+
+			// Leaked keys are looked for first, in the files alone, so a run whose
+			// environment never starts still reports them. Only here: the family is
+			// not in the registry above, which would report each key twice.
+			var keyResults []report.Finding
+			_ = rec.Run("leaked-keys", func() error {
+				keyResults = leakedKeyFindings(ctx, e, gate, &run, branch)
+				return nil
+			})
 
 			// The static code reviewer runs here, before the environment is
 			// brought up, because it reads the diff and not the twin: an
@@ -296,6 +321,9 @@ change.`),
 				// added: what the change does to the database, what it reached
 				// for, what its data looked like, what it cost under load, and
 				// what we failed to clean up.
+				// A leaked key comes before all of them: it works today, whether or
+				// not this change is merged.
+				run.Findings = append(run.Findings, keyResults...)
 				run.Findings = append(run.Findings, migration...)
 				run.Findings = append(run.Findings, egressResults...)
 				for _, f := range []*report.Finding{
@@ -332,6 +360,7 @@ change.`),
 				run.Duration = e.Clock.Since(started).Round(time.Second).String()
 				phases := rec.Timings()
 				run.Phases = phases
+				run.Conclusion = run.Conclude(gate)
 				writeReport(e, run, output, jsonOutput)
 				// The top level phases go out on the event stream here, batched.
 				// The sub phases already went out during their own commands.
@@ -373,7 +402,7 @@ change.`),
 				run.Workflows = nil
 				run.Stopped = e.Redactor.String(upErr.Error())
 				finish()
-				return upErr
+				return stoppedExit(e, upErr, keyResults)
 			}
 
 			// Decided once, here, so the paths below cannot disagree about
@@ -525,6 +554,7 @@ change.`),
 					decisions = ds
 					if len(ds) > 0 {
 						run.Egress = summariseEgress(ds)
+						run.Egress.BrowserUnwatched = o.BrowserUnwatched()
 					}
 				}
 
@@ -584,9 +614,11 @@ change.`),
 						Fix:    "Restore the sidecar decision log and rerun the check.",
 					})
 				}
-			} else if len(ds) > 0 {
+			} else if unwatched := o.BrowserUnwatched(); len(ds) > 0 || len(unwatched) > 0 {
 				run.Egress = summariseEgress(ds)
+				run.Egress.BrowserUnwatched = unwatched
 			}
+			run.Notes = browserNotes(run.Notes, o.BrowserNotes(), o.BrowserUnwatched())
 
 			finish()
 			return ciExit(run)
@@ -628,6 +660,13 @@ change.`),
 	cmd.Flags().StringVar(&saveBaseline, "save-baseline", "",
 		"Save this run's queries and plans, to compare a later branch against")
 	return cmd
+}
+
+// browserNotes adds what the browsers of the whole run have to say, once each. Why
+// something was not watched is said with the counts it is missing from.
+func browserNotes(notes, said, unwatched []string) []string {
+	notes = slices.DeleteFunc(notes, func(n string) bool { return slices.Contains(said, n) || slices.Contains(unwatched, n) })
+	return append(notes, said...)
 }
 
 func recordChaosFailure(run *report.Run, chaos *env.ChaosRun, err error, gate report.Policy) []report.Finding {
@@ -1088,6 +1127,13 @@ func summariseInsights(r insights.Report) *report.Insights {
 
 // writeReport prints the comment and writes it where a workflow can post it.
 func writeReport(e *Env, run report.Run, output, jsonOutput string) {
+	// Before anything is rendered: escaping or cutting a secret hides it from
+	// the redactor and not from a reader.
+	run = redactedReport(e, run)
+	if run.Conclusion == nil {
+		// Answered before a manifest was read, so there is no policy to name.
+		run.Conclusion = run.Conclude(report.Policy{})
+	}
 	body := run.Comment()
 	if output != "" {
 		if err := os.WriteFile(output, []byte(body), 0o644); err != nil {

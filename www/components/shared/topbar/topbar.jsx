@@ -1,11 +1,11 @@
+import LINKS from '@/constants/links';
 import TopbarClient from '@/components/shared/topbar/topbar-client';
 
-// The one-line announcement above the header on every page. CONTRIBUTING.md
-// is the source for the claim: a commit that passes the blocking lane is
-// published and deployed, with no release train in between.
+// The one line above the header on every page.
 const TOPBAR = {
-  text: 'Every tested change now ships at once',
-  link: { url: '/changelog' },
+  text: 'Move fast. Break nothing.',
+  action: 'Book a demo',
+  link: { url: LINKS.requestDemo },
 };
 
 const Topbar = () => <TopbarClient {...TOPBAR} />;

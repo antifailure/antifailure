@@ -3,6 +3,9 @@
 Thank you for being here. This document is short on ceremony and long on the
 few things that actually matter for a project that touches production data.
 
+[AGENTS.md](AGENTS.md) is a map of the repository: the parts, the files that ten common jobs
+touch, and which files are generated. It is written for coding agents and works for people too.
+
 ## How a change ships
 
 1. Push to `main`, or merge a pull request into it.
@@ -42,8 +45,10 @@ tests, the engine live checks, the
 control plane, the runner, www, the check that no credentials are in the tree,
 the check that commits are attributed to their author, the action, which must
 run the way a customer's workflow runs it, and the product's own Dogfood run.
-Dogfood runs on pushes and is skipped on pull requests, and the blocking lane
-accepts that skip.
+Dogfood runs on pull requests and on main. On a pull request, six kinds of finding
+about the interface are in its comment and in the Antifailure check, and do not turn
+the CI run red until they give the same answer every time.
+`tools/dogfood/only-findings.sh` names them. Everything else turns it red.
 
 What runs nightly, in the slow lane, on a schedule and on a manual dispatch: the
 engine fuzzing, the edition boundary, the enterprise module (Go, web and license

@@ -173,5 +173,10 @@
     "in": "fetch({/verify/482913})",
     "out": "fetch({/verify/:token})",
     "why": "a closing brace and paren after an address are put back unchanged"
+  },
+  {
+    "in": "Open /customers/anna@example.com, then press Save.",
+    "out": "Open /customers/:token, then press Save.",
+    "why": "an email address in a path inside a sentence is a customer"
   }
 ]

@@ -53,6 +53,7 @@ const (
 	gapExpectedNote   gapKind = "expected note"
 	gapExpectedChecks gapKind = "checksums off"
 	gapRoutes         gapKind = "routes"
+	gapAccess         gapKind = "access between users"
 )
 
 // gapRule says what one kind of gap does to the answer, and why.
@@ -87,6 +88,7 @@ var gapRules = map[gapKind]gapRule{
 	gapExpectedChecks: {expected: true, why: "a setting of the project's own database, the same on every run: " +
 		"the recovery was checked, and a torn page is the one thing it could not have shown"},
 	gapRoutes: {expected: true, why: "no run opens every route, and policy.coverage is where a project sets the share it wants"},
+	gapAccess: {expected: true, why: "the check needs an object only the project can name, so a project that has not named one is not at fault"},
 }
 
 func (g gap) expected() bool { return gapRules[g.kind].expected }
@@ -104,24 +106,40 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^the base and this change are the same commit`), "a commit has no difference from itself"},
 	{regexp.MustCompile(`^every lock timing here was measured against this branch's own row counts`), "the locks were measured, and this says how far the number goes"},
 	{regexp.MustCompile(`^the \w+ held on \S+ for \S+ could not be put against production's row count`), "the lock was measured, and this says how far the number goes"},
+	{regexp.MustCompile(`^\d+ old migrations? (was|were) left out: `), "the base branch ships them, and the ones the change adds were tested"},
+	{regexp.MustCompile(`^every migration counts as new on this empty copy, because the base branch could not be read: `), "every migration was tested, and this says why the old ones are among them"},
 	{regexp.MustCompile(`^no ledger table was found on the branch under `), "every migration was rehearsed, including the ones already applied"},
 	{regexp.MustCompile(`^(Rails migrations are Ruby|Django migrations are Python|Alembic revisions are Python|Knex migrations are JavaScript)`), "the migrations were rehearsed with the project's own command"},
+	{regexp.MustCompile(`^the previous release was not run on the migrated database: (these migrations only add|the previous release already has) `), "nothing in the change can break it"},
+	{regexp.MustCompile(`^the previous release works on the migrated database, and these workflows gave no answer there: `), "at least one workflow proved it, and this names the others"},
 	{regexp.MustCompile(`^turned off in the manifest: `), "the project turned the check off"},
 	{regexp.MustCompile(`^the database checks did not run, because insights\.enabled is false`), "the project turned the checks off"},
 	{regexp.MustCompile(`^the plan diff had nothing to compare: migration rehearsal is off`), "the project turned the rehearsal off"},
 	{regexp.MustCompile(`^the migrations were not rehearsed, because --no-rehearsal was given`), "the person who started the run turned it off"},
 	{regexp.MustCompile(`^code review skipped: no model key configured`), "the project has not set the review up"},
 	{regexp.MustCompile(`^the \S+ security family was not run: this edition does not license `), "the check is not part of this edition"},
-	{regexp.MustCompile(`^Interface: \d+ screens, `), "the inspection finished, and this is its size"},
+	{regexp.MustCompile(`^Interface(?: of \S+)?: \d+ screens, `), "the inspection finished, and this is its size"},
+	// Only of the first service. Another one is opened because its code has pages, so
+	// an answer that is no page means that nobody saw them.
 	{regexp.MustCompile(`^Interface: .* rather than a page, so there is no interface to inspect\.$`), "the application has no pages"},
+	{regexp.MustCompile(`^The pages of \S+ were not opened: the change does not reach it\.$`), "every changed file is known to belong elsewhere"},
+	{regexp.MustCompile(`^The pages of \S+ were not opened: every changed file belongs elsewhere or is in no image\.$`), "every Dockerfile was read in full, and none holds the rest"},
+	{regexp.MustCompile(`^The pages of \S+ were not opened: no page of it could be listed, and its address answers with data\.$`), "the service is an API, as its own answer says"},
+	{regexp.MustCompile(`^The pages of \S+ were not opened: no page of it was found in the code\.$`), "the service is an API, as far as its code says"},
 	{regexp.MustCompile(`^personalities: \d+ built in used`), "it describes how the workflows were driven"},
 	{regexp.MustCompile(`^load ran at the same time as the agents, `), "both were measured, and this says how they affect each other"},
 	{regexp.MustCompile(`^a model invented \d+ responses outside any workflow's run`), "no answer in this report depends on them"},
 	{regexp.MustCompile(`^the run's recordings stayed on this machine`), "a recording is not a check"},
 	{regexp.MustCompile(`^the \S+ for \S+ was not uploaded: `), "a recording is not a check"},
 	{regexp.MustCompile(`^the remaining recordings were not sent, `), "a recording is not a check"},
+	{regexp.MustCompile(`^these services run a published image, and nothing here says that this repository makes it: `), "nothing ties the image to this repository"},
+	{regexp.MustCompile(`^uploaded \d+ recording\(s\) for \d+ workflow\(s\), `), "the recordings arrived, and nothing is missing"},
+	{regexp.MustCompile(`^the remaining recordings were not uploaded: `), "a recording is not a check"},
+	{regexp.MustCompile(`^the run's recordings were not uploaded: `), "a recording is not a check"},
 	{regexp.MustCompile(`^the drafted manifest assumed `), "it says what the draft chose"},
 	{regexp.MustCompile(`^drafted checks, no environment will be brought up`), "the project has checks and no services"},
+	{regexp.MustCompile(`^Keys marked as made up for a test: \d+, at `), "the files were searched, and these keys were already marked"},
+	{regexp.MustCompile(`^Git LFS pointers read: \d+\. `), "the files they stand for are not in git"},
 	{regexp.MustCompile(`^the side-effect base environment is still up`), "the comparison ran, and something was left behind"},
 }
 
@@ -135,9 +153,9 @@ func noteKind(note string) gapKind {
 	return gapNote
 }
 
-// interfaceNote opens the one note that reaches this package already written
-// with AsText, because it quotes the names of pages.
-const interfaceNote = "Interface: "
+// interfaceNote opens the notes that reach this package already written with
+// AsText, because they quote the names of pages. There is one for each web service.
+var interfaceNote = regexp.MustCompile(`^Interface(?: of \S+)?: `)
 
 var undoText = strings.NewReplacer(
 	"&amp;", "&", "&lt;", "<", "&gt;", ">", `\\`, `\`, `\*`, "*", `\_`, "_",
@@ -146,7 +164,7 @@ var undoText = strings.NewReplacer(
 
 // plainNote is a note on one line, without the escaping it may have arrived with.
 func plainNote(note string) string {
-	if strings.HasPrefix(note, interfaceNote) {
+	if interfaceNote.MatchString(note) {
 		note = undoText.Replace(note)
 	}
 	return strings.Join(strings.Fields(note), " ")
@@ -313,6 +331,9 @@ func (r Run) gaps() []gap {
 
 	if c := r.Coverage; c != nil && c.Total > c.Exercised {
 		out = append(out, gap{kind: gapRoutes, one: fmt.Sprintf("%d of %d routes were not opened", c.Total-c.Exercised, c.Total)})
+	}
+	if a := r.AccessNotTested; a != nil && r.Stopped == "" && r.Skipped == "" {
+		out = append(out, gap{kind: gapAccess, one: "access between users was not tested", line: a.line(r.Drafted)})
 	}
 	for _, note := range r.allNotes() {
 		kind := noteKind(note)

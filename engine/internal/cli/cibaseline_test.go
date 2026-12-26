@@ -126,7 +126,7 @@ func TestEarlyBaseline_StopTearsDownATwinNobodyWillRead(t *testing.T) {
 	early.stop()
 }
 
-func TestEarlyBaseline_APanicIsANoteAndNotACrash(t *testing.T) {
+func TestEarlyBaseline_APanicIsAGapAndNotACrash(t *testing.T) {
 	reader := newSlowBaseline(nil)
 	reader.panics = true
 	early := begin(reader, sideEffectRegistry())
@@ -135,10 +135,10 @@ func TestEarlyBaseline_APanicIsANoteAndNotACrash(t *testing.T) {
 	got := securityFindings(context.Background(), testEnv(), early, sideEffectRegistry(),
 		report.Configure(nil), &run, nil, nil, "", "runner.js", time.Hour)
 
-	require.Empty(t, got, "an unmeasured base is never a base of zero")
-	require.Len(t, run.Notes, 1)
-	require.Contains(t, run.Notes[0], "baseline could not be measured")
-	require.Contains(t, run.Notes[0], "the daemon went away")
+	require.Len(t, got, 1)
+	require.Equal(t, ruleNotCompared, got[0].Rule, "an unmeasured base is never a base of zero")
+	require.Contains(t, got[0].Detail, "the base could not be measured")
+	require.Contains(t, got[0].Detail, "the daemon went away")
 }
 
 // The second environment is the most expensive thing a run builds, so it is

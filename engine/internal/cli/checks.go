@@ -75,18 +75,24 @@ func reportChecks(results []check.Result, now time.Time) []report.Check {
 }
 
 // checkDetailText is what a person reads under a check that did not pass: the
-// engine's reason, and for a failure that exited with a status, the last lines
-// of what the command printed. The check package keeps that output in Output and
+// engine's reason, and for a failure that exited with a status, the failing
+// tests the command named, or the last lines it printed when it named none. A
+// suite ends with a stack trace or the tests that passed, so its last lines
+// alone often do not say which test broke. The check package keeps that output in Output and
 // out of Detail, because Detail also reaches MCP clients. The tail is added here,
 // for the terminal and the af ci report, so both read as they did before.
 //
-// A failure by exit status is the only detail that starts "exited "; a timeout
-// and a blocked check print their reason alone.
+// Only a command that ended by itself or was killed has a detail that starts
+// "exited ". A timeout prints its reason, and the tests that had failed by then.
+// A blocked check prints its reason alone.
 func checkDetailText(r check.Result) string {
-	if r.Verdict != check.VerdictFail || !strings.HasPrefix(r.Detail, "exited ") {
+	if r.Verdict != check.VerdictFail || (r.Failures == "" && !strings.HasPrefix(r.Detail, "exited ")) {
 		return r.Detail
 	}
-	tail := check.OutputTail(r.Output, check.OutputTailLines)
+	tail := r.Failures
+	if tail == "" {
+		tail = check.OutputTail(r.Output, check.OutputTailLines)
+	}
 	if tail == "" {
 		return r.Detail
 	}
@@ -200,7 +206,7 @@ func printChecksSummary(e *Env, results []check.Result) {
 func runCIChecks(ctx context.Context, e *Env, o *env.Orchestrator, run *report.Run) []report.Check {
 	results, err := o.RunChecks(ctx, nil)
 	if err != nil {
-		run.Notes = append(run.Notes, "the checks did not run: "+err.Error())
+		run.Unfinished = append(run.Unfinished, report.Unfinished{Check: "The checks did not run", Reason: err.Error()})
 		e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), err.Error())
 		return nil
 	}

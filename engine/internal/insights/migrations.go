@@ -45,6 +45,10 @@ type Migration struct {
 	Path string `json:"path"`
 	// SQL is the file's contents.
 	SQL string `json:"-"`
+	// When is the time Drizzle's journal gives this migration, in milliseconds.
+	// Drizzle compares it with the newest one the database has. Zero for every
+	// other tool.
+	When int64 `json:"-"`
 }
 
 // MigrationSet is what a repository's migrations look like from here.
@@ -68,6 +72,13 @@ type MigrationSet struct {
 	// Ledger is the table a project's own runner records applied files in,
 	// for a plain SQL directory. Empty means probe the usual names.
 	Ledger string `json:"ledger,omitempty"`
+	// shipped are the files applyShipped already ran on an empty copy, by path.
+	shipped map[string]bool
+	// clashes are the files that carry the version of another one, by path, with
+	// a sentence that names both. clashesAreNew says that the base was read and
+	// does not have them.
+	clashes       map[string]string
+	clashesAreNew bool
 }
 
 // SQLAvailable reports whether the migrations can be read as SQL.
@@ -391,11 +402,10 @@ func (l *locator) findDrizzle() (MigrationSet, bool) {
 	if !ok {
 		return MigrationSet{}, false
 	}
-	// Drizzle hashes the file contents into __drizzle_migrations, which is not
-	// something we can recompute cheaply, so the file stem is the version and
-	// pending is decided by name. That is what drizzle-kit's own journal does.
 	set := sqlFilesIn(fsys, dir, stem)
 	set.Tool = ToolDrizzle
+	set.Migrations, set.Reason = inJournalOrder(fsys, dir, set.Migrations)
+	set.Ledger = drizzleLedger(fsys, dir)
 	return set, true
 }
 
@@ -684,8 +694,6 @@ func historyQuery(t Tool) (string, bool) {
 		return `SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL`, true
 	case ToolSupabase:
 		return `SELECT version FROM supabase_migrations.schema_migrations`, true
-	case ToolDrizzle:
-		return `SELECT hash FROM drizzle.__drizzle_migrations`, true
 	case ToolFlyway:
 		return `SELECT version FROM flyway_schema_history WHERE success`, true
 	case ToolRails:
@@ -705,6 +713,9 @@ func historyQuery(t Tool) (string, bool) {
 func (s MigrationSet) Applied(ctx context.Context, conn *pgx.Conn) (map[string]bool, error) {
 	if s.Tool == ToolSQLDir {
 		return s.appliedFromLedger(ctx, conn)
+	}
+	if s.Tool == ToolDrizzle {
+		return s.appliedByDrizzle(ctx, conn)
 	}
 	query, ok := historyQuery(s.Tool)
 	if !ok {
@@ -738,11 +749,18 @@ func (s MigrationSet) Applied(ctx context.Context, conn *pgx.Conn) (map[string]b
 // records, and the leading number is only consulted when it is at least three
 // digits, because a ledger holding "1" says nothing about 1_init.sql.
 func (s MigrationSet) Pending(applied map[string]bool) []Migration {
-	if applied == nil {
+	if applied == nil && s.shipped == nil {
 		return s.Migrations
 	}
 	var out []Migration
 	for _, m := range s.Migrations {
+		if s.shipped[path.Clean(m.Path)] {
+			continue
+		}
+		if _, clash := s.clashes[path.Clean(m.Path)]; clash && s.clashesAreNew && s.onlyByVersion(m, applied) {
+			out = append(out, m)
+			continue
+		}
 		if applied[m.Version] {
 			continue
 		}

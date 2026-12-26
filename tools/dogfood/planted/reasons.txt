@@ -18,6 +18,6 @@ engine-dead-run-passes TestChecks_DeclaredIsTheGate
 engine-audit-reaches-no-sink AuditSink is registered by AddAuditSink and nothing in the engine calls Audit
 engine-golden-is-cut-short store_local\.go:[0-9]+:[0-9]+: ineffectual assignment to err
 enterprise-one-masked-column-is-enough TestAWildcardRequirementIsNotSatisfiedByMaskingOneOfTheColumnsItNames
-enterprise-old-approval-still-counts ✖ keeps approvals given after an amendment
+enterprise-old-approval-still-counts keeps approvals given after an amendment
 edition-community-binary-has-paid-code the community binary contains enterprise package paths
 edition-tools-need-the-paid-folder tools/licensegen/main\.go:[0-9]+:.*antifailure/ee/

@@ -342,25 +342,23 @@ func (s *Store) Get(ctx context.Context, caller, project, id string) (Run, *Faul
 	return run, nil
 }
 
-// LatestFinished returns the most recently updated finished run for a caller
-// and project, or reports that there is none.
+// LatestSecurityRun returns the newest finished run that carries a security
+// record, for one commit, or for any commit when commit is empty.
 //
-// It is what read_security_findings falls back to when no run id is given: the
-// last run this caller finished against this project, which is the run whose
-// findings a coding agent most likely wants to read. Scoped to the caller and
-// project in the WHERE clause for the same reason Get is, so it can never
-// surface another project's run. Only a finished run is a candidate: a failed,
-// cancelled or in-flight run reached no verdict and its findings, if any, are
-// not a report about the change.
-func (s *Store) LatestFinished(ctx context.Context, caller, project string) (Run, bool, *Fault) {
+// It never returns a run that looked for something else. The newest run of all
+// is often the removal of the environment, which says nothing about security.
+func (s *Store) LatestSecurityRun(ctx context.Context, caller, project, commit string) (Run, bool, *Fault) {
 	var run Run
 	var found bool
+	// CASE, because SQLite may evaluate the parts of an AND in any order, and
+	// json_extract fails the whole query on one damaged row.
+	const at = `CASE WHEN json_valid(result) THEN json_extract(result, '$.security.commit') END`
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
 		var err error
 		run, found, err = scanOne(tx.QueryRowContext(ctx,
-			selectRunSQL+` WHERE caller = ? AND project = ? AND status = ?`+
-				` ORDER BY updated_at DESC, id DESC LIMIT 1`,
-			caller, project, string(StatusFinished)))
+			selectRunSQL+` WHERE caller = ? AND project = ? AND status = ? AND `+at+` IS NOT NULL`+
+				` AND (? = '' OR `+at+` = ?) ORDER BY updated_at DESC, id DESC LIMIT 1`,
+			caller, project, string(StatusFinished), commit, commit))
 		return err
 	})
 	if err != nil {

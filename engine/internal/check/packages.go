@@ -79,7 +79,7 @@ func (r *Runner) preparePackages(ctx context.Context, s Spec, dir string) string
 	if why, done := r.installed[at]; done {
 		return why
 	}
-	why := r.install(ctx, at, argv, line)
+	why := r.install(ctx, at, []installStep{{line, throughCorepack(argv)}}, nil)
 	if ctx.Err() != nil {
 		return why
 	}
@@ -90,32 +90,41 @@ func (r *Runner) preparePackages(ctx context.Context, s Spec, dir string) string
 	return why
 }
 
-// install runs one install with the environment a check gets, so a package's
-// own scripts see no more than the tests would.
-func (r *Runner) install(ctx context.Context, dir string, argv []string, line string) string {
+// installStep is one command of an install, and the line that names it.
+type installStep struct {
+	line string
+	argv []string
+}
+
+// install runs an install's steps under one timeout, with the environment a
+// check gets, so a package's own scripts see no more than the tests would.
+// extra is what the engine itself adds to it.
+func (r *Runner) install(ctx context.Context, dir string, steps []installStep, extra []string) string {
 	cctx, cancel := context.WithTimeout(ctx, installTimeout)
 	defer cancel()
-	var out Output
-	argv = throughCorepack(argv)
-	cmd := exec.CommandContext(cctx, argv[0], argv[1:]...)
-	cmd.Dir = dir
-	cmd.Env = AllowedEnv(os.Environ(), nil, r.Env, r.Refused)
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-	cmd.WaitDelay = killGrace
-	configureProcessGroup(cmd)
-	err := cmd.Run()
-	switch {
-	case err == nil:
-		return ""
-	case ctx.Err() != nil:
-		return "was not run: " + ctx.Err().Error()
-	case cctx.Err() != nil:
-		return fmt.Sprintf("the project's packages could not be installed: %s took longer than %s", line, installTimeout)
-	case errors.Is(err, exec.ErrNotFound):
-		return fmt.Sprintf("the project's packages could not be installed: %s is not on PATH", argv[0])
+	for _, s := range steps {
+		var out Output
+		cmd := exec.CommandContext(cctx, s.argv[0], s.argv[1:]...)
+		cmd.Dir = dir
+		cmd.Env = append(AllowedEnv(os.Environ(), nil, r.Env, r.Refused), extra...)
+		cmd.Stdout = &out
+		cmd.Stderr = &out
+		cmd.WaitDelay = killGrace
+		configureProcessGroup(cmd)
+		err := cmd.Run()
+		switch {
+		case err == nil:
+			continue
+		case ctx.Err() != nil:
+			return "was not run: " + ctx.Err().Error()
+		case cctx.Err() != nil:
+			return fmt.Sprintf("the project's packages could not be installed: %s took longer than %s", s.line, installTimeout)
+		case errors.Is(err, exec.ErrNotFound):
+			return fmt.Sprintf("the project's packages could not be installed: %s is not on PATH", s.argv[0])
+		}
+		return fmt.Sprintf("the project's packages could not be installed: %s failed (%v). Run it in that directory to see why", s.line, err)
 	}
-	return fmt.Sprintf("the project's packages could not be installed: %s failed (%v). Run it in that directory to see why", line, err)
+	return ""
 }
 
 // throughCorepack runs pnpm or yarn through corepack, which ships with Node,

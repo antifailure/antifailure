@@ -143,7 +143,7 @@ func insightsResult(e *Env, full insights.Full) error {
 
 // insightsBreaks is the proven breaks, and only the proven breaks.
 func insightsBreaks(full insights.Full) error {
-	if full.Rehearsal != nil && full.Rehearsal.Failed {
+	if full.Rehearsal.Broke() {
 		// A migration that fails on a branch with production's shape is one
 		// that would have failed in production, so exiting zero would turn
 		// the whole check into a note nobody reads.
@@ -218,23 +218,8 @@ func insightsSummary(full insights.Full) (string, error) {
 // failed" in it is a code somebody has to open the log to understand, and the
 // log is the part that scrolls away in CI.
 func rollingDetail(r *insights.Rolling) string {
-	for _, w := range r.Workflows {
-		if w.Verdict != insights.RollingFail {
-			continue
-		}
-		if w.Cause != nil {
-			return w.Name + " fails against the migrated schema, and " +
-				w.Cause.Sentence(shortAgainst(r))
-		}
-		return w.Name + " fails against the migrated schema and passes without the " +
-			"migrations, on " + shortAgainst(r)
+	if broken := r.Broken(); len(broken) > 0 {
+		return broken[0]
 	}
 	return "the previous release fails against the migrated schema"
-}
-
-func shortAgainst(r *insights.Rolling) string {
-	if len(r.Against) > 12 {
-		return r.Against[:12]
-	}
-	return r.Against
 }

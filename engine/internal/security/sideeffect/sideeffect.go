@@ -98,6 +98,10 @@ var allClasses = []Class{
 // here rather than left out of a hand written list that could drift.
 var increaseClasses = nonDestructiveClasses()
 
+// ComparedClasses are the classes a change is compared with the base in, so a
+// caller that could not compare them can name each one.
+func ComparedClasses() []Class { return sortedClasses(increaseClasses) }
+
 // nonDestructiveClasses returns every class that is not destructive, so the two
 // lists cannot disagree about whether a class is destructive.
 func nonDestructiveClasses() []Class {
@@ -148,7 +152,8 @@ func Classify(decisions []local.Decision, messages []local.Message) Counts {
 		}
 	}
 	for _, d := range decisions {
-		if class, ok := classifyDecision(d); ok {
+		// The page's own calls are left out. This counts what the application does.
+		if class, ok := classifyDecision(d); ok && !d.Browser {
 			c[class]++
 		}
 	}
@@ -160,7 +165,11 @@ func Classify(decisions []local.Decision, messages []local.Message) Counts {
 // on host, method and path prefix, the same three facts the capture log already
 // uses to route a host to a provider handler.
 func classifyDecision(d local.Decision) (Class, bool) {
-	host := strings.ToLower(strings.TrimSpace(d.Host))
+	// The log carries the host as the request spelled it, and a fully
+	// qualified name keeps its trailing dot. The dot is dropped here, as the
+	// firewall drops it before it matches a rule, so "api.stripe.com." is
+	// classified as the same provider as "api.stripe.com".
+	host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(d.Host)), ".")
 	method := strings.ToUpper(strings.TrimSpace(d.Method))
 	path := strings.ToLower(d.Path)
 	switch {

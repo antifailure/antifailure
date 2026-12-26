@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import {
@@ -21,6 +21,7 @@ import {
   LogoMark,
 } from "@/components/icons";
 import { rest, type Session } from "@/lib/api";
+import { sendFailure } from "@/lib/signin-errors";
 import { useSessionContext } from "@/components/session";
 import { may, mayReadAnalytics } from "@/lib/roles";
 import { Button, Field, Lede, LinkButton, Standalone, inputClass, NavLink } from "@/components/ui";
@@ -135,6 +136,28 @@ function EmailSignIn({ signupsOpen }: { signupsOpen: boolean }) {
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Seconds Send stays disabled after the control plane said to wait. A rate
+  // limit answered with an immediate second press only keeps the limit closed.
+  const [wait, setWait] = useState(0);
+  const field = useRef<HTMLInputElement>(null);
+  const refocus = useRef(false);
+
+  useEffect(() => {
+    if (wait <= 0) return;
+    const timer = setTimeout(() => {
+      setWait(0);
+      setError(null);
+    }, wait * 1000);
+    return () => clearTimeout(timer);
+  }, [wait]);
+
+  // Back from "Check your mail" with the address still in the field, so a
+  // typo is one correction away rather than a page reload.
+  useEffect(() => {
+    if (sent || !refocus.current) return;
+    refocus.current = false;
+    field.current?.focus();
+  }, [sent]);
 
   async function send(event: FormEvent) {
     event.preventDefault();
@@ -147,10 +170,12 @@ function EmailSignIn({ signupsOpen }: { signupsOpen: boolean }) {
         body: back ? { email, redirect_to: back } : { email },
       });
       setSent(true);
-    } catch {
-      // Ours, not theirs. Telling somebody their link is on the way when it
-      // is not is the one answer worth distinguishing.
-      setError("Could not send a link just now. Try again.");
+    } catch (e) {
+      // lib/signin-errors.ts says which of three sentences, and none of them
+      // says anything about the address.
+      const failure = sendFailure(e);
+      setError(failure.message);
+      setWait(failure.waitSeconds);
     } finally {
       setBusy(false);
     }
@@ -158,13 +183,25 @@ function EmailSignIn({ signupsOpen }: { signupsOpen: boolean }) {
 
   if (sent) {
     return (
-      <p
-        role="status"
-        className="mt-6 rounded-lg border border-rule bg-card px-3.5 py-3 text-[13px] leading-6 text-muted"
-      >
-        Check your mail. If {email} has an account here, a sign-in link is on its way. It works
-        for fifteen minutes.
-      </p>
+      <div className="mt-6">
+        <p
+          role="status"
+          className="rounded-lg border border-rule bg-card px-3.5 py-3 text-[13px] leading-6 text-muted"
+        >
+          Check your mail. If {email} has an account here, a sign-in link is on its way. It works
+          for fifteen minutes.
+        </p>
+        <div className="mt-4">
+          <Button
+            onClick={() => {
+              refocus.current = true;
+              setSent(false);
+            }}
+          >
+            Use a different address
+          </Button>
+        </div>
+      </div>
     );
   }
 
@@ -198,12 +235,13 @@ function EmailSignIn({ signupsOpen }: { signupsOpen: boolean }) {
             required
             autoComplete="email"
             placeholder="you@example.com"
+            ref={field}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
           />
         </Field>
         <div className="mt-4">
-          <Button type="submit" variant="secondary" busy={busy} disabled={email.trim() === ""}>
+          <Button type="submit" variant="secondary" busy={busy} disabled={email.trim() === "" || wait > 0}>
             {busy ? "Sending a link" : "Send a sign-in link"}
           </Button>
         </div>
@@ -474,6 +512,114 @@ function SessionRefreshNotice({ page = false }: { page?: boolean }) {
   ) : notice;
 }
 
+/**
+ * The navigation, on a phone.
+ *
+ * A native `dialog` opened with `showModal`, the same choice the operator
+ * portal's NavDrawer and `Confirm` make. It brings focus containment, Escape,
+ * an inert background and `aria-modal` with it, and it restores focus to the
+ * button that opened it on close. This drawer used to be a hand rolled overlay
+ * that had Escape and the focus moves but none of the rest: Tab walked out of
+ * it into the page hidden behind the scrim, a screen reader read that page as
+ * if the menu were not there, and the scrim itself was a second "Close the
+ * menu" button, an invisible full screen control first in the tab order.
+ *
+ * The element does not keep the page still underneath, so the body is locked
+ * here and unlocked in the same effect's teardown, which an unmount while open
+ * also runs.
+ *
+ * A window that widens past the phone layout while the menu is open closes it.
+ * The drawer is `lg:hidden`, and a modal dialog that is hidden still makes the
+ * whole page inert, so a tablet turned to landscape with the menu open would
+ * otherwise be left with a page nothing on it can be clicked.
+ */
+function MenuDrawer({
+  open,
+  session,
+  onClose,
+}: {
+  open: boolean;
+  session: Session;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (open && !el.open) el.showModal();
+    if (!open && el.open) el.close();
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    // 64rem is Tailwind's lg, the width the desktop rail takes over at.
+    const wide = window.matchMedia("(min-width: 64rem)");
+    const onWide = () => {
+      if (wide.matches) onClose();
+    };
+    wide.addEventListener("change", onWide);
+    return () => {
+      document.body.style.overflow = previous;
+      wide.removeEventListener("change", onWide);
+    };
+  }, [open, onClose]);
+
+  return (
+    <dialog
+      ref={ref}
+      data-surface="inverted"
+      aria-label="Menu"
+      // Escape fires cancel. Closing through the parent's state keeps the
+      // element and `menu` agreeing about whether the drawer is open.
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      // A close the browser makes on its own, such as a close request Chrome
+      // sends as a cancel that cannot be prevented, still has to reach the
+      // parent. Otherwise `menu` stays true with the drawer shut, and the menu
+      // button, which only ever opens it, stops doing anything. `open` is
+      // false when this effect closed it, so that close is not echoed back.
+      onClose={() => {
+        if (open) onClose();
+      }}
+      onClick={(e) => {
+        // The backdrop is this element's own pseudo element, so a click on it
+        // targets the dialog. Anything inside the panel stops before here.
+        if (e.target === ref.current) onClose();
+      }}
+      // m-0 with ml-auto puts it against the right edge, where the menu button
+      // is, instead of the middle where the user agent would centre it.
+      className="m-0 ml-auto h-dvh max-h-dvh w-[min(300px,86vw)] max-w-full overflow-y-auto border-l border-rule bg-ink p-0 backdrop:bg-[rgba(16,16,16,0.55)] lg:hidden"
+    >
+      <div className="flex min-h-dvh flex-col px-3 py-4">
+        <div className="flex items-center justify-between px-2.5">
+          <span className="text-[13px] font-semibold uppercase tracking-[0.12em] text-white">
+            Menu
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close the menu"
+            className="-mr-1 grid h-11 w-11 place-items-center rounded-md text-white hover:bg-[rgba(255,255,255,0.1)]"
+          >
+            <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" aria-hidden>
+              <path d="M5 5l10 10M15 5L5 15" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+          </button>
+        </div>
+        <nav aria-label="Console" className="mt-5 flex-1">
+          <NavList onNavigate={onClose} />
+        </nav>
+        <Who session={session} />
+      </div>
+    </dialog>
+  );
+}
+
 export function Shell({ children }: { children: ReactNode }) {
   const session = useSessionContext();
   // Ten seconds, counted again each time somebody asks again.
@@ -490,26 +636,9 @@ export function Shell({ children }: { children: ReactNode }) {
   }, [waiting, asked]);
   const pathname = usePathname();
   const [menu, setMenu] = useState(false);
-  const opener = useRef<HTMLButtonElement>(null);
-  const closer = useRef<HTMLButtonElement>(null);
-
-  // Escape closes the drawer, the page behind it does not scroll, and focus
-  // returns to the control that opened it. All three belong to one interaction.
-  useEffect(() => {
-    if (!menu) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenu(false);
-    };
-    document.addEventListener("keydown", onKey);
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    closer.current?.focus();
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = previous;
-      opener.current?.focus();
-    };
-  }, [menu]);
+  // Stable, because the drawer's effect depends on it and a new function on
+  // every render would unlock and relock the page each time.
+  const closeMenu = useCallback(() => setMenu(false), []);
 
   // A server that accepts the connection and never answers leaves the request
   // open for minutes, and the mark on its own says nothing about that.
@@ -704,7 +833,6 @@ export function Shell({ children }: { children: ReactNode }) {
       >
         <Wordmark href="/environments" className="-ml-2.5 min-h-11" />
         <button
-          ref={opener}
           type="button"
           onClick={() => setMenu(true)}
           aria-expanded={menu}
@@ -717,41 +845,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </button>
       </header>
 
-      {menu ? (
-        <div className="fixed inset-0 z-40 lg:hidden">
-          <button
-            type="button"
-            aria-label="Close the menu"
-            onClick={() => setMenu(false)}
-            className="absolute inset-0 bg-[rgba(16,16,16,0.55)]"
-          />
-          <div
-            data-surface="inverted"
-            className="absolute inset-y-0 right-0 flex w-[min(300px,86vw)] flex-col overflow-y-auto border-l border-rule bg-ink px-3 py-4"
-          >
-            <div className="flex items-center justify-between px-2.5">
-              <span className="text-[13px] font-semibold uppercase tracking-[0.12em] text-white">
-                Menu
-              </span>
-              <button
-                ref={closer}
-                type="button"
-                onClick={() => setMenu(false)}
-                aria-label="Close the menu"
-                className="-mr-1 grid h-11 w-11 place-items-center rounded-md text-white hover:bg-[rgba(255,255,255,0.1)]"
-              >
-                <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" aria-hidden>
-                  <path d="M5 5l10 10M15 5L5 15" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                </svg>
-              </button>
-            </div>
-            <nav aria-label="Console" className="mt-5 flex-1">
-              <NavList onNavigate={() => setMenu(false)} />
-            </nav>
-            <Who session={me} />
-          </div>
-        </div>
-      ) : null}
+      <MenuDrawer open={menu} session={me} onClose={closeMenu} />
 
       <main className="min-w-0">
         <SessionRefreshNotice page />

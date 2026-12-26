@@ -318,10 +318,10 @@
           section.append(list);
         }
         if (kind === 'cta') {
-          addField('buttonLabel', 'Button label', 'text', 'Request a demo');
+          addField('buttonLabel', 'Button label', 'text', 'Book a demo');
           addField('buttonHref', 'Button destination', 'url', '/request-demo');
           const href = field(id, 'buttonHref', '/request-demo');
-          const link = element('a', String(field(id, 'buttonLabel', 'Request a demo')), `${id}.buttonLabel`);
+          const link = element('a', String(field(id, 'buttonLabel', 'Book a demo')), `${id}.buttonLabel`);
           link.href = safeLink(href) ? href : '/request-demo';
           section.append(link);
         }

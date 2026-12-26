@@ -12,7 +12,8 @@
     "af-runner": "./src/main.ts"
   },
   "scripts": {
-    "test": "node scripts/requiretests.mjs test/*.test.ts && node --experimental-strip-types --test --test-force-exit test/*.test.ts",
+    "test": "node scripts/requiretests.mjs test/*.test.ts && node scripts/part.mjs test/*.test.ts",
+    "test:times": "node scripts/part.mjs --measure test/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

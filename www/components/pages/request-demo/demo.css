@@ -1,0 +1,48 @@
+/* The demo page, in the look of the home page. The form itself is the shared one; this only dresses it. */
+.hm .demo { display: grid; grid-template-columns: minmax(0, 1fr); border-bottom: 1px solid var(--pg-ink); }
+.hm .demo-words { padding: 32px var(--side) 30px; }
+.hm .demo h1 { max-width: 9em; font-size: clamp(40px, 11.4vw, 68px); letter-spacing: -0.055em; line-height: 0.96; }
+.hm .demo .lead { max-width: 28em; margin-top: 18px; color: var(--pg-ink-2); font-size: clamp(18px, 1.45vw, 22px); letter-spacing: -0.015em; line-height: 1.42; }
+.hm .demo ol { margin-top: 28px; counter-reset: step; }
+.hm .demo li { position: relative; padding: 14px 0 14px 34px; border-top: 1px solid var(--pg-line-2); color: var(--pg-ink-2); font-size: 17px; line-height: 1.42; counter-increment: step; }
+.hm .demo li::before { content: counter(step); position: absolute; left: 0; color: var(--pg-good); font-weight: 500; }
+.hm .demo li b { color: var(--pg-ink); font-weight: 500; }
+.hm .demo-form { padding: 24px var(--side) 28px; border-top: 1px solid var(--pg-ink); background: var(--pg-mint); }
+.hm .demo-form :is(form, [role="status"]) { padding: clamp(20px, 2.4vw, 36px); border: 1px solid var(--pg-ink); }
+.hm .demo:not(.ask) .demo-form form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 14px; }
+.hm .demo-form label { color: var(--pg-ink); font-size: 15px; }
+.hm .demo-form :is(input:not([type="checkbox"], [type="radio"]), select) { height: 50px; border-color: var(--pg-ink-3); font-size: 17px; }
+.hm .demo-form :is(input:not([type="checkbox"], [type="radio"]), select):is(:hover, :focus) { border-color: var(--pg-ink); }
+.hm .demo-form button[type="submit"] { height: 52px; font-size: 17px; }
+.hm .demo-more { margin-top: 16px; color: oklch(0.36 0.02 160); font-size: 15px; line-height: 1.5; }
+.hm .demo-more a { color: var(--pg-ink); }
+.hm .demo-quote { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; gap: 18px; padding: 26px var(--side); border-top: 1px solid var(--pg-ink); }
+.hm .demo-quote img { width: 84px; height: 84px; border-radius: 50%; object-fit: cover; filter: grayscale(1); }
+.hm .demo-quote blockquote { font-size: clamp(20px, 1.7vw, 27px); letter-spacing: -0.03em; line-height: 1.16; }
+.hm .demo-quote figcaption { margin-top: 8px; color: var(--pg-ink-2); font-size: 15px; }
+@media (max-width: 860px) {
+  /* the two names share a row on a phone; everything after them needs the full width */
+  .hm .demo:not(.ask) .demo-form form > *:nth-child(n + 3) { grid-column: 1 / -1; }
+}
+@media (min-width: 861px) {
+  .hm .demo { grid-template: "words form" 1fr "quote form" auto / minmax(0, 1fr) minmax(0, 1fr); }
+  .hm .demo-words { grid-area: words; padding: clamp(36px, 4.4vw, 76px) clamp(28px, 3.4vw, 60px) 40px var(--side); }
+  .hm .demo h1 { font-size: clamp(48px, 5.4vw, 98px); }
+  .hm .demo ol { margin-top: clamp(28px, 3vw, 48px); }
+  .hm .demo-form { grid-area: form; display: flex; flex-direction: column; justify-content: center; padding: clamp(28px, 3.4vw, 60px) var(--side) clamp(28px, 3.4vw, 60px) clamp(28px, 3.4vw, 60px); border-top: 0; border-left: 1px solid var(--pg-ink); }
+  .hm .demo-quote { grid-area: quote; padding-right: clamp(28px, 3.4vw, 60px); }
+}
+.hm .demo-form [role="status"] p { margin-top: 14px; }
+.hm .demo-form [role="status"] a { color: var(--pg-ink); }
+/* the same layout for the other forms: contact and careers */
+.hm .ask { scroll-margin-top: 64px; }
+.hm .ask h2 { max-width: 11em; font-size: clamp(38px, 4.6vw, 80px); letter-spacing: -0.05em; line-height: 1; }
+.hm .ask textarea { border-color: var(--pg-ink-3); font-size: 17px; }
+.hm .ask-list.ask-list { display: block; margin-top: 28px; }
+.hm .ask-list.ask-list > div { display: block; padding-block: 13px; border-top: 1px solid var(--pg-line-2); font-size: 17px; line-height: 1.42; }
+.hm .ask-list dt { font-weight: 500; }
+.hm .ask-list dd { color: var(--pg-ink-2); overflow-wrap: anywhere; }
+.hm .ask-list a { color: var(--pg-ink); text-decoration: underline; text-underline-offset: 4px; }
+@media (min-width: 861px) {
+  .hm .ask { grid-template: "words form" 1fr / minmax(0, 1fr) minmax(0, 1fr); }
+}

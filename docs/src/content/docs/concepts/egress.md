@@ -44,8 +44,55 @@ All traffic leaves through a network proxy that applies these rules.
 | `synth` | A model makes up an answer, for an API with no sandbox and no fixture. Workflows that use it report `unverified`. |
 
 With `sandbox`, your app only holds a placeholder. The proxy replaces it with the
-key that `credential` names. `sandbox` and `emulate` need a rule of their own and
+key that `credential` names. A websocket is refused under `sandbox`, because the proxy
+does not read what is sent inside one. Under `allow` it is passed on, and the log and the
+report say that its inside was not looked at. `sandbox` and `emulate` need a rule of their own and
 are refused as the default.
+
+## The test browser
+
+The browser that runs your workflows follows the same rules. It opens your
+application directly. Everything else a page asks for goes through the proxy.
+
+A workflow that signs in on another company's page needs a rule for that page:
+
+```yaml
+egress:
+  default: block
+  rules:
+    - host: login.example.com
+      mode: allow
+      note: "the sign in page our workflow uses"
+```
+
+Without it the page never opens. The workflow is then blocked and not failed,
+because the setup has a gap and your change is not to blame. Its result opens with
+the host and the rule to add. An error of the application's own is still a failure,
+and the refused host is named beside it. The same goes for a host you block on
+purpose: your page has to work without it.
+
+A rule with `mode: allow` opens the host for your services too, not only for the
+browser. Look twice at a host that the change under test added.
+
+The report lists every host your pages asked for and no rule mentions,
+as one block to paste. Look for sign in pages, payment forms and scripts that come
+from another host. A rule for `api.stripe.com` does not cover `js.stripe.com`.
+
+A host that no workflow needed, such as a font, is a warning. Add it with
+`mode: block` to stop hearing about it.
+
+In `sandbox` mode the browser reaches the provider without the sandbox key, because
+your customers' browsers do not have it. If the page sends a key of its own, the
+report says so: that key is in your front end, where every visitor can read it.
+
+A page can reach the addresses your services are published on, and nothing else on
+the machine that runs the test. The names your services use for each other, such as
+`http://api:4000`, do not work in a page, and the report names them on a line of their
+own.
+
+Phones and desktop applications do not follow these rules. When a run drives one, or
+when the runner is older than this version, the report says that its counts are not
+all that left.
 
 ## Check a rule
 
@@ -80,9 +127,9 @@ always has the reason. Add a rule if your app needs that API. Leaving analytics 
     - host: api.github.com
       mode: allow
       methods: [GET]
-      paths: ["/repos/*/issues*"]
+      paths: ["/repos/acme"]
       rate_limit: 10/s
-      note: "reading issues only"
+      note: "reading our own repositories only"
 ```
 
 | Setting | What it does |
@@ -98,6 +145,41 @@ always has the reason. Add a rule if your app needs that API. Leaving analytics 
 | `record` | `true` keeps a sanitized copy of each real response, for `allow` and `sandbox`. `af net record` turns them into fixtures. Off by default. |
 | `note` | Why the rule exists. |
 
+## Matching a path
+
+A path in `paths` covers that path and everything under it. `/v1/charges` covers
+`/v1/charges/ch_1` and not `/v1/chargesheet`. A star has no special meaning here.
+
+The same path can be written in several ways, for example with a doubled slash, `..`
+or percent encoding, and services read them differently. The proxy looks at every way
+a service could read the path. If they all fall under the same rule, that rule
+decides, so a storage key with a doubled slash works as usual.
+
+If they fall under different rules, the request is refused, because the proxy cannot
+know which way the service takes. The refusal names the path, both rules and a plain
+spelling to send instead:
+
+```
+The path //v1/charges can be read in more than one way, and the readings fall under
+different rules: the rule for api.example.com (allow) and the rule for api.example.com
+with the path /v1/charges (mock). [...] Send it in its plain form, such as /v1/charges.
+```
+
+This is most often a client whose base address ends in a slash. A host whose rules
+name no path is not affected. A request that is let through is sent on unchanged.
+
+An address with no slash before its path, such as `https:v1/charges`, is answered with
+a 400 on every host, because each service makes its own path of it.
+
+Services also differ on letter case. A path that is only in another case than a rule's
+path does not fall under that rule. If the rule is stricter than the one that does
+apply, the request is refused: with a rule that blocks `/v1/charges`, `/V1/charges` is
+refused too. To use both as different paths, name each in a rule.
+
+Some services accept a header, such as `X-Original-URL` or `X-HTTP-Method-Override`,
+that replaces the path or the method. A rule sees the path and the method of the
+request, and not those headers.
+
 ## Matching a host
 
 | Pattern | Matches |
@@ -111,6 +193,10 @@ always has the reason. Add a rule if your app needs that API. Leaving analytics 
 A star must be a whole label, so `web-*.example.com` is refused. A bare `*` works
 only with `block`. So does a pattern such as `*.com` or `*.co.uk`, which would
 cover names anybody can register.
+
+Write a name with other letters in its `xn--` form, which is what clients send.
+A rule written with the letters is refused, and the error has the form to write. A request whose host is not a plain name or address is
+answered with a 400.
 
 The most specific rule wins, and order does not matter. An exact host beats a star
 in the middle, and that beats a star at the front. Between two patterns with a star

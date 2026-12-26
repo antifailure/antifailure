@@ -100,7 +100,7 @@ function CustomHeading({ id, defaultValue, className }: { id: string; defaultVal
 
 function CustomAction({ id }: { id: string }) {
   const href = useCmsString(`${id}.buttonHref`, "/request-demo", { label: "Button destination", sectionId: id, kind: "url" });
-  return <Button href={href} cmsKey={`${id}.buttonLabel`} className="mt-8"><CmsText cmsKey={`${id}.buttonLabel`} label="Button label" sectionId={id} defaultValue="Request a demo" /></Button>;
+  return <Button href={href} cmsKey={`${id}.buttonLabel`} className="mt-8"><CmsText cmsKey={`${id}.buttonLabel`} label="Button label" sectionId={id} defaultValue="Book a demo" /></Button>;
 }
 
 function FeatureList({ id }: { id: string }) {

@@ -44,7 +44,7 @@ insights:
 ```
 
 These are the defaults. Set one check to `false` to turn off that check only. The
-report names each check that is off, and anything it could not measure.
+report names each check that is off.
 
 What a finding does to your pull request is set in your
 [policy](/docs/concepts/verdicts). By default, a failed migration or a lock held for
@@ -66,7 +66,8 @@ It also reports each table that Postgres rewrote, which copies every row while
 nothing can read the table. This needs a superuser. Many hosted databases do not
 allow that, and the report then says so.
 
-Locks are sampled every 250 milliseconds, so each time is a minimum:
+Locks are sampled every 250 milliseconds, so each time can be off by about that much,
+and a short lock can be missed:
 
 ```
 Locks held while the migrations ran:
@@ -118,8 +119,16 @@ Each finding shows the table's row count. It also has a fixed identifier such as
 | **Table dropped** | The rows are gone, and instances of the old release may still read the table. | Deploy code that stops reading it. Then rename the table, and drop it a release later. |
 | **Table truncated** | Removes every row at once under an `ACCESS EXCLUSIVE` lock. | Check that you want this in production. To reload a table, truncate and load in one transaction. |
 
-`large_table_rows` decides which findings are marked urgent. A rule still fires on a
-small table. Safe changes, such as `varchar` to `text`, are not reported.
+**The check runs each file in a transaction.** A statement that Postgres refuses there, such
+as `CREATE INDEX CONCURRENTLY`, runs on its own. It still fails inside a `BEGIN` of your own
+file, and in a Drizzle migration, because Drizzle runs everything in one transaction. Two
+cases pass here and can fail in your deploy: Prisma before 7.4, and Flyway without `mixed`.
+Both need such a statement to be alone in its file.
+
+The check refuses statements that can change more of the server than this copy, and says so:
+`ALTER SYSTEM`, creating or dropping a database, and `ALTER DATABASE` for anything other than
+a setting on the database it runs in. A rule fires on a table of any
+size. Safe changes, such as `varchar` to `text`, are not reported.
 
 The `lock_timeout` rule fires once per migration run. A timeout set on the role or
 database also counts. A `SET` counts only if it is still in effect when the lock is
@@ -129,7 +138,13 @@ taken. `ALTER ROLE` and `ALTER DATABASE` do not cover the migration that runs th
 
 During a deploy, your previous release runs against the new schema for a while. If it
 still reads a column you dropped, those requests fail. Antifailure builds the previous
-release, runs it on the migrated branch, and runs its workflows:
+release and starts it on a copy of the database, with the schema it was deployed on. It opens
+the first page of each workflow, applies your new migrations while the release runs, and then
+runs its workflows. For Rails, Django, Alembic and Knex, the service's `migrate` command
+applies them.
+
+If the new migrations could not be applied, the result is `blocked`. The report then lists it
+as something nobody could check, and does not say ready to merge. A failure looks like this:
 
 ```
 Rolling deploy compatibility:
@@ -159,6 +174,11 @@ If the image does not build or the commit cannot be found, the check is `blocked
 exits with `0`, and says why. In GitHub Actions, set `fetch-depth: 0` on
 `actions/checkout`, or the previous commit is missing.
 
+In `af ci` and the `rehearse_migration_safety` agent tool, a `fail` is a finding named
+`rolling_compatibility`. It stops the merge. Set `policy.rolling_compatibility` to `warn`
+to report it only. If the check is `blocked` or `unverified`, the report gives the reason
+and does not say that the change is ready to merge.
+
 `when` decides if the check runs:
 
 | Value | What it does |
@@ -166,6 +186,8 @@ exits with `0`, and says why. In GitHub Actions, set `fetch-depth: 0` on
 | `risky` | The default. Runs when a migration could break the old release. |
 | `always` | Runs every time. |
 | `never` | Off. |
+
+A migration that the previous release already has does not count.
 
 Risky means a dropped or renamed column or table, a dropped view, a type change, a new
 `NOT NULL` column with no default, a `SET NOT NULL`, a dropped default, or a new
@@ -192,13 +214,15 @@ list them. Compared with the saved report, it names:
 - a query the base branch did not run
 
 `regression_min_ms` does not apply to how often a query runs, so an N+1 of fast queries
-is still reported. The `pg_stat_statements` extension must be available. If it is not,
+can still be reported. Only the 20 queries that took the most time in total are compared.
+`af insights --limit 50` compares 50. The `pg_stat_statements` extension must be available. If it is not,
 the report says so.
 
 ## Changed query plans
 
 Antifailure runs `EXPLAIN` for the same queries before and after your migrations, on the
-same rows. It reports a table that is now read from end to end, an index that is no
+same rows. It compares queries of up to 160 characters, and queries with parameters need
+Postgres 16. The report does not list the queries it skipped. It reports a table that is now read from end to end, an index that is no
 longer used, and a cost estimate that grew by more than `regression_factor`:
 
 ```
@@ -217,11 +241,18 @@ A full read of a table smaller than `large_table_rows` is not reported.
 | --- | --- | --- |
 | Prisma | `prisma/migrations/<name>/migration.sql` | `_prisma_migrations.migration_name` |
 | Supabase CLI | `supabase/migrations/*.sql` | `supabase_migrations.schema_migrations.version` |
-| Drizzle | the directory beside `meta/_journal.json` | the file name without its extension |
+| Drizzle | the directory beside `meta/_journal.json` | the newest `created_at` in `drizzle.__drizzle_migrations`, or the table `drizzle.config` names |
 | Flyway | `db/migration`, `sql`, or `src/main/resources/db/migration` | `flyway_schema_history.version` |
 | A plain SQL directory | `migrations`, `db/migrations`, `sql/migrations`, or any directory of numbered files such as `0042_add_index.sql` | `schema_migrations` or `migrations` |
 | A directory you set | `database.migrations.dir` | `database.migrations.table`, or the same two tables |
 | Rails, Django, Alembic, Knex | the tool runs in the service's image | the tool's own history table |
+
+Without a production database, your copy starts empty, so it has no history. Antifailure
+then applies the migrations that your base branch already has first, and tests only the
+ones your change adds. The report says how many it left out. An old migration that you
+edited or renamed counts as new, and so does every one after it. If the base branch cannot
+be read, all of them count as new. With a production database, everything that has not run
+there is tested.
 
 Monorepos work too. If there are several candidates, the one inside a service's `path`
 wins, and then the one nearest the root. If you apply SQL files with your own script, set
@@ -234,9 +265,10 @@ These directories are never searched: `node_modules`, `vendor`, `examples`,
 
 For Rails, Django, Alembic and Knex, Antifailure runs the service's `migrate` command
 inside the service's image. The connection string is in the variable that
-`database.url_env` names. That container can reach the database and nothing else, so a
-migration that calls the internet fails. Timing each statement here needs a superuser,
-and the report says when it is missing.
+`database.url_env` names. With the Docker provider, that container can reach only the
+database. With a hosted database it can also reach the internet. Statement times for these
+tools are only in `af insights -o json`, only for schema changes, and need a superuser. The
+text report says that nothing is pending.
 
 Related: [verdicts](/docs/concepts/verdicts),
 [masked copies](/docs/concepts/goldens), [load testing](/docs/concepts/load),

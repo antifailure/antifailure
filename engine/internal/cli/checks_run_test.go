@@ -222,12 +222,20 @@ func TestCheckDetailText_TheTerminalReadsTheSameTailAsBefore(t *testing.T) {
 	require.Equal(t, "exited 1, expected 0:\n"+strings.Join(lines[5:], "\n"), checkDetailText(long),
 		"only the last twenty lines are shown")
 
+	named := check.Result{Name: "unit", Verdict: check.VerdictFail, Detail: "exited 1, expected 0", ExitCode: 1,
+		Output: strings.Join(lines, "\n"), Failures: "FAILED adds\n  2 is not 3"}
+	require.Equal(t, "exited 1, expected 0:\nFAILED adds\n  2 is not 3", checkDetailText(named),
+		"a suite that names its failing test shows that and not the end of its output")
+
 	noOutput := check.Result{Name: "lint", Verdict: check.VerdictFail, Detail: "exited 1, expected 0", ExitCode: 1}
 	require.Equal(t, "exited 1, expected 0", checkDetailText(noOutput), "no output, no colon")
 
 	timedOut := check.Result{Name: "e2e", Verdict: check.VerdictFail,
 		Detail: "timed out after 5m0s; the command and everything it started were stopped", Output: "partial"}
 	require.Equal(t, timedOut.Detail, checkDetailText(timedOut), "a timeout shows its reason alone")
+
+	timedOut.Failures = "FAILED adds"
+	require.Equal(t, timedOut.Detail+":\nFAILED adds", checkDetailText(timedOut), "a timeout names what had failed by then")
 
 	blocked := check.Result{Name: "types", Verdict: check.VerdictBlocked, Detail: "command not found on PATH: tsc", Output: "x"}
 	require.Equal(t, blocked.Detail, checkDetailText(blocked), "a blocked check shows its reason alone")

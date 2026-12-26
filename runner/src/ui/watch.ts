@@ -10,6 +10,13 @@ import type { Reading, UIObservation } from './types.ts';
 
 const HYDRATION = /hydrat(?:ion|ing|ed)[^\n]{0,80}(?:fail|mismatch|error|did ?n[o']t match|text content)|(?:fail|mismatch|error)[^\n]{0,60}hydrat|text content does not match server|Minified React error #(?:418|419|421|422|423|425)\b/i;
 
+/** MACHINE is a file the browser dropped because the network of the machine it
+ *  runs on changed, as it does whenever another job starts or stops a container.
+ *  The application did nothing, and its next visitor gets the file. */
+const MACHINE = /ERR_(?:NETWORK_CHANGED|INTERNET_DISCONNECTED)/;
+/** BROKEN_BY_IT are the findings that a page without its file brings about. */
+const BROKEN_BY_IT: ReadonlySet<string> = new Set(['uncaught_error', 'hydration_mismatch', 'script_failed']);
+
 export class Watch {
   readonly #pw: PWPage;
   #found: UIObservation[] = [];
@@ -19,6 +26,12 @@ export class Watch {
   #seen = new Set<string>();
   readonly #asked = new Map<string, number[]>();
   #stormed = false;
+  /** Which load of a document each finding belongs to, and the loads in which
+   *  this machine dropped one of the page's own files. */
+  #load = 0;
+  readonly #loadOf = new WeakMap<UIObservation, number>();
+  readonly #dropped = new Set<number>();
+  readonly #unsaid: string[] = [];
 
   private constructor(pw: PWPage) { this.#pw = pw; }
 
@@ -51,6 +64,7 @@ export class Watch {
       } catch { /* A browser without the entry type measures no shift. */ }
     });
     pw.on('request', (r) => {
+      if (r.isNavigationRequest() && r.frame() === pw.mainFrame()) w.#load++;
       if (w.#injecting) w.#ours.add(r); else w.#count(r);
     });
     pw.on('pageerror', (e) => w.#error(e.message, e.stack));
@@ -75,7 +89,12 @@ export class Watch {
       const type = q.resourceType();
       // An aborted request is a page that moved on, not a file that is missing.
       if (w.#ours.has(q) || !w.#sameOrigin(q) || /ERR_ABORTED/.test(q.failure()?.errorText ?? '')) return;
-      if (type === 'script' || type === 'stylesheet') w.#asset(q, q.failure()?.errorText ?? 'failed to load');
+      if (type !== 'script' && type !== 'stylesheet') return;
+      if (MACHINE.test(q.failure()?.errorText ?? '')) {
+        w.#dropped.add(w.#load); w.#unsaid.push(`${path(w.#where(q))} lost its ${type} ${path(q.url())}`);
+        return;
+      }
+      w.#asset(q, q.failure()?.errorText ?? 'failed to load');
     });
     return w;
   }
@@ -88,9 +107,18 @@ export class Watch {
       s.__afShift = 0; s.__afShifted = '';
       return out;
     }).catch(() => undefined);
-    const out = this.#found;
+    // A page without one of its files throws and moves because of that, so those
+    // findings go with it. An answer of 500 is the server's own and stays.
+    const missing = this.#unsaid.splice(0).map((what) => `The network of this machine changed while a page was loading, so what broke on that visit was not judged: ${what}.`);
+    const out = this.#found.filter((o) => {
+      if (!this.#dropped.has(this.#loadOf.get(o) ?? -1) || !BROKEN_BY_IT.has(o.kind)) return true;
+      this.#seen.delete(`${o.kind}|${o.url}|${o.control}`);
+      return false;
+    });
+    const whole = !this.#dropped.has(this.#load);
+    for (const n of this.#dropped) if (n !== this.#load) this.#dropped.delete(n);
     this.#found = [];
-    if (shift && shift.value > 0.1 && !this.#injecting) {
+    if (shift && shift.value > 0.1 && !this.#injecting && whole) {
       out.push({
         kind: 'layout_shift', severity: shift.value > 0.25 ? 'defect' : 'advice', url: this.#pw.url(), confidence: 'high',
         ...(shift.what ? { control: shift.what } : {}),
@@ -98,7 +126,8 @@ export class Watch {
         fix: 'Reserve the space for what arrives late.', measured: { shift: Math.round(shift.value * 100) / 100 },
       });
     }
-    return { observations: out, missing: shift ? [] : [`Layout shift was not measured on ${this.#pw.url()}: the page was gone.`] };
+    if (!shift) missing.push(`Layout shift was not measured on ${this.#pw.url()}: the page was gone.`);
+    return { observations: out, missing };
   }
 
   /** listen stays with a page that keeps asking the same thing until it has
@@ -158,6 +187,7 @@ export class Watch {
     const key = `${o.kind}|${o.url}|${o.control}`;
     if (this.#seen.has(key)) return;
     this.#seen.add(key);
+    this.#loadOf.set(o, this.#load);
     this.#found.push(o);
   }
 }

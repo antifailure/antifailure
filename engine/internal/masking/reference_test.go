@@ -59,7 +59,7 @@ func transformTable() string {
 // Generated for the same reason the table is, and for a while it was not. The
 // sentence claimed int_fpe and string_fpe preserve uniqueness and left out
 // preserve, while the table two lines above it, built from the same registry,
-// said the opposite about all three. It sits directly under the AF-MSK-007
+// said the opposite about all three. It sits directly under the uniqueness
 // example, so somebody whose golden refresh had just failed on a unique index
 // was being told by the reference page to choose one of the two transforms
 // that would fail it again.
@@ -183,12 +183,12 @@ func TestTheUniquenessSentenceAgreesWithTheTable(t *testing.T) {
 		named := strings.Contains(sentence, "`"+name+"`")
 		if tr.PreservesUniqueness() {
 			require.True(t, named,
-				"%s preserves uniqueness and the sentence under AF-MSK-007 does not name it, "+
+				"%s preserves uniqueness and the sentence under the uniqueness example does not name it, "+
 					"so a reader choosing a transform for a unique column will not consider it", name)
 			continue
 		}
 		require.False(t, named,
-			"the sentence under AF-MSK-007 names %s as preserving uniqueness and it does not. "+
+			"the sentence under the uniqueness example names %s as preserving uniqueness and it does not. "+
 				"That sentence is what somebody reads after a golden refresh failed on a unique "+
 				"index, so it would send them straight back into the same failure", name)
 	}

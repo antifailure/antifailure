@@ -21,14 +21,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/model"
 	"github.com/antifailure/antifailure/engine/pkg/airgap"
+	"github.com/antifailure/antifailure/engine/pkg/secret"
 )
 
 // reviewTimeout is how long one review call may take. A review reads a whole
@@ -94,7 +97,7 @@ func (c *ProviderClient) Complete(ctx context.Context, system, user string) (str
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("the code reviewer could not reach the model: %s",
-			c.redact(err.Error()))
+			c.redact(transportText(err)))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -182,6 +185,22 @@ func (c *ProviderClient) extractText(payload []byte) (string, bool) {
 		return "", false
 	}
 	return out.Choices[0].Message.Content, true
+}
+
+// transportText is a transport error as it may be written into a run note.
+//
+// net/http quotes the address it could not reach in the error it returns. It
+// replaces a password in that address and leaves a user name alone, and a
+// gateway token written as https://TOKEN@host is a user name. A run note is
+// written into the report and the pull request comment, so the address is put
+// back with everything before the host masked, and what the transport said was
+// wrong with it is kept.
+func transportText(err error) string {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return fmt.Sprintf("%s %q: %v", ue.Op, secret.RedactURL(ue.URL), ue.Err)
+	}
+	return err.Error()
 }
 
 // redact removes the key from text on its way into an error, the same guard the

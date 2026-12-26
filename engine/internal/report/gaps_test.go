@@ -57,6 +57,9 @@ func TestEveryGapHasARow(t *testing.T) {
 			r.Findings = []Finding{{Rule: "chaos.integrity.checksums_off", Level: LevelWarn, Title: "Checksums are off."}}
 		}), "1 warning"},
 		{gapRoutes, ready, with(func(r *Run) { r.Coverage = &coverage.Report{Total: 5, Exercised: 2} }), "**Normal limits:** 3 of 5 routes were not opened"},
+		{gapAccess, ready, with(func(r *Run) {
+			r.AccessNotTested = &AccessNotTested{Block: "security:\n  access:\n"}
+		}), "**Normal limits:** access between users was not tested"},
 	}
 	covered := map[gapKind]bool{}
 	for _, row := range rows {
@@ -109,18 +112,28 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"the base and this change are the same commit, so the side-effect comparison", "../cli/security.go", "the base and this change are the same commit"},
 		{"every lock timing here was measured against this branch's own row counts, and", "../insights/volume.go", "every lock timing here was measured against this branch's own row counts"},
 		{"the AccessExclusiveLock held on public.orders for 3.1s could not be put against production's row count, because", "../insights/volume.go", "the %s held on %s for %s could not be put against production's "},
+		{"27 old migrations were left out: the base branch", "../insights/shipped.go", "%d old %s left out: "},
+		{"every migration counts as new on this empty copy, because the base branch could not be read: git", "../insights/shipped.go", "every migration counts as new on this empty copy, because the base branch could not be read: "},
 		{"no ledger table was found on the branch under a or b, so", "../insights/rehearsal.go", "no ledger table was found on the branch under "},
 		{"Rails migrations are Ruby and only", "../insights/migrations.go", "Rails migrations are Ruby"},
 		{"Django migrations are Python and only", "../insights/migrations.go", "Django migrations are Python"},
 		{"Alembic revisions are Python, so", "../insights/migrations.go", "Alembic revisions are Python"},
 		{"Knex migrations are JavaScript, so", "../insights/migrations.go", "Knex migrations are JavaScript"},
+		{"the previous release was not run on the migrated database: these migrations only add things", "../env/insights.go", "these migrations only add things"},
+		{"the previous release was not run on the migrated database: the previous release already has every migration", "../gate/migration.go", "the previous release was not run on the migrated database: "},
+		{"the previous release works on the migrated database, and these workflows gave no answer there: pay", "../gate/migration.go", "the previous release works on the migrated database, and these workflows gave no answer there: "},
 		{"turned off in the manifest: the plan diff", "../gate/migration.go", "turned off in the manifest: "},
 		{"the database checks did not run, because insights.enabled is false", "../cli/ci.go", "the database checks did not run, because insights.enabled is false"},
 		{"the plan diff had nothing to compare: migration rehearsal is off, so", "../insights/run.go", "the plan diff had nothing to compare: migration rehearsal is off"},
 		{"the migrations were not rehearsed, because --no-rehearsal was given", "../env/insights.go", "the migrations were not rehearsed, because --no-rehearsal was given"},
 		{"code review skipped: no model key configured. Set one", "../cli/review.go", "code review skipped: no model key configured"},
 		{`the authz security family was not run: this edition does not license "x".`, "../cli/security.go", "the %s security family was not run: this edition does not license "},
-		{"Interface: 20 screens, 108 flows", "../uiinspect/uiinspect.go", "Interface: %d screens, "},
+		{"Interface: 20 screens, 108 flows", "../uiinspect/uiinspect.go", "%s: %d screens, "},
+		{"Interface of my-site: 20 screens, 108 flows", "../uiinspect/uiinspect.go", `"Interface of " + r.Service`},
+		{"The pages of site were not opened: the change does not reach it.", "../uiinspect/apps.go", `"the change does not reach it"`},
+		{"The pages of site were not opened: every changed file belongs elsewhere or is in no image.", "../uiinspect/apps.go", `"every changed file belongs elsewhere or is in no image"`},
+		{"The pages of site were not opened: no page of it could be listed, and its address answers with data.", "../uiinspect/apps.go", `"no page of it could be listed, and its address answers with data"`},
+		{"The pages of site were not opened: no page of it was found in the code.", "../env/ui_apps.go", "The pages of %s were not opened: %s."},
 		{"Interface: / answers with application/json rather than a page, so there is no interface to inspect.", "../../../runner/src/ui/inspect.ts", "rather than a page, so there is no interface to inspect."},
 		{"personalities: 4 built in used across the run", "../env/test.go", "personalities: %d built in used"},
 		{"load ran at the same time as the agents, so its latency", "../cli/ciload.go", "load ran at the same time as the agents, "},
@@ -128,8 +141,14 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"the run's recordings stayed on this machine: this organization", "../env/evidence.go", "the run's recordings stayed on this machine"},
 		{"the trace for sign-in was not uploaded: refused", "../env/evidence.go", "the %s for %s was not uploaded: "},
 		{"the remaining recordings were not sent, because", "../env/evidence.go", "the remaining recordings were not sent, "},
+		{"these services run a published image, and nothing here says that this repository makes it: mail (axllent/mailpit:1)", "../env/notbuilt.go", "these services run a published image, and nothing here says that this repository makes it: "},
+		{"uploaded 57 recording(s) for 19 workflow(s), 41 MB, to the control plane", "../env/evidence.go", "uploaded %d recording(s) for %d workflow(s), "},
+		{"the remaining recordings were not uploaded: This organization keeps at most 256 MiB of artifacts", "../env/evidence.go", "the remaining recordings were not uploaded: "},
+		{"the run's recordings were not uploaded: its artifacts directory could not be read", "../env/evidence.go", "the run's recordings were not uploaded: "},
 		{"the drafted manifest assumed db: postgres", "../cli/draft.go", "the drafted manifest assumed "},
 		{"drafted checks, no environment will be brought up: the", "../cli/draft.go", "drafted checks, no environment will be brought up"},
+		{"Keys marked as made up for a test: 2, at a.ts:1", "../credentials/credentials.go", "Keys marked as made up for a test: "},
+		{"Git LFS pointers read: 3. The files", "../credentials/credentials.go", "Git LFS pointers read: "},
 		{"the side-effect base environment is still up; run", "../cli/security.go", "the side-effect base environment is still up"},
 	}
 	used := map[int]bool{}
@@ -152,21 +171,50 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 
 	for _, note := range []string{
 		"a note nobody has sorted",
+		"two migrations have the same version: V5__a.sql and V5__b.sql are both 5",
+		"the previous release was not run on the migrated database: the image would not build",
 		"the security access probe could not run, so the authenticated authorization differential was not exercised: x",
 		"the security router could not read the change, so no security check ran: x",
 		"the authz security family could not complete, so it reached no verdict: x",
 		"the interface was not inspected: x",
+		"part of the interface was not inspected: api: x",
+		"Interface of site: The inspection stopped: the browser closed 0 defects and 0 smaller things in 0 states",
+		"Interface of site: The inspection stopped: 20 screens, 4 flows",
+		"Interface of site: / answers with application/json rather than a page, so there is no interface to inspect.",
+		"The pages of site were not opened: something else.",
+		"The pages of site were not opened: x: the change does not reach it. Or so",
 		"Interface: The inspection stopped: the browser closed 0 defects and 0 smaller things in 0 states",
 		"the database checks did not run: connection refused",
 		"the baseline at x could not be read, so queries and plans are not compared",
 		"3 columns could not be read back: a, b, c",
 		"load.thresholds sets p95_increase and no route had a baseline to compare against",
+		"The change could not be read, so every key marked as made up for a test has to be looked at: x",
+		"the search for leaked keys did not finish: context canceled",
 		// An error's own words cannot excuse the check that failed.
 		"the faults were not injected: no baseline, so query counts are not compared",
 		"the interface was not inspected: Interface: 20 screens, 4 flows",
 	} {
 		require.Equal(t, gapNote, noteKind(note), note)
 	}
+}
+
+// The two notes of the leaked key check are true of a healthy run. The same check
+// when it could not do its work is not, with or without those notes beside it.
+func TestALeakedKeyCheckThatCouldNotLookIsNotReady(t *testing.T) {
+	t.Parallel()
+	marked := "Keys marked as made up for a test: 2, at a.ts:1, b.ts:2."
+	pointers := "Git LFS pointers read: 3. The files they stand for are not in git, so this check does not apply to them."
+	healthy := func(r *Run) { r.Notes = []string{marked, pointers} }
+	require.Equal(t, ready, with(healthy).readiness())
+
+	require.Equal(t, couldNotTell, with(func(r *Run) {
+		healthy(r)
+		r.Findings = []Finding{{Rule: "security.secret_exposure.not_checked", Level: LevelWarn, Title: "Some files were not checked for leaked keys."}}
+	}).readiness(), "a file that could not be read")
+	require.Equal(t, couldNotTell, with(func(r *Run) {
+		healthy(r)
+		r.Notes = append(r.Notes, "The change could not be read, so every key marked as made up for a test has to be looked at: no base")
+	}).readiness(), "a diff that could not be read")
 }
 
 // The sentence under the answer, the line of counts and the fold all say how many
@@ -301,10 +349,63 @@ func TestTheInterfaceNoteIsEscapedOnce(t *testing.T) {
 	t.Parallel()
 	src, err := os.ReadFile("../cli/ciinterface.go")
 	require.NoError(t, err)
-	require.Contains(t, string(src), "report.AsText(e.Redactor.String(uiinspect.Summary(", "the note arrives another way now")
+	require.Contains(t, string(src), "report.AsText(e.Redactor.String(s))", "the note arrives another way now")
 
-	summary := "Interface: 2 screens, 1 flows and 0 longer walks. Never reached: /a_b, /<b>, /@octocat, /[id], /a&b."
-	line := "- " + AsText(summary) + "\n"
-	require.Contains(t, with(func(r *Run) { r.Notes = []string{AsText(summary)} }).Markdown(), line)
-	require.Contains(t, with(func(r *Run) { r.Notes = []string{summary} }).Markdown(), line, "and one that was not escaped is")
+	for _, name := range []string{"Interface", "Interface of my_site"} {
+		summary := name + ": 2 screens, 1 flows and 0 longer walks. Never reached: /a_b, /<b>, /@octocat, /[id], /a&b, https://x.test, www.x.test."
+		line := "- " + AsText(summary) + "\n"
+		require.Contains(t, with(func(r *Run) { r.Notes = []string{AsText(summary)} }).Markdown(), line)
+		require.Contains(t, with(func(r *Run) { r.Notes = []string{summary} }).Markdown(), line, "and one that was not escaped is")
+	}
+}
+
+// A run never opens a second web service for its share of routes, so naming the one it
+// left out is a normal limit and not a check that did not run.
+func TestAServiceLeftOutOfTheShareIsNoGap(t *testing.T) {
+	t.Parallel()
+	const note = "The 3 routes of site are not counted, because the workflows open shop"
+	r := with(func(r *Run) {
+		r.Coverage = &coverage.Report{Total: 1, Exercised: 1, Ratio: 1, Notes: []string{note}}
+	})
+	require.Contains(t, r.Markdown(), note)
+	for _, g := range r.gaps() {
+		require.True(t, g.expected(), "%+v", g)
+	}
+}
+
+// A project that asked for a share and got none has not been told that it passed.
+func TestAMinimumWithNothingToMeasureIsNoPass(t *testing.T) {
+	t.Parallel()
+	policy := Policy{Coverage: LevelFail, CoverageMinRatio: 0.8}
+	run := func(c *coverage.Report, p Policy) string {
+		return with(func(r *Run) {
+			r.Coverage, r.Findings, r.Unfinished = c, CoverageFindings(c, p), CoverageUnfinished(c, p)
+		}).Markdown()
+	}
+	none := &coverage.Report{Notes: []string{"no route was found in the service the workflows open, so no coverage ratio can be stated"}}
+	body := run(none, policy)
+	require.Contains(t, body, "Could not tell if this is ready to merge")
+	require.Contains(t, body, "The minimum share of routes (80%) could not be checked")
+	for name, ready := range map[string]string{
+		"nobody asked for one": run(none, Policy{Coverage: LevelFail}),
+		"it is turned off":     run(none, Policy{Coverage: LevelIgnore, CoverageMinRatio: 0.8}),
+		"it is met":            run(&coverage.Report{Total: 1, Exercised: 1, Ratio: 1}, policy),
+		"no coverage was made": run(nil, policy),
+	} {
+		require.Contains(t, ready, "### Antifailure: Ready to merge", name)
+	}
+}
+
+// The one line every run with stored recordings carries. While nobody had sorted it,
+// no such run could say ready to merge, however well it went.
+func TestARunWhoseRecordingsWereStoredCanBeReady(t *testing.T) {
+	for _, note := range []string{
+		"uploaded 3 recording(s) for 1 workflow(s), 2.1 MB, to the control plane; the run's page in the console shows them",
+		"the remaining recordings were not uploaded: This organization keeps at most 256 MiB of artifacts and holds 256 MiB.",
+	} {
+		run := Run{Declared: 1, Workflows: []Workflow{{Name: "buy", Verdict: VerdictPass}}}
+		require.Contains(t, run.Markdown(), "Ready to merge")
+		run.Notes = []string{note}
+		require.Contains(t, run.Markdown(), "Ready to merge", note)
+	}
 }

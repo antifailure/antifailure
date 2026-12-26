@@ -555,3 +555,33 @@ func TestAnalyze_SaysSoWhenTheEgressPolicyWillNotCompile(t *testing.T) {
 			"no host can have been decided, because there was nothing to decide with")
 	}
 }
+
+// A library with a unit suite was told "No check will run" on the line before
+// its tests ran.
+func TestHeadline_CountsTheProjectsOwnChecks(t *testing.T) {
+	code := []change.File{{Path: "lib/add.js", Status: change.StatusModified}}
+	lib := &schema.Manifest{Name: "lib", Checks: []schema.Check{{Name: "unit", Command: "true"}}}
+	one := change.Analyze(change.Options{Manifest: lib, Files: code})
+	assert.Equal(t, []string{"unit"}, one.OwnChecks)
+	assert.Contains(t, one.Headline(), "1 check will run, and 3 more are selected and not configured.")
+	assert.Contains(t, one.Markdown(), "**The project's own check.** `unit` runs as well.")
+	assert.Regexp(t, `run\s+unit\s+the project's own check`, one.Explain())
+
+	lib.Checks = append(lib.Checks, schema.Check{Name: "lint", Command: "true"})
+	two := change.Analyze(change.Options{Manifest: lib, Files: code})
+	assert.Contains(t, two.Headline(), "2 checks will run, and")
+	assert.Contains(t, two.Markdown(), "**The project's own checks.** `unit` and `lint` run as well.")
+
+	// Beside services and workflows they are counted together.
+	both := billingManifest()
+	before := change.Analyze(change.Options{Manifest: both, Files: []change.File{{Path: "api/billing.ts"}}})
+	both.Checks = lib.Checks
+	after := change.Analyze(change.Options{Manifest: both, Files: []change.File{{Path: "api/billing.ts"}}})
+	assert.NotEqual(t, before.Headline(), after.Headline())
+	assert.Len(t, after.OwnChecks, 2)
+
+	// af ci answers a change of prose alone without running anything.
+	prose := change.Analyze(change.Options{Manifest: lib, Files: []change.File{{Path: "README.md", Status: change.StatusModified}}})
+	assert.Empty(t, prose.OwnChecks)
+	assert.Contains(t, prose.Headline(), "No check will run.")
+}

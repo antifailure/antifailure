@@ -137,7 +137,11 @@ type containmentDoc struct {
 	Substituted int `json:"credential_substituted"`
 	// Unsubstituted is the count this tool exists to report.
 	Unsubstituted int `json:"sandbox_credential_not_substituted"`
-	HostOnly      int `json:"decided_on_host_only"`
+	// FromPages is how many of those a page in the test browser sent, and Unknown is
+	// how many of a page's calls went through a connection nobody read.
+	FromPages int `json:"sandbox_credential_sent_by_a_page"`
+	Unknown   int `json:"page_calls_credential_unknown"`
+	HostOnly  int `json:"decided_on_host_only"`
 	// Stream and StreamHosts are the connections nothing looked inside,
 	// because they were not HTTP. Reported separately from host_only, which
 	// they are always part of, because host_only says a path was not seen and
@@ -250,6 +254,10 @@ func inspectEgress(
 	if f := egress.Finding(egress.Summarise(decisions), p.Gate); f != nil {
 		findings = append(findings, *f)
 	}
+	for i := range findings {
+		// The application chose which hosts it calls.
+		findings[i].Where, _ = safeIdentifierList(findings[i].Where)
+	}
 	out.Findings = boundFindings(findings)
 	out.Metrics = egressMetrics(c)
 
@@ -328,6 +336,7 @@ func describeContainment(c egress.Containment) containmentDoc {
 		Decisions: c.Total, Allowed: c.Allowed, Refused: c.Refused,
 		Captured: c.Captured, Mocked: c.Mocked, Sandbox: c.Sandbox,
 		Substituted: c.Substituted, Unsubstituted: c.SandboxUnsubstituted,
+		FromPages: c.BrowserUnsubstituted, Unknown: c.BrowserUnknown,
 		HostOnly: c.HostOnly, Stream: c.Stream, StreamHosts: c.StreamHosts,
 		RateLimited: c.RateLimited, HeldMs: c.WaitedMs,
 		HostsTotal: len(c.Hosts),
@@ -384,6 +393,12 @@ func egressSummary(c egress.Containment, fail, warn, read int) string {
 		fmt.Fprintf(&b, "All %d sandbox calls had the credential replaced on the way out. ",
 			c.Sandbox)
 	}
+	if c.BrowserUnsubstituted > 0 {
+		fmt.Fprintf(&b, "%d of those came from a page in the test browser. ", c.BrowserUnsubstituted)
+	}
+	if c.BrowserUnknown > 0 {
+		fmt.Fprintf(&b, "For %d sandbox calls of a page's it could not be seen whether they carried a credential. ", c.BrowserUnknown)
+	}
 	if c.HostOnly > 0 {
 		fmt.Fprintf(&b,
 			"%d decisions were made on the host alone, without seeing the path or method, "+
@@ -433,10 +448,16 @@ func runProbes(eng *policy.Engine, args map[string]any) ([]probeResultDoc, *Faul
 
 		req, err := policy.ParseRequest(method, rawURL)
 		if err != nil {
+			// Redacted, because the probe echoed is the one that did not
+			// parse, and a URL an agent was given is where a token turns up.
+			// The method is echoed only when it is one: in its place is most
+			// often the URL, given in the wrong field, and it was echoed whole.
+			echo := secret.RedactURL(rawURL)
+			if m, mErr := policy.ParseMethod(method, rawURL); mErr == nil {
+				echo = m + " " + echo
+			}
 			out = append(out, probeResultDoc{
-				// Redacted, because the probe echoed is the one that did not
-				// parse, and a URL an agent was given is where a token turns up.
-				Request: clip(strings.ToUpper(method)+" "+secret.RedactURL(rawURL), 200),
+				Request: clip(echo, 200),
 				Error:   "This is not a request the policy can be asked about.",
 			})
 			continue

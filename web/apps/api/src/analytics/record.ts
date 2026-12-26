@@ -31,6 +31,7 @@ import { createHmac, randomUUID } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import type { Db, Pool } from '@antifailure/db'
 import type { Clock } from '../clock.ts'
+import { providerCodeOf } from '../failures.ts'
 import {
   CATALOG,
   isEventName,
@@ -407,6 +408,17 @@ function check(event: AnalyticsEvent): Rejection | null {
     return { reason: 'bad_envelope', detail: `${event.name} carries an event id of a length the column cannot hold.` }
   }
 
+  // The one value in the row that no catalog entry vets, and from the site
+  // beacon it comes from outside. Postgres refuses a NUL in a text value
+  // (22021), so an id carrying one is refused here as a rejection, before any
+  // statement, and the `failed` series keeps meaning only that a producer or
+  // the database has broken. Control characters as a class rather than NUL
+  // alone, because no producer's identifier holds one, and an id kept to one
+  // line stays one line in any log that prints it.
+  if (event.eventId !== undefined && /[\u0000-\u001f\u007f]/.test(event.eventId)) {
+    return { reason: 'bad_envelope', detail: `${event.name} carries an event id with a control character in it.` }
+  }
+
   const hasOrg = Boolean(event.orgId)
   if (spec.organization === 'required' && !hasOrg) {
     return {
@@ -448,7 +460,27 @@ function safeName(name: string): string {
  * console.error rather than nothing, because a counter says how many and never
  * says why. The error is logged and the event is not, so a failure that is
  * caused by the row cannot put the row in a log.
+ *
+ * THE CLASS AND THE DRIVER'S CODE, AND NOT THE MESSAGE, which is what makes
+ * that last sentence true. It logged `err.message`, and drizzle writes a query
+ * failure as "Failed query: <the whole statement>" with every bound parameter
+ * after it. So the message WAS the row: the event id exactly as the sender
+ * typed it, the surrogates and the payload, whatever the statement failed on.
+ * From the site beacon the id comes from outside, so keeping every value of
+ * the row out of the line keeps each line of the control plane's log one the
+ * control plane wrote. The SQLSTATE is what tells a revoked grant from a
+ * full disk, and neither it nor a class name carries a value. The same choice
+ * app.onError in server.ts makes, for the same reason.
+ *
+ * The class comes off the cause, one level down, because drizzle's
+ * DrizzleQueryError never sets a name of its own and the server's error is
+ * its cause, so the outer name is "Error" on every line and says nothing. The
+ * code is walked from the top, which is what providerCodeOf is for.
  */
 function reportFailure(err: unknown): void {
-  console.error('analytics insert failed', err instanceof Error ? err.message : String(err))
+  const cause = err instanceof Error && err.cause instanceof Error ? err.cause : err
+  console.error('analytics insert failed', {
+    type: cause instanceof Error ? cause.name : typeof cause,
+    code: providerCodeOf(err),
+  })
 }

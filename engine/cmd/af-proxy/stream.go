@@ -109,6 +109,11 @@ func (p *proxy) serveStream(proto schema.StreamProtocol) func(net.Conn) {
 			return
 		}
 
+		sni, _, _, ok := p.sentHost(sni, proto.Port, true, http.MethodConnect, "stream")
+		if !ok {
+			return
+		}
+
 		// Inside the environment, so not egress, for the same reason as every
 		// other path. A datastore declared in the manifest is reached by name
 		// and the resolver already sends it to the real container, so nothing

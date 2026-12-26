@@ -67,7 +67,7 @@ const DIGITS6 = /^\d{6,}$/;
  *  non-alphanumeric characters are stripped first, so a value wrapped in
  *  brackets or quotes is still minted, and a route word wrapped in them is still
  *  a route word. */
-function looksMinted(text: string): boolean {
+export function looksMinted(text: string): boolean {
   const decoded = decodeSegment(text);
   return [text, trimNonAlnum(text), decoded, trimNonAlnum(decoded)].some((form) => mintedShape(form));
 }
@@ -78,6 +78,19 @@ function looksMinted(text: string): boolean {
 function mintedShape(text: string): boolean {
   if (UUID.test(text) || HEX16.test(text) || JWT.test(text) || DIGITS6.test(text)) return true;
   return text.length >= 20 && /[A-Za-z]/.test(text) && /\d/.test(text);
+}
+
+/** namesSomebody is an at sign, written or escaped. It is in an email address and
+ *  in the handles people go by, and in no word a route is made of. An address
+ *  that is itself a part of another is escaped twice. It must agree with
+ *  namesSomebody in engine/internal/urlshape. */
+function namesSomebody(text: string): boolean {
+  let now = text;
+  for (let i = 0; i < 3; i++) {
+    if (now.includes('@') || now.includes('%40')) return true;
+    now = decodeSegment(now);
+  }
+  return false;
 }
 
 /** trimNonAlnum strips leading and trailing characters that are not ASCII
@@ -145,7 +158,7 @@ function stripTrailing(secret: string): string {
  *  is checked both as written and decoded, so a secret that was escaped into a
  *  path still matches. Each secret is also tried with its trailing punctuation
  *  removed, if at least MIN_SECRET characters remain. */
-function containsSecret(text: string, secrets: readonly string[]): boolean {
+export function containsSecret(text: string, secrets: readonly string[]): boolean {
   const haystacks = secretHaystacks(text);
   for (const secret of secrets) {
     for (const candidate of [secret, stripTrailing(secret)]) {
@@ -225,7 +238,7 @@ export function reduceURL(raw: string, secrets: readonly string[]): string {
   const path = u.pathname
     .split('/')
     .map((segment) =>
-      looksMinted(segment) || containsSecret(segment, secrets) || containsRedacted(segment) ? ':token' : segment
+      looksMinted(segment) || containsSecret(segment, secrets) || containsRedacted(segment) || namesSomebody(segment) ? ':token' : segment
     )
     .join('/');
 
@@ -234,7 +247,7 @@ export function reduceURL(raw: string, secrets: readonly string[]): string {
   for (const name of [...u.searchParams.keys()]) {
     if (name === '') continue;
     const rendered =
-      looksMinted(name) || containsSecret(name, secrets) || containsRedacted(name)
+      looksMinted(name) || containsSecret(name, secrets) || containsRedacted(name) || namesSomebody(name)
         ? ':token'
         : encodeURIComponent(name);
     if (seen.has(rendered)) continue;
@@ -301,6 +314,32 @@ export function scrubReported(text: string, secrets: readonly string[]): string 
   const literal = removeSecrets(text, secrets);
   const reduced = scrubTokens(literal, secrets);
   return removeSecrets(reduced, secrets);
+}
+
+/** hideCut takes out the beginning of a secret that was cut short. What a page
+ *  says is clipped where it is read, and a clip that falls inside a password
+ *  leaves a part of it that is no longer the password anybody looks for. */
+export function hideCut(text: string, secrets: readonly string[]): string {
+  let out = text;
+  for (const s of secrets) for (let n = s.length - 1; n >= Math.max(4, Math.ceil(s.length / 3)); n--) out = out.replaceAll(s.slice(0, n), '[redacted]');
+  return out;
+}
+
+/** hideQuoted does the same for a sentence that quotes a page: runs of space are
+ *  one there, so a secret with two spaces or a line break in it reads otherwise,
+ *  and a quote that begins with "..." has lost its beginning. */
+export function hideQuoted(text: string, secrets: readonly string[]): string {
+  let out = text;
+  for (const secret of secrets) {
+    const s = secret.trim().replace(/\s+/g, ' ');
+    if (s.length < 4) continue;
+    out = hideCut(out.replaceAll(s, '[redacted]'), [s]);
+    for (let n = s.length - 1; n >= Math.max(4, Math.ceil(s.length / 3)); n--) {
+      const end = s.slice(-n).trimStart();
+      out = out.replaceAll(`...${end}`, '...[redacted]').replaceAll(`... ${end}`, '...[redacted]');
+    }
+  }
+  return out;
 }
 
 /** trailingChars are the characters a URL-looking token may end with without

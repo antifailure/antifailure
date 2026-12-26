@@ -775,7 +775,7 @@ func TestFind_ReportsAF_MAN_001WhenThereIsNone(t *testing.T) {
 	var coded *aferrors.Error
 	require.ErrorAs(t, err, &coded)
 	require.Contains(t, coded.Message(), "No antifailure.yaml was found")
-	require.Contains(t, coded.NextStep(), "af init")
+	require.Contains(t, coded.NextStep(), "af setup")
 }
 
 func TestLoad_ReadsFromDisk(t *testing.T) {

@@ -15,6 +15,10 @@ printed text.
 decides whether it passed. A project with nothing but checks brings no
 environment up, so there is no Docker, no database and nothing to tear down.
 
+When a test suite fails, the report names the tests that broke and shows their
+messages. A suite that exits without an error but says it ran no tests is
+reported as blocked, because it proved nothing.
+
 ## A Go library
 
 ```yaml
@@ -64,11 +68,15 @@ checks:
 
 A check runs the one program it names. When that program is `npm`, `pnpm`,
 `yarn` or `bun` and the run is in CI, the packages your lockfile names are
-installed first if they are missing. On your own machine nothing is installed,
-and the report tells you which command to run. For any other language, install
-what the tests need in the workflow before `af ci`. Packages from a private
-registry also have to be installed there, because a check is not given your
-registry's token.
+installed first if they are missing. When it is `pytest`, they come from
+`uv.lock`, `poetry.lock`, `Pipfile.lock` or your requirements files, and go into
+a virtual environment outside your checkout. If the machine has no uv, poetry or
+pipenv, Antifailure fetches uv 0.13.17, poetry 2.5.3 or pipenv 2026.13.1. A tool
+that is already there is used as it is. On your own machine nothing is
+installed, and the report tells you which command to run. For any other program,
+install what the tests need in the workflow before `af ci`. Packages from a
+private registry also have to be installed there, because a check is not given
+your registry's token.
 
 A check without `service` runs on the machine that runs Antifailure, as the same
 user. It is not handed the credentials the run uses, but it could read them out

@@ -38,9 +38,8 @@ const FileName = "state.db"
 
 // DB is an open state store.
 type DB struct {
-	db          *sql.DB
-	path        string
-	rebuiltFrom string
+	db   *sql.DB
+	path string
 	// closed makes Close idempotent without clearing db.
 	//
 	// Clearing the handle would be tidier, and it would also turn every later
@@ -270,7 +269,8 @@ func SchemaVersion() int { return migrations[len(migrations)-1].Version }
 // The directory is created with mode 0700 because it holds the journal and
 // local handles. A database that fails its integrity check is backed up and
 // rebuilt rather than refused, because refusing to start leaves the user with
-// resources they cannot tear down.
+// resources they cannot tear down. The rebuild is reported through the
+// function WithRebuildNotice put on ctx.
 func Open(ctx context.Context, dir string) (*DB, error) {
 	if err := privatefs.MkdirAll(dir); err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFRUN010, "path", dir, "needed", "the state directory")
@@ -296,16 +296,30 @@ func Open(ctx context.Context, dir string) (*DB, error) {
 	if !errors.As(err, &corrupt) {
 		return nil, err
 	}
-	backup, rebuildErr := rebuild(ctx, path)
+	backup, rebuildErr := rebuild(path)
+	// Reported as soon as the file has moved, before anything else can fail.
+	// The next command finds a healthy database, so this is the only moment
+	// anybody can be told.
+	if notice, ok := ctx.Value(rebuildNoticeKey{}).(func(path, backup string)); ok && backup != "" {
+		notice(path, backup)
+	}
 	if rebuildErr != nil {
 		return nil, rebuildErr
 	}
-	db, err = open(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-	db.rebuiltFrom = backup
-	return db, nil
+	return open(ctx, path)
+}
+
+type rebuildNoticeKey struct{}
+
+// WithRebuildNotice returns a context under which Open calls notice each time
+// it moves a corrupt database aside, with the database's path and the path the
+// old file was moved to.
+//
+// It travels on the context because the database is opened in several places,
+// some of which must not fail and return no error. The command line sets it
+// once, and every command is covered.
+func WithRebuildNotice(ctx context.Context, notice func(path, backup string)) context.Context {
+	return context.WithValue(ctx, rebuildNoticeKey{}, notice)
 }
 
 // CorruptError reports that the state database failed its integrity check.
@@ -423,27 +437,24 @@ func uriPath(path string) string {
 // one pass over the input, so an escape it writes is never escaped again.
 var uriSyntax = strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23")
 
-// rebuild moves a corrupt database aside and returns the backup path.
-func rebuild(_ context.Context, path string) (string, error) {
+// rebuild moves a corrupt database aside and returns the backup path. The path
+// is returned even beside an error once the file has moved, and is empty when
+// there was no file left to move.
+func rebuild(path string) (string, error) {
 	backup := path + ".corrupt." + time.Now().UTC().Format("20060102T150405Z")
-	if err := os.Rename(path, backup); err != nil && !os.IsNotExist(err) {
+	if err := os.Rename(path, backup); os.IsNotExist(err) {
+		backup = ""
+	} else if err != nil {
 		return "", fmt.Errorf("state: move the corrupt database aside: %w", err)
 	}
 	// The write ahead log and shared memory files belong to the old database.
 	for _, suffix := range []string{"-wal", "-shm"} {
 		if err := os.Remove(path + suffix); err != nil && !os.IsNotExist(err) {
-			return "", fmt.Errorf("state: remove %s: %w", path+suffix, err)
+			return backup, fmt.Errorf("state: remove %s: %w", path+suffix, err)
 		}
 	}
 	return backup, nil
 }
-
-// RebuiltFrom returns the backup path if this database replaced a corrupt one,
-// and the empty string otherwise.
-//
-// The command boundary turns a non empty value into AF-RUN-011, which tells
-// the user what was lost and to run af down to reconcile.
-func (d *DB) RebuiltFrom() string { return d.rebuiltFrom }
 
 func (d *DB) migrate(ctx context.Context) error {
 	if _, err := d.db.ExecContext(ctx, `

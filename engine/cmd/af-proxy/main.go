@@ -25,6 +25,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -103,7 +104,14 @@ func main() {
 	dialTarget := flag.String("dial", "", "connect once to this host and port on the environment's own network, and report whether anything is listening")
 	dialTimeout := flag.Duration("dial-timeout", dialDefaultTimeout, "how long the -dial attempt waits")
 	evidenceStatus := flag.Bool("evidence-status", false, "read the running sidecar evidence watermark over its private control socket")
+	browser := flag.Bool("browser", false, "carry one connection of the test browser's, on standard input and output, to the running sidecar")
 	flag.Parse()
+	if *browser {
+		if err := browserMode(browserSocket, os.Stdin, os.Stdout); err != nil {
+			log.Fatalf("af-proxy browser: %v", err)
+		}
+		return
+	}
 	if *evidenceStatus {
 		if err := evidenceStatusMode(os.Stdout); err != nil {
 			log.Fatalf("af-proxy evidence unavailable: %v", err)
@@ -213,6 +221,14 @@ func main() {
 			log.Fatalf("af-proxy: %v", caErr)
 		}
 		p.ca = ca
+	}
+
+	// Without it the browser reaches nothing outside, which the engine reports, and
+	// the services are not affected.
+	if fromBrowser, bErr := p.serveBrowser(browserSocket); bErr != nil {
+		p.emit(record{Event: "browser_unavailable", Reason: bErr.Error()})
+	} else {
+		defer func() { _ = fromBrowser.Close() }()
 	}
 
 	self, err := addressInside(cfg.Subnet)
@@ -446,9 +462,17 @@ type record struct {
 	// Recorded rather than assumed away, so a reader can tell the difference
 	// between a rule that matched and a rule that could only half apply.
 	HostOnly bool `json:"host_only,omitempty"`
+	// Browser marks a request of the test browser's. Everything else is a service's.
+	Browser bool `json:"browser,omitempty"`
+	// Credential says whether a page carried a credential of its own under a sandbox
+	// rule: yes, no, or unknown. Never which. See pagecredential.go.
+	Credential string `json:"credential,omitempty"`
 }
 
 type proxy struct {
+	// parent is set on the proxy the test browser meets, and owns the log and the
+	// count of work both share. See forBrowser.
+	parent *proxy
 	engine *policy.Engine
 	envID  string
 	out    *json.Encoder
@@ -509,6 +533,11 @@ type proxy struct {
 }
 
 func (p *proxy) emit(r record) {
+	if p.parent != nil {
+		r.Browser = true
+		p.parent.emit(r)
+		return
+	}
 	r.Env = p.envID
 	if r.At == "" {
 		r.At = time.Now().UTC().Format(time.RFC3339Nano)
@@ -528,6 +557,10 @@ func (p *proxy) emit(r record) {
 // interleave by line rather than by byte, and a reader can take the log apart
 // with nothing more than a JSON decoder per line.
 func (p *proxy) emitMessage(m message) {
+	if p.parent != nil {
+		p.parent.emitMessage(m)
+		return
+	}
 	m.Env = p.envID
 	if m.At == "" {
 		m.At = time.Now().UTC().Format(time.RFC3339Nano)
@@ -544,6 +577,9 @@ func (p *proxy) emitMessage(m message) {
 func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	done := p.beginEvidenceWork()
 	defer done()
+	if p.refusesInside(w, r) {
+		return
+	}
 	if r.Method == http.MethodConnect {
 		p.serveConnect(w, r)
 		return
@@ -561,7 +597,11 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // is visible to whoever reads it rather than silently assumed away.
 func (p *proxy) serveConnect(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
-	host, port := splitHostPort(r.Host, 443)
+	host, port, _, ok := p.sentHost(r.Host, 443, true, http.MethodConnect, "proxy")
+	if !ok {
+		http.Error(w, unclearHost, http.StatusBadRequest)
+		return
+	}
 
 	// Inside the environment, so not egress. The same reasoning as the plain
 	// path, and the tunnel is opened without reading inside it: an internal
@@ -595,6 +635,10 @@ func (p *proxy) serveConnect(w http.ResponseWriter, r *http.Request) {
 	// same way. The inspected tunnel is not marked, because the requests
 	// inside it are decided on their paths and carry their own records.
 	rec.HostOnly = !inspect
+	if !inspect && p.parent != nil && d.Mode == schema.ModeSandbox {
+		// Nobody reads inside this tunnel, so nobody knows what the page put in it.
+		rec.Credential = carriedUnknown
+	}
 
 	if !inspect && !d.Allowed() {
 		rec.Status = http.StatusForbidden
@@ -635,7 +679,19 @@ func (p *proxy) serveConnect(w http.ResponseWriter, r *http.Request) {
 		rec.Status = http.StatusOK
 		rec.Duration = time.Since(started).String()
 		p.emit(rec)
-		p.inspectTLS(client, buffered.Reader, host)
+		// The tunnel can be to a plain port, as a websocket client opens one for ws, and
+		// then there is no handshake in it. Its requests are decided like any other.
+		d := door{host: host, port: port, via: "proxy"}
+		isTLS, isH2C, err := opening(client, buffered.Reader, 30*time.Second)
+		switch {
+		case err != nil:
+		case isTLS:
+			p.inspectTLS(client, buffered.Reader, host, port)
+		case isH2C:
+			p.serveTransparentH2C(client, buffered.Reader, d)
+		default:
+			p.serveRequests(client, buffered.Reader, d)
+		}
 		return
 	}
 
@@ -745,7 +801,25 @@ func (p *proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			http.StatusBadRequest)
 		return
 	}
-	host, port := splitHostPort(r.URL.Host, 80)
+	// The scheme says which port is dialed and whether with TLS, so it says which one is
+	// judged.
+	port, isTLS := 80, r.URL.Scheme == "https"
+	if isTLS {
+		port = 443
+	}
+	// Both before the question whether the host is inside, which an empty name would
+	// answer with yes.
+	path, ok := p.sentPath(r, policy.QuotePath(r.URL.Host), port, isTLS, "proxy")
+	if !ok {
+		http.Error(w, opaqueAddress, http.StatusBadRequest)
+		return
+	}
+	host, port, header, ok := p.sentHost(r.URL.Host, port, isTLS, r.Method, "proxy")
+	if !ok {
+		http.Error(w, unclearHost, http.StatusBadRequest)
+		return
+	}
+	r.Host, r.URL.Host = header, header
 
 	// A request for something inside the environment is not egress, whichever
 	// door it arrived through.
@@ -765,21 +839,22 @@ func (p *proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req := policy.Request{Host: host, Port: port, Method: r.Method, Path: r.URL.Path, TLS: false}
+	req := policy.Request{Host: host, Port: port, Method: r.Method, Path: path, TLS: isTLS}
 	d := p.engine.Evaluate(req)
 
 	rec := record{
 		Event: "decision", Method: r.Method, Host: host, Port: port, Path: r.URL.Path,
-		Mode: string(d.Mode), Rule: d.RuleHost, Reason: d.Reason(), Allowed: d.Allowed(),
+		TLS: isTLS, Mode: string(d.Mode), Rule: d.RuleHost, Reason: d.Reason(), Allowed: d.Allowed(),
 		Via: "proxy",
 	}
+	p.notePageCredential(&rec, r, d)
 
 	// Before anything is forwarded and before the mode is acted on, in every
 	// mode, exactly as on the other two paths. A credential that can act on
 	// production must not leave an environment running unreviewed code against
 	// a copy of production data, and which HTTP library the application chose
 	// has nothing to do with that.
-	if found, scanErr := p.tripwire(r, host); scanErr != nil {
+	if found, scanErr := p.liveCredentials(r, host); scanErr != nil {
 		rec.Status = http.StatusForbidden
 		rec.Allowed = false
 		rec.Reason = "Credential inspection could not complete: " + scanErr.Error()
@@ -791,6 +866,9 @@ func (p *proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		rec.Status = http.StatusForbidden
 		rec.Allowed = false
 		rec.Reason = "This request carries a live credential: " + livekey.Describe(found)
+		if rec.Credential != "" {
+			rec.Credential = carriedYes
+		}
 		rec.Duration = time.Since(started).String()
 		p.emit(rec)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -800,8 +878,7 @@ func (p *proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	switch d.Mode {
-	case schema.ModeCapture, schema.ModeMock, schema.ModeEmulate, schema.ModeSynth:
+	if _, ok := insideModes[d.Mode]; ok {
 		p.serveInsideTheEnvironment(w, r, req, d, &rec, started)
 		return
 	}
@@ -810,6 +887,7 @@ func (p *proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		rec.Status = http.StatusForbidden
 		rec.Duration = time.Since(started).String()
 		p.emit(rec)
+		p.letPageRead(w.Header(), r)
 		writeRefusal(w, d, req)
 		return
 	}
@@ -839,7 +917,7 @@ func (p *proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// p.transport rather than http.DefaultTransport, because the address
 	// guard hangs off its dialer and the default one has no guard at all.
-	resp, err := p.transport.RoundTrip(outbound)
+	resp, err := roundTrip(p.transport, outbound)
 	if err != nil {
 		rec.Error = err.Error()
 		rec.Status = http.StatusBadGateway
@@ -849,6 +927,7 @@ func (p *proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
+	dropOurHeaders(resp.Header)
 	p.recordResponse(d, host, r.Method, r.URL.Path, resp)
 
 	for k, vs := range resp.Header {
@@ -925,16 +1004,7 @@ func (p *proxy) serveInsideTheEnvironment(
 	}
 	defer func() { _ = conn.Close() }()
 
-	switch d.Mode {
-	case schema.ModeCapture:
-		p.capture(conn, r, preq, d, rec)
-	case schema.ModeMock:
-		p.serveMock(conn, r, host, rec)
-	case schema.ModeEmulate:
-		p.serveEmulated(conn, r, host, d, rec)
-	case schema.ModeSynth:
-		p.serveSynth(conn, r, host, rec)
-	}
+	insideModes[d.Mode](p, conn, r, preq, d, rec)
 	rec.Duration = time.Since(started).String()
 	p.emit(*rec)
 }
@@ -974,14 +1044,104 @@ func schemeOf(r policy.Request) string {
 	return "http"
 }
 
-func splitHostPort(hostport string, fallback int) (string, int) {
-	if h, p, err := net.SplitHostPort(hostport); err == nil {
-		if n, convErr := strconv.Atoi(p); convErr == nil {
-			return h, n
-		}
-		return h, fallback
+// sentHost is the host and port a client named, and the Host header to send: one name for
+// the policy, the dial and the service. Every way into the proxy goes through here.
+//
+// net/http maps a name with other letters than ASCII before it dials, so a fullwidth
+// letter or an ideographic full stop would be judged as one name and dialed as another.
+// So only a plain name or address passes, and the rest is refused and logged before the
+// policy is asked. A browser sends the plain form itself.
+func (p *proxy) sentHost(named string, port int, isTLS bool, method, via string) (string, int, string, bool) {
+	host, sentPort, header, ok := plainHost(named, port)
+	if !ok {
+		p.emit(record{
+			Event: "decision", Method: method, Host: policy.QuotePath(named), Port: port, TLS: isTLS,
+			Mode: string(schema.ModeBlock), Reason: unclearHost, Status: http.StatusBadRequest, Via: via,
+		})
 	}
-	return hostport, fallback
+	return host, sentPort, header, ok
+}
+
+const unclearHost = "Antifailure could not tell which host this request was for. Name it as a plain host name or an " +
+	"address, and write a name with other letters in its xn-- form."
+
+// plainHost splits a host from its port, and reports false for anything that is not a
+// plain host name, an IPv4 address or an IPv6 address in brackets. The host comes in its one
+// form: small letters, no brackets, and not the dot a full name may end in. Whatever picks
+// a credential or a fixture by the host compares it as it is. The header has both parts as
+// they are to be sent.
+func plainHost(named string, port int) (host string, sentPort int, header string, ok bool) {
+	named = strings.ToLower(named)
+	rest := ""
+	if strings.HasPrefix(named, "[") {
+		end := strings.IndexByte(named, ']')
+		if end < 0 {
+			return "", port, "", false
+		}
+		host, rest = named[1:end], named[end+1:]
+		ip, err := netip.ParseAddr(host)
+		if err != nil || !ip.Is6() || ip.Zone() != "" {
+			return "", port, "", false
+		}
+		host = ip.String()
+		header = "[" + host + "]"
+	} else {
+		host = named
+		if i := strings.IndexByte(named, ':'); i >= 0 {
+			host, rest = named[:i], named[i:]
+		}
+		host = strings.TrimSuffix(host, ".")
+		if !plainName(host) {
+			return "", port, "", false
+		}
+		header = host
+	}
+	if rest == "" || rest == ":" {
+		return host, port, header, true
+	}
+	n, err := strconv.ParseUint(strings.TrimPrefix(rest, ":"), 10, 16)
+	if err != nil || n == 0 || rest[0] != ':' {
+		return "", port, "", false
+	}
+	return host, int(n), header + rest, true
+}
+
+// plainName reports whether a name in small letters is made of ordinary labels. One that ends in a number
+// has to be an IPv4 address, because some resolvers read 127.1 or 0x7f.1 as one.
+func plainName(name string) bool {
+	if len(name) > 253 {
+		return false
+	}
+	last := ""
+	for _, label := range strings.Split(name, ".") {
+		if label == "" || len(label) > 63 {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '_' {
+				return false
+			}
+		}
+		last = label
+	}
+	digits, set := last, "0123456789"
+	if strings.HasPrefix(last, "0x") {
+		digits, set = last[2:], "0123456789abcdef"
+	}
+	if strings.Trim(digits, set) == "" {
+		_, err := netip.ParseAddr(name)
+		return err == nil
+	}
+	return true
+}
+
+// urlHost is a host that sentHost let through, as it stands in an address.
+func urlHost(host string) string {
+	if strings.Contains(host, ":") {
+		return "[" + host + "]"
+	}
+	return host
 }
 
 // This socket is inside the sidecar filesystem, not its shared network namespace.
@@ -1004,12 +1164,9 @@ func (p *proxy) evidenceSnapshot() evidenceStatus {
 	return evidenceStatus{Version: 1, Env: p.envID, Instance: p.evidenceInstance, Sequence: p.seq, Failed: p.logFailed, Active: p.activeEvidence, Work: p.evidenceWork}
 }
 
-func (p *proxy) startEvidenceControl(path string) (net.Listener, error) {
-	var instance [16]byte
-	if _, err := rand.Read(instance[:]); err != nil {
-		return nil, err
-	}
-	p.evidenceInstance = hex.EncodeToString(instance[:])
+// listenPrivate opens a socket only this container's own processes can use, in place
+// of one an earlier process of the same container left behind.
+func listenPrivate(path string) (net.Listener, error) {
 	if err := os.MkdirAll("/tmp", 0o700); err != nil {
 		return nil, err
 	}
@@ -1024,6 +1181,19 @@ func (p *proxy) startEvidenceControl(path string) (net.Listener, error) {
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
 		_ = listener.Close()
+		return nil, err
+	}
+	return listener, nil
+}
+
+func (p *proxy) startEvidenceControl(path string) (net.Listener, error) {
+	var instance [16]byte
+	if _, err := rand.Read(instance[:]); err != nil {
+		return nil, err
+	}
+	p.evidenceInstance = hex.EncodeToString(instance[:])
+	listener, err := listenPrivate(path)
+	if err != nil {
 		return nil, err
 	}
 	go func() {
@@ -1063,6 +1233,9 @@ func evidenceStatusMode(out io.Writer) error {
 // Work is registered before spawning a handler, so buffered accepted requests
 // cannot look like an idle writer merely because they have not emitted yet.
 func (p *proxy) beginEvidenceWork() func() {
+	if p.parent != nil {
+		return p.parent.beginEvidenceWork()
+	}
 	p.mu.Lock()
 	p.activeEvidence++
 	p.evidenceWork++

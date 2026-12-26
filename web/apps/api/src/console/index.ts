@@ -307,22 +307,27 @@ export function mountConsole(app: Hono<ApiEnv>, options: ConsoleOptions): void {
     if (!Number.isFinite(cap) || cap < 0) {
       return c.json({ error: 'Give a number of US dollars, zero or more.' }, 400)
     }
-    const budget = await setBudget(pool, clock, {
-      analytics: options.analytics,
-      orgId: viewer.organization!,
-      provider,
-      capUsd: cap,
-      actorLabel: viewer.label,
-      actorUserId: viewer.userId,
-      origin: 'web',
-    })
-    return c.json({
-      provider,
-      period: budget.period,
-      capUsd: budget.capUsd,
-      spentUsd: budget.spentUsd,
-      remainingUsd: budget.remainingUsd,
-    })
+    try {
+      const budget = await setBudget(pool, clock, {
+        analytics: options.analytics,
+        orgId: viewer.organization!,
+        provider,
+        capUsd: cap,
+        actorLabel: viewer.label,
+        actorUserId: viewer.userId,
+        origin: 'web',
+      })
+      return c.json({
+        provider,
+        period: budget.period,
+        capUsd: budget.capUsd,
+        spentUsd: budget.spentUsd,
+        remainingUsd: budget.remainingUsd,
+      })
+    } catch (err) {
+      if (err instanceof ProviderKeyError) return c.json({ error: err.message }, 400)
+      throw err
+    }
   })
 
   // ---- the application ----------------------------------------------------

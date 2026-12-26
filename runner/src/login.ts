@@ -7,6 +7,7 @@
 // somebody changes a class name and stops working when somebody removes the
 // label a screen reader depends on. That second case is a bug worth failing on.
 
+import { sessionSecrets } from './sessionsecrets.ts';
 import type { Message, InboxSource, Match, SessionBundle } from './inbox.ts';
 import { waitFor, EngineOutputError, InboxTimeout } from './inbox.ts';
 import { totpCode, secondsIntoWindow, PERIOD } from './totp.ts';
@@ -123,8 +124,8 @@ export function credentialsOf(persona: Persona): string[] {
 
 /** linkSecrets lists what a magic link carries that a page it lands on could
  *  echo into an address: the whole link, and each query and fragment value.
- *  Path segments are left out on purpose, because a segment such as "confirm"
- *  is a route word and would match every address that contains it. */
+ *  Of the path only the parts with a digit are taken, because a part such as
+ *  "confirm" is a route word and would match every address that contains it. */
 export function linkSecrets(link: string): string[] {
   const out = [link];
   let u: URL;
@@ -135,6 +136,8 @@ export function linkSecrets(link: string): string[] {
   }
   for (const value of u.searchParams.values()) out.push(value);
   for (const value of new URLSearchParams(u.hash.replace(/^#/, '')).values()) out.push(value);
+  // A token can be a part of the path as well. A route word has no digit in it.
+  for (const part of u.pathname.split('/')) if (/\d/.test(part)) out.push(part);
   return out.filter((value) => value !== '');
 }
 
@@ -336,7 +339,7 @@ export async function signIn(
       ok: true,
       blocked: false,
       detail: `A session was installed for ${persona.name} (${bundle.storage}), made from a code the environment minted. The application's own sign in page was not used.`,
-      secrets: bundle.items.map((item) => item.value),
+      secrets: sessionSecrets(bundle.items),
     };
   }
 

@@ -1,0 +1,63 @@
+/* The popup (.br-film) and the story of the bridge that plays in it. */
+.br-run { position: relative; background: rgb(9 14 11); color: var(--pg-paper); }
+.br-stage { position: relative; }
+.br-stage canvas { display: block; width: 100%; height: 70svh; }
+.br-run[data-live] canvas { position: absolute; inset: 0; height: 100%; }
+.br-run[data-flat] canvas { display: none; }
+.br-beat { max-width: 40em; padding: 32px var(--side); }
+.br-beat :is(h1, h2) { font-size: clamp(42px, 5.9vw, 112px); letter-spacing: -0.06em; line-height: 0.93; text-wrap: balance; }
+.br-beat p { max-width: 25em; margin-top: 20px; font-size: clamp(18px, 1.6vw, 25px); letter-spacing: -0.015em; line-height: 1.38; }
+.br-beat .go { background: var(--pg-mark); border-color: var(--pg-mark); color: var(--pg-ink) !important; }
+.br-beat .go.line { background: none; border-color: oklch(1 0 0 / 0.5); color: var(--pg-paper) !important; }
+.br-run[data-live] .br-beat { position: absolute; left: 0; top: 50%; width: min(47vw, 800px); max-width: none; padding-block: 0; opacity: 0; visibility: hidden; transform: translateY(calc(-50% + 34px)); transition: opacity 300ms var(--out), transform 620ms var(--out), visibility 0s 300ms; }
+.br-run[data-live] .br-beat[data-on] { opacity: 1; visibility: visible; transform: translateY(-50%); transition: opacity 420ms 120ms var(--out), transform 700ms 120ms var(--out), visibility 0s; }
+.br-run[data-day] { color: var(--pg-ink); }
+.br-run[data-day] .go { background: var(--pg-ink); border-color: var(--pg-ink); color: var(--pg-paper) !important; }
+.br-run[data-day] .go.line { background: none; border-color: var(--pg-line-2); color: var(--pg-ink) !important; }
+@media (max-width: 860px) {
+  .br-run[data-live] .br-beat { top: 92px; width: 100%; transform: translateY(24px); }
+  .br-run[data-live] .br-beat[data-on] { transform: none; }
+  .br-beat .acts { margin-top: 20px; }
+}
+.br-shade { display: none; }
+.br-run[data-live] .br-shade { display: block; position: absolute; inset: 0; background: linear-gradient(90deg, rgb(9 14 11) 14%, rgb(9 14 11 / 0.82) 34%, rgb(9 14 11 / 0) 58%); transition: opacity 500ms linear; }
+.br-run[data-live][data-day] .br-shade { background: linear-gradient(90deg, rgb(230 246 236) 10%, rgb(230 246 236 / 0.8) 32%, rgb(230 246 236 / 0) 56%); }
+@media (max-width: 860px) {
+  .br-run[data-live] .br-shade { background: linear-gradient(180deg, rgb(9 14 11) 20%, rgb(9 14 11 / 0.8) 40%, rgb(9 14 11 / 0) 58%); }
+  .br-run[data-live][data-day] .br-shade { background: linear-gradient(180deg, rgb(230 246 236) 20%, rgb(230 246 236 / 0.8) 40%, rgb(230 246 236 / 0) 58%); }
+}
+.br-stage button { font: inherit; color: inherit; cursor: pointer; }
+
+/* ---------- as a film, in a popup ---------- */
+.br-film { width: min(1180px, calc(100vw - 48px)); max-width: none; height: min(700px, calc(100dvh - 72px)); max-height: none; margin: auto; padding: 0; border: 1px solid var(--pg-ink); overflow: hidden; background: rgb(9 14 11); color: var(--pg-paper); }
+.br-film[open] { animation: br-in 260ms var(--out); }
+.br-film::backdrop { background: rgb(9 14 11 / 0.55); }
+@keyframes br-in { from { opacity: 0; transform: translateY(14px) scale(0.985); } }
+.br-box { position: relative; height: 100%; }
+.br-film .br-run, .br-film .br-run[data-live], .br-film .br-stage, .br-film .br-run[data-live] .br-stage { position: relative; height: 100%; }
+.br-film .br-run[data-live] .br-beat { left: 0; top: 46%; width: 46%; padding-inline: 36px; }
+.br-film .br-beat h2 { font-size: clamp(30px, 4vw, 56px); line-height: 0.98; letter-spacing: -0.05em; }
+.br-film .br-beat p { margin-top: 16px; font-size: clamp(17px, 1.6vw, 21px); }
+.br-close { position: absolute; z-index: 3; right: 20px; top: 20px; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 18px; border: 0; border-radius: 999px; background: var(--pg-paper); color: var(--pg-ink); font: inherit; font-size: 16px; cursor: pointer; }
+.br-close svg { width: 12px; height: 12px; stroke: currentcolor; stroke-width: 1.8; }
+.br-close:hover { background: var(--pg-mark); }
+.br-keys { position: absolute; z-index: 3; left: 36px; bottom: 30px; display: flex; gap: 10px; }
+.br-keys button { position: relative; min-width: 92px; min-height: 46px; padding: 0 20px; border: 1px solid currentcolor; border-radius: 999px; overflow: hidden; background: none; font-size: 16px; }
+.br-keys button:disabled { opacity: 0.35; cursor: default; }
+.br-keys button:not(:disabled):hover { border-color: var(--pg-mark); background: var(--pg-mark); color: var(--pg-ink); }
+/* the button fills up while its scene is being read, so nobody is surprised when the next one comes */
+.br-keys .br-next { z-index: 0; border-color: var(--pg-mark); }
+.br-keys .br-next::before { content: ""; position: absolute; z-index: -1; inset: 0; background: oklch(0.52 0.16 142); transform: scaleX(var(--wait, 0)); transform-origin: 0 0; }
+@media (max-width: 860px) {
+  .br-film { width: calc(100vw - 24px); height: min(720px, calc(100dvh - 72px)); }
+  .br-film .br-run[data-live] .br-beat { top: 78px; width: 100%; padding-inline: 20px; }
+  .br-film .br-beat h2 { font-size: 32px; }
+  .br-close { right: 12px; top: 12px; }
+  .br-keys { left: 20px; bottom: 20px; }
+  .br-keys button { min-width: 76px; padding: 0 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .br-film[open] { animation: none; }
+  .br-run .br-beat { transition: none !important; }
+}
+.br-video { display: block; width: 100%; height: 100%; object-fit: contain; background: rgb(9 14 11); }

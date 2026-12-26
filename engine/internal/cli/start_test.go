@@ -300,7 +300,7 @@ func TestEveryUnfinishedRungNamesSomethingToRun(t *testing.T) {
 	}
 }
 
-func TestWithNoManifestTheNextStepIsAfInit(t *testing.T) {
+func TestWithNoManifestTheNextStepIsAfSetup(t *testing.T) {
 	dir := t.TempDir()
 	e, _ := startEnv(t, dir)
 	stages := firstRun(t.Context(), e, startProbeFor(t, t.TempDir()))
@@ -309,8 +309,16 @@ func TestWithNoManifestTheNextStepIsAfInit(t *testing.T) {
 	if m.state != StagePending {
 		t.Errorf("the manifest rung is %q with no manifest, want pending", m.state)
 	}
-	if m.command != "af init" {
-		t.Errorf("the manifest rung offers %q, want af init", m.command)
+	if m.command != "af setup" {
+		t.Errorf("the manifest rung offers %q, want af setup", m.command)
+	}
+	// The runner is missing too, and its rung comes first. It must not send a
+	// new reader to af runner install, because af setup does that step.
+	if r := stageNamed(t, stages, "the agent runner"); r.state != StagePending {
+		t.Fatalf("the runner rung is %q in an empty home, so this proves nothing", r.state)
+	}
+	if next, _ := nextStep(stages); next == nil || next.command != "af setup" {
+		t.Errorf("the next step is %+v, want af setup", next)
 	}
 	// Pending rather than blocked: not having written a manifest yet is where a
 	// first run starts, not something broken.

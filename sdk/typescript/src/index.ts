@@ -111,6 +111,10 @@ function deniedField(name: string): boolean {
   return /(?:authorization|cookie|password(?:hash)?|passwd|secret(?:accesskey)?|token|apikey|privatekey|connectionstring|credentials)$/.test(name.toLowerCase().replace(/[-_.]/g, ''));
 }
 
+function signatureField(name: string): boolean {
+  return /^(?:sig|signature|x-amz-signature)$/i.test(name);
+}
+
 /** Stable JSON is part of the wire contract, not JSON.stringify's insertion order. */
 export function canonical(value: unknown): string {
   let nodes = 0;
@@ -140,10 +144,25 @@ function scrub(value: JSONValue, depth = 0): JSONValue {
     try {
       const url = new URL(text); let changed = false;
       for (const key of [...url.searchParams.keys()]) {
-        if (deniedField(key) || /^(?:sig|signature|x-amz-signature)$/i.test(key)) { url.searchParams.set(key, '[redacted]'); changed = true; }
+        if (deniedField(key) || signatureField(key)) { url.searchParams.set(key, '[redacted]'); changed = true; }
       }
       return changed ? url.href : text;
     } catch { return text; }
+    });
+    // A form-encoded body or a bare query string, `grant_type=password&password=...`.
+    // The key is matched the way an object key is, so a token request sent as
+    // a form keeps its password and client secret out of the incident just as
+    // the same request sent as JSON does. A key may be percent-encoded and
+    // may be a bracketed or indexed field such as user[password] or
+    // password[0]. A pair also counts after a fragment or a quote, and a
+    // value may be single quoted or hold an apostrophe. A backslash or a
+    // double quote ends a value, so JSON text stays JSON and its nested
+    // fields are still redacted below.
+    clean = clean.replace(/(^|[?&;#\s"'(,:])([A-Za-z0-9_.%\[\]-]+)=('[^'"\\]*'|[^&;\s#"'\\][^&;\s#"\\]*)/g, (pair, lead: string, key: string) => {
+      let name = key;
+      try { name = decodeURIComponent(key); } catch { /* keep it as written */ }
+      const denied = deniedField(name.replace(/[\[\]]/g, '')) || name.split(/[\[\]]+/).some(part => deniedField(part) || signatureField(part));
+      return denied ? lead + key + '=[redacted]' : pair;
     });
     clean = clean.replace(/"((?:\\.|[^"\\])*)"\s*:\s*"((?:\\.|[^"\\])*)"/g, (pair, key: string) => {
       try { const decoded = JSON.parse('"' + key + '"') as string; return deniedField(decoded) ? JSON.stringify(decoded) + ':"[redacted]"' : pair; } catch { return pair; }

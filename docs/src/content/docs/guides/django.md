@@ -105,4 +105,35 @@ class Migration(migrations.Migration):
 Make it reversible. A migration nobody dares run twice is a migration nobody
 runs.
 
+## Run your own tests
+
+Tests that need the database run inside the service, where `DATABASE_URL` is
+already the environment's copy and nothing else can be reached:
+
+```yaml
+checks:
+  - name: database-tests
+    service: web
+    command: python
+    args: [manage.py, test]
+```
+
+The command has to exist in the service's image. `manage.py test` comes with
+Django, so it needs nothing more. Django makes its own empty test database on
+the same server and removes it afterwards.
+
+A check without `service` runs on the machine that runs Antifailure, and is not
+given a database address. Use it for tests that need no database, and read
+[what a check can reach](/docs/reference/manifest#what-a-check-can-reach) first:
+
+```yaml
+checks:
+  - name: pytest
+    command: pytest
+```
+
+In CI, Antifailure installs the packages from your lockfile or requirements
+files first, into a virtual environment outside your checkout. An install that
+fails is reported as a check that could not run, never as a failed test.
+
 Related: [building services](/docs/guides/build), [masking](/docs/concepts/masking).

@@ -31,10 +31,26 @@ func (r Run) readiness() readiness {
 		return couldNotTell
 	case r.blockers() > 0:
 		return notReady
-	case slices.ContainsFunc(r.gaps(), func(g gap) bool { return !g.expected() }):
+	case slices.ContainsFunc(r.openGaps(), func(g gap) bool { return !g.expected() }):
 		return couldNotTell
 	}
 	return ready
+}
+
+// nothingNeeded reports a run that needed no check. A run that was refused, that
+// stopped, or that has a result of its own is judged by that instead, whatever
+// the field says.
+func (r Run) nothingNeeded() bool {
+	return r.NothingToCheck != "" && r.Skipped == "" && r.Stopped == "" &&
+		r.Declared == 0 && len(r.Workflows)+len(r.Checks) == 0
+}
+
+// openGaps is gaps without the one that says no workflow ran, on a run that
+// needed none. Every other gap still counts.
+func (r Run) openGaps() []gap {
+	return slices.DeleteFunc(r.gaps(), func(g gap) bool {
+		return g.kind == gapNoWorkflow && r.nothingNeeded()
+	})
 }
 
 // blockers counts what was looked at and found wrong, and stops the merge.
@@ -127,10 +143,11 @@ func (r Run) tally() string {
 	total := map[string]int{}
 	many := map[string]string{}
 	var order []string
-	routes, limits := "", 0
-	for _, g := range r.gaps() {
-		if g.kind == gapRoutes {
-			routes = g.one
+	var named []string
+	limits := 0
+	for _, g := range r.openGaps() {
+		if g.kind == gapRoutes || g.kind == gapAccess {
+			named = append(named, g.one)
 			continue
 		}
 		if g.expected() {
@@ -154,6 +171,9 @@ func (r Run) tally() string {
 		count(&not, total[one], one, many[one])
 	}
 
+	if r.nothingNeeded() && len(did)+len(not) == 0 {
+		return "**Checked:** which files changed. No environment was started."
+	}
 	line := "**Checked:** nothing."
 	if len(did) > 0 {
 		line = "**Checked:** " + strings.Join(did, ", ") + "."
@@ -165,10 +185,10 @@ func (r Run) tally() string {
 	}
 	more := plural(limits, "more is", "more are") + " listed below"
 	switch {
-	case routes != "" && limits > 0:
-		line += " **Normal limits:** " + routes + ", and " + more + "."
-	case routes != "":
-		line += " **Normal limits:** " + routes + "."
+	case len(named) > 0 && limits > 0:
+		line += " **Normal limits:** " + strings.Join(named, ", ") + ", and " + more + "."
+	case len(named) > 0:
+		line += " **Normal limits:** " + andList(named) + "."
 	case limits > 0:
 		line += fmt.Sprintf(" **Normal limits:** %d, listed below.", limits)
 	}

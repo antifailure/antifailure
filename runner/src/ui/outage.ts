@@ -11,6 +11,7 @@
 import type { Page as PWPage, Request } from 'playwright';
 import { destructive } from '../explore.ts';
 import { find } from './control.ts';
+import { PageSilent } from './limit.ts';
 import { fillForm, judgeUnderFailure, readState, settle, type PageState } from './conditions.ts';
 import type { FlowState } from './map.ts';
 import { inBatches, listControls, type Watched } from './sweep.ts';
@@ -54,10 +55,16 @@ export interface OutageRun {
   readonly recoverMs?: number;
 }
 
-export async function duringOutage(o: OutageRun): Promise<Reading> {
+/** OutageReading says as well when a page stopped answering, which leaves the
+ *  outage unjudged. What nobody could look at has not passed. */
+export interface OutageReading extends Reading { readonly unjudged?: string }
+
+export async function duringOutage(o: OutageRun): Promise<OutageReading> {
   const observations: UIObservation[] = []; const missing: string[] = [];
   const waitMs = o.waitMs ?? 12_000; const recoverMs = o.recoverMs ?? 30_000;
   const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0]!;
+  const silent: string[] = [];
+  const unread = (e: unknown, url: string, when: string) => { if (e instanceof PageSilent) silent.push(url); missing.push(`Did not finish watching ${url} ${when}: ${why(e)}`); };
   const urls = [...new Map(o.states.filter((s) => s.path.every((a) => a.kind === 'follow')).map((s) => [s.url, s])).values()].slice(0, 6);
   if (urls.length === 0) return { observations, missing: ['No page could be opened by its address, so none was watched while the database was stopped.'] };
 
@@ -110,7 +117,7 @@ export async function duringOutage(o: OutageRun): Promise<Reading> {
         observations.push(...judgeUnderFailure(before, { name, before, after: { ...after, url: s.url }, failed, hung }, WHAT));
         await leaks(p.pw);
       }),
-    ].map((w) => w.catch((e: unknown) => { missing.push(`Could not watch ${s.url} during the outage: ${why(e)}`); }))));
+    ].map((w) => w.catch((e: unknown) => unread(e, s.url, 'during the outage')))));
   } finally {
     await Promise.all(pages.flatMap((r) => r.forms.map((f) => f.p.close().catch(() => undefined))));
     await o.outage.end().catch((e: unknown) => { missing.push(`The database could not be asked back: ${why(e)}`); });
@@ -127,7 +134,7 @@ export async function duringOutage(o: OutageRun): Promise<Reading> {
         await p.pw.goto(s.url, { waitUntil: 'load', timeout: 10_000 }).catch(() => undefined); await settle(p.pw, 4_000);
         const state = await readState(p.pw);
         last = { state, bad: heard.failed.length > 0 || heard.open.size > 0 || (saysFailure(state.text) && !saysFailure(healthy.text)) || (saysLoading(state.text) && !saysLoading(healthy.text)) };
-      } finally { await p.close(); }
+      } catch (e) { unread(e, s.url, 'after the database came back'); return; } finally { await p.close(); }
       if (!last.bad) return;
       await new Promise((r) => setTimeout(r, 1_500));
     } while (Date.now() < until);
@@ -137,7 +144,8 @@ export async function duringOutage(o: OutageRun): Promise<Reading> {
       fix: 'Reconnect when a connection is lost, and handle the error event of the database pool, which ends the process when nobody listens.', measured: { failure: WHAT, waitedMs: recoverMs },
     });
   });
-  return { observations, missing };
+  const pagesSilent = [...new Set(silent)];
+  return { observations, missing, ...(pagesSilent.length > 0 ? { unjudged: `${pagesSilent.join(', ')} stopped answering when the database was stopped and started again, so what people see then is not known.` } : {}) };
 }
 
 /** waitFor ends as soon as the page has said something, and otherwise gives it

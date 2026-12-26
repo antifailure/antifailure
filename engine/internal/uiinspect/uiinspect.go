@@ -54,6 +54,13 @@ type Finding struct {
 
 // Report is the `ui` field of the runner's result document.
 type Report struct {
+	// Service is the web service that was inspected, and empty for the first one.
+	Service string `json:"service,omitempty"`
+	// NotOpened names each web service the inspection did not open, and why.
+	NotOpened []string `json:"not_opened,omitempty"`
+	// Also are the inspections of the project's other web services. See Join.
+	Also []*Report `json:"also,omitempty"`
+
 	Seed       string    `json:"seed"`
 	Persona    string    `json:"persona"`
 	Verdict    string    `json:"verdict"`
@@ -77,9 +84,19 @@ type Report struct {
 	} `json:"walks"`
 	Missing    []string `json:"missing"`
 	DurationMs int64    `json:"durationMs"`
+	// NoChange is set by the engine when it is proven that nothing differs from
+	// the base. Unread is why the change could not be read, which excuses nothing.
+	NoChange bool   `json:"noChange,omitempty"`
+	Unread   string `json:"unread,omitempty"`
+	// Loose is the first file that is not committed, when only such files differ.
+	Loose string `json:"loose,omitempty"`
 	// Changed is where the inspection began, filled in by the engine.
 	Refused []Refusal `json:"-"`
-	Changed []string  `json:"changed,omitempty"`
+	// Unruled are the hosts a page asked for that the egress rules refused without a
+	// rule that names them. A host somebody blocked by name is not here: the page is
+	// meant to work without it, and is judged as it is.
+	Unruled []string `json:"-"`
+	Changed []string `json:"changed,omitempty"`
 }
 
 // Decode reads the field, one finding at a time, so a finding this engine
@@ -97,7 +114,7 @@ func Decode(raw json.RawMessage) (*Report, error) {
 		return nil, err
 	}
 	out := Report(*doc.plain)
-	out.Findings = nil
+	out.Findings, out.Also, out.NotOpened, out.Service = nil, nil, nil, ""
 	unread := 0
 	for _, r := range doc.Findings {
 		var f Finding
@@ -157,7 +174,11 @@ func (r *Report) Redact(clean func(string) string) {
 			list[i] = clean(list[i])
 		}
 	}
-	r.Detail, r.Walks.Ended = clean(r.Detail), clean(r.Walks.Ended)
+	for _, other := range r.Also {
+		other.Redact(clean)
+	}
+	all(r.NotOpened)
+	r.Detail, r.Walks.Ended, r.Loose = clean(r.Detail), clean(r.Walks.Ended), clean(r.Loose)
 	all(r.Missing)
 	all(r.Pages)
 	all(r.Map.Flows)
@@ -226,7 +247,7 @@ func Ignored(findings []Finding, rules []schema.UIIgnore) (kept, known []Finding
 
 // reaches reports whether the change can reach where a finding is. A walk that
 // began at the change and ended somewhere else reached it by definition. When
-// nothing says what changed, every page is taken as reached: a run that found a
+// no page can be tied to the change, all are taken as reached: a run that found a
 // defect and cannot say whose it is must not call it somebody else's.
 func reaches(changed []string, f Finding) bool {
 	if len(changed) == 0 {
@@ -268,7 +289,7 @@ func Findings(r *Report, cfg *schema.UI, policy report.Policy) []report.Finding 
 	var out []report.Finding
 	for _, f := range kept {
 		level := policy.UI
-		if level == report.LevelFail && (f.Severity != "defect" || !reaches(r.Changed, f)) {
+		if level == report.LevelFail && (f.Severity != "defect" || r.NoChange || !reaches(r.Changed, f)) {
 			level = report.LevelWarn
 		}
 		detail := f.Detail
@@ -284,6 +305,16 @@ func Findings(r *Report, cfg *schema.UI, policy report.Policy) []report.Finding 
 				detail += " The same will happen on the day " + words(host) + " is down."
 			}
 		}
+		if r.NoChange {
+			detail += " No file that git tracks differs from the base, so this change did not cause it."
+		}
+		why := withheld(r, f)
+		if why != "" {
+			detail += why
+			if level == report.LevelFail {
+				level = report.LevelWarn
+			}
+		}
 		if len(f.Viewports) > 0 {
 			detail += " Seen on " + strings.Join(f.Viewports, ", ") + "."
 		}
@@ -296,7 +327,7 @@ func Findings(r *Report, cfg *schema.UI, policy report.Policy) []report.Finding 
 		}
 		out = append(out, keep(report.Finding{
 			FromPage: true, Rule: RulePrefix + f.Kind, Level: level, Title: Title(f),
-			Detail: detail, Fix: f.Fix, Count: 1, Where: f.URL,
+			Detail: detail, Fix: f.Fix, Count: 1, Where: f.URL, NotChecked: why != "",
 		})...)
 	}
 	return out
@@ -398,6 +429,12 @@ func Unfinished(r *Report) []string {
 			out = append(out, m)
 		}
 	}
+	for i := range out {
+		out[i] = r.said(out[i])
+	}
+	for _, other := range r.Also {
+		out = append(out, Unfinished(other)...)
+	}
 	return out
 }
 
@@ -405,14 +442,32 @@ func Unfinished(r *Report) []string {
 // It names what was not reached beside what was, so the line cannot be read as
 // more than it is.
 func Summary(r *Report, cfg *schema.UI) string {
-	if r.Verdict == "skipped" || r.Verdict == "blocked" {
-		return "Interface: " + r.Detail
+	return strings.Join(Summaries(r, cfg), " ")
+}
+
+// Summaries is that line for each web service. A run keeps them apart, so that one
+// which finished says nothing for another which did not.
+func Summaries(r *Report, cfg *schema.UI) []string {
+	out := []string{summaryOf(r, cfg)}
+	for _, other := range r.Also {
+		out = append(out, Summaries(other, cfg)...)
 	}
-	s := fmt.Sprintf("Interface: %d screens, %d flows and %d longer walks, up to %d steps from ",
-		r.Map.States, len(r.Map.Flows), r.Walks.Taken, r.Walks.Longest)
+	return out
+}
+
+func summaryOf(r *Report, cfg *schema.UI) string {
+	name := "Interface"
+	if r.Service != "" {
+		name = "Interface of " + r.Service
+	}
+	if r.Verdict == "skipped" || r.Verdict == "blocked" {
+		return name + ": " + r.Detail
+	}
+	s := fmt.Sprintf("%s: %d screens, %d flows and %d longer walks, up to %d steps from ",
+		name, r.Map.States, len(r.Map.Flows), r.Walks.Taken, r.Walks.Longest)
 	switch {
 	case len(r.Changed) == 0:
-		s += "the start page."
+		s += "the start page." + untied(r)
 	case len(r.Changed) > 3:
 		s += fmt.Sprintf("%s and %d more changed pages.", strings.Join(r.Changed[:3], ", "), len(r.Changed)-3)
 	default:
@@ -430,6 +485,20 @@ func Summary(r *Report, cfg *schema.UI) string {
 		}
 	}
 	return s
+}
+
+// untied says why no page is named as changed. Three different things look alike
+// there, and only the first lets a defect off.
+func untied(r *Report) string {
+	switch {
+	case r.NoChange:
+		return " No file that git tracks differs from the base, and there is no new one, so no page is reached by this change."
+	case r.Unread != "":
+		return " The change could not be read, because " + r.Unread + ". What was found may be older than it."
+	case r.Loose != "":
+		return " Only files that are not committed differ from the base, the first of them " + r.Loose + ", so what was found may be older."
+	}
+	return " No page could be tied to this change, so what was found may be older than it."
 }
 
 func first(list []string, n int) []string {

@@ -217,7 +217,11 @@ It edits that comment in place on the next push rather than adding another.
 ## Pull requests from forks
 
 `fork_policy: label` is the default. Nothing runs on a pull request from a fork
-until a maintainer adds the `antifailure:allow` label. The file subscribes to
+until a maintainer adds the `antifailure:allow` label, and the check is red until
+then, because nothing was tested. With `fork_policy: never` the check is green
+for a fork and nothing was tested either, so such a pull request is not
+protected. An approval is for the commit it was given to, so after a push the
+label has to be removed and added again. The file subscribes to
 `labeled` and `unlabeled` so that the approval, and a withdrawn approval, reach
 the check without waiting for the next push.
 

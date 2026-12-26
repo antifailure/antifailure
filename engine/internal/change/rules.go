@@ -134,6 +134,21 @@ func isBase(base string, list ...string) bool {
 	return false
 }
 
+// pythonPackages reports a file pip installs from or pins with: requirements.txt,
+// requirements-dev.txt, dev-requirements.txt, requirements/dev.txt, and the same
+// with constraints.
+func pythonPackages(p, base, ext string) bool {
+	if ext != ".txt" {
+		return false
+	}
+	for _, name := range []string{"requirements", "constraints"} {
+		if strings.HasPrefix(base, name) || strings.HasSuffix(base, name+".txt") || segment(p, name) {
+			return true
+		}
+	}
+	return false
+}
+
 // pathRules is the classification table, most specific first.
 //
 // Every rule here is a claim about a convention, and a convention is a thing
@@ -169,6 +184,11 @@ var pathRules = []pathRule{
 		name: "path.docs", surface: SurfaceDocs,
 		why: "it is prose",
 		match: func(p, base, ext string) bool {
+			// By its ending a list of Python packages is prose, and by what it
+			// does it decides what is installed. The dependency rule is below.
+			if pythonPackages(p, base, ext) {
+				return false
+			}
 			return hasExt(ext, ".md", ".mdx", ".rst", ".txt", ".adoc") ||
 				isBase(base, "license", "notice", "codeowners") ||
 				segment(p, "docs", "doc", ".changes")
@@ -245,7 +265,7 @@ var pathRules = []pathRule{
 				"gemfile", "gemfile.lock", "cargo.toml", "cargo.lock",
 				"composer.json", "composer.lock", "mix.exs", "mix.lock",
 				"pubspec.yaml", "pubspec.lock", "gradle.lockfile") ||
-				(strings.HasPrefix(base, "requirements") && ext == ".txt")
+				pythonPackages(p, base, ext)
 		},
 	},
 	{

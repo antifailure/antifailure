@@ -1,0 +1,31 @@
+/* All those tools, or just one. --w says how far the tools have gone: 0 is all of them, 1 is Antifailure. */
+.hm .tools-one h2 { max-width: 13em; }
+.hm .tools-one h2 span { white-space: nowrap; box-shadow: inset 0 -0.16em var(--pg-mark); }
+.hm .tools-one > p { max-width: 36em; margin-top: 24px; color: var(--pg-ink-2); font-size: clamp(18px, 1.5vw, 23px); line-height: 1.42; }
+.tl-wall button { font: inherit; color: inherit; cursor: pointer; }
+.tl-mark { display: inline-block; flex: none; width: 20px; height: 20px; background: currentcolor; mask: center / contain no-repeat; -webkit-mask: center / contain no-repeat; }
+.tl-wall { margin-top: clamp(36px, 4vw, 64px); }
+.tl-switch { display: flex; align-items: flex-end; }
+.tl-switch button { min-height: 44px; padding: 0 18px; border: 1px solid var(--pg-ink); border-bottom: 0; background: none; font-size: 16px; }
+.tl-switch p { margin-left: auto; padding-bottom: 10px; color: var(--pg-ink-2); font-size: 17px; }
+@media (max-width: 760px) { .tl-switch p { display: none; } }
+.tl-switch button + button { border-left: 0; }
+.tl-switch button[aria-pressed="true"] { background: var(--pg-ink); color: var(--pg-paper); }
+.tl-wall-in { position: relative; border: 1px solid var(--pg-ink); background: var(--pg-paper); overflow: hidden; }
+.tl-wall ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: var(--pg-paper); }
+.tl-wall li { box-shadow: 0 0 0 1px var(--pg-line-2); display: flex; align-items: center; justify-content: center; gap: 10px; min-height: clamp(64px, 7.4vw, 124px); padding: 6px; background: var(--pg-paper); font-size: clamp(14px, 1.45vw, 24px); font-weight: 500; letter-spacing: -0.03em; --gone: clamp(0, (var(--w, 0) * 1.9 - var(--i) * 0.055) * 5, 1); opacity: calc(1 - var(--gone)); transform: scale(calc(1 - 0.16 * var(--gone))); }
+.tl-wall .tl-mark { width: clamp(16px, 1.8vw, 30px); height: clamp(16px, 1.8vw, 30px); }
+.tl-one { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 24px; background: var(--pg-mark); text-align: center; --in: clamp(0, (var(--w, 0) - 0.38) / 0.6, 1); clip-path: inset(calc(50% * (1 - var(--in)))); }
+.tl-logo { display: flex; align-items: center; gap: 0.2em; font-size: clamp(40px, 8.4vw, 156px); font-weight: 500 !important; letter-spacing: -0.06em; line-height: 1.05; }
+.tl-logo svg { flex: none; width: 0.78em; height: 0.78em; }
+.tl-logo path { fill: none; stroke: currentcolor; stroke-width: 2.1; stroke-linecap: square; }
+.tl-one span { font-size: clamp(17px, 1.6vw, 25px); letter-spacing: -0.02em; }
+@media (min-width: 861px) {
+  .tl-wall ul { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+@media (max-width: 480px) {
+  .tl-wall li { gap: 5px; padding: 2px; letter-spacing: -0.05em; }
+}
+@media (max-width: 374px) {
+  .tl-wall .tl-mark { display: none; }
+}

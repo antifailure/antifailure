@@ -2,9 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DeterministicPlanner, answerFor, failureSentence, firstShown, freshIdentity, judge, judgeAll,
-  keywords, unmatchable,
+  keywords, notFound, observed, undecidedAdvice, unmatchable,
   type Action, type Snapshot, type Workflow,
 } from '../src/workflow.ts';
+import { finaliseWorkflowResult } from '../src/execute.ts';
 
 /** A page, in the terms a decision is made in. */
 function page(over: Partial<Snapshot> = {}): Snapshot {
@@ -461,4 +462,97 @@ test('firstShown matches what must never show as a string, never by its sense', 
   // An entry of only whitespace would be found on every screen that has a
   // space on it, failing a correct program; it finds nothing instead.
   assert.equal(firstShown(['   '], broken), undefined);
+});
+
+// THE FAILURE THESE EXIST FOR. `The basket shows "Total 12.00"` passed on a page
+// that said 15.00. Only a sentence quoted from end to end was taken exactly, and
+// this one was met by two words of three.
+const BASKET = (total: string) => `Your basket\n1 red chair\nTotal ${total}\nPay now`;
+
+test('a quoted part inside a sentence has to stand on the page', () => {
+  const asked = 'The basket shows "Total 12.00"';
+  assert.equal(judge(asked, BASKET('12.00')), 'met');
+  assert.equal(judge(asked, BASKET('15.00')), 'unmet');
+  assert.equal(judge('The basket shows \u201cTotal 12.00\u201d', BASKET('15.00')), 'unmet', 'curly quotes ask for the same');
+  assert.equal(judge('The basket shows "Total 12.00" and "Pay now"', BASKET('12.00')), 'met');
+  assert.equal(judge('The basket shows "Total 12.00" and "Pay later"', BASKET('12.00')), 'unmet', 'one of two is missing');
+  assert.equal(judge('"Total 12.00" and "Pay later"', BASKET('12.00')), 'unmet', 'quoted at both ends, and two strings all the same');
+  assert.equal(judge('The page says "You\'re in"', 'Welcome. You\'re in'), 'met', 'an apostrophe ends nothing');
+  assert.equal(judge('The rocket launches towards orbit with "Total 12.00"', BASKET('12.00')), 'unclear', 'the rest of the sentence is still judged');
+  assert.equal(judge('An overview mentions "Total 12.00 Pay now"', BASKET('12.00')), 'met', 'the quoted words count towards the sentence, as they always did');
+  assert.equal(judge('The page says "404"', 'Error 1404'), 'unmet', 'the words in front of a quote do not stand in for it');
+});
+
+test('a quoted part never decides a sentence that denies it', () => {
+  const healthy = 'Thank you. Order 12 is on its way.';
+  for (const [asked, broken] of [
+    ['The page does not show "Payment failed"', 'Payment failed'], ['No "Error" message appears', 'Error message'], ['"Out of stock" is no longer shown', 'Out of stock'],
+    ['The page doesn\u2019t show "Payment failed"', 'Payment failed'], ['The order is sent without "Payment failed"', 'The order is sent. Payment failed'], ['"Loading" disappears', 'Loading'],
+  ] as const) {
+    assert.equal(judge(asked, healthy), 'unclear', `${asked} on a healthy page`);
+    assert.equal(judge(asked, broken), 'unclear', `${asked} on a broken page`);
+    assert.match(undecidedAdvice([asked], healthy, 'page')!, /says what should be missing.*Quote what the page shows instead\.$/);
+  }
+  assert.match(undecidedAdvice(['Does not print "panic"'], 'ok', 'terminal')!, /under never/);
+  assert.equal(judge('"Not found"', 'Page not found'), 'met', 'a denial inside the quotes is the text itself');
+  assert.equal(judge('"Not found"', healthy), 'unmet');
+  assert.equal(judge('Shows order no. 12 as "Paid"', 'Order no. 12: Open'), 'unmet', 'no. 12 is a number');
+  assert.equal(judge('The note shows "Total 12.00"', BASKET('15.00')), 'unmet', 'not inside a longer word');
+});
+
+test('what a field holds is not in the text of a page, so its absence says nothing', () => {
+  const asked = 'The "Email" field contains "jane@example.test"';
+  assert.equal(judge(asked, 'Email Password Sign in'), 'unclear');
+  assert.match(undecidedAdvice([asked], 'Email Password Sign in', 'page')!, /asks what a field holds/);
+  assert.equal(judge(asked, 'Email field contains jane@example.test'), 'met', 'where it is shown it counts');
+  assert.equal(judge('The value of the basket is "Total 12.00"', BASKET('15.00')), 'unmet', 'the value of an order is no field');
+});
+
+test('what stands there instead is said', () => {
+  assert.equal(notFound(['The basket shows "Total 12.00"'], BASKET('15.00')), '"The basket shows \\"Total 12.00\\"" was not found. It says "Total 15.00" instead.');
+  assert.equal(notFound(['"Total 12.00"'], BASKET('15.00')), '"Total 12.00" was not found. It says "Total 15.00" instead.');
+  assert.equal(notFound(['"Saved"'], BASKET('15.00')), '"Saved" was not found.');
+  // Never a part of a word: a secret that is cut is not recognised any more.
+  const long = `key_${'x'.repeat(300)}`;
+  assert.equal(notFound(['"Your token abc"'], `Your token ${long}`), '"Your token abc" was not found.');
+  assert.equal(notFound(['"Your token abc"'], 'Your token a"b\\c'), '"Your token abc" was not found. It says "Your token a"b\\c" instead.', 'as it stands on the page, so that the scrub finds it');
+});
+
+test('a quoted string is not found inside a longer word or number', () => {
+  const on = (asked: string, text: string) => judge(`The order shows "${asked}"`, `Your order ${text} today`);
+  for (const [asked, text] of [['12.00', '112.00'], ['paid', 'unpaid'], ['Total 5', 'Total 5,000'], ['$5', '$5.99'], ['000', '5,000'], ['5 items', '15 items']] as const) assert.equal(on(asked, text), 'unmet', `${asked} in ${text}`);
+  for (const [asked, text] of [['12.00', '$12.00'], ['12.00', '12.00\u20ac'], ['$5', '$5.00'], ['Version 1.4', 'Version 1.4.2'], ['paid', '(PAID)'], ['12.00', '112.00, then 12.00'], ['Total 5', 'Total 5.']] as const) assert.equal(on(asked, text), 'met', `${asked} in ${text}`);
+  assert.equal(judge('"保存しました"', '変更を保存しました。'), 'met', 'a script without spaces has no such borders');
+});
+
+test('a number that is not on the page is never met, however it is written there', () => {
+  const asked = 'The invoice total shows 1200';
+  for (const text of ['1200', '1,200', '1.200', '1 200', '1\u00a0200', '1.200,00', '$1,200.00', '\u20ac1200,00', "1'200"]) assert.equal(judge(asked, `Invoice total ${text}`), 'met', text);
+  for (const text of ['1500', '11200', '12.00', '120', '1,201.00']) assert.equal(judge(asked, `Invoice total ${text}`), 'unclear', text);
+  assert.equal(judge('The basket total shows 12.00', BASKET('15.00')), 'unclear');
+  assert.equal(judge('The table shows 3 rows', 'Table rows: Ada, Bo, Cy'), 'unclear', 'true perhaps, and not proven');
+  assert.equal(judge('The table shows 3 rows', 'Table with 3 200 rows'), 'met', 'two cells side by side are two numbers');
+  assert.equal(judge('The docs explain http2 and 2fa setup', 'Docs explain http2, 2fa setup'), 'met', 'a digit in a word belongs to the word');
+});
+
+// What is quoted from a page is cut somewhere, and scrubbed only when the result
+// is finished. Half a secret is one that the scrub does not know.
+test('no part of a secret is left where a quote from the page was cut', () => {
+  const pass = (text: string, from: 'start' | 'end', secret: string) => finaliseWorkflowResult({
+    workflow: { name: 'w', description: 'd', expect: [] }, steps: [], evidence: { console: [], failed: [] }, observed: {}, durationMs: 1, startedAt: '', finishedAt: '',
+    outcome: { verdict: 'fail', cause: 'expectation-not-met', detail: observed(text, from), attempts: [] },
+  } as unknown as Parameters<typeof finaliseWorkflowResult>[0], [secret]).outcome.detail;
+  const words = (n: number) => 'word '.repeat(60).slice(0, n - 1) + ' ';
+  for (const at of [130, 140, 146, 150, 152, 154, 156, 157, 158, 160]) for (const secret of ['Zx9Qw3Lp7Rt2Mv8Nb5Kc4', 'correct  horse battery staple']) {
+    const shown = secret.replace(/\s+/g, ' ');
+    // Four characters of one word are too many. Of a secret made of words, a
+    // whole word may stand, which is a word and no secret.
+    const size = secret.includes(' ') ? 10 : 4;
+    const parts = [...Array(shown.length - size + 1).keys()].map((i) => shown.slice(i, i + size));
+    for (const said of [pass(`${words(at)}${secret} and more words after it that go on`, 'start', secret), pass(`${words(80)}${secret} ${words(at).trim()}`, 'end', secret)]) {
+      assert.match(said, /word/, 'the quote is still there');
+      for (const p of parts) assert.ok(!said.includes(p), `${at}: ${JSON.stringify(p)} in ${said}`);
+    }
+  }
+  assert.match(observed(`${words(200)}end`, 'start'), /word\.\.\."$/, 'cut between two words');
 });

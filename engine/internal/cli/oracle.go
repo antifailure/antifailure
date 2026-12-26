@@ -130,6 +130,9 @@ func orDefaultSeverity(flag, manifest string) string {
 // the marker so an update replaces the previous comment rather than adding a
 // thirteenth.
 func writeOracleReport(e *Env, res *oracle.Result, output string) {
+	// Before anything is rendered, for the reason writeReport gives.
+	clean := res.Redacted(cleanerFor(e))
+	res = &clean
 	if output != "" {
 		if err := os.WriteFile(output, []byte(res.Comment()), 0o644); err != nil {
 			e.Out.Printf("  could not write the report to %s: %v\n", output, err)

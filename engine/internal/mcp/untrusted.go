@@ -131,41 +131,6 @@ func safeProse(s string, max int) string {
 // withheldProse replaces engine prose that stopped looking like engine prose.
 const withheldProse = "(withheld: this text carried a destination and was not written by the engine)"
 
-// titleFor is the generated title used when a finding's own title cannot be
-// trusted, because it interpolates a name that failed the check above.
-//
-// It is not a second copy of the engine's prose. It is deliberately plainer:
-// enough to say which rule fired and how many things it covers, with the
-// specifics left to af insights.
-func titleFor(rule string, count int) string {
-	switch rule {
-	case gate.RuleMigrationLock:
-		return "A migration held a lock on a table whose name this server would not repeat."
-	case gate.RuleMigrationRewrite:
-		return fmt.Sprintf("Postgres rewrote %d table(s) whose names this server would not repeat.", count)
-	case gate.RulePlanRegression:
-		return "A query plan got worse on a table whose name this server would not repeat."
-	default:
-		return fmt.Sprintf("The rule %s fired on a name this server would not repeat.",
-			neutralize(rule, 64))
-	}
-}
-
-// withheldRules are the findings whose detail is free form candidate text.
-//
-// Keyed by the manifest policy rule, with the sentence that replaces the
-// detail. The replacement always says that something was withheld and where to
-// look, because a caller that is not told text was removed will read the
-// shortened finding as the whole story.
-var withheldRules = map[string]string{
-	gate.RuleMigrationFailed: "The database's error message is not reproduced here, because it " +
-		"quotes the migration, which is untrusted input. Read it with af insights.",
-	gate.RulePlanRegression: "The statement is not reproduced here, because it comes from the " +
-		"candidate branch and is untrusted input. Read it with af insights.",
-	gate.RuleQueryRegression: "The regressed statements are not reproduced here, because they " +
-		"come from the candidate branch and are untrusted input. Read them with af insights.",
-}
-
 // neutralize makes one string from the repository safe to place in a result.
 //
 // Control characters go, including the newlines and the carriage returns that
@@ -206,8 +171,7 @@ func neutralize(s string, max int) string {
 	return clip(strings.TrimSpace(b.String()), max)
 }
 
-// safeFindings converts the evaluator's findings into the caller facing ones,
-// withholding candidate text and neutralising what remains.
+// safeFindings gives the evaluator's findings in our own words. See findingwords.go.
 //
 // It returns the count of findings whose detail was withheld, so the result can
 // say so rather than quietly shipping a shorter finding.
@@ -215,29 +179,23 @@ func safeFindings(in []report.Finding, migration *report.Migration) (FindingPage
 	withheld := 0
 	out := make([]report.Finding, 0, len(in))
 	for _, f := range in {
-		where, nameOK := safeIdentifierList(f.Where)
+		words, _ := wordsForMigration(f.Rule)
+		where, named := safeIdentifierList(f.Where)
 		safe := report.Finding{
-			// The rule and the level are ours, not the candidate's. They are
-			// the only two fields here that were not influenced by the
-			// repository at all, and they are what a caller branches on.
-			Rule: f.Rule, Level: f.Level, Count: f.Count,
-			Title: safeProse(f.Title, 300),
-			Fix:   safeProse(f.Fix, 400),
-			Where: where,
+			Rule: checkedRule(f.Rule), Level: f.Level, Count: f.Count, Where: where,
+			Title: migrationTitle(f, words.says), Fix: words.do,
 		}
-		if !nameOK {
-			// The title interpolates the same name the check just refused, so
-			// repeating the title would put back exactly what Where withheld.
-			// Every finding that names a table in its title also carries that
-			// table in Where, which is what makes this the right trigger.
-			safe.Title = titleFor(f.Rule, f.Count)
-			withheld++
+		switch f.Rule {
+		case gate.RuleMigrationLock:
+			safe.Detail = "It was sampled, so it was held at least that long and probably longer."
+		case gate.RuleMigrationRewrite:
+			safe.Detail = "The database reported it. It is not a guess from the statement."
+		default:
+			safe.Detail = insightsHeld + rowsIn(f.Detail) + statementReference(f.Rule, migration)
+			named = false
 		}
-		if replacement, hide := withheldRules[f.Rule]; hide {
-			safe.Detail = replacement + statementReference(f.Rule, migration)
+		if !named {
 			withheld++
-		} else {
-			safe.Detail = neutralize(f.Detail, maxDetailBytes)
 		}
 		out = append(out, safe)
 	}
@@ -301,7 +259,7 @@ func safeMigration(m *report.Migration) *migrationDoc {
 	for _, n := range m.Notes {
 		// Notes are written by the engine, saying what it could not measure.
 		// Neutralised anyway, because one of them interpolates a manifest key.
-		doc.Notes = append(doc.Notes, neutralize(n, 300))
+		doc.Notes = append(doc.Notes, neutralize(safeRollingNote(n), 300))
 	}
 	if doc.Locks == nil {
 		doc.Locks = []lockDoc{}
@@ -322,6 +280,9 @@ type migrationDoc struct {
 	Locks              []lockDoc      `json:"locks"`
 	Slowest            []statementDoc `json:"slowest_statements"`
 	Notes              []string       `json:"notes,omitempty"`
+	// PreviousRelease is what running the last release on the migrated database
+	// showed.
+	PreviousRelease *previousReleaseDoc `json:"previous_release,omitempty"`
 	// SQLWithheld is always true and is stated rather than implied, so that a
 	// caller looking for the statement text learns why it is not here instead
 	// of concluding there was none.

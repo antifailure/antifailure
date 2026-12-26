@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 )
@@ -213,13 +214,35 @@ func describeCause(err error) *causeDocument {
 	if err == nil || !aferrors.As(err, &coded) {
 		return nil
 	}
+	// A copy with checked values. The error itself is also the one that goes to
+	// the server log, and that one stays whole.
+	told := &aferrors.Error{Entry: coded.Entry, Fields: map[string]string{}}
+	for name, value := range coded.Fields {
+		told.Fields[name] = causeValue(value)
+	}
 	return &causeDocument{
 		Code:      string(coded.Code()),
-		Message:   safeText(coded.Message(), 600),
-		Next:      safeText(coded.NextStep(), 600),
+		Message:   safeText(told.Message(), 600),
+		Next:      safeText(told.NextStep(), 600),
 		More:      coded.DocsURL(),
 		Retryable: coded.Retryable(),
 	}
+}
+
+// heldBack stands where a value of an error was not repeated.
+const heldBack = "(held back)"
+
+// causeValue is a value of a catalogued error, when it is a name, a number or a
+// time. Any other value can quote antifailure.yaml, a command, a database or a
+// path on this machine. The same command in a terminal prints it.
+func causeValue(s string) string {
+	if name, ok := safeIdentifier(resultRedactor.String(s)); ok {
+		return name
+	}
+	if at, err := time.Parse(time.RFC3339, s); err == nil {
+		return at.Format(time.RFC3339)
+	}
+	return heldBack
 }
 
 // explainCause is describeCause as one run of prose, for a detail or a

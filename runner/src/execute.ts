@@ -10,11 +10,12 @@ import { availableParallelism } from 'node:os';
 import { BrowserHost, Session, clipReported } from './browser.ts';
 import { signIn, credentialsOf, type Persona, type Page } from './login.ts';
 import type { InboxSource } from './inbox.ts';
+import type { RefusedRequest } from './gate.ts';
 import {
-  DeterministicPlanner, failureSentence, freshIdentity, judgeAll, notFound, observed, unmatchable,
+  DeterministicPlanner, failureSentence, freshIdentity, judgeAll, notFound, observed, undecidedAdvice, unmatchable,
   type Action, type Identity, type Planner, type Snapshot, type Workflow,
 } from './workflow.ts';
-import { Observation, reduceURL, scrubReported, type ObservedRequest } from './observe.ts';
+import { Observation, reduceURL, hideQuoted, scrubReported, type ObservedRequest } from './observe.ts';
 import type { Observed } from './observe.ts';
 import { classify, type Attempt, type Cause, type Outcome } from './verdict.ts';
 import { ModelPlanner } from './model.ts';
@@ -26,7 +27,8 @@ import { concurrencyFor, schedule, type Task } from './pool.ts';
 /** The part of a browser session one attempt uses. Everything a run needs from
  *  Session and nothing more, so a test can hand in a fake browser that has these
  *  four members and nothing else. */
-export type SessionLike = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 'markSignedIn'>;
+export type SessionLike = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 'markSignedIn'>
+  & Partial<Pick<Session, 'refused'>>;
 
 /** Everything one run needs. */
 export interface Job {
@@ -42,6 +44,9 @@ export interface Job {
   /** complete overrides how a model is asked. Set by a cassette, so a run can
    *  replay recorded answers and reach no network at all. */
   readonly complete?: import('./model.ts').Complete;
+  /** learned is told every value a sign in mints and every password an attempt
+   *  makes up, so whatever sends a page to a model can keep them back. */
+  readonly learned?: (secrets: readonly string[]) => void;
   /** attempts is how many times a workflow is retried before being called
    *  flaky or failed. Two is the useful number: one retry distinguishes a
    *  genuine failure from a fluke, and more just makes a slow suite slower. */
@@ -104,6 +109,9 @@ export interface WorkflowResult {
   /** The requests the application received across every attempt, by method and
    *  path, with every typed value removed. Absent when nothing was observed. */
   readonly requests?: ObservedRequest[];
+  /** What the egress rules kept the page the workflow ended on from. The engine reads
+   *  it beside its own log, and says whether the setup or the application is to blame. */
+  readonly refused?: readonly RefusedRequest[];
 }
 
 const MAX_STEPS = 40;
@@ -263,6 +271,8 @@ async function runOne(
   // is scrubbed by everything any attempt's sign in held or minted, including
   // values minted after the attempt's own steps were written.
   const attemptSecrets: string[][] = [];
+  // What the egress rules kept the last attempt from, which is the one judged.
+  let refused: readonly RefusedRequest[] = [];
 
   const total = job.attempts ?? 2;
   // The time budget covers the whole workflow, retries included, because it is
@@ -288,6 +298,7 @@ async function runOne(
     // own values are added by the observation.
     const secrets = secretsFor(workflow, job.personas);
     attemptSecrets.push(secrets);
+    job.learned?.([identity.password]);
     const observed = new Observation(identity, secrets);
     // Whether the sign in has ended in this attempt. Set by attemptOnce; until it
     // is, nothing the session reached is reported.
@@ -353,6 +364,7 @@ async function runOne(
       });
     } finally {
       if (session) {
+        refused = await session.refused?.().catch(() => []) ?? refused;
         // Collected before the close, while the session still holds what it reached.
         observed.reached(marks.signedIn ? session.reached() : []);
         evidence = await session.close(artifactName(workflow, assignment, attempt), { interrupted })
@@ -390,6 +402,7 @@ async function runOne(
     finishedAt: new Date().toISOString(),
     ...(usage ? { usage } : {}),
     observed: observedAll.snapshot(),
+    refused,
   }, attemptSecrets.flat());
 }
 
@@ -472,6 +485,7 @@ async function attemptOnce(
     // The sign in's own values join the secrets before its detail is written,
     // because the detail can carry the address the sign in landed on.
     secrets.push(...(login.secrets ?? []));
+    job.learned?.(login.secrets ?? []);
     record(`Sign in as ${persona.name}: ${scrubReported(login.detail, secrets)}`, 'signin');
     // Not observed: the page a sign in ends on can hold the link it followed,
     // and the sign in leg is not part of what the workflow did. The first page
@@ -717,6 +731,7 @@ export function finalJudgement(
       // expectation is: it sends somebody to look at a page that may be showing
       // exactly what was asked for.
       const blind = unmatchable(workflow.expect);
+      const advice = undecidedAdvice(workflow.expect, snapshot.text, 'page');
       const unreadable =
         `Nothing on the page contradicts what was expected, and nothing confirms it either, so ` +
         `this run proved nothing.`;
@@ -759,6 +774,7 @@ export function finalJudgement(
             `${blind.length === 1 ? 'It carries' : 'They carry'} no word this can look for. ` +
             `Quote a string to require it exactly, or write words of three letters or more. ` +
             `${why} ${unreadable}`
+          : advice !== undefined ? `${advice} ${why} ${unreadable}`
           : `${why} ${unreadable} Set a model key so the runner can read the page, or write an ` +
             `expectation whose words appear on it.`,
         taken,
@@ -780,6 +796,7 @@ export interface RawWorkflowResult {
   readonly finishedAt: string;
   readonly usage?: Usage;
   readonly observed: Observed;
+  readonly refused?: readonly RefusedRequest[];
 }
 
 /** finaliseWorkflowResult is the one place a workflow result's free text is
@@ -796,8 +813,9 @@ export function finaliseWorkflowResult(raw: RawWorkflowResult, known: readonly s
   // and the page wrote, so they are scrubbed with the outcome that holds them.
   const scrubbed: Outcome = {
     ...raw.outcome,
-    detail: scrub(raw.outcome.detail),
-    attempts: raw.outcome.attempts.map((a) => ({ ...a, detail: scrub(a.detail) })),
+    // A detail quotes what stood on the page, and a quote is cut somewhere.
+    detail: hideQuoted(scrub(raw.outcome.detail), known),
+    attempts: raw.outcome.attempts.map((a) => ({ ...a, detail: hideQuoted(scrub(a.detail), known) })),
   };
   const observed = raw.observed;
   return {
@@ -817,6 +835,7 @@ export function finaliseWorkflowResult(raw: RawWorkflowResult, known: readonly s
     startedAt: raw.startedAt,
     finishedAt: raw.finishedAt,
     ...(raw.usage ? { usage: raw.usage } : {}),
+    ...(raw.refused?.length ? { refused: raw.refused } : {}),
     // The observer reduces these addresses already; scrubbing them again is
     // what keeps a value the sign in held out of the report if a reduction ever
     // misses it. The method is a token, not text, so it is left alone.

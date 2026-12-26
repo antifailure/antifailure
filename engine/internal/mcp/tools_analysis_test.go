@@ -63,7 +63,7 @@ func TestExplainError_AKnownCodeCarriesItsNextStep(t *testing.T) {
 	res := callExplainError(t, args("code", "AF-MAN-001"))
 
 	require.Len(t, res.Entries, 1)
-	require.Contains(t, res.Entries[0].NextStep, "af init")
+	require.Contains(t, res.Entries[0].NextStep, "af setup")
 }
 
 func TestExplainError_AKnownCodeCarriesItsDocumentationPage(t *testing.T) {
@@ -120,6 +120,19 @@ func TestExplainError_AnExitStatusNamesItsClass(t *testing.T) {
 
 	require.NotNil(t, res.ExitCode)
 	require.Contains(t, res.ExitCode.Means, "configuration")
+}
+
+func TestExplainError_ExitNineCoversEveryCodeThatProducesIt(t *testing.T) {
+	t.Parallel()
+	// It used to say only that something was interrupted and cleaned up, to an
+	// agent whose pull request was a fork waiting for a label.
+	res := callExplainError(t, args("exit_code", json.Number("9")))
+
+	require.NotNil(t, res.ExitCode)
+	require.Contains(t, res.ExitCode.Codes, "AF-AGT-007")
+	require.Contains(t, res.ExitCode.Means, "nothing was verified")
+	require.Contains(t, res.ExitCode.Means, "interrupted")
+	require.NotContains(t, res.ExitCode.Means, "everything it created was removed")
 }
 
 func TestExplainError_AnExitStatusNamesTheCodesThatProduceIt(t *testing.T) {
@@ -359,6 +372,16 @@ func TestPlanChecks_ACheckSelectedAndUnavailableIsSurfacedInTheSummary(t *testin
 	}, nil), nil, nil)
 
 	require.Contains(t, doc.Summary, "nothing is going to look at it")
+}
+
+func TestPlanChecks_TheProjectsOwnChecksRun(t *testing.T) {
+	t.Parallel()
+	profile := profileWith([]change.Selection{{Check: change.CheckMigration, Selected: true}}, nil)
+	profile.OwnChecks = []string{"unit"}
+	doc, _ := callPlanChecks(t, profile, nil, nil)
+
+	require.Contains(t, doc.Summary, "These will run: unit.")
+	require.NotContains(t, doc.Summary, "No check will run")
 }
 
 func TestPlanChecks_SelectedNeverQuietlyMeansRunnable(t *testing.T) {

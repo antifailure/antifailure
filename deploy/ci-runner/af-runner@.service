@@ -11,6 +11,10 @@ StartLimitIntervalSec=0
 # The rule is on the machine because a job is root in its own container and
 # could remove one that was in there.
 ExecStartPre=/bin/sh -c 'iptables -C DOCKER-USER -d 169.254.169.254 -j REJECT 2>/dev/null || iptables -I DOCKER-USER -d 169.254.169.254 -j REJECT'
+# The runner asks a script whether a job may run here, and without a working one
+# it would let every job in. So it starts only when a job's user can run it and
+# it says no to a fork.
+ExecStartPre=/usr/bin/setpriv --reuid=1001 --regid=1001 --clear-groups /usr/local/lib/af-ci/guard-check.sh
 ExecStartPre=-/usr/bin/docker rm -f af-runner-%i
 ExecStart=/usr/bin/docker run --rm --name af-runner-%i --hostname af-ci-%i --privileged \
   -v /home/runner/r%i:/home/runner/actions \
@@ -20,6 +24,8 @@ ExecStart=/usr/bin/docker run --rm --name af-runner-%i --hostname af-ci-%i --pri
   -e GOCACHE=/cache/go-build -e GOMODCACHE=/cache/go-mod \
   -e npm_config_cache=/cache/npm -e PLAYWRIGHT_BROWSERS_PATH=/cache/ms-playwright \
   -e PLAYWRIGHT_SKIP_BROWSER_GC=1 \
+  -v /usr/local/lib/af-ci:/af/hooks:ro \
+  -e ACTIONS_RUNNER_HOOK_JOB_STARTED=/af/hooks/job-started.sh \
   -e ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/usr/local/bin/af-job-hook.sh \
   af-ci-runner:current
 ExecStop=/usr/bin/docker stop -t 60 af-runner-%i

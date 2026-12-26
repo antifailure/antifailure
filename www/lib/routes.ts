@@ -45,7 +45,7 @@ export const ROUTES: readonly Route[] = [
     path: "/",
     title: SITE_TITLE,
     description:
-      "A temporary copy of your app for every pull request. Test changes with masked production data, mocked APIs and simulated users before you merge.",
+      "Catch what breaks before your customers do. AI agents, your own tests, speed, data and security checks run on a private copy of your app for every code change.",
     summary:
       "What Antifailure is, the four things a run produces, and the commands that produce them.",
     section: "root",
@@ -71,8 +71,8 @@ export const ROUTES: readonly Route[] = [
     path: "/solutions",
     title: pageTitle("Use cases"),
     description:
-      "How SaaS, fintech, marketplace and developer tool teams test changes with Antifailure before they deploy.",
-    summary: "Index of the vertical and role pages.",
+      "How SaaS, fintech, marketplace and developer tool teams try every change on a copy of their app before customers see it.",
+    summary: "What Antifailure does for each kind of team.",
     section: "solutions",
     indexable: true,
     priority: 0.8,
@@ -82,8 +82,8 @@ export const ROUTES: readonly Route[] = [
     path: "/solutions/saas",
     title: pageTitle("B2B SaaS"),
     description:
-      "Test migrations, subscriptions and account changes on a masked copy of your customer data.",
-    summary: "What a twin looks like for multi-tenant B2B SaaS.",
+      "Try plan, seat and account changes on a copy of your app with real accounts and fake names, before a customer is locked out.",
+    summary: "How a business software team changes its app without breaking an account.",
     section: "solutions",
     indexable: true,
     priority: 0.7,
@@ -92,8 +92,8 @@ export const ROUTES: readonly Route[] = [
   {
     path: "/solutions/fintech",
     title: pageTitle("Fintech"),
-    description: "Test payment and billing changes against a local Stripe simulator. No real money moves.",
-    summary: "How ledger and billing flows are exercised without touching a real payment network.",
+    description: "Test payment and billing changes on a closed-off copy of your app, with a stand-in for Stripe. No real money moves.",
+    summary: "How payment and billing changes are tested without a real charge.",
     section: "solutions",
     indexable: true,
     priority: 0.7,
@@ -102,8 +102,8 @@ export const ROUTES: readonly Route[] = [
   {
     path: "/solutions/marketplaces",
     title: pageTitle("Marketplaces"),
-    description: "Queues, workers and dual-writes, exercised where the ordering actually varies.",
-    summary: "Testing the orderings a marketplace hits: queues, workers, dual-writes.",
+    description: "Test buyers, sellers, orders and background work together on a copy of your marketplace, before an order goes wrong.",
+    summary: "How a marketplace tests orders placed twice, stuck orders and busy days.",
     section: "solutions",
     indexable: true,
     priority: 0.7,
@@ -112,8 +112,8 @@ export const ROUTES: readonly Route[] = [
   {
     path: "/solutions/devtools",
     title: pageTitle("Developer tools"),
-    description: "Run schema changes on tables as large as the ones in production, and see the locks before your users do.",
-    summary: "Why a migration that is instant on a fixture is not instant on a real table.",
+    description: "Find slow pages and database changes that block everyone, on a copy with realistic data, before your users do.",
+    summary: "How a developer tools team finds what slowed down before its users do.",
     section: "solutions",
     indexable: true,
     priority: 0.7,
@@ -121,17 +121,6 @@ export const ROUTES: readonly Route[] = [
   },
 
   // Company
-  {
-    path: "/pricing",
-    title: pageTitle("Pricing"),
-    description: "Antifailure pricing. Run the open-source engine for free, or pay for hosted reports and team features.",
-    summary: "What each tier includes and what it costs.",
-    section: "company",
-    indexable: true,
-    priority: 0.9,
-    parent: "/",
-  },
-
   {
     path: "/changelog",
     title: pageTitle("Changelog"),
@@ -281,7 +270,7 @@ export const ROUTES: readonly Route[] = [
     parent: "/",
   },
 
-  // Request a demo, and sign-in.
+  // Book a demo, and sign-in.
   //
   // /request-demo replaced /signup as the site's front door to the hosted
   // plane, as a decision about the funnel rather than because the door is shut.
@@ -306,7 +295,7 @@ export const ROUTES: readonly Route[] = [
   // belongs to the product pages.
   {
     path: "/request-demo",
-    title: pageTitle("Request a demo"),
+    title: pageTitle("Book a demo"),
     description:
       "Book thirty minutes with the person building Antifailure. Bring a deployment your team is nervous about and see what a disposable production twin catches before it ships. The engine is open source and runs on your own machine without an account at all.",
     summary: "Book a demo of the hosted control plane with the person building it.",

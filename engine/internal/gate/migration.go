@@ -23,12 +23,20 @@ import (
 // caller that renders a finding needs to recognise them, and because the
 // command line aliases these rather than keeping a second spelling.
 const (
-	RuleMigrationFailed  = "migration_failed"
-	RuleMigrationLock    = "migration_lock"
-	RuleMigrationRewrite = "migration_rewrite"
-	RuleMigrationLint    = "migration_lint"
-	RulePlanRegression   = "plan_regression"
-	RuleQueryRegression  = "query_regression"
+	RuleMigrationFailed = "migration_failed"
+	// RuleMigrationNotChecked is a migration with a statement that Antifailure does
+	// not run. It has a name of its own so that a refusal never reads as a failure.
+	RuleMigrationNotChecked = "migration_not_checked"
+	RuleMigrationLock       = "migration_lock"
+	RuleMigrationRewrite    = "migration_rewrite"
+	RuleMigrationLint       = "migration_lint"
+	RulePlanRegression      = "plan_regression"
+	RuleQueryRegression     = "query_regression"
+	// RuleRollingBreak is the previous release breaking on the migrated
+	// database. RuleRollingUnverified is nobody knowing whether it does. It has
+	// a name of its own so that a gap never reads as a break.
+	RuleRollingBreak      = "rolling_compatibility"
+	RuleRollingUnverified = "rolling_compatibility_unverified"
 )
 
 // migrationFindings turns an insights run into findings and the section that
@@ -51,7 +59,15 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 		m.Pending = len(r.Pending)
 		m.TotalMS = r.TotalMS
 
-		if r.Failed {
+		if r.Declined {
+			out = append(out, report.Finding{
+				Rule: RuleMigrationNotChecked, Level: p.Unevaluated, NotChecked: true,
+				Title:  "Nobody could check the migrations, because one of their statements was not run.",
+				Detail: r.Error,
+				Fix: "This says nothing against the migration. Move the statement out of your migrations, " +
+					"or look at them yourself before you merge.",
+			})
+		} else if r.Failed {
 			out = append(out, report.Finding{
 				Rule: RuleMigrationFailed, Level: p.MigrationFailed,
 				Title:  "The migrations did not apply to a branch with production's shape in it.",
@@ -144,6 +160,10 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 		}
 	}
 
+	rolling, notes := rollingFindings(full, p)
+	out = append(out, rolling...)
+	m.Notes = append(m.Notes, notes...)
+
 	for _, pf := range full.PlanFindings {
 		out = append(out, report.Finding{
 			Rule: RulePlanRegression, Level: p.PlanRegression, Where: pf.Table,
@@ -163,6 +183,108 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 		})
 	}
 	return out, m
+}
+
+// rollingFindings is what running the previous release on the migrated database
+// said: a break, a gap, or a note about a normal limit.
+//
+// A break needs a proof. The same workflow has to pass without this change's
+// migrations, which insights.GradeRolling decides. A workflow that fails both
+// ways is no evidence against the migration.
+func rollingFindings(full insights.Full, p report.Policy) ([]report.Finding, []string) {
+	r := full.Rolling
+	if r == nil || p.RollingCompatibility == report.LevelIgnore {
+		return nil, nil
+	}
+	gap := func(why string) []report.Finding {
+		return []report.Finding{{
+			Rule: RuleRollingUnverified, Level: report.LevelWarn, NotChecked: true, FromPage: true,
+			Title:  "Nobody could check whether the previous release still works on the migrated database.",
+			Detail: sentence(strings.TrimSuffix(strings.TrimSpace(why), ".")),
+			Fix: "Fix what stopped the check and run it again. Until then, make sure that the " +
+				"version you run today can use the new schema.",
+		}}
+	}
+
+	switch r.Verdict {
+	case insights.RollingFail:
+		broken := r.Broken()
+		detail := make([]string, 0, len(broken)+1)
+		for i, b := range broken {
+			if i == rollingShown {
+				detail = append(detail, plural(len(broken)-i, "more workflow fails", "more workflows fail")+" too.")
+				break
+			}
+			detail = append(detail, strings.TrimSuffix(b, ".")+".")
+		}
+		if len(r.Findings) == 0 {
+			// Nothing names the cause, so the reader gets the short list.
+			for i, c := range r.Changes {
+				if i == rollingShown {
+					break
+				}
+				detail = append(detail, sentence(c.Breaks()))
+			}
+		}
+		return []report.Finding{{
+			Rule: RuleRollingBreak, Level: p.RollingCompatibility, Count: len(broken), FromPage: true,
+			Title:  "The previous release stops working on the migrated database.",
+			Detail: strings.Join(detail, " "),
+			Fix: "Both versions run at once during a deploy, so split the change. Add the new " +
+				"form first and move the code over. Remove the old form once no running version uses it.",
+		}}, nil
+
+	case insights.RollingBlocked:
+		if full.Rehearsal == nil || full.Rehearsal.Failed {
+			// There is no migrated database to run it on, and the report already
+			// says why.
+			return nil, nil
+		}
+		return gap(r.Reason), nil
+
+	case insights.RollingOff:
+		if full.Rehearsal == nil || len(full.Rehearsal.Pending) == 0 || rollingTurnedOff(full) {
+			return nil, nil
+		}
+		return nil, []string{RollingNotNeeded + r.Reason}
+
+	case insights.RollingPass, insights.RollingUnverified:
+		alone, both, rest := r.Unanswered()
+		switch {
+		case len(alone) > 0:
+			return gap("on the migrated database these workflows failed: " + strings.Join(alone, ", ") +
+				". Nobody could see whether they pass without the migrations. " +
+				strings.Join(r.Missing, " ")), nil
+		case r.Verdict == insights.RollingUnverified:
+			return gap("no workflow says anything about the migrations, because the previous " +
+				"release does not pass these without them either: " + strings.Join(both, ", ")), nil
+		case len(both)+len(rest) > 0:
+			return nil, []string{RollingPartly + strings.Join(append(both, rest...), ", ")}
+		}
+		return nil, nil
+	}
+	return gap("the check answered " + string(r.Verdict) + ", which this version does not know"), nil
+}
+
+// rollingShown is how many workflows and schema changes the finding names.
+const rollingShown = 3
+
+// How the two notes about a normal limit open. report.expectedNotes knows them,
+// and the MCP server keeps this part and holds back the rest.
+const (
+	RollingNotNeeded = "the previous release was not run on the migrated database: "
+	RollingPartly    = "the previous release works on the migrated database, and these workflows gave no answer there: "
+)
+
+// rollingTurnedOff reports whether the manifest turned the check off, which is
+// already a note of its own.
+func rollingTurnedOff(full insights.Full) bool {
+	for _, off := range full.Off {
+		if strings.HasPrefix(off, insights.RollingOffEntry) {
+			return true
+		}
+	}
+	return false
 }
 
 // lintDetail puts the row count in the sentence rather than in a footnote,

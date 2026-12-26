@@ -15,10 +15,10 @@
 // GitHub holds exactly one pending run per concurrency group, so each merge
 // cancelled the one queued behind the in progress run.
 //
-// ci.yml has since changed shape on purpose. Every push to main shares one
-// group and the newest head cancels the older run, because a head contains the
-// commits before it and a queue of full runs starved the loop. A cancelled run
-// on main is therefore expected, and it is judged by ancestry: it passes when a
+// ci.yml keeps that shape on purpose. Every push to main shares one group, a run
+// that started finishes, and the newest head replaces an older one that was
+// still waiting, because a head contains the commits before it and a queue of
+// full runs starved the loop. A cancelled run on main is therefore expected, and it is judged by ancestry: it passes when a
 // newer commit in the window completed `success`, since that run checked
 // everything the cancelled one would have. It still refuses at the tip, where
 // nothing newer exists, and when only a failure or nothing completed lies above

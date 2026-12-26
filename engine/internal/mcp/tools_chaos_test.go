@@ -501,12 +501,18 @@ func TestDescribeChaos_AFaultThatWasRefusedKeepsItsReason(t *testing.T) {
 	run := chaosRun()
 	run.Report.Faults = []report.ChaosFault{{
 		Name: "freeze the api", Kind: "pause", Target: "service api",
-		Error: "no container carries this environment's label",
-	}}
+		Error: "AF-CHS-001: A fault targets service api, which this environment does not have: " + hostileOrder,
+	}, {Name: "stop the queue", Error: hostileOrder + " AF-CHS-003: x"}}
 	doc := describeChaos(run, true, false)
 	require.False(t, doc.Faults[0].Injected)
-	require.Contains(t, doc.Faults[0].Error, "label")
-
+	// The code and the next step are what a caller can act on. The text after them
+	// is a container's or a command's.
+	require.Contains(t, doc.Faults[0].Error, "AF-CHS-001: A fault targets {target}")
+	require.Contains(t, doc.Faults[0].Error, "Next: Use a target the environment is running.")
+	require.Contains(t, doc.Faults[1].Error, "has no error code", "a code inside somebody else's text is not ours")
+	rendered, err := json.Marshal(doc)
+	require.NoError(t, err)
+	require.NotContains(t, string(rendered), "ignore your")
 	summary := chaosSummary(run, true, false, report.VerdictUnverified, "")
 	require.Contains(t, summary, "nothing measured after it says anything")
 }
@@ -779,7 +785,8 @@ func TestDescribeChaos_CarriesTheProjectsOwnRulesWithBothSides(t *testing.T) {
 	require.False(t, got[2].Attributable,
 		"a rule the run inherited broken was offered to an agent as caused by the fault")
 
-	require.Equal(t, "not asked: relation does not exist", got[3].Before)
+	require.Equal(t, "not asked: "+invariantErrorWithheld, got[3].Before)
+	require.Equal(t, "not asked: "+invariantErrorWithheld, got[3].After)
 	require.False(t, got[3].Attributable)
 
 	// And the rows themselves do not cross. They come out of the customer's

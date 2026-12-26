@@ -77,10 +77,19 @@ jq -c '.[]' "$TARGETS" | while read -r target; do
   # called a 301 an outage would report one every five minutes forever.
   # --max-redirs bounds a redirect loop, which is itself a failure worth
   # reporting rather than hanging on.
+  #
+  # curl's exit status is kept, and it is half of the answer. A transfer that
+  # is cut part way, or still arriving at the time limit, exits non zero and
+  # still prints the status line it was given, so the status alone cannot tell
+  # a page from the first few hundred bytes of one. A failed transfer is given
+  # no duration, as it always has been: the time it took to fail is not how
+  # fast the component answers.
   metrics="$(curl -sSL -m 20 --max-redirs 5 -o "$BODY" \
-    -w '%{http_code} %{time_total}' "$url" 2>/dev/null || echo "000 0")"
+    -w '%{http_code} %{time_total}' "$url" 2>/dev/null)"
+  transfer=$?
   code="${metrics%% *}"
   seconds="${metrics##* }"
+  [ "$transfer" -eq 0 ] || seconds=0
   case "$code" in ''|*[!0-9]*) code=0 ;; esac
 
   # awk rather than bash arithmetic, because curl prints a decimal and bash
@@ -97,6 +106,13 @@ jq -c '.[]' "$TARGETS" | while read -r target; do
     detail="no response"
   elif [ "$code" != "200" ]; then
     detail="HTTP $code"
+  elif [ "$transfer" -ne 0 ]; then
+    # A 200 AND PART OF A BODY IS NOT THE PAGE. The body is judged below by
+    # what it contains, and the installer is known by its first line, so an
+    # installer whose every download was being cut after that line read as
+    # operational here while nobody could install. A readiness answer cut
+    # after "ready":true read as ready. Whatever arrived is not judged at all.
+    detail="answered 200 but the response did not arrive whole (curl exit $transfer)"
   else
     case "$check" in
       readyz)

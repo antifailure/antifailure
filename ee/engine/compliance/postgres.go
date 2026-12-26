@@ -148,29 +148,67 @@ func (r *Reader) auditEntries(ctx context.Context, org string, from, to time.Tim
 	return nil, all, nil
 }
 
+// removalSessionsKey is the field of a member.removed entry's detail holding
+// how many of that member's sessions were revoked with the removal.
+const removalSessionsKey = "sessionsRevoked"
+
 // accessFrom counts membership removals and whether each revoked sessions.
 //
 // Read out of the audit log rather than from a table, because the audit log is
 // the record that is append only and hash chained, and a control about access
 // removal that rested on a mutable table would rest on the weaker of the two.
+//
+// A removal shows its sessions ended in one of two ways, and the first is the
+// one the control plane actually writes. Removing a member revokes that
+// member's sessions in the same transaction and records it in the removal's
+// own entry, as a count in the detail. This used to look only for a second
+// entry, a session revocation carrying the removal's target, which the control
+// plane has never written for a removal: its session.revoked entries are for
+// one session and are targeted at the session. Every real removal therefore
+// counted as one that left a session working, and the control reported a
+// failure about an organization doing what it asks.
+//
+// The second way is still read: an entry that ends every session one person
+// holds, targeted at the same member the removal is. It counts only when it
+// comes at or after the removal, because a sign out ends the sessions that
+// existed then and the member can sign in again before being removed. The
+// entries are in the audit log's own order.
 func accessFrom(entries []AuditEntry) AccessEvidence {
 	var out AccessEvidence
-	revoked := map[string]bool{}
-	for _, entry := range entries {
-		if entry.Action == "session.revoked" || entry.Action == "sessions.revoked" {
-			revoked[entry.TargetID] = true
+	lastRevoked := map[string]int{}
+	for i, entry := range entries {
+		switch entry.Action {
+		case "session.revoked", "sessions.revoked", "session.revoked_for_person":
+			lastRevoked[entry.TargetID] = i
 		}
 	}
-	for _, entry := range entries {
+	for i, entry := range entries {
 		if entry.Action != "member.removed" && entry.Action != "member.deprovisioned" {
 			continue
 		}
 		out.Removals++
-		if !revoked[entry.TargetID] {
+		last, revoked := lastRevoked[entry.TargetID]
+		if !revokedWithRemoval(entry) && !(revoked && last > i) {
 			out.RemovalsWithoutSessionRevoke++
 		}
 	}
 	return out
+}
+
+// revokedWithRemoval reports whether a removal's own entry records that the
+// member's sessions were revoked with it.
+//
+// A count, and zero is one: a member holding no live session had nothing to
+// revoke, which is not a session left working. Anything that is not a number
+// is not the entry the control plane writes, and is not taken as evidence.
+func revokedWithRemoval(entry AuditEntry) bool {
+	var detail map[string]json.RawMessage
+	if json.Unmarshal(entry.Detail, &detail) != nil {
+		return false
+	}
+	var sessions float64
+	raw, recorded := detail[removalSessionsKey]
+	return recorded && string(raw) != "null" && json.Unmarshal(raw, &sessions) == nil && sessions >= 0
 }
 
 func (r *Reader) posture(ctx context.Context, e *Evidence) error {
@@ -303,24 +341,52 @@ func (r *Reader) environments(ctx context.Context, org string, from, to time.Tim
 	return rows.Err()
 }
 
+// egressDecisionTypes are the names an egress decision is stored under.
+//
+// network.decision is the one a control plane holds. The engine's own name for
+// the event is egress.decision, its sink translates that on the way out, and
+// the control plane stores the type it was sent. This asked for the engine's
+// name alone, which no row carries, so the egress control reported that no
+// decision had reached the control plane about installations whose console was
+// listing them. The engine's name is still read, for a store written by a
+// build that sent it untranslated.
+var egressDecisionTypes = []string{"network.decision", "egress.decision"}
+
+// refused reports whether an egress decision refused the request.
+//
+// The engine reports allowed beside the mode, and it is the answer: the proxy
+// refuses some requests under a rule whose mode is not block, such as one
+// carrying a live credential, a mock with no fixture or a synth with no model.
+// A decision stored without allowed is read from its mode.
+func refused(mode, allowed string) bool {
+	switch allowed {
+	case "false":
+		return true
+	case "true":
+		return false
+	}
+	return mode == "block"
+}
+
 func (r *Reader) egress(ctx context.Context, org string, from, to time.Time, e *Evidence) error {
 	e.Egress.BlockedByHost = map[string]int{}
 	rows, err := r.conn.Query(ctx, `
-		SELECT coalesce(payload->>'host', ''), coalesce(payload->>'mode', '')
+		SELECT coalesce(payload->>'host', ''), coalesce(payload->>'mode', ''),
+		       coalesce(payload->>'allowed', '')
 		  FROM events
-		 WHERE org_id = $1::uuid AND type = 'egress.decision'
-		   AND occurred_at >= $2 AND occurred_at < $3`, org, from, to)
+		 WHERE org_id = $1::uuid AND type = ANY($4::text[])
+		   AND occurred_at >= $2 AND occurred_at < $3`, org, from, to, egressDecisionTypes)
 	if err != nil {
 		return fmt.Errorf("the egress decisions could not be read: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var host, mode string
-		if err := rows.Scan(&host, &mode); err != nil {
+		var host, mode, allowed string
+		if err := rows.Scan(&host, &mode, &allowed); err != nil {
 			return err
 		}
 		e.Egress.Decisions++
-		if mode == "block" {
+		if refused(mode, allowed) {
 			e.Egress.Blocked++
 			e.Egress.BlockedByHost[host]++
 		}

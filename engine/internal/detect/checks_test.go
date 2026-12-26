@@ -162,6 +162,12 @@ func TestChecks_PytestConfiguredOrDeclaredIsProposed(t *testing.T) {
 			confidence: "medium",
 			evidence:   "pyproject.toml",
 		},
+		{
+			name:       "declared in a requirements file for tests alone",
+			files:      map[string]string{"requirements-test.txt": "pytest==9\n"},
+			confidence: "medium",
+			evidence:   "requirements-test.txt",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

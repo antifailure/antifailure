@@ -2,7 +2,10 @@
 
 package check
 
-import "os/exec"
+import (
+	"os"
+	"os/exec"
+)
 
 // configureProcessGroup on Windows stops the direct child only. There is no
 // process group to address with a kill, so a grandchild of a timed out check
@@ -15,3 +18,6 @@ func configureProcessGroup(cmd *exec.Cmd) {
 		return cmd.Process.Kill()
 	}
 }
+
+// signalOf is empty on Windows, where a stopped process only has a status.
+func signalOf(*os.ProcessState) string { return "" }

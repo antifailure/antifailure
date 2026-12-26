@@ -666,6 +666,7 @@ refused at the line rather than treated as the weakest one.
 | `migration_lock.fail_ms` | `2000` | Fail on a lock held at least this long. Must not be below `warn_ms`. |
 | `migration_failed` | `fail` | The migrations did not apply to a branch of the golden. |
 | `migration_rewrite` | `warn` | Postgres rewrote a table. |
+| `rolling_compatibility` | `fail` | The previous release breaks on the migrated database. A workflow counts only when it passes without the migrations. If nobody could check, the report says so as a warning. `ignore` drops both. |
 | `migration_lint` | `warn` | Any of the seventeen migration lint rules. |
 | `plan_regression` | `warn` | A query plan got worse. |
 | `query_regression` | `warn` | A statement runs more often or slower than the baseline. |
@@ -930,7 +931,9 @@ before the Docker daemon is touched, on `pull_request` and on
 `pull_request_target`. The policy is read from the base branch rather than from
 the checked out tree, because the manifest is a file in your repository and a
 fork's pull request carries its own copy of it: reading the setting from there
-would let anybody lift their own restriction. A checkout that does not carry
+would let anybody lift their own restriction. With `label`, `af ci` exits `9`
+until the label is there. With `never` it exits `0` having tested nothing, so a
+fork's pull request is not protected by the check. A checkout that does not carry
 the base branch falls back to `label` and says so. See
 [Forks](/docs/guides/github#forks).
 

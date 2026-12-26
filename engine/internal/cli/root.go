@@ -22,6 +22,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/events"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/internal/state"
 	"github.com/antifailure/antifailure/engine/pkg/emulator"
 	"github.com/antifailure/antifailure/engine/pkg/extension"
 )
@@ -72,6 +73,9 @@ type Env struct {
 	// reason Credentials is: on macOS the real one is the login keychain and a
 	// test that could reach past this would write to the developer's.
 	Ring secrets.Keyring
+	// mistyped is the error for a subcommand that does not exist, set where the
+	// help would have been printed and reported by Execute.
+	mistyped error
 }
 
 // Keyring is the credential store a model key is written to and read from.
@@ -265,6 +269,12 @@ func Execute(ctx context.Context, args []string, opts Options) int {
 	root.SetOut(opts.Stdout)
 	root.SetErr(opts.Stderr)
 
+	// Here, once, because any command that opens the local database can be the
+	// one that finds it corrupt.
+	ctx = state.WithRebuildNotice(ctx, func(path, backup string) {
+		out.Notice(aferrors.Coded(aferrors.AFRUN011, "path", path, "backup", backup))
+	})
+
 	// ExecuteContextC rather than ExecuteContext, for the command it hands
 	// back. A usage error is the one failure where the useful thing to print
 	// is not the error at all, it is what the command actually takes, and
@@ -277,6 +287,9 @@ func Execute(ctx context.Context, args []string, opts Options) int {
 	// was printed next, including the error that ended the run.
 	if env.Progress != nil {
 		env.Progress.Close()
+	}
+	if err == nil {
+		err = env.mistyped
 	}
 	if err == nil {
 		// A command that could not write what it was asked to write did not
@@ -304,7 +317,7 @@ func Execute(ctx context.Context, args []string, opts Options) int {
 	// else is ours and gets the code, cause, and next step rendering.
 	var usage *usageError
 	if aferrors.As(err, &usage) || isUsageMessage(err) {
-		renderUsageError(out, ran, err)
+		renderUsageError(out, ran, namedUnknownCommand(ran, err))
 		return int(aferrors.ExitUsage)
 	}
 	if out.Format == FormatJSON {
@@ -338,6 +351,14 @@ func renderUsageError(o *Output, cmd *cobra.Command, err error) {
 	_, _ = fmt.Fprintf(o.Err, "%s %s\n",
 		o.S(StyleBad, "Usage:"), o.Wrap(plainUsage(name, err.Error()), len("Usage: ")))
 	if cmd == nil {
+		return
+	}
+	// A command that does not exist: the list is what helps, and there is no
+	// usage to print for it.
+	var unknown *unknownCommandErr
+	if aferrors.As(err, &unknown) && unknown.parent.HasSubCommands() {
+		_, _ = fmt.Fprintf(o.Err, "  %s  %s\n", o.S(StyleDim, "More:"),
+			o.S(StyleDim, unknown.parent.CommandPath()+" --help lists every command"))
 		return
 	}
 	// A command that was never named has no usage worth printing: "Takes: af
@@ -380,8 +401,6 @@ func plainUsage(name, msg string) string {
 		return fmt.Sprintf("%s takes at most %s and got %d.", name, plural(want, "argument", "arguments"), got)
 	case matchCounts(msg, "requires at least %d arg(s), only received %d", &want, &got):
 		return fmt.Sprintf("%s needs at least %s and got %d.", name, plural(want, "argument", "arguments"), got)
-	case strings.HasPrefix(msg, "unknown command"):
-		return msg + ". Run 'af --help' for the ones that exist."
 	}
 	return msg
 }
@@ -454,16 +473,12 @@ can test a change before you merge it. It has your services and a copy of your
 database with personal data masked. Outside calls are blocked by default, and
 you choose which APIs to allow or mock.
 
-  af setup    do the whole first run, step by step
-  af start    see where you are and what to run next
-  af init     read your repository and write antifailure.yaml
-  af up       start an environment
-  af test     test your change in it
-  af down     delete it
-
 New here? Run 'af setup' in your project.`),
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		// unknownCommand writes the suggestion. Cobra's is a list that does not
+		// fit in a sentence.
+		DisableSuggestions: true,
 		// A command with no subcommand prints help rather than an error,
 		// because "af" alone is how people find out what it does.
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -481,9 +496,9 @@ New here? Run 'af setup' in your project.`),
 					"--short prints the version number on its own, so it needs --version")}
 			}
 			if len(args) == 0 {
-				return cmd.Help()
+				return writeFirstScreen(cmd.OutOrStdout(), cmd, env.Out)
 			}
-			return &usageError{err: fmt.Errorf("unknown command %q", args[0])}
+			return unknownCommandError(cmd, args[0])
 		},
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			switch Format(formatFlag) {
@@ -587,7 +602,9 @@ New here? Run 'af setup' in your project.`),
 		newVersionCommand(env),
 	)
 	attachExamples(root)
-	setHelpRendering(root, env.Out)
+	attachNotes(root)
+	attachGroups(root)
+	setHelpRendering(root, env)
 	// A flag that does not parse is a usage error, not a failure of the
 	// command, and the exit code has to say so.
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
@@ -701,27 +718,15 @@ func Run(ctx context.Context, forced <-chan struct{}, args []string, opts Option
 // the moment two Executes overlap, and which would have a second Execute's
 // terminal width silently deciding the layout of the first one's help. An
 // embedding binary is entitled to run this more than once.
-func setHelpRendering(root *cobra.Command, out *Output) {
+func setHelpRendering(root *cobra.Command, env *Env) {
+	out := env.Out
 	funcs := template.FuncMap{
 		"trimTrailingWhitespaces": func(s string) string {
 			return strings.TrimRight(s, " \t\n")
 		},
-		// Long is wrapped at render time rather than rewritten, because the
-		// generated command reference reads it directly and must keep the
-		// paragraphs the author wrote rather than one terminal's idea of where
-		// they end. An indented paragraph is left alone: those are the command
-		// tours and worked fragments, where the alignment is the meaning.
-		"wrapped": func(s string) string {
-			var paras []string
-			for _, para := range strings.Split(strings.TrimSpace(s), "\n\n") {
-				if strings.HasPrefix(para, " ") || strings.Contains(para, "\n ") {
-					paras = append(paras, para)
-					continue
-				}
-				paras = append(paras, out.Wrap(para, 0))
-			}
-			return strings.Join(paras, "\n\n")
-		},
+		"wrapped": func(s string) string { return wrapHelp(out, s) },
+		"heading": func(s string) string { return out.S(StyleBold, s) },
+		"note":    NoteOf,
 		// pflag already has the wrapped form of a flag table and cobra's
 		// template simply never called it. Trailing spaces come off each line
 		// because pflag pads the name column to a fixed width and, when it
@@ -729,26 +734,30 @@ func setHelpRendering(root *cobra.Command, out *Output) {
 		// invisible on a screen and a diff full of whitespace anywhere the
 		// help text is captured.
 		"flags": func(set *pflag.FlagSet) string {
-			lines := strings.Split(set.FlagUsagesWrapped(out.Width), "\n")
+			lines := strings.Split(plainFlags(set).FlagUsagesWrapped(out.Width), "\n")
 			for i := range lines {
 				lines[i] = strings.TrimRight(lines[i], " ")
 			}
 			return strings.TrimRight(strings.Join(lines, "\n"), "\n")
 		},
-		// The command list has no wrapped form in cobra at all.
+		// The command list has no wrapped form in cobra at all. The root's is
+		// printed in groups; a command with a few subcommands needs none.
 		"commands": func(c *cobra.Command) string {
 			var b strings.Builder
-			for _, sub := range c.Commands() {
-				if !sub.IsAvailableCommand() && sub.Name() != "help" {
-					continue
+			if c.HasParent() {
+				b.WriteString(out.S(StyleBold, "Commands:") + "\n")
+				var subs []*cobra.Command
+				for _, sub := range c.Commands() {
+					if sub.IsAvailableCommand() {
+						subs = append(subs, sub)
+					}
 				}
-				pad := sub.NamePadding() - len(sub.Name()) + 1
-				if pad < 1 {
-					pad = 1
-				}
-				label := "  " + sub.Name() + strings.Repeat(" ", pad)
-				b.WriteString(label)
-				b.WriteString(out.Wrap(sub.Short, len(label)))
+				writeCommandLines(&b, out, subs, "")
+				return strings.TrimRight(b.String(), "\n")
+			}
+			for _, g := range groupedCommands(c) {
+				b.WriteString(out.S(StyleBold, g.title) + "\n")
+				writeCommandLines(&b, out, g.commands, "")
 				b.WriteByte('\n')
 			}
 			return strings.TrimRight(b.String(), "\n")
@@ -757,9 +766,40 @@ func setHelpRendering(root *cobra.Command, out *Output) {
 	help := template.Must(template.New("help").Funcs(funcs).Parse(helpTemplate))
 	usage := template.Must(template.New("usage").Funcs(funcs).Parse(usageTemplate))
 
+	// The help command answers a name that does not exist the way af does.
+	// Cobra's prints "Unknown help topic", then every command, and exits 0.
+	root.InitDefaultHelpCmd()
+	for _, c := range root.Commands() {
+		if c.Name() != "help" {
+			continue
+		}
+		c.Run = nil
+		c.RunE = func(_ *cobra.Command, args []string) error {
+			target, rest, err := root.Find(args)
+			if err != nil {
+				return namedUnknownCommand(target, err)
+			}
+			if target.HasSubCommands() && len(rest) > 0 {
+				return unknownCommandError(target, rest[0])
+			}
+			target.InitDefaultHelpFlag()
+			return target.Help()
+		}
+	}
 	// Set on the root only. Cobra walks up to the parent for both, so every
 	// command in the tree renders through these.
 	root.SetHelpFunc(func(c *cobra.Command, _ []string) {
+		// Cobra answers af golden refesh with the help for af golden and exit
+		// code 0, so a script with a typo in it passes. Execute reports it.
+		if !c.Runnable() && c.HasSubCommands() && c.Flags().NArg() > 0 {
+			env.mistyped = unknownCommandError(c, c.Flags().Arg(0))
+			return
+		}
+		// Help is printed before the flags are applied, so af --help
+		// --no-color has to be read here.
+		if f := c.Root().PersistentFlags().Lookup("no-color"); f != nil && f.Value.String() == "true" {
+			out.Color = false
+		}
 		_ = help.Execute(c.OutOrStdout(), c)
 	})
 	root.SetUsageFunc(func(c *cobra.Command) error {
@@ -767,27 +807,68 @@ func setHelpRendering(root *cobra.Command, out *Output) {
 	})
 }
 
+// wrapHelp fits a command's description to the terminal.
+//
+// Long is wrapped at render time rather than rewritten, because the generated
+// command reference reads it directly and must keep the paragraphs the author
+// wrote rather than one terminal's idea of where they end. An indented paragraph
+// is left alone: those are worked fragments, where the alignment is the meaning.
+func wrapHelp(out *Output, s string) string {
+	var paras []string
+	for _, para := range strings.Split(strings.TrimSpace(s), "\n\n") {
+		if strings.HasPrefix(para, " ") || strings.Contains(para, "\n ") {
+			paras = append(paras, para)
+			continue
+		}
+		// The author's line breaks come out first. Kept, they break every
+		// other line short on a terminal narrower than the author's.
+		paras = append(paras, out.Wrap(strings.Join(strings.Fields(para), " "), 0))
+	}
+	return strings.Join(paras, "\n\n")
+}
+
+// plainFlags is the same flags without the "[=true|false]" pflag prints after
+// every switch. It made --help read "--help[=true|false]" on every page, and
+// nobody types it. Both forms still work.
+func plainFlags(set *pflag.FlagSet) *pflag.FlagSet {
+	out := pflag.NewFlagSet("", pflag.ContinueOnError)
+	out.SortFlags = set.SortFlags
+	set.VisitAll(func(f *pflag.Flag) {
+		shown := *f
+		if f.Value.Type() == "bool" {
+			shown.Value = switchValue{f.Value}
+		}
+		out.AddFlag(&shown)
+	})
+	return out
+}
+
+// switchValue hides the method pflag looks for when it decides to print
+// "[=true|false]".
+type switchValue struct{ pflag.Value }
+
 const helpTemplate = `{{with (or .Long .Short)}}{{. | wrapped | trimTrailingWhitespaces}}
+
+{{end}}{{with (note .)}}{{wrapped .}}
 
 {{end}}{{if or .Runnable .HasSubCommands}}{{.UsageString}}{{end}}`
 
-const usageTemplate = `Usage:{{if .Runnable}}
+const usageTemplate = `{{heading "Usage:"}}{{if .Runnable}}
   {{.UseLine}}{{end}}{{if .HasAvailableSubCommands}}
   {{.CommandPath}} [command]{{end}}{{if gt (len .Aliases) 0}}
 
-Aliases:
+{{heading "Aliases:"}}
   {{.NameAndAliases}}{{end}}{{if .HasExample}}
 
-Examples:
+{{heading "Examples:"}}
 {{.Example}}{{end}}{{if .HasAvailableSubCommands}}
 
-Commands:
 {{commands .}}{{end}}{{if .HasAvailableLocalFlags}}
 
-Flags:
+{{heading "Flags:"}}
 {{flags .LocalFlags}}{{end}}{{if .HasAvailableInheritedFlags}}
 
-Global flags:
+{{heading "Global flags:"}}
 {{flags .InheritedFlags}}{{end}}{{if .HasAvailableSubCommands}}
 
 {{wrapped (printf "Run '%s [command] --help' for more about a command." .CommandPath)}}{{end}}
@@ -831,6 +912,7 @@ func addExtraCommands(root *cobra.Command, extra []ExtraCommand) {
 		contributed := e
 		root.AddCommand(&cobra.Command{
 			Use:                contributed.Use,
+			GroupID:            contributedGroup,
 			Short:              contributed.Short,
 			Long:               contributed.Long,
 			DisableFlagParsing: true,

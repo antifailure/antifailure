@@ -167,7 +167,7 @@ export default defineConfig({
       head: [
         {
           tag: "meta",
-          attrs: { property: "og:image", content: "https://antifailure.dev/og.png" },
+          attrs: { property: "og:image", content: "https://antifailure.dev/og.png?v=2" },
         },
         {
           tag: "meta",
@@ -182,7 +182,7 @@ export default defineConfig({
           attrs: {
             property: "og:image:alt",
             content:
-              "Antifailure: a temporary copy of your app for every pull request",
+              "Stop your customers from finding your bugs. Three ladybugs crawl toward a crowd, and a green Antifailure wall stops them.",
           },
         },
         {
@@ -194,7 +194,7 @@ export default defineConfig({
           // og:image, but Slack, Discord and LinkedIn each read a different
           // subset, so stating it costs one tag and removes the guesswork.
           tag: "meta",
-          attrs: { name: "twitter:image", content: "https://antifailure.dev/og.png" },
+          attrs: { name: "twitter:image", content: "https://antifailure.dev/og.png?v=2" },
         },
         {
           // Let an engine show a full-size image and an untruncated snippet.

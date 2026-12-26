@@ -24,10 +24,30 @@ the run drove; the finding reports the location and a bounded, neutralized
 description and nothing else. That boundary is the product: these findings come
 from real data, so the one place a value must not travel is out of the run.
 
+## Planted values, and who may read them
+
+An object under `security.access.objects` can hold a planted value, the
+`canary`. A page or a response that carries one is reported.
+
+Personal data read in a goal of its own declared owner is not reported, if the
+same run showed that nobody else gets it. The access check asked for that object
+as every persona and as nobody: the owner got it, and everybody else was refused
+with a 401, 403 or 404. One exploration also ran as a persona with `login: none`.
+With any other answer, or none, the finding stays. A planted secret is always
+reported, whoever reads it.
+
+This check sees a leak only where another account or a stranger looked. A value
+that somebody else gets on a page nobody tried, or only after an unusual step, is
+not reported.
+
 ## Routing, so a check runs where the change is
 
-A docs only or test only change routes no security family, exactly as it routes
-no workflow today, which is what keeps the check fast. A change to a route runs
+One check runs whatever changed: every run reads the files in the repository for
+[leaked keys](/docs/concepts/leaked-keys). It needs no environment, so it also
+reports on a run whose environment did not start.
+
+A docs only or test only change routes none of the other security families,
+exactly as it routes no workflow today, which is what keeps the check fast. A change to a route runs
 the families that read a route; a change to a guard, a policy or a migration
 runs the families that read who may do what.
 
@@ -41,6 +61,42 @@ organisation policy package, the entitlement catalogue and licence gating all ro
 there. A control is as often evaded by an
 absent rule as by a wrong one, so a change anywhere near the security edge is
 treated as a security change rather than as ordinary code.
+
+## Checking that one user cannot read another user's data
+
+`af ci` opens an object that belongs to one persona as every other persona, and
+as a visitor who is not signed in. It fails the check when the object's own text
+comes back to somebody who should not have it.
+
+It needs at least one object to open, and two personas that sign in. One persona is
+enough when the object belongs to somebody else, such as `owner: {user: "42"}`:
+
+```yaml
+security:
+  access:
+    objects:
+      - route: /api/orders/{id}
+        id: "1001"
+        owner:
+          persona: "owner"
+        object_class: another user's order
+        canary: only-in-order-1001
+```
+
+| Field | What to write |
+| --- | --- |
+| `route` | The address of the object, with `{id}` where its id goes |
+| `id` | The id of one object that your seed or your copy really has |
+| `owner` | The persona the object belongs to |
+| `object_class` | What to call it in the report. Never an id or a value |
+| `canary` | A text that is in this object and nowhere else |
+
+The canary is compared on your machine, and the report never repeats it.
+
+When a persona signs in and the manifest has no such object, or when only one
+account signs in and every object is its own, the report says under **Normal limits** that access between
+users was not tested, and gives the lines to add. It does not change the result.
+A project whose personas all have `login: none` does not get that line.
 
 ## Configuring what a finding does
 
@@ -71,9 +127,10 @@ The catalog carries both, and the rule's own key decides which one applies.
 ## Reading findings from a coding agent
 
 The `read_security_findings` tool returns the security findings of a stored run,
-grouped by family and filterable by level and location. Today those are only the
-database security findings of a migration rehearsal. The other families run in
-`af ci`, and their findings are in its report.
-It returns the rule, the level, the title, the bounded description, the fix and
-the location, and never a value, so the loop is read a finding, read its fix
-and its location, change the code, re-run the rehearsal, and read again.
+grouped by family. You can filter them by level and location. Today those are
+only the database security findings of a migration rehearsal. The other families
+run in `af ci`, and their findings are in its report.
+
+It answers only for the commit you have checked out. When no run looked at that
+commit it says `NOT CHECKED`, which is not a pass. It returns the rule, the
+level, a title, a fix and the location, and never a value.

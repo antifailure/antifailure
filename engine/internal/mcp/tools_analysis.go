@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -304,7 +305,7 @@ func exitCodeMeaning(n int) string {
 	case aferrors.ExitTestFailure:
 		return "the checks ran and something about the change failed them"
 	case aferrors.ExitInterruptedClean:
-		return "it was interrupted and everything it created was removed"
+		return "nothing was verified: the run was refused or reached no verdict, or the work was interrupted or did not finish"
 	case aferrors.ExitInterruptedDirty:
 		return "it was interrupted with resources still pending cleanup, so run af down or af env reap"
 	default:
@@ -736,6 +737,7 @@ func describePolicyConfig(p report.Policy) *policyDoc {
 		Levels: []levelDoc{
 			{Rule: "migration_failed", Level: string(p.MigrationFailed)},
 			{Rule: "migration_rewrite", Level: string(p.MigrationRewrite)},
+			{Rule: "rolling_compatibility", Level: string(p.RollingCompatibility)},
 			{Rule: "migration_lint", Level: string(p.MigrationLint)},
 			{Rule: "plan_regression", Level: string(p.PlanRegression)},
 			{Rule: "query_regression", Level: string(p.QueryRegression)},
@@ -973,7 +975,7 @@ func changeSummary(profile *change.Profile, doc *changePlanDoc) string {
 		profile.Files, plural(profile.Files, "path", "paths"),
 		orUnnamed(doc.Base), orUnnamed(doc.Head))
 
-	var willRun, gaps []string
+	willRun, gaps := slices.Clone(profile.OwnChecks), []string(nil)
 	for _, s := range doc.Plan {
 		if s.WillRun {
 			willRun = append(willRun, s.Check)
@@ -1136,9 +1138,7 @@ func checkInvariants(ctx context.Context, p *Project, run runInvariants) (any, *
 			Description: neutralize(r.Description, 300),
 			Held:        r.Held, Violated: r.Violated(),
 			Rows: len(r.Rows), More: r.More,
-			// The error is Postgres's own message about a statement from the
-			// manifest. Bounded and stripped of structure, never quoted whole.
-			Error:      neutralize(r.Error, maxDetailBytes),
+			Error:      invariantNotAsked(r.Error),
 			DurationMS: r.DurationMs,
 			Checks:     r.Attempts, WaitedMS: r.WaitedMs, TimedOut: r.TimedOut,
 		}
@@ -1192,6 +1192,19 @@ func checkInvariants(ctx context.Context, p *Project, run runInvariants) (any, *
 	out.EvidenceNote = "Run af invariants for the same questions with the offending rows " +
 		"printed, which this result withholds."
 	return out, nil
+}
+
+// invariantErrorWithheld stands in for the database's own message. That message
+// is about a statement the change can write, and it can quote a value from the
+// copy of production: a failed cast names the value that failed.
+const invariantErrorWithheld = "the database refused it, and its message can quote data. Read it with af invariants."
+
+// invariantNotAsked says that an invariant has no answer, without the reason.
+func invariantNotAsked(err string) string {
+	if err == "" {
+		return ""
+	}
+	return invariantErrorWithheld
 }
 
 func invariantsUnavailable(err error) string {
@@ -1373,7 +1386,7 @@ func comparisonFindings(in []oracle.Finding, threshold oracle.Severity) []report
 		fix := "If this difference is the change you meant to make, nothing needs doing. " +
 			"If it is not, it is a regression the baseline did not have."
 		if f.Hint != "" {
-			fix = f.Hint
+			fix = digestFix(f.Hint)
 		}
 		where, _ := safeIdentifier(f.Where)
 		out = append(out, report.Finding{
@@ -1388,6 +1401,30 @@ func comparisonFindings(in []oracle.Finding, threshold oracle.Severity) []report
 	}
 	return out
 }
+
+// ignoreEntry is an entry for oracle.ignore.fields in a hint, with a column whose name
+// is a name.
+var ignoreEntry = regexp.MustCompile("`(\\$\\.[A-Za-z0-9_-]{1,63})`")
+
+// digestFix is the hint of the comparison in our own words, with the columns that
+// look like one. The application names them.
+func digestFix(hint string) string {
+	var entries []string
+	for _, m := range ignoreEntry.FindAllStringSubmatch(hint, 5) {
+		entries = append(entries, "`"+m[1]+"`")
+	}
+	if len(entries) == 0 {
+		return "This looks like a value that each side computes for itself, so it differs on every build. " +
+			"Run 'af oracle' in a terminal to read which entry to add to oracle.ignore.fields."
+	}
+	return "This looks like a salted secret or a chain digest, which each side computes for itself, so it differs " +
+		"on every build. If that is what it is, add " + strings.Join(entries, " and ") + " to oracle.ignore.fields. " +
+		"The entry applies to that name in every table and every response, so confirm that nothing else by that " +
+		"name matters first."
+}
+
+// responsePath is a place in a JSON response without a space, so it is not a sentence.
+var responsePath = regexp.MustCompile(`^[A-Za-z0-9_.$\[\]*/-]{1,200}$`)
 
 // comparisonDetail locates the difference without carrying data.
 //
@@ -1412,7 +1449,10 @@ func comparisonDetail(f oracle.Finding) string {
 	if f.Path == "" {
 		return strings.TrimSpace(phase)
 	}
-	return "At " + neutralize(f.Path, 200) + " in the response." + phase
+	if !responsePath.MatchString(f.Path) {
+		return "The place in the response is held back, because the application names it." + phase
+	}
+	return "At " + f.Path + " in the response." + phase
 }
 
 func comparisonTitle(k oracle.Kind) string {

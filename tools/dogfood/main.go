@@ -263,8 +263,15 @@ type Run struct {
 	Verdicts map[string]int `json:"verdicts,omitempty"`
 	// Findings are what this run surfaced that a person has to classify:
 	// product bug, CI defect, or docs gap. One line each.
-	Findings []string `json:"findings,omitempty"`
+	//
+	// Always written, also when there are none. only-findings.sh takes a record
+	// that says nothing here for one that broke.
+	Findings []string `json:"findings"`
 }
+
+// foundSomething is the exit code of af for a check that judged and said no.
+// Every other code but 0 means that it could not judge.
+const foundSomething = 8
 
 func (r *runner) do() *Run {
 	started := time.Now()
@@ -308,11 +315,16 @@ func (r *runner) do() *Run {
 	}
 	ci := r.step(run, "ci", append([]string{r.af}, args...)...)
 
-	r.readVerdicts(run)
-	r.readLoadEvidence(run)
-	r.readExplorationEvidence(run)
+	// A change no check reads brings nothing up, so there is no load, no
+	// scenario, no event and no teardown to ask for.
+	nothing := ci.ExitCode == 0 && r.nothingToCheck()
+	if !nothing {
+		r.readVerdicts(run)
+		r.readLoadEvidence(run)
+		r.readExplorationEvidence(run)
+	}
 
-	if afterCI {
+	if afterCI && !nothing {
 		r.afterCI(run, ci)
 	}
 
@@ -320,11 +332,11 @@ func (r *runner) do() *Run {
 	// environment. `af ci` refusing a directory with no manifest produces no
 	// events, correctly, and reporting that as a defect to classify is the
 	// same false positive as blaming a run for another terminal's containers.
-	if ci.ExitCode == 0 || ci.Seconds > 5 {
+	if !nothing && (ci.ExitCode == 0 || ci.Seconds > 5) {
 		r.readEvents(run)
 	}
 
-	if !r.keep {
+	if !r.keep && !nothing {
 		r.sweep(run)
 	}
 
@@ -347,6 +359,19 @@ func (r *runner) do() *Run {
 		}
 	}
 	return run
+}
+
+// nothingToCheck reports whether af ci said that the change needs no check. A
+// report that is missing or cannot be read says no such thing.
+func (r *runner) nothingToCheck() bool {
+	body, err := os.ReadFile(r.reportJSONPath)
+	if err != nil {
+		return false
+	}
+	var said struct {
+		Why string `json:"nothing_to_check"`
+	}
+	return json.Unmarshal(body, &said) == nil && said.Why != ""
 }
 
 // step runs one command, times it, and judges it against its budget.
@@ -807,6 +832,9 @@ func writeRecord(path string, run *Run) error {
 			return err
 		}
 	}
+	if run.Findings == nil {
+		run.Findings = []string{}
+	}
 	body, err := json.MarshalIndent(run, "", "  ")
 	if err != nil {
 		return err
@@ -903,7 +931,8 @@ func fatal(format string, args ...any) {
 // for this branch", a second red that said nothing about the change and read
 // like one. Each step now owns its precondition, so the orderings are:
 //
-//	af ci red: neither runs, and the record says so.
+//	af ci broke: neither runs, and the record says so.
+//	af ci judged, and the answer is no: both run, like after a green one.
 //	oracle absent: af up, scenarios, teardown.
 //	oracle passed or found something: af up reuses its candidate, scenarios,
 //	  teardown.
@@ -911,15 +940,17 @@ func fatal(format string, args ...any) {
 //	  scenarios run on it and answer for themselves, teardown.
 //	af up failed: the scenarios are not sent, the record says why, teardown.
 //
-// Only after a green af ci. A red one has already failed the run, and pointing
-// scenarios and an oracle at a change whose workflows failed would add minutes
-// and a second verdict about something already known to be broken. Saying so
-// is the part that matters: a run in which they did not happen must not read
-// like one in which they passed.
+// Also after an af ci that found something. They used to be left out then, to
+// save minutes on a run that was red already. But the oracle is the only thing
+// here that compares the data with the last version, so a card that moved on
+// one page hid a migration that lost rows, and the bug planted for exactly that
+// was missed. They are left out only when af ci broke, because then the change
+// may not even start. The record says so: a run in which they did not happen
+// must not read like one in which they passed.
 func (r *runner) afterCI(run *Run, ci Step) {
-	if ci.ExitCode != 0 {
+	if ci.ExitCode != 0 && ci.ExitCode != foundSomething {
 		run.Findings = append(run.Findings, "The load scenarios and the oracle did not run, "+
-			"because af ci failed first. Neither is a pass.")
+			"because af ci broke before it could judge. Neither is a pass.")
 		return
 	}
 	brought := false

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/coverage"
@@ -14,6 +15,9 @@ const (
 	routeFound     = "found"
 	routeMissing   = "missing"
 	routeUnchecked = "unchecked"
+	// routeUnclear is code that was read and adds routes whose paths the text
+	// does not give, so a route that was not seen may still be there.
+	routeUnclear = "unclear"
 )
 
 // webhookRouteStates asks the application's code whether it serves a route at
@@ -35,36 +39,72 @@ func webhookRouteStates(root string, m *schema.Manifest, routing map[string]webh
 	if !anyRouted {
 		return
 	}
-	inv := coverage.Enumerate(root, m, coverage.DefaultDetectors()...)
+	app := readApplication(root, m)
 	for name, entry := range routing {
 		if entry.Routed == "" {
 			continue
 		}
-		entry.RouteState = routeStateFor(inv, entry.Routed)
+		entry.RouteState = app.routeState(entry.Routed)
 		routing[name] = entry
 	}
 }
 
-// routeStateFor is the state of one webhook_path against an inventory.
-func routeStateFor(inv coverage.Inventory, webhookPath string) string {
-	if len(inv.Detected) == 0 {
-		return routeUnchecked
-	}
+// applicationRoutes is what the code says about the routes that can answer a
+// delivery.
+type applicationRoutes struct {
+	served []coverage.Route
+	// services are the directories of the services a delivery can go to, and
+	// byFile the ones whose framework makes a route out of a file.
+	services []string
+	byFile   map[string]bool
+	code     routesInCode
+}
+
+func readApplication(root string, m *schema.Manifest) applicationRoutes {
+	root = filepath.Clean(root)
+	app := applicationRoutes{services: deliveredTo(root, m), byFile: map[string]bool{}}
 	// A platform cron is a route the platform calls, not one the application
 	// serves, so it cannot answer a delivery. It is left out of the match
 	// rather than checked afterwards: when a cron and a catch-all both cover the
 	// path, the catch-all is the route Next would run, and a cron that won the
 	// match would report a route that is not there.
-	var served []coverage.Route
+	inv := coverage.Enumerate(root, m, coverage.DefaultDetectors()...)
 	for _, r := range inv.Routes {
 		if r.Kind != coverage.KindCron {
-			served = append(served, r)
+			app.served = append(app.served, r)
 		}
 	}
-	if len(coverage.Match(served, "POST", stripWebhookQuery(webhookPath))) > 0 {
+	for _, dir := range app.services {
+		found := inv.Detected
+		if dir != root {
+			found = coverage.Enumerate(dir, nil, coverage.DefaultDetectors()...).Detected
+		}
+		app.byFile[dir] = len(found) > 0
+	}
+	app.code = readRoutesInCode(root, app.services)
+	app.served = append(app.served, app.code.posts...)
+	return app
+}
+
+// routeState is the state of one webhook_path.
+//
+// A route is missing only when the code of every service a delivery can go to
+// was read. A framework somewhere else in the repository says nothing about the
+// service that receives the delivery.
+func (a applicationRoutes) routeState(webhookPath string) string {
+	if len(coverage.Match(a.served, "POST", stripWebhookQuery(webhookPath))) > 0 {
 		return routeFound
 	}
-	return routeMissing
+	state := routeMissing
+	for _, dir := range a.services {
+		switch {
+		case !a.byFile[dir] && !a.code.read[dir]:
+			return routeUnchecked
+		case a.code.unclear[dir]:
+			state = routeUnclear
+		}
+	}
+	return state
 }
 
 // stripWebhookQuery drops a query string or fragment, which a route does not
@@ -85,6 +125,9 @@ func routedText(name string, entry webhookRouting) string {
 	case routeUnchecked:
 		return fmt.Sprintf("%s at %s (route not checked: no supported framework was found, "+
 			"so the code was not read)", name, entry.Routed)
+	case routeUnclear:
+		return fmt.Sprintf("%s at %s (route not checked: the application adds some of its "+
+			"routes in a way that cannot be read from the code)", name, entry.Routed)
 	default:
 		return name + " at " + entry.Routed
 	}

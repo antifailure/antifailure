@@ -39,12 +39,18 @@ else
   )
 fi
 
-present=()
+# Every target has to be there. This dropped the ones that were not and only
+# refused when none was left, so the day the documentation directory is renamed
+# the scan would go on reading the README and the examples and report the same
+# green line with a smaller number in it.
+absent=0
 for t in "${targets[@]}"; do
-  [ -e "$t" ] && present+=("$t")
+  if [ ! -e "$t" ]; then
+    echo "forbidden: $t does not exist, so this check is looking in the wrong place. If the documentation moved, change the path in tools/docs/forbidden.sh; if you passed the path, correct it." >&2
+    absent=$((absent + 1))
+  fi
 done
-if [ "${#present[@]}" -eq 0 ]; then
-  echo "forbidden: none of the scan targets exist, so this check is looking in the wrong place" >&2
+if [ "$absent" -gt 0 ]; then
   exit 1
 fi
 
@@ -119,14 +125,60 @@ report() {
 # under node_modules, and this scan is about the documentation this project
 # ships. Left in, the first JavaScript example turned a clean run into 98
 # documents and five problems, none of them ours.
-files=$(find "${present[@]}" \
-  \( -type d \( -name node_modules -o -name .next -o -name dist -o -name vendor \) -prune \) -o \
-  -type f \( -name '*.md' -o -name '*.mdx' \) -print | sort)
+#
+# A target that holds no document is refused, one target at a time, for the
+# same reason a missing one is. A directory that exists and has nothing in it
+# to read printed "0 documents, 0 forbidden tokens" and exited 0, and a
+# documentation directory emptied by a move would have hidden behind the
+# documents the other targets still hold.
+files=""
+for t in "${targets[@]}"; do
+  found=$(find "$t" \
+    \( -type d \( -name node_modules -o -name .next -o -name dist -o -name vendor \) -prune \) -o \
+    -type f \( -name '*.md' -o -name '*.mdx' \) -print)
+  if [ -z "$found" ]; then
+    echo "forbidden: $t holds no .md or .mdx file, so this check is looking in the wrong place and read nothing there. Point it at where the documents are." >&2
+    absent=$((absent + 1))
+    continue
+  fi
+  files="$files$found
+"
+done
+if [ "$absent" -gt 0 ]; then
+  exit 1
+fi
+files=$(printf '%s' "$files" | sort -u)
 count=$(printf '%s\n' "$files" | grep -c . || true)
 
+# The documents as an argument list, so that the exit status this reads is
+# grep's own. Through xargs a grep that found nothing and a grep that could not
+# run both came back as 123.
+docs=()
+while IFS= read -r f; do
+  docs+=("$f")
+done <<< "$files"
+
+broken=0
 for rule in "${rules[@]}"; do
   why=${rule%%|*}
   pattern=${rule#*|}
+  # 0 is a hit and 1 is none. Anything else is grep saying it could not do what
+  # it was asked: an expression it cannot compile, a file it cannot read. That
+  # went to /dev/null beside an `|| true`, so the rule matched nothing, said
+  # nothing and passed. A name in forbidden-extra.txt with an unclosed bracket
+  # in it was a name this scan never looked for.
+  #
+  # -H, because grep leaves the file name off when it is handed one file, and
+  # the split below then read the line number as the path and the start of the
+  # text as the line number. A page scanned by its own path was reported under
+  # a number, and an exemption for it could never match.
+  status=0
+  found=$(grep -HnE -e "$pattern" -- "${docs[@]}") || status=$?
+  if [ "$status" -gt 1 ]; then
+    echo "forbidden: grep could not apply the rule \"$why\" and says why above, so no document was checked against it. Correct the expression, or the line of forbidden-extra.txt it was built from." >&2
+    broken=$((broken + 1))
+    continue
+  fi
   while IFS= read -r hit; do
     [ -z "$hit" ] && continue
     file=${hit%%:*}
@@ -134,8 +186,9 @@ for rule in "${rules[@]}"; do
     line=${rest%%:*}
     text=${rest#*:}
     report "$file" "$line" "$why" "$text"
-  done < <(printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 grep -nE "$pattern" 2>/dev/null || true)
+  done <<< "$found"
 done
+hits=$((hits + broken))
 
 # An exemption that excuses nothing is a claim about the tree that stopped
 # being true. Left alone it becomes a licence nobody granted.

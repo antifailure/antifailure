@@ -355,6 +355,44 @@ func TestItReadsARealRunListAndAnAuthFailure(t *testing.T) {
 	}
 }
 
+// A commit that stays the head of main collects every scheduled run, every run
+// another workflow's completion starts and every Dependabot update run,
+// because each carries the head sha of the moment. The list is newest first
+// and one page long, so asked for every event it comes back as a hundred of
+// those and CI's own push run is on a page nobody reads. The server here
+// answers the way GitHub does: the push run only when push runs are what was
+// asked for.
+func TestThePushRunIsFoundBehindAHundredNewerRunsOfOtherEvents(t *testing.T) {
+	var scheduled []string
+	for i := 0; i < 100; i++ {
+		scheduled = append(scheduled, fmt.Sprintf(`{"id":%d,"name":"status","path":".github/workflows/status.yml",
+			"status":"completed","conclusion":"success","created_at":"2026-09-03T00:00:00Z","event":"schedule"}`, 1000+i))
+	}
+	firstPageOfEverything := `{"total_count":101,"workflow_runs":[` + strings.Join(scheduled, ",") + `]}`
+	pushRuns := `{"total_count":1,"workflow_runs":[{"id":9,"name":"CI","path":".github/workflows/ci.yml",
+		"status":"completed","conclusion":"success","html_url":"https://example.invalid/9",
+		"created_at":"2026-09-02T13:16:00Z","run_attempt":1,"event":"push"}]}`
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("event") == "push" {
+			fmt.Fprint(w, pushRuns)
+			return
+		}
+		fmt.Fprint(w, firstPageOfEverything)
+	}))
+	defer server.Close()
+	a := &api{base: server.URL, repo: "antifailure/antifailure", token: "t", http: server.Client()}
+
+	var log bytes.Buffer
+	got, why, r := poll(a, "abc", ciWorkflow, 2, 0, &log)
+	if got != pass {
+		t.Fatalf("a green commit with a hundred newer scheduled runs on it reached %s: %s\n%s", got, why, log.String())
+	}
+	if r == nil || r.ID != 9 {
+		t.Errorf("it judged %+v rather than CI's push run", r)
+	}
+}
+
 // Every conclusion the code refuses has a sentence, and every sentence belongs
 // to a conclusion the code refuses. A message added to the map and never
 // reachable is dead, and a conclusion handled with no message is a refusal

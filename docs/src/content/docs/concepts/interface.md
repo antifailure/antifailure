@@ -24,6 +24,25 @@ them, so a change to a button reaches every page that shows it. A changed page t
 no link leads to is listed as not reached. In another framework, or when only a
 stylesheet changed, it has no changed pages to put first.
 
+**It opens the application you changed.** With more than one web service in
+`antifailure.yaml`, each one the change can reach is opened. One is left out only when
+every changed file belongs elsewhere and nothing in it uses one of them, and the report
+names it with the reason. These open them all:
+
+- a file that nothing assigns to a service, such as a shared package,
+- a migration, `antifailure.yaml` and any file it names, `.dockerignore`, a Dockerfile,
+- a source file outside every service that is too large to read, cannot be read or is a
+  link. Inside a service it opens that one.
+
+When every service has a Dockerfile that can be read in full and none of them copies the
+changed file, only the first web service is opened.
+
+A web service is taken to be an API, and not opened, when no page of it is found and its
+folder has no template or component either. When it has one, the service is opened, and an
+answer that is data says that it has no pages. The first web service is never left out for
+this. A persona signs in to another service than the first only when its `sign_in_path`
+is a page there. Each service opened has the full `ui.duration`.
+
 **It maps every flow.** A state is a place somebody can stand: a page, an open
 dialog, a chosen tab, the third step of a form. Every control in every state is
 used once, and forms are really submitted, both filled in and empty. Orders 17
@@ -67,7 +86,16 @@ claim about your own visitors.
 
 A defect the change can reach fails it. A defect on a page the change does not
 reach was there before, so it is a warning, and so is anything smaller than a
-defect. When nothing says what changed, every page counts as reached.
+defect. When files changed and none can be tied to a page, or the change could not
+be read, a defect still fails the check, and the report says that it may be older
+than the change.
+
+When no file that git tracks differs from the base, and there is no new one, no
+page is reached. In a pipeline this needs the name of the branch the change goes
+to. GitHub gives it for a pull request, in `GITHUB_BASE_REF`. Elsewhere, set that
+variable to the target branch in the pipeline of the merge request, and only
+there, and fetch the branch. Without it the base would be a guess, and defects
+count as they do for any other change.
 
 An inspection that could not run is reported as one, and never as a clean pass.
 

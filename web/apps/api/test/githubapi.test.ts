@@ -28,7 +28,7 @@ import type { AddressInfo } from 'node:net'
 import { GitHubApiError, GitHubPermissionError, RealRepositoryApi } from '../src/github/api.ts'
 import { COMMENT_MARKER, reachable, shaOfComment, commentBody } from '../src/github/render.ts'
 import { decodeReport } from '../src/github/lifecycle.ts'
-import { stateFromReport } from '../src/github/states.ts'
+import { checkShapeFor, stateFromReport } from '../src/github/states.ts'
 
 interface Recorded {
   method: string
@@ -233,26 +233,25 @@ describe('the GitHub repository client', () => {
     assert.equal(shaOfComment(found!.body), 'b'.repeat(40))
   })
 
-  it('treats a cancel of a run that already finished as done', async () => {
+  it('says since when the oldest unfinished pull request run is open, and skips what it cannot read', async () => {
     answers.clear()
-    // 409 is GitHub saying the run is already terminal, which is the outcome
-    // that was asked for rather than a failure.
-    answer('POST /repos/acme/app/actions/runs/5/cancel', 409, { message: 'already completed' })
-    await client().cancelWorkflowRun(7, 'acme/app', 5)
-  })
-
-  it('says plainly when GitHub has no such run', async () => {
+    const path = 'GET /repos/acme/app/actions/runs?head_sha=abc&per_page=100'
+    const run = (status: string, at: string, event = 'pull_request') => ({ status, event, run_started_at: at })
+    answer(path, 200, {
+      workflow_runs: [
+        null,
+        { status: 7 },
+        run('completed', '2026-01-01T01:00:00Z'),
+        run('queued', '2026-01-01T02:00:00Z', 'push'),
+        run('queued', 'not a date'),
+        run('in_progress', '2026-01-01T04:00:00Z'),
+        run('queued', '2026-01-01T03:00:00Z'),
+      ],
+    })
+    assert.equal((await client().unfinishedSince(7, 'acme/app', 'abc'))?.toISOString(), '2026-01-01T03:00:00.000Z')
     answers.clear()
-    answer('POST /repos/acme/app/actions/runs/6/cancel', 404, { message: 'Not Found' })
-    await assert.rejects(
-      () => client().cancelWorkflowRun(7, 'acme/app', 6),
-      (err: unknown) => {
-        assert.ok(err instanceof GitHubApiError)
-        assert.equal(err.status, 404)
-        assert.match(err.message, /logs have been\s+deleted/)
-        return true
-      },
-    )
+    answer(path, 200, { workflow_runs: [run('completed', '2026-01-01T01:00:00Z')] })
+    assert.equal(await client().unfinishedSince(7, 'acme/app', 'abc'), null)
   })
 
   it('does not read a re-run refused for being still going as a permission problem', async () => {
@@ -571,6 +570,38 @@ describe('reading an engine report', () => {
     assert.equal(decoded.counts.failed, 0)
     assert.equal(decoded.counts.unverified, 1)
     assert.equal(stateFromReport(decoded.counts), 'unverified')
+  })
+
+  it('a change no check reads passes, and only while nothing else was recorded', () => {
+    // What af ci writes for a pull request that changes only a README, captured
+    // from the engine. TestCI_ADocumentationChangeIsReadyToMerge holds its shape.
+    const report = {
+      Environment: '',
+      URL: '',
+      Branch: 'attack',
+      Workflows: null,
+      Checks: null,
+      Exploration: null,
+      Declared: 0,
+      Findings: null,
+      Invariants: null,
+      Notes: null,
+      Skipped: '',
+      nothing_to_check:
+        'Nothing was run, because this change touches only documentation, which no check reads.',
+    }
+    const state = (more: object) => stateFromReport(decodeReport({ ...report, ...more }).counts)
+    assert.equal(state({}), 'passed')
+    assert.equal(checkShapeFor(state({})).passes, true)
+    assert.equal(decodeReport(report).headline, 'Nothing in this change is read by a check.')
+
+    assert.equal(state({ Findings: [{ Rule: 'leaked_key', Level: 'fail' }] }), 'failed')
+    assert.equal(state({ Findings: [{ Rule: 'x', Level: 'warn' }] }), 'passed')
+    assert.equal(state({ Workflows: [{ Name: 'a', Verdict: 'blocked' }] }), 'blocked')
+    assert.equal(state({ Skipped: 'a fork without the label' }), 'blocked')
+    assert.equal(state({ Stopped: 'no golden' }), 'blocked')
+    assert.equal(state({ nothing_to_check: '' }), 'unverified')
+    assert.equal(state({ nothing_to_check: true }), 'unverified')
   })
 
   it('a run that reached no workflow at all verified nothing', () => {

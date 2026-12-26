@@ -5,6 +5,7 @@
 // below and not a claim about anybody's real visitors: a rate from here means
 // "of the people described by that table", and carries its interval.
 
+import { PageSilent, unlessSilent } from './limit.ts';
 import type { Request } from 'playwright';
 import type { Viewport } from '../explore.ts';
 import { destructive } from '../explore.ts';
@@ -87,6 +88,7 @@ export async function population(o: PopulationRun): Promise<Crowd> {
   });
   const went = all.filter((u) => u !== undefined);
   if (went.length < o.users) missing.push(`${o.users - went.length} of ${o.users} simulated users did not finish, and are in no rate.`);
+  missing.push(...new Set(went.flatMap((u) => [...u.missing])));
   const groups = new Map<string, { observation: UIObservation; who: Set<number> }>();
   for (const u of went) for (const f of u.found) {
     const k = `${f.kind}|${template(f.url)}|${f.control ?? ''}`;
@@ -104,9 +106,10 @@ export async function population(o: PopulationRun): Promise<Crowd> {
 
 async function walkAs(o: PopulationRun, user: UserProfile) {
   const rng = new Seeded(`${o.seed}|walk|${user.index}`);
-  const found: UIObservation[] = []; const places = new Set<string>(); const choices: string[] = []; const looked = new Set<string>();
+  const found: UIObservation[] = []; const missing = new Set<string>(); const places = new Set<string>(); const choices: string[] = []; const looked = new Set<string>();
   const p = await o.open({ viewport: user.viewport, colorScheme: user.dark ? 'dark' : 'light', reducedMotion: user.reducedMotion ? 'reduce' : 'no-preference' });
   const { pw, watch } = p;
+  const took = (r: Reading) => { found.push(...r.observations); for (const m of r.missing) missing.add(m); };
   try {
     let open = 0; let calls = 0;
     const posts = trackPosts(pw);
@@ -131,7 +134,7 @@ async function walkAs(o: PopulationRun, user: UserProfile) {
       // Off to somebody else's site is where this visit ends and another begins.
       if (new URL(pw.url()).origin !== origin) { choices.push('left'); await watch.take(); await pw.goto(start); await settle(pw, 5_000, 300); }
       const at = template(pw.url()); places.add(at);
-      found.push(...(await watch.take()).observations);
+      took(await watch.take());
       if (o.inspect && !looked.has(at)) { looked.add(at); found.push(...(await o.inspect(pw, user.viewport.mobile)).observations); }
       const roll = rng.next();
       if (step > 0 && roll < user.goesBack) { choices.push('back'); watch.did('going back'); await pw.goBack({ timeout: 8_000 }).catch(() => undefined); if (!pw.url().startsWith(origin)) await pw.goto(start); continue; }
@@ -145,7 +148,7 @@ async function walkAs(o: PopulationRun, user: UserProfile) {
       const c = can[i]!; const twice = rng.next() < user.doublePress;
       if (c.form) await fillForm(pw, `${o.seed}${user.index}`);
       choices.push(`${twice ? 'press twice' : 'press'} ${c.name}`); watch.did(`pressing "${c.name}"`);
-      const url = pw.url(); const before = await pw.evaluate(() => document.body.innerText).catch(() => ''); posts.sent = [];
+      const url = pw.url(); const before = await pw.evaluate(() => document.body.innerText).catch(unlessSilent('')); posts.sent = [];
       try {
         const loc = await find(pw, { name: c.name, role: c.as });
         if (user.input === 'keyboard') { await loc.focus({ timeout: 2_000 }); await pw.keyboard.press('Enter'); if (twice) await pw.keyboard.press('Enter'); }
@@ -156,17 +159,22 @@ async function walkAs(o: PopulationRun, user: UserProfile) {
           const press = () => (user.input === 'touch' ? pw.touchscreen.tap(x, y) : pw.mouse.click(x, y));
           await press(); if (twice) { await pw.waitForTimeout(80); await press(); }
         }
-      } catch { choices.push(`could not press ${c.name}`); continue; }
+      } catch (e) {
+        // What was asked of a page that went silent can still arrive, in the
+        // middle of the next step. So this person stops here.
+        if (e instanceof PageSilent) throw e;
+        choices.push(`could not press ${c.name}`); continue;
+      }
       // Waiting ends when something shows, or when this person gives up.
       const began = Date.now();
       await pw.waitForTimeout(100);
       let quiet = pw.url() === url;
-      while (quiet && open > 0 && Date.now() - began < user.patienceMs) { await pw.waitForTimeout(100); quiet = pw.url() === url && await pw.evaluate(() => document.body.innerText).catch(() => '') === before; }
+      while (quiet && open > 0 && Date.now() - began < user.patienceMs) { await pw.waitForTimeout(100); quiet = pw.url() === url && await pw.evaluate(() => document.body.innerText).catch(unlessSilent('')) === before; }
       if (quiet && open > 0) found.push({ kind: 'no_feedback', severity: 'advice', url, control: c.name, confidence: 'high', detail: `After pressing "${c.name}" nothing on the page changed for ${(user.patienceMs / 1000).toFixed(1)}s while the request was still out, which is as long as this person waits.`, fix: 'Show that it is working the moment it is pressed.', measured: { waitedMs: user.patienceMs } });
       if (twice) { await settle(pw, 3_000, 300); const hit = repeated(posts.sent); if (hit) found.push(doubleSubmit(url, c.name, hit)); }
     }
     await settle(pw, 5_000, 300); places.add(template(pw.url()));
-    found.push(...(await watch.take()).observations);
-    return { user, found, places, choices };
+    took(await watch.take());
+    return { user, found, missing, places, choices };
   } finally { await p.close(); }
 }
