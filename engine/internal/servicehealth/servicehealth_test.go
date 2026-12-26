@@ -1,6 +1,7 @@
 package servicehealth
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"strconv"
@@ -632,8 +633,9 @@ func gate(crash report.Level) report.Policy {
 func ptr(r Reading) *Reading { return &r }
 
 // streams writes ordinary lines of every service until its time is up. first is
-// what a service writes before them.
+// what a service writes before them, and always is what it writes instead of them.
 type streams struct {
+	always string
 	in     []provider.ServiceInstance
 	first  map[string]string
 	silent map[string]bool
@@ -649,7 +651,7 @@ func (s *streams) ServiceLog(ctx context.Context, _ string, in provider.ServiceI
 	pos provider.LogPosition, line func(time.Time, string) error,
 ) (provider.LogPosition, error) {
 	for i := 0; ctx.Err() == nil; i++ {
-		text := "a request was answered"
+		text := cmp.Or(s.always, "a request was answered")
 		if i == 0 && s.first[in.Service] != "" {
 			text = s.first[in.Service]
 		}
@@ -701,6 +703,23 @@ func TestALogThatTheTimeForOneLookWasTooShortForIsReadInPart(t *testing.T) {
 		w.Look(context.Background(), Repeated)
 		w.Look(context.Background(), Repeated)
 		require.Equal(t, report.LevelFail, levels(w.Reading())["b "+RuleLogged])
+	})
+	t.Run("a crash on both sides, each read to another line", func(t *testing.T) {
+		crash := func(line string, size int) Reading {
+			s := &streams{in: []provider.ServiceInstance{ended("a", "worker", 1, 5)}, always: line}
+			w := watch(s)
+			if size > 0 {
+				w.limit, w.within = size, time.Minute
+			}
+			w.Look(context.Background(), Repeated)
+			return w.Reading()
+		}
+		for name, size := range map[string]int{"out of time": 0, "too big": 10} {
+			change, base := crash("Error: no order 7", size), crash("Error: the queue is closed", size)
+			found, _ := Findings(change, &base, strict)
+			require.Equal(t, RuleCrashed, found[0].Rule, name)
+			require.Equal(t, report.LevelWarn, found[0].Level, "%s: the reason was not reached, so it is not a new one", name)
+		}
 	})
 	t.Run("a loud service that was replaced", func(t *testing.T) {
 		s := &streams{in: []provider.ServiceInstance{running("a", "web")}}

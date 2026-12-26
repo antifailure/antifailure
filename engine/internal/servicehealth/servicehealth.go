@@ -283,7 +283,8 @@ func (w *Watcher) follow(ctx context.Context, in provider.ServiceInstance, first
 }
 
 // read goes on in the log from where the last look stopped. It answers false when
-// the run it was asked for is one the runtime no longer has.
+// the run it was asked for is one the runtime no longer has, and when the last
+// lines of a run that ended were not reached: the reason is among those.
 func (w *Watcher) read(
 	ctx context.Context, in provider.ServiceInstance, t *track, ended, first bool, part Part,
 ) bool {
@@ -323,9 +324,11 @@ func (w *Watcher) read(
 	case errors.Is(err, errEnough):
 		w.missedPart(in.Service, "Not all of the log of the "+in.Service+" service was searched for crashes",
 			fmt.Sprintf("it wrote more than %d MB between two looks", w.limit>>20))
+		return !ended
 	case err != nil && size > 0 && errors.Is(context.Cause(ctx), errOurTime):
 		w.missedPart(in.Service, "Not all of the log of the "+in.Service+" service was searched for crashes",
 			fmt.Sprintf("one look at all services may take %s, and the time for this log ran out", w.within))
+		return !ended
 	case err != nil:
 		w.missed(in.Service, "The log of the "+in.Service+" service could not be read, so nobody knows whether "+
 			"it logged a crash", err.Error())
