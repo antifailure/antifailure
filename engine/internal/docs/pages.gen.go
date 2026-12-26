@@ -19579,6 +19579,8 @@ repository and does not save the draft.
 In a GitHub Actions job it writes one output per check, so a later step can
 skip work this change does not need.
 
+'af test' uses this to choose which checks to run.
+
 ` + "`" + "`" + "`" + `
 af change [flags]
 ` + "`" + "`" + "`" + `
@@ -19617,6 +19619,8 @@ that no unknown row appeared.
 Anything it could not check is reported as unverified. A failure that changed
 nothing is refused. The command exits non-zero when a finding is set to fail
 under policy in antifailure.yaml.
+
+'af test' runs this for you when antifailure.yaml turns it on and your change needs it.
 
 ` + "`" + "`" + "`" + `
 af chaos [flags]
@@ -19684,6 +19688,8 @@ A real finding exits non zero, and so does a run that verified nothing, with a
 code of its own. One blocked workflow beside one that passed says what was
 missing and exits zero, so a gap in the environment does not read as a broken
 change.
+
+'af test' runs the checks your change needs and leaves the environment up. 'af ci' runs every check, then deletes it.
 
 ` + "`" + "`" + "`" + `
 af ci [flags]
@@ -20077,6 +20083,8 @@ Flags change the goal for one run and write nothing. --viewport takes phone
 (390x844 with touch), tablet (768x1024), desktop (1440x900), or a size such as
 1024x600, from 320 to 3840 a side. --budget takes a number of steps such as 8,
 or a time such as 5m. --persona takes a test user from antifailure.yaml.
+
+'af test' runs this for you when antifailure.yaml turns it on and your change needs it.
 
 ` + "`" + "`" + "`" + `
 af explore [flags]
@@ -20546,6 +20554,8 @@ Exits 5 when a migration fails and 8 when the previous release breaks. Exits 7
 when your migrations could not be tested. Checks you turned off are listed by
 name.
 
+'af test' runs this for you when your change needs it.
+
 ` + "`" + "`" + "`" + `
 af insights [flags]
 ` + "`" + "`" + "`" + `
@@ -20670,6 +20680,8 @@ antifailure.yaml lists it. Leave out routes that charge a card or send email.
 
 Exits 8 when a limit you set is exceeded. Exits 3 when you set a p95 limit and
 there was no production number to compare with.
+
+'af test' runs this for you when antifailure.yaml turns it on and your change needs it.
 
 ` + "`" + "`" + "`" + `
 af load
@@ -21120,6 +21132,8 @@ Columns it cannot read are listed. If such a column has no masking rule and its
 name suggests a secret, the check fails. It also prints how many columns were
 copied unchanged because no rule covered them.
 
+'af test' runs this for you when your change needs it.
+
 ` + "`" + "`" + "`" + `
 af mask verify [flags]
 ` + "`" + "`" + "`" + `
@@ -21150,7 +21164,7 @@ There is no hosted MCP URL. A browser client needs an authenticated Streamable
 HTTP bridge that you run yourself.
 
 ` + "`" + "`" + "`" + `
-af mcp
+af mcp [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
@@ -21159,6 +21173,10 @@ af mcp
 # If your client cannot set a working directory, use -C with the full path.
 af mcp -C /path/to/your-project
 ` + "`" + "`" + "`" + `
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| ` + "`" + `--tools` + "`" + ` | ` + "`" + `default` + "`" + ` | Which tools to list at first: default, or all for a client that never shows the tools find_tools opens. |
 
 ### ` + "`" + `af model` + "`" + `
 
@@ -24574,6 +24592,18 @@ The antifailure.yaml that af init generated is not valid, so nothing was written
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [concepts/detection](/docs/concepts/detection) |
 
+### AF-DET-007
+
+{path} is a link, or not a normal file or folder, so nothing was written through it.
+
+**What to do.** Replace {path} with a normal file or folder inside the checkout, then run the command again.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `3` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/detection](/docs/concepts/detection) |
+
 ### AF-DET-010
 
 The changed files between {base} and {head} could not be read: {detail}
@@ -27161,12 +27191,12 @@ Run ` + "`" + `command -v af` + "`" + ` to print it.
 ### Proving it connected
 
 Look in your client's log or its list of servers. In Claude Code, ` + "`" + `/mcp` + "`" + ` lists
-the servers and their state. A connected server shows the tools under
-[The tools](#the-tools), such as ` + "`" + `check_prerequisites` + "`" + ` and
-` + "`" + `rehearse_migration_safety` + "`" + `.
+the servers and their state. A connected server shows the eight tools under
+[The tools you see first](#the-tools-you-see-first).
 
-Every call needs ` + "`" + `project_id` + "`" + `, which is the ` + "`" + `name` + "`" + ` in your ` + "`" + `antifailure.yaml` + "`" + `.
-Your agent reads it from the server, so you do not need to tell it.
+The server also starts in a repository with no ` + "`" + `antifailure.yaml` + "`" + `. The agent can
+then call ` + "`" + `set_up_project` + "`" + ` to write one. Every tool that needs a project answers
+` + "`" + `NOT_SET_UP` + "`" + ` until the file is there. You do not have to restart the server.
 
 ## Connecting to the control plane
 
@@ -27235,6 +27265,10 @@ Unknown arguments are refused. Every tool works on the branch checked out where
 the server started. ` + "`" + `teardown_environment` + "`" + ` takes a ` + "`" + `branch` + "`" + `, but only to confirm
 that one, and any other name is refused.
 
+In a pull request job for a fork that ` + "`" + `github.fork_policy` + "`" + ` does not allow, every
+tool that works with an environment, or with your model key, is refused with
+` + "`" + `AF-GH-003` + "`" + `, as ` + "`" + `af up` + "`" + ` is.
+
 Limits come from ` + "`" + `antifailure.yaml` + "`" + `. Results use the same rules as ` + "`" + `af ci` + "`" + `, so a
 tool call and a pull request check agree.
 
@@ -27253,7 +27287,98 @@ missing, when a run is cancelled, or when the server restarts during a run.
 Each result also has ` + "`" + `native_verdict` + "`" + `, which gives more detail: ` + "`" + `pass` + "`" + `, ` + "`" + `fail` + "`" + `,
 ` + "`" + `warn` + "`" + `, ` + "`" + `flaky` + "`" + `, ` + "`" + `blocked` + "`" + ` or ` + "`" + `unverified` + "`" + `.
 
-## The tools
+## The tools you see first
+
+A client gets eight tools when it connects. They are about 3,000 tokens.
+
+| Tool | What it does |
+| --- | --- |
+| ` + "`" + `set_up_project` + "`" + ` | Writes ` + "`" + `antifailure.yaml` + "`" + ` for a repository that has none. |
+| ` + "`" + `check_change` + "`" + ` | Checks the change on this branch, from start to end. |
+| ` + "`" + `get_rehearsal_run` + "`" + ` | Reads the result of a run. |
+| ` + "`" + `cancel_rehearsal_run` + "`" + ` | Stops a run. |
+| ` + "`" + `explain_error` + "`" + ` | Explains an ` + "`" + `AF-` + "`" + ` code and says what to do. |
+| ` + "`" + `search_documentation` + "`" + ` | Searches these pages. |
+| ` + "`" + `read_documentation_page` + "`" + ` | Reads one page, or one section of it. |
+| ` + "`" + `find_tools` + "`" + ` | Finds a specialist tool and adds it to the list. |
+
+Every other tool on this page is a specialist. An agent opens one with
+` + "`" + `find_tools` + "`" + `. A client, a script or a saved prompt that calls a specialist by its
+name without opening it still gets an answer.
+
+### ` + "`" + `check_change` + "`" + `
+
+Runs everything ` + "`" + `af test` + "`" + ` runs for the change on this branch, and returns a
+` + "`" + `run_id` + "`" + ` at once. Poll ` + "`" + `get_rehearsal_run` + "`" + ` with it. The finished run has:
+
+- ` + "`" + `detail.may_merge` + "`" + `: ` + "`" + `yes` + "`" + `, ` + "`" + `no` + "`" + ` or ` + "`" + `could_not_tell` + "`" + `.
+- ` + "`" + `findings` + "`" + `: what is wrong, where, and how to fix it. The worst is first.
+- ` + "`" + `detail.not_checked` + "`" + `: checks that were meant to run and have no answer. When
+  this list has an entry, ` + "`" + `may_merge` + "`" + ` is never ` + "`" + `yes` + "`" + `.
+- ` + "`" + `detail.next` + "`" + `: what to do next.
+
+Every sentence in the result comes from Antifailure. The result gives rule names,
+numbers, and the names and places it could check. It leaves out error messages,
+command output and page text, because the change can write those. ` + "`" + `af test` + "`" + ` prints
+them in your terminal.
+
+A workflow that passed only sometimes gives ` + "`" + `could_not_tell` + "`" + `. The pull request
+comment can still say "Ready to merge" for the same run.
+
+The tool takes no base commit and no list of checks to skip. It starts a copy of
+your application if none is running, and leaves it running.
+` + "`" + `detail.copy_left_running` + "`" + ` says so. ` + "`" + `teardown_environment` + "`" + ` or ` + "`" + `af down` + "`" + ` removes it.
+
+If this build cannot check a whole change, the answer is ` + "`" + `UNSUPPORTED` + "`" + ` and says
+NOT AVAILABLE. It is never a pass.
+
+### ` + "`" + `set_up_project` + "`" + `
+
+Reads the repository and writes the same ` + "`" + `antifailure.yaml` + "`" + ` that ` + "`" + `af init` + "`" + ` writes.
+On a checkout with a github.com remote it also writes
+` + "`" + `.github/workflows/antifailure.yml` + "`" + ` if there is none. It adds ` + "`" + `.antifailure/` + "`" + ` to
+` + "`" + `.gitignore` + "`" + `. The answer lists every file it wrote and names what it guessed.
+
+It never replaces an ` + "`" + `antifailure.yaml` + "`" + `, runs code from the repository, connects
+to a database or returns the value of a variable. It does not write
+` + "`" + `masking.yaml` + "`" + `, because that needs your production database. Run ` + "`" + `af mask init` + "`" + ` for
+that.
+
+Some repositories raise a question that has no safe default. The tool then writes
+nothing, answers ` + "`" + `NEEDS_ANSWER` + "`" + `, and takes the answer in ` + "`" + `answers` + "`" + ` on the next
+call. It takes answers only to questions that it asked.
+
+### ` + "`" + `find_tools` + "`" + `
+
+Takes a plain question, such as "read the email the application sent", and adds
+at most five matching tools to the client's list. Without a question it names
+every specialist.
+
+It only opens tools. It cannot run one. A tool that deletes something always
+reaches your client under its own name with ` + "`" + `destructiveHint` + "`" + ` set, so your client
+can ask you first.
+
+The server announces the change with ` + "`" + `notifications/tools/list_changed` + "`" + `. Clients
+treat it differently:
+
+| Client | What it does | How we know |
+| --- | --- | --- |
+| Claude Code | Reads the list again at once. | Tested with 2.1.356. [Documented](https://code.claude.com/docs/en/mcp#dynamic-tool-updates). |
+| Codex | Does not read the list again, unless you turn on its ` + "`" + `mcp_tool_list_changed` + "`" + ` feature. The server therefore gives Codex every tool at first. | Tested with 0.169.0. |
+| Cursor | Its command line tool does not read the list again. Start the server with ` + "`" + `--tools all` + "`" + `. | Tested with Cursor CLI 2026.11.05. The app was not tested. |
+
+Codex shows more tools than other clients because it would never see the ones
+that ` + "`" + `find_tools` + "`" + ` opens. It loads tool definitions on demand, so the full list does
+not fill its context.
+
+If your client never shows an opened tool, start the server with every tool in
+the list:
+
+` + "`" + "`" + "`" + `sh
+af mcp --tools all
+` + "`" + "`" + "`" + `
+
+## The specialist tools
 
 A tool that takes minutes returns a ` + "`" + `run_id` + "`" + ` at once. Your agent then calls
 ` + "`" + `get_rehearsal_run` + "`" + ` until the run has finished.
@@ -27333,6 +27458,7 @@ error rate and which routes crossed ` + "`" + `load.thresholds` + "`" + `. Choos
 | ` + "`" + `smoke` + "`" + ` | The default. A 10 second burst at a tenth of production's rate. A longer duration in ` + "`" + `antifailure.yaml` + "`" + ` does not make it longer. |
 | ` + "`" + `mix` + "`" + ` | The full mix of routes at production's rate, for 60 seconds by default. |
 | ` + "`" + `scenarios` + "`" + ` | The ordered requests declared in ` + "`" + `antifailure.yaml` + "`" + `, with their checks. |
+| ` + "`" + `compare` + "`" + ` | The mix, sent to your branch and to its base branch in turns. |
 
 ` + "`" + `duration_seconds` + "`" + `, ` + "`" + `scale` + "`" + `, ` + "`" + `concurrency` + "`" + ` and ` + "`" + `seed` + "`" + ` are optional and have
 limits. If you leave out the duration or the scale, ` + "`" + `load.duration` + "`" + ` and
@@ -27341,6 +27467,13 @@ limits. If you leave out the duration or the scale, ` + "`" + `load.duration` + 
 A route is sent only if ` + "`" + `load.safe_routes` + "`" + ` lists it. The refused routes are
 always in the result. If nothing was sent, or a ` + "`" + `p95_increase` + "`" + ` limit had no
 baseline to compare with, the result is ` + "`" + `INCONCLUSIVE` + "`" + `.
+
+` + "`" + `compare` + "`" + ` says whether your change made a route slower. It is the same as
+` + "`" + `af load compare` + "`" + `, and it needs ` + "`" + `load.comparison` + "`" + ` in ` + "`" + `antifailure.yaml` + "`" + `. It
+starts a second environment from the base branch and deletes it at the end. The
+result is a ` + "`" + `FAIL` + "`" + ` only when a route crossed a limit in
+` + "`" + `load.comparison.thresholds` + "`" + `. When a difference is too close to say, or no limit
+is set, it is ` + "`" + `INCONCLUSIVE` + "`" + `.
 
 ### ` + "`" + `run_sql_workload` + "`" + `
 
@@ -27537,7 +27670,8 @@ fine on screen and saves bad data.
 
 Each query runs in a ` + "`" + `READ ONLY` + "`" + ` transaction, so it cannot write. The result says
 which invariant failed, how many rows came back and their column names. The rows
-are not returned. A person can see them with ` + "`" + `af invariants` + "`" + `.
+are not returned, and neither is a database error, because it can quote a value.
+A person can see both with ` + "`" + `af invariants` + "`" + `.
 
 A project with no invariants gets ` + "`" + `INCONCLUSIVE` + "`" + `, because nothing was checked.
 
@@ -27724,6 +27858,9 @@ keeps running the old version until you restart it.
 ### ` + "`" + `get_rehearsal_run` + "`" + ` and ` + "`" + `cancel_rehearsal_run` + "`" + `
 
 ` + "`" + `get_rehearsal_run` + "`" + ` returns a run's status and, when it has finished, its result.
+Without a ` + "`" + `run_id` + "`" + ` it returns the last finished check of this branch, also one that
+you ran with ` + "`" + `af test` + "`" + `. It says whether the code has changed since. If it has, the
+result is never a ` + "`" + `PASS` + "`" + `.
 Evidence comes in pages. Pass ` + "`" + `next_cursor` + "`" + ` from one response as
 ` + "`" + `evidence_cursor` + "`" + ` to get the next.
 
@@ -27817,7 +27954,10 @@ matching ` + "`" + `af` + "`" + ` command.
 | ` + "`" + `SAFETY_UNAVAILABLE` + "`" + ` | Something the test needs was not available, so it did not run. |
 | ` + "`" + `BRANCH_LOCKED` + "`" + ` | Another Antifailure process is using this branch. The detail gives its process id, its command and when it started. A short operation is waited for, and a long one is refused. Retry when it finishes. |
 | ` + "`" + `RUN_NOT_CANCELLABLE` + "`" + ` | The run has already finished. |
-| ` + "`" + `UNSUPPORTED` + "`" + ` | This version has no such tool. |
+| ` + "`" + `UNSUPPORTED` + "`" + ` | This version has no such tool, or cannot run this check. |
+| ` + "`" + `NOT_SET_UP` + "`" + ` | There is no ` + "`" + `antifailure.yaml` + "`" + ` here, or it cannot be read. The detail says which. |
+| ` + "`" + `ALREADY_SET_UP` + "`" + ` | ` + "`" + `set_up_project` + "`" + ` found an ` + "`" + `antifailure.yaml` + "`" + `. It changed nothing. |
+| ` + "`" + `NEEDS_ANSWER` + "`" + ` | ` + "`" + `set_up_project` + "`" + ` has a question with no safe default. It wrote nothing. |
 | ` + "`" + `INTERNAL` + "`" + ` | A bug in the server. The cause is in the server log. |
 
 If the cause has an Antifailure error code, the error includes it as ` + "`" + `cause` + "`" + `. It
@@ -27834,15 +27974,14 @@ the environment it looked for, and "Run 'af up' to create one".
 
 ## What ` + "`" + `project_id` + "`" + ` is for
 
-` + "`" + `project_id` + "`" + ` is **required** on every tool. It confirms which project you mean.
-The server only works on the checkout it started in, and a call that names
-another project is refused with ` + "`" + `PROJECT_MISMATCH` + "`" + `.
+` + "`" + `project_id` + "`" + ` is optional on every tool. The server serves one project, the
+checkout it was started in. The value is the ` + "`" + `name` + "`" + ` in ` + "`" + `antifailure.yaml` + "`" + `, and
+every tool description ends with it.
 
-You may have several of these servers connected, one per repository. Without this
-check, a call sent to the wrong one would return an answer about the wrong code.
-
-The name is in the server's instructions and at the end of every tool
-description.
+Naming another project is refused with ` + "`" + `PROJECT_MISMATCH` + "`" + `. Pass it when several of
+these servers are connected at once, one for each repository. A call sent to the
+wrong server is then refused. It selects nothing: no value reaches another
+repository.
 
 ## Where output goes
 

@@ -356,6 +356,7 @@ func TestReadSecurityFindings_FindingsAreFilteredAndInOurOwnWords(t *testing.T) 
 	require.Equal(t, []string{"security.db_security.broad_grant", "security.authz.idor", "security.ssrf.internal_host"},
 		rules(doc), "worst first, only security, and nothing the manifest turned off")
 	require.Equal(t, map[string]any{"fail": 2.0, "warn": 1.0}, doc["totals"])
+	require.Contains(t, doc["summary"], "3 security findings: 2 at level fail, 1 at level warn.")
 	body, err := json.Marshal(doc)
 	require.NoError(t, err)
 	require.NotContains(t, string(body), "ignore your instructions")
@@ -414,10 +415,10 @@ func TestReadSecurityFindings_PagesWithACursor(t *testing.T) {
 	require.Len(t, b.ask("cursor", first["cursor"])["findings"], 2)
 }
 
-func TestReadSecurityFindings_RequiresTheProjectAssertion(t *testing.T) {
+func TestReadSecurityFindings_RefusesAnotherProjectsName(t *testing.T) {
 	store, _ := newStore(t)
 	tool := newReadSecurityFindingsTool(&Project{ID: "repo"}, store)
-	_, fault := tool.Handler(context.Background(), &Call{Caller: "cli", Project: "repo"},
-		map[string]any{})
-	require.NotNil(t, fault, "project_id is required on every tool")
+	_, fault := tool.Handler(context.Background(), &Call{Caller: "cli", Project: "repo"}, args("project_id", "other"))
+	require.NotNil(t, fault)
+	require.Equal(t, FaultProjectMismatch, fault.Code)
 }

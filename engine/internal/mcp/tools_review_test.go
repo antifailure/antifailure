@@ -160,19 +160,20 @@ func TestReviewChange_NotCodeChangeIsNothingToReview(t *testing.T) {
 		"a docs-only change is reported as nothing to review, not a clean pass")
 }
 
-func TestReviewChange_RequiresTheProjectAssertion(t *testing.T) {
-	fake := &fakeReviewRunner{}
-
-	// A missing project_id is refused before the runner is ever called.
-	_, fault := callReview(t, fake.run, map[string]any{})
-	require.NotNil(t, fault, "project_id is required on every tool")
-	require.Equal(t, FaultInvalidArgument, fault.Code)
-	require.Equal(t, "", fake.branch, "the runner is not called when the assertion fails")
-
-	// A project_id naming a different repository is refused too.
-	_, fault = callReview(t, fake.run, map[string]any{"project_id": "not-this-repo"})
+func TestReviewChange_RefusesAnotherProjectBeforeItReviews(t *testing.T) {
+	ran := false
+	run := func(context.Context, string) (review.Result, reviewMeta, error) {
+		ran = true
+		return review.Result{}, reviewMeta{}, nil
+	}
+	_, fault := callReview(t, run, map[string]any{"project_id": "not-this-repo"})
 	require.NotNil(t, fault)
 	require.Equal(t, FaultProjectMismatch, fault.Code)
+	require.False(t, ran, "the runner is not called when the assertion fails")
+
+	_, fault = callReview(t, run, map[string]any{})
+	require.Nil(t, fault)
+	require.True(t, ran, "a call that names no project means this one")
 }
 
 func TestReviewChange_UnreadableDiffIsRefusedNotEmpty(t *testing.T) {
