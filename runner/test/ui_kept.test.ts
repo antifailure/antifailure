@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import { createServer, type Server } from 'node:http';
+import { test } from 'node:test';
+import { gzipSync } from 'node:zlib';
+import { chromium } from 'playwright';
+import { inspectUI } from '../src/ui/inspect.ts';
+import { Kept, keepsFor } from '../src/ui/kept.ts';
+
+const h = (o: Record<string, string>) => Object.entries(o).map(([name, value]) => ({ name, value }));
+const FOREVER = 'public, max-age=31536000, immutable';
+
+test('only a file that the application gives to everybody for a time is kept', () => {
+  for (const [status, headers, ms] of [
+    [200, { 'Cache-Control': FOREVER }, 31_536_000_000],
+    [200, { 'cache-control': 'max-age=60, immutable' }, 60_000],
+    [200, { 'cache-control': 'public, max-age=60', age: '45' }, 15_000],
+    [200, { 'cache-control': 'public, max-age=60', vary: 'Accept-Encoding' }, 60_000],
+    [200, { 'cache-control': 'public, max-age=60', age: '90' }, 0],
+    [200, { 'cache-control': 'max-age=60' }, 0],
+    [200, { 'cache-control': 'public' }, 0],
+    [200, { 'cache-control': 'private, max-age=60, immutable' }, 0],
+    [200, { 'cache-control': 'public, no-cache, max-age=60' }, 0],
+    [200, { 'cache-control': 'public, no-store, max-age=60' }, 0],
+    [200, { 'cache-control': FOREVER, vary: 'Cookie' }, 0],
+    [200, { 'cache-control': FOREVER, vary: 'accept-encoding, *' }, 0],
+    [200, { 'cache-control': FOREVER, 'set-cookie': 'a=1' }, 0],
+    [404, { 'cache-control': FOREVER }, 0],
+    [200, {}, 0],
+  ] as const) assert.equal(keepsFor(status, h(headers)), ms, JSON.stringify(headers));
+});
+
+test('a kept file is given as the page reads it, until its time is over, and never more than fits', () => {
+  const k = new Kept(); const A = Buffer.from('a');
+  k.add('/a', h({ 'content-type': 'text/css', 'Content-Encoding': 'gzip', 'content-length': '9' }), A, 60_000);
+  assert.deepEqual(k.get('/a')?.headers, h({ 'content-type': 'text/css' })); assert.equal(k.get('/a')?.body, A);
+  k.add('/b', [], A, 0); assert.equal(k.get('/b'), undefined);
+  k.add('/c', [], A, 0.000001); assert.equal(k.get('/c'), undefined);
+  k.add('/big', [], Buffer.alloc(64 * 1024 * 1024), 60_000); assert.equal(k.get('/big'), undefined);
+});
+
+/** shop is a small application that counts what it is asked for. later.js is fetched by a
+ *  press, so a window without a network does not have it. */
+async function shop(cache: string, cuts = 0): Promise<{ asked: Map<string, number>; kinds: string[]; greeted: number; ranOffline: number }> {
+  const asked = new Map<string, number>(); let greeted = 0; let ranOffline = 0;
+  const files: Record<string, [string, string]> = {
+    '/app.js': ['text/javascript', "document.querySelector('button').onclick=async(e)=>{const b=e.currentTarget;b.disabled=true;const s=document.createElement('script');s.src='/later.js';document.head.append(s);try{await fetch('/api/hi',{method:'POST'})}catch{document.querySelector('p').textContent='That did not work. Check your connection and try again.';b.disabled=false;return}b.disabled=false;document.querySelector('p').textContent='Hello to you.'}"],
+    '/later.js': ['text/javascript', "if(!navigator.onLine)addEventListener('online',()=>fetch('/api/ran-offline',{method:'POST'}))"],
+    '/app.css': ['text/css', 'body{font:16px sans-serif}button{min-height:48px;min-width:96px}'],
+  };
+  const app: Server = createServer((q, r) => {
+    const at = q.url ?? ''; asked.set(at, (asked.get(at) ?? 0) + 1);
+    const file = files[at];
+    if (file && at === '/app.js' && cuts > 0) { cuts--; r.writeHead(200, { 'content-type': file[0], 'cache-control': cache, 'content-length': '9000' }); r.write(file[1].slice(0, 30)); setTimeout(() => r.destroy(), 50); return; }
+    if (file) { r.writeHead(200, { 'content-type': file[0], 'content-encoding': 'gzip', 'cache-control': cache }); r.end(gzipSync(file[1])); return; }
+    if (at === '/api/hi') { greeted++; r.writeHead(200, { 'content-type': 'application/json' }); r.end('{}'); return; }
+    if (at === '/api/ran-offline') { ranOffline++; r.writeHead(200); r.end(); return; }
+    r.writeHead(200, { 'content-type': 'text/html' });
+    r.end('<!doctype html><html lang="en"><head><title>Hello</title><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"><link rel="stylesheet" href="/app.css"></head><body><h1>Hello</h1><button>Greet</button><p role="status"></p><script src="/app.js"></script></body></html>');
+  });
+  await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok));
+  try {
+    const r = await inspectUI({ baseURL: `http://127.0.0.1:${(app.address() as { port: number }).port}`, artifacts: '/tmp', personas: [], doc: { seed: 's', users: 2, stepsPerUser: 2, maxWalks: 2, maxMs: 40_000 } });
+    return { asked, greeted, ranOffline, kinds: r.findings.filter((f) => f.severity === 'defect').map((f) => f.kind) };
+  } finally { app.closeAllConnections(); app.close(); }
+}
+
+test('a file that never changes is fetched for the first windows only, and works in all of them', { timeout: 120_000 }, async () => {
+  const kept = await shop(FOREVER); const fresh = await shop('no-cache');
+  const pages = (x: typeof kept) => x.asked.get('/') ?? 0;
+  assert.ok(pages(kept) > 30, `${pages(kept)} pages`);
+  for (const f of ['/app.js', '/app.css']) {
+    // The first windows open side by side, and those without a network ask for themselves.
+    assert.ok((kept.asked.get(f) ?? 0) < pages(kept) / 3, `${f}: ${kept.asked.get(f)} for ${pages(kept)} pages`);
+    assert.ok((fresh.asked.get(f) ?? 0) > pages(fresh) * 0.8, `the control, ${f}: ${fresh.asked.get(f)} for ${pages(fresh)} pages`);
+  }
+  assert.deepEqual(kept.kinds, [], 'the script and the style work when they are given again');
+  assert.deepEqual(kept.kinds, fresh.kinds); assert.ok(kept.greeted > 0);
+  assert.ok((kept.asked.get('/later.js') ?? 0) > 0, 'the control: a press fetches it');
+  assert.equal(kept.ranOffline, 0, 'a window without a network was given a file it had never had');
+});
+
+test('a file that was cut off is asked for again and never kept', { timeout: 90_000 }, async () => {
+  const x = await shop(FOREVER, 6);
+  assert.ok((x.asked.get('/app.js') ?? 0) > 6, `${x.asked.get('/app.js')}`); assert.ok(x.greeted > 0, 'the whole file arrived and ran');
+});
+
+test('a file that is made to fail fails, although it was kept', { timeout: 60_000 }, async () => {
+  let asked = 0;
+  const app = createServer((q, r) => {
+    if (q.url === '/app.js') { asked++; r.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': FOREVER }); r.end("document.title='ran'"); return; }
+    r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!doctype html><title>none</title><script src="/app.js"></script>');
+  });
+  await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok)); const at = `http://127.0.0.1:${(app.address() as { port: number }).port}/`;
+  const browser = await chromium.launch(); const files = new Kept();
+  const visit = async (lose: boolean) => {
+    const c = await browser.newContext(); const pw = await c.newPage(); const kept: Promise<void>[] = [];
+    await c.route('**/*', async (route) => { if (!await files.give(route)) await route.fallback(); });
+    pw.on('requestfinished', (r) => { kept.push(files.take(r)); });
+    if (lose) await pw.route('**/app.js', (route) => route.abort());
+    await pw.goto(at); await Promise.all(kept); const title = await pw.title(); await c.close(); return title;
+  };
+  try {
+    assert.equal(await visit(false), 'ran'); assert.equal(await visit(false), 'ran'); assert.equal(asked, 1, 'the control: the second window had the kept file');
+    assert.equal(await visit(true), 'none');
+  } finally { await browser.close(); app.close(); }
+});
