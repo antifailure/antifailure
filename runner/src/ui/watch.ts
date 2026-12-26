@@ -10,6 +10,11 @@ import type { Reading, UIObservation } from './types.ts';
 
 const HYDRATION = /hydrat(?:ion|ing|ed)[^\n]{0,80}(?:fail|mismatch|error|did ?n[o']t match|text content)|(?:fail|mismatch|error)[^\n]{0,60}hydrat|text content does not match server|Minified React error #(?:418|419|421|422|423|425)\b/i;
 
+/** UNANIMATED is what a browser says when it leaves out the animation between two
+ *  views, because the next one began or the window changed. The page itself has
+ *  changed all the same, so nobody using it is missing anything. */
+const UNANIMATED = /^(?:Uncaught (?:\(in promise\) )?)?(?:(?:AbortError|InvalidStateError): )?Transition was (?:skipped|aborted because of invalid state)\b/;
+
 /** MACHINE is a file the browser dropped because the network of the machine it
  *  runs on changed, as it does whenever another job starts or stops a container.
  *  The application did nothing, and its next visitor gets the file. */
@@ -74,7 +79,7 @@ export class Watch {
       w.#from.set(r, w.#asker(r)); if (w.#injecting) w.#ours.add(r); else w.#count(r);
     });
     pw.on('worker', (k) => { w.#parts.add(k.url()); });
-    pw.on('pageerror', (e) => w.#error(e.message, e.stack));
+    pw.on('pageerror', (e) => { if (!UNANIMATED.test(e.message)) w.#error(e.message, e.stack); });
     pw.on('console', (m) => { if (m.type() === 'error' && HYDRATION.test(m.text())) w.#error(m.text(), undefined); });
     pw.on('response', (r) => {
       if (r.status() < 400) return;

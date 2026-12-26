@@ -1,6 +1,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, type Browser } from 'playwright';
+import { limitCalls } from '../src/ui/limit.ts';
 import { mapFlows } from '../src/ui/map.ts';
 import { alike, undone } from '../src/ui/reload.ts';
 import { use } from '../src/ui/use.ts';
@@ -19,7 +20,7 @@ async function visit(step: Page, again: Page, to = '/environments'): Promise<{ k
   const js = (text: string) => JSON.stringify(text).replace(/[<>\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
   const start = html({ title: 'Home', body: '<div id="m"><p>Everything is quiet.</p><p>Two people are here.</p></div><button id="g">Go on</button>', script: `g.onclick=()=>{history.pushState({},'',${js(to)});setTimeout(()=>{document.title=${js(step.title)}},${step.lateMs ?? 0});document.body.innerHTML=${js(step.body)}}` });
   const open = async () => {
-    const c = await browser.newContext(); const pw = await c.newPage();
+    const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw);
     await pw.route('http://app.test/**', (r) => { const u = new URL(r.request().url()); return r.fulfill({ contentType: 'text/html; charset=utf-8', body: u.pathname + u.search === to ? html(again) : start }); });
     return { pw, watch: await Watch.attach(c, pw), close: () => c.close() };
   };
