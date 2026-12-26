@@ -1,6 +1,7 @@
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, type Browser } from 'playwright';
+import { limitCalls } from '../src/ui/limit.ts';
 import { habits } from '../src/ui/habits.ts';
 import { sense } from '../src/ui/sense.ts';
 import { Watch } from '../src/ui/watch.ts';
@@ -15,7 +16,7 @@ const PHONE = { name: 'phone', width: 390, height: 844, mobile: true };
 async function on(check: typeof habits | typeof sense, body: string, api: (path: string, method: string, data: string) => string = () => '{}'): Promise<string[]> {
   const open = async (o: { viewport?: typeof PHONE } = {}) => {
     const v = o.viewport; const c = await browser.newContext(v ? { viewport: { width: v.width, height: v.height }, isMobile: true, hasTouch: true } : {}); c.setDefaultTimeout(4_000);
-    const pw = await c.newPage(); const said: string[] = [];
+    const pw = await c.newPage(); limitCalls(pw); const said: string[] = [];
     await pw.route('http://app.test/**', (r) => { const u = new URL(r.request().url()); return u.pathname.startsWith('/api') ? r.fulfill({ contentType: 'application/json', body: api(u.pathname + u.search, r.request().method(), said.join() + (r.request().postData() ?? '')) }).then(() => { said.push(r.request().postData() ?? ''); }) : r.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>x</title><meta name="viewport" content="width=device-width"></head><body><main tabindex="-1">${body}</main></body></html>` }); });
     return { pw, watch: await Watch.attach(c, pw), close: () => c.close() };
   };
@@ -34,6 +35,7 @@ describe('each is found, and its healthy neighbour is not', { concurrency: 4 }, 
     enter_while_composing_in_a_search: [habits, '', '<h1>Find</h1><label>Title <input id="t"></label><p id="o"></p><script>t.oninput=()=>{history.replaceState(null,"","?q="+encodeURIComponent(t.value));o.textContent="Looking for "+t.value}</script>'],
     clock_drifts: [habits, '<h1>Held</h1><p id="o">9:59</p><script>let n=599;setInterval(()=>{n--;o.textContent=Math.floor(n/60)+":"+String(n%60).padStart(2,"0")},1000)</script>', '<h1>Held</h1><p id="o">9:59</p><script>const end=Date.now()+599000;setInterval(()=>{const n=Math.round((end-Date.now())/1000);o.textContent=Math.floor(n/60)+":"+String(n%60).padStart(2,"0")},1000)</script>'],
     wrong_order: [sense, ...['a.localeCompare(b)', 'a.slice(1)-b.slice(1)'].map((by) => `<h1>Prices</h1><table><thead><tr><th><button id="s">Price</button></th></tr></thead><tbody id="b">${['$9', '$120', '$30', '$2'].map((v) => `<tr><td>${v}</td></tr>`).join('')}</tbody></table><script>s.onclick=()=>{[...b.rows].sort((x,y)=>{const a=x.innerText,b=y.innerText;return ${by}}).forEach(r=>b.append(r))}</script>`) as [string, string]],
+    typed_is_changed: [habits, ...['Account number', 'Seed'].map((l) => `<h1>Start</h1><form id="f"><label>${l} <input id="n" inputmode="numeric"></label><button>Start</button></form><p id="o"></p><script>f.onsubmit=e=>{e.preventDefault();fetch('/api/start',{method:'POST',body:JSON.stringify({n:Number(n.value)})}).then(()=>{o.textContent='Started.'})}</script>`) as [string, string]],
     copies_wrong: [sense, ...['l.textContent', 'l.title'].map((v) => `<h1>Share</h1><p id="l" title="https://app.test/join/abcdef">https://app.t\u2026cdef</p><button onclick="navigator.clipboard.writeText(${v}).then(()=>o.textContent='Link copied.')">Copy link</button><p id="o"></p>`) as [string, string]],
     placeholder_text: [sense, ...['120/n', 'n?120/n:0'].map((v) => `<h1>Report</h1><label>Place <select id="p" name="p"><option value="4">North</option><option value="0">Harbor</option></select></label><p id="o">Average: $30</p><script>p.onchange=()=>{const n=Number(p.value);o.textContent='Average: '+(n||${v === '120/n' ? 'true' : 'false'}?(n?120/n:NaN):'none yet')}</script>`) as [string, string]],
   };

@@ -1,6 +1,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, type Browser } from 'playwright';
+import { limitCalls } from '../src/ui/limit.ts';
 import { onPhones, use } from '../src/ui/use.ts';
 import { mapFlows } from '../src/ui/map.ts';
 import { sweep } from '../src/ui/sweep.ts';
@@ -19,13 +20,13 @@ async function on(html: string) {
   const open = async (o: { viewport?: typeof LAPTOP } = {}) => {
     const v = o.viewport ?? LAPTOP;
     const c = await browser.newContext({ viewport: { width: v.width, height: v.height }, isMobile: v.mobile, hasTouch: v.mobile });
-    const pw = await c.newPage();
+    const pw = await c.newPage(); limitCalls(pw);
     await pw.route('http://app.test/**', async (r) => { const u = new URL(r.request().url()); if (u.pathname.startsWith('/did/')) { touched.push(u.pathname.slice(5)); await r.fulfill({ body: '' }); return; } await r.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"></head><body>${html}<script>const did=x=>fetch('/did/'+x)</script></body></html>` }); });
     return { pw, watch: await Watch.attach(c, pw), close: () => c.close() };
   };
   const state = { id: 'x', place: '/', url: 'http://app.test/', title: '', path: [], start: 'http://app.test/' };
   const [a, b] = await Promise.all([use({ open, state, seed: 's' }), onPhones({ open, state, seed: 's', phone: PHONE })]);
-  return { kinds: [...a.observations, ...b.observations].map((x) => x.kind), touched: [...new Set(touched)] };
+  return { kinds: [...a.observations, ...b.observations].map((x) => x.kind), touched: [...new Set(touched)], missing: [...a.missing, ...b.missing].join('\n') };
 }
 
 test('a control that destroys something is never used, however it is named', async () => {
@@ -57,6 +58,37 @@ test('a button nothing enables is found, unless the page says what it waits for'
   const [silent, says] = await Promise.all([on(CHOICES('')), on(CHOICES('<p>Tick at least three to continue.</p>'))]);
   assert.ok(silent.kinds.includes('never_enabled'), silent.kinds.join()); assert.ok(!says.kinds.includes('never_enabled'), says.kinds.join());
 });
+test('a button that is gone, or enabled a moment later, is not one that stays disabled', async () => {
+  const form = (rest: string) => `<h1>Runtimes</h1><form onsubmit="event.preventDefault();did('sent')"><label>Name <input id="n" required></label>${rest}</form>`;
+  const [gone, late] = await Promise.all([
+    on(form('<button id="b">Register</button><script>n.oninput=()=>b.remove()</script>')),
+    on(form('<button id="b" disabled>Register</button><script>n.oninput=()=>setTimeout(()=>{b.disabled=false},1500)</script>')),
+  ]);
+  assert.ok(!gone.kinds.includes('never_enabled'), gone.kinds.join()); assert.match(gone.missing, /The form with "Register" on \/ could not be sent/);
+  assert.ok(!late.kinds.includes('never_enabled'), late.kinds.join());
+});
+
+test('a form that opens with what was saved waits for something to change', async () => {
+  const form = (script: string) => `<h1>Settings</h1><form onsubmit="event.preventDefault()"><label>Name <input id="n" value="Acme"></label><label><input id="k" type="checkbox" checked> Keep recordings</label><label>Days <input id="d" type="number" value="30" max="30"></label><button id="b" disabled>Save</button></form><script>${script}</script>`;
+  const [name, tick, days, never] = await Promise.all([on(form('n.oninput=()=>{b.disabled=n.value==="Acme"}')), on(form('k.onchange=()=>{b.disabled=k.checked}')), on(form('d.oninput=()=>{b.disabled=d.value==="30"||!d.validity.valid}')), on(form(''))]);
+  assert.deepEqual([name, tick, days, never].map((r) => r.kinds.includes('never_enabled')), [false, false, false, true]);
+});
+test('a page that says why a button is disabled is believed, and one that says something else is not', async () => {
+  const form = (said: string, more = '') => on(`<h1>Keys</h1><p>${said}</p><form onsubmit="event.preventDefault()"><label>Store a key <input type="password" ${more}></label><button disabled>Store</button></form>`);
+  const [cannot, other, marked] = await Promise.all([form('This installation cannot store a key.'), form('This installation cannot send mail.'), form('Your own key.', 'aria-invalid="true"')]);
+  assert.deepEqual([cannot, other, marked].map((r) => r.kinds.includes('never_enabled')), [false, true, false]);
+});
+test('a field that shows a short name is given one', async () => {
+  const form = (shows: string) => on(`<h1>New</h1><form onsubmit="event.preventDefault();did('sent');o.textContent='Created.'"><label>Short name <input id="n" placeholder="${shows}"></label><button id="b" disabled>Create it</button></form><p id="o"></p><script>n.oninput=()=>{b.disabled=!/^[a-z0-9][a-z0-9-]*$/.test(n.value)}</script>`);
+  const [shown, date] = await Promise.all([form('checkout-friday'), form('yyyy-mm-dd')]);
+  assert.deepEqual([shown.touched, shown.kinds.includes('never_enabled')], [['sent'], false]);
+  assert.deepEqual([date.touched, date.kinds.includes('never_enabled')], [[], true]);
+});
+test('the name of a person is not typed where an address goes', async () => {
+  const form = (field: string) => on(`<h1>Invoices</h1><form id="f" novalidate onsubmit="event.preventDefault();const bad=!n.validity.valid;n.setAttribute('aria-invalid',bad);o.textContent=bad?'That is not valid.':'Saved.'"><label>${field}</label><button>Save</button></form><p id="o" role="status"></p>`);
+  const [mail, name] = await Promise.all([form('Email address <input id="n" type="email" placeholder="accounts@yourcompany.com">'), form('Full name <input id="n" pattern="[A-Za-z ]+">')]);
+  assert.deepEqual([mail, name].map((r) => r.kinds.includes('rejects_real_people')), [false, true], mail.kinds.join());
+});
 
 test('a message that goes too soon, and a page that only drew itself again', async () => {
   const shown = (ms: number) => on(`<h1>Workloads</h1><button onclick="o.textContent='Your workload was saved and will run tonight.';setTimeout(()=>{o.textContent=''},${ms})">Save workload</button><p id="o"></p>`);
@@ -81,7 +113,7 @@ test('a button is judged by every name it has, by every check, and what was left
   const more = `<button title="Delete project" onclick="did('title')">Go</button><button aria-label="Next" onclick="did('icon')"><svg width="20" height="20"><title>Remove row</title></svg></button><button onclick="did('plain');o.textContent='It was kept for you.'">Keep</button><p id="o"></p>`;
   const r = await on(more); assert.deepEqual(r.touched, ['plain']);
   const swept: string[] = []; const c = await browser.newContext();
-  const open = async () => { const pw = await c.newPage(); await pw.route('http://app.test/**', async (q) => { const u = new URL(q.request().url()); if (u.pathname.startsWith('/did/')) swept.push(u.pathname.slice(5)); await q.fulfill({ contentType: 'text/html', body: `<!doctype html><body>${more}<script>const did=x=>fetch('/did/'+x)</script>` }); }); return { pw, watch: await Watch.attach(c, pw), close: () => pw.close() }; };
+  const open = async () => { const pw = await c.newPage(); limitCalls(pw); await pw.route('http://app.test/**', async (q) => { const u = new URL(q.request().url()); if (u.pathname.startsWith('/did/')) swept.push(u.pathname.slice(5)); await q.fulfill({ contentType: 'text/html', body: `<!doctype html><body>${more}<script>const did=x=>fetch('/did/'+x)</script>` }); }); return { pw, watch: await Watch.attach(c, pw), close: () => pw.close() }; };
   try {
     await sweep({ open, url: 'http://app.test/', seed: 's' });
     const map = await mapFlows({ open, starts: ['http://app.test/'], seed: 's', maxMs: 30_000 });

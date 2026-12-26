@@ -2,6 +2,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { chromium, type Browser, type Page } from 'playwright';
+import { limitCalls } from '../src/ui/limit.ts';
 import { Watch } from '../src/ui/watch.ts';
 
 let browser: Browser; let server: Server; let base = '';
@@ -25,7 +26,7 @@ after(async () => { await browser.close(); server.closeAllConnections(); server.
 async function heard(path: string): Promise<{ first: string[]; all: string[]; rounds: number }> {
   const c = await browser.newContext(); const pw = await c.newPage(); const w = await Watch.attach(c, pw);
   try {
-    await pw.goto(base + path); await pw.waitForTimeout(600);
+    limitCalls(pw); await pw.goto(base + path); await pw.waitForTimeout(600);
     const first = (await w.take()).observations.map((o) => o.kind);
     let rounds = 0; const wait = pw.waitForTimeout.bind(pw); pw.waitForTimeout = (ms) => { rounds++; return wait(ms); };
     await w.listen();
@@ -54,7 +55,7 @@ test('a page that asks nothing costs no time', async () => assert.equal((await h
 // change that was one finding, for one visitor of twelve, and it stopped a merge.
 test('a file this machine lost is not a finding, nor is what the page did without it, and a file the server cut off is', { timeout: 60_000 }, async () => {
   const visit = async (how: 'connectionreset' | 'internetdisconnected') => {
-    const c = await browser.newContext(); const pw = await c.newPage(); const w = await Watch.attach(c, pw);
+    const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); const w = await Watch.attach(c, pw);
     let lose = true;
     const kinds = async () => { const r = await w.take(); return { kinds: r.observations.map((o) => o.kind).sort(), missing: r.missing }; };
     try {
@@ -76,7 +77,7 @@ test('a file this machine lost is not a finding, nor is what the page did withou
 });
 
 test('one page asking, then another, is not one page asking too much', async () => {
-  const c = await browser.newContext(); const pw = await c.newPage(); const w = await Watch.attach(c, pw);
+  const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); const w = await Watch.attach(c, pw);
   try {
     await c.route('**/*', (r) => (r.request().url().includes('/api') ? r.fulfill({ contentType: 'application/json', body: '[]' }) : r.fulfill({ contentType: 'text/html', body: "<!doctype html><title>x</title><link rel=\"icon\" href=\"data:,\"><script>for(let i=0;i<10;i++)fetch('/api/feed?'+i)</script>" })));
     for (const at of ['/a', '/b']) { await pw.goto(base + at); await pw.waitForTimeout(200); }
@@ -88,7 +89,7 @@ test('one page asking, then another, is not one page asking too much', async () 
 // there. What tells them apart is the address each request itself names as the
 // one that asked, so here a page says of its requests that the one before made them.
 test('a storm is laid at the page that made it, and not at the next one', async () => {
-  const c = await browser.newContext(); const pw = await c.newPage(); const w = await Watch.attach(c, pw);
+  const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); const w = await Watch.attach(c, pw);
   try {
     await c.route('**/*', (r) => (r.request().url().includes('/api') ? r.fulfill({ contentType: 'application/json', body: '[]' }) : r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>x</title><link rel="icon" href="data:,"><p>Page</p>' })));
     await pw.goto(`${base}/before`); await pw.goto(`${base}/next`);
@@ -107,11 +108,14 @@ async function visited(orders: string, policy: string | undefined, act: (pw: Pag
     r.writeHead(status ?? 200, { 'content-type': type, ...head }); r.end(body);
   });
   await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
-  const c = await browser.newContext(); const pw = await c.newPage(); const w = await Watch.attach(c, pw); const said: (string | undefined)[] = [];
+  const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); const w = await Watch.attach(c, pw); const said: (string | undefined)[] = [];
   pw.on('request', (q) => { if (q.url().includes('/api')) said.push(q.headers()['referer']?.replace(/^http:\/\/[^/]+/, '')); });
   try {
     await pw.goto(`http://127.0.0.1:${(site.address() as { port: number }).port}/`); await act(pw); await pw.waitForTimeout(900);
-    return { found: (await w.take()).observations.map((o) => [o.kind, new URL(o.url).pathname]), said: [...new Set(said)] };
+    // Every visit here has something to be found, and a machine that is busy starts a worker late.
+    const seen = [...(await w.take()).observations];
+    for (const end = Date.now() + 10_000; seen.length === 0 && Date.now() < end;) { await pw.waitForTimeout(200); seen.push(...(await w.take()).observations); }
+    return { found: seen.map((o) => [o.kind, new URL(o.url).pathname]), said: [...new Set(said)] };
   } finally { await c.close(); site.closeAllConnections(); site.close(); }
 }
 const STORM = "for(let i=0;i<30;i++)fetch('/api/feed?'+i)";
@@ -141,4 +145,21 @@ test('what a script, a worker or a frame asks for is laid at the page', async ()
   assert.deepEqual(worker, { found: [['request_storm', '/orders']], said: ['/work.js'] });
   const frame = await visited('<iframe src="/inside"></iframe>', undefined, (pw) => pw.click('text=Orders'), { '/inside': ['text/html', 'broken', 500] });
   assert.deepEqual(frame.found, [['server_error', '/orders']]);
+});
+
+test('an animation between two views that the browser left out is no error, and what the new view throws is', async () => {
+  const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); const w = await Watch.attach(c, pw); const thrown: string[] = [];
+  pw.on('pageerror', (e) => thrown.push(e.message));
+  const see = async (script: string) => {
+    await pw.goto(base + '/quiet'); thrown.length = 0; await w.take(); await pw.evaluate(script);
+    for (const end = Date.now() + 10_000; thrown.length === 0 && Date.now() < end;) await pw.waitForTimeout(100);
+    return (await w.take()).observations.map((o) => [o.kind, o.control]);
+  };
+  try {
+    assert.deepEqual(await see("void document.startViewTransition(() => {}); void document.startViewTransition(() => { document.title = 'Next' })"), []);
+    assert.ok(thrown.some((m) => /Transition was skipped/.test(m)), `the control: the browser says so itself, and said ${thrown.join()}`);
+    assert.deepEqual(await see("void Promise.reject(new DOMException('Transition was aborted because of invalid state', 'InvalidStateError'))"), []);
+    assert.ok(thrown.length > 0, 'the control');
+    assert.deepEqual(await see("void Promise.reject(new Error('Transition was refused by the bank'))"), [['uncaught_error', 'Transition was refused by the bank']]);
+  } finally { await c.close(); }
 });
