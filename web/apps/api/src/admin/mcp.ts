@@ -476,6 +476,33 @@ export const MCP_TOOLS: readonly McpToolFact[] = [
       'It never returns the key, and its wait has a limit.',
     servedBy: 'engine/internal/mcp/tools_model.go:newVerifyModelKeyTool',
   },
+  {
+    name: 'check_change',
+    does:
+      'Checks the change on the open branch from start to end, exactly as af test does, and says ' +
+      'whether it may merge, what is wrong, where, and what to do next. Returns a run ID for ' +
+      'get_rehearsal_run.',
+    refuses:
+      'It takes no base commit and no list of checks to skip. A check that did not run makes the ' +
+      'answer could_not_tell, and never yes.',
+    servedBy: 'engine/internal/mcp/tools_check.go:newCheckChangeTool',
+  },
+  {
+    name: 'set_up_project',
+    does: 'Writes antifailure.yaml for a repository that has none, from what the repository says.',
+    refuses:
+      'It never replaces an antifailure.yaml, runs code from the repository, connects to a database ' +
+      'or returns the value of a variable.',
+    servedBy: 'engine/internal/mcp/tools_setup.go:newSetUpTool',
+  },
+  {
+    name: 'find_tools',
+    does: 'Finds specialist tools from a plain question and adds them to the client\'s tool list.',
+    refuses:
+      'It opens tools and cannot run one. A tool that deletes something reaches the client under its ' +
+      'own name with its own destructive hint, so the client can ask the person.',
+    servedBy: 'engine/internal/mcp/catalog.go:newFindToolsTool',
+  },
 ]
 
 /**
