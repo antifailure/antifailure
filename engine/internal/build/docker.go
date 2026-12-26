@@ -238,7 +238,7 @@ func sanitizeTag(s string) string {
 // Build produces an image for one service.
 func (b *DockerBuilder) Build(ctx context.Context, req Request) (Result, error) {
 	if req.Context == nil {
-		return Result{}, aferrors.Coded(aferrors.AFBLD010, "service", req.Service)
+		return Result{}, aferrors.Coded(aferrors.AFBLD010, "service", req.Service, "path", "its folder")
 	}
 	ref := ImageRef(req)
 	res := Result{Service: req.Service, ImageRef: ref}
