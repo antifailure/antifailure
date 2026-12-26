@@ -983,7 +983,7 @@ func validEnvName(name string) bool {
 // the new bytes replace the old atomically; a file that does not parse is left
 // alone.
 func setManifestScalar(path string, keys []string, value string) error {
-	body, err := os.ReadFile(path) //nolint:gosec // the manifest is the repository this run was pointed at
+	body, err := readPlain(filepath.Dir(path), path)
 	if err != nil {
 		return fmt.Errorf("setup: read %s: %w", path, err)
 	}
@@ -1036,7 +1036,7 @@ func setManifestScalar(path string, keys []string, value string) error {
 	if err != nil {
 		return fmt.Errorf("setup: stat %s: %w", path, err)
 	}
-	return writeAtomic(path, []byte(buf.String()), info.Mode().Perm())
+	return writePlain(root, path, []byte(buf.String()), info.Mode().Perm(), 0o755)
 }
 
 // mappingChild returns the value node under key in a mapping node, or nil.

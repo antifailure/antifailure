@@ -28,6 +28,12 @@ func TestAnswer_SaysWhatTheCommentSays(t *testing.T) {
 			report.MayMergeUnknown, "Some checks have no answer. This is not a pass.", []string{"unfinished access"}},
 		"refused": {report.Run{Skipped: "a fork that nobody approved"},
 			report.MayMergeUnknown, "Nothing was checked. This is not a pass.", []string{"skipped "}},
+		"nothing needed": {report.Run{Skipped: report.NothingNeeded + " This change touches only documentation."},
+			report.MayMergeUnknown, "Nothing in this change can reach the application, so nothing was checked. This is not a pass.",
+			[]string{"skipped "}},
+		"only the project's checks": {report.Run{Skipped: report.OnlyYourChecks + " This change touches only documentation."},
+			report.MayMergeUnknown, "Only the project's own checks ran, because nothing in this change can reach the application. The application was not checked, so this is not a pass.",
+			[]string{"skipped "}},
 		"not started": {report.Run{Declared: 1, Stopped: "a migration failed"},
 			report.MayMergeUnknown, "The environment did not start. This is not a pass.", []string{"stopped ", "workflows never ran "}},
 		"two workflows with no answer": {report.Run{Declared: 3, Workflows: append([]report.Workflow{

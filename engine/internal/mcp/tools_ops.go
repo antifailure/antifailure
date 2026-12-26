@@ -286,7 +286,7 @@ func checkPrerequisites(
 		scope = "both"
 	}
 	out := prerequisitesResult{
-		Kind: "prerequisites", Engine: engineVersion(), Project: p.ID, Verdict: verdictReady,
+		Kind: "prerequisites", Engine: engineVersion(), Project: shownName(p.ID), Verdict: verdictReady,
 	}
 
 	if scope == "machine" || scope == "both" {

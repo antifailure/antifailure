@@ -10,6 +10,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/cmd/af-proxy` is the sidecar that decides what an environment may reach.
 - `engine/cmd/af` is the Antifailure engine.
 - `engine/cmd/capacityplan` answers how many of one environment fit on one node.
+- `engine/cmd/commandtree` prints the top level commands of af as JSON, including the hidden ones.
 - `engine/cmd/loadcp` points engine/internal/load at the hosted control plane's own API, which this product has never done to itself.
 - `engine/cmd/sidecarimage` prints the egress sidecar image's identity and writes its build context.
 - `engine/conformance` holds the suites every provider implementation runs.
