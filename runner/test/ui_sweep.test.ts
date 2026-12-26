@@ -27,6 +27,20 @@ describe('pressing everything in a hurry', { concurrency: 3 }, () => {
     ]);
     assert.deepEqual(kinds(required), []); assert.deepEqual(kinds(jumps), []); assert.deepEqual(kinds(dead), ['dead_control']);
   });
+  test('the tab that is open does nothing when it is pressed, and a dead tab is still found', async () => {
+    const one = async (html: string) => kinds(await sweep({ seed: 's', url: 'http://app.test/', open: async () => { const p = await open(); await p.pw.route('http://app.test/', (r) => r.fulfill({ contentType: 'text/html', body: `<!doctype html><body>${html}<p id="o">Page 1</p>` })); return p; } }));
+    const other = `<button class="tab" onclick="o.textContent='Page '+Math.random()">Body</button>`;
+    const got = await Promise.all([
+      one(`<div><button class="tab active">Parameters</button>${other}</div>`),
+      one(`<ul><li class="is-active"><button>Parameters</button></li><li><button onclick="o.textContent='Page '+Math.random()">Body</button></li></ul>`),
+      one(`<div><button class="tab">Parameters</button>${other}</div>`),
+      one('<div><button class="tab active">Parameters</button></div>'),
+      one(`<div><button class="btn active">Parameters</button><button class="link" onclick="o.textContent='Page '+Math.random()">Help</button></div>`),
+      one(`<div><button class="tab active">Parameters</button><button class="tab active">Headers</button></div>`),
+      one(`<ul><li class="is-active"><button>Archive</button><button onclick="o.textContent='Page '+Math.random()">Open</button></li><li><button onclick="o.textContent='Page '+Math.random()">Body</button></li></ul>`),
+    ]);
+    assert.deepEqual(got, [[], [], ['dead_control'], ['dead_control'], ['dead_control'], ['dead_control', 'dead_control'], ['dead_control']]);
+  });
   test('the server agrees about how many orders there were', async () => {
     for (const [planted, want] of [[['double-submit'], 2], [[], 1]] as const) {
       const app = await startDefectApp(planted); const p = await open();

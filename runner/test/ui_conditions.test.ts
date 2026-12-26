@@ -117,6 +117,8 @@ test('almost nothing on the page, and whose doing that is', () => {
   const said = (after: PageState, hung: boolean) => judgeUnderFailure(healthy, { name: 'Next', before: healthy, after, failed, hung }, 'it failed').map((o) => o.kind);
   assert.deepEqual(said(page(''), false), ['blank_page']);
   assert.deepEqual(said(page('', { url: 'chrome-error://chromewebdata/' }), false), [], 'the browser says there is no connection');
+  assert.deepEqual(said(page('Invoices'), false), ['blank_page'], 'a title and nothing under it');
+  assert.deepEqual(said(page('Server Error (500)'), false), [], 'short, and it says what happened');
   assert.deepEqual(said(page('Loading'), true), ['no_timeout'], 'still waiting, with a word and a mark');
   assert.deepEqual(said(page(''), true), ['blank_page'], 'still waiting, with nothing at all');
   assert.deepEqual(said(page('Loading'), false), ['stuck_loading'], 'the answer came, and it still says so');

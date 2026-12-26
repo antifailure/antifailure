@@ -18,6 +18,13 @@ test('a defect has to happen twice, and a second try that failed takes nothing a
   assert.deepEqual(seenTwice([dead], undefined), { kept: [dead], once: [] });
 });
 
+test('a page that goes blank is one finding, whichever button was pressed', () => {
+  const at = (control: string, more: Partial<Found> = {}) => { const f = found('blank_page', 'defect', control, { condition: 'api_error', ...more }); return { ...f, o: { ...f.o, detail: 'It went blank.' } }; };
+  const both = merge([at('Links'), at('Boards'), at('Pixels'), at('Links'), at('Links', { condition: 'offline' })]);
+  assert.deepEqual(both.map((f) => [f.condition, f.control, f.detail]), [['api_error', 'Links', 'It went blank. So do 2 other controls there.'], ['offline', 'Links', 'It went blank.']]);
+  assert.equal(merge([found('dead_control', 'defect', 'Links'), found('dead_control', 'defect', 'Boards')]).length, 2, 'two dead buttons are two');
+});
+
 test('one crash met by the crowd and explained by a walk says both', () => {
   const [one, ...rest] = merge([
     found('uncaught_error', 'defect', 'boom', { users: { affected: 6, exposed: 8, low: 0.4, high: 0.9, first: 2 } }),

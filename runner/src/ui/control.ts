@@ -53,6 +53,14 @@ function helper(harm: readonly { readonly source: string; readonly flags: string
     return by || tidy(e.getAttribute('aria-label')) || tidy(own.labels?.[0]?.innerText) || tidy(own.innerText) || (/^(?:submit|button|reset)$/.test(own.type ?? '') ? tidy(own.value) : '')
       || tidy([...e.querySelectorAll('img[alt], svg title')].map((i) => i.getAttribute('alt') ?? i.textContent).join(' ')) || tidy(e.getAttribute('title'));
   };
+  // The tab that is open often says so in its class alone. It counts when one of the
+  // same kind stands beside it and does not have the word: a button that is always
+  // "active" says nothing about what is chosen.
+  const chosen = (e: Element) => {
+    const word = (c: Element) => [...c.classList].some((t) => /^(?:.*--|is-)?(?:active|selected|current)$/.test(t));
+    const group = [e, e.parentElement?.matches('li:has(> :only-child)') ? e.parentElement : e].find(word);
+    return !!group && [...(group.parentElement?.children ?? [])].some((c) => c !== group && c.tagName === group.tagName && !word(c) && [...c.classList].every((t) => group.classList.contains(t)) && (group === e || c.querySelector(e.tagName) !== null));
+  };
   const list = () => {
     // Behind an open dialog nothing can be pressed.
     const open = [...document.querySelectorAll('dialog[open], [aria-modal=true], [role=alertdialog]')].filter((d) => d.checkVisibility({ visibilityProperty: true })).at(-1);
@@ -75,7 +83,7 @@ function helper(harm: readonly { readonly source: string; readonly flags: string
         ...(alone ? { alone } : {}),
         name: says, role, nth, href: link ? e.href : '',
         form: !link && (e as HTMLButtonElement).type === 'submit' && !!(e as HTMLButtonElement).form,
-        state: same || (role !== 'switch' && ['aria-selected', 'aria-pressed', 'aria-current', 'aria-checked'].some((a) => { const v = e.getAttribute(a); return v !== null && v !== 'false'; })),
+        state: same || (role !== 'switch' && ['aria-selected', 'aria-pressed', 'aria-current', 'aria-checked'].some((a) => { const v = e.getAttribute(a); return v !== null && v !== 'false'; })) || chosen(e),
         away: link && (e.origin !== location.origin || e.hasAttribute('download') || !/^https?:$/.test(e.protocol)),
       } });
     }
