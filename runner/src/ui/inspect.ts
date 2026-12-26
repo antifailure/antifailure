@@ -213,7 +213,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     const to = (p: string) => `${base}/${p.replace(/^\/+/, '')}`;
     let starts: readonly string[] = (doc.startPaths?.length ? doc.startPaths : ['/']).map(to);
 
-    const first = await begin((url) => using(laptop(), (p) => answerOf(p, url)), starts, (doc.workflowStarts ?? []).map(to), doc.home === true || (doc.routes ?? []).includes('/'));
+    const first = await begin((url) => using(laptop(), (p) => answerOf(p, url)), starts, (doc.workflowStarts ?? []).map(to), doc.home === true || (doc.routes ?? []).includes('/'), (doc.routes ?? []).map(to));
     for (const o of first.observations) found.push({ o, viewport: LAPTOP.name, path: [`Open ${template(o.url)}`] });
     missing.push(...first.missing); absent = first.absent;
     if (first.skipped !== undefined) { skipped = first.skipped; return; }

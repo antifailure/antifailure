@@ -4,7 +4,7 @@
 // invent defects. Its first address often says so badly: a framework answers "/" with a
 // bare page that says not found, and that page is the framework's and not anybody's
 // interface. So when the first address is missing and leads nowhere, the addresses the
-// project's own workflows start from are asked instead.
+// project's own workflows start from are asked instead, and then the pages its code lists.
 //
 // A home page that a change has broken looks the same from outside. It is told apart by
 // what the project says: a workflow that starts there, or a page there in the code.
@@ -33,12 +33,16 @@ const page = (a: Answer) => a.type === 'text/html' || a.type === 'application/xh
 /** Refused, or gone. A server error is the application failing, and is inspected as that. */
 const refused = (a: Answer) => a.status >= 400 && a.status < 500;
 const gone = (a: Answer) => a.status === 404 || a.status === 410;
+/** A page whose address holds a value, such as /customers/[id], can be opened by nobody who
+ *  does not know one. Next.js leaves out a value written [[...so]]. */
+const plain = (url: string) => url.replace(/\/\[\[[^/]*\]\]$/, '') || '/';
+const valued = (url: string) => /[[{<*]|\/:/.test(url);
 const list = (all: readonly string[]) => (all.length < 2 ? all.join('') : `${all.slice(0, -1).join(', ')} and ${all.at(-1)}`);
 
 /** begin decides where to start. ask opens an address, workflows are the addresses the
  *  project's workflows start from, and home says that the code has a page at the first
- *  address, or had one before the change. */
-export async function begin(ask: (url: string) => Promise<Answer>, starts: readonly string[], workflows: readonly string[], home: boolean): Promise<Beginning> {
+ *  address, or had one before the change. listed are the pages found in the code. */
+export async function begin(ask: (url: string) => Promise<Answer>, starts: readonly string[], workflows: readonly string[], home: boolean, listed: readonly string[] = []): Promise<Beginning> {
   const nothing = { observations: [], missing: [] };
   const first = await ask(starts[0]!);
   const at = (url: string) => reduceURL(url, []);
@@ -69,7 +73,16 @@ export async function begin(ask: (url: string) => Promise<Answer>, starts: reado
     else if (page(a)) pages.push(url);
     else data.push(a);
   }
-  const missing = pages.length > 0 ? silent.map((s) => `Did not look at a page a workflow starts from: ${s}.`) : [];
+  // No workflow leads to a page, and one that the code lists is as good a beginning. The
+  // rest of them are found from there, or named as pages no walk reached.
+  const shut = listed.map(plain).filter(valued); const unlike: string[] = [];
+  for (const url of new Set(listed.map(plain).filter((u) => !valued(u) && !same(u, first.url) && !others.includes(u)))) {
+    if (pages.length > 0) break;
+    const a = await ask(url).catch(() => undefined);
+    if (a !== undefined && page(a) && !refused(a)) pages.push(url);
+    else unlike.push(a === undefined ? `${at(url)} did not answer` : `${at(url)} answers ${a.status}${page(a) ? '' : ` with ${a.type}`}`);
+  }
+  const missing = pages.length > 0 ? [...silent.map((s) => `Did not look at a page a workflow starts from: ${s}.`), ...unlike.map((s) => `Did not look at a page found in the code: ${s}.`)] : [];
   const absent = gone(first) && observations.length === 0 ? { absent: first.status } : {};
   if (pages.length > 0) return { starts: pages, observations, missing, ...absent };
   // The address itself is the only thing left to look at, and its error is reported.
@@ -77,8 +90,13 @@ export async function begin(ask: (url: string) => Promise<Answer>, starts: reado
   if (observations.length > 0) return { starts: [], observations, missing };
   if (begins || home) return { ...nothing, starts: [], blocked: unseen(first) };
   const here = `${at(first.url)} answers ${first.status} and leads nowhere`;
+  const no = [...silent, ...unlike];
+  if (no.length > 5) no.splice(4, no.length, `${no.length - 4} more addresses are no better`);
+  if (no.length > 0) return { ...nothing, starts: [], blocked: `${here}, and ${list(no)}, so nobody can tell whether there is an interface.` };
+  if (shut.length > 0) return { ...nothing, starts: [], blocked: `${here}, and a page found in the code needs a value in its address: ${shut[0]!.replace(/^https?:\/\/[^/]+/, '')}. Add a workflow whose start_path is a page.` };
+  // Data at the first address, and no page in the code or in a workflow.
+  if (others.length === 0 && !page(first) && (gone(first) || first.type.endsWith('json'))) return { ...nothing, ...absent, starts: [], skipped: `${at(first.url)} answers ${first.status} with ${first.type}, and no page was found in the code or in a workflow, so there is no interface to inspect.` };
   if (others.length === 0) return { ...nothing, starts: [], blocked: `${here}, and no workflow names another address to start from. Add a workflow whose start_path is a page.` };
-  if (silent.length > 0) return { ...nothing, starts: [], blocked: `${here}, and ${list(silent)}, so nobody can tell whether there is an interface.` };
   return { ...nothing, ...absent, starts: [], skipped: `${here}, and ${list(data.map((a) => `${at(a.url)} answers with ${a.type}`))} rather than a page, so there is no interface to inspect.` };
 }
 
