@@ -3,8 +3,10 @@ import { createServer, type Server } from 'node:http';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
+import { fail } from '../src/ui/conditions.ts';
 import { inspectUI } from '../src/ui/inspect.ts';
 import { Kept, keepsFor } from '../src/ui/kept.ts';
+import { Watch } from '../src/ui/watch.ts';
 
 const h = (o: Record<string, string>) => Object.entries(o).map(([name, value]) => ({ name, value }));
 const FOREVER = 'public, max-age=31536000, immutable';
@@ -38,13 +40,11 @@ test('a kept file is given as the page reads it, until its time is over, and nev
   k.add('/big', [], Buffer.alloc(64 * 1024 * 1024), 60_000); assert.equal(k.get('/big'), undefined);
 });
 
-/** shop is a small application that counts what it is asked for. later.js is fetched by a
- *  press, so a window without a network does not have it. */
-async function shop(cache: string, cuts = 0): Promise<{ asked: Map<string, number>; kinds: string[]; greeted: number; ranOffline: number }> {
-  const asked = new Map<string, number>(); let greeted = 0; let ranOffline = 0;
+/** shop is a small application that counts what it is asked for. */
+async function shop(cache: string, cuts = 0): Promise<{ asked: Map<string, number>; kinds: string[]; greeted: number }> {
+  const asked = new Map<string, number>(); let greeted = 0;
   const files: Record<string, [string, string]> = {
-    '/app.js': ['text/javascript', "document.querySelector('button').onclick=async(e)=>{const b=e.currentTarget;b.disabled=true;const s=document.createElement('script');s.src='/later.js';document.head.append(s);try{await fetch('/api/hi',{method:'POST'})}catch{document.querySelector('p').textContent='That did not work. Check your connection and try again.';b.disabled=false;return}b.disabled=false;document.querySelector('p').textContent='Hello to you.'}"],
-    '/later.js': ['text/javascript', "if(!navigator.onLine)addEventListener('online',()=>fetch('/api/ran-offline',{method:'POST'}))"],
+    '/app.js': ['text/javascript', "document.querySelector('button').onclick=async(e)=>{const b=e.currentTarget;b.disabled=true;try{await fetch('/api/hi',{method:'POST'})}catch{document.querySelector('p').textContent='That did not work. Check your connection and try again.';b.disabled=false;return}b.disabled=false;document.querySelector('p').textContent='Hello to you.'}"],
     '/app.css': ['text/css', 'body{font:16px sans-serif}button{min-height:48px;min-width:96px}'],
   };
   const app: Server = createServer((q, r) => {
@@ -53,14 +53,13 @@ async function shop(cache: string, cuts = 0): Promise<{ asked: Map<string, numbe
     if (file && at === '/app.js' && cuts > 0) { cuts--; r.writeHead(200, { 'content-type': file[0], 'cache-control': cache, 'content-length': '9000' }); r.write(file[1].slice(0, 30)); setTimeout(() => r.destroy(), 50); return; }
     if (file) { r.writeHead(200, { 'content-type': file[0], 'content-encoding': 'gzip', 'cache-control': cache }); r.end(gzipSync(file[1])); return; }
     if (at === '/api/hi') { greeted++; r.writeHead(200, { 'content-type': 'application/json' }); r.end('{}'); return; }
-    if (at === '/api/ran-offline') { ranOffline++; r.writeHead(200); r.end(); return; }
     r.writeHead(200, { 'content-type': 'text/html' });
     r.end('<!doctype html><html lang="en"><head><title>Hello</title><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"><link rel="stylesheet" href="/app.css"></head><body><h1>Hello</h1><button>Greet</button><p role="status"></p><script src="/app.js"></script></body></html>');
   });
   await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok));
   try {
     const r = await inspectUI({ baseURL: `http://127.0.0.1:${(app.address() as { port: number }).port}`, artifacts: '/tmp', personas: [], doc: { seed: 's', users: 2, stepsPerUser: 2, maxWalks: 2, maxMs: 40_000 } });
-    return { asked, greeted, ranOffline, kinds: r.findings.filter((f) => f.severity === 'defect').map((f) => f.kind) };
+    return { asked, greeted, kinds: r.findings.filter((f) => f.severity === 'defect').map((f) => f.kind) };
   } finally { app.closeAllConnections(); app.close(); }
 }
 
@@ -75,8 +74,6 @@ test('a file that never changes is fetched for the first windows only, and works
   }
   assert.deepEqual(kept.kinds, [], 'the script and the style work when they are given again');
   assert.deepEqual(kept.kinds, fresh.kinds); assert.ok(kept.greeted > 0);
-  assert.ok((kept.asked.get('/later.js') ?? 0) > 0, 'the control: a press fetches it');
-  assert.equal(kept.ranOffline, 0, 'a window without a network was given a file it had never had');
 });
 
 test('a file that was cut off is asked for again and never kept', { timeout: 90_000 }, async () => {
@@ -84,11 +81,11 @@ test('a file that was cut off is asked for again and never kept', { timeout: 90_
   assert.ok((x.asked.get('/app.js') ?? 0) > 6, `${x.asked.get('/app.js')}`); assert.ok(x.greeted > 0, 'the whole file arrived and ran');
 });
 
-test('a file that is made to fail fails, although it was kept', { timeout: 60_000 }, async () => {
+test('a file that is made to fail fails, although it was kept, and a window without a network is not given one', { timeout: 60_000 }, async () => {
   let asked = 0;
   const app = createServer((q, r) => {
     if (q.url === '/app.js') { asked++; r.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': FOREVER }); r.end("document.title='ran'"); return; }
-    r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!doctype html><title>none</title><script src="/app.js"></script>');
+    r.writeHead(200, { 'content-type': 'text/html' }); if (q.url === '/empty') { r.end('<!doctype html><title>none</title>'); return; } r.end('<!doctype html><title>none</title><script src="/app.js"></script>');
   });
   await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok)); const at = `http://127.0.0.1:${(app.address() as { port: number }).port}/`;
   const browser = await chromium.launch(); const files = new Kept();
@@ -102,5 +99,10 @@ test('a file that is made to fail fails, although it was kept', { timeout: 60_00
   try {
     assert.equal(await visit(false), 'ran'); assert.equal(await visit(false), 'ran'); assert.equal(asked, 1, 'the control: the second window had the kept file');
     assert.equal(await visit(true), 'none');
+    const c = await browser.newContext(); const pw = await c.newPage(); const watch = await Watch.attach(c, pw);
+    await c.route('**/*', async (route) => { if (!await files.give(route)) await route.fallback(); });
+    const later = () => pw.evaluate(() => new Promise<string>((ok) => { const s = document.createElement('script'); s.src = '/app.js'; s.onload = () => ok('ran'); s.onerror = () => ok('failed'); document.head.append(s); }));
+    await pw.goto(`${at}empty`); const broke = await fail({ pw, watch, close: () => c.close() }, 'offline');
+    assert.equal(await later(), 'failed'); await broke.lift(); assert.equal(await later(), 'ran'); assert.equal(asked, 1, 'and with the network back it is given again'); await c.close();
   } finally { await browser.close(); app.close(); }
 });
