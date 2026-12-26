@@ -155,10 +155,17 @@ func (b *Bus) Emit(env string, t Type, level Level, msg string, fields ...Field)
 		Msg:   msg,
 		Data:  fieldsToMap(fields),
 	}
-	sinks := b.sinks
-	b.mu.Unlock()
+	// Queued before the lock is released, for two reasons. Close marks the bus
+	// closed under this lock and then closes every queue, so an emit that was
+	// let in and queued only after releasing the lock can send on a closed
+	// channel, which is a panic in whichever goroutine is still emitting as
+	// the command exits. And two emits that queue after releasing it can reach
+	// a sink in the opposite order to their sequence numbers, which a reader
+	// that only advances on a higher sequence takes for a stale event. The
+	// send never blocks, so holding the lock across it costs nothing.
+	defer b.mu.Unlock()
 
-	for _, st := range sinks {
+	for _, st := range b.sinks {
 		select {
 		case st.queue <- e:
 			// Counted once it is on the queue. The sink may finish it before

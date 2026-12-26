@@ -56,6 +56,7 @@ describe('healthy pages a careless check gets wrong', { concurrency: 6 }, () => 
     'grey text on a disabled button': '<button disabled style="color:#bbb;background:#fff;height:44px">Save</button>',
     'prose about undefined': '<p>The value is undefined until the page loads, and null is returned.</p><pre>TypeError: x at /srv/app.js:1:2</pre>',
     'a small link in a sentence': '<p>Read <a href="#a">it</a> and <a href="#b">us</a> before you go any further today.</p>',
+    'a button still fading in': '<style>@keyframes in{from{opacity:0}to{opacity:1}}</style><div style="animation:in 60s steps(1) both"><button style="min-height:48px;min-width:96px">Continue</button></div><p>Step one of four</p>',
     'white text on a dark panel': '<div style="background:#111;padding:8px"><div style="background:rgba(255,255,255,.05)"><p style="color:#fff">Fine to read</p></div></div>',
     'text scrolled out of its box, over the next heading': '<div style="height:48px;overflow:hidden"><div>First line of a list</div><div>Second line of a list</div><div>Third line of a list</div></div><h2 style="margin:0">The next heading</h2>',
     'text that is fading in': '<style>@keyframes f{from{opacity:.1}to{opacity:.2}}</style><p style="animation:f 60s">Arriving in a moment</p>',
@@ -128,4 +129,11 @@ test('words that leak and words that do not', () => {
   for (const s of ['The value is undefined until load', 'Nanny', 'NaN-proof', 'a null hypothesis', 'default: undefined is returned', 'Hello Ada', 'It\u2019s ready at the Caf\u00e9', 'S\u00c3O PAULO', '\u00c2ngela']) assert.equal(placeholderIn(s), undefined, s);
   for (const s of ['error: relation "orders" does not exist', 'SQLSTATE[42P01]', 'at Object.run (/srv/app/db.js:41:11)', 'connect ECONNREFUSED 10.0.0.1:5432', 'Traceback (most recent call last):']) assert.ok(rawErrorIn(s), s);
   for (const s of ['Meet at 10:30:15', 'We could not load your orders. Try again.', 'Your relation to the applicant', 'See https://example.test:8080/a/b']) assert.equal(rawErrorIn(s), undefined, s);
+});
+
+test('a button no finger can see is reported, at rest and in a loop that never ends', async () => {
+  const button = '<button style="min-height:48px;min-width:96px">Continue</button>';
+  for (const html of [`<div style="opacity:0">${button}</div>`, `<style>@keyframes in{from{opacity:0}to{opacity:1}}</style><div style="animation:in 60s steps(1) infinite">${button}</div>`]) {
+    assert.deepEqual(kinds(await on({ html }, full)), ['hidden_until_hover'], html);
+  }
 });

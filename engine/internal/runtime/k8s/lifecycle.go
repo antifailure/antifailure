@@ -11,6 +11,7 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -218,13 +219,12 @@ func (r *Runtime) runStanceJob(
 	if err := journalIntent(kindDeployment, namespace+"/"+obj.Name); err != nil {
 		return err
 	}
-	if _, err := r.cli.BatchV1().Jobs(namespace).Create(ctx, obj, metav1.CreateOptions{}); err != nil &&
-		!apierrors.IsAlreadyExists(err) {
-		return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", r.rest.Host)
+	role := "the " + job.Store + " datastore's " + job.Stance + " stance"
+	if err := r.startOneShot(ctx, namespace, obj, role); err != nil {
+		return err
 	}
 	progress(fmt.Sprintf("%s: %s", job.Store, job.Line()))
 
-	role := "the " + job.Store + " datastore's " + job.Stance + " stance"
 	deadline := time.Now().Add(r.readyWait)
 	for {
 		got, err := r.cli.BatchV1().Jobs(namespace).Get(ctx, obj.Name, metav1.GetOptions{})
@@ -634,9 +634,8 @@ func (r *Runtime) runMigration(
 	progress func(string),
 ) error {
 	job := r.migrationJob(spec, s, namespace, resolverIP)
-	_, err := r.cli.BatchV1().Jobs(namespace).Create(ctx, job, metav1.CreateOptions{})
-	if err != nil && !apierrors.IsAlreadyExists(err) {
-		return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", r.rest.Host)
+	if err := r.startOneShot(ctx, namespace, job, s.Name); err != nil {
+		return err
 	}
 	progress(fmt.Sprintf("%s: running migration", s.Name))
 
@@ -665,6 +664,110 @@ func (r *Runtime) runMigration(
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// startOneShot creates a one shot Job that is this run's own, replacing one an
+// earlier run left under the same name.
+//
+// A Job's name is the same on every af up, and a finished Job stays in the
+// namespace for as long as the namespace does. The create used to be allowed
+// to find one already there, and the wait that follows then read the earlier
+// run's result as this one's. A migration that had succeeded on the first af
+// up was reported as run by the second, with the second's image, and the
+// migration somebody had just added to it, never started. One that had failed
+// was reported as failing again however it had been fixed, until af down. The
+// Deployment beside it is replaced when its configuration changes; the Job
+// could only be reused.
+//
+// So a Job left under the name is deleted and this waits for it to be gone
+// before creating its own. In the foreground, which keeps the Job until its
+// pods have gone: a Job deleted the default way leaves its pods behind, still
+// carrying the job-name label that jobExitCode finds a pod by.
+//
+// A Job this environment did not make is refused and left alone, for the
+// reason a namespace or a secret that is not ours is. Its status was read as
+// the migration's result before, the same as any other.
+func (r *Runtime) startOneShot(ctx context.Context, namespace string, job *batchv1.Job, role string) error {
+	jobs := r.cli.BatchV1().Jobs(namespace)
+	_, err := jobs.Create(ctx, job, metav1.CreateOptions{})
+	if err == nil {
+		return nil
+	}
+	if !apierrors.IsAlreadyExists(err) {
+		return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", r.rest.Host)
+	}
+
+	existing, err := jobs.Get(ctx, job.Name, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		// Gone between the two calls, which is what the delete is for.
+	case err != nil:
+		return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", r.rest.Host)
+	case !ownedConfiguration(existing.Labels, job.Labels[LabelEnv]):
+		return aferrors.Coded(aferrors.AFRUN045, "kind", "job", "name", namespace+"/"+job.Name)
+	default:
+		if err := r.awaitEarlierOneShot(ctx, namespace, existing, role); err != nil {
+			return err
+		}
+		foreground := metav1.DeletePropagationForeground
+		err := jobs.Delete(ctx, job.Name, metav1.DeleteOptions{PropagationPolicy: &foreground})
+		if err != nil && !apierrors.IsNotFound(err) {
+			return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", r.rest.Host)
+		}
+	}
+
+	deadline := time.Now().Add(r.readyWait)
+	for {
+		_, err := jobs.Create(ctx, job, metav1.CreateOptions{})
+		if err == nil {
+			return nil
+		}
+		if !apierrors.IsAlreadyExists(err) {
+			return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", r.rest.Host)
+		}
+		if time.Now().After(deadline) {
+			return aferrors.Coded(aferrors.AFRUN004, "service", role,
+				"timeout", r.readyWait.Round(time.Second).String(),
+				"health", "the job an earlier run left under the same name was still being removed")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// awaitEarlierOneShot waits for a Job an earlier run left under the name to
+// finish before it is replaced.
+//
+// One still running belongs to an af up that was interrupted or is still going,
+// and deleting it would stop its migration part way through. So it is left to
+// finish, within the same wait a run gives its own Job, and only then removed.
+// One that never finishes in that time is reported and left as it is.
+func (r *Runtime) awaitEarlierOneShot(ctx context.Context, namespace string, job *batchv1.Job, role string) error {
+	deadline := time.Now().Add(r.readyWait)
+	for job.Status.Succeeded == 0 && job.Status.Failed == 0 {
+		if time.Now().After(deadline) {
+			return aferrors.Coded(aferrors.AFRUN004, "service", role,
+				"timeout", r.readyWait.Round(time.Second).String(),
+				"health", "the job an earlier run left under the same name was still running")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+		got, err := r.cli.BatchV1().Jobs(namespace).Get(ctx, job.Name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", r.rest.Host)
+		}
+		job = got
+	}
+	return nil
 }
 
 // jobExitCode reads what a one shot Job's container exited with.
