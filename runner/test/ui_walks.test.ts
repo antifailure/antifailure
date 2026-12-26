@@ -111,3 +111,32 @@ for (const [what, press, times, found, again] of [
     } finally { app.closeAllConnections(); app.close(); }
   });
 }
+
+// The map can be wrong about a link: it looked before a slow page had changed. The page
+// it leads to says "failed" in its list, as one of runs does.
+for (const [what, said, runs, found] of [
+  ['the map saw leading nowhere arrives at its own page', 'list', '<h1>Runs</h1><p>Run 3 failed</p>', 0],
+  ['the map saw leading nowhere arrives at an empty page', 'list', '', 1],
+  ['is passed on to another page stays on its own with a failure', 'all', '<h1>Runs</h1><p>Could not load the runs</p>', 1],
+] as const) {
+  test(`a link that ${what} is ${found ? '' : 'not '}reported`, LONG, async () => {
+    let broken = false;
+    const app = createServer((q, r) => {
+      if (q.url === '/runs' && !broken) { r.writeHead(302, { location: '/all' }); r.end(); return; }
+      r.writeHead(200, { 'content-type': 'text/html' });
+      r.end(`<!doctype html><html lang="en"><body>${q.url === '/runs' ? runs : q.url === '/all' ? '<h1>All</h1><p>Two runs</p>' : q.url === '/list' ? '<h1>List</h1><a href="/runs">Runs</a>' : '<h1>Home</h1><a href="/list">List</a>'}</body></html>`);
+    });
+    await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok));
+    const at = `http://127.0.0.1:${(app.address() as { port: number }).port}`;
+    try {
+      const map = await mapFlows({ open, starts: [`${at}/`], seed: 's' });
+      const list = map.states.find((s) => s.place === '/list')!; const to = map.states.find((s) => s.place === `/${said}`)!;
+      const t = map.transitions.find((x) => x.from === list.id && x.action.name === 'Runs')!;
+      assert.equal(map.states.find((s) => s.id === t.to)?.place, '/all', 'the link was not seen passing on');
+      broken = true;
+      const r = await takeWalks({ open, map: { ...map, transitions: map.transitions.map((x) => (x === t ? { ...x, to: to.id } : x)) }, changed: ['/list'], seed: 's', known: new Set(), maxMs: 60_000, maxWalks: 1 });
+      assert.equal(r.walks, 1); assert.doesNotMatch(r.missing.join(), /could not be followed/);
+      assert.deepEqual(r.observations.filter((f) => f.kind === 'breaks_after').map((f) => f.control), found ? ['Runs'] : [], JSON.stringify(r));
+    } finally { app.closeAllConnections(); app.close(); }
+  });
+}
