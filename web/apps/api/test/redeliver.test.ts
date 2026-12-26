@@ -188,7 +188,7 @@ describe('failed GitHub deliveries', {
     await h.admin`ALTER ROLE antifailure_app NOLOGIN`
     let attempt: FakeAttempt
     try {
-      await h.admin`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'antifailure_app'`
+      await h.admin`SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity WHERE usename = 'antifailure_app'`
       attempt = await hub.emit('pull_request', event('opened', pr))
     } finally {
       await h.admin`ALTER ROLE antifailure_app LOGIN`
@@ -561,6 +561,32 @@ describe('failed GitHub deliveries', {
     const [repo] = await h.admin<{ n: number }[]>`
       SELECT count(*)::int AS n FROM repositories WHERE org_id = ${orgId} AND full_name = ${repository}`
     assert.equal(repo!.n, 1)
+    await sweep()
+    const after = await health()
+    assert.deepEqual([after.verdict, after.value], ['ok', 0])
+  })
+
+  test('the App is installed and GitHub answers, but does not know of it yet: it comes back and is recorded', async () => {
+    await h.admin`DELETE FROM github_installations WHERE installation_id = ${installationId}`
+    await h.admin`DELETE FROM repositories WHERE org_id = ${orgId}`
+    const recorded = () => h.admin<{ org_id: string; suspended_at: Date | null }[]>`
+      SELECT org_id, suspended_at FROM github_installations WHERE installation_id = ${installationId}`
+    const held = hub.installations.get(installationId)!
+    hub.installations.delete(installationId)
+    const attempt = await hub.emit('installation', {
+      action: 'created',
+      installation: { id: installationId, account: { login: slug, type: 'Organization' } },
+      repositories: held.repos,
+    })
+    assert.equal(attempt.statusCode, 500, 'a customer who installed a second ago was turned away')
+    assert.equal(hub.requests.filter((r) => r === `GET /app/installations/${installationId}`).length, 3)
+    assert.equal((await recorded()).length, 0)
+
+    hub.installations.set(installationId, held)
+    await returns(attempt)
+    assert.deepEqual((await recorded()).map((r) => [r.org_id, r.suspended_at]), [[orgId, null]])
+    const names = await h.admin<{ full_name: string }[]>`SELECT full_name FROM repositories WHERE org_id = ${orgId}`
+    assert.deepEqual(names.map((r) => r.full_name), [repository])
     await sweep()
     const after = await health()
     assert.deepEqual([after.verdict, after.value], ['ok', 0])

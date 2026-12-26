@@ -658,6 +658,100 @@ describe('GitHub events that arrive late', {
     assert.deepEqual([own.state, own.runs], ['queued', 2])
   })
 
+  /** The check of one pull request, which another can share its commit with. */
+  const checkOn = async (number: number) =>
+    (await h.admin<{ id: string; check: string; state: string; attempt: number; detail: string | null }[]>`
+      SELECT g.id, g.check_run_id::text AS check, g.state::text AS state, g.attempt, g.detail
+      FROM pr_generations g JOIN pull_requests p ON p.id = g.pull_request_id JOIN repositories r ON r.id = p.repository_id
+      WHERE r.org_id = ${orgId} AND p.number = ${number}`)[0]!
+  const failedRun = async (pr: FakePull) => {
+    const id = run(pr.sha, { status: 'completed', conclusion: 'success' })
+    await h.admin`UPDATE pr_generations SET state = 'failed', workflow_run_id = ${id}, finished_at = ${h.clock.now()}
+      WHERE id = ${(await checkOn(pr.number)).id}::uuid`
+    return hub.runs.get(id)!
+  }
+  const pressOn = async (pr: FakePull) => {
+    const payload = rerun(pr.sha)
+    payload.check_run.id = Number((await checkOn(pr.number)).check)
+    await heard('check_run', payload)
+  }
+  const pressAll = (pr: FakePull) => {
+    const { check_run: { head_sha }, ...rest } = rerun(pr.sha)
+    return heard('check_suite', { ...rest, check_suite: { id: 1, head_sha } })
+  }
+
+  for (const first of ['ours', 'the fork']) {
+    test(`a stranger's fork at our commit does not stop Re-run on ours, and its own check still waits: ${first} opened first`, async () => {
+      const commit = sha()
+      const ours = opened({ sha: commit })
+      const theirs = fork({ sha: commit })
+      for (const pr of first === 'ours' ? [ours, theirs] : [theirs, ours]) {
+        await heard('pull_request', event('opened', pr))
+        h.clock.advance(1000)
+      }
+      const started = await failedRun(ours)
+      const strangers = await failedRun(theirs)
+      assert.notEqual((await checkOn(ours.number)).check, (await checkOn(theirs.number)).check)
+
+      await pressOn(theirs)
+      assert.deepEqual([(await checkOn(theirs.number)).state, strangers.run_attempt], ['blocked', 1])
+      assert.match((await checkOn(theirs.number)).detail!, new RegExp(FORK_APPROVAL_LABEL))
+      assert.deepEqual([(await checkOn(ours.number)).state, started.run_attempt], ['failed', 1])
+
+      await pressOn(ours)
+      assert.deepEqual([(await checkOn(ours.number)).state, started.run_attempt], ['queued', 2])
+
+      const again = await failedRun(ours)
+      await pressAll(ours)
+      assert.deepEqual([(await checkOn(ours.number)).state, again.run_attempt], ['queued', 2])
+      assert.deepEqual([(await checkOn(theirs.number)).state, strangers.run_attempt], ['blocked', 1])
+    })
+  }
+
+  test('Re-run all on a commit of ours and of an approved fork starts ours, and leaves the other as it is', async () => {
+    const commit = sha()
+    const theirs = fork({ sha: commit })
+    await heard('pull_request', event('opened', theirs))
+    theirs.labels = [FORK_APPROVAL_LABEL]
+    await heard('pull_request', event('labeled', theirs, label))
+    const ours = opened({ sha: commit })
+    await heard('pull_request', event('opened', ours))
+    const other = await failedRun(theirs)
+    const started = await failedRun(ours)
+    await pressAll(ours)
+    assert.deepEqual([(await checkOn(ours.number)).state, started.run_attempt], ['queued', 2])
+    assert.deepEqual([(await checkOn(theirs.number)).state, other.run_attempt], ['failed', 1], 'queued with nothing started for it')
+
+    // Ours is closed, and the fork is the one still open.
+    await failedRun(ours)
+    ours.state = 'closed'
+    await heard('pull_request', event('closed', ours))
+    await pressAll(ours)
+    assert.deepEqual([(await checkOn(theirs.number)).state, other.run_attempt], ['queued', 2])
+  })
+
+  test('Re-run on a closed fork leaves its check as it ended', async () => {
+    const pr = fork()
+    await heard('pull_request', event('opened', pr))
+    pr.state = 'closed'
+    await heard('pull_request', event('closed', pr))
+    const ended = await failedRun(pr)
+    await pressOn(pr)
+    assert.deepEqual([(await checkOn(pr.number)).state, ended.run_attempt], ['failed', 1])
+  })
+
+  test('an approval label GitHub does not show yet is not taken as done, and approves when it does', async () => {
+    const pr = fork()
+    await heard('pull_request', event('opened', pr))
+    const attempt = await hub.emit('pull_request', event('labeled', pr, label))
+    assert.equal(attempt.statusCode, 500)
+    assert.equal((await pull(pr.number)).approved_sha, null)
+    pr.labels = [FORK_APPROVAL_LABEL]
+    await returns(attempt)
+    assert.equal((await pull(pr.number)).approved_sha, pr.sha)
+    assert.equal((await generation(pr.sha))!.state, 'queued')
+  })
+
   test('the label comes off between the question and the Re-run', async () => {
     const pr = fork()
     await heard('pull_request', event('opened', pr))
@@ -826,6 +920,53 @@ describe('GitHub events that arrive late', {
     action, installation: { id: installationId }, organization: { login: slug },
     repository: { ...hubRepo(installationId + 1, name), owner: { login: slug, type: 'Organization' } },
     ...(changes ? { changes } : {}),
+  })
+
+  // What takes a repository away, and who can be asked about it.
+  const LEAVES: Record<string, { name: string; payload: () => Record<string, unknown>; at: () => void }> = {
+    removed: {
+      name: 'installation_repositories',
+      payload: () => ({ action: 'removed', installation: account(), repositories_added: [], repositories_removed: [hubRepo(installationId + 1, 'app')] }),
+      at: () => { covers().repos.length = 0 },
+    },
+    deleted: { name: 'repository', payload: () => about('deleted', 'app'), at: () => { covers().repos.length = 0 } },
+    archived: { name: 'repository', payload: () => about('archived', 'app'), at: () => { covers().repos[0]!.archived = true } },
+  }
+  for (const [what, it] of Object.entries(LEAVES)) {
+    test(`a repository is ${what} while GitHub's API is down: on time it is archived at once, without a key as well`, async () => {
+      it.at()
+      hub.intercept = away
+      const before = hub.requests.length
+      await heard(it.name, it.payload())
+      assert.deepEqual(await repos(), ['app archived'])
+      assert.equal(hub.requests.length, before, 'GitHub was asked before access was taken away')
+
+      await h.admin`UPDATE repositories SET archived_at = NULL WHERE org_id = ${orgId}`
+      await handleDelivery(h.pool, h.clock, it.name, it.payload(), { analytics: h.analytics, api: null })
+      assert.deepEqual(await repos(), ['app archived'])
+    })
+
+    test(`a repository was ${what} and the event comes late while GitHub's API is down: it fails, and archives when it comes again`, async () => {
+      it.at()
+      const lost = await missed(it.name, it.payload())
+      hub.intercept = away
+      h.clock.advance(CLAIM_TAKEOVER_MS + 1000)
+      assert.equal((await hub.redeliver(lost.id)!).statusCode, 500)
+      assert.deepEqual(await repos(), ['app'])
+      hub.intercept = null
+      await returns(lost)
+      assert.deepEqual(await repos(), ['app archived'])
+    })
+  }
+
+  test('a repository removed from an installation that is not recorded here makes no organization', async () => {
+    const login = `${slug}-stranger`
+    await handleDelivery(h.pool, h.clock, 'installation_repositories', {
+      action: 'removed', installation: { id: installationId + 9, account: { login, type: 'Organization' } },
+      repositories_added: [], repositories_removed: [hubRepo(installationId + 1, 'app')],
+    }, { analytics: h.analytics, api: null })
+    assert.equal(await tenants(login), 0)
+    assert.deepEqual(await repos(), ['app'])
   })
 
   test('order: the first of two renames comes back after the second', async () => {

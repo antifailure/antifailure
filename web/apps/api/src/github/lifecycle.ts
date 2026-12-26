@@ -665,6 +665,11 @@ async function bringUpToDate(
     if (waits) await stopWork(deps, login, id, 'its newest commit is not approved', since)
     const outcome = await startGeneration(deps, login, id, now.head.sha, since)
     if (waits) {
+      // The label is a maintainer's, and nobody would send it again if this one
+      // were taken as done. Late, GitHub's answer is the end of it.
+      if (!late && isApproval && now.head.sha === eventSha) {
+        throw new Error(`GitHub does not show the approval label on pull request ${number} yet`)
+      }
       return said(
         isApproval && now.head.sha !== eventSha
           ? `the approval was for ${shortSha(eventSha)}, which is no longer the head, so nothing was approved`
@@ -1484,6 +1489,52 @@ interface CheckRunPayload {
   repository?: { full_name?: string }
 }
 
+interface Rerequested extends Record<string, unknown> {
+  id: string
+  org_id: string
+  number: number
+  from_fork: boolean
+  approved_sha: string | null
+  state: GenerationState
+  workflow_run_id: string | null
+  finished_at: Date | string | null
+  pr_state: string
+  pr_head: string
+}
+
+/**
+ * The one check that Re-run was pressed on.
+ *
+ * TWO PULL REQUESTS CAN HAVE THE SAME COMMIT. Anybody can push ours to a fork and
+ * open one from there, and that must not decide about ours. So the check GitHub
+ * names is the one that counts. "Re-run all checks" names only the commit, and an
+ * earlier attempt's check is not kept here, and then it is one that may run before
+ * one that may not, an open one before a closed one, and ours before a fork's.
+ */
+async function rerequestedCheck(
+  deps: LifecycleDeps,
+  login: string,
+  repository: string,
+  headSha: string,
+  checkRunId: number | null,
+): Promise<{ row: Rerequested; installationId: number | null } | null> {
+  return deps.pool.withGitHubAccount(login, async (db) => {
+    const rows = await db.execute<Rerequested>(sql`
+      SELECT g.id, g.org_id, p.number, p.from_fork, p.approved_sha, g.state::text AS state,
+             g.workflow_run_id::text AS workflow_run_id, g.finished_at, p.state AS pr_state, p.head_sha AS pr_head
+      FROM pr_generations g
+      JOIN pull_requests p ON p.id = g.pull_request_id
+      JOIN repositories r ON r.id = p.repository_id
+      WHERE r.full_name = ${repository} AND g.head_sha = ${headSha}
+      ORDER BY (g.check_run_id = ${checkRunId}::bigint) DESC NULLS LAST,
+               (NOT p.from_fork OR p.approved_sha IS NOT DISTINCT FROM g.head_sha) DESC,
+               (p.state = 'open' AND p.head_sha = g.head_sha) DESC,
+               p.from_fork, g.queued_at DESC
+      LIMIT 1`)
+    return rows[0] ? { row: rows[0], installationId: await installationFor(db, repository) } : null
+  })
+}
+
 /**
  * Whether Re-run was pressed on the commit of a fork that nobody has approved.
  *
@@ -1498,23 +1549,18 @@ async function rerequestNeedsApproval(
   login: string,
   repository: string,
   headSha: string,
+  { row: found, installationId }: { row: Rerequested; installationId: number | null },
 ): Promise<DeliveryResult | null> {
-  const found = await deps.pool.withGitHubAccount(login, async (db) => {
-    const rows = await db.execute<{ id: string; org_id: string; number: number; approved_sha: string | null }>(sql`
-      SELECT g.id, g.org_id, p.number, p.approved_sha
-      FROM pr_generations g
-      JOIN pull_requests p ON p.id = g.pull_request_id
-      JOIN repositories r ON r.id = p.repository_id
-      WHERE r.full_name = ${repository} AND g.head_sha = ${headSha} AND p.from_fork
-      ORDER BY g.queued_at DESC LIMIT 1`)
-    return rows[0] ? { ...rows[0], installationId: await installationFor(db, repository) } : null
-  })
-  if (!found) return null
+  if (!found.from_fork) return null
   if (
-    found.approved_sha === headSha && found.installationId !== null &&
-    (await stillApproved(deps, found.installationId, repository, found.number, headSha))
+    found.approved_sha === headSha && installationId !== null &&
+    (await stillApproved(deps, installationId, repository, found.number, headSha))
   ) {
     return null
+  }
+  // A label cannot help there, and what its check says is how it ended.
+  if (found.pr_state !== 'open') {
+    return { handled: true, detail: `pull request ${found.number} is ${found.pr_state}, so nothing was run again`, orgId: found.org_id }
   }
   await deps.pool.withGitHubAccount(login, async (db) => {
     const now = deps.clock.now().toISOString()
@@ -1548,30 +1594,8 @@ async function rerequestIsSettled(
   repository: string,
   headSha: string,
   late: Date,
+  { row, installationId }: { row: Rerequested; installationId: number | null },
 ): Promise<DeliveryResult | null> {
-  const found = await deps.pool.withGitHubAccount(login, async (db) => {
-    const rows = await db.execute<{
-      id: string
-      org_id: string
-      state: GenerationState
-      workflow_run_id: string | null
-      finished_at: Date | string | null
-      pr_state: string
-      pr_head: string
-    }>(sql`
-      SELECT g.id, g.org_id, g.state::text AS state, g.workflow_run_id::text AS workflow_run_id,
-             g.finished_at, p.state AS pr_state, p.head_sha AS pr_head
-      FROM pr_generations g
-      JOIN pull_requests p ON p.id = g.pull_request_id
-      JOIN repositories r ON r.id = p.repository_id
-      WHERE r.full_name = ${repository} AND g.head_sha = ${headSha}
-      ORDER BY g.queued_at DESC LIMIT 1`)
-    return rows[0]
-      ? { row: rows[0], installationId: await installationFor(db, repository) }
-      : null
-  })
-  if (!found) return null
-  const { row, installationId } = found
   const settled = (detail: string): DeliveryResult => ({ handled: true, detail, orgId: row.org_id })
   if (row.pr_state !== 'open' || row.pr_head !== headSha) {
     return settled(`the pull request has moved on from ${shortSha(headSha)}, so nothing was run again`)
@@ -1624,12 +1648,13 @@ async function handleRerequest(
     }
   }
 
-  if (late) {
-    const settled = await rerequestIsSettled(deps, login, repository, headSha, late)
+  const pressed = await rerequestedCheck(deps, login, repository, headSha, payload.check_run?.id ?? null)
+  if (late && pressed) {
+    const settled = await rerequestIsSettled(deps, login, repository, headSha, late, pressed)
     if (settled) return settled
   }
 
-  const refused = await rerequestNeedsApproval(deps, login, repository, headSha)
+  const refused = pressed && (await rerequestNeedsApproval(deps, login, repository, headSha, pressed))
   if (refused) return refused
 
   const reopened = await deps.pool.withGitHubAccount(login, async (db) => {
@@ -1662,7 +1687,7 @@ async function handleRerequest(
       FROM pull_requests p
       WHERE p.id = g.pull_request_id
         AND p.repository_id = ${repo.id}::uuid
-        AND g.head_sha = ${headSha}
+        AND g.id = ${pressed?.row.id ?? null}::uuid
         -- Again here, because the label can come off after the question above.
         AND (NOT p.from_fork OR p.approved_sha = ${headSha})
       RETURNING g.id, g.workflow_run_id::text AS workflow_run_id, g.attempt`)

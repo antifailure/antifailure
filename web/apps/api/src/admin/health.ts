@@ -305,9 +305,10 @@ export async function unhandledDeliveries(db: Db, now: Date): Promise<Check> {
     said.push(`${pending} ${pending === 1 ? 'delivery' : 'deliveries'} failed and ${pending === 1 ? 'is' : 'are'} not handled yet` + (row.kinds ? ` (${row.kinds}).` : '.'))
     if (counted > 0) {
       said.push(
-        row.asking === 'none'
-          ? 'They are only counted. GitHub is not asked to send them again, because AF_GITHUB_REDELIVER is 0.'
-          : `${counted} of them ${counted === 1 ? 'is' : 'are'} only counted, because ${counted === 1 ? 'it' : 'they'} failed before this control plane began to ask GitHub for failed deliveries.`,
+        `${counted} of them ${counted === 1 ? 'is' : 'are'} only counted, because ` +
+          (row.asking === 'none'
+            ? 'AF_GITHUB_REDELIVER is 0.'
+            : `${counted === 1 ? 'it' : 'they'} failed before this control plane began to ask GitHub for failed deliveries.`),
       )
     }
   }

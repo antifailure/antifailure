@@ -32133,6 +32133,11 @@ The page says how many there are. To ask for those as well, set
 counts. The moment it began is ` + "`" + `asks_from` + "`" + ` in ` + "`" + `github_redelivery_sweep` + "`" + `, and a
 restart does not change it.
 
+Set it to ` + "`" + `0` + "`" + ` while a release from before this setting can still receive
+webhooks, which is during the first rolling upgrade and after a rollback to such a
+release. The older one takes an event that comes late for one that happened just
+now.
+
 The first alert means something has been waiting for an hour. The second means a
 delivery was given up on, and what it asked for did not happen, usually a pull
 request's check. The rows say which:

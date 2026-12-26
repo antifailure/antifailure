@@ -166,10 +166,11 @@ export async function handleDelivery(
  * depend on. So the event says WHICH installation and repositories to look at, and
  * GitHub says how they are, every time.
  *
- * Only two may act alone, "deleted" and "suspend", because all they do is take
- * access away. An uninstall is final, since installing again makes another
- * installation. A suspension that is known to be late is asked about like the
- * rest, or it would lock out somebody who was let in again since.
+ * What only takes access away acts alone, and at once, also while GitHub does not
+ * answer: an uninstall, a suspension, and a repository that was removed, deleted or
+ * archived. An uninstall is final, since installing again makes another
+ * installation. The others are asked about like the rest when they are known to be
+ * late, or they would take away what somebody has given back since.
  *
  * What GitHub says can go old as well, while it is being written down. Every
  * write below names the rows as they were before the question, and leaves alone
@@ -222,6 +223,14 @@ async function handleCoverage(
   if (event === 'installation' && action === 'suspend' && fresh) {
     await setSuspended(pool, clock, login, id)
     return said(`installation ${id} suspended`)
+  }
+  const list = (value: unknown): Repo[] => (Array.isArray(value) ? (value as Repo[]) : [])
+  const payloadAdded = event === 'installation' ? list(payload.repositories) : list(payload.repositories_added)
+  const payloadRemoved = event === 'installation_repositories' ? list(payload.repositories_removed) : []
+  const leaving = event === 'repository' && (action === 'deleted' || action === 'archived') ? [repo!] : payloadRemoved
+  if (fresh && leaving.length > 0) {
+    const archived = await archiveUnder(pool, clock, login, id, leaving)
+    if (payloadAdded.length === 0) return said(`${leaving.map((r) => r?.full_name).join(', ')} archived${archived ? '' : ', and the installation is not recorded here'}`)
   }
   const api = deps.api
   if (!api) {
@@ -279,15 +288,12 @@ async function handleCoverage(
 
   if (event === 'repository') {
     if (typeof repo!.id !== 'number') return said('no repository in the payload', false)
-    const goes = action === 'deleted' || action === 'archived'
     const now = await onceItAgrees(
       clock, fresh, `${repo!.full_name} was ${action}`,
       () => api.repositoryNow(id, repo!.id),
       (answer) =>
-        goes
-          ? answer === null || answer.archived
-          : answer !== null && !answer.archived &&
-            (action !== 'renamed' || answer.full_name === repo!.full_name),
+        answer !== null && !answer.archived &&
+        (action !== 'renamed' || answer.full_name === repo!.full_name),
       (answer) => answer !== null,
     )
     // Archived rather than deleted. What this product found in it is its history,
@@ -307,9 +313,6 @@ async function handleCoverage(
     return said(renamed && action === 'renamed' ? renamed : `${now.full_name} recorded`)
   }
 
-  const list = (value: unknown): Repo[] => (Array.isArray(value) ? (value as Repo[]) : [])
-  const payloadAdded = event === 'installation' ? list(payload.repositories) : list(payload.repositories_added)
-  const payloadRemoved = list(payload.repositories_removed)
   const agrees = (answer: Map<number, InstalledRepository>): boolean =>
     payloadAdded.every((r) => answer.has(r?.id)) && !payloadRemoved.some((r) => answer.has(r?.id))
   const covered = await onceItAgrees(
@@ -847,6 +850,22 @@ async function archiveRepositories(
           AND ${unchangedSince(seen)}`)
     }
   })
+}
+
+/** Archives what left the installation, under the account it is recorded for here.
+ *  False when it is not recorded, and then nothing of it is either. */
+async function archiveUnder(
+  pool: Pool, clock: Clock, login: string, installationId: number, repos: Repo[],
+): Promise<boolean> {
+  const orgId = await pool.withGitHubAccount(login, async (db) => {
+    const rows = await db.execute<{ org_id: string }>(sql`
+      SELECT org_id FROM github_installations
+      WHERE installation_id = ${installationId} AND lower(account_login) = ${login.toLowerCase()}`)
+    return rows[0]?.org_id ?? null
+  })
+  if (orgId === null) return false
+  await archiveRepositories(pool, clock, login, orgId, repos)
+  return true
 }
 
 /**
