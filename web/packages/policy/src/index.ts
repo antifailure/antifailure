@@ -116,6 +116,7 @@ interface Compiled {
   ip: string | null
   port: number
   paths: string[]
+  written?: Map<string, string>
   /** The other readings of a rule's own unusual path. */
   respelled: { reading: string; rule: string }[]
   /** The same paths in lower case, for a request that only letter case keeps
@@ -123,9 +124,7 @@ interface Compiled {
   lowered: { reading: string; rule: string; odd: boolean }[]
   methods: Set<string> | null
   specificity: number
-  /** The rules further down that name a longer path than one of this rule's, which only
-   *  a rule with several paths can have: it is ranked by its longest, and a request may
-   *  match a shorter one. */
+  /** Later rules that can win on a shorter path, including ties on manifest order. */
   rivals: Compiled[]
 }
 
@@ -315,7 +314,10 @@ function compileRule(rule: EgressRule, index: number): Compiled {
     // request for the decoded path is the one the rule means.
     const bytes = pathBytes(p)
     if (decodePath(bytes) !== bytes) {
-      decoded.push(new TextDecoder().decode(Uint8Array.from(decodePath(bytes), (b) => b.charCodeAt(0))))
+      const alias = new TextDecoder().decode(Uint8Array.from(decodePath(bytes), (b) => b.charCodeAt(0)))
+      c.written ??= new Map()
+      if (!c.written.has(alias)) c.written.set(alias, p)
+      decoded.push(alias)
     }
     for (const reading of pathReadings(bytes).readings) c.respelled.push({ reading, rule: p })
   }
@@ -345,8 +347,13 @@ function rankAt(c: Compiled, path: string): number {
   return c.specificity - PER_PATH_CHAR * (byteLength(c.paths[0]!) - byteLength(path))
 }
 
+/** A decoded spelling carries the rank of the path as written. */
+function matchRank(c: Compiled, path: string): number {
+  return rankAt(c, c.written?.get(path) ?? path)
+}
+
 /**
- * Ranks a rule.
+ * Gives the highest rank a rule can reach.
  *
  * The weights are chosen so that no combination of weaker signals outranks a
  * stronger one: an exact host always beats a wildcard however many paths the
@@ -621,9 +628,13 @@ export class PolicyEngine {
       a.specificity !== b.specificity ? b.specificity - a.specificity : a.index - b.index,
     )
     this.rules.forEach((c, i) => {
-      if (c.paths.length === 0) return
+      if (c.paths.length < 2) return
       const lowest = rankAt(c, c.paths[c.paths.length - 1]!)
-      c.rivals = this.rules.slice(i + 1).filter((l) => l.paths.length > 0 && l.specificity > lowest)
+      for (let j = i + 1; j < this.rules.length; j++) {
+        const later = this.rules[j]!
+        if (later.specificity < lowest) break
+        if (later.specificity > lowest || later.index < c.index) c.rivals.push(later)
+      }
     })
   }
 
@@ -680,8 +691,8 @@ export class PolicyEngine {
     const refuses = (mode: Mode, matched: string): Near | undefined =>
       near && byteLength(matched) < byteLength(near.path) && reach(near.rule.rule.mode) < reach(mode)
         ? near : undefined
-    for (const c of this.rules) {
-      const w = matchRule(c, n, respelled, bytes)
+    for (let c of this.rules) {
+      let w = matchRule(c, n, respelled, bytes)
       if (w === null) continue
       if ('near' in w) {
         consider(c, w.near)
@@ -689,7 +700,17 @@ export class PolicyEngine {
       }
       for (const later of c.rivals) {
         const l = matchRule(later, n, respelled, bytes)
-        if (l !== null && 'near' in l) consider(later, l.near)
+        if (l === null) continue
+        if ('near' in l) {
+          consider(later, l.near)
+          continue
+        }
+        const rank = matchRank(later, l.path ?? '')
+        const best = matchRank(c, w.path ?? '')
+        if (rank > best || (rank === best && later.index < c.index)) {
+          c = later
+          w = l
+        }
       }
       const stricter = refuses(c.rule.mode, w.path ?? '')
       if (stricter) return refuseNear(stricter, c, n.path, bytes)
@@ -734,10 +755,11 @@ export class PolicyEngine {
       for (const [i, path] of paths.entries()) {
         const w = matchRule(c, { ...n, path }, unusual && i > 0, unusual)
         if (w === null || 'near' in w) continue
-        chain.push({ rule: c.rule, index: c.index, specificity: c.specificity, why: whyString(w) })
+        chain.push({ rule: c.rule, index: c.index, specificity: matchRank(c, w.path ?? ''), why: whyString(w) })
         break
       }
     }
+    chain.sort((a, b) => b.specificity - a.specificity || a.index - b.index)
     return { decision: this.evaluate(req), chain }
   }
 
