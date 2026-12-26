@@ -6,7 +6,7 @@
 // Greenwich, come back by reloading, open it on a phone. Each compares the page
 // with itself, so nothing here has to know what the page is for.
 
-import type { Page as PWPage, Response } from 'playwright';
+import type { Page as PWPage, Request, Response } from 'playwright';
 import { destructive } from '../explore.ts';
 import { find, judged, pressJudged } from './control.ts';
 import { fillForm, readState, settle, turnedDown } from './conditions.ts';
@@ -164,18 +164,33 @@ export async function use(o: UseRun): Promise<Reading> {
       jobs.push(attempt('the code', async () => {
         // The proof is the page's own: a value is the answer when it is let in
         // and another is not. Nothing is called a code for looking like one.
-        const tryCode = async (code: string) => at(async ({ pw }) => {
+        // A try that did not come to an end says neither, and is made once more. Taking
+        // it for a refusal lets a step that checks nothing pass on a slow machine.
+        const tryCode = async (code: string): Promise<boolean> => {
+          const said = await oneTry(code).catch(() => undefined) ?? await oneTry(code).catch(() => undefined);
+          if (said === undefined) throw new Error('a code was typed in, and what became of it was not seen in time');
+          return said;
+        };
+        const oneTry = async (code: string) => at(async ({ pw }) => {
           const from = place(await look(pw));
           await form.scope(pw).locator(form.code!).first().fill(code, { timeout: 2_000 });
           const before = await pw.evaluate(() => document.body.innerText);
+          const sent = new Set<Request>();
+          pw.on('request', (r) => { if (r.method() !== 'GET') sent.add(r); });
+          const over = (r: Request) => { sent.delete(r); }; pw.on('requestfinished', over); pw.on('requestfailed', over);
           if (await form.enabled(pw)) await submit(pw);
+          if (sent.size > 0) {
+            for (const until = Date.now() + 15_000; sent.size > 0 && Date.now() < until;) await pw.waitForTimeout(250);
+            if (sent.size > 0) return undefined;
+            await settle(pw, 4_000, 350);
+          }
           const text = newLines(before, await pw.evaluate(() => document.body.innerText));
           const now = await look(pw);
           // Asked of the page as it is now: one that draws its form again after a
           // refusal has not let anybody in.
           const asking = (await formsOf(pw)).some((f) => f.code);
           return !await turnedDown(pw, text) && (place(now) !== from || !asking || saysSuccess(text));
-        }).catch(() => false);
+        });
         const wrong = await Promise.all(['000000', '731905'].map((c) => tryCode(c.slice(0, form.length))));
         if (wrong.every(Boolean)) { add('code_not_checked', form.submit, 'Any code is accepted. Two that nobody was sent both let the person through, so this step protects nothing.', 'Check the code on the server, and refuse what does not match.'); return; }
         if (wrong.some(Boolean)) return;

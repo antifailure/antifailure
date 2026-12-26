@@ -87,7 +87,7 @@
     "test/ui_shift.test.ts": 69.5,
     "test/ui_steady.test.ts": 401.8,
     "test/ui_sweep.test.ts": 23.9,
-    "test/ui_use.test.ts": 24.2,
+    "test/ui_use.test.ts": 120,
     "test/ui_walks.test.ts": 61.9,
     "test/ui_watch.test.ts": 13.3,
     "test/usage.test.ts": 0,

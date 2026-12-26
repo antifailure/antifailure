@@ -3,10 +3,12 @@ package report_test
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
 )
 
@@ -121,4 +123,77 @@ func TestRedacted_ReachesEveryTextAndChangesNothingElse(t *testing.T) {
 	// lengths are the ones that went in.
 	back := got.Redacted(func(string) string { return "word" })
 	require.Equal(t, run, back)
+}
+
+// Change one field at a time. In particular, a verdict or a flag must not
+// hide the section whose words we are checking.
+func TestReportWordsStayText(t *testing.T) {
+	var base report.Run
+	fillValue(t, "Run", reflect.ValueOf(&base).Elem())
+	base.Skipped, base.Stopped, base.Chaos.Skipped = "", "", ""
+	base.Chaos.Faults[0].Error = ""
+	base.Verification.Unavailable, base.Verification.Clean = "", false
+	base.Invariants[0].Error, base.Invariants[0].Held = "", false
+	base.Workflows[0].Verdict, base.Checks[0].Verdict = report.VerdictFail, report.VerdictFail
+	base.Findings[0].Level = report.LevelFail
+	base.Findings[0].FromPage, base.Findings[0].NotChecked = false, false
+	var paths []string
+	everyText("Run", reflect.ValueOf(base), func(path, _ string) { paths = append(paths, path) })
+	require.Greater(t, len(paths), 100)
+	const words = "@aa [link](https://bad.test) ![image](pic) </details>"
+	const input = "before` | " + words + "\nnext"
+	// A check's output or a stopped run is fenced. A literal code span
+	// around this input needs two backticks and must keep the pipe in its cell.
+	safe := strings.NewReplacer(" on `before' | "+words+" next`", "", "```\n"+input+"\n```\n", "",
+		"| ``before` \\| "+words+" next`` |", "",
+		"``before` | "+strings.ReplaceAll(words, "@", "@\u200b")+" next``", "")
+	for n, path := range paths {
+		t.Run(path, func(t *testing.T) {
+			index := 0
+			r := redact.Copy(base, func(s string) string {
+				index++
+				if index == n+1 {
+					return input
+				}
+				return s
+			}, nil)
+			text := safe.Replace(r.Comment())
+			// Outside a table the pipe is literal.
+			var lines []string
+			for _, line := range strings.Split(text, "\n") {
+				if !strings.HasPrefix(line, "|") {
+					line = strings.ReplaceAll(line, "``before` | "+words+" next``", "")
+				}
+				lines = append(lines, line)
+			}
+			text = strings.Join(lines, "\n")
+			for _, live := range []string{"@aa", "[link](", "![image](", "</details> next", "</details>\nnext", "https://bad.test"} {
+				if strings.Contains(text, live) {
+					t.Errorf("live %q in %s", live, path)
+				}
+			}
+		})
+	}
+}
+
+func TestWordsInShortReports(t *testing.T) {
+	const words = "@aa [link](https://bad.test) ![image](pic) </details>"
+	f := report.Finding{Rule: "sample", Level: report.LevelFail, Title: words, Detail: "Example. To see it: " + words}
+	r := report.Run{Findings: []report.Finding{f}}
+	for name, text := range map[string]string{
+		"headline": r.Headline(),
+		"steps":    r.Comment(),
+		"nothing":  (report.Run{NothingToCheck: words}).Comment(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !strings.Contains(text, report.AsText(words)) || strings.Contains(text, words) {
+				t.Errorf("expected literal words in %s", text)
+			}
+		})
+	}
+}
+
+func TestAccessExampleKeepsItsFence(t *testing.T) {
+	r := report.Run{AccessNotTested: &report.AccessNotTested{Block: "one\n```\n@aa"}}
+	require.Contains(t, r.Comment(), "  ````yaml\n  one\n  ```\n  @aa\n  ````\n")
 }

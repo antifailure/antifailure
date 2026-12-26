@@ -592,7 +592,7 @@ workflows.
 
 It never returns a secret. It shows variable names and where each value would
 come from. It also leaves out the text of `migrate` and `seed` commands,
-invariant SQL and `oracle` request bodies, and says which it left out.
+invariant SQL and descriptions and `oracle` request bodies, and says which it left out.
 
 ### `plan_checks_for_change`
 
@@ -643,9 +643,11 @@ return no rows, such as orders with no customer. It catches a flow that looks
 fine on screen and saves bad data.
 
 Each query runs in a `READ ONLY` transaction, so it cannot write. The result says
-which invariant failed, how many rows came back and their column names. The rows
-are not returned, and neither is a database error, because it can quote a value.
-A person can see both with `af invariants`.
+which invariant failed and how many rows came back, or a lower bound.
+It shows up to 60 results, with broken rules first, then unanswered rules,
+then those that held. It says how many results it left out.
+Run `af invariants` locally against the running environment to see the rows,
+column names and database messages.
 
 A project with no invariants gets `INCONCLUSIVE`, because nothing was checked.
 
@@ -908,7 +910,7 @@ word the server does not know is reported as blocked, never as a pass.
 No tool returns a value from the database, even though the data is masked.
 
 - `inspect_data_masking` says whether a value changed and how long it was.
-- `check_data_invariants` returns a count and column names.
+- `check_data_invariants` returns the rule name and a count.
 - `compare_with_previous_release` says which request and field differed.
 
 Each result says when it left something out. A person can see the values with the

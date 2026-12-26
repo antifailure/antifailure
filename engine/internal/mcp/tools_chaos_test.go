@@ -824,3 +824,34 @@ func TestDescribeChaos_TruncatesTheInvariantArmAndSaysSo(t *testing.T) {
 	require.Contains(t, strings.Join(doc.Notes, "\n"), "asked 25 invariants and the first 20 are shown",
 		"the arm was cut and nothing said so")
 }
+
+func TestCutInvariantLists(t *testing.T) {
+	run := chaosRun()
+	f := &run.Report.Faults[0]
+	f.Invariants = nil
+	for range maxChaosInvariantsReported {
+		f.Invariants = append(f.Invariants, report.ChaosInvariant{Name: "held", BeforeHeld: true, AfterHeld: true})
+	}
+	f.Invariants = append(f.Invariants, report.ChaosInvariant{Name: "gap", BeforeHeld: true, AfterError: "private"}, report.ChaosInvariant{Name: "before", AfterHeld: true}, report.ChaosInvariant{Name: "both", BeforeError: "private"})
+	doc := describeChaos(run, false, false)
+	got := doc.Faults[0].Invariants
+	require.Equal(t, "before", got[0].Name)
+	require.Equal(t, "both", got[1].Name)
+	require.Equal(t, "gap", got[2].Name)
+	require.Contains(t, strings.Join(doc.Notes, " "), "0 broken, 0 not checked, 3 held")
+	for range maxChaosInvariantsReported {
+		f.Invariants = append(f.Invariants, report.ChaosInvariant{Name: "bad", BeforeHeld: true})
+	}
+	require.Contains(t, strings.Join(describeChaos(run, false, false).Notes, " "), "2 broken, 1 not checked, 20 held")
+}
+
+func TestCutDataAndWorkflowLists(t *testing.T) {
+	rows := []env.InvariantResult{{Held: true}, {Error: "private"}}
+	for range maxInvariantsShown + 1 {
+		rows = append(rows, env.InvariantResult{Name: "broken"})
+	}
+	got := callInvariants(t, make([]schema.Invariant, len(rows)), rows, true, nil)
+	require.Contains(t, got.Summary, "1 broken, 1 not checked, 1 held")
+	doc := describeWorkflows(&env.TestReport{Invariants: rows})
+	require.Contains(t, strings.Join(doc.Notes, " "), "21 broken, 1 not checked, 1 held")
+}

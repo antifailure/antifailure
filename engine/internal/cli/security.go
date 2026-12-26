@@ -41,6 +41,8 @@ type changeReader interface {
 	// off, so a family that reasons about what a dependency change adds needs
 	// this beside it.
 	DependencyFiles(ctx context.Context, opts env.ChangeOptions) ([]change.File, error)
+	// RepoReader reads whole files on both sides of the same diff.
+	RepoReader(ctx context.Context, opts env.ChangeOptions) (func(path string, base bool) (string, bool, error), error)
 	// BaselineTwin brings a second environment up from the base revision and
 	// drives it, so the side_effect family can diff what this change made against
 	// what the base branch made. It is on the interface, not called through the
@@ -154,6 +156,9 @@ func securityFindings(
 		// surface, so a code-only change does not pay for a second read of the
 		// diff. Nil otherwise, which the supply family reads as "not measured".
 		DependencyFiles: dependencyArtifacts(ctx, o, e, profile, branch, run),
+	}
+	if artifacts.DependencyFiles != nil {
+		artifacts.RepoFile = repoFile(ctx, o, e, branch, run)
 	}
 
 	base := security.Input{
@@ -434,7 +439,9 @@ func baselineOptions(run *report.Run, runner string, ttl time.Duration) env.Base
 func dependencyArtifacts(
 	ctx context.Context, o changeReader, e *Env, profile *change.Profile, branch string, run *report.Run,
 ) []security.DependencyFile {
-	if !profileTouchesDependency(profile) {
+	if profile != nil && profile.Truncated {
+		run.Notes = append(run.Notes, "The change was too large to classify in full. The supply chain check may have missed dependency files.")
+	} else if !profileTouchesDependency(profile) {
 		return nil
 	}
 	files, err := o.DependencyFiles(ctx, env.ChangeOptions{Head: branch, Getenv: e.Getenv})
@@ -452,9 +459,10 @@ func dependencyArtifacts(
 			added = append(added, al.Text)
 		}
 		out = append(out, security.DependencyFile{
-			Path: f.Path, Status: string(f.Status), Added: added,
+			Path: f.Path, OldPath: f.OldPath, Status: string(f.Status), Added: added, Truncated: f.LinesTruncated,
 		})
 	}
+	noteUnreadDependencies(files, run)
 	return out
 }
 

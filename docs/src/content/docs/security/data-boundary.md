@@ -1,6 +1,6 @@
 ---
 title: The trust boundary
-description: What the engine sends a control plane, field by field, what never leaves the machine at all, and the five places the boundary is thinner than the marketing says.
+description: What the engine sends a control plane, field by field, what never leaves the machine at all, and the four places the boundary is thinner than the marketing says.
 sidebar:
   order: 2
 ---
@@ -10,7 +10,7 @@ and a control plane receives evidence rather than records. This page is the
 code behind that claim, written so a reviewer can check it instead of accepting
 it. Every assertion names the file it came from.
 
-It holds on the paths that matter most and it does not hold everywhere. Five
+It holds on the paths that matter most and it does not hold everywhere. Four
 places carry more than the word evidence suggests, and they are named in
 [Where the claim is thinner than it sounds](#where-the-claim-is-thinner-than-it-sounds)
 rather than left for a reviewer to find.
@@ -86,7 +86,7 @@ detail behind a row.
 | Build output | Yes | `engine/internal/build/docker.go` |
 | Route paths | Yes | `engine/internal/workload/result.go` |
 | The reproduce command | Yes | `engine/internal/workload/result.go` |
-| Twin database rows | Yes, five | `engine/internal/report/report.go` |
+| Rows returned by an invariant | Local only | `engine/internal/report/report.go` |
 | Unmasked production values | Possible | `engine/internal/masking/unknowntext.go` |
 | Twin page text | Opt in | `runner/src/model.ts` |
 | Traces | Opt in | `engine/internal/telemetry/otel.go` |
@@ -273,8 +273,19 @@ and the duration, and keeps none of the rest. It does store the Markdown,
 truncated, on the generation row, and it publishes it as a check run and a
 comment on your pull request.
 
-That Markdown is the one place records cross. See
-[Where the claim is thinner than it sounds](#where-the-claim-is-thinner-than-it-sounds).
+For a data rule, the report gives the name and the result. If a query
+returns rows, it gives the count or a lower bound. The engine keeps up to
+five rows locally. It leaves the rows, descriptions, column names and database messages
+out of both report files, the job summary and the result a coding agent
+receives. A query that could not run still carries a message from the
+engine, so the control plane can tell it apart from a broken rule.
+The [CI markers](/docs/guides/invariants#what-ci-prints) also turn on these limits for job logs.
+
+To see the rows, check out the commit and run `af ci` locally. To save
+the local result, run `af ci -o json > local.json` instead. Keep that file
+private. A new run can see different data. Earlier engines could send
+rows in both files. Updating the control plane alone does not change
+what an older engine sends or remove earlier comments.
 
 ## Redaction is a credential control, not a privacy control
 
@@ -452,30 +463,7 @@ tracing API.
 
 ## Where the claim is thinner than it sounds
 
-Five things, stated because a reviewer will find them. The last one is a current
-limitation of the product rather than a property of the boundary, and it is here
-because it changes what the first one can carry.
-
-**Rows from the twin reach the control plane.** An invariant holds when its
-statement returns no rows, so the rows are the evidence, and
-`engine/internal/invariant/invariant.go` keeps up to five of them.
-`engine/internal/report/report.go` renders them as a Markdown table in the check
-comment, and `web/apps/api/src/github/lifecycle.ts` stores that Markdown on the
-generation row. The JSON alongside it is read for counts and dropped, so the
-rows persist in the comment and only there.
-
-Those rows come from the branch and not from production, and the branch is
-masked, which is the whole reason a golden is scanned before it may be branched.
-They are still row values, so "evidence, not records" is not an accurate
-description of this path.
-
-Read this together with
-[masking and its check are not equals](#masking-and-its-check-are-not-equals),
-because the two compound. A column that still holds its real value, one of the
-five kinds listed there, is in the branch as it was, so a statement that selects
-it puts a real production value into the comment. That is the one place in this system where a production
-value can leave the customer boundary, and it takes a violated invariant that
-selects such a column to get there.
+Four limits matter when you decide which data to use in a run.
 
 **Schema is not a secret in this design.** Table names, column names and row
 counts cross on ordinary masking events. For most buyers that is uninteresting.

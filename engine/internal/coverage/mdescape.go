@@ -1,6 +1,7 @@
 package coverage
 
 import (
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -53,12 +54,18 @@ func mdCode(s string) string {
 	return fence + pad + s + pad + fence
 }
 
+var bareURL = regexp.MustCompile(`(?i)://|www\.`)
+
 // mdText shows free text, such as a note, as running text. Control characters
 // become spaces, the text is capped, every Markdown metacharacter is escaped
 // with a backslash, and each @ is followed by a zero width space so it cannot
 // notify anyone.
 func mdText(s string) string {
 	s = capRunes(Sanitize(s), textMaxRunes)
+	// A bare address also becomes a link without any Markdown punctuation.
+	s = bareURL.ReplaceAllStringFunc(s, func(prefix string) string {
+		return prefix[:1] + zeroWidth + prefix[1:]
+	})
 	var b strings.Builder
 	for _, r := range s {
 		switch {

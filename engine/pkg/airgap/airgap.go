@@ -100,6 +100,7 @@ const (
 	SiteEmulatorSeeding Site = "the emulator seeding"
 	SiteImagePull       Site = "the container image pull"
 	SiteImageBuild      Site = "the container image build"
+	SiteAdvisories      Site = "the vulnerability database"
 )
 
 // Attempt is one connection this product tried to make.

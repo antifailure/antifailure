@@ -4,10 +4,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/antifailure/antifailure/engine/internal/gate"
 	"github.com/antifailure/antifailure/engine/internal/report"
 )
 
@@ -87,6 +89,7 @@ type Result struct {
 
 // Finding is one thing the run noticed.
 type Finding struct {
+	NotChecked bool `json:"not_checked,omitempty"`
 	// Rule is the manifest key that decides what this finding does, which is
 	// also what somebody greps for six months later.
 	Rule string `json:"rule"`
@@ -160,21 +163,53 @@ type EvidencePage struct {
 	Note       string `json:"note,omitempty"`
 }
 
+// migrationFile allows no brackets, because a name could then be a link.
+var migrationFile = regexp.MustCompile(`^[A-Za-z0-9_./-]{1,200}$`)
+
 // boundFindings ranks, truncates and reports.
 //
-// Ranking is by level and then by the order the engine produced them, which is
-// already deliberate: engine/internal/cli/ci.go assembles findings in a
-// meaningful order and a stable sort preserves it inside each level.
+// Within a level, keep proven failures ahead of gaps. Otherwise retain
+// the order the check produced.
 func boundFindings(in []report.Finding) FindingPage {
 	items := make([]Finding, 0, len(in))
+	var missed Finding
+	var names []string
 	for _, f := range in {
+		// Group only the file notes, after the two tools have checked
+		// each path separately. A refused statement has no file count.
+		if f.Rule == gate.RuleMigrationNotChecked && f.NotChecked && f.Count == 1 {
+			if missed.Count == 0 {
+				missed = Finding{Rule: f.Rule, Level: string(f.Level), NotChecked: true, Title: f.Title, Fix: f.Fix}
+			}
+			if levelRank(string(f.Level)) < levelRank(missed.Level) {
+				missed.Level = string(f.Level)
+			}
+			if f.Fix != missed.Fix {
+				missed.Fix = "Check skipped files with the migration tool. Write a new migration for any change to a recorded file."
+			}
+			missed.Count++
+			if len(names) < 3 && migrationFile.MatchString(f.Where) {
+				names = append(names, f.Where)
+			}
+			continue
+		}
 		items = append(items, Finding{
 			Rule: f.Rule, Level: string(f.Level), Title: clip(f.Title, 200),
 			Detail: clip(f.Detail, maxDetailBytes), Fix: clip(f.Fix, 300),
-			Where: clip(f.Where, 200), Count: f.Count,
+			Where: clip(f.Where, 200), Count: f.Count, NotChecked: f.NotChecked,
 		})
 	}
+	if missed.Count > 0 {
+		if missed.Count > 1 {
+			missed.Title = fmt.Sprintf("%d migration files were not checked.", missed.Count)
+		}
+		missed.Where = strings.Join(names, ", ")
+		items = append(items, missed)
+	}
 	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].Level == items[j].Level && items[i].NotChecked != items[j].NotChecked {
+			return !items[i].NotChecked
+		}
 		return levelRank(items[i].Level) < levelRank(items[j].Level)
 	})
 

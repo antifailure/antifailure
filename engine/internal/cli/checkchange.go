@@ -99,8 +99,8 @@ type checked struct {
 	// stopped is why the run ended early, read once when the last step was over. A
 	// limit that passes while the copy is removed stops nothing.
 	stopped error
-	// keys are the leaked keys that were found, which decide the exit status.
-	keys []report.Finding
+	// files holds findings available even when the copy cannot start.
+	files []report.Finding
 	// clean takes the secrets this run knows out of a text.
 	clean    func(string) string
 	services []provider.RunningService
@@ -173,6 +173,10 @@ func (l liveTarget) CodeFiles(ctx context.Context, opts env.ChangeOptions) ([]ch
 
 func (l liveTarget) DependencyFiles(ctx context.Context, opts env.ChangeOptions) ([]change.File, error) {
 	return l.Orchestrator.DependencyFiles(ctx, l.options(opts))
+}
+
+func (l liveTarget) RepoReader(ctx context.Context, opts env.ChangeOptions) (func(string, bool) (string, bool, error), error) {
+	return l.Orchestrator.RepoReader(ctx, l.options(opts))
 }
 
 func (l liveTarget) FileContent(ctx context.Context, head, path string) (string, bool, error) {
@@ -344,6 +348,10 @@ func keepResult(e *Env, root, code string, opts checkOptions, out *checked) {
 		Command: opts.command, Finished: e.Clock.Now().UTC(), Code: code, Up: out.Up,
 		NotNeeded: out.Plan.Skipped, Run: out.Run,
 	}
+	// The environment name is the storage key even after teardown.
+	if sharedLog(e) {
+		rec.Run = rec.Run.ForSharing()
+	}
 	if err := lastrun.Save(root, rec); err != nil {
 		e.Out.Printf("  %s af status cannot show this result later: %s\n",
 			e.Out.S(StyleWarn, SymbolWarn), cleanerFor(e)(err.Error()))
@@ -457,7 +465,11 @@ func runPhases(
 	// the registry above, which would report each key twice.
 	if whole {
 		_ = rec.Run("leaked-keys", func() error {
-			out.keys = leakedKeyFindings(ctx, e, gate, run, opts.branch)
+			out.files = leakedKeyFindings(ctx, e, gate, run, opts.branch)
+			return nil
+		})
+		_ = rec.Run("vulnerable-packages", func() error {
+			out.files = append(out.files, vulnerablePackageFindings(ctx, e, gate, run)...)
 			return nil
 		})
 	}
@@ -557,7 +569,7 @@ func runPhases(
 		// under load, and what we failed to clean up.
 		// A leaked key comes before all of them: it works today, whether or not this
 		// change is merged.
-		run.Findings = append(run.Findings, out.keys...)
+		run.Findings = append(run.Findings, out.files...)
 		run.Findings = append(run.Findings, migration...)
 		run.Findings = append(run.Findings, egressResults...)
 		// A run that was asked for no workflow has not failed to run one.

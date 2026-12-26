@@ -19,7 +19,8 @@ func TestWordsFromAPageAreNotMarkup(t *testing.T) {
 	require.NotContains(t, quoted, "/a`b")
 	for _, live := range []string{"@octocat", "![x](", "<img", "`code`", "**bold**"} {
 		require.NotContains(t, quoted, live)
-		require.Contains(t, comment(false), live, "the control: written plainly it would be live")
+		require.Contains(t, evil, live, "the control: written plainly it would be live")
+		require.NotContains(t, comment(false), live)
 	}
 }
 
@@ -36,7 +37,8 @@ func TestAnAddressOnAPageIsNoLink(t *testing.T) {
 		require.Contains(t, quoted, "evil.test", "%s: the words are gone, so this proves nothing", name)
 		for _, l := range live {
 			require.NotContains(t, quoted, l, name)
-			require.Contains(t, plain, l, "%s, the control: written plainly it would be live", name)
+			require.NotContains(t, plain, l, name)
+			require.Contains(t, evil, l, "%s, the control: written plainly it would be live", name)
 		}
 	}
 	encoded, err := json.Marshal(run(true))

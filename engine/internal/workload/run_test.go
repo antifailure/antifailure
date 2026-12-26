@@ -1059,3 +1059,17 @@ func TestAnExplorationThatNeverRanIsStillBlockedAndStillExitsNonZero(t *testing.
 	require.NotEqual(t, workload.VerdictPass, res.Verdict,
 		"nobody looked and the run reported a pass")
 }
+
+func TestInvariantWorkloadPrivacy(t *testing.T) {
+	r := mixRunner()
+	r.testReport = &env.TestReport{Passed: 1, Invariants: []env.InvariantResult{
+		{Name: "ok", Held: true, Description: "privatedescription"},
+		{Name: "broken", Rows: [][]string{{"privatecell"}}, Columns: []string{"privatecolumn"}},
+		{Name: "blocked", Error: "privateerror"},
+	}}
+	res := execute(t, context.Background(), r, workload.Request{Kind: "browser_workflow"}, nil)
+	body, err := json.Marshal(res)
+	require.NoError(t, err)
+	require.NotContains(t, string(body), "private")
+	require.Contains(t, string(res.Native), "1 row")
+}
