@@ -9,6 +9,7 @@ import type { Page as PWPage, Request } from 'playwright';
 import { destructive } from '../explore.ts';
 import { freshIdentity, identityValueFor } from '../workflow.ts';
 import { controls, find, waiting } from './control.ts';
+import { offline } from './kept.ts';
 import { unlessSilent } from './limit.ts';
 import type { OpenedPage, Reading, UIObservation } from './types.ts';
 import { newLines, saysEmpty, saysFailure, saysLoading, saysRefused, saysSuccess } from './words.ts';
@@ -158,8 +159,8 @@ async function fail(page: Watched, condition: NetworkCondition): Promise<{ calls
   if (condition === 'offline') {
     const seen = (r: Request) => { if (isCall(r)) note(r); };
     pw.on('requestfailed', seen);
-    await pw.context().setOffline(true);
-    return { calls, lift: async () => { pw.off('requestfailed', seen); await pw.context().setOffline(false); watch.injecting = false; } };
+    offline.add(pw.context()); await pw.context().setOffline(true);
+    return { calls, lift: async () => { pw.off('requestfailed', seen); await pw.context().setOffline(false); offline.delete(pw.context()); watch.injecting = false; } };
   }
   await pw.route('**/*', async (route) => {
     if (!isCall(route.request())) { await route.fallback(); return; }
