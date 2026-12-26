@@ -30,7 +30,8 @@ import (
 // causes and a reader must be able to tell them apart: the change touched no
 // code at all, there was code but no model key to review it with, the model was
 // asked and did not finish (review.Result.Incomplete), or the model ran and
-// found nothing (review.Result.Answered). Only the last is a clean bill.
+// found nothing (review.Result.Answered). Only the last is a clean bill, and
+// only when nothing of the change went unread (Held).
 type reviewMeta struct {
 	// TouchedCode is false for a docs-only or configuration-only change, which
 	// routes no reviewer and is reported as "nothing to review" rather than as
@@ -43,6 +44,11 @@ type reviewMeta struct {
 	// FilesReviewed is how many code files the reviewer read, so a reader can
 	// weigh an empty review against how much was actually looked at.
 	FilesReviewed int
+	// Unread are the lines on what no check has read, without secrets.
+	Unread []string
+	// Held reports a line, of those or of the reviewer's own, with which af ci does
+	// not call a change ready. The review is not a clean bill then.
+	Held bool
 }
 
 // reviewRunner runs the code reviewer against a branch and returns its findings
@@ -96,8 +102,10 @@ func newReviewChangeTool(p *Project, run reviewRunner) *Tool {
 			"model key is set, the review is SKIPPED, which does not mean the code is " +
 			"clean. describe_model_key says how to set one. If the model call fails or " +
 			"its answer cannot be read, the result says reviewed false and that no " +
-			"verdict was reached, never that the code is clean. Findings are warnings " +
-			"unless the project raised their level.",
+			"verdict was reached, never that the code is clean. If part of the change was " +
+			"not read, reviewed is false too. The notes name those files, and the " +
+			"findings of the rest are still returned. Findings are warnings unless the " +
+			"project raised their level.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -138,29 +146,35 @@ func newReviewChangeTool(p *Project, run reviewRunner) *Tool {
 // The empty-review causes are kept distinct: a change that touched no code is
 // reported as nothing to review, a change with code but no key is reported as
 // skipped with the reason, a review the model did not finish or was never asked
-// for is reported as no verdict, and only a change the model answered for is
-// reported as reviewed, with its findings worst first. Every note the reviewer
-// produced rides along in all of them, because a cap or a file it could not
-// read is a fact about what was looked at and true whatever the verdict.
+// for is reported as no verdict, and only a change the model answered for, with
+// nothing left unread, is reported as reviewed, with its findings worst first.
+// Every note rides along in all of them, because a cap or a file that could not
+// be read is a fact about what was looked at and true whatever the verdict.
 func reviewProjection(res review.Result, meta reviewMeta) any {
 	const boundaryNote = "This reads the diff and not a copy of production. It shows an AI " +
 		"model the changed files and reports on the lines that the change added. A " +
 		"location is a file and line in your own changed code. No request body, response " +
 		"or row is read or returned, because a diff has none."
 
-	notes := make([]string, 0, len(res.Notes)+1)
+	notes := make([]string, 0, len(res.Notes)+len(meta.Unread)+1)
 	for _, n := range res.Notes {
-		notes = append(notes, safeText(n, 400))
+		notes = append(notes, safeText(n, maxNoteBytes))
+	}
+	for _, n := range meta.Unread {
+		notes = append(notes, neutralize(n, maxNoteBytes))
 	}
 
 	if !meta.TouchedCode {
 		// A docs-only or configuration-only change routed no reviewer. Not a
 		// clean pass and not a fault: there was simply no code for a line
 		// reviewer to read, and saying so is different from saying nothing found.
+		summary := "This change touches no code, so there was nothing for the code reviewer to read."
+		if meta.Held {
+			summary = "Part of this change was not read by any check, so this says nothing about it. The notes say what and why."
+		}
 		return map[string]any{
-			"kind": "review_findings",
-			"summary": "This change touches no code, so there was nothing for the code " +
-				"reviewer to read.",
+			"kind":           "review_findings",
+			"summary":        summary,
 			"findings":       []reviewFinding{},
 			"totals":         map[string]int{"fail": 0, "warn": 0},
 			"by_category":    map[string]map[string]int{},
@@ -259,18 +273,29 @@ func reviewProjection(res review.Result, meta reviewMeta) any {
 		return levelRank(kept[i].Level) < levelRank(kept[j].Level)
 	})
 
+	summary := reviewSummary(len(kept), totals)
+	if meta.Held {
+		// What was found stands. What was not read may hold more.
+		summary = "Part of this change was not read, so this is not a clean bill. The notes say what and why."
+		if len(kept) > 0 {
+			summary += " " + reviewSummary(len(kept), totals)
+		}
+	}
 	return map[string]any{
 		"kind":           "review_findings",
-		"summary":        reviewSummary(len(kept), totals),
+		"summary":        summary,
 		"findings":       kept,
 		"totals":         totals,
 		"by_category":    byCategory,
 		"notes":          notes,
 		"files_reviewed": meta.FilesReviewed,
-		"reviewed":       true,
+		"reviewed":       !meta.Held,
 		"boundary_note":  boundaryNote,
 	}
 }
+
+// maxNoteBytes leaves room for a line with the names of change.MaxNames files.
+const maxNoteBytes = 64 << 10
 
 // reviewSummary is one sentence a person could read aloud.
 func reviewSummary(shown int, totals map[string]int) string {

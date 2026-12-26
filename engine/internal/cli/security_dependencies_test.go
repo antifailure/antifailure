@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,15 +78,23 @@ func TestSecurityFindings_ACutListIsNotTakenForAllOfIt(t *testing.T) {
 	}})
 	require.Contains(t, run.Notes[len(run.Notes)-1], "package-lock.json: only the first 0 lines")
 
-	reader := repoReader{&fakeReader{
-		profile:  &change.Profile{Everything: true, Truncated: true},
-		depFiles: []change.File{{Path: "requirements.txt", Status: change.StatusAdded}},
-	}, map[string]string{"requirements.txt": "git+https://example.test/lib"}}
+	// Behind more files than are classified a package list is read, and nothing
+	// was missed. Only documents beside it hold nothing.
+	var many []change.File
+	for i := range change.MaxFiles {
+		many = append(many, change.File{Path: fmt.Sprintf("a/%04d.md", i), Status: change.StatusAdded})
+	}
+	list := change.File{Path: "requirements.txt", Status: change.StatusAdded, For: []change.Reader{change.DependencyCheck}}
+	profile := change.Analyze(change.Options{Files: append(many, list)})
+	require.True(t, profile.Truncated)
+	reader := repoReader{&fakeReader{profile: profile, depFiles: []change.File{list}},
+		map[string]string{"requirements.txt": "git+https://example.test/lib"}}
 	got, run := dependencyRun(reader)
 	require.Len(t, got, 1)
 	run.Workflows = []report.Workflow{{Name: "test", Verdict: report.VerdictPass}}
-	require.Contains(t, run.Comment(), "Could not tell if this is ready to merge")
-	require.Contains(t, run.Comment(), "may have missed dependency files")
+	require.Empty(t, run.Notes)
+	require.Contains(t, run.Comment(), "eady to merge")
+	require.NotContains(t, run.Comment(), "Could not tell")
 }
 
 // Only the message capture needs a running environment. The change, both

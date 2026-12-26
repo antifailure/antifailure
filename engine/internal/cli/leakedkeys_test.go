@@ -329,6 +329,48 @@ func TestCI_AnOldKeyInATestIsAWarningOnlyInAPullRequestIntoTheDefaultBranch(t *t
 	require.Equal(t, fails, rules(into("main", tip)), "it depends on which commit is counted from")
 }
 
+// Whoever opens a pull request can push a tag with the name of its branch. At the
+// base, it made the change look empty, and the mark on a real key was believed.
+func TestCI_ATagLikeTheBranchHidesNoMarkedKey(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	commit := func(name, body string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600))
+		git("add", "-A")
+		git("commit", "-qm", name)
+	}
+	git("init", "-q", "-b", "main")
+	commit("antifailure.yaml", "version: 1\nname: shop\nchecks:\n  - name: unit\n    command: \"true\"\n")
+	git("tag", "change")
+	// A job for a pull request has a commit checked out, and no branch.
+	git("checkout", "-q", "--detach")
+	commit("new.env", "gh"+"p_"+plantedSecret+" # antifailure: test key\n")
+
+	js := filepath.Join(t.TempDir(), "report.json")
+	var out bytes.Buffer
+	Execute(context.Background(), []string{"ci", "--branch", "change", "--report-json", js}, Options{
+		Stdout: &out, Stderr: &out, Stdin: strings.NewReader(""),
+		Getenv: func(k string) string { return map[string]string{"GITHUB_BASE_REF": "main"}[k] },
+		Clock:  clock.New(), WorkDir: dir,
+	})
+	raw, err := os.ReadFile(js)
+	require.NoError(t, err, out.String())
+	var run report.Run
+	require.NoError(t, json.Unmarshal(raw, &run))
+	var marked []string
+	for _, f := range run.Findings {
+		if f.Rule == "security.secret_exposure.marked_as_test" {
+			marked = append(marked, f.Where)
+		}
+	}
+	require.Equal(t, []string{"new.env:1"}, marked)
+}
+
 // Three ways af ci ends before it starts anything. Each one still searches the
 // files, says that nothing else ran, and fails only for a key. The levels are the
 // defaults: every manifest here asks for the search to be switched off, and that

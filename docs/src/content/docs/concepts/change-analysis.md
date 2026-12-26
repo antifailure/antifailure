@@ -206,6 +206,64 @@ A single star does not cross a slash and a double star does. The longest
 matching pattern wins, so order does not decide and appending a rule cannot
 silently change what an existing one does.
 
+Rules are read from the commit your change is based on, so a new rule starts to
+count when it is merged. A change cannot use a rule of its own to keep a file
+from being checked. A rule adds to what the code review and the dependency check
+read, and never takes away from it: a file that the built in rules call source
+code is still reviewed when a rule calls it something else.
+
+The folder does not decide what the code review reads. Source code is read by its
+ending, or by a first line that starts with `#!`, also under `docs`, `test`,
+`fixtures` or `infra`. The exception is a name that says test by itself, such as
+`x_test.go`, `x.spec.ts` or `test_x.py`. Those files are not reviewed, and the
+report names them in one line.
+
+A `Dockerfile`, a `Makefile`, a workflow file and an executable text without that
+first line are not read by the code review.
+
+A list of packages, such as `package.json` or `requirements.txt`, is read by the
+dependency check in any folder, whatever a rule calls it.
+
+One line names up to 200 files. With more, it names 200 and the count of the
+rest, and the report says that it could not tell if the change is ready.
+
+A submodule that moves keeps a change from being ready, because its files are in
+another repository. To take one as it comes, name it by its exact path in the
+`antifailure.yaml` of your base branch:
+
+```yaml
+change:
+  rules:
+    - path: vendor/part
+      surface: dependency
+```
+
+It is then named in the report and holds nothing. This does not count for a
+change that also edits `.gitmodules`, which can send the submodule to another
+address.
+
+Some files cannot be read, and the report names them when a check should have
+read them. These are ordinary and hold nothing:
+
+- Text that Windows wrote in UTF-16, which is read like any other text.
+- A large file that no check reads, such as a table of figures.
+- A new link to a file in the repository, when each check that would read the
+  link reads that file as text. The report names the link and the file. A link
+  that takes the place of a file, or that led elsewhere before, is not ordinary.
+
+Of a link, a pointer of Git LFS, a file too large to read or one with bytes that are
+not text, only the name says what it is. When the name does not say it, such as
+`bin/tool` or `setup.bin`, the file can be a program, and it keeps the change from
+being ready. The name of a picture, a table or a document does say so. A link is let
+go when a check reads the file it leads to.
+
+The pieces of a video that end in `.ts` have the ending of source code, and their
+bytes cannot be read. They keep a change from being ready.
+
+When a change is larger than the code review can read, your application's own
+code comes first. If only source in a folder of tests or documents is left over,
+the report names those files and the change can still be ready, up to 200 files.
+
 Three things a rule cannot do. It cannot assign `service`, `manifest`,
 `masking`, `egress`, `auth`, `database_config`, `capacity` or `network_rule`.
 The first four come from declarations already in the manifest and would be a
@@ -236,6 +294,8 @@ Such a change still runs the full check when something may read it:
 - The pull request is not into the repository's default branch.
 - The repository holds a symbolic link, so a file can be read under another name.
 - There is no `antifailure.yaml`, and `af ci` could not work one out.
+- The code review or the dependency check reads a file of it: one that begins
+  with `#!`, or one that a rule of your base branch calls code.
 - A [check](/docs/guides/cli-or-library) in your manifest has no `inputs`, or has
   `inputs` that match one of the files.
 - The file is in a folder that is a service's `path` or build `context`, because
@@ -282,6 +342,14 @@ coverage it does not have is worse than no report:
 - The workflow agents drive a browser, so a change to a `worker` or a `cron`
   service is exercised only where the application's own interface reaches it,
   and a diff cannot say whether it does.
+
+- Some files cannot be read from a diff: one that adds more than 16 MB, one whose
+  bytes are not text, a link to another file, a pointer to a file that Git LFS
+  stores, and a submodule. `af ci` names each of them with the reason when it is
+  source code, a migration or a package list, or when it is too large or a
+  submodule, and then does not report the change as ready to merge. Whether a
+  file is text is decided from its bytes, never from the `.gitattributes` that
+  the change can bring.
 
 A check that is not selected was not run. That is a statement about what was
 exercised, not a finding that the untouched parts are correct.

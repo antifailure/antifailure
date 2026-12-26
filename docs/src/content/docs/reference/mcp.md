@@ -872,7 +872,9 @@ what it may do. It asks the control plane, so the answer is current.
 
 `review_change` has an AI model review your diff and returns the bugs it found in
 the lines you added. It needs no environment. With no model key it is skipped,
-which does not mean the code is clean.
+which does not mean the code is clean. Its `notes` name the files that were not
+read, in the words of the `af ci` report. When `af ci` would not call the change
+ready because of one, `reviewed` is `false`, and the findings are still there.
 
 `upgrade` updates `af` and its runner to the newest community release, after
 checking the SHA256 checksum. Set `check` to only compare versions. The server

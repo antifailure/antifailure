@@ -102,10 +102,23 @@ type Caps struct {
 	// the budget, because dropping the file a review is worth most on would be
 	// the worse failure. Zero disables the total bound.
 	MaxContextBytes int
+	// CleanName takes secrets out of the name of a file before a note says it. Each
+	// name goes through it alone. A pattern that runs over a whole line can begin in
+	// one name and end in another, and take away those between them. Nil leaves the
+	// names as they are.
+	CleanName func(string) string
 	// ContextWindow is how many unchanged lines are shown on each side of an
 	// added hunk in the per file fallback, when a file is too large to show
 	// whole. Zero leaves only the added lines with no surrounding context.
 	ContextWindow int
+}
+
+// name is what a note calls a file.
+func (c Caps) name(f change.File) string {
+	if c.CleanName == nil {
+		return f.Path
+	}
+	return c.CleanName(f.Path)
 }
 
 // DefaultCaps are generous enough that an ordinary change is reviewed whole and
@@ -243,7 +256,7 @@ func Review(
 	if len(around) > 0 {
 		notes = append(notes, fmt.Sprintf(
 			"read by the code review with the %d lines around each added line, because the file is large: %s",
-			caps.ContextWindow, strings.Join(around, ", ")))
+			caps.ContextWindow, change.Names(around)))
 	}
 
 	findings, dropped := mapEntries(entries, level, addedByFile)
@@ -268,7 +281,12 @@ func boundDiff(files []change.File, caps Caps) ([]change.File, []string) {
 	// Most-added first, and by path second so the order is deterministic when
 	// two files added the same number of lines. A deterministic order is what
 	// makes the whole reviewer testable and its output diffable run to run.
+	// The application's own code comes before source from a folder of tests or
+	// documents, or one large fixture would take its room.
 	sort.SliceStable(withAdds, func(i, j int) bool {
+		if withAdds[i].Aside != withAdds[j].Aside {
+			return withAdds[j].Aside
+		}
 		if len(withAdds[i].AddedLines) != len(withAdds[j].AddedLines) {
 			return len(withAdds[i].AddedLines) > len(withAdds[j].AddedLines)
 		}
@@ -277,15 +295,15 @@ func boundDiff(files []change.File, caps Caps) ([]change.File, []string) {
 
 	var (
 		selected   []change.File
+		left       []change.File
 		lines      int
 		bytesTotal int
-		left       []string
 	)
 	total := len(withAdds)
-	for _, f := range withAdds {
+	for i, f := range withAdds {
 		if caps.MaxFiles > 0 && len(selected) >= caps.MaxFiles {
-			left = append(left, f.Path)
-			continue
+			left = append(left, withAdds[i:]...)
+			break
 		}
 		// Take the file whole only if it fits both remaining budgets. A file
 		// that would overflow the line or byte budget is dropped rather than
@@ -297,11 +315,11 @@ func boundDiff(files []change.File, caps Caps) ([]change.File, []string) {
 			fileBytes += len(al.Text)
 		}
 		if caps.MaxLines > 0 && lines+len(f.AddedLines) > caps.MaxLines {
-			left = append(left, f.Path)
+			left = append(left, f)
 			continue
 		}
 		if caps.MaxBytes > 0 && bytesTotal+fileBytes > caps.MaxBytes {
-			left = append(left, f.Path)
+			left = append(left, f)
 			continue
 		}
 		selected = append(selected, f)
@@ -311,12 +329,28 @@ func boundDiff(files []change.File, caps Caps) ([]change.File, []string) {
 
 	var notes []string
 	if len(left) > 0 {
-		notes = append(notes, fmt.Sprintf(
+		notes = append(notes, leftOut(left, caps, fmt.Sprintf(
 			"the change was large, so the code reviewer read the %d highest-signal files of %d "+
-				"and did not review the rest; a finding's absence on an unreviewed file is not a clean bill. Not reviewed: %s",
-			len(selected), total, strings.Join(left, ", ")))
+				"and did not review the rest; a finding's absence on an unreviewed file is not a clean bill. Not reviewed: ",
+			len(selected), total)))
 	}
 	return selected, notes
+}
+
+// leftOut says which files found no room. When all of them are source from a
+// folder of tests or documents, the application's own code was read, and a line
+// that names them is enough. Otherwise it is held, which keeps the change from
+// being ready.
+func leftOut(files []change.File, caps Caps, held string) string {
+	names, mayWait := make([]string, 0, len(files)), true
+	for _, f := range files {
+		names, mayWait = append(names, caps.name(f)), mayWait && f.MayWait
+	}
+	if !mayWait {
+		return held + change.Names(names)
+	}
+	return change.NamesNote(
+		"not read by the code review, because the change is large and source in a folder of tests or documents comes last", names)
 }
 
 // renderContext turns the selected files into the view the model reads: each
@@ -351,14 +385,11 @@ func renderContext(
 		// file is sent only while the budget holds, and the rest are noted rather
 		// than dropped in silence.
 		if caps.MaxContextBytes > 0 && sent > 0 && total+len(text) > caps.MaxContextBytes {
-			unsent := make([]string, 0, len(files)-i)
-			for _, u := range files[i:] {
-				unsent = append(unsent, u.Path)
-			}
-			notes = append(notes, fmt.Sprintf(
+			remaining := len(files) - i
+			notes = append(notes, leftOut(files[i:], caps, fmt.Sprintf(
 				"the change's context did not fit the reviewer's budget, so it reviewed the %d "+
 					"highest-signal files and did not send the remaining %d; a finding's absence on "+
-					"an unsent file is not a clean bill. Not sent: %s", sent, len(unsent), strings.Join(unsent, ", ")))
+					"an unsent file is not a clean bill. Not sent: ", sent, remaining)))
 			break
 		}
 
@@ -370,7 +401,7 @@ func renderContext(
 		if note != "" {
 			notes = append(notes, note)
 		} else if windowed {
-			around = append(around, f.Path)
+			around = append(around, caps.name(f))
 		}
 	}
 	return b.String(), notes, around, addedByFile

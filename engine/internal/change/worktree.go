@@ -1,19 +1,22 @@
 package change
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 // WorkingTree is the head a report names when it read files as they are on disk.
@@ -24,9 +27,6 @@ const WorkingTree = "your working tree"
 // its own.
 const engineDir = ".antifailure"
 
-// maxUntrackedBytes is how much of one new file is read for its lines.
-const maxUntrackedBytes = 1 << 20
-
 // FromWorkingTree returns the difference between where this branch left base and
 // the files as they are on disk: what is committed, what is not, and new files
 // git has not been told about.
@@ -35,42 +35,224 @@ const maxUntrackedBytes = 1 << 20
 // terminal. The commits alone would call a change with a migration in it a
 // documentation change, because only the documentation was committed.
 func FromWorkingTree(ctx context.Context, dir, base string) ([]File, bool, error) {
-	fail := func(err error) error {
-		return aferrors.Coded(aferrors.AFDET010, "base", base, "head", WorkingTree, "detail", gitError(err))
+	t, err := treeOnDisk(ctx, dir)
+	if err != nil {
+		return nil, false, failedOnDisk(base, err)
 	}
-	git := func(args ...string) (string, error) {
-		out, err := projectgit.Output(ctx, dir, args...)
-		return string(out), err
+	defer t.remove()
+	return t.changes(ctx, dir, base, nil)
+}
+
+func failedOnDisk(base string, err error) error {
+	return aferrors.Coded(aferrors.AFDET010, "base", ShortBranch(base), "head", WorkingTree, "detail", gitError(err))
+}
+
+// diskTree is the tree that a commit of everything on disk would have. It is in a
+// store of its own, so that nothing is written to the repository, and what reads
+// commits reads these files with the same rules.
+type diskTree struct {
+	id  string
+	tmp string
+	// env makes git look in that store as well.
+	env []string
+	// left are the files that are in the change and not in the tree.
+	left []File
+}
+
+func (t *diskTree) remove() { _ = os.RemoveAll(t.tmp) }
+
+// within is a context in which git finds the files of the tree.
+func (t *diskTree) within(ctx context.Context) context.Context {
+	return context.WithValue(ctx, gitEnv{}, t.env)
+}
+
+func (t *diskTree) changes(ctx context.Context, dir, base string, rules *schema.Change) ([]File, bool, error) {
+	ctx = t.within(ctx)
+	from, err := gitOut(ctx, dir, "merge-base", ResolveCommit(ctx, dir, base), "HEAD")
+	if err != nil {
+		return nil, false, failedOnDisk(base, err)
 	}
+	files, truncated, err := compare(ctx, dir, rules, strings.TrimSpace(from), t.id)
+	if err != nil {
+		return nil, false, failedOnDisk(base, err)
+	}
+	for _, f := range t.left {
+		// An old one that could not be read may be listed as it was committed.
+		files = slices.DeleteFunc(files, func(c File) bool { return c.Path == f.Path })
+		files, truncated = append(files, f), truncated || f.TooLarge
+	}
+	return files, truncated, nil
+}
+
+// treeOnDisk makes the tree. Whoever asked for it calls remove.
+func treeOnDisk(ctx context.Context, dir string) (_ *diskTree, err error) {
 	top, state, err := layout(ctx, dir)
 	if err != nil {
-		return nil, false, fail(err)
+		return nil, err
 	}
-	dir = top
-	from, err := git("merge-base", base, "HEAD")
+	at := func(what string) (string, error) {
+		out, err := gitOut(ctx, top, "rev-parse", "--git-path", what)
+		p := strings.TrimSuffix(out, "\n")
+		if err == nil && !filepath.IsAbs(p) {
+			p = filepath.Join(top, p)
+		}
+		return p, err
+	}
+	index, err := at("index")
 	if err != nil {
-		return nil, false, fail(err)
+		return nil, err
 	}
-	r, err := readGit(ctx, dir, strings.TrimSpace(from))
+	objects, err := at("objects")
 	if err != nil {
-		return nil, false, fail(err)
+		return nil, err
 	}
-	files := r.files
-	listed, err := git("ls-files", "--others", "--exclude-standard", "-z")
+	tmp, err := os.MkdirTemp("", "af-files-")
 	if err != nil {
-		return nil, r.truncated, fail(err)
+		return nil, err
 	}
-	for _, path := range strings.Split(listed, "\x00") {
-		if path == "" || strings.HasPrefix(path, state) {
+	t := &diskTree{tmp: tmp}
+	defer func() {
+		if err != nil {
+			t.remove()
+		}
+	}()
+	own := filepath.Join(tmp, "objects")
+	if err := os.Mkdir(own, 0o700); err != nil {
+		return nil, err
+	}
+	was, err := os.ReadFile(index)
+	if err == nil {
+		err = keepIndex(filepath.Join(tmp, "index"), index, was)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	t.env = []string{"GIT_INDEX_FILE=" + filepath.Join(tmp, "index"), "GIT_OBJECT_DIRECTORY=" + own,
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES=" + strconv.Quote(objects)}
+	ctx = t.within(ctx)
+
+	// Nobody's settings may stop this halfway or leave a submodule out.
+	git := func(stdin string, args ...string) (string, error) {
+		cmd, err := gitIn(ctx, top, append([]string{"-c", "core.safecrlf=false", "-c", "diff.ignoreSubmodules=none",
+			"-c", "core.compression=0", "-c", "core.splitIndex=false"}, args...)...)
+		if err != nil {
+			return "", err
+		}
+		cmd.Stdin = strings.NewReader(stdin)
+		out, err := cmd.Output()
+		return string(out), err
+	}
+	// It fails when it could not read one file and still takes the others. Those
+	// that it did not take are asked for below.
+	_, addErr := git("", "add", "--update", "--ignore-errors", "--", ":/")
+	missed, err := git("", "diff-files", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", "-z")
+	if err != nil {
+		return nil, err
+	}
+	still, err := parseRaw(missed)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range still {
+		f := File{Path: e.path, Status: StatusModified, unseen: true}
+		if e.module {
+			// Its commit is in the tree. What was edited inside it is not.
+			f = File{Path: e.path, Status: StatusModified, Kind: KindSubmodule, Opaque: true, edited: true}
+		}
+		t.left = append(t.left, f)
+	}
+	if addErr != nil && len(t.left) == 0 {
+		return nil, addErr
+	}
+
+	listed, err := git("", "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var add strings.Builder
+	for _, path := range names(listed) {
+		if strings.HasPrefix(path, state) {
 			continue
 		}
-		if len(files) > MaxFiles {
-			// The change is over the limit, and that alone runs everything.
-			return files, true, nil
+		if f, ok := notForTheTree(top, path); ok {
+			t.left = append(t.left, f)
+			continue
 		}
-		files = append(files, untracked(dir, path))
+		add.WriteString(path + "\x00")
 	}
-	return files, r.truncated, nil
+	if _, err := git(add.String(), "update-index", "--add", "--replace", "-z", "--stdin"); err != nil {
+		return nil, err
+	}
+	id, err := git("", "write-tree")
+	t.id = strings.TrimSpace(id)
+	return t, err
+}
+
+// keepIndex copies git's index with its time. Git looks into a file whose time is
+// not before that of the index, since an edit in the same moment leaves its size
+// and its time as they were. A copy from later would call such a file unchanged.
+func keepIndex(to, from string, index []byte) error {
+	about, err := os.Stat(from)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(to, index, 0o600); err != nil {
+		return err
+	}
+	return os.Chtimes(to, about.ModTime(), about.ModTime())
+}
+
+func names(listed string) []string {
+	return strings.FieldsFunc(listed, func(r rune) bool { return r == 0 })
+}
+
+// notForTheTree is a new file as the change has it when git is not asked to read
+// it: a repository inside this one, a file that is too large to be read by any
+// check, and one that this process may not open.
+func notForTheTree(top, path string) (File, bool) {
+	f := File{Path: strings.TrimSuffix(path, "/"), Status: StatusAdded}
+	// git names a repository inside this one as a directory and looks no further.
+	if f.Path != path {
+		f.Kind, f.Opaque = KindSubmodule, true
+		return f, true
+	}
+	full := filepath.Join(top, filepath.FromSlash(path))
+	info, err := os.Lstat(full)
+	switch {
+	case err != nil:
+		f.unseen = true
+	case info.Mode()&os.ModeSymlink != 0:
+		return f, false
+	case info.Size() > MaxFileBytes:
+		f.Kind, f.TooLarge, f.LinesTruncated = KindFile, true, true
+		// Without an ending, those two bytes are all that says it is code.
+		first := make([]byte, 2)
+		file, err := os.Open(full)
+		if err == nil {
+			_, err = io.ReadFull(file, first)
+			_ = file.Close()
+		}
+		f.script, f.unseen = string(first) == "#!", err != nil
+	default:
+		file, err := os.Open(full)
+		if err == nil {
+			_ = file.Close()
+			return f, false
+		}
+		f.unseen = true
+	}
+	return f, true
+}
+
+// gitError is what git said, which its exit status does not repeat.
+func gitError(err error) string {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if said := strings.TrimSpace(string(exit.Stderr)); said != "" {
+			return said
+		}
+	}
+	return err.Error()
 }
 
 // layout is the top of the repository dir is in, and where the engine keeps its
@@ -103,44 +285,6 @@ func inside(top, path string) (string, bool) {
 	}
 	info, err := os.Lstat(full)
 	return full, err == nil && info.Mode().IsRegular()
-}
-
-// untracked is a file git does not know yet, as the diff that adds it would show
-// it. A file that cannot be read keeps its path, which is what classifies it.
-func untracked(dir, path string) File {
-	// git names a repository inside this one as a directory and looks no further.
-	f := File{Path: strings.TrimSuffix(path, "/"), Status: StatusAdded, Opaque: strings.HasSuffix(path, "/")}
-	full, ok := inside(dir, path)
-	if !ok || f.Opaque {
-		f.Binary = true
-		return f
-	}
-	file, err := os.Open(full)
-	if err != nil {
-		f.Binary = true
-		return f
-	}
-	defer func() { _ = file.Close() }()
-	body, err := io.ReadAll(io.LimitReader(file, maxUntrackedBytes+1))
-	if err != nil || bytes.IndexByte(body, 0) >= 0 {
-		f.Binary = true
-		return f
-	}
-	if len(body) > maxUntrackedBytes {
-		body, f.LinesTruncated = body[:maxUntrackedBytes], true
-	}
-	if len(body) == 0 {
-		return f
-	}
-	for i, line := range strings.Split(strings.TrimSuffix(string(body), "\n"), "\n") {
-		f.Added++
-		if i >= MaxAddedLines {
-			f.LinesTruncated = true
-			continue
-		}
-		f.AddedLines = append(f.AddedLines, AddedLine{N: i + 1, Text: line})
-	}
-	return f
 }
 
 // FileOnDisk is FileAtRef for the working tree.

@@ -12,6 +12,19 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
 )
 
+// headCommit is the commit checked out now, which is what an environment is built
+// from. Whoever reads the change more than once takes it first and hands it to
+// every reader. A branch's name can stand for something else, and HEAD can move
+// while a run is going. It is empty where there is no commit.
+func (o *Orchestrator) headCommit(ctx context.Context) string {
+	return o.CommitOf(ctx, "")
+}
+
+// CommitOf is headCommit for a branch that somebody names.
+func (o *Orchestrator) CommitOf(ctx context.Context, name string) string {
+	return change.ResolveCommit(ctx, o.opts.Root, name)
+}
+
 // ChangeOptions are the parts of a change analysis the caller decides.
 type ChangeOptions struct {
 	// Base is the ref this change is measured against. Empty asks the
@@ -53,66 +66,47 @@ func (o *Orchestrator) changeSource(opts ChangeOptions) change.Source {
 		Head:        opts.Head,
 		DiffPath:    opts.DiffPath,
 		WorkingTree: opts.WorkingTree,
+		Rules:       o.opts.Manifest.Change,
 		Getenv:      opts.Getenv,
 		Progress:    o.progress,
 	}
 }
 
-// DependencyFiles reads the same diff Change classifies and returns the
-// dependency manifests and lockfiles it touched, each with the lines the change
-// adds. It exists because the profile Change returns carries the classification
-// but not the added lines, and the supply_chain family reasons about what a
-// dependency change ADDS: an install hook, a binary download, a source moved
-// off the registry. It reads the diff, not the environment, so like Change it
-// opens no session and touches no database.
+// DependencyFiles returns the dependency manifests and lockfiles that a change
+// touched, each with the lines it adds, for the supply_chain family. That family
+// reasons about what a dependency change ADDS: an install hook, a binary
+// download, a source moved off the registry. It reads the diff, not the
+// environment, so like Change it opens no session and touches no database.
 //
 // A file the diff deleted carries no added lines and is returned all the same,
-// so a caller can tell a removed manifest from an absent one. A non-dependency
-// file is dropped here rather than handed on, so the family reads only what it
-// is meant to.
+// so a caller can tell a removed manifest from an absent one.
 func (o *Orchestrator) DependencyFiles(ctx context.Context, opts ChangeOptions) ([]change.File, error) {
-	files, _, _, _, err := change.Read(ctx, o.changeSource(opts))
-	if err != nil {
-		return nil, err
-	}
-	var deps []change.File
-	for _, f := range change.WithRemoved(files) {
-		if change.SurfaceOf(f.Path, o.opts.Manifest) == change.SurfaceDependency {
-			deps = append(deps, f)
-		}
-	}
-	return deps, nil
+	return o.filesFor(ctx, change.DependencyCheck, opts)
 }
 
-// CodeFiles reads the same diff Change classifies and returns the code files it
-// touched, each with the lines the change adds. It is the counterpart of
-// DependencyFiles for the static code reviewer, which reasons about what a diff
-// ADDS to application code the way the supply_chain family reasons about what a
-// dependency change adds, and the profile Change returns carries the
-// classification but not the added lines. Like Change and DependencyFiles it
-// reads the diff and not the environment, so it opens no session and touches no
-// database.
+// CodeFiles returns the application code, authorization code and migrations that
+// a change touched, each with the lines it adds, for the static code reviewer.
 //
-// A file is a code file when its BASE surface is code, application authorization
-// code, or a schema migration, which are the surfaces a line-by-line correctness
-// review reads. Service attribution is deliberately not consulted here:
-// SurfaceService is an additive fact layered onto a file that is already code by
-// its path, never a base surface SurfaceOf returns, so filtering on the base
-// surface already includes a service's own code and excludes the config and
-// docs a review has nothing to say about.
+// Service attribution is deliberately not consulted: SurfaceService is a fact
+// layered onto a file that is already code by its path.
 func (o *Orchestrator) CodeFiles(ctx context.Context, opts ChangeOptions) ([]change.File, error) {
+	return o.filesFor(ctx, change.CodeReview, opts)
+}
+
+// filesFor are the files that r reads. ReadChange names the ones that it should
+// have read and could not, from the same list.
+func (o *Orchestrator) filesFor(ctx context.Context, r change.Reader, opts ChangeOptions) ([]change.File, error) {
 	files, _, _, _, err := change.Read(ctx, o.changeSource(opts))
 	if err != nil {
 		return nil, err
 	}
-	var code []change.File
+	var out []change.File
 	for _, f := range change.WithRemoved(files) {
-		switch change.SurfaceOf(f.Path, o.opts.Manifest) {
-		case change.SurfaceCode, change.SurfaceAuth, change.SurfaceSchema:
-			code = append(code, f)
+		if f.ReadBy(r) {
+			out = append(out, f)
 		}
 	}
-	return code, nil
+	return out, nil
 }
 
 // FileContent returns the head side contents of a changed path, so the static

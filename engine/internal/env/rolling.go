@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/change"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/journal"
@@ -709,9 +710,9 @@ func (o *Orchestrator) previousCommit(against string) (ref, how string, err erro
 		if err != nil {
 			return "", "", fmt.Errorf("the merge base of HEAD and %s could not be taken. A "+
 				"shallow checkout is the usual reason; actions/checkout needs fetch-depth: 0 "+
-				"for this check: %w", base, err)
+				"for this check: %w", change.ShortBranch(base), err)
 		}
-		how = "the merge base with " + base
+		how = "the merge base with " + change.ShortBranch(base)
 	case "previous-commit":
 		ref, err = o.git("rev-parse", "HEAD^")
 		if err != nil {
@@ -745,33 +746,14 @@ func howToFix(against string) string {
 	return "Point insights.rolling_compatibility.against at an earlier revision."
 }
 
-// baseBranch is the branch a pull request is against.
-//
-// The pull request's own base comes first, because it is the only one of these
-// that is a fact rather than a convention: GitHub sets GITHUB_BASE_REF to the
-// branch the pull request will merge into. The rest are the conventional names,
-// tried in the order that is right most often.
+// baseBranch is the branch a pull request is against, by its full name, or a
+// pushed tag called origin/main would be the release. Empty means there is none.
 func (o *Orchestrator) baseBranch() string {
-	getenv := o.opts.Getenv
-	if getenv == nil {
-		getenv = os.Getenv
+	base, err := change.ResolveBase(context.Background(), o.opts.Root, o.getenv)
+	if err != nil {
+		return ""
 	}
-	if ref := getenv("GITHUB_BASE_REF"); ref != "" {
-		for _, candidate := range []string{"origin/" + ref, ref} {
-			if _, err := o.git("rev-parse", "--verify", candidate+"^{commit}"); err == nil {
-				return candidate
-			}
-		}
-	}
-	if head, err := o.git("symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
-		return head
-	}
-	for _, candidate := range []string{"origin/main", "origin/master", "main", "master"} {
-		if _, err := o.git("rev-parse", "--verify", candidate+"^{commit}"); err == nil {
-			return candidate
-		}
-	}
-	return ""
+	return base
 }
 
 // exportCommit checks a commit out somewhere the build can read it.

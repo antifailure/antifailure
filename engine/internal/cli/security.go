@@ -91,7 +91,7 @@ func securityFindings(
 	run *report.Run,
 	m *schema.Manifest,
 	decisions []local.Decision,
-	branch string,
+	head string,
 	runner string,
 	baseTTL time.Duration,
 ) []report.Finding {
@@ -104,7 +104,7 @@ func securityFindings(
 		return nil
 	}
 
-	profile, err := o.Change(ctx, env.ChangeOptions{Head: branch, Getenv: e.Getenv})
+	profile, err := o.Change(ctx, env.ChangeOptions{Head: head, Getenv: e.Getenv})
 	if err != nil {
 		// The router could not read the change, which is not evidence about the
 		// change. It is said in a note and no security check runs, the same way
@@ -155,10 +155,10 @@ func securityFindings(
 		// The dependency diff, read only when the change touched the dependency
 		// surface, so a code-only change does not pay for a second read of the
 		// diff. Nil otherwise, which the supply family reads as "not measured".
-		DependencyFiles: dependencyArtifacts(ctx, o, e, profile, branch, run),
+		DependencyFiles: dependencyArtifacts(ctx, o, e, profile, head, run),
 	}
 	if artifacts.DependencyFiles != nil {
-		artifacts.RepoFile = repoFile(ctx, o, e, branch, run)
+		artifacts.RepoFile = repoFile(ctx, o, e, head, run)
 	}
 
 	base := security.Input{
@@ -437,14 +437,15 @@ func baselineOptions(run *report.Run, runner string, ttl time.Duration) env.Base
 // tooling, so it is a note and leaves the artifact absent, which the family
 // reads as "not measured" rather than as a clean dependency change.
 func dependencyArtifacts(
-	ctx context.Context, o changeReader, e *Env, profile *change.Profile, branch string, run *report.Run,
+	ctx context.Context, o changeReader, e *Env, profile *change.Profile, head string, run *report.Run,
 ) []security.DependencyFile {
-	if profile != nil && profile.Truncated {
-		run.Notes = append(run.Notes, "The change was too large to classify in full. The supply chain check may have missed dependency files.")
-	} else if !profileTouchesDependency(profile) {
+	// The profile knows every file of a change, however many there are. A package
+	// list that could not be read is named by ReadChange, so a profile that was cut
+	// has not missed one without a word.
+	if !profileTouchesDependency(profile) {
 		return nil
 	}
-	files, err := o.DependencyFiles(ctx, env.ChangeOptions{Head: branch, Getenv: e.Getenv})
+	files, err := o.DependencyFiles(ctx, env.ChangeOptions{Head: head, Getenv: e.Getenv})
 	if err != nil {
 		run.Notes = append(run.Notes,
 			"the supply-chain family could not read the dependency diff, so it did not run: "+err.Error())
@@ -472,6 +473,9 @@ func dependencyArtifacts(
 func profileTouchesDependency(profile *change.Profile) bool {
 	if profile == nil {
 		return false
+	}
+	if profile.Reads(change.DependencyCheck) {
+		return true
 	}
 	for _, f := range profile.Facts {
 		if f.Surface == change.SurfaceDependency {

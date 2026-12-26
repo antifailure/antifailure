@@ -585,6 +585,55 @@ func TestReview_AReadErrorFallsBackToAddedLinesWithANamedNote(t *testing.T) {
 	require.Contains(t, res.Notes[0], "git object missing", "the read error is named in the note")
 }
 
+// Source from a folder of tests or documents is read as well, and must not take
+// the room of the application's own.
+func TestBoundDiff_ApplicationCodeComesFirst(t *testing.T) {
+	app := codeFile("app/pay.go", change.AddedLine{N: 1, Text: "x"})
+	helper := codeFile("app/test/data.go", change.AddedLine{N: 1, Text: "x"}, change.AddedLine{N: 2, Text: "y"})
+	helper.Aside = true
+	selected, notes := boundDiff([]change.File{helper, app}, Caps{MaxLines: 2})
+	require.Len(t, selected, 1)
+	require.Equal(t, "app/pay.go", selected[0].Path)
+	require.NotEmpty(t, notes, "and what found no room is still said")
+}
+
+// A large set of test helpers is ordinary, and the application's own code was
+// read all the same. With one file of its own among them it was not.
+func TestReview_WhatFoundNoRoomIsHeldOnlyWhenItIsTheApplicationsOwn(t *testing.T) {
+	t.Parallel()
+	line := change.AddedLine{N: 1, Text: "x"}
+	app, second := codeFile("app/pay.go", line), codeFile("app/tax.go", line)
+	helper, other := codeFile("test/data.go", line), codeFile("docs/run.go", line)
+	helper.Aside, other.Aside, helper.MayWait, other.MayWait = true, true, true, true
+	// The build, the pipeline and a script without an ending are aside as well.
+	build := codeFile("next.config.js", line)
+	build.Aside = true
+	const named, held = "not read by the code review, because the change is large and source in a folder of tests or documents comes last: ", "is not a clean bill"
+	content := fakeFileReader{content: map[string]string{"app/pay.go": "x", "app/tax.go": "x", "test/data.go": "x", "docs/run.go": "x"}}
+	for name, tc := range map[string]struct {
+		caps  Caps
+		files []change.File
+		want  string
+	}{
+		"too many files":              {Caps{MaxFiles: 1}, []change.File{helper, other, app}, named + "docs/run.go, test/data.go"},
+		"too many lines":              {Caps{MaxLines: 1}, []change.File{helper, other, app}, named + "docs/run.go, test/data.go"},
+		"too many bytes":              {Caps{MaxBytes: 1}, []change.File{helper, other, app}, named + "docs/run.go, test/data.go"},
+		"too much around them":        {Caps{MaxContextBytes: 1}, []change.File{helper, other, app}, named + "docs/run.go, test/data.go"},
+		"one of its own, by files":    {Caps{MaxFiles: 1}, []change.File{helper, second, app}, held},
+		"one of its own, by lines":    {Caps{MaxLines: 1}, []change.File{helper, second, app}, held},
+		"one of the build":            {Caps{MaxFiles: 1}, []change.File{helper, build, app}, held},
+		"one of its own, by contents": {Caps{MaxContextBytes: 1}, []change.File{helper, second, app}, held},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res, err := Review(context.Background(), &fakeClient{reply: "[]"}, content, tc.files, report.LevelWarn, tc.caps)
+			require.NoError(t, err)
+			require.Len(t, res.Notes, 1)
+			require.Contains(t, res.Notes[0], tc.want)
+			require.Equal(t, tc.want != held, strings.HasPrefix(res.Notes[0], named))
+		})
+	}
+}
+
 func readAround(window int, files string) string {
 	return fmt.Sprintf("read by the code review with the %d lines around each added line, because the file is large: %s", window, files)
 }
@@ -662,6 +711,39 @@ func TestReview_ALargeFileIsReadWhenEveryAddedLineWasShown(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The line holds nothing back, so it names each file that nobody has read. With
+// more than it can name it holds the change.
+func TestReview_TheLineOfWhatIsLeftOutNamesEachFile(t *testing.T) {
+	t.Parallel()
+	const why = "not read by the code review, because the change is large and source in a folder of tests or documents comes last: "
+	files := []change.File{codeFile("app/pay.go", change.AddedLine{N: 1, Text: "x"})}
+	var names []string
+	for i := range change.MaxNames + 1 {
+		f := codeFile(fmt.Sprintf("test/data%03d.go", i), change.AddedLine{N: 1, Text: "x"})
+		f.Aside, f.MayWait = true, true
+		files, names = append(files, f), append(names, f.Path)
+	}
+	noteOf := func(files []change.File) string {
+		res, err := Review(context.Background(), &fakeClient{reply: "[]"}, nil, files, report.LevelWarn, Caps{MaxFiles: 1})
+		require.NoError(t, err)
+		require.Len(t, res.Notes, 1)
+		return res.Notes[0]
+	}
+	all := noteOf(files[:change.MaxNames+1])
+	require.Equal(t, why+strings.Join(names[:200], ", "), all)
+	require.False(t, report.HoldsBack(all))
+	require.Contains(t, report.Run{Notes: []string{all}}.Markdown(), strings.Join(names[:200], ", "), "and the report cuts none off")
+	more := noteOf(files)
+	require.Contains(t, more, why+strings.Join(names[:200], ", ")+", and 1 more")
+	require.True(t, report.HoldsBack(more))
+
+	// What is held is said within the same bounds.
+	files[1].MayWait = false
+	own := noteOf(files)
+	require.Contains(t, own, "is not a clean bill. Not reviewed: "+names[0])
+	require.Contains(t, own, ", and 1 more")
 }
 
 // Where the window falls short the added line alone does not make it read.

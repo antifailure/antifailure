@@ -130,6 +130,10 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^the plan diff had nothing to compare: migration rehearsal is off`), "the project turned the rehearsal off"},
 	{regexp.MustCompile(`^the migrations were not rehearsed, because --no-rehearsal was given`), "the person who started the run turned it off"},
 	{regexp.MustCompile(`^read by the code review with the \d+ lines around each added line, because the file is large: `), "the model was shown every added line, and the line names the file"},
+	{regexp.MustCompile(`^not read by the code review, because the name says test: `), "a test is not what a customer runs, and the line names it"},
+	{regexp.MustCompile(`^not read by the code review, because the change is large and source in a folder of tests or documents comes last: `), "the application's own code was read, and the line names the rest"},
+	{regexp.MustCompile(`^not read, because change\.rules on the base branch accepts the submodule: `), "the project takes it as it comes"},
+	{regexp.MustCompile(`^links to files that the checks read when they change: `), "what each leads to is read by itself, and the line names both"},
 	{regexp.MustCompile(`^code review skipped: no model key configured`), "the project has not set the review up"},
 	{regexp.MustCompile(`^the code reviewer's model returned findings that were left out: \d+ sat on a line the change did not add$`), "the review ran, and only findings on lines the change did not add were left out"},
 	{regexp.MustCompile(`^the \S+ security family was not run: this edition does not license `), "the check is not part of this edition"},
@@ -166,6 +170,15 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^the (database|MySQL server|ClickHouse server) \S+ was started by an older af, (with a password that is public|without a limit on the kinds of table)\. `), "every check ran, and this says how to close the database"},
 	{regexp.MustCompile(`^the side-effect base environment is still up`), "the comparison ran, and something was left behind"},
 }
+
+// namesFiles opens the lines that name files no check has read. They are printed
+// whole, because one that holds nothing back must show every name. change.NamesNote
+// says how many there can be.
+var namesFiles = regexp.MustCompile(`^(\d+ files are more than this report can name, so this is not a clean bill: )?` +
+	`(not read by the code review, because |not read, because change\.rules |links to files that the checks read )`)
+
+// HoldsBack reports that a run with this note is not called ready to merge.
+func HoldsBack(note string) bool { return !gapRules[noteKind(note)].expected }
 
 func noteKind(note string) gapKind {
 	note = plainNote(note)
@@ -373,14 +386,17 @@ func (r Run) gaps() []gap {
 		out = append(out, gap{kind: gapAccess, one: "access between users was not tested", line: a.line(r.Drafted)})
 	}
 	for _, note := range r.allNotes() {
-		kind := noteKind(note)
+		kind, line := noteKind(note), prose(plainNote(note))
+		if namesFiles.MatchString(note) {
+			line = AsText(plainNote(note))
+		}
 		switch kind {
 		case gapNote:
-			add(kind, 1, "other check that did not run", "other checks that did not run", prose(plainNote(note)), subject{reason: note})
+			add(kind, 1, "other check that did not run", "other checks that did not run", line, subject{reason: note})
 		case gapOldRunner:
-			out = append(out, gap{kind: kind, one: "the browser checks of this af, because another runner was used", line: prose(plainNote(note)), about: because(note)})
+			out = append(out, gap{kind: kind, one: "the browser checks of this af, because another runner was used", line: line, about: because(note)})
 		default:
-			add(kind, 1, "normal limit", "normal limits", prose(plainNote(note)))
+			add(kind, 1, "normal limit", "normal limits", line)
 		}
 	}
 	return out

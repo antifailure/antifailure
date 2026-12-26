@@ -169,6 +169,16 @@ func pythonPackages(p, base, ext string) bool {
 	return false
 }
 
+// sourceEndings are the endings of source code.
+var sourceEndings = []string{
+	".go", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs",
+	".py", ".pyw", ".pyx", ".rb", ".rake", ".java", ".kt", ".kts", ".groovy", ".php", ".phtml", ".rs", ".cs", ".vb", ".fs", ".fsx",
+	".ex", ".exs", ".erl", ".hrl", ".scala", ".swift", ".m", ".mm",
+	".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".clj", ".cljs", ".cljc", ".hs", ".ml", ".mli",
+	".vue", ".svelte", ".astro", ".dart", ".lua", ".pl", ".pm", ".sh", ".bash", ".zsh", ".ksh", ".fish", ".bat", ".cmd",
+	".ps1", ".psm1", ".proto", ".graphql", ".gql", ".r", ".jl", ".zig", ".nim", ".sol",
+}
+
 // pathRules is the classification table, most specific first.
 //
 // Every rule here is a claim about a convention, and a convention is a thing
@@ -323,12 +333,7 @@ var pathRules = []pathRule{
 		name: "path.code", surface: SurfaceCode,
 		why: "it is application source",
 		match: func(p, base, ext string) bool {
-			return hasExt(ext, ".go", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",
-				".py", ".rb", ".java", ".kt", ".kts", ".php", ".rs", ".cs", ".fs",
-				".ex", ".exs", ".erl", ".scala", ".swift", ".m", ".mm",
-				".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".clj", ".cljs",
-				".vue", ".svelte", ".astro", ".dart", ".lua", ".pl", ".sh", ".bash",
-				".ps1", ".proto", ".graphql", ".gql", ".r", ".jl", ".zig", ".nim")
+			return hasExt(ext, sourceEndings...)
 		},
 	},
 	{
@@ -552,7 +557,7 @@ func hostFacts(f File, engine *policy.Engine) []Fact {
 	}
 	seen := map[string]int{}
 	var order []string
-	for _, line := range f.AddedLines {
+	for _, line := range f.forRules() {
 		if len(order) >= MaxHostsPerFile {
 			break
 		}
