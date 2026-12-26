@@ -358,16 +358,16 @@ func TestDocsTools_AreRegisteredByTheServer(t *testing.T) {
 	}
 }
 
-func TestDocsTools_RequireTheProjectAssertionLikeEveryOtherTool(t *testing.T) {
+func TestDocsTools_TakeTheProjectNameLikeEveryOtherTool(t *testing.T) {
 	t.Parallel()
 	// Uniformity is the point. A caller that has learned to pass project_id on
 	// every tool of this server would have the call refused by any tool that
 	// did not declare it, because the schema refuses unknown members.
 	for _, tool := range documentationTools() {
-		require.Contains(t, tool.Input.Required, "project_id", tool.Name)
-		_, fault := tool.Handler(context.Background(), &Call{}, map[string]any{})
-		require.NotNilf(t, fault, "%s answered a call that named no project", tool.Name)
-		require.Equal(t, "project_id", fault.Field, tool.Name)
+		require.Contains(t, tool.Input.Properties, "project_id", tool.Name)
+		_, fault := tool.Handler(context.Background(), &Call{}, map[string]any{"project_id": "another"})
+		require.NotNilf(t, fault, "%s answered a call that named another project", tool.Name)
+		require.Equal(t, FaultProjectMismatch, fault.Code, tool.Name)
 	}
 }
 
