@@ -266,6 +266,232 @@ func TestResolveBase_SaysSoWhenNoUsualBaseExists(t *testing.T) {
 	assert.Equal(t, aferrors.AFDET010, coded.Code())
 }
 
+// A repository whose trunk is develop is not a broken checkout, and the error
+// for it has to say which branches are there and that one flag measures
+// against them, rather than advising a fetch that would change nothing.
+func TestResolveBase_NamesTheBranchesThereAndTheFlagThatPicksOne(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not on PATH")
+	}
+	run(t, dir, "git", "init", "-q", "-b", "develop", ".")
+	run(t, dir, "git", "config", "user.email", "a@b.c")
+	run(t, dir, "git", "config", "user.name", "t")
+	run(t, dir, "git", "commit", "-q", "--allow-empty", "-m", "one")
+	run(t, dir, "git", "checkout", "-qb", "feature")
+
+	_, err := change.ResolveBase(context.Background(), dir, func(string) string { return "" })
+	var coded *aferrors.Error
+	require.ErrorAs(t, err, &coded)
+	assert.Equal(t, aferrors.AFDET010, coded.Code())
+	assert.Contains(t, coded.Message(), "the branches it has are develop")
+	assert.NotContains(t, coded.Message(), "feature",
+		"the branch checked out is the change itself, not something to measure it against")
+	assert.Contains(t, coded.NextStep(), "af change --base <branch>")
+}
+
+// More branches than fit in a sentence are counted rather than listed.
+func TestResolveBase_CountsTheBranchesItDoesNotName(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not on PATH")
+	}
+	run(t, dir, "git", "init", "-q", "-b", "trunk", ".")
+	run(t, dir, "git", "config", "user.email", "a@b.c")
+	run(t, dir, "git", "config", "user.name", "t")
+	run(t, dir, "git", "commit", "-q", "--allow-empty", "-m", "one")
+	for _, b := range []string{"b1", "b2", "b3", "b4", "b5", "b6", "b7"} {
+		run(t, dir, "git", "branch", b)
+	}
+
+	_, err := change.ResolveBase(context.Background(), dir, func(string) string { return "" })
+	var coded *aferrors.Error
+	require.ErrorAs(t, err, &coded)
+	assert.Contains(t, coded.Message(), "the branches it has are b1, b2, b3, b4, b5 and 2 more")
+	assert.NotContains(t, coded.Message(), "trunk", "trunk is checked out")
+}
+
+// The sentence can be posted to a pull request, so a branch name that would
+// mention somebody or render as markdown is counted, never quoted.
+func TestResolveBase_NeverQuotesABranchNameMarkdownCouldActOn(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not on PATH")
+	}
+	run(t, dir, "git", "init", "-q", "-b", "feature", ".")
+	run(t, dir, "git", "config", "user.email", "a@b.c")
+	run(t, dir, "git", "config", "user.name", "t")
+	run(t, dir, "git", "commit", "-q", "--allow-empty", "-m", "one")
+	run(t, dir, "git", "branch", "@alice/fix")
+	// Written into the packed list, because a branch made by git is a file of its name
+	// first, and Windows has no file with an angle bracket in its name.
+	head, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".git", "packed-refs"),
+		[]byte(strings.TrimSpace(string(head))+" refs/heads/x<img>`code`\n"), 0o600))
+
+	_, err = change.ResolveBase(context.Background(), dir, func(string) string { return "" })
+	var coded *aferrors.Error
+	require.ErrorAs(t, err, &coded)
+	assert.NotContains(t, coded.Message(), "@alice")
+	assert.NotContains(t, coded.Message(), "<img>")
+	assert.Contains(t, coded.Message(), "it has 2 other branches, with names this message does not repeat")
+
+	run(t, dir, "git", "branch", "develop")
+	_, err = change.ResolveBase(context.Background(), dir, func(string) string { return "" })
+	require.ErrorAs(t, err, &coded)
+	assert.Contains(t, coded.Message(), "the branches it has are develop and 2 more")
+}
+
+// The checked-out branch's copy on a remote is the same change, so it is not
+// offered as something to measure against.
+func TestResolveBase_LeavesOutTheRemoteCopyOfTheBranchCheckedOut(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not on PATH")
+	}
+	run(t, dir, "git", "init", "-q", "-b", "develop", ".")
+	run(t, dir, "git", "config", "user.email", "a@b.c")
+	run(t, dir, "git", "config", "user.name", "t")
+	run(t, dir, "git", "commit", "-q", "--allow-empty", "-m", "one")
+	run(t, dir, "git", "checkout", "-qb", "feature")
+	// A remote-tracking ref, written directly: no remote is reachable here.
+	run(t, dir, "git", "update-ref", "refs/remotes/upstream/feature", "HEAD")
+	run(t, dir, "git", "update-ref", "refs/remotes/upstream/develop", "HEAD")
+
+	_, err := change.ResolveBase(context.Background(), dir, func(string) string { return "" })
+	var coded *aferrors.Error
+	require.ErrorAs(t, err, &coded)
+	assert.Contains(t, coded.Message(), "the branches it has are develop, upstream/develop")
+	assert.NotContains(t, coded.Message(), "upstream/feature")
+}
+
+// A directory that is not a repository at all has no base branch to fetch,
+// and saying so is the only advice that applies.
+func TestResolveBase_SaysSoOutsideARepository(t *testing.T) {
+	dir := outsideAnyRepository(t)
+
+	_, err := change.ResolveBase(context.Background(), dir, func(string) string { return "" })
+	var coded *aferrors.Error
+	require.ErrorAs(t, err, &coded)
+	assert.Equal(t, aferrors.AFDET012, coded.Code())
+	assert.Contains(t, coded.Message(), "is not inside a Git repository")
+	assert.Contains(t, coded.NextStep(), "af change --diff <file>")
+}
+
+func TestFromGit_SaysSoOutsideARepository(t *testing.T) {
+	dir := outsideAnyRepository(t)
+
+	_, _, err := change.FromGit(context.Background(), change.GitOptions{Dir: dir, Base: "main"})
+	var coded *aferrors.Error
+	require.ErrorAs(t, err, &coded)
+	assert.Equal(t, aferrors.AFDET012, coded.Code())
+}
+
+// A mistyped --base used to come back as git's usage text about separating
+// paths from revisions. It names the ref and the branches that do exist.
+func TestFromGit_NamesARefTheCheckoutDoesNotHave(t *testing.T) {
+	dir := scratchRepo(t)
+
+	_, _, err := change.FromGit(context.Background(),
+		change.GitOptions{Dir: dir, Base: "nosuch", Head: "HEAD"})
+	var coded *aferrors.Error
+	require.ErrorAs(t, err, &coded)
+	assert.Equal(t, aferrors.AFDET010, coded.Code())
+	assert.Contains(t, coded.Message(), "nosuch is not a branch, tag or commit in this checkout")
+	assert.Contains(t, coded.Message(), "the branches it has are main, release")
+	assert.NotContains(t, coded.Message(), "ambiguous argument")
+	assert.NotContains(t, coded.Message(), "Use '--'")
+
+	_, _, err = change.FromGit(context.Background(),
+		change.GitOptions{Dir: dir, Base: "main", Head: "nohead"})
+	require.ErrorAs(t, err, &coded)
+	assert.Contains(t, coded.Message(), "nohead is not a branch, tag or commit in this checkout")
+}
+
+// A pull request checked out the way CI does it, on a detached HEAD, has no
+// branch to leave out by name, and its own refs are not offered as a base.
+func TestResolveBase_LeavesOutThePullRequestOnADetachedCheckout(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not on PATH")
+	}
+	run(t, dir, "git", "init", "-q", "-b", "develop", ".")
+	run(t, dir, "git", "config", "user.email", "a@b.c")
+	run(t, dir, "git", "config", "user.name", "t")
+	run(t, dir, "git", "commit", "-q", "--allow-empty", "-m", "one")
+	run(t, dir, "git", "commit", "-q", "--allow-empty", "-m", "two")
+	run(t, dir, "git", "update-ref", "refs/remotes/pull/42/merge", "HEAD")
+	run(t, dir, "git", "update-ref", "refs/remotes/upstream/feature", "HEAD")
+	run(t, dir, "git", "update-ref", "refs/remotes/upstream/develop", "HEAD~1")
+	run(t, dir, "git", "checkout", "-q", "--detach", "HEAD")
+	run(t, dir, "git", "branch", "-q", "-D", "develop")
+
+	_, err := change.ResolveBase(context.Background(), dir, func(string) string { return "" })
+	var coded *aferrors.Error
+	require.ErrorAs(t, err, &coded)
+	assert.Contains(t, coded.Message(), "the branches it has are upstream/develop")
+	assert.NotContains(t, coded.Message(), "pull/42")
+	assert.NotContains(t, coded.Message(), "upstream/feature")
+}
+
+// A branch name that a pull request comment renders as a link is counted,
+// not quoted, like any other name markdown can act on.
+func TestResolveBase_NeverQuotesABranchNameThatRendersAsALink(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not on PATH")
+	}
+	run(t, dir, "git", "init", "-q", "-b", "feature", ".")
+	run(t, dir, "git", "config", "user.email", "a@b.c")
+	run(t, dir, "git", "config", "user.name", "t")
+	run(t, dir, "git", "commit", "-q", "--allow-empty", "-m", "one")
+	run(t, dir, "git", "branch", "WWW.example.test")
+
+	_, err := change.ResolveBase(context.Background(), dir, func(string) string { return "" })
+	var coded *aferrors.Error
+	require.ErrorAs(t, err, &coded)
+	assert.NotContains(t, strings.ToLower(coded.Message()), "www.")
+	assert.Contains(t, coded.Message(), "it has 1 other branch, with names this message does not repeat")
+}
+
+// A checkout git declines to open is reported in git's own words, which name
+// the setting that opens it, and not as a ref the checkout does not have.
+func TestFromGit_ACheckoutGitWillNotOpenIsReportedInGitsWords(t *testing.T) {
+	dir := scratchRepo(t)
+	t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+	if out, err := exec.Command("git", "-C", dir, "rev-parse", "--git-dir").CombinedOutput(); err == nil ||
+		!strings.Contains(string(out), "safe.directory") {
+		t.Skip("this git does not refuse a repository owned by another user")
+	}
+
+	_, _, err := change.FromGit(context.Background(), change.GitOptions{Dir: dir, Base: "main"})
+	var coded *aferrors.Error
+	require.ErrorAs(t, err, &coded)
+	assert.Equal(t, aferrors.AFDET010, coded.Code())
+	assert.Contains(t, coded.Message(), "safe.directory")
+	assert.NotContains(t, coded.Message(), "is not a branch, tag or commit")
+
+	_, err = change.ResolveBase(context.Background(), dir, func(string) string { return "" })
+	require.ErrorAs(t, err, &coded)
+	assert.Contains(t, coded.Message(), "safe.directory")
+	assert.NotContains(t, coded.Message(), "none of the usual base refs")
+}
+
+// outsideAnyRepository returns a directory git does not place inside a
+// repository, and skips when the temporary directory happens to sit in one.
+func outsideAnyRepository(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not on PATH")
+	}
+	dir := t.TempDir()
+	if exec.Command("git", "-C", dir, "rev-parse", "--git-dir").Run() == nil {
+		t.Skip("the temporary directory is inside a Git repository")
+	}
+	return dir
+}
+
 // scratchRepo builds a repository with a branch that forked before main moved
 // on, which is the shape every pull request has and the shape a two dot diff
 // gets wrong.

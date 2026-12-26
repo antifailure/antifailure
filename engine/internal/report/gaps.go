@@ -123,6 +123,7 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^the plan diff had nothing to compare: migration rehearsal is off`), "the project turned the rehearsal off"},
 	{regexp.MustCompile(`^the migrations were not rehearsed, because --no-rehearsal was given`), "the person who started the run turned it off"},
 	{regexp.MustCompile(`^code review skipped: no model key configured`), "the project has not set the review up"},
+	{regexp.MustCompile(`^the code reviewer's model returned findings that were left out: \d+ sat on a line the change did not add$`), "the review ran, and only findings on lines the change did not add were left out"},
 	{regexp.MustCompile(`^the \S+ security family was not run: this edition does not license `), "the check is not part of this edition"},
 	{regexp.MustCompile(`^Interface(?: of \S+)?: \d+ screens, `), "the inspection finished, and this is its size"},
 	// Only of the first service. Another one is opened because its code has pages, so

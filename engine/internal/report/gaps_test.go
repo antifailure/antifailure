@@ -127,6 +127,7 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"the plan diff had nothing to compare: migration rehearsal is off, so", "../insights/run.go", "the plan diff had nothing to compare: migration rehearsal is off"},
 		{"the migrations were not rehearsed, because --no-rehearsal was given", "../env/insights.go", "the migrations were not rehearsed, because --no-rehearsal was given"},
 		{"code review skipped: no model key configured. Set one", "../cli/review.go", "code review skipped: no model key configured"},
+		{"the code reviewer's model returned findings that were left out: 2 sat on a line the change did not add", "../review/review.go", "the code reviewer's model returned findings that were left out: "},
 		{`the authz security family was not run: this edition does not license "x".`, "../cli/security.go", "the %s security family was not run: this edition does not license "},
 		{"Interface: 20 screens, 108 flows", "../uiinspect/uiinspect.go", "%s: %d screens, "},
 		{"Interface of my-site: 20 screens, 108 flows", "../uiinspect/uiinspect.go", `"Interface of " + r.Service`},
@@ -194,6 +195,9 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		// An error's own words cannot excuse the check that failed.
 		"the faults were not injected: no baseline, so query counts are not compared",
 		"the interface was not inspected: Interface: 20 screens, 4 flows",
+		// A model that named no file is not a review that ran as asked.
+		"the code reviewer's model returned findings that were left out: 1 named no file or title; 1 sat on a line the change did not add",
+		"the code reviewer's model returned findings that were left out: 1 named a file it was not shown",
 	} {
 		require.Equal(t, gapNote, noteKind(note), note)
 	}

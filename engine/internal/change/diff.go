@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -242,6 +243,22 @@ func FromGit(ctx context.Context, opts GitOptions) ([]File, bool, error) {
 	if head == "" {
 		head = "HEAD"
 	}
+	if err := requireRepository(ctx, opts.Dir, opts.Base, head); err != nil {
+		return nil, false, err
+	}
+	// A ref this checkout does not have is the likeliest mistake here, a
+	// mistyped --base or a branch never fetched, and git answers it with its
+	// own usage text about separating paths from revisions. Each ref is checked
+	// first so the error names the one that is missing, and the branches that
+	// are there.
+	for _, ref := range []string{opts.Base, head} {
+		if !refExists(ctx, opts.Dir, ref) {
+			return nil, false, aferrors.Coded(aferrors.AFDET010,
+				"base", opts.Base, "head", head,
+				"detail", ref+" is not a branch, tag or commit in this checkout"+
+					branchesSuffix(ctx, opts.Dir))
+		}
+	}
 	r, err := readGit(ctx, opts.Dir, opts.Base+"..."+head)
 	if err != nil {
 		return nil, false, aferrors.Coded(aferrors.AFDET010,
@@ -294,6 +311,9 @@ func ResolveBase(ctx context.Context, dir string, getenv func(string) string) (s
 	}
 	candidates = append(candidates,
 		"origin/HEAD", "origin/main", "origin/master", "main", "master")
+	if err := requireRepository(ctx, dir, strings.Join(candidates, ", "), "HEAD"); err != nil {
+		return "", err
+	}
 	for _, c := range candidates {
 		if refExists(ctx, dir, c) {
 			return c, nil
@@ -301,7 +321,137 @@ func ResolveBase(ctx context.Context, dir string, getenv func(string) string) (s
 	}
 	return "", aferrors.Coded(aferrors.AFDET010,
 		"base", strings.Join(candidates, ", "), "head", "HEAD",
-		"detail", "none of the usual base refs exist in this checkout")
+		"detail", "none of the usual base refs exist in this checkout"+branchesSuffix(ctx, dir))
+}
+
+// requireRepository refuses a directory git does not recognise as a
+// repository, which otherwise reads as a missing base branch and earns advice
+// about fetching one. Git's own sentence is read in the C locale so that a
+// translated git still says it in words this can match. Any other failure,
+// git missing from PATH or a repository git declines to open, is reported in
+// git's own words, which for a repository owned by another user name the
+// setting that opens it, rather than as a ref the checkout does not have.
+func requireRepository(ctx context.Context, dir, base, head string) error {
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--git-dir")
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	_, err := cmd.Output()
+	if err == nil {
+		return nil
+	}
+	if strings.Contains(strings.ToLower(gitError(err)), "not a git repository") {
+		return aferrors.Coded(aferrors.AFDET012, "dir", dir)
+	}
+	return aferrors.Coded(aferrors.AFDET010, "base", base, "head", head, "detail", gitError(err))
+}
+
+// maxBranchesNamed is how many branches an error lists before it counts the
+// rest. Enough to show a trunk named develop or trunk, few enough to read.
+const maxBranchesNamed = 5
+
+// branchesSuffix names the branches this checkout does have, for an error
+// that could not find the one it wanted. A repository whose trunk is develop
+// is the case it is for: the answer is one flag away, and seeing the name is
+// what makes that obvious. The branch checked out is left out, since a change
+// cannot be measured against itself.
+func branchesSuffix(ctx context.Context, dir string) string {
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "for-each-ref",
+		"--format=%(HEAD) %(objectname) %(refname)", "refs/heads", "refs/remotes")
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(string(out), "\n")
+	// A detached HEAD, which is how a CI job checks out a pull request, has no
+	// branch to match by name, so a ref that points at the commit checked out
+	// is taken for the change itself.
+	headCommit := ""
+	if rev, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--verify", "--quiet", "HEAD").Output(); err == nil {
+		headCommit = strings.TrimSpace(string(rev))
+	}
+	// The branch checked out is the change itself, and so is its copy on a
+	// remote, origin/feature for feature: measuring against either measures
+	// nothing.
+	current := ""
+	for _, line := range lines {
+		if strings.HasPrefix(line, "*") {
+			_, ref, _ := strings.Cut(strings.TrimSpace(strings.TrimPrefix(line, "*")), " ")
+			current = strings.TrimPrefix(ref, "refs/heads/")
+		}
+	}
+	var names []string
+	unnamed := 0
+	for _, line := range lines {
+		if strings.HasPrefix(line, "*") {
+			continue
+		}
+		// The full name is read and trimmed here rather than asking git for
+		// the short one, because git shortens refs/remotes/origin/HEAD to a
+		// bare "origin", which is not a ref anybody would type.
+		object, ref, _ := strings.Cut(strings.TrimSpace(line), " ")
+		name := strings.TrimPrefix(strings.TrimPrefix(ref, "refs/heads/"), "refs/remotes/")
+		// origin/HEAD points at another remote branch, which is listed in
+		// its own right.
+		if name == "" || name == ref || strings.HasSuffix(ref, "/HEAD") {
+			continue
+		}
+		// A pull request's own refs are the change, never a base for it.
+		if strings.HasPrefix(ref, "refs/remotes/pull/") {
+			continue
+		}
+		if current == "" && headCommit != "" && object == headCommit {
+			continue
+		}
+		if strings.HasPrefix(ref, "refs/remotes/") && current != "" {
+			if _, branch, ok := strings.Cut(name, "/"); ok && branch == current {
+				continue
+			}
+		}
+		// This sentence can end up in a pull request comment, where a branch
+		// named @someone/fix would notify a person and one holding markdown
+		// would render as something else. A name made of anything beyond the
+		// characters branch names are usually written in is counted, not
+		// quoted.
+		if !plainBranchName(name) {
+			unnamed++
+			continue
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 && unnamed == 0 {
+		return ", and it has no other branch to measure against"
+	}
+	if len(names) == 0 {
+		return "; it has " + plural(unnamed, "other branch", "other branches") +
+			", with names this message does not repeat"
+	}
+	shown := names
+	if len(shown) > maxBranchesNamed {
+		shown = shown[:maxBranchesNamed]
+	}
+	suffix := "; the branches it has are " + strings.Join(shown, ", ")
+	if rest := len(names) - len(shown) + unnamed; rest > 0 {
+		suffix += " and " + strconv.Itoa(rest) + " more"
+	}
+	return suffix
+}
+
+// plainBranchName reports whether a branch name holds only letters, digits
+// and . _ - /, which is how nearly every branch is named and nothing that
+// markdown or a mention can act on. A name starting with www. is left out as
+// well, since a pull request comment renders that as a link.
+func plainBranchName(name string) bool {
+	if strings.HasPrefix(strings.ToLower(name), "www.") {
+		return false
+	}
+	for _, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '.', r == '_', r == '-', r == '/':
+		default:
+			return false
+		}
+	}
+	return name != ""
 }
 
 func refExists(ctx context.Context, dir, ref string) bool {
