@@ -97,6 +97,25 @@ func TestChecks_EnvIsRefusedOnAServiceCheck(t *testing.T) {
 	require.True(t, hasProblem(problems(t, err), "checks[0].env", "runs in service"))
 }
 
+// An image is one place to run a check, beside an environment, with no variable
+// of the machine. What contradicts that is refused.
+func TestChecks_AnImageStandsAlone(t *testing.T) {
+	t.Parallel()
+	const service = "services:\n  - name: web\n    port: 3000\n"
+	const check = "checks:\n  - name: unit\n    command: pytest\n    image: python:3.13\n"
+	m, err := parse(t, "version: 1\nname: shop\n"+service+check)
+	require.NoError(t, err)
+	require.Equal(t, "python:3.13", m.Checks[0].Image)
+	for body, want := range map[string]string{
+		service + check + "    service: web\n":    "both an image and a service",
+		service + check + "    env: [FOO_FLAG]\n": "asks for environment variables",
+		check: "the manifest has no service",
+	} {
+		_, err := parse(t, "version: 1\nname: shop\n"+body)
+		require.True(t, hasProblem(problems(t, err), "checks[0].image", want), want)
+	}
+}
+
 func TestChecks_EnvAcceptsOrdinaryFlagNames(t *testing.T) {
 	t.Parallel()
 	m := mustParse(t, envManifest("[FOO_FLAG, _PRIVATE1, Mixed_Case]"))
@@ -116,4 +135,9 @@ func TestChecks_EnvRefusesDeclaredSecretWordNames(t *testing.T) {
 			require.Contains(t, messages(problems(t, err)), "is one of the engine's own credentials")
 		})
 	}
+}
+
+func TestExplainImageLocation(t *testing.T) {
+	m := mustParse(t, envManifest("[]")+"    image: python:3.15\n")
+	require.Contains(t, manifest.Explain(m, 120), "in image python:3.15")
 }

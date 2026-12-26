@@ -310,6 +310,7 @@ manifest with only checks brings no environment up.
 | `args` | list | Its arguments, one per entry, passed as written. |
 | `cwd` | string | Where it runs, relative to the manifest, without a `..` segment. |
 | `service` | string | A web or worker service whose container runs the command. Local Docker runtime only. |
+| `image` | string | A container image, such as `python:3.13`, that the command runs in. Not together with `service` or `env`. See below. |
 | `timeout` | string | Above zero and at most `2h`. Default `10m`. A check that runs past it is `fail`. |
 | `expect_exit` | integer | The status that counts as a pass. Default `0`. |
 | `inputs` | list | Globs, relative to the manifest, of the files the result depends on. Declaring them makes the result cacheable. A glob that matches nothing blocks the check. |
@@ -327,8 +328,27 @@ none of the engine's credentials, and a check that names a credential in `env`
 is blocked. That is not a sandbox. These programs run as the same user as the
 engine, on the same machine, so on Linux they can read the engine's own
 environment through `/proc`, and on any system they can read the user's files.
-A check that sets `service` runs inside that service's container instead. A
-pull request from an untrusted fork must not run host checks or terminal
+A check that sets `service` runs inside that service's container instead.
+
+A check that sets `image` runs in its own container. It gets a copy of the files
+git tracks. Outside CI it also gets new files that git does not ignore. The
+copy leaves out `.git`, `.antifailure`, `.env` files and local credentials such
+as `.npmrc`. Keep secrets out of source files and the image itself.
+
+Package setup can reach the public npm, Yarn, Python and Go registries. For
+example, a check with `command: go` and `image: golang:1.25` downloads the
+modules in a project with a `go.sum` file unless it uses vendored packages.
+Tests then run under your egress rules. They have no Docker socket and get
+`DATABASE_URL` from the local copy of the database. The check runs afresh even
+when its `inputs` match a previous run.
+
+This needs a running local Docker environment with an isolated bridge and a
+service that uses the local database address Antifailure supplied. If only a
+remote branch or a service override is available, the check is blocked.
+`af init` writes `image` for web projects with a Node lockfile or declared pytest
+dependencies.
+
+A pull request from an untrusted fork must not run host checks or terminal
 workflows while secrets are present: `fork_policy: label`, the default, holds
 every fork pull request until a maintainer reads it and adds the label, and the
 policy is read from the base branch, not from the pull request.

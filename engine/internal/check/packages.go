@@ -46,31 +46,12 @@ func (r *Runner) preparePackages(ctx context.Context, s Spec, dir string) string
 	if err != nil {
 		return ""
 	}
-	needs := false
-	at, argv := "", []string(nil)
-	for d := dir; within(root, d); d = filepath.Dir(d) {
-		if exists(filepath.Join(d, "node_modules")) || exists(filepath.Join(d, ".pnp.cjs")) {
-			return ""
-		}
-		needs = needs || declaresPackages(filepath.Join(d, "package.json"))
-		for _, l := range nodeLockfiles {
-			if argv == nil && exists(filepath.Join(d, l.file)) {
-				at, argv = d, l.argv
-			}
-		}
-		if d == root {
-			break
-		}
-	}
-	if !needs {
+	at, argv, needs, present := findNode(root, dir)
+	if present || !needs {
 		return ""
 	}
 	if argv == nil {
-		return "the project's packages are not installed, and it has no lockfile to install them from"
-	}
-	if argv[0] == "yarn" && exists(filepath.Join(at, ".yarnrc.yml")) {
-		// Yarn 2 and later refuse the old flag's name.
-		argv = []string{"yarn", "install", "--immutable"}
+		return noNodeLockfile
 	}
 	line := displayCommand(argv[0], argv[1:])
 	if !r.InstallPackages {
@@ -88,6 +69,33 @@ func (r *Runner) preparePackages(ctx context.Context, s Spec, dir string) string
 	}
 	r.installed[at] = why
 	return why
+}
+
+const noNodeLockfile = "the project's packages are not installed, and it has no lockfile to install them from"
+
+// findNode looks from dir up to root for a Node project's lockfile: where it
+// is, the command that installs what it names, whether any package.json on the
+// way names packages at all, and whether they are already there.
+func findNode(root, dir string) (at string, argv []string, needs, present bool) {
+	for d := dir; within(root, d); d = filepath.Dir(d) {
+		if exists(filepath.Join(d, "node_modules")) || exists(filepath.Join(d, ".pnp.cjs")) {
+			present = true
+		}
+		needs = needs || declaresPackages(filepath.Join(d, "package.json"))
+		for _, l := range nodeLockfiles {
+			if argv == nil && exists(filepath.Join(d, l.file)) {
+				at, argv = d, l.argv
+			}
+		}
+		if d == root {
+			break
+		}
+	}
+	if argv != nil && argv[0] == "yarn" && exists(filepath.Join(at, ".yarnrc.yml")) {
+		// Yarn 2 and later refuse the old flag's name.
+		argv = []string{"yarn", "install", "--immutable"}
+	}
+	return at, argv, needs, present
 }
 
 // installStep is one command of an install, and the line that names it.
@@ -158,4 +166,14 @@ func declaresPackages(p string) bool {
 		DevDependencies map[string]any `json:"devDependencies"`
 	}
 	return json.Unmarshal(b, &pkg) == nil && len(pkg.Dependencies)+len(pkg.DevDependencies) > 0
+}
+
+// NodeLockfiles are the names of the lockfiles an install knows. Detection
+// drafts a check in a container only when one of them is there.
+func NodeLockfiles() []string {
+	var out []string
+	for _, l := range nodeLockfiles {
+		out = append(out, l.file)
+	}
+	return out
 }

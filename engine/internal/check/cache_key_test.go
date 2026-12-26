@@ -55,11 +55,19 @@ func keyOf(t *testing.T, root string, s Spec, digest string) string {
 // changes. A key that did not change would let a run with different inputs be
 // answered from an older pass.
 func TestCacheKey_EveryDeclaredInputChangesTheKey(t *testing.T) {
+	t.Run("two image tags", func(t *testing.T) {
+		root, spec := keyFixture(t)
+		spec.Image = "golang:1.26"
+		base := keyOf(t, root, spec, "")
+		spec.Image = "golang:1.27"
+		require.NotEqual(t, base, keyOf(t, root, spec, ""))
+	})
 	type mutation struct {
 		name   string
 		mutate func(t *testing.T, root string, s *Spec, digest *string)
 	}
 	cases := []mutation{
+		{"the image the check runs in changes", func(_ *testing.T, _ string, s *Spec, _ *string) { s.Image = "golang:1.27" }},
 		{"one byte of one input changes", func(t *testing.T, root string, _ *Spec, _ *string) {
 			writeTree(t, root, map[string]string{"src/a.go": "package src\n\nfunc A() {}\n\n"})
 		}},

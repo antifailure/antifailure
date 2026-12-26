@@ -123,20 +123,30 @@ var nodeCheckScripts = []string{"test", "typecheck", "lint"}
 // It fails on purpose, so it is not a test and must not become a check.
 const npmPlaceholderTest = "no test specified"
 
-// nodeManager is the package manager that runs the repository's scripts, read from
-// the lockfile only that manager writes. It follows startCommandPrefix in node.go,
-// so a check and a service never disagree about which manager the project uses.
-func nodeManager(r *Repo) string {
-	switch {
-	case r.Exists("pnpm-lock.yaml"):
-		return "pnpm"
-	case r.Exists("yarn.lock"):
-		return "yarn"
-	case r.Exists("bun.lockb"), r.Exists("bun.lock"):
-		return "bun"
-	default:
-		return "npm"
-	}
+// nodeManager follows the same lockfile search as the installer. A nested
+// project can have a different manager from the workspace above it.
+func nodeManager(r *Repo, dir string) string {
+	var manager string
+	upwards(dir, func(d string) bool {
+		for _, file := range check.NodeLockfiles() {
+			if !r.Exists(joinDir(d, file)) {
+				continue
+			}
+			switch file {
+			case "pnpm-lock.yaml":
+				manager = "pnpm"
+			case "yarn.lock":
+				manager = "yarn"
+			case "bun.lockb", "bun.lock":
+				manager = "bun"
+			default:
+				manager = "npm"
+			}
+			return true
+		}
+		return false
+	})
+	return manager
 }
 
 // nodeScriptArgv is the invocation that runs one script. `test` is the verb every
@@ -154,7 +164,6 @@ func nodeScriptArgv(mgr, script string) (string, []string) {
 // lint script. The placeholder test script npm writes is not reported.
 func nodeCheckFindings(r *Repo, n *checkNamer) []Finding {
 	var out []Finding
-	mgr := nodeManager(r)
 	for _, p := range checkFiles(r, "package.json") {
 		b, ok := r.Read(p)
 		if !ok {
@@ -166,6 +175,14 @@ func nodeCheckFindings(r *Repo, n *checkNamer) []Finding {
 			continue
 		}
 		dir := dirOf(p)
+		mgr := nodeManager(r, dir)
+		image := ""
+		locked := mgr != ""
+		if !locked {
+			mgr = "npm"
+		} else {
+			image = nodeImage(r, dir, pkg)
+		}
 		for _, script := range nodeCheckScripts {
 			body := strings.TrimSpace(pkg.Scripts[script])
 			if body == "" {
@@ -175,8 +192,13 @@ func nodeCheckFindings(r *Repo, n *checkNamer) []Finding {
 				continue
 			}
 			cmd, args := nodeScriptArgv(mgr, script)
-			out = append(out, checkFinding(n, dir, script, p, cmd, args, High,
-				fmt.Sprintf("%s has a %q script.", p, script)))
+			f := checkFinding(n, dir, script, p, cmd, args, High,
+				fmt.Sprintf("%s has a %q script.", p, script))
+			f.Extra["image"] = image
+			if locked && image == "" {
+				f.Extra["note"] = "not in the draft because no supported image could be selected for engines.node. Set image to a Node version the project accepts"
+			}
+			out = append(out, f)
 		}
 	}
 	return out
@@ -267,7 +289,9 @@ func pythonCheckFindings(r *Repo, n *checkNamer) []Finding {
 		if !ok {
 			continue
 		}
-		out = append(out, checkFinding(n, dir, "pytest", decl.evidence, "pytest", nil, decl.conf, decl.reason))
+		f := checkFinding(n, dir, "pytest", decl.evidence, "pytest", nil, decl.conf, decl.reason)
+		f.Extra["image"] = pythonImage(r, dir)
+		out = append(out, f)
 	}
 	return out
 }
@@ -361,10 +385,11 @@ type ProposedCheck struct {
 func (p ProposedCheck) CommandLine() string { return displayArgv(p.Command, p.Args) }
 
 // mergeChecks decides which proposed checks the draft carries. Checks are
-// drafted only when no web service is. A web project's run holds the address of
-// its real database, and a check runs on the same machine as the same user, so
-// the project's tests and every package they load could read that address out of
-// the engine's process. Until a check runs where it cannot, a person decides.
+// drafted on the machine itself only when no web service is. A web project's run
+// holds the address of its real database, and such a check could read it out of
+// the engine's process. So beside a web service a check is drafted with an
+// image, which runs it where there is nothing to read, and one that cannot be
+// is left for a person to decide.
 // Every check is returned, drafted or not, so that nothing the repository
 // declares is silently dropped.
 //
@@ -398,18 +423,21 @@ func mergeChecks(findings []Finding, services []schema.Service) ([]schema.Check,
 			Reason:     f.Detail,
 		}
 		switch {
-		case hasWeb:
-			p.Note = "not in the draft, because it would run on the machine that holds the real database's address and could read it. Add it under checks if you trust the tests and every package they use with that address"
+		case hasWeb && f.Extra["note"] != "":
+			p.Note = f.Extra["note"]
+		case hasWeb && p.Command == "go":
+			p.Note = "not in the draft because Go checks need an explicit image beside a web service. Set image to the Go toolchain your project uses"
+		case hasWeb && f.Extra["image"] == "":
+			p.Note = "not in the draft because no test image was selected. A host check could read the real database's address. Set image to run the check in its own container"
 		case len(drafted) == MaxDraftedChecks:
 			p.Note = fmt.Sprintf("not in the draft, because a draft takes at most %d checks", MaxDraftedChecks)
 		default:
 			p.Drafted = true
-			drafted = append(drafted, schema.Check{
-				Name:    p.Name,
-				Command: p.Command,
-				Args:    p.Args,
-				Cwd:     p.Cwd,
-			})
+			c := schema.Check{Name: p.Name, Command: p.Command, Args: p.Args, Cwd: p.Cwd}
+			if hasWeb {
+				c.Image = f.Extra["image"]
+			}
+			drafted = append(drafted, c)
 		}
 		proposals = append(proposals, p)
 	}
