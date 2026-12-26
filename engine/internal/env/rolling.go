@@ -410,7 +410,7 @@ func (o *Orchestrator) bringUpPreviousRelease(
 	if err != nil {
 		return nil, release, err
 	}
-	url := env.URL()
+	url := prev.openedURL(env)
 	if url == "" {
 		return nil, release, fmt.Errorf(
 			"no web service in the previous release answered, so there is nothing to drive")
