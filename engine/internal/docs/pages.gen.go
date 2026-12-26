@@ -17188,6 +17188,11 @@ trusted:
   16 beside ` + "`" + `version: 17` + "`" + ` is refused, because everything downstream works and
   every environment runs a Postgres your application does not.
 
+Every copy gets a password of its own, and its own rules for who may connect.
+A ` + "`" + `pg_hba.conf` + "`" + ` that your image or your data directory brings is not used in
+the copy. An image whose entrypoint does not pass its arguments on to ` + "`" + `postgres` + "`" + `
+would use its own rules, so it is refused.
+
 ## The extension still has to be created
 
 An extension installed in the image and never created carries no types, no
