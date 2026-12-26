@@ -149,6 +149,19 @@ var migrationTitles = map[string]*regexp.Regexp{
 		`(?:[0-9]{1,6} statements? (?:is slower|are slower|runs more often|run more often|is new|are new)(?:, |\.$)){1,3}$`),
 }
 
+// The gate uses the same rule for a skipped file and a refused statement.
+// Only the file has a location. Never repeat the location or detail as advice.
+func findingMigrationWords(f report.Finding) ruleWords {
+	if f.Rule == gate.RuleMigrationNotChecked && f.Where != "" {
+		if f.Detail == string(insights.AlreadyApplied) {
+			return ruleWords{"The database already recorded a migration that changed.", "Write a new migration instead of changing an old one."}
+		}
+		return ruleWords{"A migration file was not checked.", "Check the file with the migration tool for its database."}
+	}
+	words, _ := wordsForMigration(f.Rule)
+	return words
+}
+
 // migrationTitle is the finding's own title when it has the shape of its rule.
 func migrationTitle(f report.Finding, own string) string {
 	shape := migrationTitles[f.Rule]
