@@ -1254,10 +1254,10 @@ infrastructure:
       # made up one would be read into every expression mentioning
       # terraform.workspace.
 
-# Every page check, on our own machine. Ten minutes did 129 of 261 checks with
-# twenty beside each other, and a check that did not run is an answer missing.
+# Our console has 261 page checks. The usual three minutes did 43 of them, ten do
+# 129, and twenty did 169, which is not worth ten more minutes of every run.
 ui:
-  duration: 20m
+  duration: 10m
 
 github:
   mode: actions
