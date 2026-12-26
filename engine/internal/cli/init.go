@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -138,6 +139,8 @@ type InitReport struct {
 	// Withheld are the services left out because their image holds what looks
 	// like a login or a key. It says where, and never what.
 	Withheld []InitWithheld `json:"withheld,omitempty"`
+	// LeftOut are the programs found and not drafted as services, and why.
+	LeftOut []detect.LeftOutService `json:"left_out,omitempty"`
 }
 
 // InitDatastore is one store detection found beside the primary database.
@@ -325,7 +328,7 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 
 	// The draft is normalized and validated before it is written, so af init
 	// can never produce a file that af up then refuses.
-	migrateNotes := dropUnrunnableMigrations(os.DirFS(env.WorkDir), res.Draft)
+	migrateNotes := append(dropUnrunnableMigrations(os.DirFS(env.WorkDir), res.Draft), res.Unapplied...)
 	for _, n := range migrateNotes {
 		env.Out.Note(StyleWarn, n)
 	}
@@ -375,6 +378,7 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 		CloudGaps:        cloudGaps(res.Findings),
 		PublishedImages:  res.Published,
 		Withheld:         withheldServices(res.Findings),
+		LeftOut:          res.LeftOut,
 		Assumed:          assumed, Findings: len(res.Findings), Partial: res.Partial,
 		Written: []string{manifestPath}, Workflow: "none", NoTerminal: noTerminal,
 	}
@@ -600,6 +604,13 @@ func resolveQuestions(env *Env, res *detect.Result, opts initOptions, assumed ma
 			if answer != "" {
 				assumed[q.ID] = answer
 			}
+		case len(q.Options) == 1 && q.Default == q.Options[0]:
+			// One possible answer is not a question. Somebody pressed return on sixty
+			// of these in a row, one per program, before the command got to
+			// the thing that was wrong. It is listed under Assumed, and
+			// --answer still changes it.
+			answer = q.Default
+			assumed[q.ID] = answer
 		default:
 			var err error
 			answer, err = ask(env, *q)
@@ -679,33 +690,110 @@ func applyRemainingAnswers(res *detect.Result, opts initOptions) error {
 	return nil
 }
 
-// ask prompts for one question on the terminal.
+// ask prompts for one question on the terminal, and asks again until the answer
+// is one the question can take.
+//
+// An answer that was not one of the options used to end the command, and so did
+// return on a question with no default, which threw away every answer given
+// before it.
 func ask(env *Env, q detect.Question) (string, error) {
 	env.Out.Println("")
 	env.Out.Printf("  %s\n", env.Out.S(StyleBold, q.Prompt))
 	if q.Why != "" {
-		env.Out.Printf("  %s\n", env.Out.S(StyleDim, q.Why))
+		env.Out.Printf("  %s\n", env.Out.S(StyleDim, env.Out.Wrap(q.Why, 2)))
 	}
-	if len(q.Options) > 0 {
-		env.Out.Printf("  %s\n", env.Out.S(StyleDim, "Options: "+strings.Join(q.Options, ", ")))
+	for i, option := range q.Options {
+		env.Out.Printf("    %d. %s\n", i+1, option)
 	}
 	prompt := "  > "
 	if q.Default != "" {
 		prompt = fmt.Sprintf("  [%s] > ", q.Default)
 	}
-	env.Out.Raw(prompt)
+	for {
+		env.Out.Raw(prompt)
+		line, err := readAnswer(env.Stdin)
+		if err != nil && line == "" {
+			// The input is closed, so nobody can answer. The default is taken,
+			// and a question without one is refused by the caller.
+			return q.Default, nil
+		}
+		if line == "" && q.Default != "" {
+			return q.Default, nil
+		}
+		if answer, ok := chosen(q, line); ok {
+			return answer, nil
+		}
+		env.Out.Printf("  %s\n", env.Out.S(StyleWarn,
+			fmt.Sprintf("Type a number from 1 to %d, or the name.", len(q.Options))))
+	}
+}
 
-	var line string
-	if _, err := fmt.Fscanln(env.Stdin, &line); err != nil {
-		// An empty line reads as an error from Fscanln, and an empty line
-		// means "take the default", which is the most common answer.
-		line = ""
+// chosen is the option a line names, by its text or by its number. The text
+// comes first, because a port is both. A port question also takes a port that
+// is not on the list, and a question with no list takes any text.
+func chosen(q detect.Question, line string) (string, bool) {
+	for _, option := range q.Options {
+		if strings.EqualFold(line, option) {
+			return option, true
+		}
 	}
-	line = strings.TrimSpace(line)
-	if line == "" {
-		return q.Default, nil
+	n, err := strconv.Atoi(line)
+	if err == nil && n >= 1 && n <= len(q.Options) {
+		return q.Options[n-1], true
 	}
-	return line, nil
+	if strings.HasSuffix(q.ID, ".port") {
+		return line, err == nil && n > 0 && n < 65536
+	}
+	return line, len(q.Options) == 0 && line != ""
+}
+
+// readAnswer reads one line, a byte at a time so that nothing typed ahead for
+// the next question is lost. It replaces a read of one word, which turned
+// "npm run dev" into an error and the error into the default.
+func readAnswer(in io.Reader) (string, error) {
+	var line []byte
+	one := make([]byte, 1)
+	for {
+		n, err := in.Read(one)
+		if n > 0 {
+			if one[0] == '\n' {
+				return strings.TrimSpace(string(line)), nil
+			}
+			line = append(line, one[0])
+		}
+		if err != nil {
+			return strings.TrimSpace(string(line)), err
+		}
+	}
+}
+
+// renderLeftOut names the programs that were found and not added, one line per
+// reason, so that a service left out by mistake can be seen and declared.
+func renderLeftOut(env *Env, left []detect.LeftOutService) {
+	const shown = 6
+	var reasons []string
+	byReason := map[string][]string{}
+	for _, l := range left {
+		if _, ok := byReason[l.Why]; !ok {
+			reasons = append(reasons, l.Why)
+		}
+		where := l.Dir
+		if where == "" {
+			where = l.Name
+		}
+		byReason[l.Why] = append(byReason[l.Why], where)
+	}
+	for _, why := range reasons {
+		names := byReason[why]
+		list := strings.Join(names[:min(shown, len(names))], ", ")
+		if more := len(names) - shown; more > 0 {
+			list += fmt.Sprintf(" and %d more", more)
+		}
+		env.Out.Note(StyleDim, fmt.Sprintf("Not added, %s: %s.", why, list))
+	}
+	if len(left) > 0 {
+		env.Out.Note(StyleDim, "If one of these is part of your application, add it under services.")
+	}
 }
 
 // applyAnswer writes one answer into the draft.
@@ -830,6 +918,7 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 			Col("SERVICE"), Col("KIND"), Num("PORT"), Col("PATH"), Flex("COMMAND"),
 		}, rows)
 	}
+	renderLeftOut(env, res.LeftOut)
 	for _, line := range imageSources(res) {
 		env.Out.Note(line.style, line.text)
 	}
