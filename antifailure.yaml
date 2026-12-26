@@ -1254,6 +1254,11 @@ infrastructure:
       # made up one would be read into every expression mentioning
       # terraform.workspace.
 
+# Our console has 261 page checks. The usual three minutes did 43 of them, ten do
+# 129, and twenty did 169, which is not worth ten more minutes of every run.
+ui:
+  duration: 10m
+
 github:
   mode: actions
   comment: true

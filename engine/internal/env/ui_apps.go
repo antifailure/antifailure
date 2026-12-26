@@ -64,7 +64,7 @@ func (o *Orchestrator) inspectApps(
 		}
 		// Once, here, so that a terminal, a pull request and an agent asking over
 		// MCP are all handed the same clean words.
-		rep.Redact(o.opts.Redactor.String)
+		rep.Redact(o.hide)
 		found := uiinspect.Findings(rep, o.opts.Manifest.UI, policy)
 		if service != "" {
 			for i := range found {

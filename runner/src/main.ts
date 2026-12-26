@@ -24,6 +24,7 @@ import { callModel, fromEnvironment, type Complete, type ModelConfig } from './m
 import { PromptGuard } from './promptguard.ts';
 import { cassetteFromEnvironment } from './cassette.ts';
 import { emit } from './emit.ts';
+import { finish, hideSecrets, quiet, type Finished, type Known } from './finish.ts';
 import { nullSink, socketSink, type LiveSink } from './live.ts';
 import { assertAvailable, type Surface } from './drivers/driver.ts';
 import { runTerminal } from './drivers/terminal.ts';
@@ -126,7 +127,8 @@ async function mobilePlatformFor(
 
 /** The document the engine reads back. */
 interface ResultDocument {
-  readonly results: readonly WorkflowResult[];
+  /** Finished, so that a driver whose results were not cleaned does not compile. */
+  readonly results: readonly Finished[];
   readonly explorations: readonly Exploration[];
   /** ui is the inspection of the interface, absent when none was asked for. Its
    *  verdict is never in the counts or the exit code: the engine's policy says
@@ -159,7 +161,12 @@ async function main(): Promise<number> {
   // The live channel, if the engine gave us a socket to reach a watcher on.
   // Best effort throughout: a socket that will not connect degrades to the
   // no-op sink and the run is exactly what it would have been.
-  const live: LiveSink = doc.live ? socketSink(doc.live) : nullSink();
+  const known: Known = {
+    secrets: doc.secrets ?? [],
+    short: doc.short_secrets ?? [],
+    personal: (doc.personas ?? []).flatMap((p) => [p.password, p.totpSecret]).filter((v): v is string => !!v),
+  };
+  const live: LiveSink = doc.live ? quiet(socketSink(doc.live), known) : nullSink();
   live.hello(doc.work_dir ?? doc.artifacts);
 
   // A cassette, if one is configured, and the model configuration that goes
@@ -280,6 +287,7 @@ async function main(): Promise<number> {
     results = await runTerminal({
       workflows: terminalWorkflows,
       live,
+      hide: (text) => hideSecrets(text, known),
       ...(doc.work_dir ? { cwd: doc.work_dir } : {}),
       // Where the environment this run is rehearsing actually is. Without it a
       // command line tool under test would talk to whatever the developer's
@@ -430,7 +438,7 @@ async function main(): Promise<number> {
   live.done(counted);
   await live.close();
 
-  const out: ResultDocument = { results, explorations, ...(ui ? { ui } : {}), ...counted, ...(totalUsage ? { usage: totalUsage } : {}), ...gateAnswer() };
+  const out: ResultDocument = { results: results.map((r) => finish(r, known)), explorations, ...(ui ? { ui } : {}), ...counted, ...(totalUsage ? { usage: totalUsage } : {}), ...gateAnswer() };
   // Awaited, not fired and forgotten: the document must reach the operating
   // system before this function returns, because its caller exits the process
   // the moment it does, and process.exit truncates a document still draining.

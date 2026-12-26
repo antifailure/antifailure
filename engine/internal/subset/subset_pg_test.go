@@ -847,7 +847,9 @@ func TestExecute_MaskingStillJoinsAcrossTheReducedSet(t *testing.T) {
 	// Now mask the reduced set, with the engine's own rules and executor.
 	key, err := masking.NewKey(secrets.New("subset-masking-test-key"))
 	require.NoError(t, err)
-	rules, err := masking.NewRuleSet(nil)
+	// region is half of a key into tenants, which is not masked here. It names a
+	// region and nobody, and without a rule it would be refused.
+	rules, err := masking.NewRuleSet([]masking.Rule{{Column: "region", Transform: "preserve", Why: "a region code"}})
 	require.NoError(t, err)
 
 	tables, err := masking.ReadCatalog(ctx, pr.Target)

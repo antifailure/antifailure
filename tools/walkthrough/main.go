@@ -42,18 +42,44 @@ import (
 )
 
 func main() {
-	budget := flag.Duration("budget", 0, "fail when the whole path takes longer than this")
-	example := flag.String("example", "go-api", "which directory under examples/ to walk")
-	flag.Parse()
-
-	root := "."
-	if flag.NArg() > 0 {
-		root = flag.Arg(0)
+	root, example, budget, err := arguments(os.Args[1:])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "walkthrough:", err)
+		os.Exit(2)
 	}
-	if err := walk(root, *example, *budget); err != nil {
+	if err := walk(root, example, budget); err != nil {
 		fmt.Fprintln(os.Stderr, "walkthrough:", err)
 		os.Exit(1)
 	}
+}
+
+// arguments reads the folder and the flags in either order. The flag package
+// stops at the first word that is no flag, and the folder comes first in every
+// call there is, so --example and --budget were ignored and each of the three
+// jobs walked go-api.
+func arguments(args []string) (root, example string, budget time.Duration, err error) {
+	flags := flag.NewFlagSet("walkthrough", flag.ContinueOnError)
+	flags.DurationVar(&budget, "budget", 0, "fail when the whole path takes longer than this")
+	flags.StringVar(&example, "example", "go-api", "which directory under examples/ to walk")
+	root = "."
+	leadingRoot := len(args) > 0 && !strings.HasPrefix(args[0], "-")
+	if leadingRoot {
+		root, args = args[0], args[1:]
+	}
+	if err := flags.Parse(args); err != nil {
+		return "", "", 0, err
+	}
+	switch flags.NArg() {
+	case 0:
+	case 1:
+		if leadingRoot {
+			return "", "", 0, fmt.Errorf("two folders to walk: %s and %s", root, flags.Arg(0))
+		}
+		root = flags.Arg(0)
+	default:
+		return "", "", 0, fmt.Errorf("these words mean nothing here: %s", strings.Join(flags.Args()[1:], " "))
+	}
+	return root, example, budget, nil
 }
 
 // step is one thing the quickstart tells somebody to do.

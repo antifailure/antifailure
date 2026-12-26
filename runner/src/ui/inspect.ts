@@ -59,6 +59,11 @@ export interface UIJob {
 
 export interface Found { readonly o: UIObservation; readonly viewport?: string; readonly condition?: Condition; readonly path: readonly string[]; readonly users?: UserRate; readonly devices?: string }
 
+/** checksAtOnce is how many checks run beside each other on a machine with so
+ *  many processors. It stopped at ten, and on a machine with sixteen or more most
+ *  checks of a wide application were never reached. */
+export const checksAtOnce = (processors: number): number => Math.max(3, Math.min(30, Math.round(processors * 1.25)));
+
 export async function inspectUI(job: UIJob): Promise<UIReport> {
   const began = Date.now();
   const { doc } = job;
@@ -76,7 +81,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   const add = (r: Reading, more: Omit<Found, 'o'>) => { found.push(...keep(r, more)); };
   // Most of a check is waiting for a page to settle, so more of them than there
   // are processors fit at once. The application is usually on the same machine.
-  const atOnce = Math.max(3, Math.min(10, Math.round(availableParallelism() * 1.25)));
+  const atOnce = checksAtOnce(availableParallelism());
   const fonts = fontEnv();
   const browser = await chromium.launch({ headless: job.headless ?? true, args: [...gateArgs(), ...(job.browserArgs ?? [])], ...(fonts ? { env: { ...process.env, ...fonts } as Record<string, string> } : {}) });
   // What is still to be looked at, so that a run that is stopped can say so.

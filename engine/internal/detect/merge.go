@@ -28,9 +28,16 @@ func Merge(findings []Finding, root string) (*schema.Manifest, []Question, Propo
 		Name:    sanitizeServiceName(rootName(root)),
 	}
 	var questions []Question
+	var proposals Proposals
 
-	services, published := mergeServices(findings, &questions)
+	// The services are drafted from the application's own findings. Everything
+	// else still reads all of them: a host an example calls is worth a rule.
+	own, aside := setAsideExamples(findings)
+	services, published, silent, unapplied := mergeServices(own, &questions)
 	m.Services = services
+	proposals.Published = published
+	proposals.LeftOut = append(aside, silent...)
+	proposals.Unapplied = unapplied
 
 	// The checkout directory is whatever the developer happened to clone into,
 	// and it is often not the application's name at all. A framework backed
@@ -46,7 +53,6 @@ func Merge(findings []Finding, root string) (*schema.Manifest, []Question, Propo
 	// returned so af init can name them, because a manifest declaring an
 	// engine no provider serves is a manifest af up refuses, and af init
 	// promises the opposite.
-	proposals := Proposals{Published: published}
 	proposals.Datastores, m.Datastores = mergeDatastores(findings, hasPostgresFinding(findings))
 	m.Egress, proposals.Emulators = mergeEgress(findings, policy.ManifestScopes(m), m.Database.Provider)
 	m.Personas = defaultPersonas(findings)
@@ -115,6 +121,102 @@ type Proposals struct {
 	// Published are the services whose compose file runs an image this
 	// repository publishes, and which the draft builds from the checkout.
 	Published []PublishedImage
+	// LeftOut are the programs detection found and did not draft as services.
+	LeftOut []LeftOutService
+	// Unapplied says, one sentence each, which SQL migrations no service in the
+	// draft runs.
+	Unapplied []string
+}
+
+// LeftOutService is a program in the repository that the draft does not run.
+type LeftOutService struct {
+	Name string `json:"name"`
+	Dir  string `json:"dir"`
+	Why  string `json:"why"`
+}
+
+// Why a program was left out. The summary groups by these sentences.
+const (
+	leftOutExample = "in a folder for examples, docs or tests"
+	leftOutSilent  = "nothing in the code waits for requests"
+)
+
+// serviceKinds are the findings that become services.
+var serviceKinds = map[Kind]bool{
+	KindService: true, KindFramework: true, KindPort: true, KindCommand: true,
+	KindWorker: true, KindCron: true, KindMigration: true, KindBuild: true,
+}
+
+// setAsideExamples takes the examples, documentation and tests out of what the
+// services are drafted from, and names each one it took out.
+//
+// They were services of their own before, so a repository with an examples
+// folder was asked for the port of every example, and af up would have built
+// them all. A repository that holds nothing else keeps them: there the example
+// is the application.
+func setAsideExamples(findings []Finding) ([]Finding, []LeftOutService) {
+	where := func(f Finding) string {
+		if d := f.Extra["dir"]; d != "" {
+			return d
+		}
+		return f.Evidence
+	}
+	application := false
+	for _, f := range OfKind(findings, KindService) {
+		if !isExamplePath(where(f)) && f.Extra["listens"] != "no" {
+			application = true
+			break
+		}
+	}
+	if !application {
+		return findings, nil
+	}
+	own := make([]Finding, 0, len(findings))
+	var out []LeftOutService
+	seen := map[string]bool{}
+	for _, f := range findings {
+		if !serviceKinds[f.Kind] || !isExamplePath(where(f)) {
+			own = append(own, f)
+			continue
+		}
+		if key := f.Subject + "\x00" + f.Extra["dir"]; f.Kind == KindService && !seen[key] {
+			seen[key] = true
+			out = append(out, LeftOutService{Name: f.Subject, Dir: normalizeDir(f.Extra["dir"]), Why: leftOutExample})
+		}
+	}
+	return own, out
+}
+
+// leaveOutSilent takes out the Go programs that nothing can send a request to,
+// which are the repository's command line tools, and names each one.
+//
+// A program somebody declared elsewhere stays, because a Dockerfile, a compose
+// file or a Procfile says it runs. When every service is such a program they all stay: something has to be the
+// application, and the reader sees the list.
+func leaveOutSilent(byName map[string]*candidate, order []string) ([]string, []LeftOutService) {
+	silent := func(c *candidate) bool {
+		return c.silent && c.build == nil
+	}
+	others := false
+	for _, name := range order {
+		if c := byName[name]; len(c.declaredBy) > 0 && !silent(c) {
+			others = true
+			break
+		}
+	}
+	if !others {
+		return order, nil
+	}
+	kept := make([]string, 0, len(order))
+	var out []LeftOutService
+	for _, name := range order {
+		if c := byName[name]; silent(c) {
+			out = append(out, LeftOutService{Name: c.name, Dir: normalizeDir(c.dir), Why: leftOutSilent})
+			continue
+		}
+		kept = append(kept, name)
+	}
+	return kept, out
 }
 
 // hasPostgresFinding reports whether anything in the repository said Postgres.
@@ -168,13 +270,19 @@ type candidate struct {
 	// two commands of equal confidence in favour of the one the image runs.
 	cmdEvidence string
 	migrate     string
-	build       *schema.Build
-	schedule    string
-	cronPath    string
-	cronMethod  string
-	cronDir     string
-	dependsOn   []string
-	evidence    []string
+	// sqlDir is the folder a guessed psql command was made from, and sqlFiles
+	// how many files it holds. Both are empty for a migration tool.
+	sqlDir   string
+	sqlFiles string
+	// silent is a Go program in which nothing waits for requests.
+	silent     bool
+	build      *schema.Build
+	schedule   string
+	cronPath   string
+	cronMethod string
+	cronDir    string
+	dependsOn  []string
+	evidence   []string
 	// portConflicts records ports other analyzers proposed, which is what
 	// turns a disagreement into a question rather than a silent choice.
 	portConflicts map[int]string
@@ -201,7 +309,9 @@ type candidate struct {
 	publishedAsk bool
 }
 
-func mergeServices(findings []Finding, questions *[]Question) ([]schema.Service, []PublishedImage) {
+func mergeServices(findings []Finding, questions *[]Question) (
+	[]schema.Service, []PublishedImage, []LeftOutService, []string,
+) {
 	byName := map[string]*candidate{}
 	order := []string{}
 
@@ -233,6 +343,8 @@ func mergeServices(findings []Finding, questions *[]Question) ([]schema.Service,
 		switch f.Kind {
 		case KindService:
 			c := get(f.Subject)
+			// One source that says it runs is enough, whichever comes first.
+			c.silent = f.Extra["listens"] == "no" && (c.silent || len(c.declaredBy) == 0)
 			declare(c, f)
 			switch f.Value {
 			case "worker":
@@ -304,6 +416,9 @@ func mergeServices(findings []Finding, questions *[]Question) ([]schema.Service,
 			}
 			if c.migrate == "" {
 				c.migrate = f.Value
+				if f.Extra["tool"] == "sql" {
+					c.sqlDir, c.sqlFiles = f.Evidence, f.Extra["files"]
+				}
 			}
 
 		case KindBuild:
@@ -349,10 +464,11 @@ func mergeServices(findings []Finding, questions *[]Question) ([]schema.Service,
 
 	// Two sources describing one service are still one service.
 	order = coalesceServices(byName, order)
+	order, silent := leaveOutSilent(byName, order)
 
 	// A migration needs an owner with evidence, not the first service in a
 	// sorted list. An orphan with no unique local owner becomes a question.
-	reassignRepoWideMigration(byName, order, questions)
+	unapplied := reassignRepoWideMigration(byName, order, questions)
 
 	out := make([]schema.Service, 0, len(order))
 	var published []PublishedImage
@@ -474,7 +590,7 @@ func mergeServices(findings []Finding, questions *[]Question) ([]schema.Service,
 		}
 	}
 	assignCronTargets(out, byName, questions)
-	return out, published
+	return out, published, silent, unapplied
 }
 
 // assignCronTargets says which web service each platform cron calls.
@@ -832,7 +948,8 @@ func normalizeDir(dir string) string {
 
 // reassignRepoWideMigration transfers a migration only to a unique local
 // service. A command found elsewhere needs the user's explicit image choice.
-func reassignRepoWideMigration(byName map[string]*candidate, order []string, questions *[]Question) {
+func reassignRepoWideMigration(byName map[string]*candidate, order []string, questions *[]Question) []string {
+	var unapplied []string
 	for _, name := range order {
 		orphan := byName[name]
 		if orphan.migrate == "" || len(orphan.declaredBy) != 0 {
@@ -863,18 +980,46 @@ func reassignRepoWideMigration(byName map[string]*candidate, order []string, que
 				owners = append(owners, c)
 			}
 		}
-		if len(owners) == 1 {
+		switch {
+		case len(owners) == 1:
 			owners[0].migrate = orphan.migrate
-		} else {
+		case len(owners) == 0 && orphan.sqlDir != "" && normalizeDir(orphan.dir) != "":
+			// A guessed psql command names its files from the folder it was
+			// found in, and no service is built there, so no service could run
+			// it as written. Asking which one can had no right answer, and the
+			// question printed every file name.
+			unapplied = append(unapplied, fmt.Sprintf(
+				"%s holds %s numbered SQL files, and no service here runs them. A copy of a database "+
+					"already has their tables. An empty database does not, so set migrate on the service "+
+					"that applies them.", orphan.sqlDir, orphan.sqlFiles))
+		default:
 			*questions = append(*questions, Question{
 				ID: "migration." + name + ".service", Migration: orphan.migrate,
-				Prompt:  fmt.Sprintf("Which service image can run %s?", orphan.migrate),
+				Prompt:  fmt.Sprintf("Which service runs your database migrations (%s)?", ShortCommand(orphan.migrate)),
 				Options: append(options, "manual:configure"),
-				Why:     "The migration was found outside a unique service directory. Its image must contain the migration tool and files. Choose manual only if you will configure migrations separately before af up.",
+				Why:     "The service's image needs the migration tool and the migration files. Choose manual:configure to set this up yourself later.",
 			})
 		}
 		orphan.migrate = ""
 	}
+	return unapplied
+}
+
+// ShortCommand is a migration command as a sentence can carry it. The psql
+// command detection guesses names every file, which was 36 names long on the
+// first repository somebody complained about.
+func ShortCommand(command string) string {
+	words := strings.Fields(command)
+	var files []string
+	for i, w := range words {
+		if w == "-f" && i+1 < len(words) {
+			files = append(files, words[i+1])
+		}
+	}
+	if len(files) < 3 {
+		return command
+	}
+	return fmt.Sprintf("%s on %d files, %s to %s", words[0], len(files), files[0], files[len(files)-1])
 }
 
 // isSupabaseCLICommand reports whether a migration command runs the Supabase

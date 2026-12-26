@@ -137,21 +137,26 @@ func (o *Orchestrator) Explore(ctx context.Context, opts ExploreOptions) (*explo
 	return o.explored(ctx, out)
 }
 
-// explored decodes what was explored and says where the egress rules were in the way.
+// explored is how an exploration and an access probe are both read, and it says where
+// the egress rules were in the way. The secrets go before the addresses are shortened,
+// because a shortened one can hold half of a secret, and once more at the end, because
+// taking a part out can join one.
 func (o *Orchestrator) explored(ctx context.Context, out []byte) (*explore.Report, error) {
-	report, err := decodeExplorationReport(out)
-	if err == nil {
-		o.explainExplored(ctx, report)
-		for _, line := range slices.Concat(o.BrowserNotes(), o.BrowserUnwatched()) {
-			o.progress(line)
-		}
+	report, err := decodeExplorationReport(out, func(x explore.Exploration) explore.Exploration { return withoutSecrets(o, x) })
+	if err != nil {
+		return nil, err
 	}
-	return report, err
+	o.explainExplored(ctx, report)
+	report.Explorations = withoutSecrets(o, report.Explorations)
+	for _, line := range slices.Concat(o.BrowserNotes(), o.BrowserUnwatched()) {
+		o.progress(line)
+	}
+	return report, nil
 }
 
 // Decode one result at a time so a malformed neighbor cannot erase evidence
 // from goals that the browser really exercised.
-func decodeExplorationReport(out []byte) (*explore.Report, error) {
+func decodeExplorationReport(out []byte, first ...func(explore.Exploration) explore.Exploration) (*explore.Report, error) {
 	var doc resultDocument
 	if err := json.Unmarshal(out, &doc); err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFAGT003,
@@ -178,6 +183,9 @@ func decodeExplorationReport(out []byte) (*explore.Report, error) {
 			if err != nil {
 				x.Outcome.Detail = "The runner returned an unreadable exploration: " + err.Error()
 			}
+		}
+		for _, clean := range first {
+			x = clean(x)
 		}
 		// The same reduction the workflow results get: names only in a query,
 		// no fragment, and no value a sign in carried.
@@ -375,6 +383,7 @@ func (o *Orchestrator) runnerDocument(job jobDocument) ([]byte, error) {
 	// A model may read what a workflow shows, in a browser or in a terminal.
 	if len(job.Workflows) > 0 || len(job.Terminal) > 0 {
 		job.Secrets = o.opts.Redactor.Registered()
+		job.ShortSecrets = o.shortSecrets()
 	}
 	return json.Marshal(job)
 }
@@ -426,6 +435,10 @@ func (o *Orchestrator) runRunner(
 	}
 	defer closeGate()
 	job.Gate = gate
+	// Here, because every job goes through here, and before the document is
+	// written, because the document carries what is known.
+	o.learnSecrets(ctx, job.Personas)
+
 	body, err := o.runnerDocument(job)
 	if err != nil {
 		return nil, err
@@ -453,7 +466,7 @@ func (o *Orchestrator) runRunner(
 		// The runner produced nothing, which is the runner's own failure and
 		// not the application's. Its output is the only thing that explains it.
 		return nil, aferrors.Coded(aferrors.AFAGT003,
-			"detail", strings.TrimSpace(o.opts.Redactor.String(stderr.String())))
+			"detail", strings.TrimSpace(o.hide(stderr.String())))
 	}
 	o.browser.answered(job.Surface, gate != nil, stdout.Bytes())
 	return stdout.Bytes(), nil

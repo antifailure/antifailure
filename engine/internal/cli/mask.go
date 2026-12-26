@@ -511,6 +511,9 @@ func renderMaskPlan(env *Env, plan masking.Plan, rulesHash, source string) error
 			did := "COPIED UNCHANGED"
 			if a.Transform != "" {
 				did = "emptied by default (" + a.Transform + ")"
+				if a.Transform != "nullify" && !strings.HasPrefix(a.Transform, "empty_") {
+					did = "replaced by default (" + a.Transform + ")"
+				}
 			}
 			env.Out.Printf("  %s.%s  (%s)  %s\n",
 				a.Table, a.Column.Name, a.Column.Type, did)

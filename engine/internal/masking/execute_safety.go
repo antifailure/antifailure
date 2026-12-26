@@ -42,6 +42,7 @@ type foreignKey struct {
 	parentSchema, parentTable string
 	parentCols                []string
 	onUpdate, onDelete        string // pg_constraint confupdtype, confdeltype: a no action, r restrict, c cascade, n set null, d set default
+	notValid                  bool
 }
 
 func (f foreignKey) child() string  { return f.childSchema + "." + f.childTable }
@@ -58,7 +59,7 @@ func readForeignKeys(ctx context.Context, conn *pgx.Conn) ([]foreignKey, error) 
 		       (SELECT array_agg(a.attname ORDER BY k.ord)
 		          FROM unnest(con.confkey) WITH ORDINALITY k(attnum, ord)
 		          JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum),
-		       con.confupdtype::text, con.confdeltype::text
+		       con.confupdtype::text, con.confdeltype::text, NOT con.convalidated
 		FROM pg_constraint con
 		JOIN pg_class cc ON cc.oid = con.conrelid JOIN pg_namespace cn ON cn.oid = cc.relnamespace
 		JOIN pg_class pc ON pc.oid = con.confrelid JOIN pg_namespace pn ON pn.oid = pc.relnamespace
@@ -72,7 +73,7 @@ func readForeignKeys(ctx context.Context, conn *pgx.Conn) ([]foreignKey, error) 
 	for rows.Next() {
 		var f foreignKey
 		if err := rows.Scan(&f.name, &f.childSchema, &f.childTable, &f.childCols,
-			&f.parentSchema, &f.parentTable, &f.parentCols, &f.onUpdate, &f.onDelete); err != nil {
+			&f.parentSchema, &f.parentTable, &f.parentCols, &f.onUpdate, &f.onDelete, &f.notValid); err != nil {
 			return nil, fmt.Errorf("masking: reading the foreign keys: %s", sqlState(err))
 		}
 		out = append(out, f)

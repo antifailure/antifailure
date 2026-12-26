@@ -190,13 +190,9 @@ func (i *Injector) ensureNetemImage(ctx context.Context, f Fault, c Container) e
 	if err := airgap.CheckImage(airgap.SiteImagePull, netemHelperImage); err != nil {
 		return codedExec(f, c, pullRefusal(err.Error()))
 	}
-	rc, err := i.cli.ImagePull(ctx, netemHelperImage, client.ImagePullOptions{})
-	if err != nil {
+	if err := dockerutil.PullImage(ctx, i.cli, netemHelperImage, nil); err != nil {
 		return codedExec(f, c, pullRefusal(err.Error()))
 	}
-	// Drained before the pull counts as finished, for the reason every other
-	// pull in this repository drains it.
-	dockerutil.Discard(rc)
 	present, err = dockerutil.ImagePresent(ctx, i.cli, netemHelperImage)
 	if err != nil {
 		return codedExec(f, c, err.Error())

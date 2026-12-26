@@ -1246,6 +1246,13 @@
           "maxLength": 40,
           "description": "Runs the command inside this service's container instead of on the host, for a check that needs the toolchain the image was built with. Must name a web or worker service, because a cron has no container of its own to run anything in."
         },
+        "image": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "pattern": "^[a-z0-9][A-Za-z0-9._/:@-]*$",
+          "description": "Runs the command in a container of this image, such as python:3.13 or node:24, instead of on the machine that runs Antifailure. The container gets the files git tracks and the packages the lockfile names. It can reach the environment and its copy of the database. It cannot read any credential of the run. Not together with service or env."
+        },
         "timeout": {
           "type": "string",
           "maxLength": 16,
