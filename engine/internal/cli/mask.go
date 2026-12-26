@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/masking"
 	"github.com/antifailure/antifailure/engine/internal/verify"
 )
@@ -306,6 +307,17 @@ func writeMaskingRules(ctx context.Context, env *Env, branch string, force bool)
 	if _, statErr := os.Stat(path); statErr == nil && !force {
 		return nil, aferrors.Coded(aferrors.AFMSK012, "path", path)
 	}
+	manifestPath, err := manifest.Find(env.WorkDir)
+	if err != nil {
+		return nil, err
+	}
+	root := repoRoot(manifestPath)
+	// Before the database is opened, so that a refusal costs nothing.
+	if rel, relErr := filepath.Rel(root, path); relErr == nil {
+		if err := refuseUnplain(root, filepath.ToSlash(rel)); err != nil {
+			return nil, err
+		}
+	}
 	res, err := o.MaskDraft(ctx)
 	if err != nil {
 		return nil, err
@@ -316,11 +328,8 @@ func writeMaskingRules(ctx context.Context, env *Env, branch string, force bool)
 		columns += len(t.Columns)
 	}
 	body := masking.RulesFile(rules, res.Source, len(res.Tables), columns)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, fmt.Errorf("mask init: create %s: %w", filepath.Dir(path), err)
-	}
-	if err := writeAtomic(path, []byte(body), 0o644); err != nil {
-		return nil, err
+	if err := writePlain(root, path, []byte(body), 0o644, 0o755); err != nil {
+		return nil, fmt.Errorf("mask init: %w", err)
 	}
 	undecidedOut := undecidedEntries(res.Assignments, res.Refused)
 	return &maskingWritten{

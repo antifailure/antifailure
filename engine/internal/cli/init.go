@@ -2,8 +2,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -70,6 +72,11 @@ type initOptions struct {
 	quiet bool
 	// outcome, when set, receives what the draft found and decided.
 	outcome *initOutcome
+	// forAgent is a set up asked for through af mcp. It never opens the
+	// production database, and it takes answers only to the questions that
+	// detection asked. An agent changes anything else by editing the file, where
+	// a person can see the edit.
+	forAgent bool
 }
 
 // initOutcome is what a draft found and decided, for a caller that prints its
@@ -119,6 +126,8 @@ type InitReport struct {
 	CloudGaps []string `json:"cloud_gaps,omitempty"`
 	// Written is every file the command wrote, the manifest first.
 	Written []string `json:"written"`
+	// IgnoreChanged says that .gitignore was made or got a line for .antifailure/.
+	IgnoreChanged bool `json:"gitignore_changed"`
 	// Workflow says what happened to .github/workflows/antifailure.yml:
 	// written, unchanged, differs, or none when the checkout has no
 	// github.com remote.
@@ -258,9 +267,25 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 	if _, err := os.Stat(manifestPath); err == nil && !opts.force {
 		return aferrors.Coded(aferrors.AFMAN007, "path", manifestPath)
 	}
+	// Before the first write, so that a refusal leaves the checkout as it was.
+	if err := refuseUnplain(env.WorkDir, manifest.FileName, ".gitignore", stateReadme); err != nil {
+		return err
+	}
+	if githubRemote(env.WorkDir) {
+		if err := refuseUnplain(gitWorkTree(env.WorkDir), WorkflowPath); err != nil {
+			return err
+		}
+	}
+	// Opened as a root, so that a link in the checkout cannot put a file from
+	// outside into the draft.
+	checkout, err := os.OpenRoot(env.WorkDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = checkout.Close() }()
 
 	env.Out.Printf("Reading %s\n", env.WorkDir)
-	res, err := detect.Run(ctx, os.DirFS(env.WorkDir), env.WorkDir, detect.Options{Clock: env.Clock})
+	res, err := detect.Run(ctx, checkout.FS(), env.WorkDir, detect.Options{Clock: env.Clock})
 	if err != nil {
 		return err
 	}
@@ -328,7 +353,7 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 
 	// The draft is normalized and validated before it is written, so af init
 	// can never produce a file that af up then refuses.
-	migrateNotes := append(dropUnrunnableMigrations(os.DirFS(env.WorkDir), res.Draft), res.Unapplied...)
+	migrateNotes := append(dropUnrunnableMigrations(checkout.FS(), res.Draft), res.Unapplied...)
 	for _, n := range migrateNotes {
 		env.Out.Note(StyleWarn, n)
 	}
@@ -353,10 +378,11 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 			"detail", validationDetail(err))
 	}
 
-	if err := writeAtomic(manifestPath, body, 0o644); err != nil {
+	if err := writePlain(env.WorkDir, manifestPath, body, 0o644, 0o755); err != nil {
 		return err
 	}
-	if err := ensureStateIgnored(env.WorkDir); err != nil {
+	ignored, err := ensureStateIgnored(env.WorkDir)
+	if err != nil {
 		return err
 	}
 	if err := writeStateReadme(env.WorkDir); err != nil {
@@ -380,7 +406,7 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 		Withheld:         withheldServices(res.Findings),
 		LeftOut:          res.LeftOut,
 		Assumed:          assumed, Findings: len(res.Findings), Partial: res.Partial,
-		Written: []string{manifestPath}, Workflow: "none", NoTerminal: noTerminal,
+		Written: []string{manifestPath}, Workflow: "none", NoTerminal: noTerminal, IgnoreChanged: ignored,
 	}
 	var extra []initExtra
 	if onGitHub {
@@ -415,9 +441,12 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 	// told the two things that would change that.
 	// Masking rules are for the columns of a database, and a checks-only manifest
 	// has none, so the summary does not report a missing database source for it.
-	if res.Draft.ChecksOnly() {
+	switch {
+	case res.Draft.ChecksOnly():
 		report.MaskingRules = "not needed, because the manifest declares no database"
-	} else {
+	case opts.forAgent:
+		report.MaskingRules = "not written: run af mask init"
+	default:
 		report.MaskingRules, extra = initMaskingRules(ctx, env, res.Draft, extra)
 	}
 
@@ -681,13 +710,28 @@ func applyRemainingAnswers(res *detect.Result, opts initOptions) error {
 	// which id a repository with two bad answers is told about is a coin flip.
 	sort.Strings(ids)
 	for _, id := range ids {
-		if !applyAnswer(res.Draft, id, opts.answers[id]) {
+		if opts.forAgent || !applyAnswer(res.Draft, id, opts.answers[id]) {
 			return aferrors.Coded(aferrors.AFDET006,
 				"id", id,
-				"known", strings.Join(answerIDs(res.Draft), ", "))
+				"known", strings.Join(knownAnswers(res, opts), ", "))
 		}
 	}
 	return nil
+}
+
+// knownAnswers is the ids this run accepts.
+func knownAnswers(res *detect.Result, opts initOptions) []string {
+	if !opts.forAgent {
+		return answerIDs(res.Draft)
+	}
+	ids := []string{}
+	for _, q := range res.Questions {
+		ids = append(ids, q.ID)
+	}
+	if len(ids) == 0 {
+		return []string{"none, because nothing was asked"}
+	}
+	return ids
 }
 
 // ask prompts for one question on the terminal, and asks again until the answer
@@ -1327,50 +1371,24 @@ func noteBefore(body, key string, lines []string) string {
 	return body[:i] + note.String() + body[i+1:]
 }
 
-// writeAtomic writes through a temporary file and a rename, so an interrupted
-// write leaves the previous file rather than a truncated one.
-func writeAtomic(path string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".af-*")
-	if err != nil {
-		return fmt.Errorf("init: create a temporary file in %s: %w", dir, err)
-	}
-	tmpName := tmp.Name()
-	defer func() { _ = os.Remove(tmpName) }()
-
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("init: write %s: %w", tmpName, err)
-	}
-	if err := tmp.Chmod(perm); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("init: set permissions on %s: %w", tmpName, err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("init: close %s: %w", tmpName, err)
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return fmt.Errorf("init: replace %s: %w", path, err)
-	}
-	return nil
-}
-
 // ensureStateIgnored adds the state directory to .gitignore.
 //
 // The directory holds the journal and local handles. Committing it would put
 // one developer's environment identifiers into everyone else's checkout, and
 // the journal would then describe resources that do not exist on their machine.
-func ensureStateIgnored(root string) error {
+//
+// It returns whether it changed the file.
+func ensureStateIgnored(root string) (bool, error) {
 	path := filepath.Join(root, ".gitignore")
 	entry := state.DirName + "/"
 
-	existing, err := os.ReadFile(path) //nolint:gosec // the path is the repository we were pointed at
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("init: read %s: %w", path, err)
+	existing, err := readPlain(root, path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, fmt.Errorf("init: read %s: %w", path, err)
 	}
 	for _, l := range strings.Split(string(existing), "\n") {
 		if strings.TrimSpace(l) == entry || strings.TrimSpace(l) == state.DirName {
-			return nil
+			return false, nil
 		}
 	}
 	var b strings.Builder
@@ -1380,14 +1398,16 @@ func ensureStateIgnored(root string) error {
 	}
 	b.WriteString("\n# Antifailure local state: the journal and local handles. Never commit it.\n")
 	b.WriteString(entry + "\n")
-	return writeAtomic(path, []byte(b.String()), 0o644)
+	if err := writePlain(root, path, []byte(b.String()), 0o644, 0o755); err != nil {
+		return false, fmt.Errorf("init: %w", err)
+	}
+	return true, nil
 }
 
+// stateReadme is the note in the state directory, relative to the checkout.
+const stateReadme = state.DirName + "/README.md"
+
 func writeStateReadme(root string) error {
-	dir := filepath.Join(root, state.DirName)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("init: create %s: %w", dir, err)
-	}
 	readme := strings.TrimSpace(`
 This directory is local state, and it is not committed.
 
@@ -1403,7 +1423,7 @@ remove. If you delete it while an environment is running, run
 than reading the journal, so it can still find what the journal no longer
 names.
 `) + "\n"
-	return writeAtomic(filepath.Join(dir, "README.md"), []byte(readme), 0o600)
+	return writePlain(root, filepath.Join(root, state.DirName, "README.md"), []byte(readme), 0o600, 0o700)
 }
 
 var _ = sort.Strings

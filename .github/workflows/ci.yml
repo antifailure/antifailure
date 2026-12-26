@@ -787,6 +787,15 @@ jobs:
         # failed on the first line of the first real provider anybody wrote.
         run: go run ./tools/surfacecheck .
 
+      - name: People have no more to learn than before
+        # Counts the top level commands, the default agent tools, the required
+        # settings and the top level manifest blocks of the built program, and
+        # holds each to tools/docs/surface-limits.tsv. Only Vir may raise a
+        # limit. A change that raises one gets a warning here, on every run.
+        #
+        # It compares with main, which the full history above provides.
+        run: go run ./tools/surfacelimit .
+
       - name: Every extension point is implementable, consulted and filled
         # The same question as the step above, asked about the other surface,
         # and it ran nowhere until now. `just gate` has called `socketcheck`
