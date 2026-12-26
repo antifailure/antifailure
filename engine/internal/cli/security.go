@@ -123,9 +123,9 @@ func securityFindings(
 	// browser evidence is folded out of what exploration already captured.
 	//
 	// All three of these are sourced now, each honestly absent when its data is
-	// not present. Routes is sourced from the exploration the run observed:
+	// not present. Routes is sourced from what the browsers of the run reached:
 	// observedRoutes returns the routes the browser reached and nil when there
-	// was no exploration to read, which the injection family reads as
+	// no browser reached anything, which the injection family reads as
 	// UNAVAILABLE rather than as a clean pass. Observations are folded out of
 	// what the exploration recorded: the runner emits a structured per-persona
 	// reading for each object it reached across an ownership boundary, and
