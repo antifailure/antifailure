@@ -852,3 +852,600 @@ func (f *orchestratorFactory) sendLoad(ctx context.Context, req loadRequest) (lo
 	out.Mix, out.Refused = res, refused
 	return out, nil
 }
+
+// -----------------------------------------------------------------------
+// compare_load
+// -----------------------------------------------------------------------
+
+// The bounds for compare_load. Each costs wall clock time on two environments,
+// so the ceiling is lower than run_load_test's single-side limits.
+const (
+	maxCompareSeconds       = 300
+	maxCompareRounds        = 32
+	maxCompareWarmupSeconds = 60
+	maxCompareConcurrency   = 100
+)
+
+// sendLoadCompare runs a two-sided load comparison through the orchestrator.
+//
+// A function value so the tool can be built against a fake in tests. The real
+// one is the orchestrator, which is the same code path af load compare takes.
+type sendLoadCompare func(ctx context.Context, opts env.LoadCompareOptions) (*env.LoadCompareResult, error)
+
+// newCompareLoadTool builds compare_load.
+func newCompareLoadTool(p *Project, eng *Engine, compare sendLoadCompare) *Tool {
+	return &Tool{
+		Name:  "compare_load",
+		Title: "Compare your change's load performance with the base branch",
+		Description: "Start a second environment from the base branch, send both environments " +
+			"the same requests under the same seed, and report what got slower or faster. " +
+			"Both sides branch the same masked database snapshot, so a difference is a " +
+			"difference in the code, not in the data. It takes many minutes and returns a " +
+			"run_id at once. Poll it with get_rehearsal_run, or stop it with " +
+			"cancel_rehearsal_run. " +
+			"The base environment is always deleted at the end unless keep is true. " +
+			"Your own environment keeps running. " +
+			"The result reports each side's per-route p95 latency and error counts; " +
+			"more rounds or a longer duration_seconds reduces measurement noise, and " +
+			"af load compare -o json has the full per-round margin of error. " +
+			"Use run_load_test to measure the candidate alone. Use compare_load when you " +
+			"need to know whether this change is slower than the branch it replaces.",
+		Input: &Schema{
+			Type:     "object",
+			Required: []string{"project_id"},
+			Properties: map[string]*Schema{
+				"project_id":      projectIDSchema(),
+				"idempotency_key": idempotencyKeySchema(),
+				"baseline_ref": gitRefSchema(
+					"Optional. The git ref to compare against. Without it, " +
+						"load.comparison.base_ref in antifailure.yaml decides, " +
+						"or the merge base of the current branch."),
+				"duration_seconds": {
+					Type:    "integer",
+					HasMin:  true,
+					Minimum: 1,
+					HasMax:  true,
+					Maximum: maxCompareSeconds,
+					Description: "Optional. How long to send traffic to each side, total. Without it, " +
+						"load.duration in antifailure.yaml decides, or 30 seconds. The same " +
+						"duration is used on both sides.",
+				},
+				"scale": {
+					Type:    "number",
+					HasMin:  true,
+					Minimum: 0.01,
+					HasMax:  true,
+					Maximum: maxLoadScale,
+					Description: "Optional. Multiplier on production's request rate. 1.0 is production's " +
+						"rate. Without it, load.scale in antifailure.yaml decides. The same " +
+						"scale is used on both sides.",
+				},
+				"rounds": {
+					Type:    "integer",
+					HasMin:  true,
+					Minimum: 1,
+					HasMax:  true,
+					Maximum: maxCompareRounds,
+					Description: "Optional. How many interleaved rounds each side is sent. Default 16. " +
+						"More rounds make the margin of error smaller. 1 measures each side once, " +
+						"base branch first, which is the least reliable mode.",
+				},
+				"warmup_seconds": {
+					Type:    "integer",
+					HasMin:  true,
+					Minimum: 0,
+					HasMax:  true,
+					Maximum: maxCompareWarmupSeconds,
+					Description: "Optional. Seconds of warm-up traffic sent to each side and not counted. " +
+						"Default 5. 0 turns it off and includes the first request of every route, " +
+						"which opens a connection and fills a cache.",
+				},
+				"sql": {
+					Type: "boolean",
+					Description: "Optional. Compare the concurrent SQL workload from load.sql instead of " +
+						"the HTTP mix. The project must declare a load.sql block.",
+				},
+				"concurrency": {
+					Type:    "integer",
+					HasMin:  true,
+					Minimum: 1,
+					HasMax:  true,
+					Maximum: maxCompareConcurrency,
+					Description: "Optional. How many SQL clients each side runs at once. For sql only. " +
+						"Without it, load.sql.clients decides.",
+				},
+				"transactions_per_client": {
+					Type:    "integer",
+					HasMin:  true,
+					Minimum: 1,
+					HasMax:  true,
+					Maximum: 100000,
+					Description: "Optional. Transactions each client runs, split across rounds. For sql only. " +
+						"Without it, load.sql.transactions decides.",
+				},
+				"think_time_ms": {
+					Type:    "integer",
+					HasMin:  true,
+					Minimum: 0,
+					HasMax:  true,
+					Maximum: 60000,
+					Description: "Optional. Milliseconds a SQL client waits between transactions. For sql only. " +
+						"Without it, load.sql.think_time decides.",
+				},
+				"seed": {
+					Type:    "integer",
+					HasMin:  true,
+					Minimum: 0,
+					HasMax:  true,
+					Maximum: 2147483647,
+					Description: "Optional. Seed for the request order. Both sides use the same one, so each " +
+						"round sends the same sequence to both. Use the same seed to repeat a run.",
+				},
+				"keep": {
+					Type: "boolean",
+					Description: "Optional. Keep the base environment running after the comparison, so you " +
+						"can inspect a difference by hand. If it stays up, the result names it and " +
+						"gives the command to remove it.",
+				},
+				"hypothesis": {
+					Type:      "string",
+					MaxLength: 2000,
+					Description: "Optional. What you expect this comparison to show, in your own words. " +
+						"Saved with the run. Does not change what is sent or measured.",
+				},
+			},
+		},
+		Handler: func(_ context.Context, call *Call, args map[string]any) (any, *Fault) {
+			if fault := p.checkAssertion(args); fault != nil {
+				return nil, fault
+			}
+
+			// Refuse before submission when the manifest makes the outcome
+			// knowable: a SQL comparison with no load.sql block is a question
+			// with no answer, and failing it eight minutes in is worse than
+			// failing it now.
+			sql, _ := args["sql"].(bool)
+			if sql && (p.Manifest.Load == nil || p.Manifest.Load.SQL == nil) {
+				return nil, &Fault{
+					Code: FaultSafetyUnavailable,
+					Detail: "sql is true and this project declares no load.sql block, so there " +
+						"is no SQL workload to compare on either side. Add a load.sql block to " +
+						"antifailure.yaml, or drop sql to compare the HTTP mix.",
+				}
+			}
+
+			baseRef, _ := args["baseline_ref"].(string)
+			hypothesis, _ := args["hypothesis"].(string)
+			keep, _ := args["keep"].(bool)
+
+			return eng.Submit(call, "compare_load", args,
+				func(ctx context.Context, runID string) (string, *ResultBody, *Fault) {
+					return runLoadCompare(ctx, p, eng, compare, runID, args, baseRef, hypothesis, keep, sql)
+				})
+		},
+	}
+}
+
+func runLoadCompare(
+	ctx context.Context, p *Project, eng *Engine, compare sendLoadCompare,
+	runID string, args map[string]any, baseRef, hypothesis string, keep, sql bool,
+) (string, *ResultBody, *Fault) {
+	if eng.Cancelled(ctx, runID) {
+		return "", nil, faultf(FaultRunNotCancellable, "This run was cancelled before it started.")
+	}
+
+	opts := buildLoadCompareOptions(args, baseRef, keep, sql, func(line string) {
+		eng.Phase(ctx, runID, line)
+	})
+
+	eng.Phase(ctx, runID, "bringing this build up and starting the base branch beside it")
+
+	res, err := compare(ctx, opts)
+	if err != nil {
+		detail := "The comparison could not complete, so it says nothing about how the " +
+			"change performs. It needs a second environment, so the most common causes " +
+			"are: the base ref does not exist in this checkout, there is not enough room " +
+			"for a second environment, or the base branch would not come up."
+		return "", nil, &Fault{
+			Code:      FaultSafetyUnavailable,
+			Detail:    detail,
+			Retryable: true,
+			wrapped:   err,
+		}
+	}
+	if res == nil {
+		return "", nil, &Fault{
+			Code:      FaultSafetyUnavailable,
+			Detail:    "The comparison returned no result, so it says nothing about the change.",
+			Retryable: true,
+		}
+	}
+
+	eng.Phase(ctx, runID, "ranking what the comparison showed")
+
+	body := &ResultBody{
+		Metrics:  loadCompareMetrics(res),
+		Evidence: loadCompareEvidence(res),
+		Detail:   describeLoadCompare(res),
+	}
+	native := loadCompareVerdict(res)
+	body.Summary = loadCompareSummary(res, native, hypothesis)
+	return native, body, nil
+}
+
+// buildLoadCompareOptions translates validated call arguments into the options
+// env.LoadCompare takes.
+//
+// Duration, scale and the SQL knobs are passed as typed values only when the
+// caller provided them. Zero means "not set", which is the same distinction
+// the command line makes with cobra's Changed flag, and for the same reason:
+// a default passed down as a choice silently shadows the manifest's own value.
+func buildLoadCompareOptions(
+	args map[string]any, baseRef string, keep, sql bool,
+	progress func(string),
+) env.LoadCompareOptions {
+	opts := env.LoadCompareOptions{
+		BaseRef:  baseRef,
+		Keep:     keep,
+		SQL:      sql,
+		Progress: progress,
+	}
+
+	if raw, present := args["duration_seconds"]; present {
+		if n, err := toInt(raw); err == nil {
+			opts.Duration = time.Duration(n) * time.Second
+		}
+	}
+	if raw, present := args["scale"]; present {
+		if f, err := toFloat(raw); err == nil {
+			opts.Scale = f
+		}
+	}
+	if raw, present := args["rounds"]; present {
+		if n, err := toInt(raw); err == nil {
+			opts.Rounds = n
+		}
+	}
+	if raw, present := args["warmup_seconds"]; present {
+		n, err := toInt(raw)
+		if err == nil {
+			if n == 0 {
+				opts.NoWarmup = true
+			} else {
+				opts.Warmup = time.Duration(n) * time.Second
+			}
+		}
+	}
+	if raw, present := args["seed"]; present {
+		if n, err := toInt(raw); err == nil {
+			opts.Seed = int64(n)
+		}
+	}
+	if raw, present := args["concurrency"]; present {
+		if n, err := toInt(raw); err == nil {
+			opts.Clients = n
+		}
+	}
+	if raw, present := args["transactions_per_client"]; present {
+		if n, err := toInt(raw); err == nil {
+			opts.Transactions = n
+		}
+	}
+	if raw, present := args["think_time_ms"]; present {
+		if n, err := toInt(raw); err == nil {
+			opts.ThinkTime = time.Duration(n) * time.Millisecond
+		}
+	}
+	return opts
+}
+
+// loadCompareVerdict maps the comparison result onto the engine's verdict
+// vocabulary.
+//
+// A comparison with no result on either side is INCONCLUSIVE: nothing was
+// measured, so this says nothing about the change. A comparison that completed
+// on both sides is PASS; declared comparison thresholds are not evaluated here.
+func loadCompareVerdict(res *env.LoadCompareResult) string {
+	if res.SQL {
+		if res.BaselineSQL == nil || res.CandidateSQL == nil {
+			return report.VerdictUnverified
+		}
+	} else {
+		if res.Baseline == nil || res.Candidate == nil {
+			return report.VerdictUnverified
+		}
+	}
+	return report.VerdictPass
+}
+
+// loadCompareMetrics surfaces the numbers a caller can branch on without
+// parsing the full detail document.
+func loadCompareMetrics(res *env.LoadCompareResult) []Metric {
+	metrics := []Metric{
+		{Name: "rounds_completed", Value: float64(res.Rounds), Unit: "rounds"},
+		{Name: "baseline_torn_down", Value: boolMetric(res.BaselineTornDown), Unit: "bool"},
+	}
+	if !res.SQL && res.Baseline != nil && res.Candidate != nil {
+		metrics = append(metrics,
+			Metric{Name: "baseline_p95_ms", Value: res.Baseline.Overall.P95Ms, Unit: "ms"},
+			Metric{Name: "candidate_p95_ms", Value: res.Candidate.Overall.P95Ms, Unit: "ms"},
+			Metric{Name: "baseline_error_rate", Value: res.Baseline.ErrorRate, Unit: "ratio"},
+			Metric{Name: "candidate_error_rate", Value: res.Candidate.ErrorRate, Unit: "ratio"},
+		)
+	}
+	if res.SQL && res.BaselineSQL != nil && res.CandidateSQL != nil {
+		metrics = append(metrics,
+			Metric{Name: "baseline_tps", Value: res.BaselineSQL.TPS, Unit: "tps"},
+			Metric{Name: "candidate_tps", Value: res.CandidateSQL.TPS, Unit: "tps"},
+		)
+	}
+	return metrics
+}
+
+func boolMetric(v bool) float64 {
+	if v {
+		return 1
+	}
+	return 0
+}
+
+// loadCompareEvidence points at where the full measurement lives.
+func loadCompareEvidence(res *env.LoadCompareResult) []Evidence {
+	cmd := "af load compare -o json"
+	if res.SQL {
+		cmd = "af load compare --sql -o json"
+	}
+	out := []Evidence{{
+		URI:  "af://load/compare",
+		Kind: "command",
+		Note: "Run " + cmd + " for the full per route measurement, the per round results " +
+			"and the resolution band this result truncated.",
+	}}
+	if !res.BaselineTornDown && res.BaselineBranch != "" {
+		if branch, ok := safeIdentifier(res.BaselineBranch); ok {
+			out = append(out, Evidence{
+				URI:  "af://environment/" + branch,
+				Kind: "leaked_environment",
+				Note: "The base environment may still be running. Remove it with: " +
+					"af down --branch " + branch,
+			})
+		}
+	}
+	return out
+}
+
+// loadCompareDoc is the compare_load detail document.
+type loadCompareDoc struct {
+	// BaselineRef and CandidateRef are the two revisions compared.
+	BaselineRef  string `json:"baseline_ref,omitempty"`
+	CandidateRef string `json:"candidate_ref,omitempty"`
+	// BaselineHow says how the base ref was resolved: merge base, tag, etc.
+	BaselineHow string `json:"baseline_how,omitempty"`
+	// Axis is what differed: "revision", "image" or "both".
+	Axis string `json:"axis,omitempty"`
+	// Golden names the one database version both sides branched.
+	Golden           string `json:"golden,omitempty"`
+	BaselineTornDown bool   `json:"baseline_environment_removed"`
+	BaselineBranch   string `json:"baseline_branch,omitempty"`
+	// Rounds and RoundDuration say how the comparison was sent.
+	Rounds        int    `json:"rounds"`
+	RoundDuration string `json:"round_duration,omitempty"`
+	Warmup        string `json:"warmup,omitempty"`
+	// SQL says whether the SQL workload was compared rather than the HTTP mix.
+	SQL bool `json:"sql"`
+	// Baseline and Candidate are the per side HTTP summaries. Absent for SQL.
+	Baseline  *loadCompareSideDoc `json:"baseline,omitempty"`
+	Candidate *loadCompareSideDoc `json:"candidate,omitempty"`
+	// BaselineSQL and CandidateSQL are the per side SQL summaries. Absent for HTTP.
+	BaselineSQL  *loadCompareSQLSummaryDoc `json:"baseline_sql,omitempty"`
+	CandidateSQL *loadCompareSQLSummaryDoc `json:"candidate_sql,omitempty"`
+	// RefusedBaseline and RefusedCandidate list routes each side declined.
+	RefusedBaseline  []string `json:"refused_baseline,omitempty"`
+	RefusedCandidate []string `json:"refused_candidate,omitempty"`
+	// Notes are what the comparison could not control.
+	Notes     []string `json:"notes,omitempty"`
+	Truncated bool     `json:"routes_truncated"`
+}
+
+type loadCompareSideDoc struct {
+	Sent      int                   `json:"requests_sent"`
+	Rate      float64               `json:"achieved_rate_per_second"`
+	ErrorRate float64               `json:"error_rate"`
+	Overall   *latencyDoc           `json:"overall_latency,omitempty"`
+	Routes    []loadRouteCompareDoc `json:"routes"`
+	Total     int                   `json:"routes_total"`
+}
+
+type loadRouteCompareDoc struct {
+	Route  string  `json:"route"`
+	Sent   int     `json:"sent"`
+	Errors int     `json:"errors"`
+	P95Ms  float64 `json:"p95_ms,omitempty"`
+	// BaselineP95Ms is the baseline's p95 for this route, present only on the
+	// candidate side where load.Result carries both via HasBaseline.
+	BaselineP95Ms float64 `json:"baseline_p95_ms,omitempty"`
+	HasBaseline   bool    `json:"has_baseline"`
+}
+
+type loadCompareSQLSummaryDoc struct {
+	TransactionsPerSecond float64 `json:"transactions_per_second"`
+	ErrorRate             float64 `json:"error_rate"`
+	ClientsStopped        int     `json:"clients_stopped"`
+}
+
+func describeLoadCompare(res *env.LoadCompareResult) *loadCompareDoc {
+	doc := &loadCompareDoc{
+		BaselineRef:      neutralize(res.Rev, 64),
+		CandidateRef:     neutralize(res.CandidateRev, 64),
+		BaselineHow:      safeProse(res.How, 200),
+		Axis:             string(res.Axis),
+		BaselineTornDown: res.BaselineTornDown,
+		BaselineBranch:   neutralize(res.BaselineBranch, 128),
+		Rounds:           res.Rounds,
+		SQL:              res.SQL,
+	}
+	if golden, ok := safeIdentifier(res.Golden); res.Golden != "" && ok {
+		doc.Golden = golden
+	}
+	if res.RoundDuration > 0 {
+		doc.RoundDuration = res.RoundDuration.String()
+	}
+	if res.Warmup > 0 {
+		doc.Warmup = res.Warmup.String()
+	}
+
+	if !res.SQL {
+		if res.Baseline != nil {
+			doc.Baseline = describeLoadSide(res.Baseline)
+		}
+		if res.Candidate != nil {
+			doc.Candidate = describeLoadSide(res.Candidate)
+		}
+		if res.Baseline != nil && res.Candidate != nil {
+			doc.Truncated = len(res.Baseline.Routes) > maxRoutesReported ||
+				len(res.Candidate.Routes) > maxRoutesReported
+		}
+	} else {
+		if res.BaselineSQL != nil {
+			doc.BaselineSQL = &loadCompareSQLSummaryDoc{
+				TransactionsPerSecond: res.BaselineSQL.TPS,
+				ErrorRate:             res.BaselineSQL.ErrorRate,
+				ClientsStopped:        res.BaselineSQL.ClientsStopped,
+			}
+		}
+		if res.CandidateSQL != nil {
+			doc.CandidateSQL = &loadCompareSQLSummaryDoc{
+				TransactionsPerSecond: res.CandidateSQL.TPS,
+				ErrorRate:             res.CandidateSQL.ErrorRate,
+				ClientsStopped:        res.CandidateSQL.ClientsStopped,
+			}
+		}
+	}
+
+	for i, r := range res.RefusedBaseline {
+		if i >= maxRoutesReported {
+			break
+		}
+		doc.RefusedBaseline = append(doc.RefusedBaseline, neutralize(r.String(), 200))
+	}
+	for i, r := range res.RefusedCandidate {
+		if i >= maxRoutesReported {
+			break
+		}
+		doc.RefusedCandidate = append(doc.RefusedCandidate, neutralize(r.String(), 200))
+	}
+	for _, n := range res.Notes {
+		doc.Notes = append(doc.Notes, safeProse(n, 400))
+	}
+	return doc
+}
+
+func describeLoadSide(r *load.Result) *loadCompareSideDoc {
+	doc := &loadCompareSideDoc{
+		Sent:      r.Sent,
+		Rate:      r.Rate,
+		ErrorRate: r.ErrorRate,
+		Overall:   latency(r.Overall),
+		Total:     len(r.Routes),
+	}
+	routes := r.Routes
+	if len(routes) > maxRoutesReported {
+		routes = routes[:maxRoutesReported]
+	}
+	for _, rr := range routes {
+		doc.Routes = append(doc.Routes, loadRouteCompareDoc{
+			Route:         neutralize(rr.Route, 200),
+			Sent:          rr.Sent,
+			Errors:        rr.Errors,
+			P95Ms:         rr.Latency.P95Ms,
+			BaselineP95Ms: rr.BaselineP95Ms,
+			HasBaseline:   rr.HasBaseline,
+		})
+	}
+	if doc.Routes == nil {
+		doc.Routes = []loadRouteCompareDoc{}
+	}
+	return doc
+}
+
+// shortRef truncates a git ref to 12 characters for a summary line.
+// An empty ref is replaced with "this build".
+func shortRef(rev string) string {
+	if rev == "" {
+		return "this build"
+	}
+	if len(rev) > 12 {
+		return rev[:12]
+	}
+	return rev
+}
+
+func loadCompareSummary(res *env.LoadCompareResult, native, hypothesis string) string {
+	var b strings.Builder
+
+	fmt.Fprintf(&b, "Compared %s against %s",
+		shortRef(res.CandidateRev), shortRef(res.Rev))
+	if res.How != "" {
+		fmt.Fprintf(&b, " (%s)", res.How)
+	}
+	if res.Golden != "" {
+		fmt.Fprintf(&b, ", both branching golden %s", shortRef(res.Golden))
+	}
+	b.WriteString(". ")
+
+	switch {
+	case native == report.VerdictUnverified:
+		b.WriteString("The comparison did not produce results on both sides, so it says nothing " +
+			"about how the change performs. ")
+	case res.SQL:
+		if res.BaselineSQL != nil && res.CandidateSQL != nil {
+			fmt.Fprintf(&b,
+				"SQL workload: baseline %.1f tps, candidate %.1f tps. ",
+				res.BaselineSQL.TPS,
+				res.CandidateSQL.TPS)
+		}
+	default:
+		if res.Baseline != nil && res.Candidate != nil {
+			fmt.Fprintf(&b,
+				"HTTP mix: baseline p95 %.0fms, candidate p95 %.0fms; "+
+					"baseline error rate %.1f%%, candidate %.1f%%. ",
+				res.Baseline.Overall.P95Ms, res.Candidate.Overall.P95Ms,
+				res.Baseline.ErrorRate*100, res.Candidate.ErrorRate*100)
+		}
+	}
+
+	if res.Rounds > 1 {
+		fmt.Fprintf(&b, "Run in %d interleaved %s of %s each. ",
+			res.Rounds, plural(res.Rounds, "round", "rounds"), res.RoundDuration)
+	}
+
+	if native != report.VerdictUnverified {
+		b.WriteString("Comparison thresholds were not evaluated here; run af load compare to judge them. ")
+	}
+
+	if !res.BaselineTornDown && res.BaselineBranch != "" {
+		b.WriteString("The base environment may still be running and is named in the evidence. ")
+	}
+
+	if hypothesis != "" {
+		fmt.Fprintf(&b, "Your stated hypothesis, unevaluated: %q.",
+			neutralize(hypothesis, 500))
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// sendLoadCompare runs a comparison through the orchestrator.
+//
+// Keep is wired through so a caller who wants to inspect a difference by hand
+// can keep the base environment running, unlike compareReleases which always
+// tears it down. The base environment is ephemeral in either case, so the
+// reaper collects it if the process is killed before the defer runs.
+func (f *orchestratorFactory) sendLoadCompare(
+	ctx context.Context, opts env.LoadCompareOptions,
+) (*env.LoadCompareResult, error) {
+	o, err := f.build()
+	if err != nil {
+		return nil, err
+	}
+	return o.LoadCompare(ctx, opts)
+}

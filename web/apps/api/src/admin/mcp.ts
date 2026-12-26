@@ -394,6 +394,17 @@ export const MCP_TOOLS: readonly McpToolFact[] = [
     servedBy: 'engine/internal/mcp/tools_load.go:newRunLoadTestTool',
   },
   {
+    name: 'compare_load',
+    does:
+      'Starts a second environment from the base branch, sends both the same requests under ' +
+      'the same seed, and reports what got slower or faster. Both sides branch the same masked ' +
+      'database snapshot.',
+    refuses:
+      'It cannot send a route that antifailure.yaml does not list as safe, or change a limit. ' +
+      'The base environment is always deleted unless keep is explicitly set.',
+    servedBy: 'engine/internal/mcp/tools_load.go:newCompareLoadTool',
+  },
+  {
     name: 'run_sql_workload',
     does:
       'Runs many clients at once against the branch\'s database and reports transactions per ' +

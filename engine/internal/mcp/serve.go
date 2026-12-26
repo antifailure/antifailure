@@ -137,6 +137,7 @@ func Serve(ctx context.Context, cfg Config) error {
 	server.Register(newInspectEgressTool(project, orch.observe))
 	server.Register(newRehearseMigrationTool(project, engine, orch.rehearse))
 	server.Register(newRunLoadTestTool(project, engine, orch.sendLoad))
+	server.Register(newCompareLoadTool(project, engine, orch.sendLoadCompare))
 	server.Register(newRunSQLWorkloadTool(project, engine, orch.sendSQLWorkload))
 	server.Register(newInjectFaultsTool(project, engine, orch.runChaos))
 	server.Register(newRunWorkflowsTool(project, engine, orch.driveWorkflows))
