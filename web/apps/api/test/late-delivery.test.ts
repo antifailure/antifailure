@@ -708,6 +708,39 @@ describe('GitHub events that arrive late', {
     })
   }
 
+  for (const first of ['ours', 'the fork']) {
+    test(`Re-run on our old check, after GitHub failed while the new one was made, starts ours again: ${first} opened first`, async () => {
+      const commit = sha()
+      const ours = opened({ sha: commit })
+      const theirs = fork({ sha: commit })
+      for (const pr of first === 'ours' ? [ours, theirs] : [theirs, ours]) {
+        await heard('pull_request', event('opened', pr))
+        h.clock.advance(1000)
+      }
+      const strangers = await failedRun(theirs)
+      const started = await failedRun(ours)
+      const old = rerun(commit)
+      old.check_run.id = Number((await checkOn(ours.number)).check)
+
+      hub.intercept = (method, path, res) => {
+        if (method !== 'POST' || !path.endsWith('/check-runs')) return false
+        res.writeHead(503).end('unavailable')
+        return true
+      }
+      await hub.emit('check_run', old)
+      hub.intercept = null
+      // Ours has no check of its own now, and the pull request still shows the old one.
+      assert.equal((await checkOn(ours.number)).check, null)
+      assert.notEqual((await checkOn(theirs.number)).check, null)
+      assert.deepEqual([(await checkOn(ours.number)).attempt, started.run_attempt], [2, 2])
+
+      started.status = 'completed'
+      await heard('check_run', old)
+      assert.deepEqual([(await checkOn(ours.number)).attempt, started.run_attempt], [3, 3])
+      assert.deepEqual([(await checkOn(theirs.number)).attempt, (await checkOn(theirs.number)).state, strangers.run_attempt], [1, 'failed', 1])
+    })
+  }
+
   test('Re-run all on a commit of ours and of an approved fork starts ours, and leaves the other as it is', async () => {
     const commit = sha()
     const theirs = fork({ sha: commit })

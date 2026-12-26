@@ -1526,7 +1526,9 @@ async function rerequestedCheck(
       JOIN pull_requests p ON p.id = g.pull_request_id
       JOIN repositories r ON r.id = p.repository_id
       WHERE r.full_name = ${repository} AND g.head_sha = ${headSha}
-      ORDER BY (g.check_run_id = ${checkRunId}::bigint) DESC NULLS LAST,
+      -- A check id can be missing on either side, and then it says nothing. Left as
+      -- null it would sort behind the false of a fork that has one.
+      ORDER BY coalesce(g.check_run_id = ${checkRunId}::bigint, false) DESC,
                (NOT p.from_fork OR p.approved_sha IS NOT DISTINCT FROM g.head_sha) DESC,
                (p.state = 'open' AND p.head_sha = g.head_sha) DESC,
                p.from_fork, g.queued_at DESC
