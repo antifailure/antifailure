@@ -312,6 +312,7 @@ func anyObserved(visits []coverage.Visit) bool {
 func attachCoverage(e *Env, m *schema.Manifest, run *report.Run, since time.Time, gate report.Policy) {
 	run.Coverage = buildCoverage(e, m, run, since, "ci")
 	run.Findings = append(run.Findings, report.CoverageFindings(run.Coverage, gate)...)
+	run.Unfinished = append(run.Unfinished, report.CoverageUnfinished(run.Coverage, gate)...)
 }
 
 // testCoverage is the coverage af test reports. It is built from the workflow
