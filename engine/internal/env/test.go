@@ -367,6 +367,9 @@ type jobDocument struct {
 	// runnerDocument, and only for a job whose pages a model may read. The
 	// document travels on standard input and is written nowhere.
 	Secrets []string `json:"secrets,omitempty"`
+	// ShortSecrets are the ones that are hidden only where they stand by
+	// themselves, because they are short enough to be a part of a word.
+	ShortSecrets []string `json:"short_secrets,omitempty"`
 }
 
 type workflowDoc struct {
@@ -660,7 +663,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		_ = rec.Run("interface", func() error {
 			ui, findings, uErr := o.InspectInterface(ctx, opts)
 			if uErr != nil {
-				report.Notes = append(report.Notes, uiinspect.NotInspected(ui)+o.opts.Redactor.String(uErr.Error()))
+				report.Notes = append(report.Notes, uiinspect.NotInspected(ui)+o.hide(uErr.Error()))
 			}
 			report.UI, report.UIFindings = ui, findings
 			return uErr
@@ -701,7 +704,7 @@ func (o *Orchestrator) invariantResults(ctx context.Context) []InvariantResult {
 			invs = append(invs, InvariantResult{
 				Name:        inv.Name,
 				Description: inv.Description,
-				Error:       o.opts.Redactor.String(invErr.Error()),
+				Error:       o.hide(invErr.Error()),
 			})
 		}
 	}
@@ -815,7 +818,7 @@ func (o *Orchestrator) markEvidenceUnchecked(report *TestReport, cause string) {
 		"If the log is too large to read (the limit is 64 MiB), repeat the run with a shorter load "+
 		"duration or fewer workflows; otherwise check that the egress sidecar is running with af doctor.", cause)
 	if o.opts.Redactor != nil {
-		note = o.opts.Redactor.String(note)
+		note = o.hide(note)
 	}
 	report.Notes = append(report.Notes, note)
 }
@@ -1035,8 +1038,15 @@ func (o *Orchestrator) driveRunner(ctx context.Context, job runnerJob) (*TestRep
 		return nil, err
 	}
 	report.Duration = o.opts.Clock.Since(started)
-	o.explainRefusals(ctx, job.EnvID, report)
+	o.explainAndHide(ctx, job.EnvID, report)
 	return report, nil
+}
+
+// explainAndHide takes the secrets out last, because what was refused is named by its
+// address, and a secret can be in one.
+func (o *Orchestrator) explainAndHide(ctx context.Context, envID string, report *TestReport) {
+	o.explainRefusals(ctx, envID, report)
+	report.Results = withoutSecrets(o, report.Results)
 }
 
 // decodeTestReport reads the runner's result document. Every address the report

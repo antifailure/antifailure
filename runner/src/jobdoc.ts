@@ -102,6 +102,9 @@ export interface JobDocument {
    *  are here so that the runner can keep them out of what it sends to a model,
    *  and are used for nothing else. */
   readonly secrets?: readonly string[] | null;
+  /** short_secrets are hidden only where they stand by themselves, because they
+   *  are short enough to be a part of an ordinary word. */
+  readonly short_secrets?: readonly string[] | null;
 }
 
 /** The device and application a mobile run drives.
