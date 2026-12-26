@@ -42,26 +42,35 @@ const MOST = 64 * 1024 * 1024;
 
 export class Kept {
   readonly #files = new Map<string, File & { readonly until: number }>();
+  readonly #asking = new Set<string>();
   #size = 0;
   /** get is the file at an address, while it may be given again. */
   get(url: string): File | undefined {
     const had = this.#files.get(url);
     return had && Date.now() < had.until ? had : undefined;
   }
-  /** take keeps what a request brought. It is asked when all of it has arrived, because
-   *  a file that was cut off begins like a whole one. */
+  /** take keeps the file of a request that has arrived in full. It asks for the file once
+   *  more, because what the browser tells of a script or a style is its text and not
+   *  its bytes: another encoding is lost, and so is a mark at its start. It can also be
+   *  empty without an error. When that fails nothing is kept, and the next window tries. */
   async take(r: Request): Promise<void> {
-    if (!isFile(r) || this.get(r.url())) return;
-    const got = await r.response(); if (!got) return;
-    const headers = await got.headersArray(); const ms = keepsFor(got.status(), headers);
-    if (ms > 0) this.add(r.url(), headers, await got.body(), ms);
+    const url = r.url(); if (!isFile(r) || this.get(url)) return;
+    const seen = await r.response(); if (!seen || keepsFor(seen.status(), await seen.headersArray()) <= 0) return;
+    if (this.#asking.has(url) || this.get(url)) return;
+    this.#asking.add(url);
+    try {
+      const got = await r.frame().page().context().request.get(url, { maxRedirects: 0, timeout: 10_000 });
+      this.add(url, got.headersArray(), await got.body(), keepsFor(got.status(), got.headersArray()));
+    } finally { this.#asking.delete(url); }
   }
   /** give answers a request with the kept file, and says whether it did. It belongs in a
    *  route of the window. Those of a page are asked first, so a file that a check
    *  makes fail on purpose fails. */
   async give(route: Route): Promise<boolean> {
-    const r = route.request(); if (!isFile(r) || offline.has(r.frame().page().context())) return false;
-    const had = this.get(r.url()); if (!had) return false;
+    const r = route.request(); const had = isFile(r) ? this.get(r.url()) : undefined; if (!had) return false;
+    // A request can come before its frame is known. Then nobody can say whether its window has a network.
+    try { if (offline.has(r.frame().page().context())) return false; } catch { return false; }
+    // Of two headers with one name the last is given. A script, style, font or picture has no use for both.
     await route.fulfill({ status: 200, headers: Object.fromEntries(had.headers.map((h) => [h.name, h.value])), body: had.body });
     return true;
   }

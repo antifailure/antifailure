@@ -151,7 +151,7 @@ interface Doable { readonly name: string; readonly form: boolean }
 const isCall = (r: Request) => /^(?:fetch|xhr)$/.test(r.resourceType());
 
 /** fail puts the condition on a page and records what it broke. */
-async function fail(page: Watched, condition: NetworkCondition): Promise<{ calls: { method: string; path: string }[]; lift: () => Promise<void> }> {
+export async function fail(page: Watched, condition: NetworkCondition): Promise<{ calls: { method: string; path: string }[]; lift: () => Promise<void> }> {
   const { pw, watch } = page;
   const calls: { method: string; path: string }[] = [];
   const note = (r: Request) => { watch.owns(r); calls.push({ method: r.method(), path: new URL(r.url()).pathname }); };
