@@ -32,12 +32,17 @@ export function outageOver(gate: { readonly url: string; readonly token: string 
 
 const WHAT = 'the database had stopped';
 
-interface Listening { readonly failed: { method: string; path: string }[]; readonly open: Set<Request> }
+interface Listening {
+  readonly failed: { method: string; path: string }[]; readonly open: Set<Request>;
+  /** asked is when the page's own code first asked for something, which is when
+   *  its own patience starts. A slow machine gets there later. */
+  asked?: number;
+}
 function listen(pw: PWPage): Listening {
   const l: Listening = { failed: [], open: new Set() };
   const about = (r: Request) => /^(?:document|fetch|xhr)$/.test(r.resourceType());
   const say = (r: Request) => ({ method: r.method(), path: new URL(r.url()).pathname });
-  pw.on('request', (r) => { if (about(r)) l.open.add(r); });
+  pw.on('request', (r) => { if (!about(r)) return; l.open.add(r); if (r.resourceType() !== 'document') l.asked ??= Date.now(); });
   pw.on('response', (r) => { const q = r.request(); if (about(q)) { l.open.delete(q); if (r.status() >= 500) l.failed.push(say(q)); } });
   pw.on('requestfailed', (r) => { if (about(r)) { l.open.delete(r); if (!/ERR_ABORTED/.test(r.failure()?.errorText ?? '')) l.failed.push(say(r)); } });
   return l;
@@ -151,10 +156,10 @@ export async function duringOutage(o: OutageRun): Promise<OutageReading> {
 /** waitFor ends as soon as the page has said something, and otherwise gives it
  *  the whole wait, because "nothing yet" is only an answer at the end. */
 async function waitFor(pw: PWPage, heard: Listening, ms: number): Promise<PageState> {
-  const end = Date.now() + ms;
+  const began = Date.now();
   await pw.waitForTimeout(500);
   for (;;) {
-    const state = await readState(pw);
+    const end = Math.max(began, heard.asked ?? 0) + ms; const state = await readState(pw);
     if (saysFailure(state.text) || Date.now() >= end) return state;
     // A failed request gets five more seconds to be told to the person.
     if (heard.failed.length > 0 && heard.open.size === 0) { await pw.waitForTimeout(Math.min(5_000, Math.max(0, end - Date.now()))); return readState(pw); }
