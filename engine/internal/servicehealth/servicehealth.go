@@ -52,10 +52,6 @@ const (
 
 var errEnough = errors.New("enough of this log was read")
 
-// errOurTime is the cause of a context that ended because a look has a limit, and
-// not because the run was cancelled or was out of time itself.
-var errOurTime = errors.New("the time for one look ran out")
-
 // Part is a part of a run, by what the base environment gets of it.
 type Part int
 
@@ -121,6 +117,8 @@ type Watcher struct {
 	begun  time.Time
 	limit  int
 	within time.Duration
+	// ours is whether this look ends by within, and not by the run's own time.
+	ours bool
 	// reads is how many logs are still to be read in this look.
 	reads  int
 	tracks map[string]*track
@@ -205,7 +203,13 @@ func (w *Watcher) Reading() Reading {
 // started again while the environment came up is not judged, but a service that
 // has already ended is.
 func (w *Watcher) Look(ctx context.Context, part Part) {
-	ctx, cancel := context.WithTimeoutCause(ctx, w.within, errOurTime)
+	// Whose time it is that ends this look is decided here, for every log in it. Both
+	// can run out at the same moment, and a share of what is left can be short because
+	// the run is, so a context that has ended cannot tell. At a tie it is the run's.
+	end := time.Now().Add(w.within)
+	until, limited := ctx.Deadline()
+	w.ours = !limited || until.After(end)
+	ctx, cancel := context.WithDeadline(ctx, end)
 	defer cancel()
 	at := w.now()
 	instances, err := w.src.ServiceInstances(ctx, w.envID)
@@ -293,7 +297,7 @@ func (w *Watcher) read(
 		share = time.Until(until) / time.Duration(max(1, w.reads))
 	}
 	w.reads--
-	ctx, cancel := context.WithTimeoutCause(ctx, share, errOurTime)
+	ctx, cancel := context.WithTimeout(ctx, share)
 	defer cancel()
 	size := 0
 	var err error
@@ -325,7 +329,7 @@ func (w *Watcher) read(
 		w.missedPart(in.Service, "Not all of the log of the "+in.Service+" service was searched for crashes",
 			fmt.Sprintf("it wrote more than %d MB between two looks", w.limit>>20))
 		return !ended
-	case err != nil && size > 0 && errors.Is(context.Cause(ctx), errOurTime):
+	case err != nil && size > 0 && w.ours && errors.Is(ctx.Err(), context.DeadlineExceeded):
 		w.missedPart(in.Service, "Not all of the log of the "+in.Service+" service was searched for crashes",
 			fmt.Sprintf("one look at all services may take %s, and the time for this log ran out", w.within))
 		return !ended

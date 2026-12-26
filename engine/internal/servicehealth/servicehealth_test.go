@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -758,5 +759,67 @@ func TestALogThatTheTimeForOneLookWasTooShortForIsReadInPart(t *testing.T) {
 		w := watch(&streams{in: both, begun: cancel})
 		w.Look(ctx, Repeated)
 		require.Equal(t, report.LevelFail, levels(w.Reading())["a "+RuleNotChecked])
+	})
+}
+
+// The time in a bubble stands still between two reads of it, so the run and the look
+// can end at the very same moment, on every machine. Which of two timers for one
+// moment goes first is drawn there, so each case is asked many times.
+func TestALookIsStoppedByTheRunWhenTheRunEndsFirstOrWithIt(t *testing.T) {
+	const within = 200 * time.Millisecond
+	a, b := running("a", "web"), running("b", "web")
+	for name, c := range map[string]struct {
+		in   []provider.ServiceInstance
+		left time.Duration
+		want report.Level
+	}{
+		"the run is short, two logs": {[]provider.ServiceInstance{a, b}, 20 * time.Millisecond, report.LevelFail},
+		"both end at once":           {[]provider.ServiceInstance{a}, within, report.LevelFail},
+		"both end at once, two logs": {[]provider.ServiceInstance{a, b}, within, report.LevelFail},
+		"the run has a moment more":  {[]provider.ServiceInstance{a}, within + 1, report.LevelWarn},
+		"the run goes on, two logs":  {[]provider.ServiceInstance{a, b}, time.Minute, report.LevelWarn},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for range 50 {
+				synctest.Test(t, func(t *testing.T) {
+					ctx, cancel := context.WithTimeout(t.Context(), c.left)
+					defer cancel()
+					w := Watch(&streams{in: c.in}, "env", time.Now, redact.New().String)
+					w.within = within
+					w.Look(ctx, Repeated)
+					r := w.Reading()
+					found, _ := Findings(r, nil, report.Policy{ServiceCrash: report.LevelFail, Unevaluated: report.LevelFail})
+					levels, want := map[string]report.Level{}, map[string]report.Level{}
+					for _, f := range found {
+						levels[f.Where] = f.Level
+					}
+					for _, in := range c.in {
+						want[in.Service] = c.want
+					}
+					require.Equal(t, want, levels)
+					for _, u := range r.Unread {
+						if c.want == report.LevelFail {
+							require.NotContains(t, u.Why, "one look", "the run was short, not the look")
+						} else {
+							require.Contains(t, u.Why, "one look at all services may take 200ms")
+						}
+					}
+				})
+			}
+		})
+	}
+	t.Run("the run was cancelled in the middle of a log", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			time.AfterFunc(within/4, cancel)
+			w := Watch(&streams{in: []provider.ServiceInstance{a, b}}, "env", time.Now, redact.New().String)
+			w.within = within
+			w.Look(ctx, Repeated)
+			r := w.Reading()
+			require.Len(t, r.Unread, 2)
+			for _, u := range r.Unread {
+				require.Contains(t, u.What, "could not be read")
+			}
+		})
 	})
 }
