@@ -374,13 +374,24 @@ var printedAsWritten = map[redact.Field]bool{
 	{Of: reflect.TypeFor[report.Finding](), Name: "Rule"}:               true,
 }
 
+func sharedLog(e *Env) bool {
+	return e.Getenv != nil && env.InCI(e.Getenv)
+}
+
 // redactedTest is what af test prints beside the report. Both hold what the
 // application, a command or a database said.
 func redactedTest(e *Env, rep *env.TestReport, out *checked) (*env.TestReport, *checked) {
 	clean := cleanerFor(e)
 	printed := *out
 	printed.Checks = redact.Copy(out.Checks, clean, printedAsWritten)
-	return redact.Copy(rep, clean, printedAsWritten), &printed
+	rep = redact.Copy(rep, clean, printedAsWritten)
+	if sharedLog(e) {
+		// The answer reads the run. The table and JSON read the runner's
+		// results separately, including on a run of just one workflow.
+		printed.Run = out.Run.ForSharing()
+		rep.Invariants = env.SharedInvariants(rep.Invariants)
+	}
+	return rep, &printed
 }
 
 func documentOf(rep *env.TestReport, out *checked, clean func(string) string) testDocument {

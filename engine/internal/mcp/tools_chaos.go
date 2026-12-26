@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/env"
@@ -500,11 +501,12 @@ func describeChaos(run *env.ChaosRun, held, verified bool) *chaosDoc {
 		if f.Recovery != nil {
 			entry.Recovery = describeRecovery(f.Recovery)
 		}
-		entry.Invariants = describeInvariants(f.Invariants)
-		if len(f.Invariants) > maxChaosInvariantsReported {
+		var omitted string
+		entry.Invariants, omitted = describeInvariants(f.Invariants)
+		if omitted != "" {
 			doc.Notes = append(doc.Notes, fmt.Sprintf(
-				"Fault %s asked %d invariants and the first %d are shown. Read the rest with af chaos -o json.",
-				neutralize(f.Name, 128), len(f.Invariants), maxChaosInvariantsReported))
+				"Fault %s asked %d invariants and the first %d are shown, broken rules first. %s Read the rest with af chaos -o json.",
+				neutralize(f.Name, 128), len(f.Invariants), maxChaosInvariantsReported, omitted))
 		}
 		doc.Faults = append(doc.Faults, entry)
 	}
@@ -533,11 +535,17 @@ func describeChaos(run *env.ChaosRun, held, verified bool) *chaosDoc {
 // Every string is neutralised, because an invariant's name and the error a
 // statement raised both come from outside the engine, and this is read by a
 // model.
-func describeInvariants(invs []report.ChaosInvariant) []chaosInvariantDoc {
+func describeInvariants(invs []report.ChaosInvariant) ([]chaosInvariantDoc, string) {
 	if len(invs) == 0 {
-		return nil
+		return nil, ""
 	}
+	var omitted string
 	if len(invs) > maxChaosInvariantsReported {
+		invs = slices.Clone(invs)
+		omitted = rankRules(invs, maxChaosInvariantsReported, func(i report.ChaosInvariant) int {
+			broken := i.BeforeError == "" && !i.BeforeHeld || i.AfterError == "" && !i.AfterHeld
+			return ruleRank(broken, i.BeforeError != "" || i.AfterError != "")
+		})
 		invs = invs[:maxChaosInvariantsReported]
 	}
 	out := make([]chaosInvariantDoc, 0, len(invs))
@@ -550,7 +558,7 @@ func describeInvariants(invs []report.ChaosInvariant) []chaosInvariantDoc {
 			Attributable: i.Attributable(),
 		})
 	}
-	return out
+	return out, omitted
 }
 
 func describeRecovery(rec *report.ChaosRecovery) *chaosRecoveryDoc {

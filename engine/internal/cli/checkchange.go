@@ -344,6 +344,10 @@ func keepResult(e *Env, root, code string, opts checkOptions, out *checked) {
 		Command: opts.command, Finished: e.Clock.Now().UTC(), Code: code, Up: out.Up,
 		NotNeeded: out.Plan.Skipped, Run: out.Run,
 	}
+	// The environment name is the storage key even after teardown.
+	if sharedLog(e) {
+		rec.Run = rec.Run.ForSharing()
+	}
 	if err := lastrun.Save(root, rec); err != nil {
 		e.Out.Printf("  %s af status cannot show this result later: %s\n",
 			e.Out.S(StyleWarn, SymbolWarn), cleanerFor(e)(err.Error()))
