@@ -131,6 +131,10 @@ type Metric struct {
 	Threshold *float64 `json:"threshold,omitempty"`
 	// Breached says whether this measurement crossed its threshold.
 	Breached bool `json:"breached"`
+	// NotObserved says that Value is what nothing was seen to be, not what
+	// was measured: a 0 here is not evidence of none. The result's notes say
+	// why it could not be observed.
+	NotObserved bool `json:"not_observed,omitempty"`
 }
 
 // Evidence is a reference to an artifact, never the artifact itself.

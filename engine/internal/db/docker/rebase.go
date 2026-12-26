@@ -265,14 +265,15 @@ func (p *Provider) branchImageOrDeclared() string {
 // there is no other build in the picture and the wait is the one every other
 // caller gets.
 func (p *Provider) branchReady(
-	ctx context.Context, conn secrets.Value, id, version string,
+	ctx context.Context, conn secrets.Value, id, version, password string,
 ) error {
+	err := p.openWithOwnPassword(ctx, conn, id, password)
 	if p.branchImage == "" {
-		return p.waitReady(ctx, conn)
+		return err
 	}
-	err := p.waitReadyOrGone(ctx, conn, id)
-	if err == nil {
-		return nil
+	// A server that ran and could not be given its password opened the data.
+	if err == nil || errors.Is(err, errOwnPassword) {
+		return err
 	}
 	// Asked for whichever way the wait ended, including a timeout: a server can
 	// refuse a data directory, print why, and leave a process behind that never
@@ -289,9 +290,6 @@ func (p *Provider) branchReady(
 	if said, ok := p.postmasterRefusal(logCtx, id); ok {
 		return aferrors.Coded(aferrors.AFDB044,
 			"image", p.branchImage, "version", version, "said", said)
-	}
-	if errors.Is(err, errPostmasterGone) {
-		return aferrors.Wrap(err, aferrors.AFDB002, "host", "127.0.0.1")
 	}
 	return err
 }
@@ -343,8 +341,8 @@ func (p *Provider) CheckImage(ctx context.Context, image string) error {
 		defer cancel()
 		_ = p.remove(cleanupCtx, c.id)
 	}()
-	conn := p.connString(c.port)
-	if err := p.waitReady(ctx, conn); err != nil {
+	conn := p.connString(c.port, c.password)
+	if err := p.openWithOwnPassword(ctx, conn, c.id, c.password); err != nil {
 		return err
 	}
 	if err := majorMatches(pgcopy.ServerMajor(ctx, conn), p.version, image); err != nil {
@@ -368,44 +366,6 @@ func (p *Provider) CheckImage(ctx context.Context, image string) error {
 // waiting for the full readiness timeout to say so turns the single most
 // valuable finding this file can produce into a generic timeout.
 var errPostmasterGone = errors.New("the database container stopped before it accepted a connection")
-
-// waitReadyOrGone waits for the database, and gives up early if the container
-// has exited.
-//
-// Only the rebased path uses it, and that is a deliberate limit rather than an
-// oversight. Short circuiting an exited container is right everywhere, and
-// changing the shared wait would change the error every other command produces
-// for a container that died on start. This is the path where the distinction
-// carries the meaning: on every other path an exited container is a bug to
-// report, and here it is the answer to the question that was asked.
-func (p *Provider) waitReadyOrGone(ctx context.Context, conn secrets.Value, id string) error {
-	deadline := p.clock.Now().Add(readyTimeout)
-	for {
-		if err := pgcopy.Ping(ctx, conn); err == nil {
-			return nil
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		running, err := p.running(ctx, id)
-		if err == nil && !running {
-			return errPostmasterGone
-		}
-		if !p.clock.Now().Before(deadline) {
-			return aferrors.Coded(aferrors.AFDB002, "host", "127.0.0.1")
-		}
-		// The sleep's own error is the context ending, and it is returned rather
-		// than discarded. Discarding it left the loop able to spin through every
-		// remaining second of the five minute budget after a cancel, because the
-		// check above it runs before the ping rather than after the wait: a
-		// cancel landing during the sleep is not noticed until the next ping has
-		// already been attempted. It reports the cancel as the cancel, which is
-		// what branchReady's caller distinguishes from the finding.
-		if err := p.clock.Sleep(ctx, time.Second); err != nil {
-			return err
-		}
-	}
-}
 
 // running reports whether a container is still running. An inspect that fails
 // is "could not tell", never "it stopped": a daemon that would not answer must

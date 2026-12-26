@@ -3,6 +3,7 @@ package golden
 import (
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -83,6 +84,28 @@ func (s *azureStore) blobURL(name string) string {
 	return u.String()
 }
 
+// send runs a request, and keeps the signature out of the error when the
+// request gets no answer.
+//
+// Every address this store asks for ends in the shared access signature, and
+// the error net/http gives for a request that failed before a response came
+// back (a refused connection, a name that does not resolve, a timeout, an
+// interrupted refresh) carries the address it asked for. That address is
+// replaced with the redacted one, which still names the container, and the
+// reason is kept, so a cancelled or timed out request is still recognised as
+// one.
+func (s *azureStore) send(req *http.Request) (*http.Response, error) {
+	resp, err := s.client.Do(req)
+	if err == nil {
+		return resp, nil
+	}
+	var failed *url.Error
+	if errors.As(err, &failed) {
+		return nil, &url.Error{Op: failed.Op, URL: redactURL(failed.URL), Err: failed.Err}
+	}
+	return nil, err
+}
+
 func (s *azureStore) Put(ctx context.Context, name string, size int64, body io.Reader) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, s.blobURL(name), body)
 	if err != nil {
@@ -96,7 +119,7 @@ func (s *azureStore) Put(ctx context.Context, name string, size int64, body io.R
 		// chunked request and the Blob service refuses those.
 		req.ContentLength = size
 	}
-	resp, err := s.client.Do(req)
+	resp, err := s.send(req)
 	if err != nil {
 		return fmt.Errorf("golden: uploading %s to %s: %w", name, s.label, err)
 	}
@@ -114,7 +137,7 @@ func (s *azureStore) Get(ctx context.Context, name string) (io.ReadCloser, error
 		return nil, fmt.Errorf("golden: %w", err)
 	}
 	req.Header.Set("x-ms-version", azureAPIVersion)
-	resp, err := s.client.Do(req)
+	resp, err := s.send(req)
 	if err != nil {
 		return nil, fmt.Errorf("golden: reading %s from %s: %w", name, s.label, err)
 	}
@@ -165,7 +188,7 @@ func (s *azureStore) List(ctx context.Context, prefix string) ([]Object, error) 
 			return nil, fmt.Errorf("golden: %w", err)
 		}
 		req.Header.Set("x-ms-version", azureAPIVersion)
-		resp, err := s.client.Do(req)
+		resp, err := s.send(req)
 		if err != nil {
 			return nil, fmt.Errorf("golden: listing %s: %w", s.label, err)
 		}
@@ -202,7 +225,7 @@ func (s *azureStore) Delete(ctx context.Context, name string) error {
 		return fmt.Errorf("golden: %w", err)
 	}
 	req.Header.Set("x-ms-version", azureAPIVersion)
-	resp, err := s.client.Do(req)
+	resp, err := s.send(req)
 	if err != nil {
 		return fmt.Errorf("golden: removing %s: %w", name, err)
 	}
