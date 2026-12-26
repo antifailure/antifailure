@@ -131,7 +131,7 @@ errors:
   - code: AF-DET-010
     area: DET
     message: "The changed files between {base} and {head} could not be read: {detail}"
-    next_step: "Fetch the base branch, then run 'af change' again. In a GitHub Actions job, set 'fetch-depth: 0' on the checkout step."
+    next_step: "Pass the branch this change is going into with 'af change --base <branch>'. In a GitHub Actions job, fetch that branch first by setting 'fetch-depth: 0' on the checkout step."
     docs: concepts/change-analysis
     retryable: false
     exit_code: 3
@@ -139,6 +139,13 @@ errors:
     area: DET
     message: "The diff at {path} could not be read: {detail}"
     next_step: "Create the file with 'git diff --unified=0 base...head'. Only git's unified diff format is supported."
+    docs: concepts/change-analysis
+    retryable: false
+    exit_code: 3
+  - code: AF-DET-012
+    area: DET
+    message: "The changed files could not be read: {dir} is not inside a Git repository."
+    next_step: "Run 'af change' from inside the repository's checkout, or pass a diff you already have with 'af change --diff <file>'."
     docs: concepts/change-analysis
     retryable: false
     exit_code: 3

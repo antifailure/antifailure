@@ -24,7 +24,7 @@ func TestCreate_ASidecarAddressThatIsNotAnIPFailsTheCreate(t *testing.T) {
 	_, err := r.create(context.Background(),
 		provider.EnvSpec{EnvID: "env-dns"},
 		provider.ServiceSpec{Name: "web", Image: "example/web:1"},
-		networks{}, "sidecar.internal", "af-svc-env-dns-web", "", nil)
+		networks{}, "sidecar.internal", "af-svc-env-dns-web", "", "", nil)
 	require.ErrorIs(t, err, aferrors.Coded(aferrors.AFRUN040),
 		"an address that is not an IP must fail the create, not be dropped from it")
 	require.ErrorContains(t, err, "sidecar.internal", "and it must name the address it refused")

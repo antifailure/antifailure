@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BUDGET_SPENT, budgetDetail, finalJudgement, sessionsFor, withinBudget,
+  BUDGET_SPENT, budgetDetail, finalJudgement, finaliseWorkflowResult, sessionsFor, withinBudget,
+  type RawWorkflowResult,
 } from '../src/execute.ts';
 import type { Persona } from '../src/login.ts';
 import type { Snapshot, Workflow } from '../src/workflow.ts';
@@ -251,4 +252,38 @@ test('a budget detail names the budget, how far in, the attempt and the last ste
 test('withinBudget settles to the work when it finishes in time, and to the spent marker when it does not', async () => {
   assert.equal(await withinBudget(Promise.resolve('done'), 1_000), 'done');
   assert.equal(await withinBudget(new Promise<string>(() => undefined), 20), BUDGET_SPENT);
+});
+
+// The reproduction's expected line is what a person reads before going to look
+// for themselves. Expectations are judged one by one, and joined with a space
+// the control plane's own view-the-environment-matrix read
+// `Expected: Repository Branch State Created`, a phrase no page shows.
+test('a failed web workflow lists each expectation on its own in its reproduction', () => {
+  const workflow = {
+    name: 'view-the-environment-matrix',
+    description: 'See every environment with its repository, branch and state',
+    expect: ['Repository', 'Branch', 'State', '"Created"'],
+  } as Workflow;
+  const raw: RawWorkflowResult = {
+    workflow,
+    outcome: {
+      verdict: 'fail',
+      cause: 'expectation-not-met',
+      detail: '"Created" was not found.',
+      attempts: [],
+      reproduction: [],
+    },
+    steps: ['Open /environments'],
+    evidence: { video: '', trace: '', screenshot: '', console: [], failed: [] },
+    durationMs: 5,
+    startedAt: '2026-12-12T00:00:00.000Z',
+    finishedAt: '2026-12-12T00:00:01.000Z',
+    observed: {},
+  };
+  const how = finaliseWorkflowResult(raw, []).outcome.reproduction;
+  // An expectation its author quoted keeps its own quotes rather than gaining
+  // escaped ones, so the line reads the way the manifest does.
+  assert.ok(how.includes('Expected: "Repository", "Branch", "State", "Created"'),
+    `the expectations are not listed one by one:\n${how.join('\n')}`);
+  assert.equal(how[how.length - 1], 'Got: "Created" was not found.');
 });

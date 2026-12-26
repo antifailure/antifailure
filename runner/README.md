@@ -29,18 +29,40 @@ a tree of roles and names. A terminal's rendered cells are its tree, so a
 workflow that reads as a sentence ports from one to the other and only the
 driver underneath changes.
 
-Web and terminal are built. A terminal workflow that declares a `screen` is
-given a real pseudo terminal of that size, sent the bytes a keyboard sends for
-`<down>`, `<ctrl-c>` and the rest, and judged against the grid of cells the
-program drew rather than the byte stream it wrote, which is the only way a
-curses program can be judged at all. One without a screen is driven through a
-pipe and judged on everything it printed, and that distinction is not a
-preference: a pseudo terminal echoes what is typed into it, so a line oriented
-program driven through one could have its expectations met by its own input.
+The registry in `src/drivers/driver.ts` decides which surfaces this build can
+drive, and the table below says the same thing. A test in
+`test/drivers.test.ts` compares the two, so the table cannot fall behind it.
 
-Desktop and iOS are declared in `src/drivers/driver.ts` and are not built.
-Their drivers throw rather than return an empty result, so a job that asks for
-one fails loudly instead of passing having tested nothing.
+| Surface | Status | What drives it |
+| --- | --- | --- |
+| `web` | built | A browser through its accessibility tree, with Playwright. |
+| `terminal` | built | A command line program, through a pipe or a real pseudo terminal. |
+| `desktop` | built | Native macOS applications through the accessibility API, and Electron applications through Chromium's tree. |
+| `ios` | built | An app on the iOS simulator, through Appium's XCUITest driver. |
+| `android` | not built | Written against Appium's UiAutomator2 driver, and not yet driven end to end. |
+
+A terminal workflow that declares a `screen` is given a real pseudo terminal of
+that size, sent the bytes a keyboard sends for `<down>`, `<ctrl-c>` and the
+rest, and judged against the grid of cells the program drew rather than the
+byte stream it wrote, which is the only way a curses program can be judged at
+all. One without a screen is driven through a pipe and judged on everything it
+printed, and that distinction is not a preference: a pseudo terminal echoes
+what is typed into it, so a line oriented program driven through one could have
+its expectations met by its own input. The
+[terminal guide](https://antifailure.dev/docs/guides/terminal) has the rest.
+
+A native desktop run needs the macOS Accessibility permission, which a person
+grants, and a desktop workflow needs a `desktop` block naming the application.
+The [desktop guide](https://antifailure.dev/docs/guides/desktop) covers both
+kinds. An iOS run needs Xcode and an Appium server with the `xcuitest` driver
+installed; when that server is not listening, every iOS workflow is blocked
+rather than charged to the application. `examples/mobile-probe` is the app it
+was proved against.
+
+Android's code is written and unit tested against the tree UiAutomator2
+produces, and no run has driven a real application with it yet. Until one does,
+the registry marks it unavailable and a job that names it is refused by name
+instead of passing having tested nothing.
 
 The pseudo terminal is `@lydell/node-pty`, whose per platform binaries are
 ordinary npm packages rather than a compile step, and the terminal emulator is

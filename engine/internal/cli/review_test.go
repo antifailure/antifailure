@@ -1,11 +1,15 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -14,6 +18,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/internal/review"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -197,6 +202,34 @@ func TestReviewFindings_AModelErrorIsANoteNotAFinding(t *testing.T) {
 	require.Empty(t, got, "a call that could not complete reaches no verdict")
 	require.Len(t, run.Notes, 1)
 	require.Contains(t, run.Notes[0], "could not complete")
+}
+
+// The note is posted to the pull request, so the provider's own words never go
+// in it: only a fixed sentence and the HTTP status. The whole error, with any
+// key in it redacted, goes to stderr for the job's log.
+func TestReviewFindings_AModelErrorKeepsTheProvidersWordsOutOfTheReport(t *testing.T) {
+	reader := &fakeReviewReader{profile: codeProfile(), codeFiles: reviewCodeFiles(), content: reviewContent()}
+	// Put together at run time, because the credential scan reads this file
+	// too and cannot tell a made-up key from a live one.
+	key := "sk-" + "ant-" + "api03-" + strings.Repeat("Q", 40)
+	client := &fakeReviewClient{err: fmt.Errorf("provider said: overloaded, retry with %s: %w",
+		key, &review.StatusError{Status: 529})}
+	run := report.Run{}
+	var stderr bytes.Buffer
+	e := testEnv()
+	e.Out = NewOutput(io.Discard, &stderr)
+
+	got := reviewFindings(context.Background(), e, reader, client, report.Configure(nil), &run, "")
+
+	require.Empty(t, got)
+	require.Equal(t, []string{review.FailureNote(&review.StatusError{Status: 529})}, run.Notes)
+	require.Contains(t, run.Notes[0], "with HTTP 529")
+	for _, n := range run.Notes {
+		require.NotContains(t, n, "overloaded", "the provider's words reached the report")
+		require.NotContains(t, n, key)
+	}
+	require.Contains(t, stderr.String(), "overloaded", "the log lost the detail")
+	require.NotContains(t, stderr.String(), key, "the log carried the key unredacted")
 }
 
 func TestProfileTouchesCode(t *testing.T) {

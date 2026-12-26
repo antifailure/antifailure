@@ -56,3 +56,20 @@ test('rates carry their doubt', () => {
   assert.deepEqual(wilson(0, 0), { low: 0, high: 1 });
   assert.equal(rate([7, 2, 9], 40).first, 2);
 });
+
+// Two presses that ask the same question are not two orders. The same request
+// from a button that may make something still is.
+describe('what is asked twice and what is sent twice', { concurrency: 4 }, () => {
+  const press = async (control: string, body: string, answers: 'the same' | 'a new id' | 'created' = 'the same') => { let made = 0; return kinds(await sweep({ seed: 's', url: 'http://app.test/', open: async () => {
+    const p = await open();
+    await p.pw.route('http://app.test/**', (r) => (r.request().method() === 'POST' ? r.fulfill({ status: answers === 'created' ? 201 : 200, contentType: 'application/json', body: JSON.stringify(answers === 'a new id' ? { draft: { id: ++made } } : { invoices: [{ id: 7 }, { id: 8 }] }) })
+      : r.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><body>${control}<p id="o">Nothing yet.</p><script>let n=0;document.querySelector('button').onclick=async()=>{await fetch('/api/x',{method:'POST',body:${JSON.stringify(body)}});o.textContent='Here it is, '+(++n)}</script></body></html>` })));
+    return p;
+  } })); };
+  const button = '<button>Invoices</button>'; const tab = '<div role="tablist"><button role="tab" aria-selected="false">Invoices</button></div>';
+  for (const [name, control, body, want, answers] of [
+    ['a tab that only asks', tab, '{"tab":"invoices"}', [], 'the same'], ['a tab that makes a draft each time', tab, '{"tab":"new"}', ['double_submit'], 'a new id'], ['a tab whose answer says created', tab, '{"tab":"new"}', ['double_submit'], 'created'],
+    ['a button that sends the same', button, '{"tab":"invoices"}', ['double_submit'], 'the same'],
+    ['a button that asks by GraphQL', button, '{"query":"{ invoices { id } }"}', [], 'the same'], ['a button that changes by GraphQL', button, '{"query":"mutation { pay }"}', ['double_submit'], 'the same'],
+  ] as const) test(name, async () => assert.deepEqual(await press(control, body, answers), want));
+});

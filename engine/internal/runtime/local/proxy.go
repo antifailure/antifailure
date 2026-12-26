@@ -53,6 +53,8 @@ type sidecarConfig struct {
 	Internal    []string          `json:"internal"`
 	EnvID       string            `json:"env_id"`
 	MockPacks   []string          `json:"mock_packs,omitempty"`
+	CodeNames   []string          `json:"code_names,omitempty"`
+	CodeValues  []string          `json:"code_values,omitempty"`
 	Credentials map[string]string `json:"credentials,omitempty"`
 	// Emulators mirrors the sidecar's own map of the same name. An emulate
 	// rule names an emulator and the sidecar looks the address up here, so a
@@ -957,6 +959,7 @@ func proxyConfig(
 		cfg.CACert, cfg.CAKey = ca.CertPEM, ca.KeyPEM.Reveal()
 	}
 	cfg.MockPacks = spec.MockPacks
+	cfg.CodeNames, cfg.CodeValues = spec.CodeNames, spec.CodeValues
 	if len(spec.SandboxCredentials) > 0 {
 		cfg.Credentials = make(map[string]string, len(spec.SandboxCredentials))
 		for name, value := range spec.SandboxCredentials {

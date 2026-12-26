@@ -156,6 +156,12 @@ type EnvSpec struct {
 	// MockPacks are fixture packs from the repository, as raw JSON. The packs
 	// that ship with the engine are always available and are not listed here.
 	MockPacks []string
+	// CodeNames and CodeValues are what the project's code writes itself, for a
+	// rule in synth mode and empty without one. A name in a request, or a short
+	// value of a few fixed fields, leaves for the model only when it is one of
+	// these. No secret and no persona is on them.
+	CodeNames  []string
+	CodeValues []string
 	// Emulators are the third party services answered inside the environment,
 	// one per emulator an egress rule names.
 	//

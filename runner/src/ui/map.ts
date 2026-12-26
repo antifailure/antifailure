@@ -16,7 +16,7 @@
 
 import type { Page as PWPage } from 'playwright';
 import { destructive } from '../explore.ts';
-import { everyControl, find, type Control } from './control.ts';
+import { everyControl, find, reach, type Control } from './control.ts';
 import { fnv1a } from '../random.ts';
 import { fillForm, settle } from './conditions.ts';
 import { inBatches, type Watched } from './sweep.ts';
@@ -82,7 +82,8 @@ export function template(url: string): string {
   const parts = path.split('/').filter(Boolean).map((p) => {
     if (/^\d+$/.test(p) || /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(p) || /^[0-9a-f]{12,}$/i.test(p)) return ':id';
     // A generated key mixes letters and digits; a word with a year in it does not.
-    if (/^[a-z]{1,8}_[\w-]{6,}$/i.test(p) || (p.length >= 16 && /\d/.test(p) && /[a-z]/i.test(p) && !p.includes('-'))) return ':id';
+    // Two words with an underscore between them are a page, as /account_settings is.
+    if (/^[A-Za-z]{1,8}_(?=[\w-]*(?:\d|[a-z][A-Z]))[\w-]{6,}$/.test(p) || (p.length >= 16 && /\d/.test(p) && /[a-z]/i.test(p) && !p.includes('-'))) return ':id';
     return p;
   });
   return `/${parts.join('/')}`;
@@ -149,11 +150,16 @@ function closed({ action, here, seen }: { readonly action: Action; readonly here
 }
 
 /** appear is a control once it is there. A page stands still for a moment before
- *  its script has drawn anything, and on a slow machine that moment is long. */
+ *  its script has drawn anything, and on a slow machine that moment is long. What is
+ *  still missing after a second may be in the menu of a small screen, so that is
+ *  opened once. */
 async function appear(pw: PWPage, a: Action, patience: number): ReturnType<typeof find> {
   const want = { name: a.name, role: a.role ?? (a.kind === 'follow' ? 'link' as const : 'button' as const), nth: a.nth };
+  let folded = Date.now() + Math.min(1_000, patience);
   for (const until = Date.now() + patience; ;) {
-    try { return await find(pw, want); } catch (e) { if (Date.now() > until) throw e; }
+    const now = Date.now();
+    try { return await (now >= folded ? reach(pw, want) : find(pw, want)); } catch (e) { if (now > until) throw e; }
+    if (now >= folded) folded = Infinity;
     await pw.waitForTimeout(150);
   }
 }
