@@ -28,7 +28,11 @@ import (
 //     the parent is in the plan, so the database writes the child when the parent
 //     is rewritten;
 //   - they are in the same deferred group, which is one transaction and never
-//     split.
+//     split;
+//   - one inherits from the other. A parent is read and rewritten together with the
+//     rows of every table under it, so two workers would write the same rows: the one
+//     that came second found a row without a key moved, changed nothing, and stopped
+//     the run.
 //
 // Tables outside the plan take part in the joining too, so two plan tables that
 // both reach one child through a foreign key end up in the same unit.
@@ -74,11 +78,12 @@ func (u *unionFind) union(a, b string) {
 // maskUnits groups a plan's tables into units that can be written independently.
 //
 // fks is every foreign key in the database and deferredKeys the ones masked in a
-// deferred group. Units are ordered by their first table in plan order. Within a
+// deferred group. inherits is every pair of tables where one inherits from the
+// other. Units are ordered by their first table in plan order. Within a
 // unit the deferred groups come first, each group's tables in plan order and the
 // groups in the order they first appear, then the other tables in plan order.
 // That is the order a serial run writes them in, restricted to the unit.
-func maskUnits(plan Plan, fks []foreignKey, deferredKeys []foreignKey) [][]TablePlan {
+func maskUnits(plan Plan, fks []foreignKey, deferredKeys []foreignKey, inherits []inheritance) [][]TablePlan {
 	rewritten := rewrittenColumns(plan)
 	planned := map[string]bool{}
 	for _, tp := range plan.Tables {
@@ -97,6 +102,9 @@ func maskUnits(plan Plan, fks []foreignKey, deferredKeys []foreignKey) [][]Table
 		if rewrittenOnEitherSide || cascades {
 			units.union(f.child(), f.parent())
 		}
+	}
+	for _, i := range inherits {
+		units.union(i.child, i.parent)
 	}
 	groups := newUnionFind()
 	for _, f := range deferredKeys {
@@ -186,7 +194,7 @@ func (e *Executor) parallelUnits(ctx context.Context, conn *pgx.Conn, plan Plan)
 	if e.parallel < 2 || e.connect == nil || e.checkpoints != nil {
 		return 0, nil
 	}
-	units := maskUnits(plan, e.fks, e.deferredKeys)
+	units := maskUnits(plan, e.fks, e.deferredKeys, e.inherits)
 	if len(units) < 2 {
 		return 0, nil
 	}
@@ -333,6 +341,11 @@ func (e *Executor) applyParallel(
 		return res, err
 	}
 	if err := e.checkForeignKeys(ctx, conn, plan); err != nil {
+		return res, err
+	}
+	// On the main connection, once every worker has finished: a view can read
+	// tables from several units.
+	if err := e.refreshMaterializedViews(ctx, conn, plan, res.Rows); err != nil {
 		return res, err
 	}
 	return res, nil

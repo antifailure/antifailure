@@ -11,6 +11,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/pkg/secret"
@@ -66,6 +67,37 @@ type Branch struct {
 	ProviderRef string
 	// CreatedAt is when it was created.
 	CreatedAt time.Time
+}
+
+// createWindow is how long after its record a branch may appear and still be the one
+// that record was written for. A create waits minutes, not hours.
+const createWindow = 15 * time.Minute
+
+// FromRecord reports whether a branch created at created can be the one a checkout
+// began when it wrote its record at recorded. Two runs of one pull request share an
+// environment identifier, so a branch that was there before the record, or that came
+// long after it, is another run's. A time that is not known proves nothing.
+func FromRecord(created, recorded time.Time) bool {
+	if created.IsZero() || recorded.IsZero() {
+		return false
+	}
+	// Two seconds for clocks that differ, and for a service that keeps whole seconds.
+	return !created.Before(recorded.Add(-2*time.Second)) && created.Before(recorded.Add(createWindow))
+}
+
+// NotAskedError wraps a failure of Branch from before the service was asked to make
+// anything, so that nobody later looks for a branch that was never requested.
+type NotAskedError struct{ Err error }
+
+func (e *NotAskedError) Error() string { return e.Err.Error() }
+func (e *NotAskedError) Unwrap() error { return e.Err }
+
+// LeftAloneError says that branches carrying the environment's identifier were found
+// and not removed, because nothing shows that this checkout made them.
+type LeftAloneError struct{ Names []string }
+
+func (e *LeftAloneError) Error() string {
+	return "left alone, because another run may be using it: " + strings.Join(e.Names, ", ")
 }
 
 // ConnMode selects which connection string to hand out.
