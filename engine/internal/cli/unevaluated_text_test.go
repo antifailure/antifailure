@@ -23,7 +23,13 @@ func TestUnevaluatedFinding_TheReasonIsTextInTheComment(t *testing.T) {
 		require.Contains(t, run.Findings[0].Detail, reason, "the terminal shows it as it is")
 		// What stands between fences is shown as it is and does nothing.
 		comment := regexp.MustCompile("(?s)\n(`{3,})\n.*?\n`{3,}\n").ReplaceAllString(run.Comment(), "\n")
-		require.Contains(t, comment, "asks for uv")
+		if name == "an invariant" {
+			// A database message can hold a customer's data, so none of it is public.
+			require.NotContains(t, run.Comment(), "asks for uv")
+			require.Contains(t, comment, "Run af ci locally on this commit to see the database message.")
+		} else {
+			require.Contains(t, comment, "asks for uv")
+		}
 		for _, live := range []string{"@team", "[x](", "<img"} {
 			require.NotContains(t, comment, live, name)
 		}
