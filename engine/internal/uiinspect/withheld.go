@@ -15,7 +15,14 @@ import (
 // blocked by name is different: the page is meant to work without it, and is judged as
 // it is. Nothing else is touched, because one refused tracker must not take the errors
 // of a whole application with it.
+//
+// An answer that says somebody else did not answer has none either while the log of
+// refused calls is unread: the application may be right, and only the log can tell.
 func withheld(r *Report, f Finding) string {
+	if r.RefusedUnread && f.Kind == "server_error" && handled(f) {
+		return " It could not be told whether this is the application's: the answer says somebody else did not answer, " +
+			"and the log of the calls this environment refused could not be read."
+	}
 	without, _ := f.Measured["without"].(string)
 	var hosts []string
 	for _, h := range strings.Split(without, ", ") {
