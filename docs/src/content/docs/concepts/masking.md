@@ -146,18 +146,50 @@ This is what happens to a column that neither you nor a built in rule covers:
 
 | Column | What happens |
 | --- | --- |
-| `text`, `varchar` or `char` that can be null | Emptied with `nullify`, or hashed if it must be unique. |
-| Text that cannot be null | Copied unchanged, and counted. |
+| Text that can be null, `citext` included | Emptied with `nullify`. |
+| Text that cannot be null | Replaced with made up text of the same length. |
+| Text in a unique index, or that refers to another table | Replaced with `string_remap`, so values stay unique and joins work. |
 | JSON | Replaced with empty JSON. |
 | A list of text | Each element is replaced with generated text. |
+| A list of JSON, `bytea` or another type that can hold text | Emptied. |
+| `hstore`, `tsvector`, `ltree` | Emptied. |
+| `inet`, `cidr` | Replaced with an address from a documentation range. |
 | `bytea` | Emptied, or hashed if it must be unique or cannot be null. |
 | Enums, and references such as `regclass` | Kept. |
 | Numbers, dates, booleans, UUIDs | Kept, and not counted. |
-| Anything else, such as `citext`, `inet` or a list of numbers | Copied unchanged and counted, even when it can be null. |
+| A migration tool's own table, such as `_prisma_migrations` | The migration names are kept. Your app needs them to start. |
+| Anything else, such as a list of numbers or a point on a map | Copied unchanged, and counted. |
 
-The draft from `af mask init` already has a rule for text that cannot be null, which
-replaces it with generated text. To keep readable text, use `free_text`. To keep the real value, use `preserve` with
-a `why`.
+Text is never copied without a rule. If no safe replacement exists, the plan names
+the column and refuses to run.
+
+### If your app stops working on the masked copy
+
+Your app may need a real value in a column that no rule names, such as a status or
+a theme. The report then lists the columns that were replaced. To keep one:
+
+```sh
+af mask decide public.orders.status preserve --why "a fixed list of states"
+af golden refresh
+```
+
+Keep a column only when it holds nothing about a person.
+
+### Copies made by an earlier version
+
+Before this, text that cannot be null was copied unchanged. `af` does not use a copy
+made that way, and says so. Make a new one, then delete the old one, because it still
+holds that text:
+
+```sh
+af golden refresh
+af golden gc --keep 1 --yes
+```
+
+An environment that is already running keeps its database, with the old text in it.
+Remove it with `af down`, or bring it up again with `af up --fresh`. A copy that you
+published to a store before this still holds the text too: publish a new one and
+delete the old one from the store.
 
 A text column named `timezone`, `time_zone`, `tz`, `locale`, `currency`,
 `currency_code` or `country_code` is kept only if every sampled value is a real

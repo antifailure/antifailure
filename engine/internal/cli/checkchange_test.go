@@ -84,6 +84,8 @@ type fakeCopy struct {
 	checkSays string
 	// browserNotes and unwatched are what the test browser had to say.
 	browserNotes, unwatched []string
+	// maskedNote names the columns that were replaced only because no rule names them.
+	maskedNote string
 }
 
 // fails is an error that quotes a secret, or nil when the copy keeps none.
@@ -113,9 +115,10 @@ func (f *fakeCopy) ReadChange(_ context.Context, onDisk bool) {
 	f.changeRead = append(f.changeRead, fmt.Sprintf("%s, after %d steps", what, len(f.calls)))
 }
 
-func (f *fakeCopy) Thresholds() (float64, float64) { return 0, 0 }
-func (f *fakeCopy) BrowserNotes() []string         { return f.browserNotes }
-func (f *fakeCopy) BrowserUnwatched() []string     { return f.unwatched }
+func (f *fakeCopy) Thresholds() (float64, float64)             { return 0, 0 }
+func (f *fakeCopy) MaskedByDefaultNote(context.Context) string { return f.maskedNote }
+func (f *fakeCopy) BrowserNotes() []string                     { return f.browserNotes }
+func (f *fakeCopy) BrowserUnwatched() []string                 { return f.unwatched }
 
 func (f *fakeCopy) result() *env.Result {
 	if !f.up {
@@ -592,6 +595,21 @@ func TestBothCommandsSayWhatTheBrowserHadToSay(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, out.Run.Egress)
 	require.Subset(t, out.Run.Notes, []string{"a page was refused a host", "the runner is older"}, "no counts to say it with")
+}
+
+// An application that does not start may miss what the masked copy replaced, so both
+// commands name the columns nobody chose a replacement for.
+func TestBothCommandsNameTheColumnsReplacedByDefaultWhenTheApplicationDoesNotStart(t *testing.T) {
+	const note = "users.bio was replaced, because no rule names it"
+	forTest, forCI := newFakeCopy("app.js"), newFakeCopy("app.js")
+	for _, f := range []*fakeCopy{forTest, forCI} {
+		f.maskedNote, f.upErr = note, errors.New("the application stopped")
+	}
+	e := checkEnv(t, &bytes.Buffer{})
+	out, _ := testCopy(context.Background(), e, forTest, forTest.m, e.WorkDir, CheckOptions{})
+	require.Contains(t, out.Run.Notes, note)
+	ci, _ := afCI(t, context.Background(), forCI)
+	require.Contains(t, ci.Run.Notes, note)
 }
 
 func TestAfCI_LooksAtEverythingWhateverTheChangeIs(t *testing.T) {

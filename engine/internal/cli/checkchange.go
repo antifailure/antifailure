@@ -144,6 +144,7 @@ type copyTarget interface {
 	Decisions(context.Context, int) ([]local.Decision, error)
 	BrowserNotes() []string
 	BrowserUnwatched() []string
+	MaskedByDefaultNote(context.Context) string
 	Thresholds() (float64, float64)
 	ReportPhases(context.Context, string, []phasetime.Timing)
 }
@@ -706,6 +707,9 @@ func runPhases(
 			run.Workflows = nil
 			run.Stopped = clean(upErr.Error())
 			out.UpErr = upErr
+			if note := o.MaskedByDefaultNote(ctx); note != "" {
+				run.Notes = append(run.Notes, note)
+			}
 			finish()
 			return out
 		}
