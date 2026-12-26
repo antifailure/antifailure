@@ -17,9 +17,13 @@ import type { SessionBundle } from './inbox.ts';
 import { applySessionBundle } from './sessionstore.ts';
 import { FramePump, type LiveSink } from './live.ts';
 import { retryNetworkChange } from './navigate.ts';
-import { ReachedLog } from './observe.ts';
+import { ReachedLog, reduceURL } from './observe.ts';
+import { sameHouse } from './house.ts';
 import { cleanTrace } from './tracezip.ts';
-import { file, gateArgs, gateSecrets, introduce, throughGate, watchRefusals, type Refusals, type RefusedRequest } from './gate.ts';
+import {
+  MEASURES, SPARE, file, gateArgs, gateSecrets, introduce, refusedByGate, throughGate, watchRefusals,
+  type Refusals, type RefusedRequest,
+} from './gate.ts';
 
 /** The same pattern with its anchors taken off.
  *
@@ -130,7 +134,16 @@ export interface Evidence {
    *  find nor a body this run is responsible for. */
   readonly dom: readonly string[];
   readonly responses: readonly string[];
+  /** domFrom and responsesFrom say where each of those came from, at the same
+   *  places in the same order. Present when the session was told which
+   *  application it is about. */
+  readonly domFrom?: readonly Source[];
+  readonly responsesFrom?: readonly Source[];
 }
+
+/** Source is where a captured text came from: a path and parameter names,
+ *  never a value. */
+export interface Source { readonly method?: string; readonly url: string }
 
 /** How much captured evidence one session keeps, so a run against a chatty or
  *  large application cannot grow without bound. A body over the per-body cap is
@@ -309,6 +322,25 @@ async function quiet(
   }
 }
 
+/** placeOf is the host and port of a web address, as the gate names a place. */
+function placeOf(url: string): string {
+  const u = new URL(url);
+  return `${u.hostname}:${u.port || (/^(?:https|wss):$/.test(u.protocol) ? 443 : 80)}`;
+}
+
+/** Elsewhere is what a session watching over one application saw it ask for
+ *  outside itself. */
+export interface Elsewhere {
+  /** left is each address the page, or a window it opened, tried to go to. */
+  readonly left: readonly string[];
+  /** lacking is the addresses the current page asked for, did not get, and may
+   *  not work without: its scripts, its styles, its data. The egress rules
+   *  refusing one is the usual reason. */
+  readonly lacking: readonly string[];
+  /** windows is how many windows the page has opened. */
+  readonly windows: number;
+}
+
 /** How long an interrupted session waits for its last screenshot. */
 const INTERRUPTED_SCREENSHOT_MS = 1_000;
 
@@ -438,6 +470,19 @@ export class Session {
   #lastStatus: number | undefined;
   /** What the egress rules kept this session from. */
   #refusals: Refusals | undefined;
+  /** What was asked for outside the application, when this session was told
+   *  which one it is. See Elsewhere. */
+  #ours: (url: string) => boolean = () => true;
+  readonly #left: string[] = [];
+  readonly #lacking = new Set<string>();
+  #windows = 0;
+  #exploring = false;
+  /** tried is the host and port of each page a window asked for while exploring. */
+  readonly #tried = new Set<string>();
+  /** Where each text in #dom and #responses came from, in the same order. */
+  #sources = false;
+  readonly #domFrom: Source[] = [];
+  readonly #responsesFrom: Source[] = [];
   readonly #artifacts: string;
   /** The width and height of the window, so a live frame can name its own
    *  dimensions without asking the page on every shot. */
@@ -504,6 +549,11 @@ export class Session {
      *  The host decides the mode, so a headless setting that disagrees with it
      *  is refused rather than quietly ignored. */
     readonly host?: BrowserHost;
+    /** application, when given, is the address of the application this session is
+     *  about. What the page asks for outside it is noted, see Elsewhere, and
+     *  the text of somebody else's page is not kept as evidence. What may be
+     *  reached at all is for the egress rules, and not decided here. */
+    readonly application?: string;
   }): Promise<Session> {
     const host = options.host;
     if (host && options.headless !== undefined && options.headless !== host.headless) {
@@ -631,6 +681,22 @@ export class Session {
     }
     const session = new Session(browser, !host, context, page, options.artifacts, viewport);
     session.#refusals = watchRefusals(context);
+    if (options.application !== undefined) {
+      const ours = sameHouse(options.application);
+      session.#ours = (url) => { try { return ours(new URL(url)); } catch { return true; } };
+      session.#sources = true;
+    }
+    context.on('page', () => { session.#windows++; });
+    context.on('request', (r) => session.#noteElsewhere(r));
+    // An aborted request is a page that moved on, not a part that is missing.
+    context.on('requestfailed', (r) => {
+      const why = r.failure()?.errorText ?? '';
+      if (!/ERR_ABORTED/.test(why)) session.#noteLacking(r, /ERR_TUNNEL_CONNECTION_FAILED/.test(why));
+    });
+    context.on('response', (r) => {
+      if (r.status() >= 400) session.#noteLacking(r.request(), refusedByGate(r));
+    });
+    page.on('websocket', (ws) => ws.on('socketerror', () => { if (!session.#ours(ws.url())) session.#lacking.add(ws.url()); }));
 
     page.on('request', (r) => {
       session.#inFlight++;
@@ -684,7 +750,20 @@ export class Session {
   /** refused is what the egress rules kept the open page from. Asked before close,
    *  because the page itself says what it could not do without. */
   async refused(): Promise<RefusedRequest[]> {
-    return await this.#refusals?.list() ?? [];
+    const all = await this.#refusals?.list() ?? [];
+    // A window an exploration opened by pressing a link is a way out it tried. The
+    // application works without it, so nobody should be told to add a rule for it.
+    // The same place stays when the open page itself did not get a part from it.
+    return all.filter((r) => {
+      const place = `${r.host}:${r.port}`;
+      return r.kind !== 'document' || !this.#tried.has(place) || [...this.#lacking].some((u) => placeOf(u) === place);
+    });
+  }
+
+  /** startExploring says that from here on links are pressed to see where they lead,
+   *  and no longer to sign in. */
+  startExploring(): void {
+    this.#exploring = true;
   }
 
   /** liveFrame takes one low-fidelity JPEG of the current viewport for a
@@ -701,6 +780,48 @@ export class Session {
     } catch {
       return undefined;
     }
+  }
+
+  /** noteElsewhere notes a page, or a window it opened, going to somebody else.
+   *  A new document of our own starts with nothing missing. */
+  #noteElsewhere(r: PWRequest): void {
+    if (!r.isNavigationRequest()) return;
+    let main = false;
+    try {
+      if (r.frame().parentFrame() !== null) return;
+      main = r.frame() === this.#page.mainFrame();
+    } catch {
+      // A window so new that it has no frame yet, and so is a window.
+    }
+    if (!main && this.#exploring) this.#tried.add(placeOf(r.url()));
+    if (!this.#ours(r.url())) this.#left.push(r.url());
+    else if (main) this.#lacking.clear();
+  }
+
+  /** noteLacking notes a part of the page that somebody else did not give, or
+   *  that the egress rules refused. They refuse another port of this machine as
+   *  well, which is as good as leaving when a page goes there. */
+  #noteLacking(r: PWRequest, refused: boolean): void {
+    const ours = this.#ours(r.url());
+    if ((ours && !refused) || SPARE.has(r.resourceType())) return;
+    // A script that only measures is no reason to stop judging a page: nearly every
+    // page has one, and the rules nearly always refuse it.
+    if (!r.isNavigationRequest() && MEASURES.test(new URL(r.url()).hostname)) return;
+    try {
+      if (r.isNavigationRequest() && r.frame().parentFrame() === null) {
+        if (ours) this.#left.push(r.url());
+        return;
+      }
+      if (r.frame().page() !== this.#page) return;
+    } catch {
+      return;
+    }
+    this.#lacking.add(r.url());
+  }
+
+  /** elsewhere is what the page asked for outside the application. */
+  elsewhere(): Elsewhere {
+    return { left: [...this.#left], lacking: [...this.#lacking], windows: this.#windows };
   }
 
   /** noteNavigation keeps Snapshot.status current after a click or form post
@@ -752,7 +873,9 @@ export class Session {
       const declared = Number(resp.headers()['content-length'] ?? '');
       if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) return;
       const body = await resp.text().catch(() => '');
-      this.#keep(this.#responses, MAX_RESPONSES, body);
+      this.#keep(this.#responses, MAX_RESPONSES, body, this.#responsesFrom, {
+        method: resp.request().method(), url: reduceURL(resp.url(), []),
+      });
     } catch {
       // Best effort: capturing evidence never changes the run.
     }
@@ -762,7 +885,7 @@ export class Session {
    *  stream's count cap and the total byte budget. A body longer than the
    *  per-body cap is truncated rather than dropped, since a secret shape near
    *  its front is still worth catching. */
-  #keep(stream: string[], limit: number, text: string): void {
+  #keep(stream: string[], limit: number, text: string, sources: Source[], source: Source): void {
     if (!text) return;
     if (stream.length >= limit) return;
     if (this.#evidenceBytes >= MAX_EVIDENCE_BYTES) return;
@@ -771,6 +894,7 @@ export class Session {
     if (this.#evidenceBytes + bounded.length > MAX_EVIDENCE_BYTES) return;
     this.#evidenceBytes += bounded.length;
     stream.push(bounded);
+    sources.push(source);
   }
 
   /** reached is every same-origin request the run made, deduped by method and
@@ -1113,11 +1237,15 @@ export class Session {
     }).catch(unlessSilent({ controls: [] as string[], unnamed: 0, submits: [] as string[] }));
 
     const text = await pw.locator('body').innerText().catch(unlessSilent(''));
+    // Read after the text, so a page that left while it was being read is known
+    // by where it went.
+    const url = pw.url();
     // The rendered text of a page the run observed, kept for a leak family to
-    // scan by shape, deduped and bounded like the response bodies.
-    this.#keep(this.#dom, MAX_DOM, text);
+    // scan by shape, deduped and bounded like the response bodies. Text from
+    // somebody else's page is not this application's to leak.
+    if (this.#ours(url)) this.#keep(this.#dom, MAX_DOM, text, this.#domFrom, { url: reduceURL(url, []) });
     return {
-      url: pw.url(),
+      url,
       title: await pw.title().catch(unlessSilent('')),
       fields,
       controls: interactive.controls,
@@ -1183,8 +1311,11 @@ export class Session {
       ...evidence,
       console: withDropped(this.#console, this.#consoleDropped, 'Console lines'),
       failed: withDropped(this.#failed, this.#failedDropped, 'Failed requests'),
-      dom: this.#dom,
-      responses: this.#responses,
+      // Copied, because a response still being read would otherwise be added to
+      // one list after the other had been handed over.
+      dom: [...this.#dom],
+      responses: [...this.#responses],
+      ...(this.#sources ? { domFrom: [...this.#domFrom], responsesFrom: [...this.#responsesFrom] } : {}),
     };
     return this.#closed;
   }

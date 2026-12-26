@@ -10,6 +10,7 @@ import { availableParallelism } from 'node:os';
 import { chromium, devices, type CDPSession, type Page as PWPage, type Request, type Route } from 'playwright';
 import { Session } from '../browser.ts';
 import { signIn, credentialsOf, type Persona } from '../login.ts';
+import { sameHouse } from '../house.ts';
 import { gateArgs, MEASURES, names, throughGate, watchRefusals } from '../gate.ts';
 import type { InboxSource } from '../inbox.ts';
 import type { Viewport } from '../explore.ts';
@@ -389,6 +390,7 @@ interface Paused {
   readonly request: { readonly url: string; readonly method: string; readonly headers: Readonly<Record<string, string>> };
 }
 
+export { sameHouse };
 /** leadsAway is a request that opens a page, and not a frame in one. A window's first
  *  request has no frame yet, and asking for it is an error that ended the inspection. */
 export function leadsAway(r: Request): boolean {
@@ -396,14 +398,6 @@ export function leadsAway(r: Request): boolean {
   try { return r.frame().parentFrame() === null; } catch { return true; }
 }
 const ELSEWHERE = '<!doctype html><title>Another site</title><p>This is somebody else, and was not opened.</p>';
-/** sameHouse is whether an address belongs to the application: its own host on
- *  any port, a name under that host, or this machine when that is where the
- *  application is. A neighbour under the same domain is not, because beside a
- *  preview the neighbour is usually production. */
-export function sameHouse(base: string): (u: URL) => boolean {
-  const own = new URL(base).hostname; const here = (h: string) => /^(?:localhost|127(?:\.\d+){3}|\[::1\])$/.test(h) || h.endsWith('.localhost');
-  return (u) => !/^(?:https?|wss?):$/.test(u.protocol) || u.hostname === own || u.hostname.endsWith(`.${own}`) || (here(own) && here(u.hostname));
-}
 
 /** within gives a check until a moment and no longer. What it left open is closed
  *  with the browser. */
