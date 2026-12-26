@@ -82,7 +82,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   const add = (r: Reading, more: Omit<Found, 'o'>) => { found.push(...keep(r, more)); };
   // Most of a check is waiting for a page to settle, so more of them than there
   // are processors fit at once. The application is usually on the same machine.
-  const atOnce = checksAtOnce(availableParallelism());
+  const atOnce = 10; void checksAtOnce(availableParallelism());
   const fonts = fontEnv();
   const browser = await chromium.launch({ headless: job.headless ?? true, args: [...gateArgs(), ...(job.browserArgs ?? [])], ...(fonts ? { env: { ...process.env, ...fonts } as Record<string, string> } : {}) });
   // What is still to be looked at, so that a run that is stopped can say so.
