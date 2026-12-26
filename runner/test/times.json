@@ -1,11 +1,12 @@
 {
   "about": "Seconds each test file took on 4 processors. scripts/part.mjs deals the files out by it. npm run test:times writes it again.",
-  "from": "#1027 at 47846f318, measured on 2026-12-23, and for promptguard, ui_hard_broken and ui_hard_healthy the CI run of 2026-12-25, and for parts and ui_limit a run on a build machine that day",
+  "from": "#1027 at 47846f318, measured on 2026-12-23, and for promptguard, ui_hard_broken and ui_hard_healthy the CI run of 2026-12-25, and for parts, ui_limit and browser_outside a run on a build machine that day",
   "seconds": {
     "test/access.test.ts": 0,
     "test/browser.test.ts": 144.9,
     "test/browser_host.test.ts": 20.5,
     "test/browser_live.test.ts": 2.6,
+    "test/browser_outside.test.ts": 76.8,
     "test/cassette.test.ts": 0.9,
     "test/childenv.parity.test.ts": 0,
     "test/childenv.proc.test.ts": 0.1,

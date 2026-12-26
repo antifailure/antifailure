@@ -387,6 +387,7 @@ interface Paused {
 
 export { sameHouse };
 const ELSEWHERE = '<!doctype html><title>Another site</title><p>This is somebody else, and was not opened.</p>';
+
 /** within gives a check until a moment and no longer. What it left open is closed
  *  with the browser. */
 async function within<T>(until: number, act: Promise<T>): Promise<T> {
