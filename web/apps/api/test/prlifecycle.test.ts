@@ -650,7 +650,7 @@ describe(
         assert.equal(check?.conclusion, accepted ? 'success' : 'action_required')
         assert.equal(
           check?.output?.title,
-          accepted ? 'Passed, with something your policy accepts' : 'Blocked before anything could be checked',
+          accepted ? 'Passed, with something your policy accepts' : 'Nothing failed, but some checks have no answer',
         )
         assert.equal((check?.output?.summary ?? '').includes('1 not checked, accepted by policy.'), accepted)
       })
@@ -663,7 +663,7 @@ describe(
 
     for (const [name, verdicts, heading, title] of [
       ['workflow that comes and goes', ['pass', 'flaky'], 'Ready to merge', 'One workflow comes and goes'],
-      ['comment that could not tell', ['pass'], 'Could not tell if this is ready to merge', 'Nothing was verified'],
+      ['comment that could not tell', ['pass'], 'Could not tell if this is ready to merge', 'Nothing failed, but some checks have no answer'],
     ] as const) {
       it(`a ${name} is held on GitHub`, async () => {
         const head = sha(name)

@@ -276,8 +276,15 @@ func (r Run) gaps() []gap {
 		out = append(out, gap{kind: gapNoWorkflow, one: "the application, because no workflow ran", line: "No workflow ran, because antifailure.yaml has none."})
 	}
 	out = append(out, r.unfinishedWorkflows()...)
-	if len(r.workflowsWith(VerdictFlaky)) > 0 && len(r.workflowsWith(VerdictPass)) == 0 {
-		out = append(out, gap{kind: gapFlaky, one: "whether any workflow passes every time", line: "No workflow passed every time it was tried."})
+	if n := len(r.workflowsWith(VerdictFlaky)); n > 0 {
+		g := gap{kind: gapFlaky, one: "whether any workflow passes every time", line: "No workflow passed every time it was tried."}
+		if len(r.workflowsWith(VerdictPass)) > 0 {
+			// Beside one that passed this said ready to merge, and the check on the
+			// same pull request said no. Nobody knows which of its tries is right.
+			g.one = "whether " + plural(n, "workflow passes", "workflows pass") + " every time"
+			g.line = plural(n, "workflow", "workflows") + " passed on one try and failed on another."
+		}
+		out = append(out, g)
 	}
 
 	// A check has two answers. Any other word is no answer.

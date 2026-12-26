@@ -68,16 +68,26 @@ export interface CommentInput {
   /** Workflows that passed on one try and failed on another, when nothing else
    *  is the reason that the check is not green. */
   comesAndGoes?: number
+  /** Something passed, and nothing failed. What has no answer is then a part of
+   *  the run and not all of it. */
+  somePassed?: boolean
 }
 
 /** "Every check passed" is not true when the policy let something through. */
 export const ACCEPTED_TITLE = 'Passed, with something your policy accepts'
+
+/** "Nothing was verified" and "Blocked before anything could be checked" are not
+ *  true above a report that says 19 workflows passed. */
+export const PARTLY_TITLE = 'Nothing failed, but some checks have no answer'
 
 function shapeOf(input: CommentInput): CheckShape {
   const shape = checkShapeFor(input.state, input.timedOut)
   const n = input.comesAndGoes ?? 0
   if (input.state === 'unverified' && !input.timedOut && n > 0) {
     return { ...shape, title: n === 1 ? 'One workflow comes and goes' : `${n} workflows come and go` }
+  }
+  if ((input.state === 'unverified' || input.state === 'blocked') && !input.timedOut && input.somePassed) {
+    return { ...shape, title: PARTLY_TITLE }
   }
   return shape.passes && input.accepted ? { ...shape, title: ACCEPTED_TITLE } : shape
 }

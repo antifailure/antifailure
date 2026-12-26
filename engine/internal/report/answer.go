@@ -68,7 +68,7 @@ var gapSays = map[gapKind]string{
 	gapNeverRan:    "A workflow in antifailure.yaml never ran.",
 	gapNoWorkflow:  "No workflow ran, because antifailure.yaml has none.",
 	gapWorkflow:    "A workflow did not reach an answer.",
-	gapFlaky:       "No workflow passed every time.",
+	gapFlaky:       "A workflow did not pass every time it was tried.",
 	gapCheck:       "A command under checks could not be run.",
 	gapInvariant:   "An invariant could not be checked.",
 	gapLoad:        "Load was not measured.",
