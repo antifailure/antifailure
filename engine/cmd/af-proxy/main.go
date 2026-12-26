@@ -30,9 +30,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/mockpack"
+	"github.com/antifailure/antifailure/engine/internal/modelcall"
 	"github.com/antifailure/antifailure/engine/internal/policy"
 	"github.com/antifailure/antifailure/engine/pkg/livekey"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -61,6 +63,11 @@ type Config struct {
 	// MockPacks are extra packs supplied by the manifest, as raw JSON. The
 	// built in ones are compiled into the sidecar and always available.
 	MockPacks []string `json:"mock_packs,omitempty"`
+	// CodeNames and CodeValues are what the project's code writes itself. A name,
+	// and a value of a few fixed fields, goes to the model of a synth rule only
+	// when it is one of these.
+	CodeNames  []string `json:"code_names,omitempty"`
+	CodeValues []string `json:"code_values,omitempty"`
 	// Credentials maps a rule's credential name to the sandbox value the
 	// sidecar substitutes. Values never appear in a log line.
 	Credentials map[string]string `json:"credentials,omitempty"`
@@ -173,6 +180,7 @@ func main() {
 		// configuration file, so a key never passes through something the
 		// engine wrote to disk.
 		synth:       synthFromEnvironment(os.Getenv),
+		words:       modelcall.NewWords(cfg.CodeNames, cfg.CodeValues),
 		transport:   newForwardTransport(nil),
 		transportH2: newForwardTransport(h2ALPN()),
 		// Three transports rather than one, because the protocol the client
@@ -518,7 +526,11 @@ type proxy struct {
 	databaseDial func(context.Context, string) (net.Conn, error)
 	// synth invents a response when a rule asks for one. Nil when no model
 	// key is available, in which case a synth rule refuses and says so.
-	synth            *synthConfig
+	synth *synthConfig
+	// words are Config.CodeNames and CodeValues, ready to be looked up in.
+	words modelcall.Words
+	// synthCalls counts the calls to the model in this environment.
+	synthCalls       atomic.Int64
 	seq              uint64
 	logFailed        bool
 	evidenceInstance string

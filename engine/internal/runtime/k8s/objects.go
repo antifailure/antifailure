@@ -38,6 +38,8 @@ type sidecarConfig struct {
 	Internal       []string                 `json:"internal"`
 	EnvID          string                   `json:"env_id"`
 	MockPacks      []string                 `json:"mock_packs,omitempty"`
+	CodeNames      []string                 `json:"code_names,omitempty"`
+	CodeValues     []string                 `json:"code_values,omitempty"`
 	Credentials    map[string]string        `json:"credentials,omitempty"`
 	Resolver       string                   `json:"resolver,omitempty"`
 	CACert         string                   `json:"ca_cert,omitempty"`
@@ -403,6 +405,7 @@ func (r *Runtime) proxyObjects(
 		Internal:  internalNames(namespace, spec.Services),
 		EnvID:     envID,
 		MockPacks: spec.MockPacks,
+		CodeNames: spec.CodeNames, CodeValues: spec.CodeValues,
 		// The sidecar forwards to an endpoint, so the port goes on here and
 		// nowhere else. A pod's nameserver is a bare address.
 		Credentials:    credentials,
