@@ -1188,7 +1188,7 @@ The antifailure.yaml that af init generated is not valid, so nothing was written
 
 The changed files between {base} and {head} could not be read: {detail}
 
-**What to do.** Fetch the base branch, then run 'af change' again. In a GitHub Actions job, set 'fetch-depth: 0' on the checkout step.
+**What to do.** Pass the branch this change is going into with 'af change --base <branch>'. In a GitHub Actions job, fetch that branch first by setting 'fetch-depth: 0' on the checkout step.
 
 | | |
 | --- | --- |
@@ -1201,6 +1201,18 @@ The changed files between {base} and {head} could not be read: {detail}
 The diff at {path} could not be read: {detail}
 
 **What to do.** Create the file with 'git diff --unified=0 base...head'. Only git's unified diff format is supported.
+
+| | |
+| --- | --- |
+| Exit code | `3` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/change-analysis](/docs/concepts/change-analysis) |
+
+### AF-DET-012
+
+The changed files could not be read: {dir} is not inside a Git repository.
+
+**What to do.** Run 'af change' from inside the repository's checkout, or pass a diff you already have with 'af change --diff <file>'.
 
 | | |
 | --- | --- |

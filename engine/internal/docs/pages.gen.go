@@ -477,9 +477,16 @@ exercised, not a finding that the untouched parts are correct.
 
 ## Errors
 
-` + "`" + `AF-DET-010` + "`" + ` is the common one, and it is almost always a shallow checkout: a
-job cloned one commit deep shares no history with its base branch, so there is
-no merge base to diff against. ` + "`" + `fetch-depth: 0` + "`" + ` fixes it.
+` + "`" + `AF-DET-010` + "`" + ` is the common one. In CI it is almost always a shallow checkout:
+a job cloned one commit deep shares no history with its base branch, so there
+is no merge base to diff against. ` + "`" + `fetch-depth: 0` + "`" + ` fixes it. On your own
+machine it usually means the trunk is not called ` + "`" + `main` + "`" + ` or ` + "`" + `master` + "`" + `. The error
+lists the branches the checkout has, and ` + "`" + `af change --base develop` + "`" + ` measures
+against the one you name.
+
+` + "`" + `AF-DET-012` + "`" + ` means the command ran in a directory that is not inside a Git
+repository. Run it from the checkout, or pass a diff you already have with
+` + "`" + `--diff` + "`" + `.
 
 ` + "`" + `AF-DET-011` + "`" + ` means the file passed to ` + "`" + `--diff` + "`" + ` is not git's unified format.
 Produce it with ` + "`" + `git diff --unified=0 base...head` + "`" + `.
@@ -12658,13 +12665,12 @@ one repository need different answers.
 AF_PORT_RANGE_START=51000 af up
 ` + "`" + "`" + "`" + `
 
-A port that is free when Antifailure reserves it can be taken by something else
+A port that is free when Antifailure picks it can be taken by something else
 before the daemon binds it. That is retried on a fresh port rather than
-reported, so the address ` + "`" + `af up` + "`" + ` prints is the one that was bound, which is not
-always the one a service was told at startup: an application that builds
-absolute URLs from ` + "`" + `AF_PUBLIC_URL` + "`" + ` or ` + "`" + `AF_ENV_URL` + "`" + ` may name the port it lost.
-Bringing the environment up again after freeing the port gives every container
-the same answer.
+reported. Every service's port is bound before the first service is created, so
+the address ` + "`" + `af up` + "`" + ` prints is also the one each service reads in
+` + "`" + `AF_PUBLIC_URL` + "`" + ` and ` + "`" + `AF_ENV_URL` + "`" + `, and a link an application builds from either
+opens this environment.
 
 ## Networks
 
@@ -24545,7 +24551,7 @@ The antifailure.yaml that af init generated is not valid, so nothing was written
 
 The changed files between {base} and {head} could not be read: {detail}
 
-**What to do.** Fetch the base branch, then run 'af change' again. In a GitHub Actions job, set 'fetch-depth: 0' on the checkout step.
+**What to do.** Pass the branch this change is going into with 'af change --base <branch>'. In a GitHub Actions job, fetch that branch first by setting 'fetch-depth: 0' on the checkout step.
 
 | | |
 | --- | --- |
@@ -24558,6 +24564,18 @@ The changed files between {base} and {head} could not be read: {detail}
 The diff at {path} could not be read: {detail}
 
 **What to do.** Create the file with 'git diff --unified=0 base...head'. Only git's unified diff format is supported.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `3` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/change-analysis](/docs/concepts/change-analysis) |
+
+### AF-DET-012
+
+The changed files could not be read: {dir} is not inside a Git repository.
+
+**What to do.** Run 'af change' from inside the repository's checkout, or pass a diff you already have with 'af change --diff <file>'.
 
 | | |
 | --- | --- |
@@ -27665,6 +27683,18 @@ Evidence comes in pages. Pass ` + "`" + `next_cursor` + "`" + ` from one respons
 ` + "`" + `cancel_rehearsal_run` + "`" + ` asks a run to stop. It stops at the next safe point and
 deletes the environment it created. A cancelled run is ` + "`" + `INCONCLUSIVE` + "`" + `.
 
+Teardown can take minutes. Until the run settles, ` + "`" + `get_rehearsal_run` + "`" + ` reports
+` + "`" + `cancel_requested: true` + "`" + ` and its summary says a stop was requested, so a caller
+can tell a cancel that arrived from one that was lost, and has no reason to
+cancel again. The run then settles as ` + "`" + `cancelled` + "`" + `, unless it finished first, in
+which case it keeps the verdict it reached. A run nobody asked to stop has no
+` + "`" + `cancel_requested` + "`" + ` field.
+
+The optional ` + "`" + `reason` + "`" + ` is written once to this server's own log, on standard
+error, as one line with the run id. It is flattened to one line, scrubbed of
+anything credential shaped and cut at 200 bytes. No tool returns it, so a
+reason never reaches another caller's context.
+
 ## Credentials never pass through this server
 
 No tool reads, returns, stores or removes a credential. There is no tool for
@@ -27749,6 +27779,11 @@ has the ` + "`" + `AF-` + "`" + ` code, the message, the next step and the docum
 If the cause has no code, its text is not returned, because it could name a host
 or a path. It is written to the server's standard error. Running the same command
 in a terminal also prints it.
+
+A submitted run that fails, read back with ` + "`" + `get_rehearsal_run` + "`" + `, keeps the same
+explanation in its error's ` + "`" + `detail` + "`" + `, though not the separate ` + "`" + `cause` + "`" + ` object. A
+` + "`" + `rehearse_migration_safety` + "`" + ` run with no environment up, say, ends ` + "`" + `AF-DB-014` + "`" + `,
+the environment it looked for, and "Run 'af up' to create one".
 
 ## What ` + "`" + `project_id` + "`" + ` is for
 

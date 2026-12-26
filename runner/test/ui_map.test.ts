@@ -56,5 +56,5 @@ test('the map stands in every place, and says which it did not', async () => {
 });
 
 test('which parts of an address name a record', () => {
-  for (const [url, want] of [['http://x/orders/17?a=1', '/orders/:id'], ['/u/3f2504e0-4f89-11d3-9a0c-0305e82c3301/edit', '/u/:id/edit'], ['/c/cus_9s6XKzkNRiz8i3', '/c/:id'], ['/blog/what-changed-in-2026', '/blog/what-changed-in-2026'], ['/', '/']] as const) assert.equal(template(url), want);
+  for (const [url, want] of [['http://x/orders/17?a=1', '/orders/:id'],['/account_settings', '/account_settings'], ['/password_resets/new', '/password_resets/new'], ['/user_profile', '/user_profile'], ['/Payment_Methods', '/Payment_Methods'], ['/c/cus_NffrFeUfNV2Hib', '/c/:id'], ['/c/usr_01h9x8', '/c/:id'], ['/c/acct_kLmNoPqR', '/c/:id'], ['/u/3f2504e0-4f89-11d3-9a0c-0305e82c3301/edit', '/u/:id/edit'], ['/c/cus_9s6XKzkNRiz8i3', '/c/:id'], ['/blog/what-changed-in-2026', '/blog/what-changed-in-2026'], ['/', '/']] as const) assert.equal(template(url), want);
 });

@@ -56,6 +56,11 @@ type Result struct {
 	// finished; any other value means the verdict is INCONCLUSIVE.
 	Status Status `json:"status"`
 	Phase  string `json:"phase,omitempty"`
+	// CancelRequested says cancel_rehearsal_run accepted a stop request for
+	// this run. While the status is still queued or running it means the stop
+	// was received and the run is tearing down, which a caller could not
+	// otherwise tell from a cancel that was lost. Absent when nobody asked.
+	CancelRequested bool `json:"cancel_requested,omitempty"`
 	// Verdict is the answer, decided by the deterministic evaluator in
 	// engine/internal/report and never by a model or by this server.
 	Verdict Verdict `json:"verdict"`

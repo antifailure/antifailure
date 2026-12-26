@@ -70,6 +70,12 @@ func newGetRunTool(p *Project, store *Store) *Tool {
 	}
 }
 
+// maxCancelReasonLogBytes bounds the cancel reason as it is written to the
+// server log. The schema already refuses a longer argument than 500 bytes;
+// this is tighter because a log line is read at a terminal, and the clip is
+// marked so that nobody takes half a reason for the whole of it.
+const maxCancelReasonLogBytes = 200
+
 // newCancelRunTool builds cancel_rehearsal_run.
 func newCancelRunTool(p *Project, store *Store) *Tool {
 	return &Tool{
@@ -92,7 +98,8 @@ func newCancelRunTool(p *Project, store *Store) *Tool {
 				"project_id": projectIDSchema(),
 				"reason": {
 					Type: "string", MaxLength: 500,
-					Description: "Optional. Why you are cancelling the run, for the server log.",
+					Description: "Optional. Why the run is being cancelled. It is written once to " +
+						"this server's own log, on standard error, and is never returned by any tool.",
 				},
 			},
 		},
@@ -101,10 +108,22 @@ func newCancelRunTool(p *Project, store *Store) *Tool {
 				return nil, fault
 			}
 			id, _ := args["run_id"].(string)
+			reason, _ := args["reason"].(string)
 
 			run, fault := store.RequestCancel(ctx, call.Caller, p.ID, id)
 			if fault != nil {
 				return nil, fault
+			}
+			// The reason is for the person reading the server log, which is
+			// what the argument promises, and it goes nowhere else: no result
+			// carries it, so one caller's words never reach another's context.
+			// It is the caller's own prose, so it is made one line, scrubbed and
+			// bounded before it is written, in that order: the scrubber reads
+			// exactly the text that is written, and the bound never cuts a
+			// credential before the scrubber has seen it whole.
+			flat := neutralize(reason, len(reason))
+			if text := clip(resultRedactor.String(flat), maxCancelReasonLogBytes); text != "" {
+				call.Logf("%s: stop requested: %s", run.ID, text)
 			}
 			return map[string]any{
 				"kind":   "cancellation_requested",
@@ -112,7 +131,10 @@ func newCancelRunTool(p *Project, store *Store) *Tool {
 				"status": run.Status,
 				"phase":  run.Phase,
 				"note": "The run was asked to stop. It tears down its environment before " +
-					"settling, so poll get_rehearsal_run until the status is cancelled.",
+					"settling, so poll get_rehearsal_run until the status is no longer " +
+					"queued or running. It settles as cancelled, or as finished or failed " +
+					"if it got there first. Until then it reads cancel_requested true, " +
+					"which means this request was received.",
 			}, nil
 		},
 	}

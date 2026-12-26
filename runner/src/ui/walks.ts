@@ -15,7 +15,7 @@
 
 import { Seeded } from '../random.ts';
 import { controls } from './control.ts';
-import { saysFailure } from './words.ts';
+import { newLines, saysFailure } from './words.ts';
 import { goTo, look, PATIENT, place, take, template, type Action, type FlowMap, type FlowState, type Transition } from './map.ts';
 import { inBatches, type Watched } from './sweep.ts';
 import type { Reading, UIObservation } from './types.ts';
@@ -146,10 +146,10 @@ export async function takeWalks(o: WalkRun): Promise<WalkReport> {
     while (batch.length < Math.min(atOnce, (o.maxWalks ?? Infinity) - walks)) { const n = source.next(); if (n.done) { ended = 'every walk taken'; break; } batch.push(n.value); }
     if (batch.length === 0) break;
     const results = await inBatches(batch, atOnce, (w) => one(w));
-    // Something that could not be used is tried again alone and with more time,
-    // because on a busy machine the first answer is about the machine.
+    // Whatever broke is tried again alone and with more time, because on a busy
+    // machine the first answer is about the machine.
     for (const [i, r] of results.entries()) {
-      if (!r.found.some((f) => f.kind === 'breaks_after' && f.confidence === 'medium') || said.has(`${knownKey(r.found.at(-1)!)}|${r.found.at(-1)!.control ?? ''}`)) continue;
+      if (!r.found.some((f) => f.kind === 'breaks_after') || said.has(`${knownKey(r.found.at(-1)!)}|${r.found.at(-1)!.control ?? ''}`)) continue;
       const again = await one(batch[i]!, PATIENT);
       if (!again.found.some((f) => f.kind === 'breaks_after')) steadied.add(walkName(batch[i]!));
       results[i] = again;
@@ -188,20 +188,23 @@ export async function takeWalks(o: WalkRun): Promise<WalkReport> {
       const earlier = (await p.watch.take()).observations.filter((f) => /^(?:uncaught_error|server_error)$/.test(f.kind) && !o.known.has(knownKey(f)));
       const last = w.steps.at(-1)!;
       p.watch.did(`taking "${last.action.name}" at the end of a walk`);
-      const before = p.pw.url();
+      const before = p.pw.url(); const stood = await p.pw.evaluate(() => document.body.innerText).catch(() => '');
       let failed: string | undefined;
       try { await take(p.pw, last.action, o.seed, patience); } catch (e) { failed = (e instanceof Error ? e.message : String(e)).split('\n')[0]!; }
       const got = await look(p.pw); const now = place(got);
       const text = await p.pw.evaluate(() => document.body.innerText).catch(() => '');
       const found = [...(await p.watch.take()).observations, ...(await o.inspect?.(p.pw).catch(() => undefined))?.observations ?? []];
       const want = places.get(last.to!);
+      // On the same page only what is new speaks of this step. A list of runs, one of
+      // which failed last week, says "failed" whatever is pressed on it.
+      const says = saysFailure(p.pw.url() === before ? newLines(stood, text) : text);
       // A page that has already crashed on the way here has nothing left to press.
       // The crash is the finding, and the shorter walk that ended on it made it.
       // A control that is gone, or that the page has switched off, is the page
       // answering what was done before. Only one that is there and cannot be used
       // is broken.
       const answered = failed !== undefined && !(await controls(p.pw).catch(() => [])).some((c) => c.name === last.action.name) && !saysFailure(text) && text.trim() !== '';
-      if (earlier.length === 0 && !answered && (failed || (now !== want && last.action.kind !== 'back' && (saysFailure(text) || text.trim() === '')))) {
+      if (earlier.length === 0 && !answered && (failed || (now !== want && last.action.kind !== 'back' && (says || text.trim() === '')))) {
         found.push({
           kind: 'breaks_after', severity: 'defect', url: before, control: last.action.name, confidence: failed ? 'medium' : 'high',
           detail: failed ? `"${last.action.name}" works on its own and could not be used here.` : `"${last.action.name}" leads to ${want} on its own, and here it led to ${now} with a failure on it.`,
