@@ -39,7 +39,7 @@ func TestAFailedWorkflowIsSentFirstAndLinkedAtItsSecond(t *testing.T) {
 	at := 12.34
 	run.report.Results = []WorkflowResult{run.result(t, "Good", "good", "pass", nil, 900, 9000), run.result(t, "Bad", "bad", "fail", &at, 901, 9001)}
 	run.upload(t)
-	require.Equal(t, []string{"Bad video", "Bad screenshot", "Good video", "Good screenshot", "Bad trace", "Good trace"}, sentKinds(cp))
+	require.Equal(t, []string{"Bad video", "Bad screenshot", "Bad trace", "Good video", "Good screenshot", "Good trace"}, sentKinds(cp))
 	require.Equal(t, "https://app.example.test/runs?at=12.3&file=f-1&run=r-1", run.report.Results[1].Watch)
 	require.Equal(t, "https://app.example.test/runs?file=f-1&run=r-1", run.report.Results[0].Watch, "no second is known, so none is named")
 }
@@ -100,6 +100,49 @@ func TestWhenThereIsNoRoomSmallerFilesAreStillSent(t *testing.T) {
 	require.NotEmpty(t, run.report.Results[1].Watch)
 	require.Equal(t, 1, strings.Count(notes, "is full"), notes)
 	require.Contains(t, "\n"+notes, "\nthe storage for recordings is full, so 3 of 6 stayed on the machine that ran this: refused: quota")
+}
+
+// What passed is sent after everything of what did not, so a refusal for it can
+// never keep a file of a failure back.
+func TestWhatPassedIsSentLastAndSaysSo(t *testing.T) {
+	noWaiting(t)
+	cp := newFakeControlPlane(t)
+	cp.watch = watchPage
+	run := newEvidenceRun(t, cp.srv.URL, nil)
+	run.report.Results = []WorkflowResult{
+		run.result(t, "Good", "good", "pass", nil, 100, 100),
+		run.result(t, "Odd", "odd", "flaky", nil, 900, 9000),
+		run.result(t, "Bad", "bad", "fail", nil, 900, 9000),
+	}
+	for range 6 {
+		cp.script = append(cp.script, nil)
+	}
+	cp.script = append(cp.script, refuse(http.StatusInsufficientStorage, "quota", 0))
+	notes := strings.Join(run.upload(t), "\n")
+	require.Equal(t, []string{
+		"Bad video", "Bad screenshot", "Odd video", "Odd screenshot", "Bad trace", "Odd trace", "Good video",
+	}, sentKinds(cp))
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	for _, u := range cp.uploads {
+		require.Equal(t, map[string]string{"Good": "pass", "Odd": "flaky", "Bad": "fail"}[u.workflow], u.verdict)
+	}
+	require.NotEmpty(t, run.report.Results[2].Watch)
+	require.Contains(t, "\n"+notes, "\nthere is no more room for recordings of workflows that passed, so 3 of 9 stayed on the machine that ran this: refused: quota")
+	require.NotContains(t, notes, "is full")
+}
+
+// Both can be refused in one run, and the report says it once, for the failure.
+func TestTheStorageIsCalledFullWhenAFailureFoundNoRoom(t *testing.T) {
+	noWaiting(t)
+	cp := newFakeControlPlane(t)
+	quota := refuse(http.StatusInsufficientStorage, "quota", 0)
+	cp.script = []func(http.ResponseWriter){quota, quota, quota, quota, quota, quota}
+	run := newEvidenceRun(t, cp.srv.URL, nil)
+	run.report.Results = []WorkflowResult{run.result(t, "Bad", "bad", "fail", nil, 900, 9000), run.result(t, "Good", "good", "pass", nil, 50, 60)}
+	notes := strings.Join(run.upload(t), "\n")
+	require.Contains(t, notes, "the storage for recordings is full, so 6 of 6 stayed")
+	require.Equal(t, 1, strings.Count(notes, "stayed on the machine"), notes)
 }
 
 func TestAForkSendsNothing(t *testing.T) {

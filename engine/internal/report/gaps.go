@@ -134,6 +134,7 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^the remaining recordings were not sent, `), "a recording is not a check"},
 	{regexp.MustCompile(`^these services run a published image, and nothing here says that this repository makes it: `), "nothing ties the image to this repository"},
 	{regexp.MustCompile(`^uploaded \d+ recording\(s\) for \d+ workflow\(s\), `), "the recordings arrived, and nothing is missing"},
+	{regexp.MustCompile(`^there is no more room for recordings of workflows that passed, so \d+ of \d+ stayed on the machine that ran this: `), "a recording is not a check"},
 	{regexp.MustCompile(`^the storage for recordings is full, so \d+ of \d+ stayed on the machine that ran this: `), "a recording is not a check"},
 	{regexp.MustCompile(`^the run's recordings were not uploaded: `), "a recording is not a check"},
 	{regexp.MustCompile(`^the names in .* were hidden from the model that made up answers, `), "it says what a made up answer was made without, and that answer proves nothing anyway"},

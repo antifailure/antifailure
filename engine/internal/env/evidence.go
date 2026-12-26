@@ -71,6 +71,8 @@ type evidenceFile struct {
 	// result is which of the run's results the file is of, and order where it
 	// comes in the queue.
 	result, order int
+	// verdict is what the workflow came to.
+	verdict string
 }
 
 // evidenceSleep waits between attempts. A variable so a test does not wait in
@@ -146,7 +148,9 @@ func (o *Orchestrator) uploadEvidence(
 		// is how many were not sent for that reason.
 		tooBig int64
 		left   int
-		full   string
+		// full is why, in the control plane's words, and room is what there was
+		// none left for: everything, or only what passed.
+		full, room string
 	)
 	for _, f := range files {
 		if tooBig > 0 && f.size >= tooBig {
@@ -181,7 +185,13 @@ func (o *Orchestrator) uploadEvidence(
 				// About this file's size as much as about the organization: a
 				// smaller one may still fit, and the ones that matter most came
 				// first.
-				tooBig, full = f.size, refused.Message
+				tooBig = f.size
+				if left == 0 {
+					full, room = refused.Message, "the storage for recordings is full"
+					if f.verdict == "pass" {
+						room = "there is no more room for recordings of workflows that passed"
+					}
+				}
 				left++
 				continue
 			}
@@ -208,8 +218,8 @@ func (o *Orchestrator) uploadEvidence(
 	}
 
 	if left > 0 {
-		notes = append(notes, fmt.Sprintf("the storage for recordings is full, so %d of %d stayed on the machine that ran this: %s",
-			left, len(files), o.opts.Redactor.String(full)))
+		notes = append(notes, fmt.Sprintf("%s, so %d of %d stayed on the machine that ran this: %s",
+			room, left, len(files), o.opts.Redactor.String(full)))
 	}
 	if sent > 0 {
 		// The artifact.stored events are the timeline's record of the uploads,
@@ -240,7 +250,7 @@ func (o *Orchestrator) sendEvidence(
 		}
 		stored, err := client.UploadArtifact(ctx, controlplane.ArtifactUpload{
 			EnvID: o.envID, RunID: runID, Kind: f.kind, Workflow: f.workflow,
-			ContentType: f.contentType, Size: f.size, SHA256: digest,
+			Verdict: f.verdict, ContentType: f.contentType, Size: f.size, SHA256: digest,
 		}, io.LimitReader(file, f.size))
 		_ = file.Close()
 		var refused *controlplane.ArtifactRefused
@@ -309,7 +319,7 @@ func collectEvidence(artifactsDir string, results []WorkflowResult) ([]evidenceF
 				notes = append(notes, fmt.Sprintf("the %s for %s was not uploaded: %s", item.kind, r.Workflow, why))
 				continue
 			}
-			f.result, f.order = i, evidenceOrder(r.Outcome.Verdict, item.kind)
+			f.result, f.order, f.verdict = i, evidenceOrder(r.Outcome.Verdict, item.kind), r.Outcome.Verdict
 			all = append(all, f)
 		}
 	}
@@ -329,23 +339,25 @@ func collectEvidence(artifactsDir string, results []WorkflowResult) ([]evidenceF
 }
 
 // evidenceOrder is what is sent first when there may not be room for all of it:
-// the video of what failed, then the other pictures, then the traces, which are
-// the largest and which nobody can watch.
+// the pictures of what failed, then those of what gave no clear answer, then the
+// traces of both, which are the largest and which nobody can watch. Everything of
+// a workflow that passed comes after that, so it is never in the way.
 func evidenceOrder(verdict, kind string) int {
-	order := 2
-	switch verdict {
-	case "fail":
-		order = 0
-	case "pass":
-		order = 4
-	}
-	switch kind {
-	case "video":
-		return order
-	case "screenshot":
-		return order + 1
+	rank := map[string]int{"video": 0, "screenshot": 1}
+	picture, isPicture := rank[kind]
+	switch {
+	case verdict == "pass" && isPicture:
+		return 6 + picture
+	case verdict == "pass":
+		return 8
+	case verdict == "fail" && isPicture:
+		return picture
+	case verdict == "fail":
+		return 4
+	case isPicture:
+		return 2 + picture
 	default:
-		return order + 6
+		return 5
 	}
 }
 

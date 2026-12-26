@@ -372,10 +372,40 @@ function describe(row: {
  * comes back only as the files already kept expire.
  */
 function quotaRefusal(quota: number, used: number): ArtifactRefusal {
-  const mib = (n: number) => `${(n / (1024 * 1024)).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MiB`
   return new ArtifactRefusal(507, 'quota',
     `This organization keeps at most ${mib(quota)} of artifacts and holds ${mib(used)}. Room comes ` +
     'back as kept artifacts expire.')
+}
+
+const mib = (n: number) => `${(n / (1024 * 1024)).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MiB`
+
+/** The bytes kept for workflows that passed, read from the run's own verdicts,
+ *  so files an older af stored are counted as well. */
+const USED_BY_PASSED = sql`(
+  SELECT coalesce(sum(a.size_bytes), 0) FROM artifacts a
+  WHERE a.retained AND EXISTS (
+    SELECT 1 FROM verdicts v
+    WHERE v.run_id = a.run_id AND v.workflow = a.workflow AND v.value = 'pass'))::text`
+
+/**
+ * Refuses a file there is no room for.
+ *
+ * What passed may take half. Most runs pass, so without a limit of their own
+ * they fill the storage, and the run that fails is the one whose video is
+ * refused. An upload that does not say how its workflow ended has the whole
+ * quota, which is what an af from before this sends.
+ */
+function refuseOverQuota(
+  quota: number, declared: UploadDeclaration, held: { used: string; used_by_passed: string },
+): void {
+  if (Number(held.used) + declared.sizeBytes > quota) throw quotaRefusal(quota, Number(held.used))
+  const half = Math.floor(quota / 2)
+  if (declared.passed && Number(held.used_by_passed) + declared.sizeBytes > half) {
+    throw new ArtifactRefusal(507, 'quota',
+      `Recordings of workflows that passed may take ${mib(half)}, half of what this organization may ` +
+      `keep, and they take ${mib(Number(held.used_by_passed))}. The rest is for workflows that did not ` +
+      'pass. Room comes back as kept artifacts expire.')
+  }
 }
 
 function refusalBody(err: ArtifactRefusal) {
@@ -443,11 +473,12 @@ export function mountArtifacts<E extends Env>(app: Hono<E>, options: ArtifactRou
     try {
       before = await pool.withTenant(tenant, async (db) => {
         const org = await db.execute<{
-          enabled: boolean; retention_days: number; used: string; run_exists: boolean
+          enabled: boolean; retention_days: number; used: string; used_by_passed: string; run_exists: boolean
         }>(sql`
           SELECT o.artifact_uploads_enabled AS enabled,
                  o.artifact_retention_days AS retention_days,
                  (SELECT coalesce(sum(a.size_bytes), 0) FROM artifacts a WHERE a.retained)::text AS used,
+                 ${USED_BY_PASSED} AS used_by_passed,
                  EXISTS (SELECT 1 FROM runs r WHERE r.id = ${runRow}::uuid) AS run_exists
           FROM organizations o WHERE o.id = ${engine.orgId}::uuid`)
         const row = org[0]
@@ -482,9 +513,7 @@ export function mountArtifacts<E extends Env>(app: Hono<E>, options: ArtifactRou
             `This run already holds a ${declared.kind} for ${declared.workflow}, and it is a different ` +
             'file. A run keeps one of each kind per workflow, so the first one stands.')
         }
-        if (Number(row.used) + declared.sizeBytes > quota) {
-          throw quotaRefusal(quota, Number(row.used))
-        }
+        refuseOverQuota(quota, declared, row)
         return { existing: null, retentionDays: row.retention_days }
       })
     } catch (err) {
@@ -601,9 +630,10 @@ export function mountArtifacts<E extends Env>(app: Hono<E>, options: ArtifactRou
           throw new ArtifactRefusal(409, 'artifact_exists',
             `This run already holds a ${declared.kind} for ${declared.workflow}, and it is a different file.`)
         }
-        const settings = await db.execute<{ enabled: boolean; used: string }>(sql`
+        const settings = await db.execute<{ enabled: boolean; used: string; used_by_passed: string }>(sql`
           SELECT o.artifact_uploads_enabled AS enabled,
-                 (SELECT coalesce(sum(a.size_bytes), 0) FROM artifacts a WHERE a.retained)::text AS used
+                 (SELECT coalesce(sum(a.size_bytes), 0) FROM artifacts a WHERE a.retained)::text AS used,
+                 ${USED_BY_PASSED} AS used_by_passed
           FROM organizations o WHERE o.id = ${engine.orgId}::uuid`)
         // Asked again, because the body took time and the answer can change in
         // it: an administrator who turns storage off while a file is arriving
@@ -612,9 +642,7 @@ export function mountArtifacts<E extends Env>(app: Hono<E>, options: ArtifactRou
           throw new ArtifactRefusal(403, 'uploads_disabled',
             'This organization turned artifact storage off while this upload was arriving.')
         }
-        if (Number(settings[0].used) + bytes.byteLength > quota) {
-          throw quotaRefusal(quota, Number(settings[0].used))
-        }
+        refuseOverQuota(quota, declared, settings[0])
 
         const id = randomUUID()
         const writer = stores.writer

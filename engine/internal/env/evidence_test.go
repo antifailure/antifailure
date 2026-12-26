@@ -130,8 +130,8 @@ type fakeControlPlane struct {
 }
 
 type uploadSeen struct {
-	path, kind, workflow, digest string
-	body                         []byte
+	path, kind, workflow, digest, verdict string
+	body                                  []byte
 }
 
 func newFakeControlPlane(t *testing.T) *fakeControlPlane {
@@ -161,13 +161,16 @@ func newFakeControlPlane(t *testing.T) *fakeControlPlane {
 			f.uploads = append(f.uploads, uploadSeen{
 				path: r.URL.Path, kind: r.Header.Get("x-artifact-kind"),
 				workflow: r.Header.Get("x-artifact-workflow"), digest: r.Header.Get("x-artifact-sha256"),
-				body: body,
+				verdict: r.Header.Get("x-artifact-verdict"), body: body,
 			})
 			if len(f.script) > 0 {
+				// A nil reply is a place where the file is stored.
 				next := f.script[0]
 				f.script = f.script[1:]
-				next(w)
-				return
+				if next != nil {
+					next(w)
+					return
+				}
 			}
 			sum := sha256.Sum256(body)
 			w.WriteHeader(http.StatusCreated)

@@ -35,6 +35,10 @@ type ArtifactUpload struct {
 	Kind string
 	// Workflow is the workflow the file is evidence for.
 	Workflow string
+	// Verdict is the workflow's. What passed may fill only a part of the
+	// organization's storage, so that there is room for what fails. Empty when
+	// it is not known, and a control plane that predates it does not read it.
+	Verdict string
 	// ContentType is what the file is, which the control plane checks
 	// against the file's own first bytes.
 	ContentType string
@@ -146,6 +150,9 @@ func (c *Client) UploadArtifact(ctx context.Context, up ArtifactUpload, body io.
 	// whatever language its author wrote.
 	req.Header.Set("x-artifact-workflow", url.PathEscape(up.Workflow))
 	req.Header.Set("x-artifact-sha256", up.SHA256)
+	if up.Verdict != "" {
+		req.Header.Set("x-artifact-verdict", url.PathEscape(up.Verdict))
+	}
 
 	client := c.upload
 	if client == nil {

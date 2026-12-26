@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Card, Empty } from "@/components/ui";
-import { clock, LEAD_SECONDS, startOf, type Moment } from "@/lib/watch-moment";
+import { noteOf, startOf, type Moment } from "@/lib/watch-moment";
 
 /**
  * The recording a link from a pull request opens, at the second it names.
@@ -27,7 +27,7 @@ export function Recording({ moment, href, workflow }: { moment: Moment; href: st
   return (
     <Card
       title="Recording"
-      note={moment.at === null ? workflow : `${workflow}. The last step happened at ${clock(moment.at)}. The video starts ${LEAD_SECONDS} seconds before it.`}
+      note={noteOf(workflow, moment.at)}
     >
       <video
         key={href}

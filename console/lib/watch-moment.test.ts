@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clock, momentOf, startOf } from "./watch-moment.ts";
+import { clock, momentOf, noteOf, startOf } from "./watch-moment.ts";
 
 const FILE = "0b9f6a52-1111-4222-8333-444455556666";
 const of = (query: string) => momentOf(new URLSearchParams(query));
@@ -25,4 +25,16 @@ test("the video starts before the second, and never outside itself", () => {
 
 test("a second is written the way a player writes it", () => {
   assert.deepEqual([0, 9.9, 60, 725].map(clock), ["0:00", "0:09", "1:00", "12:05"]);
+});
+
+test("the player says the video starts before the step only when it does", () => {
+  assert.equal(noteOf("pay", null), "pay");
+  for (const at of [0, 1.4, 2.9]) {
+    assert.equal(startOf(at, 30), 0);
+    assert.equal(noteOf("pay", at), `pay. The last step happened at 0:0${Math.floor(at)}.`);
+  }
+  for (const at of [3, 12.5]) {
+    assert.equal(startOf(at, 30), at - 3);
+    assert.match(noteOf("pay", at), /The video starts 3 seconds before it\.$/);
+  }
 });

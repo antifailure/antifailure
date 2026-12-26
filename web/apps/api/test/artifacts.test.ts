@@ -76,8 +76,15 @@ describe('what an upload may declare', () => {
     const d = readDeclaration(headers({ ...ok, 'x-artifact-workflow': encodeURIComponent('購入する'), 'x-artifact-step': '3' }))
     assert.deepEqual(d, {
       kind: 'video', workflow: '購入する', step: 3, contentType: 'video/webm',
-      sizeBytes: 1024, sha256: 'a'.repeat(64),
+      sizeBytes: 1024, sha256: 'a'.repeat(64), passed: false,
     })
+  })
+
+  it('takes a workflow as passed only when that is what it says', () => {
+    assert.equal(readDeclaration(headers({ ...ok, 'x-artifact-verdict': 'pass' })).passed, true)
+    for (const verdict of ['fail', 'flaky', 'blocked', 'unverified', '', 'PASS', 'passed']) {
+      assert.equal(readDeclaration(headers({ ...ok, 'x-artifact-verdict': verdict })).passed, false, verdict)
+    }
   })
 
   const refusals: Array<[string, Record<string, string>, number, string]> = [
@@ -759,13 +766,37 @@ describe('the organization quota', { skip: hasDatabase ? false : 'no Postgres at
     return runId
   }
 
-  const send = (runId: string, body: Buffer, workflow: string) => h.fetch(
+  /** The verdict as the engine reports it, which it does before it uploads. */
+  async function verdict(runId: string, workflow: string, value: string): Promise<void> {
+    const sent = await h.fetch('/v1/events', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${t}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ events: [{
+        id: randomUUID(), type: 'verdict.recorded', envId: org.envId, sequence: 2,
+        occurredAt: h.clock.now().toISOString(), payload: { run_id: runId, workflow, value },
+      }] }),
+    })
+    assert.equal(sent.status, 202)
+    const [row] = await h.admin<{ n: string }[]>`
+      SELECT count(*)::text AS n FROM verdicts WHERE org_id = ${org.orgId} AND workflow = ${workflow} AND value::text = ${value}`
+    assert.notEqual(row!.n, '0', 'the control: the verdict was recorded')
+  }
+
+  /** A run with one workflow that ended this way. */
+  async function ended(workflow: string, value: string): Promise<string> {
+    const runId = await newRun()
+    await verdict(runId, workflow, value)
+    return runId
+  }
+
+  const send = (runId: string, body: Buffer, workflow: string, says?: string) => h.fetch(
     `/v1/environments/${org.envId}/runs/${runId}/artifacts`, {
       method: 'POST',
       headers: {
         authorization: `Bearer ${t}`, 'content-length': String(body.length),
         'content-type': 'video/webm', 'x-artifact-kind': 'video',
         'x-artifact-workflow': workflow, 'x-artifact-sha256': sha(body),
+        ...(says === undefined ? {} : { 'x-artifact-verdict': says }),
       },
       body,
     })
@@ -774,6 +805,37 @@ describe('the organization quota', { skip: hasDatabase ? false : 'no Postgres at
     const [row] = await h.admin<{ n: string }[]>`
       SELECT coalesce(sum(size_bytes), 0)::text AS n FROM artifacts WHERE org_id = ${org.orgId} AND retained`
     return Number(row!.n)
+  }
+
+  // The interleaving that overshot, forced rather than hoped for. Holding
+  // an EXCLUSIVE lock on artifact_chunks stops each upload at its first
+  // chunk write, which is AFTER its quota check and its artifacts row. With
+  // nothing serializing the two, both reach that point having read the same
+  // empty total, both are waiting when the lock is released, and both
+  // commit. With them serialized per organization, the second waits before
+  // its quota check, and reads the first one's row once it is committed.
+  // Released only once two uploads are waiting on a lock, so the test is
+  // about the two arriving together and not about which one the event loop
+  // happened to run first.
+  // The uploads' promise is handed out wrapped, because a transaction
+  // callback that returns a promise is awaited before the COMMIT, and the
+  // COMMIT is what releases the uploads.
+  async function bothWaiting(uploads: () => Promise<Response>[]): Promise<Response[]> {
+    const { inFlight } = await h.admin.begin(async (tx) => {
+      await tx`LOCK TABLE artifact_chunks IN EXCLUSIVE MODE`
+      const inFlight = Promise.all(uploads())
+      const deadline = Date.now() + 15_000
+      for (;;) {
+        const [w] = await h.admin<{ n: string }[]>`
+          SELECT count(*)::text AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'`
+        if (Number(w!.n) >= 2) break
+        assert.ok(Date.now() < deadline, 'the two uploads never both reached a lock')
+        await new Promise((r) => setTimeout(r, 20))
+      }
+      return { inFlight }
+    })
+    return inFlight
   }
 
   it('refuses the upload that would take an organization past what it may keep', async () => {
@@ -816,34 +878,7 @@ describe('the organization quota', { skip: hasDatabase ? false : 'no Postgres at
     await empty()
     const [a, b] = [await newRun(), await newRun()]
 
-    // The interleaving that overshot, forced rather than hoped for. Holding
-    // an EXCLUSIVE lock on artifact_chunks stops each upload at its first
-    // chunk write, which is AFTER its quota check and its artifacts row. With
-    // nothing serializing the two, both reach that point having read the same
-    // empty total, both are waiting when the lock is released, and both
-    // commit. With them serialized per organization, the second waits before
-    // its quota check, and reads the first one's row once it is committed.
-    // Released only once two uploads are waiting on a lock, so the test is
-    // about the two arriving together and not about which one the event loop
-    // happened to run first.
-    // The uploads' promise is handed out wrapped, because a transaction
-    // callback that returns a promise is awaited before the COMMIT, and the
-    // COMMIT is what releases the uploads.
-    const { inFlight } = await h.admin.begin(async (tx) => {
-      await tx`LOCK TABLE artifact_chunks IN EXCLUSIVE MODE`
-      const inFlight = Promise.all([send(a, webm(3000, 6), 'A'), send(b, webm(3000, 7), 'B')])
-      const deadline = Date.now() + 15_000
-      for (;;) {
-        const [w] = await h.admin<{ n: string }[]>`
-          SELECT count(*)::text AS n FROM pg_stat_activity
-          WHERE datname = current_database() AND wait_event_type = 'Lock'`
-        if (Number(w!.n) >= 2) break
-        assert.ok(Date.now() < deadline, 'the two uploads never both reached a lock')
-        await new Promise((r) => setTimeout(r, 20))
-      }
-      return { inFlight }
-    })
-    const results = await inFlight
+    const results = await bothWaiting(() => [send(a, webm(3000, 6), 'A'), send(b, webm(3000, 7), 'B')])
 
     const statuses = results.map((r) => r.status).sort()
     assert.deepEqual(statuses, [201, 507], `both uploads answered ${statuses.join(' and ')}`)
@@ -854,6 +889,53 @@ describe('the organization quota', { skip: hasDatabase ? false : 'no Postgres at
     await empty()
     assert.equal((await send(await newRun(), webm(4000, 8), 'alone')).status, 201)
     assert.equal(await kept(), 4000)
+  })
+
+  // Half of 5000 is 2500.
+
+  it('refuses what passed past half, and still stores what failed', async () => {
+    await empty()
+    assert.equal((await send(await ended('P1', 'pass'), webm(2000, 10), 'P1', 'pass')).status, 201)
+    const over = await send(await ended('P2', 'pass'), webm(600, 11), 'P2', 'pass')
+    assert.equal(over.status, 507)
+    const refusal = (await over.json()) as { code: string; error: string }
+    assert.equal(refusal.code, 'quota', 'an af that does not know the rule reads it as a full quota')
+    assert.match(refusal.error, /workflows that passed may take .*, half of/)
+    assert.equal((await send(await ended('F1', 'fail'), webm(2900, 12), 'F1', 'fail')).status, 201)
+    assert.equal(await kept(), 4900)
+  })
+
+  it('lets what passed take exactly half, and does not count what failed against it', async () => {
+    await empty()
+    assert.equal((await send(await ended('F2', 'fail'), webm(2500, 13), 'F2', 'fail')).status, 201)
+    assert.equal((await send(await ended('P3', 'pass'), webm(2500, 14), 'P3', 'pass')).status, 201)
+    assert.equal((await send(await ended('F3', 'fail'), webm(100, 15), 'F3', 'fail')).status, 507, 'the whole quota still holds')
+  })
+
+  it('gives an upload that does not say how it ended the whole quota, and counts it once it is known to have passed', async () => {
+    await empty()
+    assert.equal((await send(await ended('P4', 'pass'), webm(3000, 16), 'P4')).status, 201)
+    assert.equal((await send(await ended('P5', 'pass'), webm(100, 17), 'P5', 'pass')).status, 507)
+    assert.equal((await send(await ended('P6', 'pass'), webm(100, 18), 'P6', 'no idea')).status, 201)
+  })
+
+  it('two that passed at once: one is kept and half holds', async () => {
+    await empty()
+    const [a, b] = [await ended('PA', 'pass'), await ended('PB', 'pass')]
+    const results = await bothWaiting(() => [
+      send(a, webm(1500, 19), 'PA', 'pass'), send(b, webm(1500, 20), 'PB', 'pass'),
+    ])
+    assert.deepEqual(results.map((r) => r.status).sort(), [201, 507])
+    assert.equal(await kept(), 1500)
+  })
+
+  it('one that passed and one that failed at once: both are kept', async () => {
+    await empty()
+    const [a, b] = [await ended('PC', 'pass'), await ended('FC', 'fail')]
+    const results = await bothWaiting(() => [
+      send(a, webm(2400, 21), 'PC', 'pass'), send(b, webm(2400, 22), 'FC', 'fail'),
+    ])
+    assert.deepEqual(results.map((r) => r.status), [201, 201])
   })
 
   it('reports the quota it enforces, not the default', async () => {

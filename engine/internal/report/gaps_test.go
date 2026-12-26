@@ -143,7 +143,8 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"the remaining recordings were not sent, because", "../env/evidence.go", "the remaining recordings were not sent, "},
 		{"these services run a published image, and nothing here says that this repository makes it: mail (axllent/mailpit:1)", "../env/notbuilt.go", "these services run a published image, and nothing here says that this repository makes it: "},
 		{"uploaded 57 recording(s) for 19 workflow(s), 41 MB, to the control plane", "../env/evidence.go", "uploaded %d recording(s) for %d workflow(s), "},
-		{"the storage for recordings is full, so 6 of 6 stayed on the machine that ran this: This organization keeps at most 256 MiB of artifacts", "../env/evidence.go", "the storage for recordings is full, so %d of %d stayed on the machine that ran this: "},
+		{"the storage for recordings is full, so 6 of 6 stayed on the machine that ran this: This organization keeps at most 256 MiB of artifacts", "../env/evidence.go", "the storage for recordings is full"},
+		{"there is no more room for recordings of workflows that passed, so 6 of 9 stayed on the machine that ran this: Recordings", "../env/evidence.go", "there is no more room for recordings of workflows that passed"},
 		{"the run's recordings stayed on this machine, because this pull request comes from a fork", "../env/evidence.go", "the run's recordings stayed on this machine, because this pull request comes from a fork"},
 		{"the run's recordings stayed on this machine, because the pull request's event could not be read: x", "../env/evidence.go", "the run's recordings stayed on this machine, because the pull request's event "},
 		{"the run's recordings were not uploaded: its artifacts directory could not be read", "../env/evidence.go", "the run's recordings were not uploaded: "},
@@ -405,6 +406,7 @@ func TestARunWhoseRecordingsWereStoredCanBeReady(t *testing.T) {
 	for _, note := range []string{
 		"uploaded 3 recording(s) for 1 workflow(s), 2.1 MB, to the control plane; the run's page in the console shows them",
 		"the storage for recordings is full, so 6 of 6 stayed on the machine that ran this: This organization keeps at most 256 MiB of artifacts and holds 256 MiB.",
+		"there is no more room for recordings of workflows that passed, so 6 of 9 stayed on the machine that ran this: Recordings of workflows that passed may use half.",
 	} {
 		run := Run{Declared: 1, Workflows: []Workflow{{Name: "buy", Verdict: VerdictPass}}}
 		require.Contains(t, run.Markdown(), "Ready to merge")

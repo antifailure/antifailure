@@ -67,6 +67,12 @@ func TestUploadArtifact_SendsWhatTheControlPlaneChecksBeforeTheBody(t *testing.T
 	require.Equal(t, "Sign%20in%20%2F%20out%2C%20as%20%E7%AE%A1%E7%90%86%E8%80%85",
 		seen.Header.Get("x-artifact-workflow"))
 	require.Equal(t, body, got)
+	require.NotContains(t, seen.Header, "X-Artifact-Verdict", "a verdict nobody knows is not sent")
+
+	up.Verdict = "pass"
+	_, err = c.UploadArtifact(context.Background(), up, bytes.NewReader(body))
+	require.NoError(t, err)
+	require.Equal(t, "pass", seen.Header.Get("x-artifact-verdict"))
 }
 
 func TestUploadArtifact_ReadsARefusalIntoACodeAndAWait(t *testing.T) {
