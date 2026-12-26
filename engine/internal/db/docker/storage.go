@@ -346,20 +346,26 @@ func (p *Provider) exec(ctx context.Context, id, script string) (execResult, err
 	if readErr != nil {
 		return execResult{Output: string(out)}, fmt.Errorf("reading an exec in %s: %w", id, readErr)
 	}
+	return p.awaitExec(ctx, id, created.ID, string(out))
+}
+
+// awaitExec waits until the daemon says that an exec is over and reads its exit
+// code, which is zero while it still runs.
+func (p *Provider) awaitExec(ctx context.Context, id, execID, out string) (execResult, error) {
 	for {
-		insp, err := p.cli.ExecInspect(ctx, created.ID, client.ExecInspectOptions{})
+		insp, err := p.cli.ExecInspect(ctx, execID, client.ExecInspectOptions{})
 		if err != nil {
 			if cerrdefs.IsNotFound(err) {
-				return execResult{Output: string(out)}, fmt.Errorf("the exec in %s is gone: %w", id, err)
+				return execResult{Output: out}, fmt.Errorf("the exec in %s is gone: %w", id, err)
 			}
-			return execResult{Output: string(out)}, fmt.Errorf("inspecting an exec in %s: %w", id, err)
+			return execResult{Output: out}, fmt.Errorf("inspecting an exec in %s: %w", id, err)
 		}
 		if !insp.Running {
-			return execResult{Output: string(out), ExitCode: insp.ExitCode}, nil
+			return execResult{Output: out, ExitCode: insp.ExitCode}, nil
 		}
 		select {
 		case <-ctx.Done():
-			return execResult{Output: string(out)}, ctx.Err()
+			return execResult{Output: out}, ctx.Err()
 		case <-time.After(execPollInterval):
 		}
 	}

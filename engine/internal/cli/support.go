@@ -13,6 +13,7 @@ import (
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/redact"
+	"github.com/antifailure/antifailure/engine/internal/report"
 )
 
 // A support bundle is a thing somebody sends to a stranger, which is the only
@@ -95,7 +96,8 @@ the zip and read it before you send it.`),
 
 			// The manifest, with the source URL variable's value never in it
 			// because the manifest names the variable rather than the value.
-			if body, mErr := json.MarshalIndent(m, "", "  "); mErr == nil {
+			settings := report.SharedSettings(m)
+			if body, mErr := json.MarshalIndent(settings, "", "  "); mErr == nil {
 				if err := add("manifest.json", "the effective configuration", string(body)); err != nil {
 					return err
 				}
@@ -105,7 +107,7 @@ the zip and read it before you send it.`),
 			// default width rather than at whatever this terminal happens to
 			// be. A support bundle whose line lengths depend on the sender's
 			// window is a support bundle that diffs against itself.
-			if body := manifest.Explain(m, 0); body != "" {
+			if body := manifest.Explain(settings, 0); body != "" {
 				if err := add("explain.txt", "every default resolved", body); err != nil {
 					return err
 				}

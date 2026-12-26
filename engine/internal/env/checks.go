@@ -161,7 +161,7 @@ func (o *Orchestrator) checkRunner() *check.Runner {
 		Container:       &containedExecer{o: o},
 		Refused:         manifest.SecretEnvNames(o.opts.Manifest),
 		NoCache:         o.noCache,
-		InstallPackages: inCI(os.Getenv),
+		InstallPackages: InCI(os.Getenv),
 		ReadCache:       cacheReadsEnabled(os.Getenv),
 	}
 	if dir, repoID, key, err := check.CacheLocation(o.opts.Root); err == nil {
@@ -190,7 +190,7 @@ func cacheReadsEnabled(getenv func(string) string) bool {
 	case "1":
 		return true
 	}
-	if inCI(getenv) {
+	if InCI(getenv) {
 		return false
 	}
 	if getenv("GITHUB_BASE_REF") != "" {
@@ -203,9 +203,9 @@ func cacheReadsEnabled(getenv func(string) string) bool {
 	return true
 }
 
-// inCI reports whether any CI marker is set. CI=false and CI=0 are not markers,
+// InCI reports whether any CI marker is set. CI=false and CI=0 are not markers,
 // so a shell that exports them for its own reasons does not turn reads off.
-func inCI(getenv func(string) string) bool {
+func InCI(getenv func(string) string) bool {
 	for _, name := range ciMarkers {
 		v := getenv(name)
 		if v == "" {

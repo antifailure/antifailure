@@ -187,6 +187,13 @@ func checkedRule(rule string) string {
 	return "unknown_rule"
 }
 
+func faultDetail(f report.Finding, fallback string) string {
+	if f.Invariant != nil {
+		return f.Invariant.Summary(checkedName(f.Invariant.Name))
+	}
+	return fallback
+}
+
 // chaosFindings are the findings of a run of faults, in our own words.
 func chaosFindings(in []report.Finding) []report.Finding {
 	out := make([]report.Finding, 0, len(in))
@@ -198,7 +205,7 @@ func chaosFindings(in []report.Finding) []report.Finding {
 		where, _ := safeIdentifierList(f.Where)
 		out = append(out, report.Finding{
 			Rule: checkedRule(f.Rule), Level: f.Level, Count: f.Count,
-			Title: words.says, Detail: chaosHeld, Fix: words.do, Where: where,
+			Title: words.says, Detail: faultDetail(f, chaosHeld), Fix: words.do, Where: where,
 		})
 	}
 	return out

@@ -3372,6 +3372,32 @@ there. A control is as often evaded by an
 absent rule as by a wrong one, so a change anywhere near the security edge is
 treated as a security change rather than as ordinary code.
 
+## New sources of packages
+
+When a change touches a dependency file, Antifailure looks for new places
+the project gets packages from. For Python it reads requirements and
+constraints files, ` + "`" + `pyproject.toml` + "`" + `, ` + "`" + `uv.lock` + "`" + `, ` + "`" + `poetry.lock` + "`" + `, ` + "`" + `Pipfile` + "`" + ` and
+` + "`" + `Pipfile.lock` + "`" + `. It also reads the files that a requirements file pulls in with
+` + "`" + `-r` + "`" + ` or ` + "`" + `-c` + "`" + `. A finding can name any of these sources.
+
+- a package from git, from a download link, or from a folder outside the project
+- another package index, a page of links, or a host whose certificate is not
+  checked
+
+The check compares both versions of the file. Moving a line or changing a
+login for the same index raises no warning. The report leaves out logins.
+For npm the check reads added lines in ` + "`" + `package.json` + "`" + `, ` + "`" + `package-lock.json` + "`" + `
+and ` + "`" + `npm-shrinkwrap.json` + "`" + `.
+
+The report names each changed dependency file that this check has no rules for,
+such as ` + "`" + `go.mod` + "`" + `. If the check cannot read a Python file on either side of
+the change, the report says why and cannot say ready to merge. The check
+follows local files up to ten levels deep and reads up to 256 files per
+requirements file. It reports loops and does not fetch files over the network.
+
+If only a file with another name changes, such as ` + "`" + `deps/base.txt` + "`" + `,
+the check does not run, even when a requirements file pulls that file in.
+
 ## Checking that one user cannot read another user's data
 
 ` + "`" + `af ci` + "`" + ` opens an object that belongs to one persona as every other persona, and
@@ -3407,6 +3433,53 @@ When a persona signs in and the manifest has no such object, or when only one
 account signs in and every object is its own, the report says under **Normal limits** that access between
 users was not tested, and gives the lines to add. It does not change the result.
 A project whose personas all have ` + "`" + `login: none` + "`" + ` does not get that line.
+
+## What the injection checks try
+
+They change one query parameter at a time, on every address with a query parameter
+that the run reached. They look for SQL, shell commands, templates, NoSQL operators
+and file paths.
+
+SQL injection is found on Postgres, also when the page hides its errors: the check
+sends a value that makes the database wait, and measures the answer. On MySQL it is
+found only when the page prints the database's error. Other databases are not covered.
+
+These are not tried:
+
+- Values in the body of a request, in a header, or in the path of an address.
+- Pages behind a sign-in. The checks send no session.
+- Two parameters at once. A page that answers only when two parameters are right may go
+  untested.
+- NoSQL operators in the name of a parameter, on an address that was asked with another
+  method than ` + "`" + `GET` + "`" + `. Such an operator matches every record.
+- On an address that was asked with another method than ` + "`" + `GET` + "`" + ` or ` + "`" + `HEAD` + "`" + `: a number, a date
+  or a uuid in quotes that stands beside another condition with ` + "`" + `OR` + "`" + `, as in
+  ` + "`" + `(id = 'value' OR shared)` + "`" + `. The value that finds it can match every record.
+
+The value ` + "`" + `{"$ne":null}` + "`" + ` is an operator too, and it is sent with every method. A page
+that decodes it on a ` + "`" + `DELETE` + "`" + ` can match every record of the copy.
+
+A page that excludes a value, as in ` + "`" + `NOT (id = value)` + "`" + `, acts on every other record
+whatever the value is. The check sends ` + "`" + `-1` + "`" + ` with every method, so a ` + "`" + `DELETE` + "`" + ` like that
+can remove every record of the copy.
+
+If no address answered any of the attacks, for example because a firewall refused them,
+the report says that injection was not tested. One refusal counts as an answer: a ` + "`" + `GET` + "`" + `
+address that accepts a number, and refuses a harmless word and an attack with the same
+status, 400, 404 or 422. It asks for a number, so the attack reached no query. An
+application that accepts words and refuses quotes cannot be told from a firewall, and
+counts as not tested.
+
+One case is counted wrongly. If a page answers 400 because its database refused the
+value, and a firewall in front of it answers attacks with 400 as well, the page counts as
+tested although no attack reached it.
+
+If only some addresses refused every attack, the report does not list which ones. A page
+that was too slow or too uneven to judge, ended the wait early, or did not answer, is
+named as not tested.
+
+The values do not write to the database. A page that saves what it receives still
+saves them, in the copy that the run deletes.
 
 ## Configuring what a finding does
 
@@ -4211,6 +4284,163 @@ that the report did not change after it was signed. It does not prove who signed
 it, because each report carries its own key.
 
 Related: [masking](/docs/concepts/masking), [masked copies](/docs/concepts/goldens).
+`,
+	"concepts/vulnerable-packages.md": `---
+title: Vulnerable packages
+description: Antifailure looks up the packages in your lockfiles and stops a change that brings in a known vulnerability.
+sidebar:
+  order: 23
+---
+
+` + "`" + `af test` + "`" + ` and ` + "`" + `af ci` + "`" + ` check tracked lockfiles before starting the environment.
+Refused forks and documentation-only changes still get this check. It can
+download the public advisory database without running any project code.
+You also get the results if the environment fails to start. A run limited
+to named workflows or checks with ` + "`" + `af test --only login` + "`" + ` skips this check.
+
+By default, a change fails when it brings in a known vulnerability. If a new
+advisory affects a package you already had, you get a warning.
+
+## What it reads
+
+| Language | Files |
+| --- | --- |
+| JavaScript | ` + "`" + `package-lock.json` + "`" + `, ` + "`" + `npm-shrinkwrap.json` + "`" + `, ` + "`" + `pnpm-lock.yaml` + "`" + `, ` + "`" + `yarn.lock` + "`" + ` |
+| Go | ` + "`" + `go.mod` + "`" + ` |
+| Python | ` + "`" + `requirements.txt` + "`" + `, ` + "`" + `poetry.lock` + "`" + `, ` + "`" + `uv.lock` + "`" + `, ` + "`" + `pdm.lock` + "`" + `, ` + "`" + `Pipfile.lock` + "`" + `, ` + "`" + `pylock.toml` + "`" + ` |
+
+It reads every one of them that git tracks, in any folder. It leaves out folders
+named ` + "`" + `testdata` + "`" + `, ` + "`" + `fixtures` + "`" + `, ` + "`" + `__fixtures__` + "`" + `, ` + "`" + `node_modules` + "`" + ` and ` + "`" + `vendor` + "`" + `.
+The report names the lockfiles skipped in those folders.
+
+When a requirements file names another with ` + "`" + `-r` + "`" + ` or ` + "`" + `-c` + "`" + `, that file is read too.
+It has to be in the repository. A lockfile that is a link is not read. The report
+names unread files and counts any beyond the first ten. A constraint in a
+file included only with ` + "`" + `-c` + "`" + ` counts when the requirements ask for that package.
+A project's ` + "`" + `requirements.txt` + "`" + ` remains an installation root even when another
+project uses it as a constraint. For remote includes the report shows only
+the host.
+
+## What counts as brought in
+
+Antifailure compares each lockfile with its contents at the commit where your
+branch split from the base branch.
+
+- An upgrade that keeps an old vulnerability is a warning.
+- A downgrade that brings one back fails.
+- Moving a lockfile or changing package managers preserves the warning for
+  an existing vulnerability. One removed copy can account for one new copy.
+- A second project that starts to use a vulnerable package fails, even when
+  another project here already uses it.
+
+A missing or broken file in your change gets its own warning. It cannot
+excuse a vulnerable package that the check read in another entry and
+confirmed was absent from the base.
+
+If an unreadable requirements include on the base changed or disappeared,
+it might have contained the new pin. The report says it could not tell.
+If the same unreadable include is still there unchanged, a new pin in a
+readable file still counts. A constraint alone installs nothing.
+
+Conflicting entries on the base affect only the packages they name.
+A replacement in ` + "`" + `go.work` + "`" + ` makes the comparison uncertain only for the
+module it replaces in a workspace member.
+
+## Accepting one
+
+Put ` + "`" + `antifailure-advisories.yaml` + "`" + ` at the top of the repository:
+
+` + "`" + "`" + "`" + `yaml
+allow:
+  - id: GHSA-xxxx-xxxx-xxxx
+    package: some-package
+    expires: 2027-01-31
+    reason: We only use it to build the docs, on files we wrote.
+` + "`" + "`" + "`" + `
+
+All four are needed. ` + "`" + `id` + "`" + ` can be any name the advisory goes by, such as its CVE
+number. When the date has passed, the advisory is reported again. An entry your
+change adds is a warning even if you have yet to install the package.
+The warning lists every new exception that excused a finding first.
+Unused new exceptions follow, with a count of any left out.
+
+## What leaves your machine
+
+The lookup sends no package name or version. The run downloads the public
+database from [OSV](https://osv.dev) and compares it with your lockfiles on
+your own machine. The request tells OSV which language you use.
+
+The report itself can include package names, versions, file paths and reasons
+for accepting an advisory. Anyone who can read the report or its pull request
+comment can see those details.
+
+The download comes from ` + "`" + `osv-vulnerabilities.storage.googleapis.com` + "`" + `. It is
+about 30 MB for JavaScript, 30 MB for Python and 12 MB for Go, and a run asks
+only for the languages it found. It refuses redirects.
+
+When a download fails, the report counts the unchecked packages by language.
+That is a warning, because it is neither a pass nor the fault of your change. An
+[air gapped](/docs/enterprise/air-gapped) installation always says so, unless you
+allow that address.
+
+## Choosing what each finding does
+
+` + "`" + "`" + "`" + `yaml
+policy:
+  security:
+    security.supply_chain.known_vuln: fail
+    security.supply_chain.known_vuln_before: warn
+    security.supply_chain.known_vuln_accepted: warn
+    security.supply_chain.known_vuln_not_covered: warn
+    security.supply_chain.known_vuln_not_checked: warn
+` + "`" + "`" + "`" + `
+
+These are the defaults.
+
+- ` + "`" + `known_vuln` + "`" + ` is a vulnerable package this change brings in.
+- ` + "`" + `known_vuln_before` + "`" + ` is one that was here before the change.
+- ` + "`" + `known_vuln_accepted` + "`" + ` is one this change accepts.
+- ` + "`" + `known_vuln_not_covered` + "`" + ` is a package no advisory can be matched with. See
+  below.
+- ` + "`" + `known_vuln_not_checked` + "`" + ` is anything that could not be looked at in this run,
+  such as a database that did not answer or a lockfile that is broken. An entry
+  that says two different things is here too, such as an address of another
+  package than its name says. The check also looks up the names it can read.
+
+## Packages it cannot answer for
+
+Some packages cannot be matched with an advisory:
+
+- one from git, from a file or from a download, because its name says nothing
+  about which code it is
+- one without an exact version, such as ` + "`" + `django>=4` + "`" + ` in a requirements file, when
+  no other file pins the version
+- the indirect modules of a ` + "`" + `go.mod` + "`" + ` for a Go version before 1.17, which does not
+  list them, and the modules a ` + "`" + `go.work` + "`" + ` file replaces
+
+When your change adds or alters one of these, the report says that it could not
+tell if the change is ready to merge. Take the package from its registry, or look
+at it by hand and set ` + "`" + `known_vuln_not_covered` + "`" + ` to ` + "`" + `ignore` + "`" + `. The ones that were
+there before are counted in one line and hold nothing up.
+
+Lockfiles such as ` + "`" + `Cargo.lock` + "`" + ` and ` + "`" + `bun.lock` + "`" + ` are not read. The report names them.
+
+The run waits ten seconds for the database, and then goes on without it and says
+so. A lockfile far larger than any real one is not read, and the report says which
+limit it met.
+
+## What it does not find
+
+- Whether your code uses the vulnerable part of a package.
+- A vulnerability in Go itself, or in Node or Python. Those come from the version
+  you install, which is not in a lockfile.
+- A malicious package. OSV keeps those records too, and they are too many to
+  download in every run.
+- Code that was copied into the repository.
+
+The advisories are from the GitHub Advisory Database, the Python Packaging
+Advisory Database and the Go vulnerability database, under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 `,
 	"concepts/workloads.md": `---
 title: Workloads
@@ -5077,6 +5307,7 @@ recorded with the site that made it.
 | the emulator seeding | the environment's own sidecar on loopback, to create the cloud resources production declares inside the emulators. Nothing outside this machine |
 | the container image pull | the registry the image reference names, which for the sidecar is ` + "`" + `ghcr.io` + "`" + ` unless ` + "`" + `AF_PROXY_IMAGE` + "`" + ` names your own |
 | the container image build | Docker Hub, for the sidecar's base image |
+| the vulnerability database | ` + "`" + `osv-vulnerabilities.storage.googleapis.com` + "`" + `, to download the public database ` + "`" + `af ci` + "`" + ` compares your lockfiles with. No package name is sent. Refused, the report says that nothing was checked |
 
 Three of those are worth naming separately.
 
@@ -11638,7 +11869,29 @@ $ af invariants
 ` + "`" + "`" + "`" + `
 
 A violated invariant fails the run, and the pull request comment says so on its
-first line rather than reporting that every workflow passed.
+first line rather than reporting that every workflow passed. The comment
+gives a count or a lower bound. To see the rows, check out that commit and
+run ` + "`" + `af ci` + "`" + ` locally. To save the result in a private file, run
+` + "`" + `af ci -o json > local.json` + "`" + `. A new run may return different rows.
+
+With no rules, ` + "`" + `af invariants` + "`" + ` says there is nothing to check. Its JSON
+includes a reason in ` + "`" + `skipped` + "`" + ` and sets ` + "`" + `held` + "`" + ` to false.
+
+## What CI prints
+
+In CI, ` + "`" + `af invariants` + "`" + `, ` + "`" + `af test` + "`" + `, ` + "`" + `af ci` + "`" + ` and ` + "`" + `af chaos` + "`" + ` report rule names,
+results and counts. They leave out the descriptions, column names, rows
+and database messages. The report files always use that limit. In CI,
+` + "`" + `af explain` + "`" + ` also leaves out the statements and descriptions. Support
+bundles omit them even on a local machine.
+
+The engine treats any nonempty value of ` + "`" + `CI` + "`" + ` except ` + "`" + `0` + "`" + ` and ` + "`" + `false` + "`" + ` as
+CI. A nonempty value of any of the following also counts, even when
+` + "`" + `CI` + "`" + ` is unset or false.
+
+- ` + "`" + `GITHUB_ACTIONS` + "`" + `, ` + "`" + `GITLAB_CI` + "`" + `, ` + "`" + `BUILDKITE` + "`" + `, ` + "`" + `CIRCLECI` + "`" + `
+- ` + "`" + `TF_BUILD` + "`" + `, ` + "`" + `JENKINS_URL` + "`" + `, ` + "`" + `TEAMCITY_VERSION` + "`" + `, ` + "`" + `BITBUCKET_BUILD_NUMBER` + "`" + `
+- ` + "`" + `APPVEYOR` + "`" + `, ` + "`" + `DRONE` + "`" + `, ` + "`" + `CODEBUILD_BUILD_ID` + "`" + `
 
 ## Waiting for a background worker
 
@@ -11679,7 +11932,7 @@ Cancelling the run stops the polling. The invariant is reported as not run to
 completion. It is never reported as violated, because nothing was shown to be
 wrong.
 
-The report says what happened. A worker that finishes in time reads:
+The local terminal says what happened. A worker that finishes in time reads:
 
 ` + "`" + "`" + "`" + `
   invariants
@@ -17201,6 +17454,11 @@ trusted:
   16 beside ` + "`" + `version: 17` + "`" + ` is refused, because everything downstream works and
   every environment runs a Postgres your application does not.
 
+Every copy gets a password of its own, and its own rules for who may connect.
+A ` + "`" + `pg_hba.conf` + "`" + ` that your image or your data directory brings is not used in
+the copy. An image whose entrypoint does not pass its arguments on to ` + "`" + `postgres` + "`" + `
+would use its own rules, so it is refused.
+
 ## The extension still has to be created
 
 An extension installed in the image and never created carries no types, no
@@ -19674,6 +19932,9 @@ migrations are rehearsed against a throwaway branch of the golden, and what the
 environment reached for is summarised. Every finding is ranked by the manifest's
 policy block, which decides what fails the check and what is only reported.
 
+Reports written to a file leave out private rows returned by data checks.
+Run 'af ci -o json' on your own computer to see those rows.
+
 Load runs when the manifest enables it. A missing traffic source produces a
 read-only smoke from the literal safe routes, not a production benchmark.
 
@@ -20066,9 +20327,11 @@ af eval run suite.json --candidate HEAD
 
 Show every setting in use, or look up an error code.
 
-Prints the value of every setting in antifailure.yaml, including the defaults
-you did not set. Give it an error code to see what the error means and what to
-do next.
+Shows the settings in antifailure.yaml, including defaults. In CI, it hides
+the description and SQL of each data check because other people can read
+the job log. Run 'af explain -o json' locally to see both.
+
+Give it an error code to see what the error means and what to do next.
 
 ` + "`" + "`" + "`" + `
 af explain [code]
@@ -20603,8 +20866,9 @@ them under invariants in antifailure.yaml.
 them on their own. Each query runs in a read-only transaction with its own time
 limit, so it cannot change data.
 
-If a query returns rows, the rows are printed and the command exits 8. If a
-query could not run, policy.unevaluated decides whether the command fails.
+If a query returns rows, the command exits 8. It prints the rows locally
+and gives the rule name and count in CI. If a query could not run,
+policy.unevaluated decides whether the command fails.
 
 ` + "`" + "`" + "`" + `
 af invariants [flags]
@@ -22472,6 +22736,7 @@ has the order for the four features whose credential Terraform must not hold.
 | ` + "`" + `AF_SIGNIN_ALLOWLIST` + "`" + ` | unset | GitHub logins, comma or whitespace separated, that may sign in. **Unset means any GitHub account may sign in**, which is the default and is what Antifailure's own hosted plane runs: it is the right answer both for an installation whose network already decides who reaches it, and for a product people sign themselves up to. **Set but empty means nobody**, not everybody: a deployment that lost this value should close, not open. The mode is printed at startup. To close sign-ups on a self-hosted installation, name the logins here, or set it to an empty string to admit nobody at all. |
 | ` + "`" + `AF_SELF_SERVE_SIGNUP` + "`" + ` | unset | Set to ` + "`" + `1` + "`" + ` to give somebody who signs in with no organization one of their own, on the free plan, owned by them. Unset, that person lands in no organization and waits for a GitHub App installation or an invitation, which is what happened before this existed. **Off by default**, and the direction is the argument rather than an opinion about convenience: what it grants is a tenant with real quotas and real compute against them, so on an installation where ` + "`" + `AF_SIGNIN_ALLOWLIST` + "`" + ` is unset it grants that to anybody who can reach the address, and forgetting the variable has to close the door rather than open it. The organization is named after the GitHub account and carries its login, so installing the App on that account later **adopts** the same organization rather than creating a second one beside it. The mode is printed at startup next to the allowlist's, because the two are one sentence: who may sign in, and whether there is anything on the other side of the door. Any value other than ` + "`" + `1` + "`" + `, ` + "`" + `0` + "`" + `, ` + "`" + `true` + "`" + `, ` + "`" + `false` + "`" + ` or unset stops the process. |
 | ` + "`" + `AF_INSECURE_COOKIES` + "`" + ` | unset | Set to ` + "`" + `1` + "`" + ` to drop the ` + "`" + `Secure` + "`" + ` attribute from cookies. For local development over plain HTTP and nothing else. |
+| ` + "`" + `AF_RATE_LIMIT_FACTOR` + "`" + ` | ` + "`" + `1` + "`" + ` | Multiplies every declared rate limit, from 1 to 100. For a test environment, where one address opens the console like many people at once. The process refuses to start with more than ` + "`" + `1` + "`" + ` unless ` + "`" + `AF_INSECURE_COOKIES` + "`" + ` is ` + "`" + `1` + "`" + `, so an installation behind HTTPS always keeps its limits. |
 | ` + "`" + `AF_TRUSTED_PROXY_HOPS` + "`" + ` | ` + "`" + `1` + "`" + ` | How many proxies every request passes through before it reaches the process, which decides which entry of ` + "`" + `X-Forwarded-For` + "`" + ` is believed. Every proxy **appends** the peer address it saw to the end of that header and leaves whatever the caller sent in front, so the entries a deployment can trust are the last ones, one per proxy, and the client is the entry this many places from the end. ` + "`" + `1` + "`" + ` is the Azure Container Apps ingress alone, which is what the Terraform module builds, and one ingress controller, which is what the Helm chart assumes; Microsoft documents that only the rightmost entry is provided by Container Apps and everything else must be treated as the caller's. Set ` + "`" + `2` + "`" + ` when a Front Door, an Application Gateway or a WAF that also appends to the header sits in front of the ingress. It must be the number of proxies that **every** request passes through: a proxy some requests can skip is not a trusted hop, because a caller who reaches the inner one directly gets to write the entry this count attributes to the outer one. The address chosen here keys the sign-in, magic link, device code and OAuth callback rate limits and is what the sign-in audit trail records, so a count that is too high hands every caller their own limit and lets them write their own audit entry; a count that is too low limits everybody behind the same outer proxy together. When the header is absent, as it is for a direct connection or the local twin, or when the chosen entry is not an address, the request is limited in one shared bucket rather than exempted, and nothing is recorded as its address. A value that is not a whole number from 1 to 16 stops the process at startup. |
 | ` + "`" + `AF_ARTIFACT_ORG_QUOTA_MIB` + "`" + ` | ` + "`" + `256` + "`" + ` | How many MiB of uploaded run recordings each organization may keep at once, counted across every file it holds that has not been removed. The recordings are stored in this control plane's own database, so the quota is what keeps one organization from filling the volume every other organization's runs and audit log share: at the default, a 64 GiB database holds the full quota of 256 organizations. Raise it only with the database's storage. An upload that would pass it is refused with the sizes, and room comes back as files expire. The value is printed at startup. A value that is not a whole number from 1 to 1048576 stops the process at startup. See [run recordings](/docs/guides/run-recordings). |
 | ` + "`" + `AF_MIGRATE` + "`" + ` | unset | Set to ` + "`" + `1` + "`" + ` to apply migrations at startup. Requires ` + "`" + `AF_MIGRATION_DATABASE_URL` + "`" + `. |
@@ -27631,7 +27896,7 @@ workflows.
 
 It never returns a secret. It shows variable names and where each value would
 come from. It also leaves out the text of ` + "`" + `migrate` + "`" + ` and ` + "`" + `seed` + "`" + ` commands,
-invariant SQL and ` + "`" + `oracle` + "`" + ` request bodies, and says which it left out.
+invariant SQL and descriptions and ` + "`" + `oracle` + "`" + ` request bodies, and says which it left out.
 
 ### ` + "`" + `plan_checks_for_change` + "`" + `
 
@@ -27682,9 +27947,11 @@ return no rows, such as orders with no customer. It catches a flow that looks
 fine on screen and saves bad data.
 
 Each query runs in a ` + "`" + `READ ONLY` + "`" + ` transaction, so it cannot write. The result says
-which invariant failed, how many rows came back and their column names. The rows
-are not returned, and neither is a database error, because it can quote a value.
-A person can see both with ` + "`" + `af invariants` + "`" + `.
+which invariant failed and how many rows came back, or a lower bound.
+It shows up to 60 results, with broken rules first, then unanswered rules,
+then those that held. It says how many results it left out.
+Run ` + "`" + `af invariants` + "`" + ` locally against the running environment to see the rows,
+column names and database messages.
 
 A project with no invariants gets ` + "`" + `INCONCLUSIVE` + "`" + `, because nothing was checked.
 
@@ -27947,7 +28214,7 @@ word the server does not know is reported as blocked, never as a pass.
 No tool returns a value from the database, even though the data is masked.
 
 - ` + "`" + `inspect_data_masking` + "`" + ` says whether a value changed and how long it was.
-- ` + "`" + `check_data_invariants` + "`" + ` returns a count and column names.
+- ` + "`" + `check_data_invariants` + "`" + ` returns the rule name and a count.
 - ` + "`" + `compare_with_previous_release` + "`" + ` says which request and field differed.
 
 Each result says when it left something out. A person can see the values with the
@@ -29304,7 +29571,7 @@ Related: [masking](/docs/concepts/masking), [verification](/docs/concepts/verifi
 `,
 	"security/data-boundary.md": `---
 title: The trust boundary
-description: What the engine sends a control plane, field by field, what never leaves the machine at all, and the five places the boundary is thinner than the marketing says.
+description: What the engine sends a control plane, field by field, what never leaves the machine at all, and the four places the boundary is thinner than the marketing says.
 sidebar:
   order: 2
 ---
@@ -29314,7 +29581,7 @@ and a control plane receives evidence rather than records. This page is the
 code behind that claim, written so a reviewer can check it instead of accepting
 it. Every assertion names the file it came from.
 
-It holds on the paths that matter most and it does not hold everywhere. Five
+It holds on the paths that matter most and it does not hold everywhere. Four
 places carry more than the word evidence suggests, and they are named in
 [Where the claim is thinner than it sounds](#where-the-claim-is-thinner-than-it-sounds)
 rather than left for a reviewer to find.
@@ -29390,7 +29657,7 @@ detail behind a row.
 | Build output | Yes | ` + "`" + `engine/internal/build/docker.go` + "`" + ` |
 | Route paths | Yes | ` + "`" + `engine/internal/workload/result.go` + "`" + ` |
 | The reproduce command | Yes | ` + "`" + `engine/internal/workload/result.go` + "`" + ` |
-| Twin database rows | Yes, five | ` + "`" + `engine/internal/report/report.go` + "`" + ` |
+| Rows returned by an invariant | Local only | ` + "`" + `engine/internal/report/report.go` + "`" + ` |
 | Unmasked production values | Possible | ` + "`" + `engine/internal/masking/unknowntext.go` + "`" + ` |
 | Twin page text | Opt in | ` + "`" + `runner/src/model.ts` + "`" + ` |
 | Traces | Opt in | ` + "`" + `engine/internal/telemetry/otel.go` + "`" + ` |
@@ -29572,8 +29839,19 @@ and the duration, and keeps none of the rest. It does store the Markdown,
 truncated, on the generation row, and it publishes it as a check run and a
 comment on your pull request.
 
-That Markdown is the one place records cross. See
-[Where the claim is thinner than it sounds](#where-the-claim-is-thinner-than-it-sounds).
+For a data rule, the report gives the name and the result. If a query
+returns rows, it gives the count or a lower bound. The engine keeps up to
+five rows locally. It leaves the rows, descriptions, column names and database messages
+out of both report files, the job summary and the result a coding agent
+receives. A query that could not run still carries a message from the
+engine, so the control plane can tell it apart from a broken rule.
+The [CI markers](/docs/guides/invariants#what-ci-prints) also turn on these limits for job logs.
+
+To see the rows, check out the commit and run ` + "`" + `af ci` + "`" + ` locally. To save
+the local result, run ` + "`" + `af ci -o json > local.json` + "`" + ` instead. Keep that file
+private. A new run can see different data. Earlier engines could send
+rows in both files. Updating the control plane alone does not change
+what an older engine sends or remove earlier comments.
 
 ## Redaction is a credential control, not a privacy control
 
@@ -29751,30 +30029,7 @@ tracing API.
 
 ## Where the claim is thinner than it sounds
 
-Five things, stated because a reviewer will find them. The last one is a current
-limitation of the product rather than a property of the boundary, and it is here
-because it changes what the first one can carry.
-
-**Rows from the twin reach the control plane.** An invariant holds when its
-statement returns no rows, so the rows are the evidence, and
-` + "`" + `engine/internal/invariant/invariant.go` + "`" + ` keeps up to five of them.
-` + "`" + `engine/internal/report/report.go` + "`" + ` renders them as a Markdown table in the check
-comment, and ` + "`" + `web/apps/api/src/github/lifecycle.ts` + "`" + ` stores that Markdown on the
-generation row. The JSON alongside it is read for counts and dropped, so the
-rows persist in the comment and only there.
-
-Those rows come from the branch and not from production, and the branch is
-masked, which is the whole reason a golden is scanned before it may be branched.
-They are still row values, so "evidence, not records" is not an accurate
-description of this path.
-
-Read this together with
-[masking and its check are not equals](#masking-and-its-check-are-not-equals),
-because the two compound. A column that still holds its real value, one of the
-five kinds listed there, is in the branch as it was, so a statement that selects
-it puts a real production value into the comment. That is the one place in this system where a production
-value can leave the customer boundary, and it takes a violated invariant that
-selects such a column to get there.
+Four limits matter when you decide which data to use in a run.
 
 **Schema is not a secret in this design.** Table names, column names and row
 counts cross on ordinary masking events. For most buyers that is uninteresting.

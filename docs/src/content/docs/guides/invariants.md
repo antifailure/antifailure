@@ -52,7 +52,29 @@ $ af invariants
 ```
 
 A violated invariant fails the run, and the pull request comment says so on its
-first line rather than reporting that every workflow passed.
+first line rather than reporting that every workflow passed. The comment
+gives a count or a lower bound. To see the rows, check out that commit and
+run `af ci` locally. To save the result in a private file, run
+`af ci -o json > local.json`. A new run may return different rows.
+
+With no rules, `af invariants` says there is nothing to check. Its JSON
+includes a reason in `skipped` and sets `held` to false.
+
+## What CI prints
+
+In CI, `af invariants`, `af test`, `af ci` and `af chaos` report rule names,
+results and counts. They leave out the descriptions, column names, rows
+and database messages. The report files always use that limit. In CI,
+`af explain` also leaves out the statements and descriptions. Support
+bundles omit them even on a local machine.
+
+The engine treats any nonempty value of `CI` except `0` and `false` as
+CI. A nonempty value of any of the following also counts, even when
+`CI` is unset or false.
+
+- `GITHUB_ACTIONS`, `GITLAB_CI`, `BUILDKITE`, `CIRCLECI`
+- `TF_BUILD`, `JENKINS_URL`, `TEAMCITY_VERSION`, `BITBUCKET_BUILD_NUMBER`
+- `APPVEYOR`, `DRONE`, `CODEBUILD_BUILD_ID`
 
 ## Waiting for a background worker
 
@@ -93,7 +115,7 @@ Cancelling the run stops the polling. The invariant is reported as not run to
 completion. It is never reported as violated, because nothing was shown to be
 wrong.
 
-The report says what happened. A worker that finishes in time reads:
+The local terminal says what happened. A worker that finishes in time reads:
 
 ```
   invariants

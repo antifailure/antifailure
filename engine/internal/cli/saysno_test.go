@@ -366,8 +366,12 @@ func proveInvariantViolationIsNamed(t *testing.T) bool {
 	comment := run.Comment()
 	require.Contains(t, comment, "no_paid_order_is_negative",
 		"the comment refuses without naming the invariant")
-	require.Contains(t, comment, "-4200",
-		"the comment names the invariant without carrying the row that broke it")
+	require.Contains(t, comment, "The query returned 1 row.",
+		"the comment names the invariant without saying how many rows broke it")
+	require.NotContains(t, comment, "4200",
+		"the comment carries a value from the database to everyone who can read it")
+	require.Contains(t, run.Markdown(), "-4200",
+		"the person who runs af ci locally cannot see the row that broke the rule")
 	require.Equal(t, aferrors.ExitTestFailure, exitCodeOfSilent(t, ciExit(run)))
 	t.Logf("verbatim, the break:\n%s", saysNoHeadlineAndFindings(run))
 
