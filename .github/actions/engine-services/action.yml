@@ -153,9 +153,12 @@ runs:
         # POSTGRES_DB exists: the wait returns and the next command fails
         # with `database "antifailure" does not exist`. Verified by running
         # this block, not by reading it.
+        # Over the network, because the temporary server listens on its socket
+        # only. Asked there, it answered once and was shutting down a moment
+        # later, when the next command came.
         ready=0
         for _ in $(seq 1 90); do
-          if docker exec af-cp-test psql -U postgres -d antifailure -tAc 'select 1' \
+          if docker exec af-cp-test psql -h 127.0.0.1 -U postgres -d antifailure -tAc 'select 1' \
                > /dev/null 2>&1; then
             ready=1; break
           fi
@@ -191,7 +194,7 @@ runs:
           -e POSTGRES_PASSWORD=test -e POSTGRES_DB=antifailure postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
         ready=0
         for _ in $(seq 1 90); do
-          if docker exec af-cp-target psql -U postgres -d antifailure -tAc 'select 1' \
+          if docker exec af-cp-target psql -h 127.0.0.1 -U postgres -d antifailure -tAc 'select 1' \
                > /dev/null 2>&1; then
             ready=1; break
           fi
@@ -219,7 +222,7 @@ runs:
           -e POSTGRES_USER=supabase_admin -e POSTGRES_PASSWORD=test -e POSTGRES_DB=postgres postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
         ready=0
         for _ in $(seq 1 90); do
-          if docker exec af-supabase-fixture psql -U supabase_admin -d postgres -tAc 'select 1' \
+          if docker exec af-supabase-fixture psql -h 127.0.0.1 -U supabase_admin -d postgres -tAc 'select 1' \
                > /dev/null 2>&1; then
             ready=1; break
           fi
