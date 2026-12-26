@@ -80,6 +80,42 @@ test('steps of an attempt that is not on the video get no second', { timeout: 12
   } finally { app.close(); }
 });
 
+test('a flaky workflow names the second of the attempt that failed, on its own video', { timeout: 180_000 }, async () => {
+  // The first try turns red and shows nothing, the second is slower, turns green and passes.
+  let tries = 0;
+  const server = createServer((q, r) => {
+    if (q.url !== '/') { r.writeHead(404).end(); return; }
+    const second = ++tries > 1;
+    setTimeout(() => {
+      r.setHeader('content-type', 'text/html');
+      r.end(`<body style="background:#fff"><button onclick="document.body.style.background='${second ? '#0f0' : '#f00'}';${second ? "document.body.append('Done');" : ''}this.remove()">Continue</button></body>`);
+    }, second ? 4_000 : 0);
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  try {
+    const [r] = await run({ ...job(`http://127.0.0.1:${(server.address() as { port: number }).port}`, '"Done"'), attempts: 2 });
+    assert.equal(r!.outcome.verdict, 'flaky', r!.outcome.detail);
+    const { video, stepsAt, failedAt } = r!.evidence;
+    assert.equal(failedAt, stepsAt!.at(-1));
+    const pressed = stepsAt![r!.steps.findIndex((s) => s.startsWith('Press'))]!;
+    assert.deepEqual(await coloursAt(video!, [pressed]), ['f00'], `pressed at ${pressed}`);
+  } finally { server.closeAllConnections(); server.close(); }
+});
+
+test('an attempt whose video was lost does not put its seconds on an earlier one', { timeout: 120_000 }, async () => {
+  const app = await listen(PAGE); let opened = 0;
+  try {
+    const [r] = await run({ ...job(app.url, '"Never shown"'), attempts: 2, open: async (o) => {
+      const s = await Session.open(o);
+      if (++opened === 2) { const close = s.close.bind(s); s.close = async (...a) => { await close(...a); throw new Error('the video was lost'); }; }
+      return s;
+    } });
+    assert.equal(opened, 2, 'the control: there was a second attempt');
+    assert.ok(r!.evidence.video);
+    assert.equal('stepsAt' in r!.evidence || 'failedAt' in r!.evidence, false);
+  } finally { app.close(); }
+});
+
 test('workflows beside each other in one browser each name the second of their own video', { timeout: 180_000 }, async () => {
   // Each page answers later than the one before and turns its own colour, so a
   // second taken from a neighbour's video, or from the browser's start, shows

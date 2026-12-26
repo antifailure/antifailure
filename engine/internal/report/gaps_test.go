@@ -147,6 +147,7 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"the run's recordings stayed on this machine, because this pull request comes from a fork", "../env/evidence.go", "the run's recordings stayed on this machine, because this pull request comes from a fork"},
 		{"the run's recordings stayed on this machine, because the pull request's event could not be read: x", "../env/evidence.go", "the run's recordings stayed on this machine, because the pull request's event "},
 		{"the run's recordings were not uploaded: its artifacts directory could not be read", "../env/evidence.go", "the run's recordings were not uploaded: "},
+		{"the names in src/gen.ts were hidden from the model that made up answers, because", "../env/synthnames.go", " were hidden from the model that made up answers, because"},
 		{"the drafted manifest assumed db: postgres", "../cli/draft.go", "the drafted manifest assumed "},
 		{"drafted checks, no environment will be brought up: the", "../cli/draft.go", "drafted checks, no environment will be brought up"},
 		{"Keys marked as made up for a test: 2, at a.ts:1", "../credentials/credentials.go", "Keys marked as made up for a test: "},

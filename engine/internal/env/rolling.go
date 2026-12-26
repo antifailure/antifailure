@@ -508,6 +508,8 @@ func (o *Orchestrator) previousSpec(
 		return spec, err
 	}
 	spec.MockPacks = packs
+	words := prev.codeWords(resolved)
+	spec.CodeNames, spec.CodeValues = words.Names, words.Values
 
 	// After the secret chain, which is the order af up applies them in and the
 	// only order that works: the chain's values for these names are

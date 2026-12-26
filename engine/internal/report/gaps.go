@@ -136,6 +136,7 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^uploaded \d+ recording\(s\) for \d+ workflow\(s\), `), "the recordings arrived, and nothing is missing"},
 	{regexp.MustCompile(`^the storage for recordings is full, so \d+ of \d+ stayed on the machine that ran this: `), "a recording is not a check"},
 	{regexp.MustCompile(`^the run's recordings were not uploaded: `), "a recording is not a check"},
+	{regexp.MustCompile(`^the names in .* were hidden from the model that made up answers, `), "it says what a made up answer was made without, and that answer proves nothing anyway"},
 	{regexp.MustCompile(`^the drafted manifest assumed `), "it says what the draft chose"},
 	{regexp.MustCompile(`^drafted checks, no environment will be brought up`), "the project has checks and no services"},
 	{regexp.MustCompile(`^Keys marked as made up for a test: \d+, at `), "the files were searched, and these keys were already marked"},

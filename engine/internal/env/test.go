@@ -14,6 +14,7 @@ import (
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/load"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/modelcall"
 	"github.com/antifailure/antifailure/engine/internal/personality"
 	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
@@ -788,6 +789,7 @@ func (o *Orchestrator) markSynthesized(ctx context.Context, report *TestReport, 
 		o.markEvidenceUnchecked(report, "the sidecar returned no decision log")
 	default:
 		attributeSynthesized(report, decisions)
+		o.noteSkippedNames(report, decisions)
 	}
 }
 
@@ -834,7 +836,11 @@ func (o *Orchestrator) markEvidenceUnchecked(report *TestReport, cause string) {
 // workflow owns which invented response is arithmetic on timestamps.
 func attributeSynthesized(report *TestReport, decisions []local.Decision) {
 	var synthesized []local.Decision
+	refused := 0
 	for _, d := range decisions {
+		if d.Synthesized && d.Reason == modelcall.LimitReached {
+			refused++
+		}
 		if d.Synthesized {
 			synthesized = append(synthesized, d)
 		}
@@ -843,6 +849,10 @@ func attributeSynthesized(report *TestReport, decisions []local.Decision) {
 		return
 	}
 
+	if refused > 0 {
+		report.Notes = append(report.Notes, fmt.Sprintf(
+			"%s, so %d requests got an error from Antifailure in place of a made up answer.", modelcall.LimitReached, refused))
+	}
 	attributed := make([]bool, len(synthesized))
 	for i := range report.Results {
 		r := &report.Results[i]

@@ -47,7 +47,7 @@ func (p *proxy) forBrowser() *proxy {
 	b := &proxy{
 		parent: p, engine: p.engine, envID: p.envID, ca: p.ca,
 		mocks: p.mocks, emulators: p.emulators, limits: p.limits,
-		destinations: &outside, internal: p.internal, resolve: p.resolve, synth: p.synth,
+		destinations: &outside, internal: p.internal, resolve: p.resolve, synth: p.synth, words: p.words,
 		transport:    newForwardTransport(nil),
 		transportH2:  newForwardTransport(h2ALPN()),
 		transportH2C: newForwardTransport(h2cPriorKnowledge()),

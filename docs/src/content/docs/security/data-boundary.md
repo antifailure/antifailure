@@ -347,8 +347,11 @@ one outbound request. `web/apps/api/src/providers/proxy.ts` logs no body. It
 does handle one, and that is the point of naming this path: the prompt described
 above passes through vendor-operated memory on its way to the model provider.
 
-A `synth` rule takes the same route from the sidecar, and what it carries is one
-outbound request line and a bounded piece of its body.
+A `synth` rule takes the same route from the sidecar. It carries the form of one
+outbound request: the host as your manifest writes it, the names of fields and
+the words of the path that your code writes, and the kind of each value. No value
+is in it, except short ones of ten fixed fields such as `action` and `type`, when
+your code writes them too. See [what the model is told](/docs/guides/synth#what-the-model-is-told).
 
 ## Telemetry, analytics and crash reporting
 
