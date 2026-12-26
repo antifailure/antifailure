@@ -320,6 +320,7 @@ func (r *Runtime) create(
 		labels[oneShotLabel] = oneShot
 	}
 	labels[dockerutil.LabelServiceKind] = s.Kind
+	labels[checkEnvLabel] = checkEnvNames(spec, s)
 	labels[configurationLabel] = r.serviceFingerprint(spec, s, proxyIP, overrideCmd)
 
 	cfg := &container.Config{

@@ -181,11 +181,7 @@ func TestDatabaseRelayRealPostgresTLSAndContainment(t *testing.T) {
 			present, err := dockerutil.ImagePresent(ctx, cli, relayPostgresImage)
 			require.NoError(t, err)
 			if !present {
-				pull, err := cli.ImagePull(ctx, relayPostgresImage, client.ImagePullOptions{})
-				require.NoError(t, err)
-				_, err = io.Copy(io.Discard, pull)
-				require.NoError(t, err)
-				require.NoError(t, pull.Close())
+				require.NoError(t, dockerutil.PullImage(ctx, cli, relayPostgresImage, nil))
 			}
 			_, err = runtime.EnsureNetworks(ctx, id, nil)
 			require.NoError(t, err)

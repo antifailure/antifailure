@@ -116,11 +116,13 @@ func (o *Orchestrator) inspectUI(
 			"detail", "the runner returned no inspection of the interface, so it is older than this engine. Run af runner install")
 	}
 	rep.Changed, rep.NoChange, rep.Unread, rep.Loose = doc.Changed, extent.same, extent.unread, extent.loose
-	// Not having the log is not worth losing the inspection over. Without it a
-	// server error is reported as one, which is the strict reading.
+	// Not having the log is not worth losing the inspection over. What it would
+	// have explained is then reported as not checked.
 	if decisions, dErr := o.Decisions(ctx, -1); dErr == nil {
 		rep.Refused = refusals(decisions, began)
 		rep.Unruled = unruled(decisions, began)
+	} else {
+		rep.RefusedUnread = true
 	}
 	if note != "" {
 		rep.Missing = append([]string{note}, rep.Missing...)

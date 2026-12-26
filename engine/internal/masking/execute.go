@@ -615,9 +615,18 @@ func (e *Executor) writeChunk(ctx context.Context, tx pgx.Tx, tp TablePlan, batc
 	}
 	br := tx.SendBatch(ctx, pipeline)
 	for range batch {
-		if _, err := br.Exec(); err != nil {
+		tag, err := br.Exec()
+		if err != nil {
 			_ = br.Close()
 			return nil, fmt.Errorf("masking: writing %s: %w", tp.Table, err)
+		}
+		// A row that was read and not written still holds its real values, and
+		// counting it as masked is how that went unseen.
+		if tag.RowsAffected() == 0 {
+			_ = br.Close()
+			return nil, fmt.Errorf("masking: a row of %s was read and its update changed no row, so its real values would stay and the run stops. "+
+				"Two things do this. If the table has INHERITS, or others inherit from it, keep its rows out of the copy for now, or end the "+
+				"inheritance on the source (ALTER TABLE ... NO INHERIT ...). If it has a rewrite rule for UPDATE, drop that rule (DROP RULE)", tp.Table)
 		}
 	}
 	if err := br.Close(); err != nil {

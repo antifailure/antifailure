@@ -214,17 +214,15 @@ test('a whole run of the shipped runner sends, records and logs no secret', { ti
         assert.ok(!text.includes(secret), `${secret} is in the ${where}`);
       }
     }
-    // Two fields of the report are the page as it was, because the engine looks
-    // for planted personal data in them. It reads them in memory. Nothing else
-    // may hold a secret of the run. The registered values are taken out by the
-    // engine, which is the one that knows them.
+    // The page as it was is in no result of a workflow: nothing reads it there. Only
+    // an exploration hands it to the engine, which looks for keys in it. The control
+    // that the page did show the secrets is the hidden marks in the first prompt.
     const report = JSON.parse(stdout) as { results: { evidence: Record<string, unknown> }[] };
+    assert.equal(report.results.length, 1);
     for (const result of report.results) {
-      assert.ok(JSON.stringify(result.evidence.dom).includes(SEED), 'the control: the page did show it');
-      delete result.evidence.dom;
-      delete result.evidence.responses;
+      assert.ok(!('dom' in result.evidence) && !('responses' in result.evidence), 'the raw page is in the result');
     }
-    for (const secret of [PASSWORD, SEED, code]) {
+    for (const secret of [PASSWORD, SEED, code, REGISTERED]) {
       assert.ok(!JSON.stringify(report).includes(secret), `${secret} is in the report`);
     }
   } finally {

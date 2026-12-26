@@ -124,8 +124,8 @@ func TestAssign_DefaultsKeepAUniqueColumnUnique(t *testing.T) {
 	require.False(t, byCol["name"].Unmatched)
 
 	// handle is unmatched (no default rule for "handle"), nullable text unique.
-	// Unmatched nullable text -> nullify, but unique -> adaptToShape converts to hash_hex (fromBuiltin=false).
-	require.Equal(t, "hash_hex", byCol["handle"].Transform)
+	// Unmatched text a unique index covers -> string_remap, one to one at any length.
+	require.Equal(t, "string_remap", byCol["handle"].Transform)
 	require.Empty(t, byCol["handle"].Problem)
 
 	// address is matched by default "address" rule, unique text.
@@ -144,8 +144,9 @@ func TestAssign_DefaultsKeepAUniqueColumnUnique(t *testing.T) {
 	require.NotContains(t, byCol["ip"].Problem, "satisfies_checks", "uniqueness Problem should not mention satisfies_checks")
 	require.False(t, byCol["ip"].Unmatched)
 
-	// ip_addr is unmatched unique inet -> copied unchanged, no Problem (pre-existing behavior)
-	require.Equal(t, "", byCol["ip_addr"].Transform)
+	// ip_addr is unmatched unique inet -> an address with enough choice that no
+	// two collide. It used to be copied.
+	require.Contains(t, byCol["ip_addr"].Transform, "2001:db8")
 	require.Empty(t, byCol["ip_addr"].Problem)
 	require.True(t, byCol["ip_addr"].Unmatched)
 
@@ -228,8 +229,8 @@ func TestAssign_DefaultNullifyOnANotNullColumn(t *testing.T) {
 	require.Equal(t, "free_text", byCol["session_token"].Transform)
 	require.Equal(t, "", byCol["session_token"].Problem)
 
-	// An unmatched NOT NULL column is deliberately copied unchanged and listed.
-	require.Equal(t, "", byCol["unmatched_notnull"].Transform)
+	// An unmatched NOT NULL column is replaced, and still listed as a question.
+	require.Equal(t, "free_text", byCol["unmatched_notnull"].Transform)
 	require.True(t, byCol["unmatched_notnull"].Unmatched)
 	require.Equal(t, "", byCol["unmatched_notnull"].Problem)
 

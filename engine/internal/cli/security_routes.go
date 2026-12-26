@@ -4,16 +4,18 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/security"
 	"github.com/antifailure/antifailure/engine/internal/urlshape"
 )
 
 // observedRoutes derives the ingress routes the run actually REACHED from the
-// browser exploration, so the injection family fuzzes routes the run observed
+// exploration and the browser workflows, so the injection family fuzzes routes the run observed
 // rather than routes a manifest merely declared. It is the producer whose
 // absence left security.Input.Routes wired to nil and the whole injection
 // family dormant: it reported blocked and fuzzed nothing.
@@ -47,11 +49,13 @@ import (
 // injection family reads as a legitimate quiet pass, not as a block.
 //
 // THE THREE STATES, which the injection family reads as opposite verdicts:
-//   - nil: there was no observed-route source to read. Exploration did not run
-//     (it is off, or nil) or could not complete (Unavailable is set). This is
+//   - nil: there was no observed-route source to read. No exploration completed
+//     (it is off, nil, or Unavailable is set) and no workflow's browser reached
+//     anything. Most projects declare workflows and no exploration, so asking the
+//     exploration alone left this check undone for them on every change. This is
 //     UNAVAILABLE, and the injection family reports blocked, never a pass: a
 //     source we could not read must never look like a clean bill of health.
-//   - empty, non-nil: exploration ran and we read it, and no route it reached
+//   - empty, non-nil: a browser reached the application, and no route it reached
 //     carries a fuzzable query parameter. A quiet, legitimate pass.
 //   - populated: the routes to fuzz.
 //
@@ -63,9 +67,16 @@ import (
 // route that is not injectable yields nothing rather than a false positive.
 func observedRoutes(run *report.Run) []security.Route {
 	// Nil is the UNAVAILABLE state, and it is load-bearing: it must mean "no
-	// source", never "a source that found nothing". Exploration absent, or
-	// present but unavailable, is a source we could not read.
-	if run == nil || run.Exploration == nil || run.Exploration.Unavailable != "" {
+	// source", never "a source that found nothing".
+	if run == nil {
+		return nil
+	}
+	explored := run.Exploration != nil && run.Exploration.Unavailable == ""
+	// A workflow that reached nothing says nothing, whatever its verdict.
+	worked := slices.ContainsFunc(run.Workflows, func(w report.Workflow) bool {
+		return len(w.Visited) > 0 || len(w.Requests) > 0
+	})
+	if !explored && !worked {
 		return nil
 	}
 
@@ -115,7 +126,19 @@ func observedRoutes(run *report.Run) []security.Route {
 		}
 	}
 
-	for _, x := range run.Exploration.Results {
+	for _, w := range run.Workflows {
+		for _, v := range w.Visited {
+			add(http.MethodGet, v)
+		}
+		for _, rq := range w.Requests {
+			add(rq.Method, rq.Path)
+		}
+	}
+	var results []explore.Exploration
+	if explored {
+		results = run.Exploration.Results
+	}
+	for _, x := range results {
 		for _, v := range x.Visited {
 			add(http.MethodGet, v)
 		}

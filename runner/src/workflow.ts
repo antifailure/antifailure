@@ -559,14 +559,20 @@ export function failureSentence(text: string): string | undefined {
   const pieces = text.split(/\n+|(?<=[.!?])\s+/).map((p) => p.trim()).filter(Boolean);
   for (const piece of pieces) {
     if (FAILURE_SIGNALS.some((p) => p.test(piece))) {
-      return piece.length > 300 ? piece.slice(0, 297) + '...' : piece;
+      return piece.length > 300 ? clipWords(piece, 297) + '...' : piece;
     }
   }
   // A signal that spans the pieces this split produced still has to be
   // reportable, so fall back to saying which pattern matched the whole page
   // rather than returning nothing and losing the only evidence there is.
   const whole = FAILURE_SIGNALS.find((p) => p.test(text));
-  return whole ? text.slice(0, 297) : undefined;
+  return whole ? clipWords(text, 297) : undefined;
+}
+
+/** clipWords cuts between two words and never inside one, because half a secret
+ *  is one that nobody finds. One word that is longer than that is left out. */
+function clipWords(text: string, cap: number): string {
+  return text.length <= cap ? text : text.slice(0, cap + 1).replace(/\S*$/, '').trimEnd();
 }
 
 /** notFound names the expectations that were not met, as one sentence.

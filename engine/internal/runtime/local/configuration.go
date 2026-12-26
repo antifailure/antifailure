@@ -28,7 +28,7 @@ func (r *Runtime) serviceFingerprint(spec provider.EnvSpec, service provider.Ser
 		command = override
 	}
 	parts := []string{
-		service.Image, command, service.Kind, service.Migrate,
+		service.Image, command, service.Kind, service.Migrate, checkEnvNames(spec, service),
 		strconv.Itoa(service.Port), strconv.FormatInt(service.CPUMillis, 10), strconv.FormatInt(service.MemoryBytes, 10),
 		proxyIP, proxyimage.Tag(), spec.CACertPEM, spec.DatabaseCACertPEM, spec.MigrationDatabaseURL.Reveal(),
 	}

@@ -94,10 +94,10 @@ func reviewCodeFiles() []change.File {
 }
 
 // reviewContent is the head side content the fake reader hands back for the code
-// file reviewCodeFiles names, so the collector's whole file context path runs
+// file reviewCodeFiles names, with the added line where it says, so the collector's whole file context path runs
 // the way git show would feed it, without a fallback note for a missing file.
 func reviewContent() map[string]string {
-	return map[string]string{"app/pay.go": "package app\n\nfunc pay(items []int) {\n\tfor i < len(items)\n}\n"}
+	return map[string]string{"app/pay.go": "package app\n\nfunc pay(items []int) {" + strings.Repeat("\n", 39) + "for i < len(items)\n}\n"}
 }
 
 const oneReviewFinding = `[{"category":"correctness","file":"app/pay.go","line":42,` +

@@ -344,15 +344,13 @@ func maskingPlanSummary(doc *maskingPlanDoc) string {
 	if doc.UnclassifiedTotal > 0 {
 		// Two outcomes, said apart. This used to say every unclassified
 		// column was emptied by the fail closed default, and on this
-		// repository 145 of them were not: a NOT NULL text column, a bytea,
-		// an enum or an array has nothing the default can write, so it is
-		// copied as it is, and the sentence that said emptied was the reason
-		// nobody looked.
+		// repository 145 of them were not. What is still copied holds no text:
+		// a list of numbers, or a shape on a map.
 		emptied := doc.UnclassifiedTotal - doc.CopiedUnchangedTotal
 		fmt.Fprintf(&b,
-			"%d %s covered by no rule: %d emptied by the fail closed default rather "+
+			"%d %s covered by no rule: %d replaced or emptied by the fail closed default rather "+
 				"than by a decision anybody made, and %d copied unchanged because the "+
-				"default could not empty %s. The copied ones hold exactly what production "+
+				"default has no replacement for %s. The copied ones hold exactly what production "+
 				"holds and are the list to answer first. ",
 			doc.UnclassifiedTotal,
 			plural(doc.UnclassifiedTotal, "column is", "columns are"),
