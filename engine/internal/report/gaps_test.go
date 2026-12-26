@@ -40,6 +40,7 @@ func TestEveryGapHasARow(t *testing.T) {
 		{gapNoWorkflow, couldNotTell, Run{}, "the application, because no workflow ran"},
 		{gapWorkflow, couldNotTell, with(func(r *Run) { r.Workflows = append(r.Workflows, Workflow{Name: "b", Verdict: "blocked"}) }), "1 workflow that did not reach an answer"},
 		{gapFlaky, couldNotTell, Run{Workflows: []Workflow{{Name: "b", Verdict: "flaky"}}}, "whether any workflow passes every time"},
+		{gapFlaky, couldNotTell, with(func(r *Run) { r.Workflows = append(r.Workflows, Workflow{Name: "b", Verdict: "flaky"}) }), "whether 1 workflow passes every time"},
 		{gapCheck, couldNotTell, with(func(r *Run) { r.Checks = []Check{{Name: "types", Verdict: "blocked"}} }), "1 check that could not be run"},
 		{gapInvariant, couldNotTell, with(func(r *Run) { r.Invariants = []Invariant{{Name: "i", Error: "refused"}} }), "1 invariant that could not be asked"},
 		{gapLoad, couldNotTell, with(func(r *Run) { r.Load = &Load{Sent: 4, Unavailable: "interrupted"} }), "behaviour under load"},

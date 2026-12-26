@@ -1497,12 +1497,17 @@ async function loadPublishState(
 }
 
 /** What the title of the check needs from a stored result, beside its state. */
-export function titleFacts(counts: unknown): { accepted: boolean; comesAndGoes: number } {
+export function titleFacts(counts: unknown): {
+  accepted: boolean
+  comesAndGoes: number
+  somePassed: boolean
+} {
   const c = (counts ?? {}) as Partial<ReportCounts>
   return {
     accepted: Number(c.acceptedFailures ?? 0) > 0 || Number(c.unchecked ?? 0) > 0,
     // Only when that is the reason: anything unverified has the general title.
     comesAndGoes: Number(c.unverified ?? 0) > 0 ? 0 : Number(c.flaky ?? 0),
+    somePassed: Number(c.passed ?? 0) > 0 && !(Number(c.failed ?? 0) > 0),
   }
 }
 
