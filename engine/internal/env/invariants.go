@@ -2,6 +2,7 @@ package env
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,14 +19,15 @@ import (
 // It is the filled message, so a reader sees "AF-AGT-011 Invariant sneaky is
 // not read only" rather than a wrapped chain nobody asked for.
 type InvariantResult struct {
-	Name        string     `json:"name"`
-	Description string     `json:"description,omitempty"`
-	Held        bool       `json:"held"`
-	Columns     []string   `json:"columns,omitempty"`
-	Rows        [][]string `json:"rows,omitempty"`
-	More        bool       `json:"more,omitempty"`
-	Error       string     `json:"error,omitempty"`
-	DurationMs  int64      `json:"durationMs"`
+	Name         string     `json:"name"`
+	Description  string     `json:"description,omitempty"`
+	Held         bool       `json:"held"`
+	Columns      []string   `json:"columns,omitempty"`
+	WithheldRows int        `json:"withheld_rows,omitempty"`
+	Rows         [][]string `json:"rows,omitempty"`
+	More         bool       `json:"more,omitempty"`
+	Error        string     `json:"error,omitempty"`
+	DurationMs   int64      `json:"durationMs"`
 	// Attempts, WaitedMs and TimedOut describe a polled invariant, one with a
 	// timeout. They are omitted for every other invariant, so a manifest that
 	// does not poll serializes exactly as it did before polling existed.
@@ -104,6 +106,23 @@ func (o *Orchestrator) RunInvariants(ctx context.Context) ([]InvariantResult, er
 
 	return InvariantResults(invariant.RunWith(ctx, connect, invs, invariant.Options{}),
 		o.opts.Redactor), nil
+}
+
+// SharedInvariants applies the report boundary to runner results without
+// changing the local evidence or the order of the manifest.
+func SharedInvariants(in []InvariantResult) []InvariantResult {
+	if in == nil {
+		return nil
+	}
+	out := make([]InvariantResult, len(in))
+	for n, r := range in {
+		i := (report.Invariant{Name: r.Name, Description: r.Description, Columns: r.Columns, Rows: r.Rows, WithheldRows: r.WithheldRows, Error: r.Error, Note: r.Note, More: r.More}).ForSharing()
+		out[n] = InvariantResult{Name: i.Name, Held: r.Held, More: r.More, WithheldRows: i.WithheldRows, Error: i.Error, Note: i.Note, DurationMs: r.DurationMs, Attempts: r.Attempts, WaitedMs: r.WaitedMs, TimedOut: r.TimedOut}
+		if i.WithheldRows > 0 {
+			out[n].Note = strings.TrimSpace(i.Note + " " + i.RowSummary())
+		}
+	}
+	return out
 }
 
 // InvariantResults carries what the statements said into the shape the report

@@ -18,6 +18,10 @@ func (f Full) Explain() string {
 		b.WriteString(r.Explain())
 	}
 
+	for _, gap := range f.Skipped {
+		fmt.Fprintln(&b, gap)
+	}
+
 	// Second, because a previous release that cannot talk to the new schema is
 	// an outage during the deploy window rather than a slow deploy, and the
 	// only thing above it is a migration that did not apply at all.
@@ -111,6 +115,9 @@ func (r Rehearsal) Explain() string {
 		b.WriteString("Locks held while the migrations ran:\n")
 		for _, l := range held {
 			line := fmt.Sprintf("  %-28s %s for at least %s", l.Table, l.Mode, duration(l.HeldMS))
+			if l.HeldMS == 0 {
+				line = fmt.Sprintf("  %-28s %s, too short to time", l.Table, l.Mode)
+			}
 			if l.Blocking {
 				line += ", with another session waiting on it"
 			}

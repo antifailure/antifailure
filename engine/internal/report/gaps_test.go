@@ -117,6 +117,7 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"27 old migrations were left out: the base branch", "../insights/shipped.go", "%d old %s left out: "},
 		{"every migration counts as new on this empty copy, because the base branch could not be read: git", "../insights/shipped.go", "every migration counts as new on this empty copy, because the base branch could not be read: "},
 		{"no ledger table was found on the branch under a or b, so", "../insights/rehearsal.go", "no ledger table was found on the branch under "},
+		{"no lock was seen in 7 reads of pg_locks while these migrations ran", "../insights/rehearsal.go", "no lock was seen in %d %s of pg_locks while "},
 		{"Rails migrations are Ruby and only", "../insights/migrations.go", "Rails migrations are Ruby"},
 		{"Django migrations are Python and only", "../insights/migrations.go", "Django migrations are Python"},
 		{"Alembic revisions are Python, so", "../insights/migrations.go", "Alembic revisions are Python"},
@@ -151,6 +152,8 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"the names in src/gen.ts were hidden from the model that made up answers, because", "../env/synthnames.go", " were hidden from the model that made up answers, because"},
 		{"the drafted manifest assumed db: postgres", "../cli/draft.go", "the drafted manifest assumed "},
 		{"drafted checks, no environment will be brought up: the", "../cli/draft.go", "drafted checks, no environment will be brought up"},
+		{"Known vulnerabilities: 1 accepted in antifailure-advisories.yaml.", "../advisories/advisories.go", "Known vulnerabilities: "},
+		{"Antifailure has no supply chain rules for these files yet: go.mod changed", "../supply/files.go", "Antifailure has no supply chain rules for these files yet: "},
 		{"Keys marked as made up for a test: 2, at a.ts:1", "../credentials/credentials.go", "Keys marked as made up for a test: "},
 		{"Git LFS pointers read: 3. The files", "../credentials/credentials.go", "Git LFS pointers read: "},
 		{"the side-effect base environment is still up; run", "../cli/security.go", "the side-effect base environment is still up"},
@@ -400,6 +403,18 @@ func TestAMinimumWithNothingToMeasureIsNoPass(t *testing.T) {
 		"no coverage was made": run(nil, policy),
 	} {
 		require.Contains(t, ready, "### Antifailure: Ready to merge", name)
+	}
+}
+
+// A short lock in a project's own migrate command cannot be seen on any run.
+// Locks that could not be read are something else: that check did not work.
+func TestLocksThatCouldNotBeReadAreAGap(t *testing.T) {
+	t.Parallel()
+	for _, note := range []string{
+		"the locks these migrations took were not observed, because pg_locks could not be read while they ran (x); no table",
+		"the locks of 1 of 2 migrations were not all observed, because pg_locks could not be read before their COMMIT (x)",
+	} {
+		require.Equal(t, gapNote, noteKind(note), note)
 	}
 }
 

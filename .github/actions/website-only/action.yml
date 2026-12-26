@@ -1,0 +1,59 @@
+name: Does this change only the website
+description: >-
+  Answers website-only or everything, for a pull request into the default branch
+  that is checked out with its history. Any doubt is everything.
+
+inputs:
+  after-merge:
+    description: >-
+      Set to true to judge a push to the default branch too. The answer is then
+      already-tested for a change whose pull request ran everything, and everything
+      for one that did not wait, or that cannot be judged.
+    default: 'false'
+
+outputs:
+  answer:
+    description: website-only, everything, or already-tested when after-merge is true
+    value: ${{ steps.decide.outputs.answer }}
+
+runs:
+  using: composite
+  steps:
+    - id: decide
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        BASE_REF: ${{ github.event.pull_request.base.ref }}
+        BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        HEAD: ${{ github.event.pull_request.head.sha || github.event.after }}
+        AFTER_MERGE: ${{ inputs.after-merge }}
+        GOTOOLCHAIN: local
+        GOWORK: 'off'
+      run: |
+        set -uo pipefail
+        # The rule is read from the base and not from the change, so a change cannot
+        # decide for itself that it needs no tests. That holds only while the base is
+        # the default branch. Anybody can point a pull request at a branch of their
+        # own, where the rule says whatever they like, and point it at the default
+        # branch when the checks are green: they belong to the commit, and stay.
+        #
+        # The rule is one file that needs only Go's own library, and it stays that
+        # way for this.
+        judge() {
+          local tool
+          # This also refuses an empty base, for which `git show :file` would read the
+          # rule from the checkout.
+          git merge-base --is-ancestor "$BASE" "refs/remotes/origin/$DEFAULT_BRANCH" || return 1
+          tool="$(mktemp -d)" || return 1
+          git show "$BASE:tools/websiteonly/main.go" > "$tool/main.go" || return 1
+          (cd "$tool" && go run main.go -root "$GITHUB_WORKSPACE" -base "$BASE" -head "$HEAD")
+        }
+        answer=everything
+        if [ "$EVENT" = pull_request ] && [ "$BASE_REF" = "$DEFAULT_BRANCH" ]; then
+          if said="$(judge)" && [ "$said" = website-only ]; then answer=website-only; fi
+        elif [ "$EVENT" = push ] && [ "$REF" = "refs/heads/$DEFAULT_BRANCH" ] && [ "$AFTER_MERGE" = true ]; then
+          if said="$(judge)" && [ "$said" = everything ]; then answer=already-tested; fi
+        fi
+        echo "answer=$answer" | tee -a "$GITHUB_OUTPUT"

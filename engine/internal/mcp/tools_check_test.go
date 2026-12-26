@@ -271,3 +271,16 @@ func TestCheckChange_AFindingAboutWhatNobodyCheckedIsNoPass(t *testing.T) {
 		require.Equal(t, map[bool]Verdict{true: VerdictInconclusive, false: VerdictPass}[unchecked], verdictFor(native))
 	}
 }
+
+func TestSavedRowsKeepCount(t *testing.T) {
+	run := report.Run{Invariants: []report.Invariant{{Name: "orphans", Rows: [][]string{{"private"}, {"private"}}, More: true}}}
+	body, err := json.Marshal(run.ForSharing())
+	require.NoError(t, err)
+	var saved report.Run
+	require.NoError(t, json.Unmarshal(body, &saved))
+	for _, r := range []report.Run{saved, run} {
+		f := changeFindings(r).Items[0]
+		require.Equal(t, 2, f.Count)
+		require.Contains(t, f.Detail, "more than 2 rows")
+	}
+}

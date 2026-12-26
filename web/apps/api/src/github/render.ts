@@ -268,6 +268,13 @@ function stripEngineMarker(markdown: string): string {
 const LOOPBACK =
   /\bhttps?:\/\/(?:127(?:\.\d{1,3}){3}|localhost|0\.0\.0\.0|\[::1\]|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})(?::\d+)?(?:\/\S*)?/g
 
+/** A whole code span or fence, or a runner address outside one. The span comes
+ *  first, so an address inside it is consumed with it. */
+const CODE_OR_LOOPBACK = new RegExp(
+  '(?<![\\\\`])(`+)(?!`)[^]*?(?<!`)\\1(?!`)|' + LOOPBACK.source,
+  'g',
+)
+
 /**
  * Turns the addresses and paths that only exist on the runner into text.
  *
@@ -283,7 +290,17 @@ const LOOPBACK =
  * wondering why the path does not open and a reader knowing to upload it.
  */
 export function reachable(markdown: string): string {
-  let out = markdown.replace(LOOPBACK, (url) => `\`${url}\` (on the runner)`)
+  // A runner address is wrapped wherever it stands in the text. Inside a command
+  // or a query it is left alone, because more backticks would end the code span
+  // and GitHub makes no link there. The environment line is the one code span
+  // that offers its address to the reader, so it gets the same label.
+  let out = markdown.replace(
+    /^(Environment `[a-z0-9-]+` is at )`(https?:\/\/[^\s`]+)`$/gm,
+    (line, prefix: string, url: string) => (url.match(LOOPBACK) ? prefix + url : line),
+  )
+  out = out.replace(CODE_OR_LOOPBACK, (found) =>
+    found.startsWith('`') ? found : `\`${found}\` (on the runner)`,
+  )
   out = out.replace(
     /^Trace: `([^`]+)`$/gm,
     'Trace: `$1` on the runner, which keeps it only for the length of the job. ' +

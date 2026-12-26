@@ -3,7 +3,10 @@ package cli
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +21,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/security"
+	"github.com/antifailure/antifailure/engine/internal/security/injection"
 	"github.com/antifailure/antifailure/engine/internal/security/sideeffect"
 	"github.com/antifailure/antifailure/engine/internal/security/ssrf"
 	"github.com/antifailure/antifailure/engine/internal/supply"
@@ -754,5 +758,60 @@ func TestSecurityFindings_AGapHasTheLevelOfTheComparison(t *testing.T) {
 		require.NotContains(t, got[0].Detail, "hunter2")
 		run.Findings = got
 		require.Equal(t, level == report.LevelFail, run.Verdict() == report.VerdictFail)
+	}
+}
+
+// The real prober's note, in the report a person reads. A page that it could not
+// judge must never stand under "Ready to merge", and a page that it could judge
+// must, or the test proves nothing about the note.
+func TestSecurityFindings_AnUnjudgedPageIsNeverReadyToMerge(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		page   func(asked int32)
+		judged bool
+	}{
+		// The first proof waits three seconds, and gives up after five answers.
+		"too slow": {page: func(asked int32) {
+			if asked <= 5 {
+				time.Sleep(3100 * time.Millisecond)
+			}
+		}},
+		"no answer": {page: func(int32) { panic(http.ErrAbortHandler) }},
+		"quick":     {page: func(int32) {}, judged: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var sleeps atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				if strings.Contains(r.URL.Query().Get("q"), "pg_sleep") {
+					tc.page(sleeps.Add(1))
+				}
+			}))
+			defer srv.Close()
+			reg := security.NewRegistry()
+			reg.Register(injection.New())
+			reached := explore.Exploration{Name: "the search page"}
+			reached.Outcome.Verdict, reached.Evidence.Trace = "pass", "/art/search.trace.zip"
+			reached.Visited = []string{srv.URL + "/search?q=chair"}
+			run := report.Run{
+				URL: srv.URL, NothingToCheck: "no workflow covers this change",
+				Exploration: &report.Exploration{Declared: []string{reached.Name}, Results: []explore.Exploration{reached}},
+			}
+
+			got := securityFindings(context.Background(), testEnv(),
+				&fakeReader{profile: codeProfile()}, reg, report.Configure(nil), &run, nil, nil, "", "", 0)
+
+			require.Empty(t, got)
+			text := run.Markdown()
+			if tc.judged {
+				require.Empty(t, run.Notes)
+				require.Contains(t, text, "Ready to merge")
+				return
+			}
+			require.Len(t, run.Notes, 1)
+			require.Contains(t, run.Notes[0], `could not test /search parameter "q"`)
+			require.Contains(t, text, "Could not tell if this is ready to merge")
+			require.NotContains(t, text, "Ready to merge")
+		})
 	}
 }

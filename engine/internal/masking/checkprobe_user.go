@@ -25,7 +25,13 @@ func undecidedProblem(a Assignment, checks []Check, reason string) string {
 // output from a synthetic input (never from real data), or nil if no synthetic
 // example is available. The verb agrees in number: one check uses "rejects",
 // two or more use "reject".
-func rejectionProblem(t Table, column string, transform string, checks []Check, rejected, total int, syntheticExample *string) string {
+//
+// The sentence does not name the column. Every place a Problem is shown, the
+// plan's table, DescribeProblems and af mask plan's fail line, puts
+// "schema.table.column:" in front of it already, and naming it here too made
+// every refusal read "public.orders.status: public.orders.status: ...".
+// undecidedProblem never named it, and the two now agree.
+func rejectionProblem(transform string, checks []Check, rejected, total int, syntheticExample *string) string {
 	// Build a string with each check name and its definition, deduplicated.
 	type checkDesc struct {
 		Name       string
@@ -55,8 +61,8 @@ func rejectionProblem(t Table, column string, transform string, checks []Check, 
 		failExample = *syntheticExample
 	}
 
-	return fmt.Sprintf("%s.%s: the rule's transform %s writes values the CHECK constraint %s %s (%d of %d sampled values).%s Change the transform, or keep the column with preserve.",
-		t, column, transform, constraintStr, verb, rejected, total, func() string {
+	return fmt.Sprintf("the rule's transform %s writes values the CHECK constraint %s %s (%d of %d sampled values).%s Change the transform, or keep the column with preserve.",
+		transform, constraintStr, verb, rejected, total, func() string {
 			if syntheticExample != nil {
 				return " For example, on a synthetic input it writes " + failExample + "."
 			}
@@ -79,8 +85,8 @@ func truncateRunes(s string, n int) string {
 }
 
 // RejectionProblemForTest exposes rejectionProblem for testing.
-func RejectionProblemForTest(t Table, column string, transform string, checks []Check, rejected, total int, syntheticExample *string) string {
-	return rejectionProblem(t, column, transform, checks, rejected, total, syntheticExample)
+func RejectionProblemForTest(transform string, checks []Check, rejected, total int, syntheticExample *string) string {
+	return rejectionProblem(transform, checks, rejected, total, syntheticExample)
 }
 
 // TruncateRunesForTest exposes truncateRunes for testing.
@@ -192,6 +198,6 @@ func probeUserRule(prober CheckProber, a Assignment, t Table, c ColumnInfo, prob
 	// Any error in the synthetic step is ignored (best effort), never shown.
 
 	// Build the problem message with counts and optional synthetic example.
-	a.ProbeFailure = rejectionProblem(t, c.Name, a.Transform, checks, rejected, total, syntheticExample)
+	a.ProbeFailure = rejectionProblem(a.Transform, checks, rejected, total, syntheticExample)
 	return a
 }

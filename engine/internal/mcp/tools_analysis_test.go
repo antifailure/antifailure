@@ -271,7 +271,7 @@ func TestExplainConfig_WithholdsAnInvariantsSQL(t *testing.T) {
 	require.NotContains(t, jsonOf(t, doc), "customer_id is null")
 }
 
-func TestExplainConfig_KeepsTheInvariantNameAndDescription(t *testing.T) {
+func TestExplainConfig_KeepsTheInvariantName(t *testing.T) {
 	t.Parallel()
 	// Withholding the statement must not withhold what somebody needs in
 	// order to go and read it.
@@ -587,7 +587,7 @@ func TestInvariants_AViolationReportsHowManyRowsCameBack(t *testing.T) {
 func TestInvariants_TheRowsThemselvesNeverReachTheCaller(t *testing.T) {
 	t.Parallel()
 	// The rows are data out of a copy of production and this result is read by
-	// a model. The columns and the count are the shape; the values are not.
+	// a model. The count tells the reader how many rows broke the rule.
 	res := callInvariants(t, oneDeclared(), []env.InvariantResult{{
 		Name: "orders_have_customers", Held: false,
 		Columns: []string{"email"},
@@ -597,7 +597,7 @@ func TestInvariants_TheRowsThemselvesNeverReachTheCaller(t *testing.T) {
 	require.NotContains(t, jsonOf(t, res), "somebody@example.invalid")
 }
 
-func TestInvariants_TheColumnNamesSurviveSoTheViolationCanBeActedOn(t *testing.T) {
+func TestInvariants_TheRuleNameAndCountSurviveWithoutColumnNames(t *testing.T) {
 	t.Parallel()
 	res := callInvariants(t, oneDeclared(), []env.InvariantResult{{
 		Name: "orders_have_customers", Held: false,
@@ -605,7 +605,9 @@ func TestInvariants_TheColumnNamesSurviveSoTheViolationCanBeActedOn(t *testing.T
 	}}, true, nil)
 
 	require.Len(t, res.Results, 1)
-	require.Equal(t, []string{"customer_id"}, res.Results[0].Columns)
+	require.NotContains(t, jsonOf(t, res), "customer_id")
+	require.Equal(t, "orders_have_customers", res.Results[0].Name)
+	require.Equal(t, 1, res.Results[0].Rows)
 }
 
 func TestInvariants_AnInvariantThatErroredIsNeitherHeldNorViolated(t *testing.T) {
@@ -1101,4 +1103,43 @@ func TestCompareReleases_ADigestHintIsWhatToWriteInstead(t *testing.T) {
 	require.Nil(t, fault)
 
 	require.Contains(t, jsonOf(t, body), "add `$.password_hash` to oracle.ignore.fields")
+}
+
+func TestInvariantEvidenceStaysLocal(t *testing.T) {
+	result := callInvariants(t, oneDeclared(), []env.InvariantResult{
+		{Name: "sample", Description: "privatedescription", Columns: []string{"privatecolumn"}, Rows: [][]string{{"privatecell"}}},
+		{Name: "blocked", Error: "privateerror"},
+	}, true, nil)
+	require.NotContains(t, jsonOf(t, result), "private")
+}
+
+func TestInvariantConfigurationPrivacy(t *testing.T) {
+	m := manifestWithSecrets()
+	m.Invariants[0].Description = "privatedescription"
+	for _, section := range []string{"", "invariants"} {
+		require.NotContains(t, jsonOf(t, callExplainConfig(t, m, section)), "privatedescription")
+	}
+}
+
+func TestLateBrokenInvariant(t *testing.T) {
+	rows := make([]env.InvariantResult, 61)
+	for n := range rows {
+		rows[n] = env.InvariantResult{Name: "held", Held: true}
+	}
+	rows[60] = env.InvariantResult{Name: "late", Rows: [][]string{{"private"}}}
+	result := callInvariants(t, make([]schema.Invariant, 61), rows, true, nil)
+	require.Equal(t, "late", result.Results[0].Name)
+	require.Contains(t, result.Summary, "late")
+	require.Contains(t, result.Summary, "1 more")
+	require.Equal(t, 1, result.Results[0].Rows)
+	require.Len(t, result.Results, 60)
+	doc := describeWorkflows(&env.TestReport{Invariants: rows})
+	require.Equal(t, "late", doc.Invariants[0].Name)
+	faults := make([]report.ChaosInvariant, 61)
+	for i := range faults {
+		faults[i] = report.ChaosInvariant{Name: "held", BeforeHeld: true, AfterHeld: true}
+	}
+	faults[60] = report.ChaosInvariant{Name: "late", BeforeHeld: true}
+	shown, _ := describeInvariants(faults)
+	require.Equal(t, "late", shown[0].Name)
 }
