@@ -175,6 +175,10 @@ func (l liveTarget) DependencyFiles(ctx context.Context, opts env.ChangeOptions)
 	return l.Orchestrator.DependencyFiles(ctx, l.options(opts))
 }
 
+func (l liveTarget) RepoReader(ctx context.Context, opts env.ChangeOptions) (func(string, bool) (string, bool, error), error) {
+	return l.Orchestrator.RepoReader(ctx, l.options(opts))
+}
+
 func (l liveTarget) FileContent(ctx context.Context, head, path string) (string, bool, error) {
 	if l.workingTree && head == "" {
 		head = change.WorkingTree

@@ -24,7 +24,10 @@ package supply
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
@@ -141,14 +144,37 @@ func (f family) Probe(_ context.Context, in security.Input) ([]report.Finding, e
 		}
 		seen[dedupe] = true
 		out = append(out, report.Finding{
-			Rule: string(key), Level: level, Where: file,
+			Rule: string(key), Level: level, Where: file, FromPage: true,
 			Title: titleFor(key), Detail: detail, Fix: fix,
 		})
 	}
 
+	var issues problems
+	open := in.RepoFile()
+	sources, sourceErr := addedSources(files, open)
+	if sourceErr != nil {
+		issues.add(sourceErr)
+	}
 	for _, file := range files {
+		if file.Status == string(change.StatusDeleted) {
+			continue
+		}
+		kind, _ := howRead(file.Path)
+		if added := sources[file.Path]; len(added) > 0 {
+			emit(KeyRegistrySource, registry, file.Path,
+				"The change makes "+file.Path+" install from outside PyPI: "+list(added)+". Such a "+
+					"source is not checked the way a PyPI release is, and it can change under "+
+					"the same name.",
+				"Use a release from PyPI with an exact version. If you need this source, pin it "+
+					"to a commit or a hash, and write down why. If this is your company's own "+
+					"index, confirm that the address is right.")
+		}
 		isManifest := isPackageManifest(file.Path)
-		for _, line := range file.Added {
+		lines, err := addedLines(file, open)
+		if err != nil {
+			issues.add(err)
+		}
+		for _, line := range lines {
 			low := strings.ToLower(line)
 
 			if isManifest && addsInstallHook(low) {
@@ -161,6 +187,9 @@ func (f family) Probe(_ context.Context, in security.Input) ([]report.Finding, e
 						"read what the hook does. The line itself is not printed here.")
 			}
 
+			if kind == whole && strings.HasPrefix(strings.TrimSpace(low), "#") {
+				continue
+			}
 			if addsBinaryDownload(low) {
 				emit(KeyBinaryDownload, binary, file.Path,
 					"The change adds a step in "+file.Path+" that downloads something and runs "+
@@ -171,7 +200,7 @@ func (f family) Probe(_ context.Context, in security.Input) ([]report.Finding, e
 						"version. The line itself is not printed here.")
 			}
 
-			if addsOffRegistrySource(low) {
+			if kind != whole && addsOffRegistrySource(low) {
 				emit(KeyRegistrySource, registry, file.Path,
 					"The change points a dependency in "+file.Path+" at a source off the "+
 						"package registry, a git URL, a tarball or a local path, which is "+
@@ -183,7 +212,183 @@ func (f family) Probe(_ context.Context, in security.Input) ([]report.Finding, e
 			}
 		}
 	}
+	return out, issues.err()
+}
+
+// Compare all changed Python files together. A move can cross files, and
+// the destination can come first in the diff.
+func addedSources(files []security.DependencyFile, open security.RepoFile) (map[string][]source, error) {
+	type identity struct{ kind, name, ref string }
+	key := func(s source) identity { return identity{s.what, strings.ToLower(s.name), s.ref} }
+	removed := map[identity]int{}
+	current := map[string][]source{}
+	var issues problems
+	renamed := map[string]bool{}
+	for _, file := range files {
+		if kind, _ := howRead(file.Path); kind == whole && file.OldPath != "" {
+			renamed[file.OldPath] = true
+		}
+	}
+	for _, file := range files {
+		kind, read := howRead(file.Path)
+		if kind != whole {
+			continue
+		}
+		deleted := file.Status == string(change.StatusDeleted)
+		// WithRemoved also lists the old side of a rename as a deletion.
+		if deleted && renamed[file.Path] {
+			continue
+		}
+		if open == nil {
+			if !deleted {
+				issues.add(fmt.Errorf("%s: the file could not be opened", file.Path))
+			}
+			continue
+		}
+		side := func(base bool) ([]source, error) {
+			name, body, err := readSide(file, open, base)
+			if err != nil {
+				return nil, err
+			}
+			return read(name, body, func(p string) (string, bool, error) { return open(p, base) })
+		}
+		if !deleted {
+			now, err := side(false)
+			current[file.Path] = now
+			if err != nil {
+				issues.add(err)
+			}
+		}
+		before := map[identity]bool{}
+		if file.Status != string(change.StatusAdded) {
+			was, baseErr := side(true)
+			if baseErr != nil {
+				var group *problems
+				if errors.As(baseErr, &group) {
+					for i, msg := range group.messages {
+						group.messages[i] = "before the change: " + msg
+					}
+					issues.add(group)
+				} else {
+					issues.add(fmt.Errorf("before the change: %w", baseErr))
+				}
+				delete(current, file.Path)
+				continue
+			}
+			for _, s := range was {
+				before[key(s)] = true
+			}
+		}
+		// Only a source that disappeared can offset one addition elsewhere.
+		seen := map[identity]bool{}
+		for _, s := range current[file.Path] {
+			seen[key(s)] = true
+		}
+		for k := range before {
+			if !seen[k] {
+				removed[k]++
+			}
+		}
+		sources := current[file.Path]
+		added := sources[:0]
+		for _, s := range sources {
+			k := key(s)
+			if !before[k] {
+				added = append(added, s)
+				before[k] = true
+			}
+		}
+		current[file.Path] = added
+	}
+	for _, file := range files {
+		name := file.Path
+		sources, ok := current[name]
+		if !ok {
+			continue
+		}
+		added := sources[:0]
+		for _, s := range sources {
+			k := key(s)
+			if removed[k] > 0 {
+				removed[k]--
+				continue
+			}
+			added = append(added, s)
+		}
+		slices.SortFunc(added, func(a, b source) int { return strings.Compare(a.String(), b.String()) })
+		current[name] = added
+	}
+	return current, issues.err()
+}
+
+func readSide(file security.DependencyFile, open security.RepoFile, base bool) (string, string, error) {
+	name := file.Path
+	if base && file.OldPath != "" {
+		name = file.OldPath
+	}
+	body, found, err := open(name, base)
+	if err != nil {
+		return name, "", fmt.Errorf("%s: %w", name, err)
+	}
+	if !found {
+		return name, "", fmt.Errorf("%s: the file was not found", name)
+	}
+	return name, body, nil
+}
+
+// addedLines is the lines a change adds. When there were too many to keep, they
+// are taken from the file itself.
+func addedLines(file security.DependencyFile, open security.RepoFile) ([]string, error) {
+	if !file.Truncated {
+		return file.Added, nil
+	}
+	if open == nil {
+		return file.Added, fmt.Errorf("%s: only the first %d lines that the change adds were read", file.Path, len(file.Added))
+	}
+	_, now, err := readSide(file, open, false)
+	if err != nil {
+		return file.Added, err
+	}
+	var was string
+	if file.Status != string(change.StatusAdded) {
+		_, was, err = readSide(file, open, true)
+		if err != nil {
+			return file.Added, fmt.Errorf("before the change: %w", err)
+		}
+	}
+	// Always check every line Git identified as added. A line can move
+	// into an executable section without its text or count changing.
+	if strings.Count(now, "\n")+strings.Count(was, "\n") > 500000 {
+		return file.Added, fmt.Errorf("%s: more than 500000 lines across both versions, only the retained additions were checked", file.Path)
+	}
+	out := slices.Clone(file.Added)
+	old := map[string]int{}
+	for line := range strings.SplitSeq(was, "\n") {
+		old[line]++
+	}
+	for line := range strings.SplitSeq(now, "\n") {
+		if old[line] > 0 {
+			old[line]--
+		} else {
+			out = append(out, line)
+		}
+	}
 	return out, nil
+}
+
+// list names a few sources and counts the rest.
+func list(sources []source) string {
+	const shown = 5
+	var names []string
+	for _, s := range sources {
+		if n := s.String(); len(names) == 0 || names[len(names)-1] != n {
+			names = append(names, n)
+		}
+	}
+	if len(names) > shown {
+		return strings.Join(names[:shown], ", ") + fmt.Sprintf(", and %d more", len(names)-shown)
+	}
+	return strings.Join(names, ", ")
 }
 
 // isPackageManifest reports whether a path is a manifest that can declare an

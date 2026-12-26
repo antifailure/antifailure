@@ -182,6 +182,10 @@ func TestPython_AFailedInstallSaysWhatItKnows(t *testing.T) {
 		"uv registry":       {nil, map[string]string{"uv.lock": "source = { registry = \"https://pypi.org/simple\" }\nsource = { registry = \"https://pkgs.example.test/x\" }\n"}, "come from pkgs.example.test", ""},
 		"poetry source":     {nil, map[string]string{"poetry.lock": "[package.source]\ntype = \"legacy\"\nurl = \"https://pkgs.example.test/x\"\n"}, "come from pkgs.example.test", ""},
 		"Pipfile source":    {nil, map[string]string{"Pipfile.lock": "{\n  \"url\": \"https://pkgs.example.test/x\",\n"}, "come from pkgs.example.test", ""},
+		"a poetry range":    {nil, map[string]string{"poetry.lock": "", "pyproject.toml": "requires-poetry = \">=1.8,<3.0 || ^4\"\n"}, "asks for poetry >=1.8,<3.0 || ^4, and", ""},
+		"not a version":     {nil, map[string]string{"uv.lock": "", "pyproject.toml": "required-version = \">=1 @team [x](http://e) <img src=x>\"\n"}, "could not be installed", "team"},
+		"a tag for one":     {nil, map[string]string{"uv.lock": "", "pyproject.toml": "required-version = \"<b>1\"\n"}, "could not be installed", "asks for"},
+		"not a host":        {nil, map[string]string{"requirements.txt": "--index-url https://a*b_c~d/x\npytest\n"}, "could not be installed", "come from"},
 		"only PyPI":         {nil, map[string]string{"Pipfile.lock": "{\n  \"url\": \"https://pypi.org/simple\",\n"}, "could not be installed", "come from"},
 	} {
 		t.Run(name, func(t *testing.T) {

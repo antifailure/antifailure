@@ -134,6 +134,26 @@ func isBase(base string, list ...string) bool {
 	return false
 }
 
+// DependencyNames are the package manifests and lockfiles that are known by name,
+// in lower case. The ones pip reads are known by IsPipRequirements. The supply
+// chain check says for each of them whether it reads it, and a test there walks
+// this list.
+var DependencyNames = []string{
+	"package.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "npm-shrinkwrap.json",
+	"go.mod", "go.sum",
+	"pipfile", "pipfile.lock", "poetry.lock", "pyproject.toml", "uv.lock",
+	"gemfile", "gemfile.lock", "cargo.toml", "cargo.lock",
+	"composer.json", "composer.lock", "mix.exs", "mix.lock",
+	"pubspec.yaml", "pubspec.lock", "gradle.lockfile",
+}
+
+// IsPipRequirements reports whether a path is a requirements or constraints
+// file, by the names that pythonPackages knows.
+func IsPipRequirements(p string) bool {
+	base := strings.ToLower(path.Base(p))
+	return pythonPackages(p, base, path.Ext(base))
+}
+
 // pythonPackages reports a file pip installs from or pins with: requirements.txt,
 // requirements-dev.txt, dev-requirements.txt, requirements/dev.txt, and the same
 // with constraints.
@@ -259,13 +279,7 @@ var pathRules = []pathRule{
 		name: "path.dependency", surface: SurfaceDependency,
 		why: "it is a package manifest or a lockfile",
 		match: func(p, base, ext string) bool {
-			return isBase(base, "package.json", "package-lock.json", "yarn.lock",
-				"pnpm-lock.yaml", "npm-shrinkwrap.json", "go.mod", "go.sum",
-				"pipfile", "pipfile.lock", "poetry.lock", "pyproject.toml",
-				"gemfile", "gemfile.lock", "cargo.toml", "cargo.lock",
-				"composer.json", "composer.lock", "mix.exs", "mix.lock",
-				"pubspec.yaml", "pubspec.lock", "gradle.lockfile") ||
-				pythonPackages(p, base, ext)
+			return isBase(base, DependencyNames...) || pythonPackages(p, base, ext)
 		},
 	},
 	{
