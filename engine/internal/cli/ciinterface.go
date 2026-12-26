@@ -141,12 +141,20 @@ func (r interfaceResult) apply(e *Env, run *report.Run, ui *schema.UI) []report.
 		run.Notes = append(run.Notes, e.Redactor.String(n))
 	}
 	if r.err != nil {
-		run.Notes = append(run.Notes, "the interface was not inspected: "+e.Redactor.String(r.err.Error()))
-	} else if r.report != nil {
+		run.Notes = append(run.Notes, uiinspect.NotInspected(r.report)+e.Redactor.String(r.err.Error()))
+	}
+	// With several web services one can fail and the others still have an answer.
+	if r.report != nil {
 		run.InterfaceInspected = r.report.Verdict == "pass" || r.report.Verdict == "fail"
-		run.Notes = append(run.Notes, report.AsText(e.Redactor.String(uiinspect.Summary(r.report, ui))))
+		for _, s := range uiinspect.Summaries(r.report, ui) {
+			run.Notes = append(run.Notes, report.AsText(e.Redactor.String(s)))
+		}
 		for _, u := range uiinspect.Unfinished(r.report) {
 			run.Unfinished = append(run.Unfinished, report.Unfinished{Check: e.Redactor.String(u)})
+		}
+		// A note of its own, because a long note loses its end in the comment.
+		for _, n := range r.report.NotOpened {
+			run.Notes = append(run.Notes, e.Redactor.String(n))
 		}
 	}
 	return r.findings

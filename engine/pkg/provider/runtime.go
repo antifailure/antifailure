@@ -458,11 +458,24 @@ type Env struct {
 	ProxyReady bool
 }
 
-// URL returns the address of the first web service, which is what af up
-// prints and what a pull request comment links to.
+// URL returns the address of the first web service that has one, in the order the
+// runtime lists them. That can be another service than the manifest's first, so the
+// engine asks URLOf.
 func (e Env) URL() string {
 	for _, s := range e.Services {
 		if s.Kind == "web" && s.URL != "" {
+			return s.URL
+		}
+	}
+	return ""
+}
+
+// URLOf returns the address of the named service, and nothing when that service is
+// not running or has no address. It never answers with another service's. Which
+// service a run opens is the manifest's to say, in OpenedService.
+func (e Env) URLOf(service string) string {
+	for _, s := range e.Services {
+		if s.Name == service {
 			return s.URL
 		}
 	}

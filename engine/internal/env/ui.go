@@ -11,11 +11,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/coverage"
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
+	"github.com/antifailure/antifailure/engine/internal/egress"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/fault"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
@@ -118,6 +120,7 @@ func (o *Orchestrator) inspectUI(
 	// server error is reported as one, which is the strict reading.
 	if decisions, dErr := o.Decisions(ctx, -1); dErr == nil {
 		rep.Refused = refusals(decisions, began)
+		rep.Unruled = unruled(decisions, began)
 	}
 	if note != "" {
 		rep.Missing = append([]string{note}, rep.Missing...)
@@ -129,8 +132,20 @@ func (o *Orchestrator) inspectUI(
 func refusals(decisions []local.Decision, since time.Time) []uiinspect.Refusal {
 	var out []uiinspect.Refusal
 	for _, d := range decisions {
-		if !d.Allowed && d.Mode == string(schema.ModeBlock) && !d.At.Before(since) {
+		// A host kept from the page did not make the server fail.
+		if !d.Browser && !d.Allowed && d.Mode == string(schema.ModeBlock) && !d.At.Before(since) {
 			out = append(out, uiinspect.Refusal{Host: d.Host, At: d.At})
+		}
+	}
+	return out
+}
+
+// unruled are the hosts the pages asked for and no rule mentions.
+func unruled(decisions []local.Decision, since time.Time) []string {
+	var out []string
+	for _, d := range decisions {
+		if d.Browser && !d.Allowed && d.Mode == string(schema.ModeBlock) && d.Rule == "" && d.Via != "internal" && !egress.OnThisMachine(d.Host) && !d.At.Before(since) && !slices.Contains(out, d.Host) {
+			out = append(out, d.Host)
 		}
 	}
 	return out
@@ -143,26 +158,26 @@ func refusals(decisions []local.Decision, since time.Time) []uiinspect.Refusal {
 // requests and stops the database, so anything measured after it would be a
 // measurement of what it did.
 func (o *Orchestrator) InspectInterface(ctx context.Context, opts TestOptions) (*uiinspect.Report, []report.Finding, error) {
-	inspect, routes := o.inspects(opts)
+	inspect, _ := o.inspects(opts)
 	if !inspect {
 		return nil, nil, nil
 	}
-	o.progress("mapping every flow from the change outward")
-	rep, err := o.runInspection(ctx, opts, routes)
-	// Once, here, so that a terminal, a pull request and an agent asking over
-	// MCP are all handed the same clean words.
-	rep.Redact(o.opts.Redactor.String)
-	return rep, uiinspect.Findings(rep, o.opts.Manifest.UI, report.Configure(o.opts.Manifest.Policy)), err
+	return o.inspectApps(ctx, func(ctx context.Context, service string, routes []coverage.Route) (*uiinspect.Report, error) {
+		return o.runInspection(ctx, opts, service, routes)
+	})
 }
 
-func (o *Orchestrator) runInspection(ctx context.Context, opts TestOptions, routes []coverage.Route) (*uiinspect.Report, error) {
+// runInspection inspects one web service, or the one a run opens when it has no name.
+func (o *Orchestrator) runInspection(
+	ctx context.Context, opts TestOptions, service string, routes []coverage.Route,
+) (*uiinspect.Report, error) {
 	status, err := o.Status(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if status.URL == "" {
-		return nil, aferrors.Coded(aferrors.AFAGT001,
-			"detail", "nothing is running for this branch; bring it up with 'af up' first")
+	address, signIn, err := whereToInspect(status, service, routes)
+	if err != nil {
+		return nil, err
 	}
 	provisioned, err := o.ProvisionPersonas(ctx)
 	if err != nil {
@@ -173,7 +188,7 @@ func (o *Orchestrator) runInspection(ctx context.Context, opts TestOptions, rout
 		return nil, err
 	}
 	return o.inspectUI(ctx, opts.RunnerPath, documentFor(runnerJob{
-		BaseURL: status.URL, Artifacts: artifacts, Personas: o.personaDocs(provisioned),
+		BaseURL: address, Artifacts: artifacts, Personas: signIn(o.personaDocs(provisioned)),
 		WorkDir: o.opts.Root, Headless: !opts.Headed,
 	}, selfPath()), routes)
 }

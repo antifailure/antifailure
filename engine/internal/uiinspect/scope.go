@@ -89,51 +89,85 @@ func ChangedRoutes(root string, changed []string, routes []coverage.Route) (hit 
 
 // importGraph maps each source file to the files that import it.
 func importGraph(root string) (importers map[string][]string, truncated bool) {
-	files := map[string]string{}
+	g := graphOf(root, skipDirs)
+	return g.importers, g.truncated
+}
+
+// graph is who imports what in a project, and what it does not know.
+type graph struct {
+	importers map[string][]string
+	// unfound are the files that import a path which is no source file: a picture, a
+	// file that is gone, or one that was left out.
+	unfound map[string][]string
+	// text is what was read of each source file.
+	text map[string]string
+	// others are the files that are not source files.
+	others []string
+	// left are the source files, and the folders, that were not read. Whatever they
+	// import is missing here.
+	left      []string
+	truncated bool
+}
+
+func graphOf(root string, skip map[string]bool) graph {
+	g := graph{importers: map[string][]string{}, unfound: map[string][]string{}, text: map[string]string{}}
 	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
+		rel, rerr := filepath.Rel(root, p)
+		rel = filepath.ToSlash(rel)
+		if err != nil || rerr != nil {
+			g.left = append(g.left, rel)
 			return nil
 		}
 		if d.IsDir() {
-			if skipDirs[d.Name()] {
+			if skip[d.Name()] {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if !hasSourceExt(p) || !d.Type().IsRegular() {
+		source := hasSourceExt(p)
+		if !d.Type().IsRegular() {
+			// A walk does not go through a link, so a folder behind one is not read.
+			if info, serr := os.Stat(p); source || serr == nil && info.IsDir() {
+				g.left = append(g.left, rel)
+			}
 			return nil
 		}
-		if len(files) >= maxScopeFiles {
-			truncated = true
+		if !source {
+			g.others = append(g.others, rel)
+			return nil
+		}
+		if len(g.text) >= maxScopeFiles {
+			g.truncated = true
 			return filepath.SkipAll
 		}
 		info, err := d.Info()
 		if err != nil || info.Size() > maxScopeBytes {
+			g.left = append(g.left, rel)
 			return nil
 		}
 		body, err := os.ReadFile(p) //nolint:gosec // The path came from walking the project's own tree.
 		if err != nil {
+			g.left = append(g.left, rel)
 			return nil
 		}
-		rel, err := filepath.Rel(root, p)
-		if err != nil {
-			return nil
-		}
-		files[filepath.ToSlash(rel)] = string(body)
+		g.text[rel] = string(body)
 		return nil
 	})
-	importers = map[string][]string{}
-	for file, body := range files {
+	for file, body := range g.text {
 		for _, m := range importOf.FindAllStringSubmatch(body, -1) {
-			if to := resolve(files, file, m[1]); to != "" {
-				importers[to] = append(importers[to], file)
+			if to := resolve(g.text, file, m[1]); to != "" {
+				g.importers[to] = append(g.importers[to], file)
+				continue
+			}
+			for _, to := range candidates(file, m[1]) {
+				g.unfound[to] = append(g.unfound[to], file)
 			}
 		}
 	}
-	for k := range importers {
-		sort.Strings(importers[k])
+	for k := range g.importers {
+		sort.Strings(g.importers[k])
 	}
-	return importers, truncated
+	return g
 }
 
 func hasSourceExt(p string) bool {
@@ -149,21 +183,7 @@ func hasSourceExt(p string) bool {
 // "@/" and "~/" shorthand, which is tried at every directory above it because
 // a monorepo has one root per package.
 func resolve(files map[string]string, from, spec string) string {
-	var bases []string
-	switch {
-	case strings.HasPrefix(spec, "."):
-		bases = []string{path.Join(path.Dir(from), spec)}
-	case strings.HasPrefix(spec, "@/"), strings.HasPrefix(spec, "~/"):
-		for dir := path.Dir(from); ; dir = path.Dir(dir) {
-			bases = append(bases, path.Join(dir, spec[2:]), path.Join(dir, "src", spec[2:]))
-			if dir == "." || dir == "/" {
-				break
-			}
-		}
-	default:
-		return ""
-	}
-	for _, b := range bases {
+	for _, b := range candidates(from, spec) {
 		if _, ok := files[b]; ok {
 			return b
 		}
@@ -178,4 +198,20 @@ func resolve(files map[string]string, from, spec string) string {
 		}
 	}
 	return ""
+}
+
+// candidates are the paths an import can mean, before anything is added to them.
+func candidates(from, spec string) (bases []string) {
+	switch {
+	case strings.HasPrefix(spec, "."):
+		bases = []string{path.Join(path.Dir(from), spec)}
+	case strings.HasPrefix(spec, "@/"), strings.HasPrefix(spec, "~/"):
+		for dir := path.Dir(from); ; dir = path.Dir(dir) {
+			bases = append(bases, path.Join(dir, spec[2:]), path.Join(dir, "src", spec[2:]))
+			if dir == "." || dir == "/" {
+				break
+			}
+		}
+	}
+	return bases
 }

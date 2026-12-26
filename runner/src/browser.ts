@@ -18,6 +18,8 @@ import { applySessionBundle } from './sessionstore.ts';
 import { FramePump, type LiveSink } from './live.ts';
 import { retryNetworkChange } from './navigate.ts';
 import { ReachedLog } from './observe.ts';
+import { cleanTrace } from './tracezip.ts';
+import { file, gateArgs, gateSecrets, introduce, throughGate, watchRefusals, type Refusals, type RefusedRequest } from './gate.ts';
 
 /** The same pattern with its anchors taken off.
  *
@@ -358,7 +360,7 @@ export class BrowserHost {
   constructor(options: { headless?: boolean; launch?: BrowserLauncher; launchWithinMs?: number } = {}) {
     this.headless = options.headless ?? true;
     this.#launchWithinMs = options.launchWithinMs;
-    this.#launch = options.launch ?? ((o) => chromium.launch(o));
+    this.#launch = options.launch ?? ((o) => chromium.launch({ ...o, args: gateArgs() }));
   }
 
   /** get returns the shared browser, starting it on first use. */
@@ -440,6 +442,8 @@ export class Session {
   /** When this session's video began, on the clock performance.now reads.
    *  Undefined when that is not known closely enough. */
   #filmFrom: number | undefined;
+  /** What the egress rules kept this session from. */
+  #refusals: Refusals | undefined;
   readonly #artifacts: string;
   /** The width and height of the window, so a live frame can name its own
    *  dimensions without asking the page on every shot. */
@@ -520,6 +524,7 @@ export class Session {
       ? await host.get()
       : await chromium.launch({
         headless: options.headless ?? true,
+        args: gateArgs(),
         // Playwright reads a timeout of 0 as no limit at all, so a budget already
         // spent is a one millisecond limit rather than the opposite of one.
         ...(options.launchWithinMs === undefined
@@ -600,6 +605,7 @@ export class Session {
       // A preview environment serves its own certificate for any host the
       // policy inspects, and the browser is inside that environment.
       ignoreHTTPSErrors: true,
+      ...throughGate(),
     });
     if (host) {
       contextOf = contextMaking.then((c) => { contextReady = true; return c; }, () => undefined);
@@ -621,6 +627,7 @@ export class Session {
       page = await step(context.newPage());
       if (performance.now() - asked < FILM_START_MS) filmFrom = performance.now();
       limitCalls(page);
+      await step(introduce(page));
       // The page can win against a stop whose close is still under way. That
       // open was stopped all the same, and its context is about to be gone, so
       // it waits for the close and is refused with the others.
@@ -636,6 +643,7 @@ export class Session {
     }
     const session = new Session(browser, !host, context, page, options.artifacts, viewport);
     session.#filmFrom = filmFrom;
+    session.#refusals = watchRefusals(context);
 
     page.on('request', (r) => {
       session.#inFlight++;
@@ -684,6 +692,12 @@ export class Session {
     }
     options.stop?.removeEventListener('abort', stopped);
     return session;
+  }
+
+  /** refused is what the egress rules kept the open page from. Asked before close,
+   *  because the page itself says what it could not do without. */
+  async refused(): Promise<RefusedRequest[]> {
+    return await this.#refusals?.list() ?? [];
   }
 
   /** liveFrame takes one low-fidelity JPEG of the current viewport for a
@@ -1126,6 +1140,7 @@ export class Session {
     // the full page shot the evidence needs. Stopping is idempotent and safe
     // even when no pump was ever started.
     this.#pump?.stop();
+    file(name, await this.refused().catch(() => []));
     const evidence: { video?: string; trace?: string; screenshot?: string } = {};
     const safe = name.replace(/[^a-z0-9._-]/gi, '-');
 
@@ -1146,7 +1161,7 @@ export class Session {
 
     const trace = artifactPath(this.#artifacts, `${safe}.trace.zip`);
     await this.#context.tracing.stop({ path: trace }).then(
-      () => { evidence.trace = trace; },
+      async () => { if (await cleanTrace(trace, gateSecrets())) evidence.trace = trace; },
       () => undefined,
     );
 

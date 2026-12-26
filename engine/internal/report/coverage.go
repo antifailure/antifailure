@@ -48,6 +48,19 @@ func CoverageFindings(c *coverage.Report, p Policy) []Finding {
 	}}
 }
 
+// CoverageUnfinished is the check of a minimum that had nothing to measure. The project
+// asked for a share, and with no route in the service that is opened there is none. That
+// is no pass and no failure. Without a minimum nobody asked, and the note in the
+// coverage section says enough.
+func CoverageUnfinished(c *coverage.Report, p Policy) []Unfinished {
+	if c == nil || c.Total > 0 || p.Coverage == LevelIgnore || p.CoverageMinRatio <= 0 {
+		return nil
+	}
+	return []Unfinished{{Check: fmt.Sprintf(
+		"The minimum share of routes (%s%%) could not be checked, because no route was found in the service the workflows open",
+		percentWord(p.CoverageMinRatio))}}
+}
+
 // percentWord prints a fraction as a percentage with one decimal place, and drops
 // the decimal when it is zero. Rounding to a whole number would print 59.6 as
 // "60" beside a minimum of "60", and a reader would ask why the run was failed.

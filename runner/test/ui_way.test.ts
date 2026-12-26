@@ -99,3 +99,12 @@ test('the pages a change touches are checked to the end before the others begin'
     assert.deepEqual(r.missing.filter((m) => /Did not finish|time ran out/.test(m)), []);
   });
 });
+
+// Half a minute was kept for the report, whatever the time was. With less than that
+// not one check began, and the inspection had nothing to say about any page.
+test('an inspection that is given twenty seconds still checks the page', { timeout: 120_000 }, async () => {
+  await serve(html(page('Prices', '<p style="color:#ccc;background:#fff">Ten dollars a month.</p>')), async (url) => {
+    const r = await inspectUI({ baseURL: url, artifacts: '/tmp', personas: [], doc: { seed: 's', users: 0, maxWalks: 0, conditions: [], maxMs: 20_000 } });
+    assert.ok(r.findings.some((f) => f.kind === 'low_contrast'), `nothing was checked: ${r.missing.join(' ')}`);
+  });
+});

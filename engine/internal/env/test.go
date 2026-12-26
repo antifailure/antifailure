@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -224,6 +225,8 @@ type WorkflowResult struct {
 	// by method and path, with every typed value removed. Absent when nothing
 	// was observed.
 	Requests []ObservedRequest `json:"requests,omitempty"`
+	// Refused is what the egress rules kept the page the workflow ended on from.
+	Refused []RefusedRequest `json:"refused,omitempty"`
 }
 
 // ObservedRequest is one request the application received while a workflow
@@ -350,8 +353,14 @@ type jobDocument struct {
 	// inbox in the same way. See runnerDocument for where it is set.
 	Branch string `json:"branch,omitempty"`
 	// UI asks for an inspection of the interface. See inspectUI.
-	UI       *uiDoc `json:"ui,omitempty"`
-	Attempts int    `json:"attempts,omitempty"`
+	UI *uiDoc `json:"ui,omitempty"`
+	// Gate is the proxy the browser has to use. invokeRunner sets it, for every
+	// job there is.
+	Gate *gateDoc `json:"gate,omitempty"`
+	// envID is the environment whose sidecar decides for the browser, when that is
+	// not the orchestrator's own.
+	envID    string
+	Attempts int `json:"attempts,omitempty"`
 	// Concurrency is how many independent workflows the runner may run at once.
 	// Omitted when zero, so the runner's own default applies and the document
 	// reads as it did before this was a choice.
@@ -660,7 +669,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		_ = rec.Run("interface", func() error {
 			ui, findings, uErr := o.InspectInterface(ctx, opts)
 			if uErr != nil {
-				report.Notes = append(report.Notes, "the interface was not inspected: "+o.opts.Redactor.String(uErr.Error()))
+				report.Notes = append(report.Notes, uiinspect.NotInspected(ui)+o.opts.Redactor.String(uErr.Error()))
 			}
 			report.UI, report.UIFindings = ui, findings
 			return uErr
@@ -679,6 +688,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		return nil
 	})
 	report.Phases = rec.Timings()
+	report.Notes = append(report.Notes, slices.Concat(o.BrowserNotes(), o.BrowserUnwatched())...)
 	return report, nil
 }
 
@@ -947,7 +957,9 @@ func window(startedAt, finishedAt string) (time.Time, time.Time, bool) {
 // check drives a second environment running the PREVIOUS release, with that
 // release's own workflows and personas rather than this one's.
 type runnerJob struct {
-	Runner    string
+	Runner string
+	// EnvID is the environment being driven, when it is not the orchestrator's own.
+	EnvID     string
 	BaseURL   string
 	Artifacts string
 	WorkDir   string
@@ -980,6 +992,7 @@ type runnerJob struct {
 // the runner as nothing, silently, which is the phone surface's defect again.
 func documentFor(job runnerJob, self string) jobDocument {
 	return jobDocument{
+		envID:   job.EnvID,
 		BaseURL: job.BaseURL, Artifacts: job.Artifacts,
 		Workflows: job.Workflows, Personas: job.Personas,
 		Terminal: job.Terminal, Surface: job.Surface,
@@ -1022,6 +1035,7 @@ func (o *Orchestrator) driveRunner(ctx context.Context, job runnerJob) (*TestRep
 		return nil, err
 	}
 	report.Duration = o.opts.Clock.Since(started)
+	o.explainRefusals(ctx, job.EnvID, report)
 	return report, nil
 }
 
@@ -1039,6 +1053,7 @@ func decodeTestReport(stdout []byte) (*TestReport, error) {
 		r := &report.Results[i]
 		r.Visited = urlshape.ReduceAll(r.Visited)
 		r.Requests = reduceObservedRequests(r.Requests)
+		r.Refused = readRefused(r.Refused)
 		// The free text a runner wrote can hold an address a sign in left in a
 		// sentence: a step, the outcome's detail and reproduction, and a failed
 		// request. Each is scrubbed here, so one side of the boundary missing an

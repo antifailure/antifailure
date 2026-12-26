@@ -33,6 +33,32 @@ A workflow's `start_path` is not one of those. It points a workflow at where it
 begins, so the route it names is marked as targeted, which is shown separately
 from exercised. A workflow may or may not get anywhere from its start path.
 
+## Projects with more than one web service
+
+Workflows, explorations and the load run open one web service, the first one in
+`antifailure.yaml`. If that service has no address, the run says so and does not open
+another in its place. The [interface inspection](/docs/concepts/interface) opens every web
+service the change can reach, and what it opens is not counted here.
+
+Each route belongs to the web service that serves it. That is read from the
+service's `path` and from what its Dockerfile copies, and there is nothing to
+configure. Two services that each have a `/pricing` have two routes.
+
+The share is counted over the routes they can reach:
+
+- the routes of that first service,
+- the routes that cannot be tied to one service, whose folders the report names,
+- every cron, wherever it is declared.
+
+The routes of another web service are not in the share. The report says how many
+there are and which service they belong to.
+
+A project with two or more web services can see its share change with this. It
+used to count the pages of all of them, so it can rise now. It used to count a
+visit for whichever service had a page with that path, so it can also fall. If you
+set `min_ratio`, run `af coverage --refresh` and choose it from the share that
+prints. A project with one web service sees no change.
+
 ## What the number does not say
 
 The report says how many routes were reached out of the routes the source
@@ -51,7 +77,9 @@ policy:
     min_ratio: 0.8
 ```
 
-With no `min_ratio` the section is shown and nothing is raised.
+With no `min_ratio` the section is shown and nothing is raised. With one, and no route
+found in the service the workflows open, there is no share to compare, so the report
+says that it could not tell if the change is ready to merge.
 
 ## Production traffic
 

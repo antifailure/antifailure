@@ -10,6 +10,7 @@ import { availableParallelism } from 'node:os';
 import { BrowserHost, Session, clipReported } from './browser.ts';
 import { signIn, credentialsOf, type Persona, type Page } from './login.ts';
 import type { InboxSource } from './inbox.ts';
+import type { RefusedRequest } from './gate.ts';
 import {
   DeterministicPlanner, failureSentence, freshIdentity, judgeAll, notFound, observed, undecidedAdvice, unmatchable,
   type Action, type Identity, type Planner, type Snapshot, type Workflow,
@@ -27,7 +28,7 @@ import { concurrencyFor, schedule, type Task } from './pool.ts';
  *  Session and nothing more, so a test can hand in a fake browser that has these
  *  four members and nothing else. */
 export type SessionLike = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 'markSignedIn'>
-  & Partial<Pick<Session, 'filmed'>>;
+  & Partial<Pick<Session, 'filmed' | 'refused'>>;
 
 /** Everything one run needs. */
 export interface Job {
@@ -114,6 +115,9 @@ export interface WorkflowResult {
   /** The requests the application received across every attempt, by method and
    *  path, with every typed value removed. Absent when nothing was observed. */
   readonly requests?: ObservedRequest[];
+  /** What the egress rules kept the page the workflow ended on from. The engine reads
+   *  it beside its own log, and says whether the setup or the application is to blame. */
+  readonly refused?: readonly RefusedRequest[];
 }
 
 const MAX_STEPS = 40;
@@ -276,6 +280,8 @@ async function runOne(
   // is scrubbed by everything any attempt's sign in held or minted, including
   // values minted after the attempt's own steps were written.
   const attemptSecrets: string[][] = [];
+  // What the egress rules kept the last attempt from, which is the one judged.
+  let refused: readonly RefusedRequest[] = [];
 
   const total = job.attempts ?? 2;
   // The time budget covers the whole workflow, retries included, because it is
@@ -370,6 +376,7 @@ async function runOne(
       });
     } finally {
       if (session) {
+        refused = await session.refused?.().catch(() => []) ?? refused;
         // Collected before the close, while the session still holds what it reached.
         observed.reached(marks.signedIn ? session.reached() : []);
         evidence = await session.close(artifactName(workflow, assignment, attempt), { interrupted })
@@ -410,6 +417,7 @@ async function runOne(
     finishedAt: new Date().toISOString(),
     ...(usage ? { usage } : {}),
     observed: observedAll.snapshot(),
+    refused,
   }, attemptSecrets.flat());
 }
 
@@ -807,6 +815,7 @@ export interface RawWorkflowResult {
   readonly finishedAt: string;
   readonly usage?: Usage;
   readonly observed: Observed;
+  readonly refused?: readonly RefusedRequest[];
 }
 
 /** finaliseWorkflowResult is the one place a workflow result's free text is
@@ -845,6 +854,7 @@ export function finaliseWorkflowResult(raw: RawWorkflowResult, known: readonly s
     startedAt: raw.startedAt,
     finishedAt: raw.finishedAt,
     ...(raw.usage ? { usage: raw.usage } : {}),
+    ...(raw.refused?.length ? { refused: raw.refused } : {}),
     // The observer reduces these addresses already; scrubbing them again is
     // what keeps a value the sign in held out of the report if a reduction ever
     // misses it. The method is a token, not text, so it is left alone.

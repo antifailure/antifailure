@@ -11,6 +11,7 @@ import type { ResolvedDiversity } from './personality.ts';
 import type { Goal } from './explore.ts';
 import type { UIJobDoc } from './ui/types.ts';
 import type { AccessObjectDoc } from './access.ts';
+import type { GateDoc } from './gate.ts';
 import type { Surface } from './drivers/driver.ts';
 import type { TerminalWorkflow } from './drivers/terminal.ts';
 import type { DesktopApp } from './drivers/desktop.ts';
@@ -42,6 +43,9 @@ export interface JobDocument {
   /** ui asks for an inspection of the interface. Present for `af ui` and for a
    *  check whose manifest turns it on. */
   readonly ui?: UIJobDoc | null;
+  /** gate is the proxy every browser of this job has to use. Absent from an engine
+   *  that predates it. */
+  readonly gate?: GateDoc | null;
   /** accessProbes are the declared ownership-scoped objects the access-probe
    *  pass reaches as each persona for the authenticated authorization
    *  differential. Optional and tolerant like the lists above: a nil Go slice

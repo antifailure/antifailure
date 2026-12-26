@@ -164,13 +164,21 @@ func (o *Orchestrator) rollingCheck(
 
 	o.progress("driving the previous release's workflows against the migrated branch")
 	report, err := o.driveRunner(ctx, runnerJob{
-		Runner: runner, BaseURL: migrated.url, Artifacts: o.artifactsDir(migrated.envID),
+		Runner: runner, EnvID: migrated.envID, BaseURL: migrated.url, Artifacts: o.artifactsDir(migrated.envID),
 		Workflows: migrated.workflows, Personas: migrated.personas,
 		WorkDir: o.opts.Root, Attempts: 1, Headless: true,
 	})
 	if err != nil {
 		return blocked(insights.GapNoRunner, "the agent runner did not produce a result against the previous "+
 			"release: %s", o.opts.Redactor.String(err.Error()))
+	}
+
+	// Not having it costs one line of the report.
+	if rt, rErr := o.sidecarRuntime(ctx); rErr == nil {
+		if decisions, dErr := rt.Decisions(ctx, migrated.envID, -1); dErr == nil {
+			o.namePreviousRelease(decisions)
+		}
+		rt.close()
 	}
 
 	outcomes := rollingOutcomes(report)
@@ -255,7 +263,7 @@ func (o *Orchestrator) rollingControl(
 	}
 
 	report, err := o.driveRunner(ctx, runnerJob{
-		Runner: in.runner, BaseURL: base.url, Artifacts: o.artifactsDir(base.envID),
+		Runner: in.runner, EnvID: base.envID, BaseURL: base.url, Artifacts: o.artifactsDir(base.envID),
 		Workflows: base.workflows, Personas: base.personas,
 		WorkDir: o.opts.Root, Attempts: 1, Headless: true,
 	})
@@ -402,7 +410,7 @@ func (o *Orchestrator) bringUpPreviousRelease(
 	if err != nil {
 		return nil, release, err
 	}
-	url := env.URL()
+	url := prev.openedURL(env)
 	if url == "" {
 		return nil, release, fmt.Errorf(
 			"no web service in the previous release answered, so there is nothing to drive")

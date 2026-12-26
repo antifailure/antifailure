@@ -234,6 +234,8 @@ type Orchestrator struct {
 	// noCache is set by MarkNoCache for a run that must execute every check again
 	// rather than answer from an earlier run. See RunChecks.
 	noCache bool
+	// browser is what this run learned about the browsers and devices it drove.
+	browser browserWatch
 	// buildWith replaces the container builder, and is set only by tests. See
 	// runBuild.
 	buildWith func(context.Context, build.Request) (build.Result, error)
@@ -2419,7 +2421,7 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	err = rec.Run("personas", func() error {
 		pctx := phasetime.WithStages(ctx, rec, "personas")
 		if aerr := phasetime.Stage(pctx, "auth-site", func() error {
-			return o.applyAuthSite(ctx, s, result, env.URL())
+			return o.applyAuthSite(ctx, s, result, o.openedURL(env))
 		}); aerr != nil {
 			return aerr
 		}
@@ -2453,7 +2455,7 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 		return result, err
 	}
 
-	result.URL = env.URL()
+	result.URL = o.openedURL(env)
 	result.Proxied = env.ProxyReady
 	result.Duration = o.opts.Clock.Since(started)
 	return result, nil
@@ -3853,14 +3855,11 @@ func (o *Orchestrator) Status(ctx context.Context) (*Result, error) {
 		return nil, err
 	}
 	// Status sorts by name, which is a reasonable default for a runtime that
-	// has no manifest and the wrong one for a caller that does. `api` sorts
-	// before `app`, so the environment's URL became the API's, and `af test`
-	// drove the API with a browser: six workflows blocked on a login form that
-	// was never going to be there. The manifest is where the author says which
-	// service the product is.
+	// has no manifest and the wrong one for a caller that does: the manifest is
+	// where the author says which service the product is.
 	o.orderByManifest(env.Services)
 	res := &Result{
-		EnvID: o.envID, URL: env.URL(), Services: env.Services,
+		EnvID: o.envID, URL: o.openedURL(env), Services: env.Services,
 		Proxied: env.ProxyReady,
 	}
 	// Best effort, and never a reason to fail the answer above: a journal
@@ -3872,10 +3871,17 @@ func (o *Orchestrator) Status(ctx context.Context) (*Result, error) {
 	return res, nil
 }
 
+// openedURL is the address of the service a run opens, the same one whose pages
+// coverage lists.
+func (o *Orchestrator) openedURL(env provider.Env) string {
+	_, url := openedService(o.opts.Manifest, env.Services)
+	return url
+}
+
 // orderByManifest puts running services into the order they were declared in.
 //
-// Every reader of this list wants that order: the status table, the pull
-// request comment, and the address a person is told to open. Neither the
+// Every reader of this list wants that order, the status table and the pull
+// request comment among them. The address to open does not depend on it. Neither the
 // dependency sort that starts them nor an alphabetical one says anything about
 // which service somebody came to look at.
 func (o *Orchestrator) orderByManifest(running []provider.RunningService) {

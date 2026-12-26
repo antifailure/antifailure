@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -133,7 +134,19 @@ func (o *Orchestrator) Explore(ctx context.Context, opts ExploreOptions) (*explo
 	if err != nil {
 		return nil, err
 	}
-	return decodeExplorationReport(out)
+	return o.explored(ctx, out)
+}
+
+// explored decodes what was explored and says where the egress rules were in the way.
+func (o *Orchestrator) explored(ctx context.Context, out []byte) (*explore.Report, error) {
+	report, err := decodeExplorationReport(out)
+	if err == nil {
+		o.explainExplored(ctx, report)
+		for _, line := range slices.Concat(o.BrowserNotes(), o.BrowserUnwatched()) {
+			o.progress(line)
+		}
+	}
+	return report, err
 }
 
 // Decode one result at a time so a malformed neighbor cannot erase evidence
@@ -407,6 +420,12 @@ func (o *Orchestrator) runRunner(
 	// Fixed on both sides. Here, so the shape the engine promises is the shape
 	// it sends, and in the runner, which is tolerant on a boundary it does not
 	// control.
+	gate, closeGate, err := o.openBrowserGate(ctx, job)
+	if err != nil {
+		return nil, err
+	}
+	defer closeGate()
+	job.Gate = gate
 	body, err := o.runnerDocument(job)
 	if err != nil {
 		return nil, err
@@ -436,6 +455,7 @@ func (o *Orchestrator) runRunner(
 		return nil, aferrors.Coded(aferrors.AFAGT003,
 			"detail", strings.TrimSpace(o.opts.Redactor.String(stderr.String())))
 	}
+	o.browser.answered(job.Surface, gate != nil, stdout.Bytes())
 	return stdout.Bytes(), nil
 }
 
