@@ -41,7 +41,7 @@ func printInterface(e *Env, rep *env.TestReport) {
 		e.Out.Printf("  %s %s\n", e.Out.S(StyleDim, SymbolSkip), fmt.Sprintf("%s. af test -o json lists them", plural(more, "smaller finding more", "smaller findings more")))
 	}
 	e.Out.Printf("  %s\n", e.Out.Wrap(uiinspect.Summary(rep.UI, nil), 2))
-	if n := len(rep.UI.Missing); n > 0 {
-		e.Out.Printf("  %s\n", e.Out.S(StyleDim, e.Out.Wrap(fmt.Sprintf("Not checked: %s The first: %s", plural(n, "thing.", "things."), rep.UI.Missing[0]), 2)))
+	if missing := rep.UI.NotChecked(); len(missing) > 0 {
+		e.Out.Printf("  %s\n", e.Out.S(StyleDim, e.Out.Wrap(fmt.Sprintf("Not checked: %s The first: %s", plural(len(missing), "thing.", "things."), missing[0]), 2)))
 	}
 }
