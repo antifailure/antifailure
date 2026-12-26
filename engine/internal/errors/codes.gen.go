@@ -272,6 +272,9 @@ const (
 	AFDET005 Code = "AF-DET-005"
 	// --answer {id}=... does not match any question about this repository.
 	AFDET006 Code = "AF-DET-006"
+	// {path} is a link, or not a normal file or folder, so nothing was
+	// written through it.
+	AFDET007 Code = "AF-DET-007"
 	// The changed files between {base} and {head} could not be read:
 	// {detail}
 	AFDET010 Code = "AF-DET-010"
@@ -1536,6 +1539,15 @@ var catalog = map[Code]Entry{
 		Docs:      "concepts/detection",
 		Retryable: false,
 		ExitCode:  ExitUsage,
+	},
+	AFDET007: {
+		Code:      AFDET007,
+		Area:      "DET",
+		Message:   "{path} is a link, or not a normal file or folder, so nothing was written through it.",
+		NextStep:  "Replace {path} with a normal file or folder inside the checkout, then run the command again.",
+		Docs:      "concepts/detection",
+		Retryable: false,
+		ExitCode:  ExitConfiguration,
 	},
 	AFDET010: {
 		Code:      AFDET010,

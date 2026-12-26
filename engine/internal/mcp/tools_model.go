@@ -366,14 +366,23 @@ func describeModelProbe(state modelProbeState) modelProbeResult {
 // an export beats .env, .env beats the encrypted store, the store beats the
 // keyring, and anything an enterprise build registered comes last. A second
 // ordering invented here would be a second thing to get wrong.
-func (f *orchestratorFactory) modelChain() *secrets.Chain {
+//
+// The fork gate comes first. The chain also reads the checkout's own .env, which
+// belongs to whoever wrote the change.
+func (f *orchestratorFactory) modelChain() (*secrets.Chain, error) {
+	if err := f.refused(); err != nil {
+		return nil, err
+	}
 	return secrets.LocalChain(
-		f.project.Root, f.cfg.Getenv, extension.Default, secrets.NewSystemKeyring())
+		f.project.Root, f.cfg.Getenv, extension.Default, secrets.NewSystemKeyring()), nil
 }
 
 // modelKey resolves the key and reports everything about it except the key.
 func (f *orchestratorFactory) modelKey(ctx context.Context) (modelKeyState, error) {
-	chain := f.modelChain()
+	chain, err := f.modelChain()
+	if err != nil {
+		return modelKeyState{}, err
+	}
 	cfg, err := model.Resolve(ctx, chain)
 	if err != nil {
 		return modelKeyState{}, err
@@ -469,7 +478,11 @@ func (f *orchestratorFactory) controlPlaneOrigin() string {
 func (f *orchestratorFactory) probeModel(
 	ctx context.Context, timeout time.Duration,
 ) (modelProbeState, error) {
-	cfg, err := model.Resolve(ctx, f.modelChain())
+	chain, err := f.modelChain()
+	if err != nil {
+		return modelProbeState{}, err
+	}
+	cfg, err := model.Resolve(ctx, chain)
 	if err != nil {
 		return modelProbeState{}, err
 	}

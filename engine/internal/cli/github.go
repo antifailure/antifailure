@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,20 +62,17 @@ const (
 // edits are the valuable part and nothing here can reproduce them.
 func writeWorkflow(root string, force bool) (string, workflowOutcome, error) {
 	path := filepath.Join(root, filepath.FromSlash(WorkflowPath))
-	existing, err := os.ReadFile(path) //nolint:gosec // the path is under the repository we were pointed at
+	existing, err := readPlain(root, path)
 	switch {
 	case err == nil && bytes.Equal(existing, workflowTemplate):
 		return path, workflowUnchanged, nil
 	case err == nil && !force:
 		return path, workflowDiffers, nil
-	case err != nil && !os.IsNotExist(err):
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return path, workflowDiffers, fmt.Errorf("github: read %s: %w", path, err)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return path, workflowDiffers, fmt.Errorf("github: create %s: %w", filepath.Dir(path), err)
-	}
-	if err := writeAtomic(path, workflowTemplate, 0o644); err != nil {
-		return path, workflowDiffers, err
+	if err := writePlain(root, path, workflowTemplate, 0o644, 0o755); err != nil {
+		return path, workflowDiffers, fmt.Errorf("github: %w", err)
 	}
 	return path, workflowWritten, nil
 }
@@ -346,7 +345,7 @@ func runGitHubInit(_ context.Context, env *Env, force bool) error {
 // way af init parses its own draft, so a block that broke the document fails
 // the command rather than reaching the file.
 func ensureGitHubBlock(path, root string) (bool, error) {
-	body, err := os.ReadFile(path) //nolint:gosec // the manifest we already loaded
+	body, err := readPlain(root, path)
 	if err != nil {
 		return false, fmt.Errorf("github: read %s: %w", path, err)
 	}
@@ -366,7 +365,7 @@ func ensureGitHubBlock(path, root string) (bool, error) {
 	if _, err := manifest.Parse([]byte(b.String()), path, root); err != nil {
 		return false, aferrors.Coded(aferrors.AFGH004, "path", path, "detail", validationDetail(err))
 	}
-	if err := writeAtomic(path, []byte(b.String()), 0o644); err != nil {
+	if err := writePlain(root, path, []byte(b.String()), 0o644, 0o755); err != nil {
 		return false, err
 	}
 	return true, nil

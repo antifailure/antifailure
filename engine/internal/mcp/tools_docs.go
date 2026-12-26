@@ -27,21 +27,9 @@ import (
 // A silent truncation is a caller believing it has seen everything, which is
 // the defect this repository exists to find.
 //
-// ON project_id, WHICH THESE TOOLS REQUIRE LIKE EVERY OTHER TOOL HERE.
-// It was worth asking whether they should. The field exists to refuse a call
-// meant for another repository, and the documentation is the same in every
-// server built from the same engine, so a documentation call answered by the
-// wrong server returns a right answer.
-//
-// It is required anyway, for two reasons. The first is that the schema refuses
-// unknown members: a caller that has learned to pass project_id on every tool
-// of this server would have that call refused by the three that did not
-// declare it, and "the field you always pass is rejected here" is a worse
-// contract than one field on every tool. The second is that a right answer
-// from the wrong server is still the wrong server: an agent whose docs call
-// succeeded against a server it did not mean to reach has been taught that its
-// routing works, and the next call is a rehearsal. Refusing early is cheaper
-// than a confident verdict about the wrong repository.
+// They take project_id like every other tool here, although the pages are the
+// same in every server. The schema refuses unknown members, so a caller that has
+// learned to pass project_id would otherwise be refused by these three.
 
 // The output bounds for the documentation tools. Each is a real bound rather
 // than a suggestion: the tools cut to them and say so.
