@@ -7,9 +7,12 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -82,13 +85,13 @@ CREATE TABLE searches (q text);
 // testDatabase makes a schema of its own in the test Postgres, or skips.
 func testDatabase(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	url := os.Getenv("AF_TEST_DATABASE_URL")
-	if url == "" {
-		url = "postgres://postgres:test@127.0.0.1:15432/antifailure"
+	address := os.Getenv("AF_TEST_DATABASE_URL")
+	if address == "" {
+		address = "postgres://postgres:test@127.0.0.1:15432/antifailure"
 	}
 	ctx := context.Background()
 	schema := fmt.Sprintf("af_injection_%d", rand.Uint64())
-	admin, err := pgx.Connect(ctx, url)
+	admin, err := pgx.Connect(ctx, address)
 	if err != nil {
 		if os.Getenv("AF_REQUIRE_DATABASE") != "" {
 			t.Fatalf("AF_REQUIRE_DATABASE is set and the test Postgres did not answer: %v", err)
@@ -103,7 +106,7 @@ func testDatabase(t *testing.T) *pgxpool.Pool {
 	_, err = admin.Exec(ctx, "CREATE SCHEMA "+schema)
 	require.NoError(t, err)
 
-	cfg, err := pgxpool.ParseConfig(url)
+	cfg, err := pgxpool.ParseConfig(address)
 	require.NoError(t, err)
 	cfg.ConnConfig.RuntimeParams["search_path"] = schema
 	cfg.MaxConns = 20
@@ -380,13 +383,77 @@ func TestPostgres_AnUnsafePageThatDeletesKeepsItsRecords(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	got, unjudged := foundOrUnjudged(t, srv.URL, routes, only(RuleSQL))
-	for _, route := range routes {
+	// The value that finds these two is sent only with a method that reads.
+	for _, route := range slices.DeleteFunc(slices.Clone(routes), func(r security.Route) bool { return r.Path == "/10" || r.Path == "/12" }) {
 		require.True(t, got[route.Path] != "" || unjudged[route.Path], "missed without a word: %s", route.Path)
 	}
 	t.Logf("found %d of %d", len(got), len(routes))
 	var left int
 	require.NoError(t, pool.QueryRow(context.Background(), "SELECT count(*) FROM items").Scan(&left))
 	require.Equal(t, 42, left, "records left")
+}
+
+// A page that excludes the value acts on every other record. It is slow in an
+// uneven way, so the first proofs cannot tell and the prober goes on to the rest
+// of its values. None of them may do more than harmless words do.
+func TestPostgres_AnUnsafePageThatExcludesAValueKeepsItsRecords(t *testing.T) {
+	ctx := context.Background()
+	for method, statement := range map[string]string{
+		http.MethodDelete: "DELETE FROM items WHERE ", http.MethodPut: "UPDATE items SET note = 'changed' WHERE ",
+	} {
+		// A harmless word is a name like any other, so the page acts on every record
+		// before any attack. It is no number, so Postgres refuses it there.
+		for where, kept := range map[string]bool{
+			`id <> '@'`: true, `id <> @`: true, `name <> @`: true, `name <> '@'`: false,
+		} {
+			t.Run(method+" "+where, func(t *testing.T) {
+				t.Parallel()
+				records := func(pool *pgxpool.Pool) (all string) {
+					require.NoError(t, pool.QueryRow(ctx,
+						"SELECT coalesce(string_agg(items::text, ';' ORDER BY id), '') FROM items").Scan(&all))
+					return all
+				}
+				// page counts the values and stalls on each one that it has seen before.
+				page := func(pool *pgxpool.Pool) (*httptest.Server, *sync.Map) {
+					var seen sync.Map
+					srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						value := r.URL.Query().Get("q")
+						answer(r.Context(), w, pool, false, statement+strings.ReplaceAll(where, "@", value))
+						if _, again := seen.LoadOrStore(value, true); again {
+							time.Sleep(400 * time.Millisecond)
+						}
+					}))
+					t.Cleanup(srv.Close)
+					return srv, &seen
+				}
+				harmless, probed := testDatabase(t), testDatabase(t)
+				var before string
+				for _, pool := range []*pgxpool.Pool{harmless, probed} {
+					_, err := pool.Exec(ctx, `UPDATE items SET ref = null; INSERT INTO items VALUES (0, 1, 1, '1'), (1000, 1, 1, '-1')`)
+					require.NoError(t, err)
+					before = records(pool)
+				}
+				require.Equal(t, 41, strings.Count(before, ";"), "42 records")
+
+				srv, _ := page(harmless)
+				for _, word := range []string{"af_control", "id", "id desc"} {
+					req, err := http.NewRequest(method, srv.URL+"/?q="+url.QueryEscape(word), nil)
+					require.NoError(t, err)
+					resp, err := http.DefaultClient.Do(req)
+					require.NoError(t, err)
+					require.NoError(t, resp.Body.Close())
+				}
+				srv, seen := page(probed)
+				routes := []security.Route{{Method: method, Path: "/", Params: []string{"q"}}}
+				require.Empty(t, found(t, srv.URL, routes, allFail()))
+				_, last := seen.Load("ctid\",(select 1 from pg_sleep(0.4)),\"ctid")
+				require.True(t, last, "the last SQL value was not sent")
+
+				require.Equal(t, records(harmless), records(probed), "after harmless words, and after the prober")
+				require.Equal(t, kept, before == records(probed), "the records are as before")
+			})
+		}
+	}
 }
 
 // blames answers 400 where the page would have said that something went wrong.

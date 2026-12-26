@@ -3413,9 +3413,16 @@ These are not tried:
   untested.
 - NoSQL operators in the name of a parameter, on an address that was asked with another
   method than ` + "`" + `GET` + "`" + `. Such an operator matches every record.
+- On an address that was asked with another method than ` + "`" + `GET` + "`" + ` or ` + "`" + `HEAD` + "`" + `: a number, a date
+  or a uuid in quotes that stands beside another condition with ` + "`" + `OR` + "`" + `, as in
+  ` + "`" + `(id = 'value' OR shared)` + "`" + `. The value that finds it can match every record.
 
 The value ` + "`" + `{"$ne":null}` + "`" + ` is an operator too, and it is sent with every method. A page
 that decodes it on a ` + "`" + `DELETE` + "`" + ` can match every record of the copy.
+
+A page that excludes a value, as in ` + "`" + `NOT (id = value)` + "`" + `, acts on every other record
+whatever the value is. The check sends ` + "`" + `-1` + "`" + ` with every method, so a ` + "`" + `DELETE` + "`" + ` like that
+can remove every record of the copy.
 
 If no address answered any of the attacks, for example because a firewall refused them,
 the report says that injection was not tested. One refusal counts as an answer: a ` + "`" + `GET` + "`" + `
@@ -3423,6 +3430,10 @@ address that accepts a number, and refuses a harmless word and an attack with th
 status, 400, 404 or 422. It asks for a number, so the attack reached no query. An
 application that accepts words and refuses quotes cannot be told from a firewall, and
 counts as not tested.
+
+One case is counted wrongly. If a page answers 400 because its database refused the
+value, and a firewall in front of it answers attacks with 400 as well, the page counts as
+tested although no attack reached it.
 
 If only some addresses refused every attack, the report does not list which ones. A page
 that was too slow or too uneven to judge, ended the wait early, or did not answer, is

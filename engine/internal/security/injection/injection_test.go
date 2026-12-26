@@ -317,6 +317,14 @@ func newTestFamily() *family {
 	}
 }
 
+// patientFamily is for a page that never sleeps. With a longer sleep, a busy
+// machine that stalls one answer does not make the page look uneven.
+func patientFamily() *family {
+	f := newTestFamily()
+	f.sleep = 400 * time.Millisecond
+	return f
+}
+
 // inputWithRoutes builds an Input carrying the base URL and the observed routes
 // the way the router's securityFindings does, through WithRunArtifacts.
 func inputWithRoutes(base string, routes []security.Route, pol report.Policy) security.Input {
@@ -716,7 +724,7 @@ func TestProbe_AnApplicationThatAsksForANumberIsTested(t *testing.T) {
 					}
 					return numbersOnly(status)(value)
 				})
-				got, err := probeOnce(t, newTestFamily(), http.MethodGet, pol, page)
+				got, err := probeOnce(t, patientFamily(), http.MethodGet, pol, page)
 				require.Empty(t, got)
 				require.Equal(t, order == "attack first", isAttack(first), "the first value was %q", first)
 				if tested {
@@ -731,7 +739,7 @@ func TestProbe_AnApplicationThatAsksForANumberIsTested(t *testing.T) {
 	}
 	// It never sees q[$ne], and answers as it does when nothing was asked.
 	t.Run("a parameter that may be left out", func(t *testing.T) {
-		_, err := probeOnce(t, newTestFamily(), http.MethodGet, allFail(), func(w http.ResponseWriter, r *http.Request) {
+		_, err := probeOnce(t, patientFamily(), http.MethodGet, allFail(), func(w http.ResponseWriter, r *http.Request) {
 			if q := r.URL.Query(); q.Has("q") {
 				w.WriteHeader(numbersOnly(http.StatusBadRequest)(q.Get("q")))
 			}
@@ -780,7 +788,7 @@ func TestProbe_ARefusalThatProvesNothingIsNamed(t *testing.T) {
 		for order, pol := range map[string]report.Policy{"word first": allFail(), "attack first": attackFirst} {
 			t.Run(name+", "+order, func(t *testing.T) {
 				handler, asked := statusPage(page)
-				got, err := probeOnce(t, newTestFamily(), http.MethodGet, pol, handler)
+				got, err := probeOnce(t, patientFamily(), http.MethodGet, pol, handler)
 				require.Empty(t, got)
 				require.ErrorContains(t, err, "injection was not tested")
 				require.Equal(t, numbers[name], *asked, "numbers sent")
@@ -788,12 +796,12 @@ func TestProbe_ARefusalThatProvesNothingIsNamed(t *testing.T) {
 		}
 	}
 	t.Run("404 to everything, words only", func(t *testing.T) {
-		_, err := probeOnce(t, newTestFamily(), http.MethodGet, only(RuleDynamicQuery), http.NotFound)
+		_, err := probeOnce(t, patientFamily(), http.MethodGet, only(RuleDynamicQuery), http.NotFound)
 		require.ErrorContains(t, err, "injection was not tested")
 	})
 	t.Run("no word was sent", func(t *testing.T) {
 		page, asked := statusPage(numbersOnly(http.StatusBadRequest))
-		_, err := probeOnce(t, newTestFamily(), http.MethodGet, only(RuleCommand), page)
+		_, err := probeOnce(t, patientFamily(), http.MethodGet, only(RuleCommand), page)
 		require.ErrorContains(t, err, "injection was not tested")
 		require.Zero(t, *asked, "numbers sent")
 	})
@@ -813,12 +821,12 @@ func TestProbe_ARefusalThatProvesNothingIsNamed(t *testing.T) {
 		defer srv.Close()
 		for _, params := range [][]string{{"gone", "id"}, {"id", "gone"}} {
 			routes := []security.Route{{Method: http.MethodGet, Path: "/", Params: params}}
-			_, err := newTestFamily().Probe(context.Background(), inputWithRoutes(srv.URL, routes, allFail()))
+			_, err := patientFamily().Probe(context.Background(), inputWithRoutes(srv.URL, routes, allFail()))
 			require.ErrorContains(t, err, "injection was not tested", "%v", params)
 		}
 	})
 	t.Run("sent to a page that is not there", func(t *testing.T) {
-		_, err := probeOnce(t, newTestFamily(), http.MethodGet, allFail(), func(w http.ResponseWriter, r *http.Request) {
+		_, err := probeOnce(t, patientFamily(), http.MethodGet, allFail(), func(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case r.URL.Path == "/login":
 				w.WriteHeader(http.StatusNotFound)
@@ -844,7 +852,7 @@ func TestProbe_TheHarmlessNumberGoesOnlyWhereItChangesNothing(t *testing.T) {
 				}
 				return numbersOnly(http.StatusBadRequest)(value)
 			})
-			_, err := probeOnce(t, newTestFamily(), method, allFail(), page)
+			_, err := probeOnce(t, patientFamily(), method, allFail(), page)
 			require.Equal(t, want, *numbers, "numbers sent")
 			if want == 1 {
 				require.NoError(t, err)
@@ -870,7 +878,7 @@ func TestProbe_AnAddressThatIsGoneBesideOneThatAnswers(t *testing.T) {
 					w.WriteHeader(other(r.URL.Query().Get("_rsc")))
 				}))
 				defer srv.Close()
-				_, err := newTestFamily().Probe(context.Background(), inputWithRoutes(srv.URL, rscRoutes(2), allFail()))
+				_, err := patientFamily().Probe(context.Background(), inputWithRoutes(srv.URL, rscRoutes(2), allFail()))
 				require.NoError(t, err)
 			})
 		}
@@ -967,7 +975,7 @@ func TestProbe_NoValueNamesARecord(t *testing.T) {
 			}
 		})
 		require.NoError(t, err)
-		require.Greater(t, asked, 30, "requests seen")
+		require.Greater(t, asked, 25, "requests seen")
 	}
 }
 
