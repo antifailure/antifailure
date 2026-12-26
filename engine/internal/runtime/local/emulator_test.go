@@ -204,12 +204,10 @@ func repoDigest(
 	t.Helper()
 	insp, err := cli.ImageInspect(ctx, ref)
 	if err != nil {
-		rc, pullErr := cli.ImagePull(ctx, ref, client.ImagePullOptions{})
-		if pullErr != nil {
+		if pullErr := dockerutil.PullImage(ctx, cli, ref, nil); pullErr != nil {
 			t.Skipf("skipped: %s could not be pulled, and this test needs a real image "+
 				"pinned by digest: %v", ref, pullErr)
 		}
-		dockerutil.Discard(rc)
 		insp, err = cli.ImageInspect(ctx, ref)
 		if err != nil {
 			t.Skipf("skipped: %s is not present after pulling it: %v", ref, err)

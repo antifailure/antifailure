@@ -76,3 +76,19 @@ func TestEmulatorImagePullHonoursTheAirGapAndTheDaemonsAnswer(t *testing.T) {
 		})
 	}
 }
+
+func TestEmulatorImagePullThatFailsSaysWhatTheRegistrySaid(t *testing.T) {
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if strings.HasSuffix(req.URL.Path, "/images/create") {
+			_, _ = w.Write([]byte(`{"errorDetail":{"message":"toomanyrequests: slow down"},"error":"toomanyrequests: slow down"}`))
+			return
+		}
+		w.WriteHeader(404)
+	}))
+	defer daemon.Close()
+	cli, err := client.New(client.WithHost(daemon.URL), client.WithAPIVersion("1.44"))
+	require.NoError(t, err)
+	defer func() { _ = cli.Close() }()
+	err = (&Runtime{cli: cli}).ensureImageByRef(context.Background(), "acme/queue:1", "the test emulator", func(string) {})
+	require.ErrorContains(t, err, "pulling acme/queue:1 for the test emulator: toomanyrequests: slow down")
+}

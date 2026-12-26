@@ -102,11 +102,7 @@ func ensureImage(t *testing.T, cli *client.Client, ref string) {
 	if present {
 		return
 	}
-	rc, err := cli.ImagePull(ctx, ref, client.ImagePullOptions{})
-	require.NoErrorf(t, err, "pulling %s", ref)
-	// Drained before the pull counts as finished, or the next call inspects an
-	// image that is only partly there.
-	dockerutil.Discard(rc)
+	require.NoErrorf(t, dockerutil.PullImage(ctx, cli, ref, nil), "pulling %s", ref)
 	present, err = dockerutil.ImagePresent(ctx, cli, ref)
 	require.NoErrorf(t, err, "asking the daemon about %s after pulling it", ref)
 	require.Truef(t, present, "%s is still absent after pulling it", ref)
