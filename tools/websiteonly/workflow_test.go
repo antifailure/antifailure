@@ -75,7 +75,7 @@ func TestOnlyTheApprovedJobsAreLeftOutAndACheckAnswersForEach(t *testing.T) {
 
 		for check, jobs := range checks {
 			job := workflow.Jobs[check]
-			require.Equal(t, "always()", job.If, "%s: %s", file, check)
+			require.Equal(t, "${{ !cancelled() }}", job.If, "%s: %s", file, check)
 			require.Subset(t, needs(check), append([]string{"changes"}, jobs...))
 			var allowed []string
 			for _, s := range job.Steps {
