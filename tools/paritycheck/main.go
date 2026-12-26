@@ -44,6 +44,11 @@
 // row in tools/docs/surface-exemptions.tsv saying which kind of gap it is and
 // why. A capability that is neither fails.
 //
+// THE WHOLE CHECK COUNTS FOR BOTH. This gate used to ask for one command and
+// one tool for each capability, and the program grew to 49 top level commands
+// and 45 tools. `af test` and the tool check_change run one shared function, so a
+// capability it reaches is reachable from both. checkchange.go holds the proof.
+//
 // THE KINDS ARE NOT FREE TEXT, and that is the half that makes the exemption
 // file worth having. Each one carries a structural precondition this gate
 // checks, so a row cannot be pasted onto an inconvenient capability to quiet
@@ -93,6 +98,7 @@ import (
 	"bytes"
 	"flag"
 	"fmt"
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"go/types"
@@ -146,7 +152,7 @@ var surfaces = []surface{
 	{
 		key: "cli", what: "the command line",
 		dirs: []string{"engine/internal/cli", workloadPkg},
-		fix:  "a cobra command under engine/internal/cli",
+		fix:  "a subcommand or flag under engine/internal/cli",
 	},
 	{
 		key: "mcp", what: "the MCP server",
@@ -239,19 +245,9 @@ func main() {
 		fail(err)
 	}
 
-	reach := map[string]map[string][]site{}
-	for _, s := range surfaces {
-		found := callSites(loaded, s.dirs, recv)
-		total := 0
-		for _, sites := range found {
-			total += len(sites)
-		}
-		if err := floorCheck(
-			fmt.Sprintf("call sites into the capability API from %s", strings.Join(s.dirs, ", ")),
-			total, minCallSites, "that surface was not really read"); err != nil {
-			fail(err)
-		}
-		reach[s.key] = found
+	reach, inCheck, whyNot, err := reachOf(loaded, recv)
+	if err != nil {
+		fail(err)
 	}
 
 	rows, err := exemptions(root)
@@ -270,6 +266,44 @@ func main() {
 		return
 	}
 	report(caps, reach, rows)
+	if whyNot != "" {
+		fmt.Printf("  the whole check counts for nothing here, because %s\n", whyNot)
+		return
+	}
+	fmt.Printf("  %d reached from the MCP server through the whole check that `af test` runs\n", inCheck)
+}
+
+// reachOf finds the call sites of every capability on every surface. What the
+// whole check runs counts for both, because af test and check_change run it.
+func reachOf(t *loadedTree, recv types.Type) (reach map[string]map[string][]site, inCheck int, whyNot string, err error) {
+	reach = map[string]map[string][]site{}
+	for _, s := range surfaces {
+		found := callSites(t, s.dirs, recv)
+		total := 0
+		for _, sites := range found {
+			total += len(sites)
+		}
+		if err := floorCheck(
+			fmt.Sprintf("call sites into the capability API from %s", strings.Join(s.dirs, ", ")),
+			total, minCallSites, "that surface was not really read"); err != nil {
+			return nil, 0, "", err
+		}
+		reach[s.key] = found
+	}
+	shared, whyNot, err := throughTheCheck(t, recv)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	countForBoth(reach, shared)
+	return reach, len(shared), whyNot, nil
+}
+
+func countForBoth(reach map[string]map[string][]site, shared map[string][]site) {
+	for name, sites := range shared {
+		for _, s := range surfaces {
+			reach[s.key][name] = append(reach[s.key][name], sites...)
+		}
+	}
 }
 
 // load type checks the capability package and every surface package.
@@ -460,25 +494,32 @@ func callSites(t *loadedTree, dirs []string, recv types.Type) map[string][]site 
 			if !isFunc {
 				continue
 			}
-			sig, isSig := fn.Type().(*types.Signature)
-			if !isSig || sig.Recv() == nil {
-				continue
+			if found, ok := siteOf(t, pkg, ident, fn, recv); ok {
+				out[fn.Name()] = append(out[fn.Name()], found)
 			}
-			found := site{where: t.at(pkg.Fset, ident.Pos())}
-			switch {
-			case types.Identical(sig.Recv().Type(), recv):
-			case reachesThroughInterface(sig.Recv().Type(), recv):
-				found.through = types.TypeString(sig.Recv().Type(), relativeTo(pkg.Types))
-			default:
-				continue
-			}
-			out[fn.Name()] = append(out[fn.Name()], found)
 		}
 	}
 	for name := range out {
 		sort.Slice(out[name], func(i, j int) bool { return out[name][i].where < out[name][j].where })
 	}
 	return out
+}
+
+// siteOf says whether one use lands on the capability type, and where.
+func siteOf(t *loadedTree, pkg *packages.Package, ident *ast.Ident, fn *types.Func, recv types.Type) (site, bool) {
+	sig, isSig := fn.Type().(*types.Signature)
+	if !isSig || sig.Recv() == nil {
+		return site{}, false
+	}
+	found := site{where: t.at(pkg.Fset, ident.Pos())}
+	switch {
+	case types.Identical(sig.Recv().Type(), recv):
+	case reachesThroughInterface(sig.Recv().Type(), recv):
+		found.through = types.TypeString(sig.Recv().Type(), relativeTo(pkg.Types))
+	default:
+		return site{}, false
+	}
+	return found, true
 }
 
 // site is one place a capability is reached from, and how firmly.
@@ -673,11 +714,21 @@ func report(caps []capability, reach map[string]map[string][]site, rows map[stri
 			"%d exemption rows whose kind does not hold, %d stale rows.\n",
 		len(uncovered), len(wrongKind), len(stale))
 	if len(uncovered) > 0 {
-		for _, s := range surfaces {
-			fmt.Fprintf(os.Stderr, "Reach it from %s by adding %s. ", s.what, s.fix)
+		fmt.Fprintf(os.Stderr,
+			"Run it inside the whole check, the function mcp.%s.%s and `af test` share. "+
+				"Then both surfaces reach it, and nobody has a new command or tool to learn.\n",
+			configType, checkField)
+		fmt.Fprint(os.Stderr, "If it is no part of checking a change, reach it from where it is missing: ")
+		for i, s := range surfaces {
+			if i > 0 {
+				fmt.Fprint(os.Stderr, ", ")
+			}
+			fmt.Fprintf(os.Stderr, "%s needs %s", s.what, s.fix)
 		}
 		fmt.Fprintf(os.Stderr,
-			"\nOr add a row to %s naming the kind of gap and why it is allowed to stay.\n",
+			".\nPrefer a command or tool that exists. tools/surfacelimit holds the number of top level "+
+				"commands and default tools, and only Vir may raise it.\n"+
+				"Or add a row to %s naming the kind of gap and why it is allowed to stay.\n",
 			exemptionsPath)
 	}
 	os.Exit(1)

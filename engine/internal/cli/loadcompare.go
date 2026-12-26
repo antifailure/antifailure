@@ -13,7 +13,6 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
-	"github.com/antifailure/antifailure/engine/internal/load"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/sqlload"
 	"github.com/antifailure/antifailure/engine/internal/workload"
@@ -304,31 +303,18 @@ af load compare --seed 7 --keep`),
 					})
 				rounds = sqlRoundP95s(res)
 			} else {
-				baseline = workload.ProjectLoad(res.Baseline, workload.ProjectLoadOptions{
-					Branch: res.BaselineBranch, Command: "af load run",
-					ManifestDigest: digest, P95Increase: p95Increase, ErrorRate: errorRate,
-				})
-				candidate = workload.ProjectLoad(res.Candidate, workload.ProjectLoadOptions{
+				baseline, candidate = workload.LoadSides(res, workload.ProjectLoadOptions{
 					EnvID: o.EnvID(), Branch: o.Branch(),
 					Command: "af load run", ManifestDigest: digest,
 					P95Increase: p95Increase, ErrorRate: errorRate,
 				})
-				rounds = roundP95s(res)
+				rounds = workload.LoadRounds(res)
 			}
-			comparison, err := workload.Compare(baseline, candidate)
+			thresholds := workload.ThresholdsOf(cfg)
+			comparison, judged, err := workload.JudgeSides(baseline, candidate, rounds, res.Notes, thresholds)
 			if err != nil {
 				return err
 			}
-			// Round against round wherever there are rounds to pair. The
-			// pooled comparison above is kept only for the run wide measures
-			// and for a single pass, whose notes say what it cannot see.
-			if len(rounds) >= 2 {
-				workload.ResolveByRounds(comparison, rounds)
-			}
-			comparison.Notes = append(comparison.Notes, res.Notes...)
-
-			thresholds := comparisonThresholds(cfg)
-			judged := workload.Judge(comparison, thresholds)
 			verdict := workload.ComparisonOutcome(judged)
 
 			if e.Out.Format == FormatJSON {
@@ -484,7 +470,7 @@ func changedDuration(flags *pflag.FlagSet, name string, v time.Duration) time.Du
 
 // sqlRoundP95s pairs the two sides' rounds as each UNIT's p95 in that round.
 //
-// The same pairing roundP95s does for routes, over the two units a SQL
+// The same pairing workload.LoadRounds does for routes, over the two units a SQL
 // workload has: the transaction, keyed by its name alone, and the statement,
 // keyed by its transaction and its label. The keys are built with
 // workload.UnitKey rather than by hand, because the row this feeds is found by
@@ -584,36 +570,6 @@ func sqlCompareSideDoc(r *sqlload.Result) loadCompareSQLSideJSON {
 	return out
 }
 
-// roundP95s pairs the two sides' rounds, round k with round k, as each route's
-// p95 in that round. A route a round did not send, or sent only failures to,
-// is absent from that round rather than recorded as zero, because a zero
-// would enter the log ratio as an infinitely fast round.
-func roundP95s(res *env.LoadCompareResult) []workload.RoundP95 {
-	n := len(res.BaselineRounds)
-	if len(res.CandidateRounds) < n {
-		n = len(res.CandidateRounds)
-	}
-	perRoute := func(r *load.Result) map[string]float64 {
-		out := map[string]float64{}
-		if r == nil {
-			return out
-		}
-		for _, rr := range r.Routes {
-			if rr.Latency.P95Ms > 0 {
-				out[rr.Route] = rr.Latency.P95Ms
-			}
-		}
-		return out
-	}
-	out := make([]workload.RoundP95, 0, n)
-	for k := 0; k < n; k++ {
-		out = append(out, workload.RoundP95{
-			Base: perRoute(res.BaselineRounds[k]), Candidate: perRoute(res.CandidateRounds[k]),
-		})
-	}
-	return out
-}
-
 // noWarmup is whether the person asked for no warm-up.
 //
 // Typed and zero is "none"; not typed is "the default". The two cannot share a
@@ -632,20 +588,6 @@ func loadComparisonConfig(m *schema.Manifest) *schema.LoadComparison {
 		return nil
 	}
 	return m.Load.Comparison
-}
-
-// comparisonThresholds carries the manifest's declared base branch limits into
-// the shape the judge evaluates. An absent thresholds block is no declared
-// limit rather than a zero limit.
-func comparisonThresholds(cfg *schema.LoadComparison) workload.ComparisonThresholds {
-	if cfg == nil || cfg.Thresholds == nil {
-		return workload.ComparisonThresholds{}
-	}
-	return workload.ComparisonThresholds{
-		P95Increase:       cfg.Thresholds.P95Increase,
-		ThroughputDrop:    cfg.Thresholds.ThroughputDrop,
-		ErrorRateIncrease: cfg.Thresholds.ErrorRateIncrease,
-	}
 }
 
 // loadCompareExit decides the exit code.
