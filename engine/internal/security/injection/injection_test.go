@@ -121,7 +121,9 @@ func TestProbe_APageTooSlowToJudgeIsNamed(t *testing.T) {
 			}))
 			defer srv.Close()
 			f := newTestFamily()
-			f.sleep = 100 * time.Millisecond
+			if tc.said {
+				f.sleep = 100 * time.Millisecond
+			}
 			got, err := f.Probe(context.Background(),
 				inputWithRoutes(srv.URL, []security.Route{{Path: "/slow", Params: []string{"q"}}}, allFail()))
 			require.Empty(t, got)
@@ -307,21 +309,24 @@ func safeServer() *httptest.Server {
 	}))
 }
 
+// newTestFamily waits long enough that a busy machine which holds up one answer does
+// not make a page look slow or uneven. A page that never sleeps costs no more time
+// for it.
 func newTestFamily() *family {
 	return &family{
 		client:       &http.Client{Timeout: 5 * time.Second},
-		sleep:        50 * time.Millisecond,
+		sleep:        400 * time.Millisecond,
 		maxBody:      64 << 10,
 		retryUnit:    10 * time.Millisecond,
 		maxRetryWait: 50 * time.Millisecond,
 	}
 }
 
-// patientFamily is for a page that never sleeps. With a longer sleep, a busy
-// machine that stalls one answer does not make the page look uneven.
-func patientFamily() *family {
+// hastyFamily is for a page that is slow on purpose and has to be named as such. The
+// answers of any other page can look uneven to it on a busy machine.
+func hastyFamily() *family {
 	f := newTestFamily()
-	f.sleep = 400 * time.Millisecond
+	f.sleep = 50 * time.Millisecond
 	return f
 }
 
@@ -724,7 +729,7 @@ func TestProbe_AnApplicationThatAsksForANumberIsTested(t *testing.T) {
 					}
 					return numbersOnly(status)(value)
 				})
-				got, err := probeOnce(t, patientFamily(), http.MethodGet, pol, page)
+				got, err := probeOnce(t, newTestFamily(), http.MethodGet, pol, page)
 				require.Empty(t, got)
 				require.Equal(t, order == "attack first", isAttack(first), "the first value was %q", first)
 				if tested {
@@ -739,7 +744,7 @@ func TestProbe_AnApplicationThatAsksForANumberIsTested(t *testing.T) {
 	}
 	// It never sees q[$ne], and answers as it does when nothing was asked.
 	t.Run("a parameter that may be left out", func(t *testing.T) {
-		_, err := probeOnce(t, patientFamily(), http.MethodGet, allFail(), func(w http.ResponseWriter, r *http.Request) {
+		_, err := probeOnce(t, newTestFamily(), http.MethodGet, allFail(), func(w http.ResponseWriter, r *http.Request) {
 			if q := r.URL.Query(); q.Has("q") {
 				w.WriteHeader(numbersOnly(http.StatusBadRequest)(q.Get("q")))
 			}
@@ -788,7 +793,7 @@ func TestProbe_ARefusalThatProvesNothingIsNamed(t *testing.T) {
 		for order, pol := range map[string]report.Policy{"word first": allFail(), "attack first": attackFirst} {
 			t.Run(name+", "+order, func(t *testing.T) {
 				handler, asked := statusPage(page)
-				got, err := probeOnce(t, patientFamily(), http.MethodGet, pol, handler)
+				got, err := probeOnce(t, newTestFamily(), http.MethodGet, pol, handler)
 				require.Empty(t, got)
 				require.ErrorContains(t, err, "injection was not tested")
 				require.Equal(t, numbers[name], *asked, "numbers sent")
@@ -796,12 +801,12 @@ func TestProbe_ARefusalThatProvesNothingIsNamed(t *testing.T) {
 		}
 	}
 	t.Run("404 to everything, words only", func(t *testing.T) {
-		_, err := probeOnce(t, patientFamily(), http.MethodGet, only(RuleDynamicQuery), http.NotFound)
+		_, err := probeOnce(t, newTestFamily(), http.MethodGet, only(RuleDynamicQuery), http.NotFound)
 		require.ErrorContains(t, err, "injection was not tested")
 	})
 	t.Run("no word was sent", func(t *testing.T) {
 		page, asked := statusPage(numbersOnly(http.StatusBadRequest))
-		_, err := probeOnce(t, patientFamily(), http.MethodGet, only(RuleCommand), page)
+		_, err := probeOnce(t, newTestFamily(), http.MethodGet, only(RuleCommand), page)
 		require.ErrorContains(t, err, "injection was not tested")
 		require.Zero(t, *asked, "numbers sent")
 	})
@@ -821,12 +826,12 @@ func TestProbe_ARefusalThatProvesNothingIsNamed(t *testing.T) {
 		defer srv.Close()
 		for _, params := range [][]string{{"gone", "id"}, {"id", "gone"}} {
 			routes := []security.Route{{Method: http.MethodGet, Path: "/", Params: params}}
-			_, err := patientFamily().Probe(context.Background(), inputWithRoutes(srv.URL, routes, allFail()))
+			_, err := newTestFamily().Probe(context.Background(), inputWithRoutes(srv.URL, routes, allFail()))
 			require.ErrorContains(t, err, "injection was not tested", "%v", params)
 		}
 	})
 	t.Run("sent to a page that is not there", func(t *testing.T) {
-		_, err := probeOnce(t, patientFamily(), http.MethodGet, allFail(), func(w http.ResponseWriter, r *http.Request) {
+		_, err := probeOnce(t, newTestFamily(), http.MethodGet, allFail(), func(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case r.URL.Path == "/login":
 				w.WriteHeader(http.StatusNotFound)
@@ -852,7 +857,7 @@ func TestProbe_TheHarmlessNumberGoesOnlyWhereItChangesNothing(t *testing.T) {
 				}
 				return numbersOnly(http.StatusBadRequest)(value)
 			})
-			_, err := probeOnce(t, patientFamily(), method, allFail(), page)
+			_, err := probeOnce(t, newTestFamily(), method, allFail(), page)
 			require.Equal(t, want, *numbers, "numbers sent")
 			if want == 1 {
 				require.NoError(t, err)
@@ -878,7 +883,7 @@ func TestProbe_AnAddressThatIsGoneBesideOneThatAnswers(t *testing.T) {
 					w.WriteHeader(other(r.URL.Query().Get("_rsc")))
 				}))
 				defer srv.Close()
-				_, err := patientFamily().Probe(context.Background(), inputWithRoutes(srv.URL, rscRoutes(2), allFail()))
+				_, err := newTestFamily().Probe(context.Background(), inputWithRoutes(srv.URL, rscRoutes(2), allFail()))
 				require.NoError(t, err)
 			})
 		}
@@ -1015,7 +1020,7 @@ func TestProbe_ASlowPageIsLeftEarlyAndNamed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var asked atomic.Int32
-			_, err := probeOnce(t, newTestFamily(), http.MethodGet, allFail(), func(http.ResponseWriter, *http.Request) {
+			_, err := probeOnce(t, hastyFamily(), http.MethodGet, allFail(), func(http.ResponseWriter, *http.Request) {
 				asked.Add(1)
 				time.Sleep(tc.wait)
 			})
@@ -1026,7 +1031,7 @@ func TestProbe_ASlowPageIsLeftEarlyAndNamed(t *testing.T) {
 	}
 	t.Run("no answer in time", func(t *testing.T) {
 		var asked atomic.Int32
-		f := newTestFamily()
+		f := hastyFamily()
 		f.client = &http.Client{Timeout: 200 * time.Millisecond}
 		_, err := probeOnce(t, f, http.MethodGet, allFail(), func(http.ResponseWriter, *http.Request) {
 			asked.Add(1)
