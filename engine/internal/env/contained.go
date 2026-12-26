@@ -54,7 +54,7 @@ func (c *containedExecer) Prepare(
 		return "", check.ExecResult{}, err
 	}
 	defer func() { _ = lr.Close() }()
-	files, omitted, err := checkoutFiles(ctx, c.o.opts.Root, inCI(os.Getenv))
+	files, omitted, err := checkoutFiles(ctx, c.o.opts.Root, InCI(os.Getenv))
 	if err != nil {
 		return "", check.ExecResult{}, err
 	}

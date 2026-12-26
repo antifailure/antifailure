@@ -20,6 +20,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/pgcrash"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 // Run is everything one pull request check produced.
@@ -233,13 +234,14 @@ type Check struct {
 // blocked are: an invariant that could not be asked has not found anything,
 // and printing it as a violation would blame the change for our own gap.
 type Invariant struct {
-	Name        string
-	Description string
-	Held        bool
-	Columns     []string
-	Rows        [][]string
-	More        bool
-	Error       string
+	Name         string
+	Description  string
+	Held         bool
+	Columns      []string
+	Rows         [][]string
+	WithheldRows int `json:",omitempty"`
+	More         bool
+	Error        string
 	// Attempts is how many checks a polled invariant needed. Zero or one means
 	// a single check, which is every invariant without a timeout.
 	Attempts int
@@ -649,10 +651,7 @@ func (r Run) Headline() string {
 			// Neither a workflow nor an invariant. Something the database or
 			// the network said, and naming it beats reporting a count.
 			if worst, ok := r.Worst(); ok {
-				if worst.FromPage {
-					return AsText(worst.Title)
-				}
-				return worst.Title
+				return prose(worst.Title)
 			}
 		}
 		if counts[VerdictFail] == 0 {
@@ -712,7 +711,7 @@ func (r Run) Headline() string {
 // had.
 func (r Run) passHeadline() string {
 	if r.nothingNeeded() {
-		return r.NothingToCheck
+		return prose(r.NothingToCheck)
 	}
 	passed := r.checksWith(VerdictPass)
 	cached := r.cachedPasses()
@@ -864,8 +863,8 @@ func polledHeldSentences(in []Invariant) string {
 	var b strings.Builder
 	for _, i := range in {
 		if i.Error == "" && i.Held && i.Polled() {
-			fmt.Fprintf(&b, "Invariant `%s` held after %d checks in %s.\n\n",
-				i.Name, i.Attempts, FormatWait(i.Waited))
+			fmt.Fprintf(&b, "Invariant %s held after %d checks in %s.\n\n",
+				codeSpan(i.Name), i.Attempts, FormatWait(i.Waited))
 		}
 	}
 	return b.String()
@@ -877,7 +876,11 @@ func evidenceTable(i Invariant) string {
 		return ""
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "| %s |\n", strings.Join(i.Columns, " | "))
+	columns := make([]string, len(i.Columns))
+	for j, name := range i.Columns {
+		columns[j] = cell(name)
+	}
+	fmt.Fprintf(&b, "| %s |\n", strings.Join(columns, " | "))
 	b.WriteString("| " + strings.Repeat("--- | ", len(i.Columns)) + "\n")
 	for _, row := range i.Rows {
 		cells := make([]string, len(row))
@@ -943,11 +946,17 @@ func longestBacktickRun(s string) int {
 // side when s starts or ends with a backtick, because a bare run at the edge
 // would merge with the delimiter.
 func codeSpan(s string) string {
+	s = strings.NewReplacer("\r", " ", "\n", " ").Replace(s)
 	delim := strings.Repeat("`", longestBacktickRun(s)+1)
 	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
 		return delim + " " + s + " " + delim
 	}
 	return delim + s + delim
+}
+
+// A table is split into cells before a code span is read.
+func tableSpan(s string) string {
+	return codeSpan(strings.ReplaceAll(s, "|", "\\|"))
 }
 
 // checkSymbol is the word beside a check. Cached is a word of its own for a
@@ -968,9 +977,9 @@ func checkTiming(c Check) string {
 			return "reused"
 		}
 		if c.CachedSHA != "" {
-			return fmt.Sprintf("reused from %s at %s", c.CachedAgo, short(c.CachedSHA))
+			return fmt.Sprintf("reused from %s at %s", cell(c.CachedAgo), cell(short(c.CachedSHA)))
 		}
-		return "reused from " + c.CachedAgo
+		return "reused from " + cell(c.CachedAgo)
 	}
 	if c.DurationMs <= 0 {
 		return ""
@@ -1015,7 +1024,7 @@ func rank(verdict string) int {
 	}
 }
 
-// flatten is oneLine's sibling for prose that is not in a table.
+// flatten is cell's sibling for prose that is not in a table.
 //
 // The cap is much higher because a finding's detail is a paragraph rather than
 // a cell, and truncating "so the window is the statement rather than the whole
@@ -1085,13 +1094,6 @@ func visible(r rune) rune {
 	return r
 }
 
-// oneLine keeps a table cell a table cell.
-func oneLine(s string) string {
-	s = strings.ReplaceAll(strings.TrimSpace(s), "\n", " ")
-	s = strings.ReplaceAll(s, "|", "\\|")
-	return clip(s, 120)
-}
-
 // proseCap is how much of one paragraph a comment carries.
 const proseCap = 500
 
@@ -1104,10 +1106,16 @@ func clip(s string, limit int) string {
 	return strings.ToValidUTF8(s[:limit-1], "") + "…"
 }
 
+var identifier = regexp.MustCompile(`[a-zA-Z0-9]+(\\_[a-zA-Z0-9]+)+`)
+
 // cell is a table cell holding words that may quote a page or a row. It is cut
 // before it is escaped, so the cut cannot land inside an escape.
 func cell(s string) string {
-	return AsText(clip(strings.Join(strings.Fields(s), " "), 120))
+	text := AsText(clip(strings.Join(strings.Fields(s), " "), 120))
+	// Markdown cannot start emphasis inside an identifier such as order_id.
+	return identifier.ReplaceAllStringFunc(text, func(word string) string {
+		return strings.ReplaceAll(word, `\_`, "_")
+	})
 }
 
 func short(commit string) string {
@@ -1136,8 +1144,86 @@ const EmptySourceSentence = "**This ran on an empty database.** `database.source
 // into one with twelve comments, and the twelfth is the only one that is true.
 const Marker = "<!-- antifailure:report -->"
 
+// SharedSettings omits the statement and description from copies of the
+// manifest that a person may publish. Never change the queries in use.
+func SharedSettings(m *schema.Manifest) *schema.Manifest {
+	out := *m
+	out.Invariants = slices.Clone(m.Invariants)
+	for n := range out.Invariants {
+		i := &out.Invariants[n]
+		i.SQL = ""
+		if i.Description != "" {
+			i.Description = "hidden here"
+		}
+	}
+	return &out
+}
+
+const retryInvariant = "Run af ci locally on this commit to see the database message."
+
+// RowCount is the sample size, including after sharing removed the rows.
+func RowCount(rows [][]string, withheld int) int { return max(len(rows), withheld) }
+
+// ForSharing keeps the verdict and the size of the sample. A polling note
+// can quote the last database error even when the query returned rows.
+func (i Invariant) ForSharing() Invariant {
+	i.WithheldRows = RowCount(i.Rows, i.WithheldRows)
+	i.Description, i.Columns, i.Rows = "", nil, nil
+	if i.Error != "" {
+		i.Error = retryInvariant
+	}
+	if i.Note != "" {
+		i.Note = "The database stopped answering. The count is from the last successful query."
+	}
+	return i
+}
+
+// ForSharing leaves the evidence in the local run. The control plane reads
+// a nonempty Error as an unanswered check and a false Held without an error
+// as a violation. Keep that distinction even for an older reader.
+func (r Run) ForSharing() Run {
+	r.Invariants = slices.Clone(r.Invariants)
+	blocked := false
+	for n := range r.Invariants {
+		r.Invariants[n] = r.Invariants[n].ForSharing()
+		blocked = blocked || r.Invariants[n].Error != ""
+	}
+	if r.Chaos != nil {
+		c := *r.Chaos
+		c.Faults = slices.Clone(c.Faults)
+		for n := range c.Faults {
+			f := &c.Faults[n]
+			f.Invariants = slices.Clone(f.Invariants)
+			for j := range f.Invariants {
+				i := &f.Invariants[j]
+				i.WithheldRows = RowCount(i.Rows, i.WithheldRows)
+				i.Description, i.Columns, i.Rows = "", nil, nil
+				if i.BeforeError != "" {
+					i.BeforeError = retryInvariant
+				}
+				if i.AfterError != "" {
+					i.AfterError = retryInvariant
+				}
+			}
+		}
+		r.Chaos = &c
+	}
+	// A finding can repeat a database error outside the table.
+	r.Findings = slices.Clone(r.Findings)
+	for n := range r.Findings {
+		f := &r.Findings[n]
+		if f.Rule == pgcrash.RuleInvariantUnevaluated || (blocked && f.Rule == "unevaluated") {
+			f.Detail = retryInvariant
+			if f.Invariant != nil {
+				f.Detail = f.Invariant.Summary(f.Invariant.Name) + " " + retryInvariant
+			}
+		}
+	}
+	return r
+}
+
 // Comment returns the comment body, with the marker.
-func (r Run) Comment() string { return Marker + "\n" + r.Markdown() }
+func (r Run) Comment() string { return Marker + "\n" + r.ForSharing().Markdown() }
 
 // Chaos is what the fault injection run did, and what it proved about the
 // recovery that followed.
@@ -1268,9 +1354,10 @@ type ChaosInvariant struct {
 	// Columns, Rows and More are the violating rows from AFTER the recovery,
 	// bounded, so a reader sees which rows rather than only how many. More is
 	// true when there were others that were not kept.
-	Columns []string
-	Rows    [][]string
-	More    bool
+	Columns      []string
+	Rows         [][]string
+	WithheldRows int `json:",omitempty"`
+	More         bool
 }
 
 // BeforeSays and AfterSays are what each side came out as, in the words every
@@ -1287,7 +1374,7 @@ func (i ChaosInvariant) BeforeSays() string {
 // AfterSays is the same for the side read after the recovery, and it is the
 // side that carries the evidence rows.
 func (i ChaosInvariant) AfterSays() string {
-	return chaosInvariantSide(i.AfterHeld, i.AfterError, len(i.Rows), i.More)
+	return chaosInvariantSide(i.AfterHeld, i.AfterError, RowCount(i.Rows, i.WithheldRows), i.More)
 }
 
 // Attributable reports whether this invariant is one the fault can be blamed
@@ -1304,7 +1391,7 @@ func (i ChaosInvariant) Attributable() bool {
 func chaosInvariantSide(held bool, errText string, rows int, more bool) string {
 	switch {
 	case errText != "":
-		return "not asked: " + oneLine(errText)
+		return "not asked: " + cell(errText)
 	case held:
 		return "held"
 	case more:
@@ -1428,20 +1515,20 @@ func (r Run) chaosSection() string {
 			// line. A database that does not come back after a crash arrives
 			// here, and the sentence below used to send the reader to look at
 			// a fault that had landed.
-			fmt.Fprintf(&b, "Fault `%s` went into %s and the run around it did not finish: %s\n\n",
-				f.Name, oneLine(target), prose(f.Error))
+			fmt.Fprintf(&b, "Fault %s went into %s and the run around it did not finish: %s\n\n",
+				codeSpan(f.Name), cell(target), prose(f.Error))
 			b.WriteString(chaosInvariantTable(f))
 			continue
 		case f.Error != "":
-			fmt.Fprintf(&b, "Fault `%s` could not be injected into %s: %s Nothing after it was measured.\n\n",
-				f.Name, oneLine(target), prose(f.Error))
+			fmt.Fprintf(&b, "Fault %s could not be injected into %s: %s Nothing after it was measured.\n\n",
+				codeSpan(f.Name), cell(target), prose(f.Error))
 			continue
 		case !f.Injected:
-			fmt.Fprintf(&b, "Fault `%s` did not run.\n\n", f.Name)
+			fmt.Fprintf(&b, "Fault %s did not run.\n\n", codeSpan(f.Name))
 			continue
 		}
-		fmt.Fprintf(&b, "Fault `%s` (%s) on %s: %s. It was %s.\n\n",
-			f.Name, oneLine(f.Kind), oneLine(target), strings.TrimSuffix(prose(f.Evidence), "."), f.InPlaceSays())
+		fmt.Fprintf(&b, "Fault %s (%s) on %s: %s. It was %s.\n\n",
+			codeSpan(f.Name), cell(f.Kind), cell(target), strings.TrimSuffix(prose(f.Evidence), "."), f.InPlaceSays())
 		rec := f.Recovery
 		if rec == nil {
 			b.WriteString(chaosInvariantTable(f))
@@ -1483,9 +1570,9 @@ func chaosInvariantTable(f ChaosFault) string {
 	var b strings.Builder
 	b.WriteString("| The project's own rules about its own data | Before the fault | After the recovery |\n| --- | --- | --- |\n")
 	for _, i := range f.Invariants {
-		name := fmt.Sprintf("`%s`", oneLine(i.Name))
+		name := tableSpan(clip(i.Name, 120))
 		if i.Attributable() {
-			name = fmt.Sprintf("**`%s`**", oneLine(i.Name))
+			name = "**" + name + "**"
 		}
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", name, i.BeforeSays(), i.AfterSays())
 	}
@@ -1529,7 +1616,7 @@ func replayCell(rec *ChaosRecovery) string {
 	if !rec.Replayed {
 		return "no replay is recorded in the log"
 	}
-	return fmt.Sprintf("yes, from %s to %s", oneLine(rec.RedoStart), oneLine(rec.RedoEnd))
+	return fmt.Sprintf("yes, from %s to %s", cell(rec.RedoStart), cell(rec.RedoEnd))
 }
 
 // agreeCell says whether the two independent counts matched, and whether
@@ -1548,7 +1635,7 @@ func agreeCell(rec *ChaosRecovery) string {
 		return fmt.Sprintf("**no: the heap counted %d and the index counted %d**", rec.HeapRows, rec.IndexRows)
 	case !rec.AmcheckPassed():
 		return fmt.Sprintf("**not verified: both scans counted %d rows, and amcheck said: %s**",
-			rec.HeapRows, oneLine(rec.Amcheck))
+			rec.HeapRows, cell(rec.Amcheck))
 	}
 	return fmt.Sprintf("yes, %d rows both ways, and amcheck found every row in the index", rec.HeapRows)
 }
@@ -1558,7 +1645,7 @@ func orUnknown(s string) string {
 	if strings.TrimSpace(s) == "" {
 		return "unread"
 	}
-	return oneLine(s)
+	return cell(s)
 }
 
 // millis renders a duration a reader can compare, from the milliseconds the

@@ -21,13 +21,13 @@ const PHONE = { name: 'phone', width: 390, height: 844, mobile: true };
 
 /** Every press a page receives is counted, so a promise not to touch something
  *  is checked against what was touched. */
-async function on(html: string) {
-  const touched: string[] = [];
+async function on(html: string, answer?: (code: string, turn: number) => Promise<number>) {
+  const touched: string[] = []; const turns = new Map<string, number>();
   const open = async (o: { viewport?: typeof LAPTOP } = {}) => {
     const v = o.viewport ?? LAPTOP;
     const c = await answerWithin('opening a window', 30_000, browser.newContext({ viewport: { width: v.width, height: v.height }, isMobile: v.mobile, hasTouch: v.mobile }));
     const pw = await answerWithin('opening a tab', 30_000, c.newPage()); limitCalls(pw);
-    await pw.route('http://app.test/**', async (r) => { const u = new URL(r.request().url()); if (u.pathname.startsWith('/did/')) { touched.push(u.pathname.slice(5)); await r.fulfill({ body: '' }); return; } await r.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"></head><body>${html}<script>const did=x=>fetch('/did/'+x)</script></body></html>` }); });
+    await pw.route('http://app.test/**', async (r) => { const u = new URL(r.request().url()); if (u.pathname === '/verify' && answer) { const code = r.request().postData() ?? ''; const turn = (turns.get(code) ?? 0) + 1; turns.set(code, turn); await r.fulfill({ status: await answer(code, turn), body: '' }).catch(() => undefined); return; } if (u.pathname.startsWith('/did/')) { touched.push(u.pathname.slice(5)); await r.fulfill({ body: '' }); return; } await r.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"></head><body>${html}<script>const did=x=>fetch('/did/'+x)</script></body></html>` }); });
     return { pw, watch: await Watch.attach(c, pw), close: async () => { await closed(c.close()); } };
   };
   const state = { id: 'x', place: '/', url: 'http://app.test/', title: '', path: [], start: 'http://app.test/' };
@@ -130,4 +130,31 @@ test('a button is judged by every name it has, by every check, and what was left
     for (const b of await p.pw.locator('button').all()) await b.click({ timeout: 2_000 });
     await p.pw.waitForTimeout(200); assert.deepEqual(swept, ['plain']);
   } finally { await closed(c.close()); }
+});
+
+const CODE = (extra = '') => `<main><form id="f"><label>Six digit code <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label><button>Verify</button></form><p id="o" role="status"></p></main>
+  <script>f.onsubmit=async e=>{e.preventDefault();const r=await fetch('/verify',{method:'POST',body:f.code.value}).catch(()=>({ok:false}));if(r.ok)document.querySelector('main').innerHTML='<h1>Your workspace</h1><p>You are signed in.</p>';else o.textContent='That code is not right.'};${extra}</script>`;
+const after6s = (status: number) => () => new Promise<number>((ok) => { setTimeout(() => { ok(status); }, 6_000); });
+const never = () => new Promise<number>(() => undefined);
+
+test('a step that takes any code is found on a slow machine, and one that was not tried is said', { ...LIMIT, concurrency: true }, async (t) => {
+  await Promise.all([
+    t.test('answers that come late', async () => {
+      const [any, checked] = await Promise.all([on(CODE(), after6s(200)), on(CODE(), after6s(422))]);
+      assert.ok(any.kinds.includes('code_not_checked'), any.missing);
+      assert.ok(!checked.kinds.includes('code_not_checked')); assert.doesNotMatch(checked.missing, /the code/);
+    }),
+    t.test('a first try that is never answered', async () => {
+      const r = await on(CODE(), (_, turn) => turn === 1 ? never() : Promise.resolve(200));
+      assert.ok(r.kinds.includes('code_not_checked'), r.missing);
+    }),
+    t.test('no try that is ever answered', async () => {
+      const r = await on(CODE(), never);
+      assert.ok(!r.kinds.includes('code_not_checked')); assert.match(r.missing, /Could not check the code on \/: a code was typed in/);
+    }),
+    t.test('a field nobody could type into', async () => {
+      const r = await on(CODE('f.code.readOnly=true'), () => Promise.resolve(200));
+      assert.ok(!r.kinds.includes('code_not_checked')); assert.match(r.missing, /Could not check the code on \//);
+    }),
+  ]);
 });

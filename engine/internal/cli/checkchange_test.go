@@ -1228,3 +1228,26 @@ func TestCheckedParts_EveryLineOfTheHelpIsAStepThatRuns(t *testing.T) {
 		require.False(t, p.ran(nil, nil), "%q has to be able to say no", p.says)
 	}
 }
+
+func TestSavedInvariantEvidence(t *testing.T) {
+	e := checkEnv(t, &bytes.Buffer{})
+	out := &checked{Run: report.Run{Environment: "shop-1", Invariants: []report.Invariant{{Name: "unowned", Description: "privatewords", Rows: [][]string{{"privatecell"}}}}}}
+	for _, ci := range []string{"0", "1"} {
+		e.Getenv = func(k string) string {
+			if k == "CI" {
+				return ci
+			}
+			return ""
+		}
+		keepResult(e, e.WorkDir, "", checkOptions{command: "af ci"}, out)
+		saved, err := lastrun.Load(e.WorkDir, "shop-1")
+		require.NoError(t, err)
+		require.Equal(t, "shop-1", saved.Run.Environment)
+		if ci == "1" {
+			require.NotContains(t, fmt.Sprintf("%+v", saved.Run), "private")
+			require.Equal(t, 1, saved.Run.Invariants[0].WithheldRows)
+		} else {
+			require.Equal(t, out.Run.Invariants, saved.Run.Invariants)
+		}
+	}
+}
