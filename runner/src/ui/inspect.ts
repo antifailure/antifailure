@@ -6,7 +6,7 @@
 // browser's time, and a run that is stopped early has spent it on the part most
 // likely to matter and says what it did not get to.
 
-import { check, listen, timed, told } from './spent.ts';
+import { check, listen, timed, told, refusedOf } from './spent.ts';
 import { availableParallelism } from 'node:os';
 import { chromium, devices, type CDPSession, type Page as PWPage, type Request, type Route } from 'playwright';
 import { Session } from '../browser.ts';
@@ -136,7 +136,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
       const { requestId } = e; const until = Date.now() + 25_000;
       let after = e.responseHeaders?.find((h) => h.name.toLowerCase() === 'retry-after')?.value;
       if (e.responseStatusCode === 429 && e.request.method === 'GET' && ours(new URL(e.request.url))) {
-        tooFast++;
+        tooFast++; const was = Date.now(); const what = `${e.resourceType} ${/^\/trpc\//.test(new URL(e.request.url).pathname) ? 'trpc' : /\.\w+$/.exec(new URL(e.request.url).pathname)?.[0] ?? 'page'}`; const held = () => refusedOf.add(what, Date.now() - was);
         for (let turn = 0; ; turn++) {
           const wait = Math.max(500, (Number(after) || 1) * 1_000) + 250 * turn;
           if (Date.now() + wait > until) break;
@@ -146,10 +146,10 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
           if (!got) break;
           if (got.status() === 429) { after = got.headers()['retry-after']; continue; }
           // The body arrives here already unpacked, so what described it packed goes.
-          await cdp.send('Fetch.fulfillRequest', { requestId, responseCode: got.status(), responseHeaders: unpacked(got.headersArray()), body: (await got.body()).toString('base64') });
+          held(); await cdp.send('Fetch.fulfillRequest', { requestId, responseCode: got.status(), responseHeaders: unpacked(got.headersArray()), body: (await got.body()).toString('base64') });
           return;
         }
-        stillTooFast++;
+        stillTooFast++; refusedOf.add(`${what} given up`, Date.now() - was);
       }
       await cdp.send('Fetch.continueRequest', { requestId });
     };
@@ -390,7 +390,7 @@ export function without(f: { readonly kind: string; readonly url: string; readon
 
 /** Paused is what is read of an answer the browser is holding. */
 interface Paused {
-  readonly requestId: string; readonly responseStatusCode?: number;
+  readonly requestId: string; readonly resourceType: string; readonly responseStatusCode?: number;
   readonly responseHeaders?: readonly { readonly name: string; readonly value: string }[];
   readonly request: { readonly url: string; readonly method: string; readonly headers: Readonly<Record<string, string>> };
 }

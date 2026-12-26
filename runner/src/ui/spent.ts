@@ -40,6 +40,8 @@ export async function check<T>(name: string, run: () => Promise<T>): Promise<T> 
 export function listen(context: BrowserContext): void {
   context.on('requestfinished', (r) => { const t = r.timing(); if (t.responseStart < 0) return; const k = r.resourceType(); const l = answers.get(k) ?? []; l.push(t.responseStart); answers.set(k, l); });
 }
+const refusals = new Map<string, { n: number; ms: number }>();
+export const refusedOf = { add: (k: string, ms: number) => { add(refusals, k, ms); } };
 export function told(): string[] {
   const s = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
   const out = [...kinds].sort((a, b) => b[1].ms - a[1].ms).map(([k, x]) => {
@@ -47,6 +49,7 @@ export function told(): string[] {
     return `MEASURE ${k}: ${x.n} checks, ${s(x.ms / x.n)} each. Per check: ${[...x.calls].sort((a, b) => b[1].ms - a[1].ms).slice(0, 9).map(([c, y]) => `${c} ${s(y.ms / x.n)} in ${(y.n / x.n).toFixed(1)} calls`).join(', ')}, the rest ${s((x.ms - seen) / x.n)}`;
   });
   out.push(...[...waits].sort((a, b) => b[1].ms - a[1].ms).slice(0, 24).map(([k, x]) => `MEASURE wait ${k}: ${s(x.ms)} in ${x.n} waits`));
+  out.push(...[...refusals].map(([k, x]) => `MEASURE refused ${k}: ${x.n}, held ${s(x.ms / x.n)} each, ${s(x.ms)} in all`));
   for (const [k, l] of answers) { l.sort((a, b) => a - b); out.push(`MEASURE answers ${k}: ${l.length}, median ${s(l[l.length >> 1]!)}, nine of ten under ${s(l[Math.floor(l.length * 0.9)]!)}, longest ${s(l.at(-1)!)}`); }
   return out;
 }
