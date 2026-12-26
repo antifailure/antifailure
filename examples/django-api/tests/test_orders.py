@@ -1,10 +1,11 @@
-"""The parts of the service that decide something before the database is asked."""
-
 import json
+import os
 
 import pytest
 
 from config.settings import _database_from_url
+from config.settings_test import NO_DATABASE
+from orders.models import Customer
 from orders.views import MAX_TOTAL_CENTS
 
 
@@ -53,3 +54,15 @@ def test_the_database_address_is_read_whole():
 
 def test_the_database_port_defaults_to_postgres():
     assert _database_from_url("postgresql://app@db/orders")["PORT"] == "5432"
+
+
+@pytest.mark.django_db
+@pytest.mark.skipif(os.environ["DATABASE_URL"] == NO_DATABASE, reason="needs DATABASE_URL")
+def test_what_a_customer_spent_adds_up(client):
+    ada = Customer.objects.create(name="Ada", email="ada@tests.example")
+    for total in (1200, 800):
+        assert post_order(client, json.dumps({"customer_id": ada.pk, "total_cents": total})).status_code == 201
+    idle = Customer.objects.create(name="Idle", email="idle@tests.example")
+    spent = {row["id"]: row["spent_cents"] for row in client.get("/customers").json()}
+    assert spent[ada.pk] == 2000
+    assert spent[idle.pk] == 0

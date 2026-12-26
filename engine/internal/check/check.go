@@ -45,6 +45,8 @@ type Spec struct {
 	// own working directory.
 	Cwd     string
 	Service string
+	// Image is the container image the check runs in, on its own. See contained.go.
+	Image   string
 	Timeout time.Duration
 	// ExpectExit is the status that means the check passed.
 	ExpectExit int
@@ -65,6 +67,7 @@ func FromSchema(c schema.Check) Spec {
 		Args:       append([]string(nil), c.Args...),
 		Cwd:        c.Cwd,
 		Service:    c.Service,
+		Image:      c.Image,
 		Timeout:    c.EffectiveTimeout(),
 		ExpectExit: c.ExpectExit,
 		Inputs:     append([]string(nil), c.Inputs...),
@@ -113,7 +116,10 @@ type Result struct {
 
 // ExecResult is what a service runs a command in its container and reports.
 type ExecResult struct {
-	ExitCode int
+	// NotStarted reports a launcher failure independently of program status.
+	NotStarted bool
+	SetupNote  string
+	ExitCode   int
 	// Output is the raw capture of what the command printed, bounded but not yet
 	// redacted or cut. The runner turns it into the excerpt a report shows.
 	Output      string
@@ -153,6 +159,9 @@ type Runner struct {
 	// Service runs the checks that name a service. Nil means there is no
 	// environment, and every service check is blocked with that reason.
 	Service ServiceExecer
+	// Container runs the checks that name an image. Nil means there is no
+	// environment, and every such check is blocked with that reason.
+	Container Container
 	// Env is what the runner itself injects into every host check, such as the
 	// marker the test helpers look for. It is not the engine's environment: a
 	// check gets the engine's variables only through its allowlist and its own
@@ -202,6 +211,9 @@ type Runner struct {
 	// python holds the virtual environment made for each Python project. Run
 	// removes them all when it ends.
 	python map[string]pythonPackages
+	// prepared holds the volume made for each image and project. Run removes
+	// them when it ends.
+	prepared map[string]prepared
 
 	// headOnce and headSHA hold the commit Root is checked out at, read once for
 	// the whole Runner so a run of many checks does not start git once per check.
@@ -215,6 +227,7 @@ type Runner struct {
 // report says what did not happen rather than leaving rows out.
 func (r *Runner) Run(ctx context.Context, specs []Spec) []Result {
 	defer r.removePython()
+	defer r.closeContained()
 	results := make([]Result, 0, len(specs))
 	for _, s := range specs {
 		if err := ctx.Err(); err != nil {
@@ -228,6 +241,7 @@ func (r *Runner) Run(ctx context.Context, specs []Spec) []Result {
 
 // outcome is what one attempt produced before it is turned into a Result.
 type outcome struct {
+	setupNote string
 	// blocked is set when the check could not be run, and carries the reason.
 	blocked  string
 	exitCode int
@@ -246,6 +260,9 @@ type outcome struct {
 func (r *Runner) runOne(ctx context.Context, s Spec) outcome {
 	if s.Service != "" {
 		return r.runInService(ctx, s)
+	}
+	if s.Image != "" {
+		return r.runContained(ctx, s)
 	}
 	return r.runOnHost(ctx, s)
 }
@@ -269,6 +286,8 @@ func (r *Runner) finish(s Spec, o outcome, start time.Time) Result {
 	case o.blocked != "":
 		res.Verdict = VerdictBlocked
 		res.Detail = o.blocked
+		// An install that failed says why in its own output.
+		res.Output = shown
 	case o.timedOut:
 		res.Verdict = VerdictFail
 		res.Detail = fmt.Sprintf("timed out after %s; the command and everything it started were stopped", s.Timeout)
@@ -296,6 +315,9 @@ func (r *Runner) finish(s Spec, o outcome, start time.Time) Result {
 		if res.Failures == "" && looksLikeTests(s) && !r.splitsSecret(o) {
 			res.Detail += ", and its output names no failing test"
 		}
+	}
+	if o.setupNote != "" {
+		res.Detail = strings.TrimSpace(res.Detail + " " + o.setupNote)
 	}
 	res.Detail = r.scrub(res.Detail)
 	return res

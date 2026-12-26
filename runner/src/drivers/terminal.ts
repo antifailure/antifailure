@@ -30,9 +30,10 @@
 import { spawn } from 'node:child_process';
 import { closeSync, constants, openSync } from 'node:fs';
 import {
-  failureSentence, firstShown, judgeAll, listExpectations, meetsAll, notFound, observed, undecidedAdvice,
+  failureSentence, firstShown, judge, judgeAll, listExpectations, meetsAll, notFound, observed, undecidedAdvice,
 } from '../workflow.ts';
 import { classify, type Attempt, type Cause } from '../verdict.ts';
+import { plain } from '../finish.ts';
 import { nullSink, type LiveSink } from '../live.ts';
 import { openScreen, type Screen } from './screen.ts';
 import { childEnvironment } from './childenv.ts';
@@ -85,6 +86,9 @@ export interface TerminalJob {
    *  puts the running environment's address here, so a command line tool under
    *  test talks to the rehearsal environment rather than to nothing. */
   readonly env?: Readonly<Record<string, string>>;
+  /** hide takes the secrets out of a text before a part of it is quoted. After
+   *  the cut it is too late: nobody finds half a secret. */
+  readonly hide?: (text: string) => string;
 }
 
 const DEFAULT_MAX_MS = 30_000;
@@ -236,8 +240,8 @@ async function runOneTerminal(
 
   const cwd = workflow.cwd ?? job.cwd;
   const outcome = workflow.screen
-    ? await driveOnAScreen(workflow, workflow.screen, cwd, job.env, sink, desc, record)
-    : await driveThroughAPipe(workflow, cwd, job.env, sink, desc, record);
+    ? await driveOnAScreen(workflow, workflow.screen, cwd, job.env, sink, desc, record, job.hide)
+    : await driveThroughAPipe(workflow, cwd, job.env, sink, desc, record, job.hide);
 
   const attempt: Attempt = {
     cause: outcome.cause,
@@ -329,6 +333,7 @@ function driveThroughAPipe(
   sink: LiveSink,
   desc: { id: string; workflow: string; surface: 'terminal' },
   record: (text: string, action?: string) => void,
+  hide: (text: string) => string = plain,
 ): Promise<Outcome> {
   return new Promise<Outcome>((resolve) => {
     let child;
@@ -480,7 +485,7 @@ function driveThroughAPipe(
           output,
         });
       } else if (verdict === 'unmet') {
-        settle({ cause: 'expectation-not-met', detail: unmetDetail(workflow.expect, output, 'output', output), output });
+        settle({ cause: 'expectation-not-met', detail: unmetDetail(workflow.expect, output, 'output', output, hide), output });
       } else {
         settle({
           cause: 'page-unreadable',
@@ -533,6 +538,7 @@ async function driveOnAScreen(
   sink: LiveSink,
   desc: { id: string; workflow: string; surface: 'terminal' },
   record: (text: string, action?: string) => void,
+  hide: (text: string) => string = plain,
 ): Promise<Outcome> {
   const budgetMs = workflow.maxMs ?? DEFAULT_MAX_MS;
   const deadline = Date.now() + budgetMs;
@@ -1015,7 +1021,7 @@ async function driveOnAScreen(
       // repeats every frame drawn on the way there, and not the final grid,
       // which a program that restored the terminal on its way out left blank.
       detail: unmetDetail(workflow.expect, transcript, 'screen',
-        [...shown, everything].reverse().find((s) => s.trim() !== '') ?? ''),
+        [...shown, everything].reverse().find((s) => s.trim() !== '') ?? '', hide),
       output: transcript,
     };
   }
@@ -1159,13 +1165,17 @@ function terminalSpeaksFirst(): boolean {
  * otherwise the detail names what was missing and ends with the last thing the
  * program showed, because a terminal's final screen is where its answer is. */
 function unmetDetail(
-  expect: readonly string[], judged: string, where: 'output' | 'screen', last: string,
+  expect: readonly string[], judged: string, where: 'output' | 'screen', last: string, hide: (text: string) => string,
 ): string {
-  const said = failureSentence(judged);
-  const missing = notFound(expect, judged);
+  // What is missing is decided on what the program really printed, and every
+  // quote is taken from the text without its secrets.
+  const shown = hide(judged);
+  const said = failureSentence(shown);
+  const unmet = expect.filter((e) => judge(e, judged) === 'unmet');
+  const missing = notFound(unmet.length > 0 ? unmet : expect, shown);
   return said
     ? `The ${where} showed a failure rather than what was expected. It says: "${said}" ${missing}`
-    : `${missing} ${observed(last, 'end')}`;
+    : `${missing} ${observed(hide(last), 'end')}`;
 }
 
 /** asText turns what a program wrote to a terminal into the text it put on

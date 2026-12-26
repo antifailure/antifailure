@@ -1,11 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { gather, hideCut, inspectUI, merge, sameHouse, seenTwice, type Found } from '../src/ui/inspect.ts';
+import { checksAtOnce, gather, hideCut, inspectUI, merge, sameHouse, seenTwice, type Found } from '../src/ui/inspect.ts';
 import type { UIKind } from '../src/ui/types.ts';
 
 const found = (kind: UIKind, severity: 'defect' | 'advice', control: string, more: Partial<Found> = {}, measured: Found['o']['measured'] = {}): Found =>
   ({ o: { kind, severity, url: 'http://x/spend', control, confidence: 'high', detail: '', fix: '', measured }, path: [], ...more });
+
+test('a machine with more processors looks at more at once', () => {
+  assert.deepEqual([1, 2, 4, 8, 16, 24, 64].map(checksAtOnce), [3, 3, 5, 10, 20, 30, 30]);
+});
 
 test('a defect has to happen twice, and a second try that failed takes nothing away', () => {
   const [dead, other, faint] = [found('dead_control', 'defect', 'Save'), found('dead_control', 'defect', 'Send'), found('enter_does_nothing', 'advice', 'Go')];

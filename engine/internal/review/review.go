@@ -34,6 +34,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
@@ -91,7 +92,7 @@ type Caps struct {
 	// MaxFileBytes bounds the full new file content shown as context for one
 	// changed file. A file whose head content exceeds it is not shown whole: its
 	// added lines are shown with a window of surrounding context instead, and a
-	// note records that the file was too large for full context. Zero disables
+	// note says so without holding the change back. Zero disables
 	// the per file bound, which sends every selected file whole.
 	MaxFileBytes int
 	// MaxContextBytes bounds the total rendered context across all reviewed
@@ -219,7 +220,7 @@ func Review(
 	}
 
 	system := systemPrompt
-	user, renderNotes, addedByFile := renderContext(ctx, reader, selected, caps)
+	user, renderNotes, around, addedByFile := renderContext(ctx, reader, selected, caps)
 	notes = append(notes, renderNotes...)
 
 	raw, err := client.Complete(ctx, system, user)
@@ -236,6 +237,13 @@ func Review(
 		notes = append(notes, "the code reviewer's model answered with something that was not the "+
 			"expected JSON, so no review finding was produced from it")
 		return Result{Notes: notes, Incomplete: true}, nil
+	}
+
+	// Only now, because until the model has answered nobody has read anything.
+	if len(around) > 0 {
+		notes = append(notes, fmt.Sprintf(
+			"read by the code review with the %d lines around each added line, because the file is large: %s",
+			caps.ContextWindow, strings.Join(around, ", ")))
 	}
 
 	findings, dropped := mapEntries(entries, level, addedByFile)
@@ -271,13 +279,13 @@ func boundDiff(files []change.File, caps Caps) ([]change.File, []string) {
 		selected   []change.File
 		lines      int
 		bytesTotal int
-		capped     bool
+		left       []string
 	)
 	total := len(withAdds)
 	for _, f := range withAdds {
 		if caps.MaxFiles > 0 && len(selected) >= caps.MaxFiles {
-			capped = true
-			break
+			left = append(left, f.Path)
+			continue
 		}
 		// Take the file whole only if it fits both remaining budgets. A file
 		// that would overflow the line or byte budget is dropped rather than
@@ -289,11 +297,11 @@ func boundDiff(files []change.File, caps Caps) ([]change.File, []string) {
 			fileBytes += len(al.Text)
 		}
 		if caps.MaxLines > 0 && lines+len(f.AddedLines) > caps.MaxLines {
-			capped = true
+			left = append(left, f.Path)
 			continue
 		}
 		if caps.MaxBytes > 0 && bytesTotal+fileBytes > caps.MaxBytes {
-			capped = true
+			left = append(left, f.Path)
 			continue
 		}
 		selected = append(selected, f)
@@ -302,11 +310,11 @@ func boundDiff(files []change.File, caps Caps) ([]change.File, []string) {
 	}
 
 	var notes []string
-	if capped && len(selected) < total {
+	if len(left) > 0 {
 		notes = append(notes, fmt.Sprintf(
 			"the change was large, so the code reviewer read the %d highest-signal files of %d "+
-				"and did not review the rest; a finding's absence on an unreviewed file is not a clean bill",
-			len(selected), total))
+				"and did not review the rest; a finding's absence on an unreviewed file is not a clean bill. Not reviewed: %s",
+			len(selected), total, strings.Join(left, ", ")))
 	}
 	return selected, notes
 }
@@ -316,37 +324,41 @@ func boundDiff(files []change.File, caps Caps) ([]change.File, []string) {
 // lines around them shown as context so a finding on an added line can be judged
 // against the whole file rather than the added line alone.
 //
-// It returns the rendered text, any notes the rendering produced (a file too
-// large for full context, a file whose context could not be read, a total budget
-// that cut the change short), and the set of added line numbers per rendered
-// file. That set is the drop rule's authority: only a finding on a line the
-// change added survives, so widening the model's view to the whole file can
-// never turn a pre existing bug into a reported one. A file that was not sent,
-// because the total budget was spent before it, is absent from the set, so a
-// finding the model somehow returns for it is dropped too.
+// It returns the rendered text, any notes the rendering produced (a file with an
+// added line that is not in the text, a file whose context could not be read, a
+// total budget that cut the change short), the files shown only around their
+// added lines, and the set of added line numbers per rendered file. That set is
+// the drop rule's authority: only a finding on a line the change added survives,
+// so widening the model's view to the whole file can never turn a pre existing
+// bug into a reported one. A file that was not sent, because the total budget
+// was spent before it, is absent from the set, so a finding the model somehow
+// returns for it is dropped too.
 func renderContext(
 	ctx context.Context, reader FileReader, files []change.File, caps Caps,
-) (string, []string, map[string]map[int]bool) {
+) (string, []string, []string, map[string]map[int]bool) {
 	var b strings.Builder
 	b.WriteString(contextLegend)
-	var notes []string
+	var notes, around []string
 	addedByFile := make(map[string]map[int]bool, len(files))
 	total := 0
 	sent := 0
 	for i, f := range files {
 		added := addedSet(f)
-		text, note := renderFile(ctx, reader, f, added, caps)
+		text, windowed, note := renderFile(ctx, reader, f, added, caps)
 
 		// The total context budget. The highest signal file is always sent, even
 		// alone over budget, so a review is never cut to nothing; each further
 		// file is sent only while the budget holds, and the rest are noted rather
 		// than dropped in silence.
 		if caps.MaxContextBytes > 0 && sent > 0 && total+len(text) > caps.MaxContextBytes {
-			remaining := len(files) - i
+			unsent := make([]string, 0, len(files)-i)
+			for _, u := range files[i:] {
+				unsent = append(unsent, u.Path)
+			}
 			notes = append(notes, fmt.Sprintf(
 				"the change's context did not fit the reviewer's budget, so it reviewed the %d "+
 					"highest-signal files and did not send the remaining %d; a finding's absence on "+
-					"an unsent file is not a clean bill", sent, remaining))
+					"an unsent file is not a clean bill. Not sent: %s", sent, len(unsent), strings.Join(unsent, ", ")))
 			break
 		}
 
@@ -357,9 +369,11 @@ func renderContext(
 		addedByFile[f.Path] = added
 		if note != "" {
 			notes = append(notes, note)
+		} else if windowed {
+			around = append(around, f.Path)
 		}
 	}
-	return b.String(), notes, addedByFile
+	return b.String(), notes, around, addedByFile
 }
 
 // contextLegend heads the model's input so it reads the markers the way the
@@ -367,25 +381,59 @@ func renderContext(
 // on: report only on the added lines.
 const contextLegend = "Each file below is shown with its line numbers. A line that begins with \"+ \" was ADDED by this change. A line that begins with two spaces is unchanged context, shown only so you can understand the added lines. Report defects ONLY on the added (\"+ \") lines; use the surrounding context to decide whether an added line is wrong.\n\n"
 
-// renderFile renders one file for the model and returns any note the rendering
-// produced. It shows the whole file when it fits the per file byte cap, falls
-// back to the added lines with a window of context when the file is too large,
-// and falls back again to the added lines alone when the file's content cannot
-// be read at all. Each fallback is noted so "reviewed with less context" is
-// never silent.
+// renderFile renders one file for the model. It shows the whole file when it fits
+// the per file byte cap, falls back to the added lines with a window of context
+// when the file is too large, which windowed reports, and falls back again to the
+// added lines alone when the file's content cannot be read at all. The note is
+// for a file of which the model does not get all that it should.
 func renderFile(
 	ctx context.Context, reader FileReader, f change.File, added map[int]bool, caps Caps,
-) (string, string) {
+) (text string, windowed bool, note string) {
 	content, ok, note := fetchContent(ctx, reader, f)
 	if !ok {
-		return renderAddedOnly(f), note
+		return renderAddedOnly(f), false, note
 	}
-	if caps.MaxFileBytes > 0 && len(content) > caps.MaxFileBytes {
-		return renderWindowed(f, content, added, caps.ContextWindow), fmt.Sprintf(
-			"%s was too large to show the reviewer in full, so its added lines were shown with %d "+
-				"lines of surrounding context on each side rather than the whole file", f.Path, caps.ContextWindow)
+	windowed = caps.MaxFileBytes > 0 && len(content) > caps.MaxFileBytes
+	if windowed {
+		text = renderWindowed(f, content, added, caps.ContextWindow)
+	} else {
+		text = renderWhole(f, content, added)
 	}
-	return renderWhole(f, content, added), ""
+	if !showsEveryAddedLine(text, f, len(splitLines(content)), caps.ContextWindow) {
+		note = fmt.Sprintf("the code reviewer was not shown every line that the change adds to %s, "+
+			"so a finding's absence there is not a clean bill", f.Path)
+	}
+	return text, windowed, note
+}
+
+// showsEveryAddedLine looks in the text itself, as the model gets it, for each
+// line that the change adds and for the window of lines around it. How the text
+// was made does not count, so whatever leaves a line out is noticed here.
+func showsEveryAddedLine(text string, f change.File, length, window int) bool {
+	if f.LinesTruncated {
+		return false
+	}
+	numbers, added := map[string]bool{}, map[string]bool{}
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if number, _, ok := strings.Cut(line, ": "); ok && len(number) > 2 {
+			numbers[number[2:]] = true
+		}
+		if strings.HasPrefix(line, "+ ") {
+			added[line] = true
+		}
+	}
+	for _, al := range f.AddedLines {
+		if !added[fmt.Sprintf("+ %d: %s", al.N, al.Text)] {
+			return false
+		}
+		for n := max(al.N-window, 1); n <= min(al.N+window, length); n++ {
+			if !numbers[strconv.Itoa(n)] {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // fetchContent asks the reader for a file's head side content. A nil reader is

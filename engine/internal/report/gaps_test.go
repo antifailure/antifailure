@@ -106,6 +106,7 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 	t.Parallel()
 	require.Greater(t, len(expectedNotes), 20)
 	samples := []struct{ note, file, words string }{
+		{"read by the code review with the 40 lines around each added line, because the file is large: a.go", "../review/review.go", "read by the code review with the %d lines around each added line, because the file is large: %s"},
 		{"no baseline, so query counts are not compared. Save one on the base branch", "../cli/ci.go", "no baseline, so query counts are not compared."},
 		{"1 statement this run shows could not be compared: the baseline", "../insights/run.go", "%s this run shows could not be compared: "},
 		{"2 statements reported as new may have run before and cost more now", "../insights/run.go", "%s reported as new may have run before"},

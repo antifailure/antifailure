@@ -26,7 +26,7 @@ describes itself, in the files you use to run it.
 | Migration directories | The migrate command |
 | `vercel.json` and `vercel.ts` crons and schedules | Scheduled routes, fired with [`af cron run`](/docs/guides/webhooks#scheduled-routes) |
 | `*.tf` files | The Terraform root modules, which become [`infrastructure.stacks`](/docs/reference/manifest#infrastructure) |
-| Test scripts, `go.mod` with tests, pytest configuration, `Cargo.toml` | [Checks](/docs/guides/cli-or-library). Beside a web service they are listed and not drafted |
+| Test scripts, `go.mod` with tests, pytest configuration, `Cargo.toml` | [Checks](/docs/guides/cli-or-library). Beside a web service, Node and Python tests run in a container, and the rest are listed and not drafted |
 
 The dependency list is the one that surprises people. A `stripe` dependency
 produces an egress rule for `api.stripe.com` in sandbox mode, a `resend`
@@ -61,6 +61,25 @@ Assumed
 A guess presented as a fact is worse than a question. Anything inferred rather
 than read is listed under **Assumed**, so the things worth a second look are
 the short list rather than the whole file.
+
+`af init` asks only when there is a real choice, such as two files that name
+different ports. When there is one possible answer it takes it and lists it here.
+Answer a question with its number or its name. To change a value afterwards, edit
+the file, or run `af init` with `--answer service.web.port=4000`.
+
+## What it leaves out
+
+```
+Not added, nothing in the code waits for requests: tools/seed, tools/report.
+Not added, in a folder for examples, docs or tests: examples/shop, docs.
+```
+
+A Go program becomes a service when its own code, or a package of the repository
+it imports, starts a server. Command line tools do not, so they are named here
+and left out. A program with its own Dockerfile, compose entry or Procfile line is
+always kept. Programs in folders named `examples`, `docs` or `tests` are left out
+when the repository has an application outside them. If one of them is part of
+your application, add it under `services`.
 
 Every question has a default, so a run with nobody at the terminal still
 finishes. A port with no evidence defaults per language: 3000 for node and

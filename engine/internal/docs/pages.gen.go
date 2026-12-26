@@ -648,7 +648,7 @@ describes itself, in the files you use to run it.
 | Migration directories | The migrate command |
 | ` + "`" + `vercel.json` + "`" + ` and ` + "`" + `vercel.ts` + "`" + ` crons and schedules | Scheduled routes, fired with [` + "`" + `af cron run` + "`" + `](/docs/guides/webhooks#scheduled-routes) |
 | ` + "`" + `*.tf` + "`" + ` files | The Terraform root modules, which become [` + "`" + `infrastructure.stacks` + "`" + `](/docs/reference/manifest#infrastructure) |
-| Test scripts, ` + "`" + `go.mod` + "`" + ` with tests, pytest configuration, ` + "`" + `Cargo.toml` + "`" + ` | [Checks](/docs/guides/cli-or-library). Beside a web service they are listed and not drafted |
+| Test scripts, ` + "`" + `go.mod` + "`" + ` with tests, pytest configuration, ` + "`" + `Cargo.toml` + "`" + ` | [Checks](/docs/guides/cli-or-library). Beside a web service, Node and Python tests run in a container, and the rest are listed and not drafted |
 
 The dependency list is the one that surprises people. A ` + "`" + `stripe` + "`" + ` dependency
 produces an egress rule for ` + "`" + `api.stripe.com` + "`" + ` in sandbox mode, a ` + "`" + `resend` + "`" + `
@@ -683,6 +683,25 @@ Assumed
 A guess presented as a fact is worse than a question. Anything inferred rather
 than read is listed under **Assumed**, so the things worth a second look are
 the short list rather than the whole file.
+
+` + "`" + `af init` + "`" + ` asks only when there is a real choice, such as two files that name
+different ports. When there is one possible answer it takes it and lists it here.
+Answer a question with its number or its name. To change a value afterwards, edit
+the file, or run ` + "`" + `af init` + "`" + ` with ` + "`" + `--answer service.web.port=4000` + "`" + `.
+
+## What it leaves out
+
+` + "`" + "`" + "`" + `
+Not added, nothing in the code waits for requests: tools/seed, tools/report.
+Not added, in a folder for examples, docs or tests: examples/shop, docs.
+` + "`" + "`" + "`" + `
+
+A Go program becomes a service when its own code, or a package of the repository
+it imports, starts a server. Command line tools do not, so they are named here
+and left out. A program with its own Dockerfile, compose entry or Procfile line is
+always kept. Programs in folders named ` + "`" + `examples` + "`" + `, ` + "`" + `docs` + "`" + ` or ` + "`" + `tests` + "`" + ` are left out
+when the repository has an application outside them. If one of them is part of
+your application, add it under ` + "`" + `services` + "`" + `.
 
 Every question has a default, so a run with nobody at the terminal still
 finishes. A port with no evidence defaults per language: 3000 for node and
@@ -2845,18 +2864,50 @@ This is what happens to a column that neither you nor a built in rule covers:
 
 | Column | What happens |
 | --- | --- |
-| ` + "`" + `text` + "`" + `, ` + "`" + `varchar` + "`" + ` or ` + "`" + `char` + "`" + ` that can be null | Emptied with ` + "`" + `nullify` + "`" + `, or hashed if it must be unique. |
-| Text that cannot be null | Copied unchanged, and counted. |
+| Text that can be null, ` + "`" + `citext` + "`" + ` included | Emptied with ` + "`" + `nullify` + "`" + `. |
+| Text that cannot be null | Replaced with made up text of the same length. |
+| Text in a unique index, or that refers to another table | Replaced with ` + "`" + `string_remap` + "`" + `, so values stay unique and joins work. |
 | JSON | Replaced with empty JSON. |
 | A list of text | Each element is replaced with generated text. |
+| A list of JSON, ` + "`" + `bytea` + "`" + ` or another type that can hold text | Emptied. |
+| ` + "`" + `hstore` + "`" + `, ` + "`" + `tsvector` + "`" + `, ` + "`" + `ltree` + "`" + ` | Emptied. |
+| ` + "`" + `inet` + "`" + `, ` + "`" + `cidr` + "`" + ` | Replaced with an address from a documentation range. |
 | ` + "`" + `bytea` + "`" + ` | Emptied, or hashed if it must be unique or cannot be null. |
 | Enums, and references such as ` + "`" + `regclass` + "`" + ` | Kept. |
 | Numbers, dates, booleans, UUIDs | Kept, and not counted. |
-| Anything else, such as ` + "`" + `citext` + "`" + `, ` + "`" + `inet` + "`" + ` or a list of numbers | Copied unchanged and counted, even when it can be null. |
+| A migration tool's own table, such as ` + "`" + `_prisma_migrations` + "`" + ` | The migration names are kept. Your app needs them to start. |
+| Anything else, such as a list of numbers or a point on a map | Copied unchanged, and counted. |
 
-The draft from ` + "`" + `af mask init` + "`" + ` already has a rule for text that cannot be null, which
-replaces it with generated text. To keep readable text, use ` + "`" + `free_text` + "`" + `. To keep the real value, use ` + "`" + `preserve` + "`" + ` with
-a ` + "`" + `why` + "`" + `.
+Text is never copied without a rule. If no safe replacement exists, the plan names
+the column and refuses to run.
+
+### If your app stops working on the masked copy
+
+Your app may need a real value in a column that no rule names, such as a status or
+a theme. The report then lists the columns that were replaced. To keep one:
+
+` + "`" + "`" + "`" + `sh
+af mask decide public.orders.status preserve --why "a fixed list of states"
+af golden refresh
+` + "`" + "`" + "`" + `
+
+Keep a column only when it holds nothing about a person.
+
+### Copies made by an earlier version
+
+Before this, text that cannot be null was copied unchanged. ` + "`" + `af` + "`" + ` does not use a copy
+made that way, and says so. Make a new one, then delete the old one, because it still
+holds that text:
+
+` + "`" + "`" + "`" + `sh
+af golden refresh
+af golden gc --keep 1 --yes
+` + "`" + "`" + "`" + `
+
+An environment that is already running keeps its database, with the old text in it.
+Remove it with ` + "`" + `af down` + "`" + `, or bring it up again with ` + "`" + `af up --fresh` + "`" + `. A copy that you
+published to a store before this still holds the text too: publish a new one and
+delete the old one from the store.
 
 A text column named ` + "`" + `timezone` + "`" + `, ` + "`" + `time_zone` + "`" + `, ` + "`" + `tz` + "`" + `, ` + "`" + `locale` + "`" + `, ` + "`" + `currency` + "`" + `,
 ` + "`" + `currency_code` + "`" + ` or ` + "`" + `country_code` + "`" + ` is kept only if every sampled value is a real
@@ -9386,11 +9437,13 @@ install what the tests need in the workflow before ` + "`" + `af ci` + "`" + `. 
 private registry also have to be installed there, because a check is not given
 your registry's token.
 
-A check without ` + "`" + `service` + "`" + ` runs on the machine that runs Antifailure, as the same
-user. It is not handed the credentials the run uses, but it could read them out
+A check with neither ` + "`" + `service` + "`" + ` nor ` + "`" + `image` + "`" + ` runs as the user who started
+Antifailure. It is not handed the credentials the run uses, but it could read them out
 of the running process. So declare one beside a database only when you trust the
 tests, and every package they load, with that database's address. A check with
-` + "`" + `service` + "`" + ` runs inside the environment and cannot reach them.
+` + "`" + `image` + "`" + ` runs in its own container. A check with ` + "`" + `service` + "`" + ` shares that service's
+environment. See
+[what a check can reach](/docs/reference/manifest#what-a-check-can-reach).
 
 ## What ` + "`" + `af ci` + "`" + ` does with checks only
 
@@ -10342,8 +10395,24 @@ runs.
 
 ## Run your own tests
 
-Tests that need the database run inside the service, where ` + "`" + `DATABASE_URL` + "`" + ` is
-already the environment's copy and nothing else can be reached:
+` + "`" + `af init` + "`" + ` writes your pytest suite into the manifest as a check with an image:
+
+` + "`" + "`" + "`" + `yaml
+checks:
+  - name: pytest
+    command: pytest
+    image: python:3.13
+` + "`" + "`" + "`" + `
+
+It runs in a container of its own. The packages from your lockfile or
+requirements files are installed first, and ` + "`" + `DATABASE_URL` + "`" + ` is the environment's
+copy. No credential of the run can be read from there. If the install fails, the
+report says that the check could not run, never that a test failed.
+
+Django makes its own empty test database on the same server and removes it
+afterwards.
+
+You can also run a command inside the service itself:
 
 ` + "`" + "`" + "`" + `yaml
 checks:
@@ -10354,22 +10423,11 @@ checks:
 ` + "`" + "`" + "`" + `
 
 The command has to exist in the service's image. ` + "`" + `manage.py test` + "`" + ` comes with
-Django, so it needs nothing more. Django makes its own empty test database on
-the same server and removes it afterwards.
+Django, so it needs nothing more.
 
-A check without ` + "`" + `service` + "`" + ` runs on the machine that runs Antifailure, and is not
-given a database address. Use it for tests that need no database, and read
-[what a check can reach](/docs/reference/manifest#what-a-check-can-reach) first:
-
-` + "`" + "`" + "`" + `yaml
-checks:
-  - name: pytest
-    command: pytest
-` + "`" + "`" + "`" + `
-
-In CI, Antifailure installs the packages from your lockfile or requirements
-files first, into a virtual environment outside your checkout. An install that
-fails is reported as a check that could not run, never as a failed test.
+A check with neither runs on the machine that runs Antifailure. Read
+[what a check can reach](/docs/reference/manifest#what-a-check-can-reach) before
+you write one.
 
 Related: [building services](/docs/guides/build), [masking](/docs/concepts/masking).
 `,
@@ -14360,11 +14418,17 @@ See [sandbox credentials](/docs/guides/sandbox). Checked before anything starts.
 ## Values never reach a log
 
 Every value of 12 characters or more is registered with the redactor when it is
-resolved, and the text the engine writes goes through it. A shorter value is not
-registered. Screenshots, videos and traces are not redacted, so a secret that a page
+resolved, and the text the engine writes goes through it. A shorter value is hidden
+in what your application says, where it stands alone. One that is under 4 characters or
+an ordinary word, such as ` + "`" + `admin` + "`" + `, is not hidden, and the run names it. Screenshots, videos and traces are not redacted, so a secret that a page
 shows appears in them. Redaction happens at the writer rather than at each call site,
 because a call site somebody forgot is exactly how a secret ends up in a CI
 log.
+
+What your application prints or shows in a test is searched for the same values and for
+the passwords made for your test users, also when a line break divides one. A value that
+your application has changed first is not found: written in hexadecimal, reversed, or put
+inside a longer text that is then encoded in base64.
 
 The engine has five writers that can put an event somewhere a person later
 reads it: the local NDJSON log, the spool on disk, a span attribute, the bytes
@@ -26239,6 +26303,7 @@ manifest with only checks brings no environment up.
 | ` + "`" + `args` + "`" + ` | list | Its arguments, one per entry, passed as written. |
 | ` + "`" + `cwd` + "`" + ` | string | Where it runs, relative to the manifest, without a ` + "`" + `..` + "`" + ` segment. |
 | ` + "`" + `service` + "`" + ` | string | A web or worker service whose container runs the command. Local Docker runtime only. |
+| ` + "`" + `image` + "`" + ` | string | A container image, such as ` + "`" + `python:3.13` + "`" + `, that the command runs in. Not together with ` + "`" + `service` + "`" + ` or ` + "`" + `env` + "`" + `. See below. |
 | ` + "`" + `timeout` + "`" + ` | string | Above zero and at most ` + "`" + `2h` + "`" + `. Default ` + "`" + `10m` + "`" + `. A check that runs past it is ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `expect_exit` + "`" + ` | integer | The status that counts as a pass. Default ` + "`" + `0` + "`" + `. |
 | ` + "`" + `inputs` + "`" + ` | list | Globs, relative to the manifest, of the files the result depends on. Declaring them makes the result cacheable. A glob that matches nothing blocks the check. |
@@ -26256,8 +26321,27 @@ none of the engine's credentials, and a check that names a credential in ` + "`"
 is blocked. That is not a sandbox. These programs run as the same user as the
 engine, on the same machine, so on Linux they can read the engine's own
 environment through ` + "`" + `/proc` + "`" + `, and on any system they can read the user's files.
-A check that sets ` + "`" + `service` + "`" + ` runs inside that service's container instead. A
-pull request from an untrusted fork must not run host checks or terminal
+A check that sets ` + "`" + `service` + "`" + ` runs inside that service's container instead.
+
+A check that sets ` + "`" + `image` + "`" + ` runs in its own container. It gets a copy of the files
+git tracks. Outside CI it also gets new files that git does not ignore. The
+copy leaves out ` + "`" + `.git` + "`" + `, ` + "`" + `.antifailure` + "`" + `, ` + "`" + `.env` + "`" + ` files and local credentials such
+as ` + "`" + `.npmrc` + "`" + `. Keep secrets out of source files and the image itself.
+
+Package setup can reach the public npm, Yarn, Python and Go registries. For
+example, a check with ` + "`" + `command: go` + "`" + ` and ` + "`" + `image: golang:1.25` + "`" + ` downloads the
+modules in a project with a ` + "`" + `go.sum` + "`" + ` file unless it uses vendored packages.
+Tests then run under your egress rules. They have no Docker socket and get
+` + "`" + `DATABASE_URL` + "`" + ` from the local copy of the database. The check runs afresh even
+when its ` + "`" + `inputs` + "`" + ` match a previous run.
+
+This needs a running local Docker environment with an isolated bridge and a
+service that uses the local database address Antifailure supplied. If only a
+remote branch or a service override is available, the check is blocked.
+` + "`" + `af init` + "`" + ` writes ` + "`" + `image` + "`" + ` for web projects with a Node lockfile or declared pytest
+dependencies.
+
+A pull request from an untrusted fork must not run host checks or terminal
 workflows while secrets are present: ` + "`" + `fork_policy: label` + "`" + `, the default, holds
 every fork pull request until a maintainer reads it and adds the label, and the
 policy is read from the base branch, not from the pull request.
@@ -28030,6 +28114,7 @@ One command the verdict counts. The command is argv[0] and is run directly, neve
 | ` + "`" + `description` + "`" + ` | string | no | What the check proves, in words a reader of the report can use. Optional, because the command is usually description enough. Max length 512. |
 | ` + "`" + `env` + "`" + ` | list of string | no | Names of environment variables the check may read from the engine's environment, and only those. Names, never values, read when the check runs. Only a host check takes them: a service check runs in its container's environment. A check is the repository's own code and must not receive the engine's credentials, so the engine refuses its own credentials here, the variable named by database.source_url_env and every other *_env field, and the names of the provider and token families. Pass what the check needs through its own configuration where possible. Max items 50. |
 | ` + "`" + `expect_exit` + "`" + ` | integer | no | The exit status that means the check passed. Zero unless the program is one that reports success some other way. Defaults to ` + "`" + `0` + "`" + `. Minimum 0, maximum 255. |
+| ` + "`" + `image` + "`" + ` | string | no | Runs the command in a container of this image, such as python:3.13 or node:24, instead of on the machine that runs Antifailure. The container gets the files git tracks and the packages the lockfile names. It can reach the environment and its copy of the database. It cannot read any credential of the run. Not together with service or env. Min length 1, max length 255, matches ` + "`" + `^[a-z0-9][A-Za-z0-9._/:@-]*$` + "`" + `. |
 | ` + "`" + `inputs` + "`" + ` | list of string | no | Globs, relative to the manifest directory, of the files the result depends on. Declaring them makes the result cacheable: a later run whose inputs are unchanged reuses the last recorded pass, and the report says so. A glob that matches no files blocks the check. Do not declare inputs on a check that depends on a database, the network, the clock, environment variables or any file outside inputs, because the cache cannot see those changes and would keep answering with a stale pass. Declare them on pure checks such as unit tests, a type checker or a linter run over source files. A service check that declares inputs is also keyed on its image digest, but a service check usually talks to the database, so it should not declare inputs. Max items 50. |
 | ` + "`" + `name` + "`" + ` | string | **yes** | What the report calls the check and what --only selects. Unique across checks, workflows and terminal_workflows together. Max length 64, matches ` + "`" + `^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$` + "`" + `. |
 | ` + "`" + `service` + "`" + ` | string | no | Runs the command inside this service's container instead of on the host, for a check that needs the toolchain the image was built with. Must name a web or worker service, because a cron has no container of its own to run anything in. Max length 40, matches ` + "`" + `^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$` + "`" + `. |
@@ -28941,6 +29026,7 @@ before anything runs.
 | ` + "`" + `domain` + "`" + ` | yes | Replaces a domain name with a unique synthetic one under example.test, which is reserved and can never resolve. It keeps the shape a domain check expects: lower case, dotted, no leading or trailing hyphen. |
 | ` + "`" + `email` + "`" + ` | yes | Replaces an address with a unique synthetic one at example.test, which is reserved and can never receive mail. |
 | ` + "`" + `empty_json` + "`" + ` | no | Replaces a JSON value with an empty one of the same kind, an object or an array. This is what empties a JSON column that cannot hold null, which nullify cannot do. |
+| ` + "`" + `empty_list` + "`" + ` | no | Replaces a list or a map with an empty one, for a list whose elements each: cannot rewrite. |
 | ` + "`" + `empty_string` + "`" + ` | no | Sets the column to an empty string. For a string column an application reads as never null, where nullify would break the reader and a hash would keep a value that is not needed. |
 | ` + "`" + `first_name` + "`" + ` | no | Replaces a given name with a synthetic one. |
 | ` + "`" + `free_text` + "`" + ` | no | Replaces prose with synthetic prose of the same length, so a layout built for three paragraphs still gets three paragraphs. |
@@ -28958,6 +29044,7 @@ before anything runs.
 | ` + "`" + `region` + "`" + ` | no | Replaces a state or subdivision code with a synthetic two letter one. For a column holding the full name of a region, use city or nullify instead. |
 | ` + "`" + `repository` + "`" + ` | yes | Replaces an owner/name repository reference with synthetic handles for both halves, the owner masking identically to a username column that shares its link. |
 | ` + "`" + `string_fpe` + "`" + ` | no | Replaces a string with one of the same length, keeping digits as digits and letters as letters so a format check still matches. |
+| ` + "`" + `string_remap` + "`" + ` | yes | Replaces every letter and digit of a string with another of the same kind, so a unique column stays unique. A string of up to about 12 characters becomes 16 letters, because a short one could meet a value that is already there. So does one whose punctuation makes it read as an email address or a card number. |
 | ` + "`" + `url` + "`" + ` | no | Keeps a URL's scheme and path shape, replacing its host with a synthetic one at example.test. |
 | ` + "`" + `username` + "`" + ` | yes | Replaces a handle with a unique synthetic one made of a word and a number. |
 | ` + "`" + `uuid_remap` + "`" + ` | yes | Maps a UUID to a different valid UUID. Columns that share a link map identically, so foreign keys still join. |
@@ -29042,7 +29129,7 @@ AF-MSK-010 Masking could not run: public.users.email: name does not preserve
 ` + "`" + "`" + "`" + `
 
 <!-- unique:start -->
-` + "`" + `domain` + "`" + `, ` + "`" + `email` + "`" + `, ` + "`" + `hash_hex` + "`" + `, ` + "`" + `prefixed_id` + "`" + `, ` + "`" + `preserve` + "`" + `, ` + "`" + `repository` + "`" + `, ` + "`" + `username` + "`" + ` and ` + "`" + `uuid_remap` + "`" + ` preserve uniqueness.
+` + "`" + `domain` + "`" + `, ` + "`" + `email` + "`" + `, ` + "`" + `hash_hex` + "`" + `, ` + "`" + `prefixed_id` + "`" + `, ` + "`" + `preserve` + "`" + `, ` + "`" + `repository` + "`" + `, ` + "`" + `string_remap` + "`" + `, ` + "`" + `username` + "`" + ` and ` + "`" + `uuid_remap` + "`" + ` preserve uniqueness.
 <!-- unique:end -->
 
 ` + "`" + `name` + "`" + `, ` + "`" + `city` + "`" + `, ` + "`" + `company` + "`" + ` and the rest do not, because two people can share a
@@ -29059,6 +29146,11 @@ This paragraph said otherwise about both of them, one at a time. It is checked
 against the registry now, by the same test that generates the table above it,
 because the table was right the whole time and sitting directly above the
 sentence contradicting it.
+
+` + "`" + `string_remap` + "`" + ` keeps a longer value's punctuation, spaces, length, capitals and
+script. A very typical name or address can then be recognized by its shape, so use
+` + "`" + `hash_hex` + "`" + ` or a rule of its own for a column where that matters. Without the
+project's masking key nobody can turn a replacement back into the value.
 
 ## Array transforms
 
@@ -29168,7 +29260,7 @@ detail behind a row.
 | Route paths | Yes | ` + "`" + `engine/internal/workload/result.go` + "`" + ` |
 | The reproduce command | Yes | ` + "`" + `engine/internal/workload/result.go` + "`" + ` |
 | Twin database rows | Yes, five | ` + "`" + `engine/internal/report/report.go` + "`" + ` |
-| Unmasked production values | Possible | ` + "`" + `engine/internal/masking/rules.go` + "`" + ` |
+| Unmasked production values | Possible | ` + "`" + `engine/internal/masking/unknowntext.go` + "`" + ` |
 | Twin page text | Opt in | ` + "`" + `runner/src/model.ts` + "`" + ` |
 | Traces | Opt in | ` + "`" + `engine/internal/telemetry/otel.go` + "`" + ` |
 | Analytics, crash reports | None | no client exists |
@@ -29186,13 +29278,12 @@ no environment can hold one.
 
 Read the scope of that scan rather than the word clean, because it is narrower
 than it sounds in two directions. It samples rows, up to a per-column limit the
-attestation records beside the result. And it reads only the columns whose
-` + "`" + `information_schema` + "`" + ` type is one of six: ` + "`" + `text` + "`" + `, ` + "`" + `character varying` + "`" + `,
-` + "`" + `character` + "`" + `, ` + "`" + `json` + "`" + `, ` + "`" + `jsonb` + "`" + ` and ` + "`" + `xml` + "`" + `.
+attestation records beside the result. And it looks for patterns: an email
+address, a card number, a key. A name, a street or a sentence that somebody typed
+matches none of them.
 
-The masking default reads the same six. That is the same list in two files, so
-the two steps are not two controls. See
-[masking and its check are the same instrument](#masking-and-its-check-are-the-same-instrument).
+So the scan does not stand in for a masking rule. See
+[masking and its check are not equals](#masking-and-its-check-are-not-equals).
 
 **The golden itself.** It is an image committed to the local Docker daemon.
 Nothing pushes it. The provider's own words for an empty listing are that there
@@ -29264,8 +29355,8 @@ kept by a shared cache.
 **What a recording holds.** Whatever the application showed the runner. The
 runner drives the twin, which is masked, so a recording carries what the masked
 copy displays. It inherits the limit in
-[masking and its check are the same instrument](#masking-and-its-check-are-the-same-instrument):
-a page that renders a column of a type outside the six shows that column's real
+[masking and its check are not equals](#masking-and-its-check-are-not-equals):
+a page that renders a column kept by a rule, or a number or a date, shows its real
 value, and the video and the screenshot show it too.
 
 ## The direction of every connection
@@ -29552,10 +29643,10 @@ They are still row values, so "evidence, not records" is not an accurate
 description of this path.
 
 Read this together with
-[masking and its check are the same instrument](#masking-and-its-check-are-the-same-instrument),
-because the two compound. A column whose type is outside the six is copied into
-the branch unchanged, so a statement that selects it puts a real production
-value into the comment. That is the one place in this system where a production
+[masking and its check are not equals](#masking-and-its-check-are-not-equals),
+because the two compound. A column that still holds its real value, one of the
+five kinds listed there, is in the branch as it was, so a statement that selects
+it puts a real production value into the comment. That is the one place in this system where a production
 value can leave the customer boundary, and it takes a violated invariant that
 selects such a column to get there.
 
@@ -29573,58 +29664,39 @@ forwarded rather than dropped. That is deliberate and it is documented, and it
 means a future event carrying more than these does so without any gate objecting
 that the boundary moved.
 
-### Masking and its check are the same instrument
+### Masking and its check are not equals
 
-The masking default is fail closed: a column no rule names is emptied rather
-than copied, because a column nobody has classified is not one anybody has
-confirmed is safe. The verification scan then reads the golden back and refuses
-to publish it if a detector finds anything. Two controls, one behind the other.
+The masking default is fail closed: text in a column no rule names is replaced
+or emptied and never copied, because a column nobody has classified is not one
+anybody has confirmed is safe. ` + "`" + `replaceUnknown` + "`" + ` in
+` + "`" + `engine/internal/masking/unknowntext.go` + "`" + ` decides the replacement, and
+` + "`" + `refuseCopies` + "`" + ` beside it refuses the plan by name when there is none. That covers
+` + "`" + `text` + "`" + `, ` + "`" + `varchar` + "`" + `, ` + "`" + `char` + "`" + `, ` + "`" + `citext` + "`" + `, ` + "`" + `json` + "`" + `, ` + "`" + `jsonb` + "`" + `, ` + "`" + `xml` + "`" + `, ` + "`" + `hstore` + "`" + `, ` + "`" + `tsvector` + "`" + `,
+` + "`" + `ltree` + "`" + `, ` + "`" + `bytea` + "`" + `, ` + "`" + `inet` + "`" + `, ` + "`" + `cidr` + "`" + `, composite types, lists of these, and domains over
+them.
 
-They are not two controls. Both decide what to look at from
-` + "`" + `information_schema.columns.data_type` + "`" + `, and both accept the same six values:
+It was not always so. A text column that cannot hold null used to be copied
+unchanged, with one line about it in the plan. A golden made then has another
+recipe, so it is refused and not branched. The
+[masking page](/docs/concepts/masking) says how to make a new one and delete the
+old one.
 
-` + "`" + "`" + "`" + `
-text  character varying  character  json  jsonb  xml
-` + "`" + "`" + "`" + `
+Five things still leave production as they are:
 
-` + "`" + `looksSensitive` + "`" + ` in ` + "`" + `engine/internal/masking/rules.go` + "`" + ` is one copy of that list
-and the query in ` + "`" + `engine/internal/verify/scan.go` + "`" + ` is the other. A column whose
-type is outside it is not emptied by the default and is not read by the scan.
+* A column you keep with a ` + "`" + `preserve` + "`" + ` rule.
+* Numbers, dates, times, booleans and UUIDs.
+* Enum values, and text under a ` + "`" + `CHECK` + "`" + ` that lists the allowed values. Those come
+  from your schema.
+* The migration names in a migration tool's own table, and a time zone, locale,
+  currency or country code whose sampled values are all real ones.
+* Types that hold neither text nor a plain number, such as a point on a map, a
+  range or a vector. The plan counts them as copied unchanged and names each one.
 
-The third consequence used to be a silent one and is not any more. ` + "`" + `Assign` + "`" + ` set
-` + "`" + `Unmatched` + "`" + ` only inside the branch that had already passed the type test, so
-such a column was not emptied, not scanned, and not listed among the
-unclassified columns that ` + "`" + `af mask plan` + "`" + ` asks you about. It was copied and
-nothing said so. #148 moved that flag above the type test and gave the column a
-reason: the plan now names it and says that nothing decided what happens to it,
-that it is copied unchanged, and that the verification scan does not read its
-type either.
-
-So the gap is announced rather than hidden, and it is still a gap. The plan
-telling you a column is copied is not the same as the fail-closed default
-emptying it, and reading a plan is a thing somebody does once while a default
-runs every time. What follows is what the plan is telling you about.
-
-A rule that matches on a column's name still fires, and most of them say
-nothing about type, so a column called ` + "`" + `email` + "`" + ` is masked whatever it is declared
-as. Two of the shipped defaults are the exception: the ones for ` + "`" + `name` + "`" + ` and for
-` + "`" + `*_key` + "`" + ` require the type to be exactly ` + "`" + `text` + "`" + `, and a ` + "`" + `citext` + "`" + ` column called
-` + "`" + `name` + "`" + ` matches neither them nor the type default. The exposure is a column whose
-name no rule matches, or matches only through one of those two, and whose type
-is not one of the six. ` + "`" + `citext` + "`" + ` is the sharpest case, because ` + "`" + `information_schema` + "`" + ` reports it
-as ` + "`" + `USER-DEFINED` + "`" + ` and it is the ordinary Postgres type for an email address or a
-username. An array of text reports ` + "`" + `ARRAY` + "`" + `, and ` + "`" + `bytea` + "`" + ` and ` + "`" + `inet` + "`" + ` report
-themselves.
-
-This is not being changed today, and the reason is worth stating rather than
-hiding. Widening the list is not an additive change: a column that is copied
-today would start being emptied, which changes ` + "`" + `rules_digest` + "`" + `, invalidates every
-existing golden, and can break an environment that expects that column to hold a
-value. It is a decision with a migration attached, not a patch.
-
-Until it changes, treat a masked golden as covering the six types above, and
-name any other column that holds something you care about in ` + "`" + `masking.yaml` + "`" + `
-explicitly, where the rule matches on name and the type never comes into it.
+The verification scan then reads the golden back and refuses to publish it if a
+detector finds anything. It reads every type that has a text form, including the
+ones above, and decodes ` + "`" + `bytea` + "`" + ` where it is UTF-8. It is a weaker control than the
+default in front of it: it finds a value with a known shape, in the rows it
+sampled. An unmasked column of names or messages passes it.
 
 ## What this page does not prove
 
@@ -29641,15 +29713,16 @@ subsystem never saw is caught only if it matches a pattern rule, and the pattern
 rules cover known provider shapes rather than everything.
 
 Clean is a statement about what the scan read. It read a bounded number of rows
-per column, and it read only the six types named above. It is strong evidence
-that a rule missed nothing in a text column and it is not a proof about the
+per column, and it looked only for values with a known shape. It is evidence
+that no such value was left in what it read, and it is not a proof about the
 whole database.
 
 The engine does not check itself for the property this page describes. Nothing
 compares what a release sends against the list here, so keeping it true is a
-review discipline rather than a gate. The two sentences above and the shared
-type list were each found by reading the code, and each of them was green in
-every check at the time.
+review discipline rather than a gate. The gaps above were each found by reading
+the code or by running it on somebody else's application, and each of them was
+green in every check at the time. This page itself said that every text column
+was covered while the ones that cannot hold null were copied.
 
 Related: [egress](/docs/concepts/egress),
 [masking](/docs/concepts/masking),

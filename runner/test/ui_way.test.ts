@@ -57,6 +57,34 @@ test('a first page that is skipped once and leads elsewhere is not needed again 
   });
 });
 
+// With many checks at once the application itself is slow. Its page had not drawn its
+// heading when the address was given up, and the box that led there was long gone.
+test('a page that draws late is still reached by its address when the way there is gone', { timeout: 180_000 }, async () => {
+  let skipped = false; let late = 0; let title = 'Runs';
+  await serve((q, r) => {
+    if (q.url === '/api/skip') { skipped = true; r.end('{}'); return; }
+    if (q.url === '/' && !skipped) { html(page('Start', `<button onclick="fetch('/api/skip',{method:'POST'}).then(()=>{location.href='/home'})">Skip for now</button>`))(q, r); return; }
+    const drawn = page(title, '<p>Three runs.</p>');
+    if (q.url === '/runs' && late) { html(page('Loading', `<script>setTimeout(()=>{document.title='${title}';document.body.innerHTML='<h1>${title}</h1><p>Three runs.</p>'},${late})</script>`))(q, r); return; }
+    // Home names no way to it any more, so nothing but the address is left.
+    html(q.url === '/runs' ? drawn : page('Home', late ? '<p>Your work.</p>' : '<a href="/runs">Runs</a>'))(q, r);
+  }, async (url) => {
+    const m = await map(url); assert.equal(skipped, true, 'the control'); late = 3_000;
+    assert.match(await stand(at(m, '/runs'), says), /Three runs/);
+    title = 'Sign in';
+    await assert.rejects(stand(at(m, '/runs'), says), /is not on the page/, 'another page at that address is never taken for it');
+  });
+});
+
+test('a page is still known by its controls when its heading has changed', { timeout: 120_000 }, async () => {
+  let gone = false;
+  await serve((q, r) => html(q.url === '/runs' ? page(gone ? 'Good evening' : 'Good morning', '<p>Three runs.</p><button>Start a run</button>')
+    : page('Home', gone ? '<p>Your work.</p>' : '<a href="/runs">Runs</a>'))(q, r), async (url) => {
+    const m = await map(url); gone = true;
+    assert.match(await stand(at(m, '/runs'), says), /Good evening/);
+  });
+});
+
 test('a page whose menu entry a phone folds away is reached on a phone', { timeout: 120_000 }, async () => {
   const menu = '<style>@media(max-width:700px){nav{display:none}}</style><nav><a href="/runs">Runs</a></nav>';
   await serve((q, r) => html(q.url === '/runs' ? page('Runs', `${menu}<p>Three runs.</p>`) : page('Home', menu))(q, r), async (url) => {

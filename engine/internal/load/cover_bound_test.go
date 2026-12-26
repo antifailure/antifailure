@@ -71,15 +71,19 @@ func manyRoutes(n int) []load.Route {
 // grace allows about forty covering requests, so most of the 500 are unsent.
 func TestCover_LargeShapeEndsWithinDeadlinePlusGrace(t *testing.T) {
 	t.Parallel()
+	const step = 10 * time.Millisecond
 	server := okServer(t)
 	routes := manyRoutes(500)
 
 	res, elapsed := runStepping(t, load.Options{
 		BaseURL: server.URL, Shape: load.Shape{Source: "safe_routes", RequestsPerSecond: 1, Routes: routes},
 		Scale: 1, Duration: 10 * time.Second, Concurrency: 4, Seed: 9, Cover: true,
-	}, time.Second)
+	}, step)
 
-	require.LessOrEqual(t, elapsed, 10*time.Second+30*time.Second, "the run must stop at the deadline plus the grace")
+	// The clock can move between the run working out its last wait and starting it,
+	// and that wait then ends one step late. The step is small, so that a run which
+	// really waits a whole interval past the grace is still caught.
+	require.LessOrEqual(t, elapsed, 10*time.Second+30*time.Second+step, "the run must stop at the deadline plus the grace")
 	// Pacing still holds while the grace runs: about one request a second for
 	// the forty seconds the bound allows, never a burst of two hundred.
 	require.LessOrEqual(t, res.Sent, 80, "the grace is paced, not a burst")

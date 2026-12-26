@@ -142,22 +142,23 @@ func TestPlan_CopiedUnchangedIsTheHalfOfUnclassifiedThatShips(t *testing.T) {
 		Schema: "public", Name: "subscriptions", PrimaryKey: []string{"id"},
 		Columns: []masking.ColumnInfo{
 			{Name: "id", Type: "uuid"},
-			{Name: "stripe_customer_id", Type: "text"},        // NOT NULL: copied unchanged
-			{Name: "memo", Type: "text", Nullable: true},      // emptied by default
-			{Name: "sealed", Type: "bytea"},                   // hashed by default
-			{Name: "state", Type: "USER-DEFINED", Enum: true}, // enum: kept, as a vocabulary
-			{Name: "email", Type: "text"},                     // a default rule names it
+			{Name: "stripe_customer_id", Type: "text"},                // NOT NULL: replaced by default
+			{Name: "memo", Type: "text", Nullable: true},              // emptied by default
+			{Name: "sealed", Type: "bytea"},                           // hashed by default
+			{Name: "spot", Type: "USER-DEFINED", SQLType: "geometry"}, // holds no text: copied unchanged
+			{Name: "state", Type: "USER-DEFINED", Enum: true},         // enum: kept, as a vocabulary
+			{Name: "email", Type: "text"},                             // a default rule names it
 		},
 	}}
 	rules, err := masking.NewRuleSet(nil)
 	require.NoError(t, err)
 	plan := masking.BuildPlan(tables, rules.Assign(tables), "h")
 
-	// The bytea is hashed and the enum kept as a vocabulary, both by default, so
-	// only the NOT NULL text column nobody can empty is copied unchanged.
-	require.Len(t, plan.Unclassified, 2)
+	// The bytea is hashed and the enum kept as a vocabulary, both by default. The
+	// text is replaced, NULL or not, so only the shape on a map is copied.
+	require.Len(t, plan.Unclassified, 3)
 	require.Equal(t, []string{
-		"public.subscriptions.stripe_customer_id",
+		"public.subscriptions.spot",
 	}, plan.CopiedUnchangedNames(), "sorted the way the unclassified list is")
 	require.Len(t, plan.CopiedUnchanged(), 1)
 }

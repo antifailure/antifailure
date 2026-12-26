@@ -308,14 +308,10 @@ func (r *Runtime) ensureImageByRef(
 		return aferrors.Wrap(err, aferrors.AFRUN040, "detail", err.Error())
 	}
 	progress(fmt.Sprintf("pulling the image for %s (once per digest)", what))
-	rc, err := r.cli.ImagePull(ctx, ref, client.ImagePullOptions{})
-	if err != nil {
+	if err := dockerutil.PullImage(ctx, r.cli, ref, nil); err != nil {
 		return aferrors.Wrap(err, aferrors.AFRUN040,
 			"detail", fmt.Sprintf("pulling %s for %s: %v", ref, what, err))
 	}
-	// Drained before the pull counts as finished, or the image is only partly
-	// present when the create below asks for it.
-	dockerutil.Discard(rc)
 	if _, err := r.cli.ImageInspect(ctx, ref); err != nil {
 		return aferrors.Coded(aferrors.AFRUN040, "detail", fmt.Sprintf(
 			"%s is not present after pulling it for %s", ref, what))

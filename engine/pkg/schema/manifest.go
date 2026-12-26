@@ -1036,6 +1036,13 @@ type Check struct {
 	// it on the host. The name must be a declared web or worker service: a
 	// cron service has no container of its own to run anything in.
 	Service string `json:"service,omitempty" yaml:"service,omitempty"`
+	// Image is a container image, such as python:3.13 or node:24, that the check
+	// runs in. The container has a copy of the files git tracks and the packages
+	// the project's lockfile names, reaches the environment's network and the
+	// copy of the database, and holds nothing of the engine: no variable, no
+	// credential, no process, no Docker socket. A check on the host could read
+	// all of those.
+	Image string `json:"image,omitempty" yaml:"image,omitempty"`
 	// Timeout is how long the command may run before it is stopped and the
 	// check fails. A Go duration no longer than two hours. Empty is
 	// DefaultCheckTimeout.

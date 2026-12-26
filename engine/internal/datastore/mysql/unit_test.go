@@ -127,7 +127,7 @@ func TestUnruledNames_AreTheDatabaseTheScanReads(t *testing.T) {
 		name: "vault",
 		columns: []column{
 			{name: "id", typ: "int", unique: true},
-			{name: "signing_key", typ: "varbinary(32)"},
+			{name: "signing_spot", typ: "point"},
 		},
 		primaryKey: []string{"id"},
 	}
@@ -135,9 +135,9 @@ func TestUnruledNames_AreTheDatabaseTheScanReads(t *testing.T) {
 	rules, err := masking.NewRuleSet(nil)
 	require.NoError(t, err)
 	plan := masking.BuildPlan(tables, rules.Assign(tables), "h")
-	require.Contains(t, plan.CopiedUnchangedNames(), "shop.vault.signing_key",
+	require.Contains(t, plan.CopiedUnchangedNames(), "shop.vault.signing_spot",
 		"precondition: the plan names the column by the source, which the scan never sees")
-	require.Equal(t, []string{"af_cand_1.vault.signing_key"}, unruledNames(plan, "af_cand_1"))
+	require.Equal(t, []string{"af_cand_1.vault.signing_spot"}, unruledNames(plan, "af_cand_1"))
 }
 
 // The scan refuses an unruled name it could never match rather than letting

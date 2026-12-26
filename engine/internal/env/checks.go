@@ -71,9 +71,8 @@ func (o *Orchestrator) MarkFreshDatabase() { o.opts.FreshDatabase = true }
 // list that names only workflows runs no checks at all.
 //
 // Nothing here brings an environment up. A check that names a service runs in
-// that service's container when one is running, and a check that names none runs
-// on the host, so a project whose only checks are commands on the host never
-// touches Docker.
+// that service's container. A check with an image gets its own container.
+// A project with only host checks never touches Docker.
 func (o *Orchestrator) RunChecks(ctx context.Context, only []string) ([]check.Result, error) {
 	if _, err := os.Stat(o.opts.Root); err != nil {
 		return nil, fmt.Errorf("checks: the repository root cannot be read: %w", err)
@@ -159,6 +158,7 @@ func (o *Orchestrator) checkRunner() *check.Runner {
 		Clock:           o.opts.Clock,
 		Redact:          o.opts.Redactor.Blob,
 		Service:         serviceExecer{o: o},
+		Container:       &containedExecer{o: o},
 		Refused:         manifest.SecretEnvNames(o.opts.Manifest),
 		NoCache:         o.noCache,
 		InstallPackages: inCI(os.Getenv),

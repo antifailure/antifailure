@@ -361,6 +361,11 @@ type Result struct {
 	// Published are the services whose compose file runs an image this
 	// repository publishes, which the draft builds from the checkout instead.
 	Published []PublishedImage
+	// LeftOut are the programs found and not drafted as services, each with the
+	// reason, so that one left out by mistake is seen.
+	LeftOut []LeftOutService
+	// Unapplied names the SQL migrations that no drafted service runs.
+	Unapplied []string
 	// UnassignedImages names Dockerfiles whose runtime was not established by
 	// a command, port, framework or Compose declaration. Their base image may
 	// inherit a process, so omission must be visible rather than called unused.
@@ -502,6 +507,7 @@ func Run(ctx context.Context, fsys fs.FS, root string, opts Options) (*Result, e
 	res.Checks = proposals.Checks
 	res.Env = proposals.Env
 	res.Published = proposals.Published
+	res.LeftOut, res.Unapplied = proposals.LeftOut, proposals.Unapplied
 	assigned := map[string]bool{}
 	for _, svc := range res.Draft.Services {
 		if svc.Build != nil {
