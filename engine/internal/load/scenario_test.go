@@ -480,13 +480,16 @@ func TestRunScenarios_OneScenarioBurstsWhileAnotherIsAlreadyRunning(t *testing.T
 	// The load that actually breaks things, and the reason start_after
 	// exists. With every scenario starting at zero it cannot be expressed,
 	// and running them one after another would make every scenario a solo.
+	//
+	// Real time, so the head start is half a second: at 40 milliseconds a busy
+	// machine opened the first background connection after the burst.
 	server := newJourneyServer(t)
 	background := mustParse(t, `
 scenario: background
 ramp_ms: 0
 steps:
   - request: GET /background
-    think_ms: 20
+    think_ms: 200
 `)
 	burst := mustParse(t, "scenario: burst\nramp_ms: 0\nsteps:\n  - request: GET /burst\n")
 
@@ -494,7 +497,7 @@ steps:
 		BaseURL: server.URL,
 		Runs: []load.ScenarioRun{
 			{Scenario: background, Sessions: 2, Iterations: 6},
-			{Scenario: burst, Sessions: 3, Iterations: 1, StartAfter: 40 * time.Millisecond},
+			{Scenario: burst, Sessions: 3, Iterations: 1, StartAfter: 500 * time.Millisecond},
 		},
 		SafeRoutes: []string{"GET /**"}, Seed: 3, Clock: clock.New(),
 	})
