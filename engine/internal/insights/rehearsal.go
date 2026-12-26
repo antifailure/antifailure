@@ -50,8 +50,6 @@ type StatementTiming struct {
 
 // Rehearsal is what happened when the migrations ran against the branch.
 type Rehearsal struct {
-	digests   map[string]string
-	completed int // Files committed, including ones without statements.
 	// Tool is the migration tool that was recognised.
 	Tool Tool `json:"tool,omitempty"`
 	// Applier says how the migrations were run.
@@ -140,8 +138,6 @@ func Rehearse(
 		r.Missing = append(r.Missing, set.Reason)
 	}
 
-	r.digests = make(map[string]string)
-	set.digests = r.digests
 	applied, err := set.Applied(ctx, conn)
 	if err != nil {
 		r.Missing = append(r.Missing,
@@ -222,7 +218,7 @@ func Rehearse(
 	var applyErr error
 	watched, runsTransactions := applier.(transactionApplier)
 	if runsTransactions {
-		timings, r.completed, applyErr = watched.applyWatched(ctx, url, r.Pending, locks)
+		timings, applyErr = watched.applyWatched(ctx, url, r.Pending, locks)
 	} else {
 		timings, applyErr = applier.Apply(ctx, url, r.Pending)
 	}
@@ -443,7 +439,7 @@ func (r Rehearsal) Rewrote() []string {
 type transactionApplier interface {
 	applyWatched(
 		ctx context.Context, url secrets.Value, pending []Migration, locks *sampler,
-	) ([]StatementTiming, int, error)
+	) ([]StatementTiming, error)
 }
 
 // SQLApplier applies a set of SQL migrations statement by statement.
@@ -468,23 +464,22 @@ func (*SQLApplier) Name() string { return "sql" }
 func (a *SQLApplier) Apply(
 	ctx context.Context, url secrets.Value, pending []Migration,
 ) ([]StatementTiming, error) {
-	out, _, err := a.applyWatched(ctx, url, pending, nil)
-	return out, err
+	return a.applyWatched(ctx, url, pending, nil)
 }
 
 // applyWatched is Apply, with the lock sampler asked to look just before each
 // COMMIT when locks is not nil.
 func (a *SQLApplier) applyWatched(
 	ctx context.Context, url secrets.Value, pending []Migration, locks *sampler,
-) ([]StatementTiming, int, error) {
+) ([]StatementTiming, error) {
 	conn, err := pgx.Connect(ctx, url.Reveal())
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
 
 	var out []StatementTiming
-	for i, m := range pending {
+	for _, m := range pending {
 		if a.Progress != nil {
 			a.Progress("rehearsing " + m.Name)
 		}
@@ -506,12 +501,12 @@ func (a *SQLApplier) applyWatched(
 			}
 			if err != nil {
 				tx.rollback(ctx)
-				return out, i, fmt.Errorf("%s statement %d: %w", m.Name, st.Index, err)
+				return out, fmt.Errorf("%s statement %d: %w", m.Name, st.Index, err)
 			}
 		}
 		if err := tx.commit(ctx); err != nil {
-			return out, i, fmt.Errorf("%s: %w", m.Name, err)
+			return out, fmt.Errorf("%s: %w", m.Name, err)
 		}
 	}
-	return out, len(pending), nil
+	return out, nil
 }

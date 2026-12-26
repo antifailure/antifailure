@@ -98,32 +98,7 @@ func (o *Orchestrator) RunInsights(
 		return full, err
 	}
 	full.Rolling, full.Off = o.rolling(ctx, s, runOpts.Config, full, opts)
-	if !opts.SkipRehearsal && runOpts.Config.Enabled && runOpts.Config.MigrationRehearsal {
-		o.noteMissed(ctx, &full, runOpts.Rehearsal)
-	}
 	return full, nil
-}
-
-// noteMissed does not select a different tool or change what runs.
-func (o *Orchestrator) noteMissed(ctx context.Context, full *insights.Full, target *insights.Target) {
-	ref := o.previousRef(insights.DefaultRollingAgainst)
-	if ref == "" {
-		full.Missing = append(full.Missing, "No base branch was found, so the list of changed migrations was not checked.")
-		return
-	}
-	diff, err := o.askGit(ctx, "diff", "--relative", "--name-only", "--no-renames", "--diff-filter=AMT", "-z", ref, "--", ".")
-	extra, otherErr := o.askGit(ctx, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
-	if err != nil || otherErr != nil {
-		full.Missing = append(full.Missing, "Git could not list changed migrations, so their coverage was not checked.")
-		return
-	}
-	var set insights.MigrationSet
-	if target != nil {
-		set = target.Set
-	} else {
-		set = insights.Locate(os.DirFS(o.opts.Root), o.opts.Manifest)
-	}
-	full.Skipped = set.Missed(strings.Split(diff+extra, "\x00"), full.Rehearsal)
 }
 
 // rollingDecision is what the check settles before it spends anything.

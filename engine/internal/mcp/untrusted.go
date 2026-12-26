@@ -298,17 +298,11 @@ func safeFindings(in []report.Finding, migration *report.Migration) (FindingPage
 	withheld := 0
 	out := make([]report.Finding, 0, len(in))
 	for _, f := range in {
-		words := findingMigrationWords(f)
-		var where string
-		var named bool
-		if f.Rule == gate.RuleMigrationNotChecked {
-			where = placeOf(f.Rule, f.Where)
-		} else {
-			where, named = safeIdentifierList(f.Where)
-		}
+		words, _ := wordsForMigration(f.Rule)
+		where, named := safeIdentifierList(f.Where)
 		safe := report.Finding{
 			Rule: checkedRule(f.Rule), Level: f.Level, Count: f.Count, Where: where,
-			Title: migrationTitle(f, words.says), Fix: words.do, NotChecked: f.NotChecked,
+			Title: migrationTitle(f, words.says), Fix: words.do,
 		}
 		switch f.Rule {
 		case gate.RuleMigrationLock:
@@ -354,7 +348,6 @@ func safeMigration(m *report.Migration) *migrationDoc {
 	tool, _ := safeIdentifier(m.Tool)
 	doc := &migrationDoc{
 		Tool: tool, Pending: m.Pending, TotalMS: m.TotalMS,
-		Skipped: m.Skipped, Edited: m.Edited,
 		StatementsMeasured: len(m.Slowest), SQLWithheld: true,
 		Note: "Statements are identified by position and duration. Their text is not " +
 			"reproduced, because a migration is written by whoever opened the pull " +
@@ -398,8 +391,6 @@ func safeMigration(m *report.Migration) *migrationDoc {
 
 // migrationDoc is the migration evidence, with the SQL removed.
 type migrationDoc struct {
-	Skipped int     `json:"skipped,omitempty"`
-	Edited  int     `json:"edited,omitempty"`
 	Tool    string  `json:"tool,omitempty"`
 	Pending int     `json:"pending_migrations"`
 	TotalMS float64 `json:"total_ms"`

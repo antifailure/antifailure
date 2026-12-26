@@ -65,8 +65,6 @@ type uncheckedPart struct {
 
 // migrationTimes is what the migrations did, in numbers.
 type migrationTimes struct {
-	Skipped int        `json:"skipped,omitempty"`
-	Edited  int        `json:"edited,omitempty"`
 	Pending int        `json:"pending_migrations"`
 	TotalMS float64    `json:"total_ms"`
 	Locks   []lockTime `json:"locks"`
@@ -267,7 +265,7 @@ func migrationNumbers(m *report.Migration) *migrationTimes {
 	if m == nil {
 		return nil
 	}
-	out := &migrationTimes{Pending: m.Pending, Skipped: m.Skipped, Edited: m.Edited, TotalMS: m.TotalMS, Locks: []lockTime{}}
+	out := &migrationTimes{Pending: m.Pending, TotalMS: m.TotalMS, Locks: []lockTime{}}
 	for i, l := range m.Locks {
 		if i == 10 {
 			break
@@ -346,9 +344,9 @@ func changeFindings(run report.Run) FindingPage {
 		})
 	}
 	for _, f := range run.Findings {
-		text := checkFindingText(f)
+		text, _ := textFor(f.Rule)
 		in = append(in, report.Finding{
-			Rule: checkedRule(f.Rule), Level: checkedLevel(f.Level), Count: f.Count, NotChecked: f.NotChecked,
+			Rule: checkedRule(f.Rule), Level: checkedLevel(f.Level), Count: f.Count,
 			Title: text.says, Fix: text.do, Where: placeOf(f.Rule, f.Where), Detail: faultDetail(f, exitOf(f, run.Checks)),
 		})
 	}

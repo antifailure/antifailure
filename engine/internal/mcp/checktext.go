@@ -46,7 +46,8 @@ var unknownRule = ruleText{"A check found a problem that this tool has no descri
 var ruleTexts = map[string]ruleText{
 	gate.RuleMigrationFailed: {"The migrations did not apply to a copy with production's shape in it.",
 		"Run 'af insights' in a terminal to read the database's message, then fix the migration."},
-	gate.RuleMigrationNotChecked: {"A migration was not checked.", "Run 'af insights' in a terminal to see why."},
+	gate.RuleMigrationNotChecked: {"Nobody could check the migrations, because one of their statements was not run.",
+		"Move the statement that Antifailure does not run out of the migrations, or have a person look at them."},
 	gate.RuleMigrationLock: {"A migration held a lock on this table.",
 		"Split the statement, or take the lock in a transaction that does nothing else."},
 	gate.RuleMigrationRewrite: {"A migration made Postgres rewrite this table, which blocks every read of it.",
@@ -196,20 +197,9 @@ func matching(p *regexp.Regexp, s string) string {
 	return ""
 }
 
-func checkFindingText(f report.Finding) ruleText {
-	if f.Rule == gate.RuleMigrationNotChecked {
-		return ruleText(findingMigrationWords(f))
-	}
-	text, _ := textFor(f.Rule)
-	return text
-}
-
 // placeOf is where a finding is. A route or a file is accepted only from the
 // families whose place is one. For every other rule it has to be a list of names.
 func placeOf(rule, where string) string {
-	if rule == gate.RuleMigrationNotChecked {
-		return matching(migrationFile, where)
-	}
 	if where == "" {
 		return ""
 	}

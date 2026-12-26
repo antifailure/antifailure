@@ -18,10 +18,6 @@ func (f Full) Explain() string {
 		b.WriteString(r.Explain())
 	}
 
-	for _, gap := range f.Skipped {
-		fmt.Fprintln(&b, gap)
-	}
-
 	// Second, because a previous release that cannot talk to the new schema is
 	// an outage during the deploy window rather than a slow deploy, and the
 	// only thing above it is a migration that did not apply at all.

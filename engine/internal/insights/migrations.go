@@ -74,8 +74,6 @@ type MigrationSet struct {
 	Ledger string `json:"ledger,omitempty"`
 	// shipped are the files applyShipped already ran on an empty copy, by path.
 	shipped map[string]bool
-	// digests is populated only for a rehearsal, using the exact ledger name.
-	digests map[string]string
 	// clashes are the files that carry the version of another one, by path, with
 	// a sentence that names both. clashesAreNew says that the base was read and
 	// does not have them.
@@ -734,25 +732,13 @@ func (s MigrationSet) Applied(ctx context.Context, conn *pgx.Conn) (map[string]b
 
 	applied := map[string]bool{}
 	for rows.Next() {
-		var v *string
+		var v string
 		if err := rows.Scan(&v); err != nil {
 			return nil, err
 		}
-		if v != nil {
-			applied[*v] = true
-		}
+		applied[v] = true
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if s.Tool == ToolFlyway {
-		// A missing checksum means replay the repeatable, not the versions.
-		_ = s.recordedRepeatables(ctx, conn, applied)
-	}
-	if s.Tool == ToolPrisma && s.digests != nil {
-		s.readDigests(ctx, conn, "SELECT migration_name, checksum FROM _prisma_migrations WHERE finished_at IS NOT NULL")
-	}
-	return applied, nil
+	return applied, rows.Err()
 }
 
 // Pending is the migrations on disk that the database has not recorded.
@@ -851,9 +837,6 @@ func (s MigrationSet) appliedFromLedger(ctx context.Context, conn *pgx.Conn) (ma
 		if err := rows.Err(); err != nil {
 			return nil, err
 		}
-		if s.digests != nil {
-			s.readDigests(ctx, conn, "SELECT "+quoteIdent(column)+"::text, digest FROM "+quoteQualified(table))
-		}
 		return applied, nil
 	}
 	if s.Ledger != "" {
@@ -934,32 +917,4 @@ func isUndefinedTable(err error) bool {
 		return pgErr.Code == "42P01" || pgErr.Code == "3F000"
 	}
 	return false
-}
-
-// readDigests is optional. A role allowed to read only versions must
-// still get the same pending list. Discard incomplete results.
-func (s MigrationSet) readDigests(ctx context.Context, conn *pgx.Conn, query string) bool {
-	rows, err := conn.Query(ctx, query)
-	if err != nil {
-		return false
-	}
-	defer rows.Close()
-	hashes := map[string]string{}
-	for rows.Next() {
-		var key string
-		var hash *string
-		if err := rows.Scan(&key, &hash); err != nil {
-			return false
-		}
-		if hash != nil {
-			hashes[key] = *hash
-		}
-	}
-	if rows.Err() != nil {
-		return false
-	}
-	for key, hash := range hashes {
-		s.digests[key] = hash
-	}
-	return true
 }

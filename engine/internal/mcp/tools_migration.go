@@ -176,11 +176,7 @@ func migrationsRead(full insights.Full) (int, []string) {
 			folders = append(folders, folder)
 		}
 	}
-	named, total := checkedFiles(folders)
-	if len(named) != total {
-		named = nil
-	}
-	return len(full.Rehearsal.Pending), named
+	return len(full.Rehearsal.Pending), folders
 }
 
 // saysMigrationsRead tells an agent what was read, so that it can see when the
@@ -329,7 +325,7 @@ func longestLock(full insights.Full, m *report.Migration) (string, float64) {
 // migrationEvidence points at where the detail lives, and never carries it.
 func migrationEvidence(full insights.Full, m *report.Migration, file *CheckedFile) []Evidence {
 	var out []Evidence
-	if file != nil && matching(migrationFile, file.Rel) != "" {
+	if file != nil {
 		out = append(out, Evidence{
 			URI: "repo://" + file.Rel, Kind: "migration_file",
 			Note: fmt.Sprintf(
@@ -364,9 +360,6 @@ func migrationSummary(
 ) string {
 	var b strings.Builder
 
-	if m != nil && m.Skipped > 0 {
-		fmt.Fprintf(&b, "%d migration %s not checked. ", m.Skipped, plural(m.Skipped, "file was", "files were"))
-	}
 	if full.Rehearsal == nil {
 		b.WriteString("The migrations were not rehearsed, so this says nothing about them. ")
 		for _, note := range full.Missing {
@@ -413,9 +406,6 @@ func migrationSummary(
 	}
 
 	for _, f := range findings {
-		if f.Rule == gate.RuleMigrationNotChecked && f.Count == 1 {
-			continue
-		}
 		if f.NotChecked {
 			fmt.Fprintf(&b, "%s Until somebody has, this is no pass. ", f.Title)
 		}
@@ -427,7 +417,7 @@ func migrationSummary(
 				"which is untrusted input; read those with af insights. ",
 			withheld, plural(withheld, "finding", "findings"))
 	}
-	if file != nil && matching(migrationFile, file.Rel) != "" {
+	if file != nil {
 		fmt.Fprintf(&b, "Submitted about %s at sha256 %s. ", file.Rel, short(file.SHA256))
 	}
 	if hypothesis != "" {

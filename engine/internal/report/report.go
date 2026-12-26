@@ -420,10 +420,6 @@ func read(verdict string) string {
 // anything is in Findings, so a reader who only wants the answer does not have
 // to interpret a duration.
 type Migration struct {
-	// Skipped counts all files the migration check missed, including Edited.
-	Skipped int `json:",omitempty"`
-	// Edited counts migrations changed after the database recorded them.
-	Edited int `json:"edited,omitempty"`
 	// Tool is the migration tool that was recognised.
 	Tool string
 	// Pending is how many migrations had not been applied to the branch.

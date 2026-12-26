@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"path"
 	"regexp"
-	"strconv"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -109,14 +108,9 @@ func (s MigrationSet) appliedByDrizzle(ctx context.Context, conn *pgx.Conn) (map
 	if err != nil {
 		return nil, err
 	}
-	// Only the cutoff decides what runs. Hashes can explain a skip.
-	known := s.digests != nil && s.readDigests(ctx, conn, "SELECT created_at::text, hash FROM "+quoteQualified(ledger)+" WHERE created_at IS NOT NULL")
 	for _, m := range s.Migrations {
 		if newest != nil && m.When > 0 && m.When <= *newest {
 			applied[m.Version] = true
-			if s.digests != nil && !known {
-				s.digests[strconv.FormatInt(m.When, 10)] = ""
-			}
 		}
 	}
 	return applied, nil
