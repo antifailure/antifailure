@@ -988,7 +988,9 @@ func (r *Runtime) waitReady(
 			return err
 		}
 		if r.probe(ctx, hc, page, s, hostPort) {
-			return nil
+			// Asked again, because the service can exit between the first
+			// question and the answer.
+			return r.confirmStillRunning(ctx, s, id)
 		}
 		// Measured on the clock, so the line means ten seconds of waiting
 		// whatever the poll interval has grown to. Counting polls would make it
@@ -1041,19 +1043,42 @@ func (r *Runtime) probe(ctx context.Context, hc, page *http.Client, s provider.S
 	}
 	if err != nil {
 		// A service that speaks something other than HTTP still counts as
-		// ready once it accepts a connection, so the port is tried directly
+		// ready once it holds a connection, so the port is tried directly
 		// before giving up on this round.
 		conn, dialErr := airgap.Dial(airgap.SiteServiceProbe, "tcp",
 			net.JoinHostPort("127.0.0.1", strconv.Itoa(hostPort)), 2*time.Second)
 		if dialErr != nil {
 			return false
 		}
-		_ = conn.Close()
-		return s.HealthPath == ""
+		defer func() { _ = conn.Close() }()
+		return s.HealthPath == "" && staysOpen(conn)
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	_ = resp.Body.Close()
 	return true
+}
+
+// openFor is how long a connection has to stay open to count as answered.
+const openFor = 250 * time.Millisecond
+
+// staysOpen reports whether something behind the port took the connection.
+//
+// On Linux, Docker accepts a connection to a published port before it knows
+// whether anything in the container listens, and closes it when nothing does.
+// Taking the accepted connection as the answer reported a service as ready while
+// it was still starting, and one that had crashed as running. A service that
+// speaks first sends a byte, and one that waits for its client keeps the
+// connection open.
+func staysOpen(conn net.Conn) bool {
+	if err := conn.SetReadDeadline(time.Now().Add(openFor)); err != nil {
+		return false
+	}
+	n, err := conn.Read(make([]byte, 1))
+	if n > 0 {
+		return true
+	}
+	var timeout net.Error
+	return errors.As(err, &timeout) && timeout.Timeout()
 }
 
 // confirmStillRunning turns a container that has already exited into an error
