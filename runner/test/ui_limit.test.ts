@@ -37,6 +37,8 @@ before(async () => {
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 });
 after(async () => { await browser.close(); server.closeAllConnections(); server.close(); });
+// The short patience begins where a page is about to stop answering. What a page that is
+// well does before that has the ordinary one: a busy machine can take a second over a click.
 afterEach(() => setPatience());
 
 async function on<T>(path: string, act: (pw: Page) => Promise<T>): Promise<T> {
@@ -72,7 +74,7 @@ test('a promise the page never keeps is given up, and the page is asked again', 
   setPatience(500);
   await on('/', async (pw) => {
     await assert.rejects(bounded(pw.evaluate(() => new Promise(() => undefined)), 10_000), (e: Error) => e instanceof PageSilent && /did not answer within 500 ms \((?:page|frame)\.evaluate\)/.test(e.message));
-    assert.equal(wentSilent(pw), true);
+    assert.equal(wentSilent(pw), true); setPatience(10_000);
     assert.equal(await pw.evaluate(() => document.title), 't', 'a page that answers again is listened to');
     assert.equal(wentSilent(pw), false);
   });
@@ -86,11 +88,10 @@ test('a call that names its own limit keeps it, and its own message', async () =
 });
 
 test('a window the page opens has the limit without being asked for', async () => {
-  setPatience(700);
   await on('/', async (pw) => {
     const opening = pw.waitForEvent('popup');
     await pw.evaluate((to) => { window.open(to); }, `${base}/`);
-    const popup = await opening; await popup.waitForLoadState();
+    const popup = await opening; await popup.waitForLoadState(); setPatience(700);
     await assert.rejects(bounded(popup.evaluate(() => new Promise(() => undefined)), 10_000), PageSilent);
   });
 });
@@ -230,12 +231,13 @@ test('one late answer is not a page that never answers, and two silent visits ar
 });
 
 test('a page that is slow and answers after all is not one that never answers', async () => {
-  setPatience(400); const s = silences();
+  const s = silences();
   for (let visit = 0; visit < 3; visit++) {
+    setPatience();
     await on('/', async (pw) => {
-      limitCalls(pw, s.hear);
+      limitCalls(pw, s.hear); setPatience(400);
       await assert.rejects(pw.evaluate(() => { const until = Date.now() + 900; while (Date.now() < until); }), PageSilent);
-      await pw.waitForTimeout(1_200);
+      setPatience(10_000); await pw.waitForTimeout(1_200);
       assert.equal(await pw.evaluate(() => 1), 1);
     });
   }
@@ -243,10 +245,11 @@ test('a page that is slow and answers after all is not one that never answers', 
 });
 
 test('the late answer to the only question a page was asked counts as an answer', async () => {
-  setPatience(400); const s = silences();
+  const s = silences();
   for (let visit = 0; visit < 3; visit++) {
+    setPatience();
     await on('/', async (pw) => {
-      limitCalls(pw, s.hear);
+      limitCalls(pw, s.hear); setPatience(400);
       await assert.rejects(pw.evaluate(() => { const until = Date.now() + 900; while (Date.now() < until); }), PageSilent);
       await new Promise((ok) => setTimeout(ok, 1_200));
     });
@@ -270,14 +273,14 @@ for (const [how, open, closes] of [
   ['a click with Ctrl, and closed', (pw: Page) => pw.locator('a', { hasText: 'Unread' }).first().click({ modifiers: ['ControlOrMeta'], timeout: 2_500 }).catch(() => undefined), true],
 ] as const) {
   test(`a tab that freezes is named itself, and not the healthy page beside it, opened by ${how}`, async () => {
-    setPatience(700); const heard: string[] = []; const s = await shop('frozen');
+    const heard: string[] = []; const s = await shop('frozen');
     const context = await browser.newContext();
     try {
       const pw = await context.newPage(); limitCalls(pw, (url) => { heard.push(new URL(url).pathname); });
       await pw.goto(`${s.url}/starred`);
       const cdp = await context.newCDPSession(pw);
       const opened: Page[] = []; context.on('page', (p) => { opened.push(p); });
-      await open(pw); await frozen(cdp);
+      await open(pw); setPatience(700); await frozen(cdp);
       if (closes) for (const p of opened) await Promise.race([p.close().catch(() => undefined), new Promise((ok) => setTimeout(ok, 1_000))]);
       await assert.rejects(pw.evaluate(() => 1), PageSilent);
     } finally { await context.close(); s.close(); }
@@ -299,13 +302,13 @@ test('the first request of a window that is answered when everything is closed e
   } finally { await context.close(); s.close(); }
 });
 
-const later = '<script>addEventListener("click", (e) => { if (e.target.id === "stop") { e.preventDefault(); setTimeout(() => { for (;;); }, 50); } });</script>';
+const later = '<script>addEventListener("click", (e) => { if (e.target.id === "stop") { e.preventDefault(); setTimeout(() => { for (;;); }, 400); } });</script>';
 for (const [how, open] of [
   ['stays open', async (pw: Page) => { const tab = pw.context().waitForEvent('page'); await pw.locator('#tab').click({ modifiers: ['ControlOrMeta'] }); await (await tab).waitForLoadState(); }],
   ['is closed at once', async (pw: Page) => { const tab = pw.context().waitForEvent('page').then((p) => p.close()); await pw.locator('#tab').click({ modifiers: ['ControlOrMeta'] }); await tab; }],
 ] as const) {
   test(`a page that freezes by itself is named, and not a healthy tab that ${how}`, async () => {
-    setPatience(700); const heard: string[] = [];
+    const heard: string[] = [];
     // The tab's page comes slowly, so it can be closed before it was read to its end.
     const s = createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); if (q.url === '/well') { r.write('<!doctype html><title>t</title><p>Hello there</p>'); setTimeout(() => r.end(), 400); return; } r.end(`<!doctype html><title>t</title><a id="tab" href="/well">Tab</a><button id="stop">Stop</button>${later}`); });
     await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok));
@@ -315,7 +318,7 @@ for (const [how, open] of [
       await pw.goto(`http://127.0.0.1:${(s.address() as { port: number }).port}/opener`);
       await open(pw);
       assert.equal(await pw.evaluate(() => 1), 1);
-      await pw.locator('#stop').click(); await new Promise((ok) => setTimeout(ok, 300));
+      await pw.locator('#stop').click(); setPatience(700); await new Promise((ok) => setTimeout(ok, 700));
       await assert.rejects(pw.evaluate(() => 1), PageSilent);
     } finally { await context.close(); s.closeAllConnections(); s.close(); }
     assert.deepEqual(heard, ['/opener']);
@@ -323,7 +326,7 @@ for (const [how, open] of [
 }
 
 test('a tab that comes slowly and then freezes is named, though the page beside it answered meanwhile', async () => {
-  setPatience(700); const heard: string[] = [];
+  const heard: string[] = [];
   const s = createServer((q, r) => { setTimeout(() => { r.writeHead(200, { 'content-type': 'text/html' }); r.end(`<!doctype html><title>t</title><p>Hello there</p>${q.url === '/slow' ? '<script>for (;;);</script>' : ''}`); }, q.url === '/slow' ? 600 : 0); });
   await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok));
   const context = await browser.newContext();
@@ -332,7 +335,7 @@ test('a tab that comes slowly and then freezes is named, though the page beside 
     await pw.goto(`http://127.0.0.1:${(s.address() as { port: number }).port}/opener`);
     const set = context.waitForEvent('request', (r) => /slow/.test(r.url()));
     await pw.evaluate(() => { window.open('/slow'); }); await set;
-    assert.equal(await pw.evaluate(() => 1), 1);
+    assert.equal(await pw.evaluate(() => 1), 1); setPatience(700);
     await new Promise((ok) => setTimeout(ok, 900));
     await assert.rejects(pw.evaluate(() => 1), PageSilent);
   } finally { await context.close(); s.closeAllConnections(); s.close(); }
@@ -340,7 +343,7 @@ test('a tab that comes slowly and then freezes is named, though the page beside 
 });
 
 test('a page that asked to go somewhere and stayed is named by its own address', async () => {
-  setPatience(600); const heard: string[] = [];
+  const heard: string[] = [];
   const s = createServer((q, r) => { if (q.url === '/nothing') { r.writeHead(204); r.end(); return; } r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!doctype html><title>t</title><a href="/nothing">Go</a>'); });
   await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok));
   const context = await browser.newContext();
@@ -348,11 +351,11 @@ test('a page that asked to go somewhere and stayed is named by its own address',
     const pw = await context.newPage(); limitCalls(pw, (url) => { heard.push(new URL(url).pathname); });
     await pw.goto(`http://127.0.0.1:${(s.address() as { port: number }).port}/`);
     const answered = context.waitForEvent('response', (r) => /nothing/.test(r.url())); await pw.locator('a').click({ noWaitAfter: true }); await answered;
-    await new Promise((ok) => setTimeout(ok, 200));
-    await assert.rejects(pw.evaluate(() => new Promise(() => undefined)), PageSilent);
+    await new Promise((ok) => setTimeout(ok, 200)); setPatience(600);
+    await assert.rejects(pw.evaluate(() => new Promise(() => undefined)), PageSilent); setPatience();
     // An address that a script wrote was never asked for.
     await pw.goto(`http://127.0.0.1:${(s.address() as { port: number }).port}/`);
-    await pw.evaluate(() => history.pushState({}, '', '/written'));
+    await pw.evaluate(() => history.pushState({}, '', '/written')); setPatience(600);
     await assert.rejects(pw.evaluate(() => new Promise(() => undefined)), PageSilent);
   } finally { await context.close(); s.closeAllConnections(); s.close(); }
   assert.deepEqual(heard, ['/', '/written']);
