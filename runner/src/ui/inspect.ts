@@ -295,7 +295,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     await judge(work.filter((w) => w.near), end - Math.min(30_000, left() * 0.3));
     await judge(work.filter((w) => !w.near), later);
 
-    for (const l of told()) console.error(l); missing.push(`MEASURE map ${Math.round((mapped - began) / 1000)}s, checks ${Math.round((Date.now() - mapped) / 1000)}s, ${atOnce} at once`, ...told());
+    for (const l of told()) console.error(l); missing.push(`Did not finish MEASURE map ${Math.round((mapped - began) / 1000)}s, checks ${Math.round((Date.now() - mapped) / 1000)}s, ${atOnce} at once`, ...told().map((l) => `Did not finish ${l}`));
     if (late.length > 0) missing.push(`The time ran out before ${late.length} of ${work.length} checks, starting with ${late[0]}. Raise the budget to run them.`);
 
     ahead.delete('the checks of each page');
