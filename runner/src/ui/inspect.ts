@@ -131,7 +131,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     // asked again after the wait the application names, so the page is judged
     // with the files it has for a person. A refusal that lasts is let through,
     // and the watch says what could not be judged.
-    const files = new Kept();
+    const files = new Kept(); const sends = (r: Request) => !/^(?:GET|HEAD|OPTIONS)$/.test(r.method());
     const slower = async (pw: PWPage, cdp: CDPSession, e: Paused) => {
       const { requestId } = e; const until = Date.now() + 25_000;
       let after = e.responseHeaders?.find((h) => h.name.toLowerCase() === 'retry-after')?.value;
@@ -158,7 +158,8 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     const watchHops = async (pw: PWPage) => {
       const cdp = await pw.context().newCDPSession(pw);
       // Only when all of it has arrived. A file that was cut off begins like a whole one.
-      pw.on('requestfinished', (r) => { if (ours(new URL(r.url()))) void files.take(r).catch(() => undefined); });
+      pw.on('requestfinished', (r) => { if (!ours(new URL(r.url()))) return; if (sends(r)) files.changed(); void files.take(r).catch(() => undefined); });
+      pw.on('request', (r) => { if (sends(r) && ours(new URL(r.url()))) files.changed(); });
       cdp.on('Fetch.requestPaused', (e) => {
         if (e.responseStatusCode !== undefined || e.responseErrorReason !== undefined) { void slower(pw, cdp, e).catch(() => undefined); return; }
         const [requestId, method] = [e.requestId, e.request.method]; let u: URL | undefined; try { u = new URL(e.request.url); } catch { /* Not an address, so not a place. */ }
