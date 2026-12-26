@@ -111,6 +111,9 @@ func (r Rehearsal) Explain() string {
 		b.WriteString("Locks held while the migrations ran:\n")
 		for _, l := range held {
 			line := fmt.Sprintf("  %-28s %s for at least %s", l.Table, l.Mode, duration(l.HeldMS))
+			if l.HeldMS == 0 {
+				line = fmt.Sprintf("  %-28s %s, too short to time", l.Table, l.Mode)
+			}
 			if l.Blocking {
 				line += ", with another session waiting on it"
 			}

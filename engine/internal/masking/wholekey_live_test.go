@@ -310,7 +310,7 @@ ANALYZE keyless_contacts;`)
 	requireIndexed(t, conn, "the per row UPDATE on a composite key", update, argsFor(update, "7"), "Index", false, true)
 
 	byTid := keyless.Compile().SQL
-	requireIndexed(t, conn, "the UPDATE that addresses a row by ctid", byTid, argsFor(byTid, "(0,1)"), "Tid Scan", false, false)
+	requireIndexed(t, conn, "the UPDATE that addresses a row by its table and ctid", byTid, argsFor(byTid, "1/(0,1)"), "Tid Scan", false, false)
 }
 
 func tablePlanNamed(t *testing.T, plan masking.Plan, name string) masking.TablePlan {

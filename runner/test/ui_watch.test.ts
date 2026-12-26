@@ -93,8 +93,12 @@ test('a storm is laid at the page that made it, and not at the next one', async 
     await c.route('**/*', (r) => (r.request().url().includes('/api') ? r.fulfill({ contentType: 'application/json', body: '[]' }) : r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>x</title><link rel="icon" href="data:,"><p>Page</p>' })));
     await pw.goto(`${base}/before`); await pw.goto(`${base}/next`);
     await pw.evaluate(() => { for (let i = 0; i < 30; i++) void fetch(`/api/feed?${i}`, { referrer: '/before', referrerPolicy: 'unsafe-url' }); });
-    await pw.waitForTimeout(500);
-    assert.deepEqual((await w.take()).observations.map((o) => [o.kind, new URL(o.url).pathname]), [['request_storm', '/before']]);
+    // Half a second was not enough for a busy machine to hear of them. The rest is waited
+    // for after the first as well, so that a second page that is named wrongly is seen.
+    const seen = [...(await w.take()).observations];
+    for (const end = Date.now() + 10_000; seen.length === 0 && Date.now() < end;) { await pw.waitForTimeout(100); seen.push(...(await w.take()).observations); }
+    await pw.waitForTimeout(500); seen.push(...(await w.take()).observations);
+    assert.deepEqual(seen.map((o) => [o.kind, new URL(o.url).pathname]), [['request_storm', '/before']]);
   } finally { await c.close(); }
 });
 

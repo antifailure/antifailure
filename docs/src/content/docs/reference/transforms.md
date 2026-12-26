@@ -59,13 +59,13 @@ column limited to three words:
 
 ```
 Problems
-  fail public.orders.status: public.orders.status: the rule's transform string_fpe writes values the CHECK constraint orders_status_known (CHECK ((status = ANY (ARRAY['new'::text, 'paid'::text, 'shipped'::text])))) rejects (1 of 1 sampled values). Change the transform, or keep the column with preserve.
+  fail public.orders.status: the rule's transform string_fpe writes values the CHECK constraint orders_status_known (CHECK ((status = ANY (ARRAY['new'::text, 'paid'::text, 'shipped'::text])))) rejects (1 of 1 sampled values). Change the transform, or keep the column with preserve.
 
 This plan will not be run. A masking run that fails partway leaves a table
 neither real nor safe, with nothing to say which rows are which.
-AF-MSK-010 Masking could not run: public.orders.status: public.orders.status:
-           the rule's transform string_fpe writes values the CHECK constraint
-           orders_status_known (CHECK ((status = ANY (ARRAY['new'::text,
+AF-MSK-010 Masking could not run: public.orders.status: the rule's transform
+           string_fpe writes values the CHECK constraint orders_status_known
+           (CHECK ((status = ANY (ARRAY['new'::text,
            'paid'::text, 'shipped'::text])))) rejects (1 of 1 sampled values).
            Change the transform, or keep the column with preserve.
   Next: Fix each problem listed above. Give the column a rule that preserves it,

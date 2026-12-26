@@ -80,6 +80,8 @@ type Executor struct {
 	// fks are the foreign keys prepareForeignKeys read for this run, kept so the
 	// parallel planner does not read them a second time.
 	fks []foreignKey
+	// inherits are the tables that inherit from another one, for the same planner.
+	inherits []inheritance
 	// noReplica maps a table to the constraint that forbids running it under the
 	// replica role (its rewritten columns are referenced, or it cascades).
 	noReplica map[string]string
@@ -211,6 +213,9 @@ func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result
 	}
 	started := e.clock.Now()
 	res := Result{CopiedUnchanged: plan.CopiedUnchangedNames()}
+	if err := refuseHiddenRows(ctx, conn, plan); err != nil {
+		return Result{Refused: true}, err
+	}
 	if err := e.prepareForeignKeys(ctx, conn, plan); err != nil {
 		return Result{Refused: true}, err
 	}
@@ -249,6 +254,10 @@ func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result
 		res.Tables++
 	}
 	if err := e.checkForeignKeys(ctx, conn, plan); err != nil {
+		res.Duration = e.clock.Since(started)
+		return res, err
+	}
+	if err := e.refreshMaterializedViews(ctx, conn, plan, res.Rows); err != nil {
 		res.Duration = e.clock.Since(started)
 		return res, err
 	}
@@ -620,13 +629,16 @@ func (e *Executor) writeChunk(ctx context.Context, tx pgx.Tx, tp TablePlan, batc
 			_ = br.Close()
 			return nil, fmt.Errorf("masking: writing %s: %w", tp.Table, err)
 		}
-		// A row that was read and not written still holds its real values, and
-		// counting it as masked is how that went unseen.
+		// Each statement addresses one row that was read a moment ago on this
+		// transaction, and Postgres reports no error when it changes nothing: a row
+		// security policy, or a rule that acts instead of the update. The row still
+		// holds its real values, and counting it as masked is how that went unseen.
 		if tag.RowsAffected() == 0 {
 			_ = br.Close()
 			return nil, fmt.Errorf("masking: a row of %s was read and its update changed no row, so its real values would stay and the run stops. "+
-				"Two things do this. If the table has INHERITS, or others inherit from it, keep its rows out of the copy for now, or end the "+
-				"inheritance on the source (ALTER TABLE ... NO INHERIT ...). If it has a rewrite rule for UPDATE, drop that rule (DROP RULE)", tp.Table)
+				"Two things do this. If a row security policy lets this role read a row it may not update, run masking as the table's owner, or "+
+				"as a role the policy does not apply to. If it has a rewrite rule "+
+				"for UPDATE that this role cannot switch off, drop that rule (DROP RULE)", tp.Table)
 		}
 	}
 	if err := br.Close(); err != nil {

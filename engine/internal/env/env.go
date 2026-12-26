@@ -3082,8 +3082,10 @@ func (o *Orchestrator) branchFrom(
 	// and would have been a leak per environment on Neon the moment something
 	// did.
 	var rec journal.Record
+	begunHere := false // the record is this call's own, and not one an earlier run left open
 	before := func(c context.Context) error {
-		var e error
+		earlier, e := o.mayHaveMadeBranch(c, s, o.envID)
+		begunHere = e == nil && !earlier
 		rec, e = s.journal.Intent(
 			c, o.envID, s.dbProv.Name(), journal.KindDatabaseBranch, o.envID, nil)
 		return e
@@ -3097,7 +3099,7 @@ func (o *Orchestrator) branchFrom(
 			if commitErr != nil {
 				return "", zero, secrets.Value{}, secrets.Value{}, fmt.Errorf("branch failed (%w) and its partial resource could not be journalled: %w", err, commitErr)
 			}
-		} else if rec.ID != 0 && branch.ProviderRef == "" && codeOf(err) == aferrors.AFDB051 {
+		} else if rec.ID != 0 && begunHere && branch.ProviderRef == "" && refusedBeforeMaking(err) {
 			// Refused: the intent was recorded but nothing was created, so no later
 			// replay may try to delete the branch by name. Its error is ignored; the
 			// refusal is what the caller sees.
@@ -3825,7 +3827,9 @@ func (o *Orchestrator) teardown(ctx context.Context, s *session, envID string, f
 	td := &Teardown{EnvID: envID}
 
 	// a. Provider side first: database branch (paid, remote, billed by the hour).
-	if err := o.destroyDatabase(ctx, s, envID); err != nil {
+	if err := o.destroyDatabase(ctx, s, envID); errors.Is(err, errNoBranchMadeHere) {
+		o.progress("no database was made here for this environment, so none was removed")
+	} else if err != nil {
 		td.Pending = append(td.Pending, provider.PendingResource{
 			Kind: "database", ID: envID, Reason: err.Error(),
 		})
@@ -4348,6 +4352,75 @@ type branchChecker interface {
 	BranchExists(ctx context.Context, b provider.Branch) (bool, error)
 }
 
+// refusedBeforeMaking reports whether err says that a branch was refused before the
+// provider was asked to make one: it belongs to another checkout, the masked copy is
+// gone or unverified, the limit is reached, or the branches could not be listed. Any other failure may have left one.
+func refusedBeforeMaking(err error) bool {
+	var notAsked *provider.NotAskedError
+	if errors.As(err, &notAsked) {
+		return true
+	}
+	switch codeOf(err) {
+	case aferrors.AFDB051, aferrors.AFDB004, aferrors.AFDB006, aferrors.AFMSK001:
+		return true
+	}
+	return false
+}
+
+// errNoBranchMadeHere is destroyDatabase leaving the account alone: this checkout
+// never began a database for the environment, so there is nothing of its to remove.
+var errNoBranchMadeHere = errors.New("this checkout made no database for this environment")
+
+// accountSearcher is what a database provider offers when Destroy, given no
+// reference, looks through the whole account for the environment's branch and
+// deletes what it finds.
+type accountSearcher interface {
+	DestroySearchesAccount() bool
+}
+
+// openBranchRecord finds the oldest record in this checkout's journal of a branch of
+// envID that is not known to be gone: one it made, or one it began to make and
+// never heard back about. A journal that cannot be read answers neither, so the
+// caller says so instead of deleting on a guess.
+func (o *Orchestrator) openBranchRecord(ctx context.Context, s *session, envID string) (journal.Record, bool, error) {
+	j := s.journal
+	if j == nil && s.db != nil {
+		j = journal.New(s.db, o.opts.Clock, nil)
+	}
+	if j == nil {
+		return journal.Record{}, false, nil
+	}
+	records, err := j.All(ctx, envID)
+	if err != nil {
+		return journal.Record{}, false, fmt.Errorf("what this checkout made could not be read, so no database branch was looked for: %w", err)
+	}
+	for _, rec := range records {
+		if rec.Kind == journal.KindDatabaseBranch && rec.Provider == s.dbProv.Name() &&
+			rec.State != journal.StateCompensated {
+			return rec, true, nil
+		}
+	}
+	return journal.Record{}, false, nil
+}
+
+// mayHaveMadeBranch reports whether openBranchRecord finds one.
+func (o *Orchestrator) mayHaveMadeBranch(ctx context.Context, s *session, envID string) (bool, error) {
+	_, open, err := o.openBranchRecord(ctx, s, envID)
+	return open, err
+}
+
+// leftAlone says which branches a removal found and did not take, and reports whether
+// that is all err was: there was nothing of this checkout's to remove.
+func (o *Orchestrator) leftAlone(err error) bool {
+	var left *provider.LeftAloneError
+	if !errors.As(err, &left) {
+		return false
+	}
+	o.progress("The database branch " + strings.Join(left.Names, ", ") + " has this environment's name and was not made by this checkout, " +
+		"so it was left alone. If nobody uses it, delete it where your databases are hosted.")
+	return true
+}
+
 // destroyDatabase removes an environment's database branch by the provider's
 // own reference, from the journal, and checks afterwards where the provider can
 // that the branch is no longer listed. Destroy answers nil for "deleted" and
@@ -4356,8 +4429,25 @@ type branchChecker interface {
 // after Destroy is an error, not a removal.
 func (o *Orchestrator) destroyDatabase(ctx context.Context, s *session, envID string) error {
 	b := o.branchFor(ctx, s, envID)
+	// An environment's identifier is made from the project and the git branch, so
+	// a second run of one pull request has the same one. A run that stopped before
+	// it made a database would otherwise find the live database of the first run by
+	// that identifier, and delete it.
+	if as, ok := s.dbProv.(accountSearcher); ok && as.DestroySearchesAccount() &&
+		b.ProviderRef == "" {
+		rec, mine, err := o.openBranchRecord(ctx, s, envID)
+		if err != nil {
+			return err
+		}
+		if !mine {
+			return errNoBranchMadeHere
+		}
+		b.CreatedAt = rec.CreatedAt
+	}
 	return o.guardedDestroy(ctx, s, envID, b.ProviderRef, func(c context.Context) error {
-		if err := s.dbProv.Destroy(c, b); err != nil {
+		if err := s.dbProv.Destroy(c, b); o.leftAlone(err) {
+			return errNoBranchMadeHere
+		} else if err != nil {
 			return err
 		}
 		if chk, ok := s.dbProv.(branchChecker); ok {

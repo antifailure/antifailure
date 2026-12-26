@@ -71,9 +71,9 @@ func TestPostgres_AKeylessTableIsAddressedAsATid(t *testing.T) {
 	tp := peopleTable()
 	tp.ChunkSize = 0
 
-	require.Equal(t, `UPDATE "app"."people" SET "email" = $2 WHERE ctid = $1::tid`, d.Update(tp).SQL,
+	require.Equal(t, `UPDATE "app"."people" SET "email" = $2 WHERE tableoid = split_part($1, '/', 1)::oid AND ctid = split_part($1, '/', 2)::tid`, d.Update(tp).SQL,
 		"ctid compared as a tid is a TID scan; compared as text it was a scan of the whole table")
-	require.Equal(t, `SELECT ctid::text, "email" FROM "app"."people"`, d.SelectChunk(tp, nil).SQL)
+	require.Equal(t, `SELECT tableoid::text || '/' || ctid::text, "email" FROM "app"."people"`, d.SelectChunk(tp, nil).SQL)
 }
 
 func TestPostgres_AKeyColumnTheCatalogDidNotDescribeIsLeftUncast(t *testing.T) {

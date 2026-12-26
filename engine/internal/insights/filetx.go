@@ -40,6 +40,9 @@ type fileTx struct {
 	// self is this connection's database and login, read before the first
 	// statement.
 	self *self
+	// beforeCommit, when set, is called while the transaction still holds its
+	// locks. A file with a statement that runs alone commits more than once.
+	beforeCommit func(context.Context)
 }
 
 // declined is a statement that Antifailure would not run. That says nothing about
@@ -108,8 +111,10 @@ func (f *fileTx) one(ctx context.Context, sql string) error {
 }
 
 // major is the server's major version, or 0 when it does not say.
-func (f *fileTx) major() int {
-	v, _, _ := strings.Cut(f.conn.PgConn().ParameterStatus("server_version"), ".")
+func (f *fileTx) major() int { return serverMajor(f.conn) }
+
+func serverMajor(conn *pgx.Conn) int {
+	v, _, _ := strings.Cut(conn.PgConn().ParameterStatus("server_version"), ".")
 	n, _ := strconv.Atoi(strings.TrimSpace(v))
 	return n
 }
@@ -122,6 +127,9 @@ func (f *fileTx) commit(ctx context.Context) error {
 	f.tx = nil
 	if f.conn.PgConn().TxStatus() == 'I' {
 		return nil
+	}
+	if f.beforeCommit != nil {
+		f.beforeCommit(ctx)
 	}
 	return tx.Commit(ctx)
 }

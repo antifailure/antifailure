@@ -3,11 +3,14 @@ package env
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/events"
 	"github.com/antifailure/antifailure/engine/internal/journal"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -119,6 +122,136 @@ func TestTeardownDestroysTheBranchByItsJournalledReferenceAndChecksItIsGone(t *t
 	err = o.destroyDatabase(ctx, s, o.envID)
 	require.Error(t, err, "a branch still listed after Destroy is not a removal")
 	require.Contains(t, err.Error(), "still listed")
+}
+
+// searchingDatabase is a hosted provider that finds a branch by its environment
+// when it is given no reference, as Neon and Xata do.
+type searchingDatabase struct{ *spyDatabase }
+
+func (searchingDatabase) DestroySearchesAccount() bool { return true }
+
+// Two runs of one pull request have the same environment identifier. The second
+// one, stopped before it made a database, must not have the provider look for the
+// first one's by that identifier.
+func TestTeardownLooksThroughTheAccountOnlyForABranchThisCheckoutBegan(t *testing.T) {
+	ctx := context.Background()
+	o, s, _, _ := emptySourceFixture(t, nil)
+	spy := &spyDatabase{Database: s.dbProv}
+	s.dbProv = searchingDatabase{spy}
+
+	require.ErrorIs(t, o.destroyDatabase(ctx, s, o.envID), errNoBranchMadeHere)
+	require.Empty(t, spy.destroyed, "nothing was begun here, so another run's database may be the one it finds")
+
+	rec, err := s.journal.Intent(ctx, o.envID, spy.Name(), journal.KindDatabaseBranch, o.envID, nil)
+	require.NoError(t, err)
+	require.NoError(t, o.destroyDatabase(ctx, s, o.envID))
+	require.Len(t, spy.destroyed, 1, "a create that never reported back may have left a branch")
+
+	require.NoError(t, s.journal.Compensated(ctx, rec.ID))
+	require.ErrorIs(t, o.destroyDatabase(ctx, s, o.envID), errNoBranchMadeHere)
+	require.Len(t, spy.destroyed, 1, "that one is gone, so there is nothing left to look for")
+
+	require.NoError(t, s.db.Close())
+	err = o.destroyDatabase(ctx, s, o.envID)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, errNoBranchMadeHere, "a record that cannot be read is said, not taken for an empty one")
+	require.Len(t, spy.destroyed, 1)
+}
+
+// A create that was refused made nothing, so its record is closed; one that failed
+// any other way may have left a branch, so its record stays open.
+func TestOnlyACreateThatMadeNothingIsClosedWhenItFails(t *testing.T) {
+	for code, made := range map[aferrors.Code]bool{
+		aferrors.AFDB004: false, aferrors.AFDB006: false, aferrors.AFDB051: false, aferrors.AFMSK001: false,
+		aferrors.AFDB002: true,
+	} {
+		require.Equal(t, !made, refusedBeforeMaking(aferrors.Coded(code, "test")), code)
+	}
+	require.False(t, refusedBeforeMaking(context.DeadlineExceeded), "no answer is not a refusal")
+	require.True(t, refusedBeforeMaking(fmt.Errorf("af up: %w", &provider.NotAskedError{Err: context.DeadlineExceeded})),
+		"the branches could not be listed, so nothing was asked for")
+}
+
+// leavingDatabase finds a branch by the environment's name that is another run's.
+type leavingDatabase struct{ *spyDatabase }
+
+func (leavingDatabase) DestroySearchesAccount() bool { return true }
+
+func (d leavingDatabase) Destroy(ctx context.Context, b provider.Branch) error {
+	_ = d.spyDatabase.Destroy(ctx, b)
+	return &provider.LeftAloneError{Names: []string{"af-env-1"}}
+}
+
+// A branch that is another run's is named and is no failure, for the teardown and for
+// the replay of the journal after it, and both hand over when the record was written.
+func TestABranchOfAnotherRunIsNamedAndIsNoFailure(t *testing.T) {
+	ctx := context.Background()
+	o, s, progress, _ := emptySourceFixture(t, nil)
+	spy := &spyDatabase{Database: s.dbProv}
+	s.dbProv = leavingDatabase{spy}
+	rec, err := s.journal.Intent(ctx, o.envID, spy.Name(), journal.KindDatabaseBranch, o.envID, nil)
+	require.NoError(t, err)
+
+	require.ErrorIs(t, o.destroyDatabase(ctx, s, o.envID), errNoBranchMadeHere)
+	require.Contains(t, strings.Join(*progress, "\n"), "af-env-1")
+
+	reg := o.databaseDeleters(journal.NewRegistry(), s)
+	res, err := s.journal.Replay(ctx, o.envID, reg)
+	require.NoError(t, err)
+	require.Empty(t, res.Failed)
+	require.Len(t, spy.destroyed, 2)
+	for _, b := range spy.destroyed {
+		require.WithinDuration(t, rec.CreatedAt, b.CreatedAt, time.Second)
+	}
+}
+
+// refusingDatabase refuses every branch because the limit is reached.
+type refusingDatabase struct{ *spyDatabase }
+
+func (refusingDatabase) Branch(context.Context, string, string) (provider.Branch, error) {
+	return provider.Branch{}, aferrors.Coded(aferrors.AFDB006, "limit", "1")
+}
+
+// An af up that is refused closes the record it opened itself, and leaves the one of
+// a branch an earlier af up made: that branch is still there.
+func TestARefusedCreateLeavesTheRecordOfAnEarlierBranchOpen(t *testing.T) {
+	ctx := context.Background()
+	o, s, _, _ := emptySourceFixture(t, nil)
+	s.dbProv = refusingDatabase{&spyDatabase{Database: s.dbProv}}
+
+	_, _, _, _, err := o.branchFrom(ctx, s, "v1", "a test")
+	require.Error(t, err)
+	mine, err := o.mayHaveMadeBranch(ctx, s, o.envID)
+	require.NoError(t, err)
+	require.False(t, mine, "nothing was made, so nothing is left to look for")
+
+	rec, err := s.journal.Intent(ctx, o.envID, s.dbProv.Name(), journal.KindDatabaseBranch, o.envID, nil)
+	require.NoError(t, err)
+	require.NoError(t, s.journal.Commit(ctx, rec.ID, "br-777"))
+	_, _, _, _, err = o.branchFrom(ctx, s, "v1", "a test")
+	require.Error(t, err)
+	require.Equal(t, "br-777", o.branchFor(ctx, s, o.envID).ProviderRef, "the earlier branch is still recorded")
+}
+
+// A rolling check that was interrupted leaves its copy recorded. af down removes
+// it once; a second af down has nothing of its own left and looks for nothing.
+func TestRollingDownRemovesAnInterruptedCopyOnceAndClosesItsRecord(t *testing.T) {
+	ctx := context.Background()
+	o, s, _, _ := emptySourceFixture(t, nil)
+	spy := &spyDatabase{Database: s.dbProv}
+	s.dbProv = searchingDatabase{spy}
+	child := o.envID + rollingSuffix
+	_, err := s.journal.Intent(ctx, child, spy.Name(), journal.KindDatabaseBranch, child, nil)
+	require.NoError(t, err)
+
+	td := &Teardown{}
+	o.rollingDown(ctx, s, o.envID, td, false)
+	require.Empty(t, td.Pending)
+	require.Len(t, spy.destroyed, 1, "the recorded copy, and not the control one that was never begun")
+	require.Equal(t, child, spy.destroyed[0].EnvID)
+
+	o.rollingDown(ctx, s, o.envID, td, false)
+	require.Len(t, spy.destroyed, 1)
 }
 
 // A store's branch is found by its journalled reference too, and one store's

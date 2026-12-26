@@ -187,7 +187,11 @@ func (o *Orchestrator) databaseDeleters(reg *journal.Registry, s *session) *jour
 	}
 	destroy := journal.DeleterFunc(func(ctx context.Context, rec journal.Record) error {
 		return o.guardedDestroy(ctx, s, rec.Env, rec.ExternalID, func(c context.Context) error {
-			return s.dbProv.Destroy(c, provider.Branch{EnvID: rec.Env, ProviderRef: rec.ExternalID})
+			err := s.dbProv.Destroy(c, provider.Branch{EnvID: rec.Env, ProviderRef: rec.ExternalID, CreatedAt: rec.CreatedAt})
+			if o.leftAlone(err) {
+				return nil
+			}
+			return err
 		})
 	})
 	reg.Register(s.dbProv.Name(), journal.KindDatabaseBranch, destroy)
