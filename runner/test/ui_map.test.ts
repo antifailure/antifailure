@@ -2,6 +2,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { chromium, type Browser } from 'playwright';
+import { limitCalls } from '../src/ui/limit.ts';
 import { Watch } from '../src/ui/watch.ts';
 import { diffMaps, mapFlows, template, type FlowMap } from '../src/ui/map.ts';
 
@@ -30,7 +31,7 @@ const map = async (site: (p: string) => string | undefined): Promise<FlowMap> =>
   const { url, server } = await serve(site); servers.push(server);
   return mapFlows({
     starts: [`${url}/`], seed: 's', routes: ['/', '/orders', '/orders/[id]', '/checkout', '/team', '/admin/audit'],
-    open: async () => { const c = await browser.newContext(); const pw = await c.newPage(); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() }; },
+    open: async () => { const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() }; },
   });
 };
 before(async () => { browser = await chromium.launch(); });

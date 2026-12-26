@@ -1,6 +1,7 @@
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, type Browser } from 'playwright';
+import { limitCalls } from '../src/ui/limit.ts';
 import { looks, preview } from '../src/ui/looks.ts';
 
 let browser: Browser;
@@ -9,7 +10,7 @@ after(() => browser.close());
 const on = async (html: string, o: { touch?: boolean; head?: string; answers?: Record<string, string> } = {}): Promise<string[]> => {
   const c = await browser.newContext(o.touch ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 800 } });
   try {
-    const pw = await c.newPage();
+    const pw = await c.newPage(); limitCalls(pw);
     await c.route('http://app.test/**', (r) => { const type = o.answers?.[new URL(r.request().url()).pathname]; return type ? r.fulfill({ contentType: type, body: 'x' }) : new URL(r.request().url()).pathname === '/' ? r.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><head><title>x</title><meta name="viewport" content="width=device-width">${o.head ?? ''}</head><body style="margin:0;font:16px sans-serif">${html}</body></html>` }) : r.fulfill({ status: 404, body: '' }); });
     await pw.goto('http://app.test/');
     return [...(await looks(pw, { touch: !!o.touch })).observations, ...(await preview(pw)).observations].map((x) => { assert.equal(x.severity, 'advice'); return x.kind; });
@@ -30,7 +31,7 @@ describe('each is found, and its healthy neighbour is not', { concurrency: 6 }, 
     test(name, async () => { assert.deepEqual(await on(bad, o), [name]); assert.deepEqual(await on(fine, o), []); });
   }
   test('a word broken in the middle is a defect', async () => {
-    const c = await browser.newContext(); const pw = await c.newPage();
+    const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw);
     await pw.setContent('<div style="width:60px;overflow-wrap:anywhere;font:16px sans-serif"><button style="width:50px;padding:0 18px;font:inherit">Edit</button></div>');
     assert.deepEqual((await looks(pw, { touch: false })).observations.map((x) => [x.kind, x.severity]), [['button_wraps', 'defect']]); await c.close();
   });
