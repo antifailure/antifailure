@@ -15,8 +15,9 @@ while you deploy.
 af insights
 ```
 
-These checks also run in `af ci`, so the results reach your pull request. All of
-them are on by default.
+These checks also run in `af ci`, so the results reach your pull request.
+`af test` runs them when your change has a migration. All of them are on by
+default.
 
 To compare queries with your base branch, save a report there first:
 

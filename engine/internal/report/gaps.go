@@ -29,7 +29,13 @@ type gap struct {
 	// already says it. Both are empty when another part of the report does.
 	line    string
 	finding *Finding
+	// about is what this gap is about, as the run carries it, for Answer. line is
+	// already escaped and cut, so nothing can be read back out of it.
+	about []subject
 }
+
+// subject is one named thing with no answer, and the reason that was given.
+type subject struct{ name, reason string }
 
 type gapKind string
 
@@ -117,6 +123,7 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^the plan diff had nothing to compare: migration rehearsal is off`), "the project turned the rehearsal off"},
 	{regexp.MustCompile(`^the migrations were not rehearsed, because --no-rehearsal was given`), "the person who started the run turned it off"},
 	{regexp.MustCompile(`^code review skipped: no model key configured`), "the project has not set the review up"},
+	{regexp.MustCompile(`^the code reviewer's model returned findings that were left out: \d+ sat on a line the change did not add$`), "the review ran, and only findings on lines the change did not add were left out"},
 	{regexp.MustCompile(`^the \S+ security family was not run: this edition does not license `), "the check is not part of this edition"},
 	{regexp.MustCompile(`^Interface(?: of \S+)?: \d+ screens, `), "the inspection finished, and this is its size"},
 	// Only of the first service. Another one is opened because its code has pages, so
@@ -136,6 +143,7 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^uploaded \d+ recording\(s\) for \d+ workflow\(s\), `), "the recordings arrived, and nothing is missing"},
 	{regexp.MustCompile(`^the remaining recordings were not uploaded: `), "a recording is not a check"},
 	{regexp.MustCompile(`^the run's recordings were not uploaded: `), "a recording is not a check"},
+	{regexp.MustCompile(`^the names in .* were hidden from the model that made up answers, `), "it says what a made up answer was made without, and that answer proves nothing anyway"},
 	{regexp.MustCompile(`^the drafted manifest assumed `), "it says what the draft chose"},
 	{regexp.MustCompile(`^drafted checks, no environment will be brought up`), "the project has checks and no services"},
 	{regexp.MustCompile(`^Keys marked as made up for a test: \d+, at `), "the files were searched, and these keys were already marked"},
@@ -224,12 +232,15 @@ func couldNotLook(f Finding) bool {
 	})
 }
 
+// because is a gap with a reason and no name.
+func because(why string) []subject { return []subject{{reason: why}} }
+
 // gaps is everything this run did not check, of both kinds.
 func (r Run) gaps() []gap {
 	var out []gap
-	add := func(kind gapKind, n int, one, many, line string) {
+	add := func(kind gapKind, n int, one, many, line string, about ...subject) {
 		if n > 0 {
-			out = append(out, gap{kind: kind, n: n, one: one, many: many, line: line})
+			out = append(out, gap{kind: kind, n: n, one: one, many: many, line: line, about: about})
 		}
 	}
 	reason := func(line, why string) string {
@@ -241,17 +252,17 @@ func (r Run) gaps() []gap {
 
 	// These two are printed whole, above the list.
 	if r.Skipped != "" {
-		out = append(out, gap{kind: gapSkipped, one: "everything, because this run was refused before it started"})
+		out = append(out, gap{kind: gapSkipped, one: "everything, because this run was refused before it started", about: because(r.Skipped)})
 	}
 	if r.Stopped != "" {
-		out = append(out, gap{kind: gapStopped, one: "everything that needs the application running"})
+		out = append(out, gap{kind: gapStopped, one: "everything that needs the application running", about: because(r.Stopped)})
 	}
 	for _, u := range r.Unfinished {
 		line := prose(u.Check)
 		if u.Reason != "" {
 			line += ": " + prose(u.Reason)
 		}
-		add(gapUnfinished, 1, "check that did not finish", "checks that did not finish", line)
+		add(gapUnfinished, 1, "check that did not finish", "checks that did not finish", line, subject{u.Check, u.Reason})
 	}
 
 	missing := r.Declared - len(r.Workflows)
@@ -272,19 +283,19 @@ func (r Run) gaps() []gap {
 	for _, c := range r.Checks {
 		if v := read(c.Verdict); v != VerdictPass && v != VerdictFail {
 			add(gapCheck, 1, "check that could not be run", "checks that could not be run",
-				reason(fmt.Sprintf("Check %s could not be run.", codeSpan(c.Name)), c.Detail))
+				reason(fmt.Sprintf("Check %s could not be run.", codeSpan(c.Name)), c.Detail), subject{c.Name, c.Detail})
 		}
 	}
 	for _, i := range r.Invariants {
 		if i.Error != "" {
 			add(gapInvariant, 1, "invariant that could not be asked", "invariants that could not be asked",
 				fmt.Sprintf("Invariant %s could not be checked%s: %s The policy.unevaluated setting in antifailure.yaml decides whether this fails the check.",
-					codeSpan(i.Name), checksNote(i), prose(i.Error)))
+					codeSpan(i.Name), checksNote(i), prose(i.Error)), subject{i.Name, i.Error})
 		}
 	}
 	const underLoad = "behaviour under load"
 	if l := r.Load; l != nil && l.Unavailable != "" {
-		out = append(out, gap{kind: gapLoad, one: underLoad, line: "Load was inconclusive: " + prose(l.Unavailable)})
+		out = append(out, gap{kind: gapLoad, one: underLoad, line: "Load was inconclusive: " + prose(l.Unavailable), about: because(l.Unavailable)})
 	} else if l != nil && l.Sent == 0 {
 		out = append(out, gap{kind: gapLoad, one: underLoad, line: "Load sent no requests, so it measured nothing."})
 	}
@@ -293,17 +304,17 @@ func (r Run) gaps() []gap {
 		if r.Stopped != "" {
 			line = ""
 		}
-		out = append(out, gap{kind: gapExploration, one: "all of the exploration", line: line})
+		out = append(out, gap{kind: gapExploration, one: "all of the exploration", line: line, about: because(r.Exploration.Unavailable)})
 	}
 	if v := r.Verification; v != nil && v.Unavailable != "" {
 		out = append(out, gap{kind: gapMasking, one: "whether the data is masked",
-			line: "Masking was not checked on this branch: " + prose(v.Unavailable)})
+			line: "Masking was not checked on this branch: " + prose(v.Unavailable), about: because(v.Unavailable)})
 	}
 
 	findings := append(r.findingsAt(LevelFail, true), r.findingsAt(LevelWarn, true)...)
 	if c := r.Chaos; c != nil {
 		if c.Skipped != "" {
-			out = append(out, gap{kind: gapChaos, one: "recovery from a fault", line: "No fault was injected: " + prose(c.Skipped)})
+			out = append(out, gap{kind: gapChaos, one: "recovery from a fault", line: "No fault was injected: " + prose(c.Skipped), about: because(c.Skipped)})
 		}
 		for _, f := range c.Faults {
 			told := slices.ContainsFunc(findings, func(x Finding) bool { return x.Where == f.Name })
@@ -311,14 +322,14 @@ func (r Run) gaps() []gap {
 				continue
 			}
 			add(gapFault, 1, "fault that did not finish", "faults that did not finish",
-				reason(fmt.Sprintf("Fault %s did not finish.", codeSpan(f.Name)), f.Error))
+				reason(fmt.Sprintf("Fault %s did not finish.", codeSpan(f.Name)), f.Error), subject{f.Name, f.Error})
 		}
 	}
 	for _, f := range findings {
 		// These two count things that are already in the list, one by one.
 		repeats := (f.Rule == "unevaluated" || f.Rule == "workflows_unverified") &&
 			slices.ContainsFunc(out, func(g gap) bool { return !g.expected() && g.one != "" })
-		g := gap{kind: gapFinding, finding: &f}
+		g := gap{kind: gapFinding, finding: &f, about: []subject{{f.Rule, strings.TrimSpace(f.Title + " " + f.Detail)}}}
 		// A project that set the rule to fail has said that it is not normal.
 		if f.Rule == "chaos.integrity.checksums_off" && f.Level == LevelWarn {
 			// Counted with the warnings, where it is listed.
@@ -338,7 +349,7 @@ func (r Run) gaps() []gap {
 	for _, note := range r.allNotes() {
 		kind := noteKind(note)
 		if kind == gapNote {
-			add(kind, 1, "other check that did not run", "other checks that did not run", prose(plainNote(note)))
+			add(kind, 1, "other check that did not run", "other checks that did not run", prose(plainNote(note)), subject{reason: note})
 		} else {
 			add(kind, 1, "normal limit", "normal limits", prose(plainNote(note)))
 		}
@@ -371,6 +382,7 @@ func (r Run) allNotes() []string {
 func (r Run) unfinishedWorkflows() []gap {
 	type reason struct{ said, detail string }
 	names := map[reason][]string{}
+	about := map[reason][]subject{}
 	var order []reason
 	for _, w := range r.Workflows {
 		var said string
@@ -387,6 +399,7 @@ func (r Run) unfinishedWorkflows() []gap {
 			order = append(order, k)
 		}
 		names[k] = append(names[k], codeSpan(w.Name))
+		about[k] = append(about[k], subject{w.Name, w.Detail})
 	}
 	out := make([]gap, 0, len(order))
 	for _, k := range order {
@@ -406,7 +419,7 @@ func (r Run) unfinishedWorkflows() []gap {
 		} else {
 			line += "."
 		}
-		out = append(out, gap{kind: gapWorkflow, n: n, line: line,
+		out = append(out, gap{kind: gapWorkflow, n: n, line: line, about: about[k],
 			one: "workflow that did not reach an answer", many: "workflows that did not reach an answer"})
 	}
 	return out

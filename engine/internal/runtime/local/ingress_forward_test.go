@@ -19,9 +19,10 @@ import (
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
 
-func TestIngressCommand_RelaysTheServicesPortToItsName(t *testing.T) {
-	got := ingressCommand(provider.ServiceSpec{Name: "web", Port: 8000})
-	require.Equal(t, []string{"-forward-listen", ":8000", "-forward-to", "web:8000"}, got)
+func TestIngressCommand_RelaysTheServicesPortToItsNameInsideTheEnvironment(t *testing.T) {
+	got := ingressCommand(provider.ServiceSpec{Name: "web", Port: 8000}, "10.89.0.0/24")
+	require.Equal(t, []string{"-forward-listen", ":8000", "-forward-to", "web:8000",
+		"-forward-within", "10.89.0.0/24"}, got)
 }
 
 // sidecarFlags is every flag name the carried sidecar's main declares.
@@ -64,7 +65,7 @@ func sidecarFlags(t *testing.T) map[string]bool {
 func TestIngressCommand_NamesOnlyFlagsTheCarriedSidecarDeclares(t *testing.T) {
 	declared := sidecarFlags(t)
 	named := 0
-	for _, arg := range ingressCommand(provider.ServiceSpec{Name: "web", Port: 8000}) {
+	for _, arg := range ingressCommand(provider.ServiceSpec{Name: "web", Port: 8000}, "10.89.0.0/24") {
 		if !strings.HasPrefix(arg, "-") {
 			continue
 		}
@@ -73,5 +74,5 @@ func TestIngressCommand_NamesOnlyFlagsTheCarriedSidecarDeclares(t *testing.T) {
 			"the forwarder is started with %s and the sidecar it runs declares no such flag, so every "+
 				"published port would fail to start", arg)
 	}
-	require.Equal(t, 2, named, "the forwarder's command line named no flags to check")
+	require.Equal(t, 3, named, "the forwarder's command line named no flags to check")
 }

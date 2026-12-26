@@ -4,6 +4,7 @@ import { createServer, type Server } from 'node:http';
 import { chromium, type Browser } from 'playwright';
 import { Watch } from '../src/ui/watch.ts';
 import { mapFlows, type FlowMap, type FlowState, type Transition } from '../src/ui/map.ts';
+import { answerWithin, limitCalls } from '../src/ui/limit.ts';
 import { changedStates, endlessWalks, everyWalk, takeWalks, walkName } from '../src/ui/walks.ts';
 
 const state = (id: string): FlowState => ({ id, place: `/${id}`, url: `http://x/${id}`, title: id, path: [], start: 'http://x/a' });
@@ -47,6 +48,10 @@ test('a place that reads what the change writes is visited sooner', () => {
 });
 
 let browser: Browser; let server: Server; let url = '';
+// Opened with the limits the inspection has. Without them a page that never answers
+// holds this file, and with it the whole job on Windows, until somebody cancels it.
+const open = async () => { const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); return { pw, watch: await Watch.attach(c, pw), close: () => answerWithin('closing', 30_000, c.close()) }; };
+const LONG = { timeout: 300_000 };
 before(async () => {
   const html = (b: string) => `<!doctype html><html lang="en"><body>${b}</body></html>`;
   // Inviting works. Orders works. Orders after an invite does not, because the
@@ -62,10 +67,9 @@ before(async () => {
   url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   browser = await chromium.launch();
 });
-after(async () => { await browser.close(); server.closeAllConnections(); server.close(); });
+after(async () => { await answerWithin('closing the browser', 60_000, browser.close()); server.closeAllConnections(); server.close(); });
 
-test('a change that works and breaks something three steps away', async () => {
-  const open = async () => { const c = await browser.newContext(); const pw = await c.newPage(); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() }; };
+test('a change that works and breaks something three steps away', LONG, async () => {
   const run = async (base: string) => {
     const map = await mapFlows({ open, starts: [`${url}${base}/`], seed: 's' });
     return takeWalks({ open, map, changed: [`${base}/team`], seed: 's', known: new Set(), maxMs: 100_000, maxWalks: 24 });
@@ -78,3 +82,32 @@ test('a change that works and breaks something three steps away', async () => {
   assert.equal(good.walks, 24); assert.equal(good.ended, 'budget');
   assert.ok(good.unseen > 0 && good.unseen <= 1);
 });
+
+// A list where one row failed long ago, and a link on it that leads to another page.
+// Once the map is made, the link does what the case says instead.
+for (const [what, press, times, found, again] of [
+  ['did nothing, beside a failure that was there before', '', Infinity, 0, false],
+  ['failed once and led there the second time', "said.textContent='Could not open it.'", 1, 0, true],
+  ['fails every time', "said.textContent='Could not open it.'", Infinity, 1, false],
+] as const) {
+  test(`a link that ${what} is ${found ? '' : 'not '}reported`, LONG, async () => {
+    let left = 0;
+    const app = createServer((q, r) => {
+      r.writeHead(200, { 'content-type': 'text/html' });
+      const page = (b: string) => r.end(`<!doctype html><html lang="en"><body>${b}</body></html>`);
+      if (q.url === '/list') page(`<h1>List</h1><p>Run 3: could not finish</p><a href="/load"${left-- > 0 ? ` onclick="event.preventDefault();${press}"` : ''}>Load</a><p id="said"></p>`);
+      else page(q.url === '/load' ? '<h1>Load</h1><p>All good</p>' : '<h1>Home</h1><a href="/list">List</a>');
+    });
+    await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok));
+    const at = `http://127.0.0.1:${(app.address() as { port: number }).port}`;
+    try {
+      const map = await mapFlows({ open, starts: [`${at}/`], seed: 's' });
+      left = times;
+      const r = await takeWalks({ open, map, changed: ['/list'], seed: 's', known: new Set(), maxMs: 60_000, maxWalks: 1 });
+      assert.equal(r.walks, 1); assert.ok(left < times || times === Infinity, 'the link was never pressed in that state');
+      assert.equal(r.observations.filter((f) => f.kind === 'breaks_after').length, found, JSON.stringify(r));
+      assert.equal(/could the second/.test(r.missing.join()), again, r.missing.join());
+      assert.doesNotMatch(r.missing.join(), /could not be followed/);
+    } finally { app.closeAllConnections(); app.close(); }
+  });
+}

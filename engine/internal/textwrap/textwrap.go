@@ -83,12 +83,24 @@ func wrapOne(s string, indent, width int) string {
 	if avail < minAvail {
 		avail = minAvail
 	}
+	return strings.Join(Lines(s, avail), "\n"+strings.Repeat(" ", indent))
+}
+
+// Lines breaks s into lines of at most width cells, with no indent and no
+// floor under the width, for a caller that places each line itself: a table
+// cell wrapped inside its own column, where the column, not the terminal,
+// decides the measure.
+//
+// The word and quoted command rules are Wrap's. A token wider than width gets
+// a line of its own and overhangs rather than being cut; a caller that cannot
+// let a line overhang sizes width from Longest first.
+func Lines(s string, width int) []string {
 	words := tokens(s)
 	if len(words) == 0 {
-		return ""
+		return nil
 	}
+	var out []string
 	var b strings.Builder
-	pad := strings.Repeat(" ", indent)
 	line := 0
 	for i, w := range words {
 		n := Cells(w)
@@ -96,18 +108,30 @@ func wrapOne(s string, indent, width int) string {
 		case i == 0:
 			b.WriteString(w)
 			line = n
-		case line+1+n <= avail:
+		case line+1+n <= width:
 			b.WriteByte(' ')
 			b.WriteString(w)
 			line += 1 + n
 		default:
-			b.WriteByte('\n')
-			b.WriteString(pad)
+			out = append(out, b.String())
+			b.Reset()
 			b.WriteString(w)
 			line = n
 		}
 	}
-	return b.String()
+	return append(out, b.String())
+}
+
+// Longest is the width of the widest unit Lines will not break, which is the
+// narrowest width s can be wrapped to without a line overhanging it.
+func Longest(s string) int {
+	widest := 0
+	for _, w := range tokens(s) {
+		if n := Cells(w); n > widest {
+			widest = n
+		}
+	}
+	return widest
 }
 
 // Cells is the display width of a string, ignoring the escape sequences that

@@ -15,20 +15,63 @@ export type Watched = OpenedPage & { readonly watch: Watch };
 
 /** Posted is one request that asks the server to do something again. PUT and
  *  DELETE are left out: sending either twice is the same as sending it once. */
-export interface Posted { readonly method: string; readonly path: string; readonly body: string; readonly key: string; readonly began: number; ended?: number }
+export interface Posted { readonly method: string; readonly path: string; readonly body: string; readonly key: string; readonly began: number; ended?: number;
+  /** created is true when the answer said that something was made. */
+  created?: boolean;
+  /** names is what the answer calls the thing: its address or its id. */
+  names?: string }
+/** changes is whether a request may change something. A question asked by POST is
+ *  known by what it says, where that can be told. */
+export function changes(r: Pick<Request, 'method' | 'postData'>): boolean {
+  if (/^(?:GET|HEAD|OPTIONS)$/.test(r.method())) return false;
+  try {
+    const body = JSON.parse(r.postData() ?? '') as unknown; const all = Array.isArray(body) ? body : [body];
+    if (all.length > 0 && all.every((b) => typeof (b as { query?: unknown } | null)?.query === 'string' && /^[\s{]|^(?:query|fragment)\b/.test((b as { query: string }).query) && !/\bmutation\b/.test((b as { query: string }).query))) return false;
+  } catch { /* Not a question anybody can read. */ }
+  return true;
+}
+
 export function posted(r: Request): Posted | undefined {
-  if (!/^(?:POST|PATCH)$/.test(r.method())) return undefined;
+  if (!/^(?:POST|PATCH)$/.test(r.method()) || !changes(r)) return undefined;
   return { method: r.method(), path: new URL(r.url()).pathname, body: r.postData() ?? '', key: r.headers()['idempotency-key'] ?? '', began: Date.now() };
 }
 /** trackPosts notes when each one began and ended, because the same order sent
  *  after the first was answered is a second order somebody asked for. */
-export function trackPosts(pw: PWPage): { sent: Posted[] } {
-  const box: { sent: Posted[] } = { sent: [] };
+export interface Posts { sent: Posted[]; readonly reading: Set<Promise<void>> }
+export function trackPosts(pw: PWPage): Posts {
+  const box: Posts = { sent: [], reading: new Set() };
   const by = new WeakMap<Request, Posted>();
   pw.on('request', (r) => { const p = posted(r); if (p) { by.set(r, p); box.sent.push(p); } });
   const over = (r: Request) => { const p = by.get(r); if (p) p.ended = Date.now(); };
   pw.on('requestfinished', over); pw.on('requestfailed', over);
+  pw.on('response', (r) => {
+    const p = by.get(r.request()); if (!p) return;
+    const to = r.headers()['location']; p.created = r.status() === 201 || (to !== undefined && r.ok());
+    if (to !== undefined) p.names = to;
+    const read = r.json().then((body: unknown) => { const id = idIn(body); if (id !== undefined) p.names ??= id; }, () => undefined);
+    box.reading.add(read); void read.finally(() => box.reading.delete(read));
+  });
   return box;
+}
+/** idIn is the id of the thing an answer is about, on the answer itself or on the
+ *  one thing in it. An id deeper down belongs to something that was only listed. */
+function idIn(body: unknown): string | undefined {
+  const own = (o: unknown) => { const id = o && typeof o === 'object' && !Array.isArray(o) ? (o as Record<string, unknown>)['id'] ?? (o as Record<string, unknown>)['uuid'] : undefined; return typeof id === 'string' || typeof id === 'number' ? String(id) : undefined; };
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return undefined;
+  const inside = Object.values(body); return own(body) ?? (inside.length === 1 ? own(inside[0]) : undefined);
+}
+
+/** sentTwice is what one control sent twice, for every check that presses twice.
+ *  A tab may ask the same question again and nothing has happened, so for a tab
+ *  it counts only when the answers show that something was made. */
+export async function sentTwice(posts: Posts, as: Control['role']): Promise<ReturnType<typeof repeated>> {
+  const hit = repeated(posts.sent);
+  if (!hit || as !== 'tab') return hit;
+  const same = posts.sent.filter((p) => p.method === hit.request.method && p.path === hit.request.path && meant(p.body) === meant(hit.request.body));
+  // A slow server answers the second one late, and what it says decides.
+  for (const until = Date.now() + 8_000; same.some((p) => p.ended === undefined) && Date.now() < until;) await new Promise((r) => setTimeout(r, 50));
+  await Promise.race([Promise.all(posts.reading), new Promise((r) => setTimeout(r, 1_000))]);
+  return same.some((p) => p.created) || new Set(same.flatMap((p) => p.names ?? [])).size > 1 ? hit : undefined;
 }
 const KEYED = /"(?:idempotency[_-]?key|request[_-]?id|client[_-]?(?:request|mutation)?[_-]?id|nonce|key)"\s*:\s*"[\w-]{8,}"/i;
 /** meant is a body without what is made up afresh each time it is sent. */
@@ -203,7 +246,7 @@ export async function sweep(o: SweepRun): Promise<Reading> {
         if (field && await field.count() === 0) return false;
         for (let i = 0; i < 2; i++) { if (field) await field.press('Enter', { timeout: 2_000 }); else await pw.mouse.click(box.x + box.width / 2, box.y + box.height / 2); if (i === 0) await pw.waitForTimeout(60); }
         await pw.waitForTimeout(1_200);
-        const hit = repeated(posts.sent);
+        const hit = await sentTwice(posts, c.as);
         if (hit) observations.push(doubleSubmit(o.url, c.name, hit, how));
         return !!hit;
       })) break;
