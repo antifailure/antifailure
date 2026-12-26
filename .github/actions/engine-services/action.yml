@@ -143,7 +143,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        docker run -d --name af-cp-test -p 15432:5432 \
+        tools/ci/docker-run.sh -d --name af-cp-test -p 15432:5432 \
           -e POSTGRES_PASSWORD=test -e POSTGRES_DB=antifailure postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73 \
           -c shared_preload_libraries=pg_stat_statements \
           -c pg_stat_statements.track=all
@@ -187,7 +187,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        docker run -d --name af-cp-target -p 15433:5432 \
+        tools/ci/docker-run.sh -d --name af-cp-target -p 15433:5432 \
           -e POSTGRES_PASSWORD=test -e POSTGRES_DB=antifailure postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
         ready=0
         for _ in $(seq 1 90); do
@@ -215,7 +215,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        docker run -d --name af-supabase-fixture -p 15434:5432 \
+        tools/ci/docker-run.sh -d --name af-supabase-fixture -p 15434:5432 \
           -e POSTGRES_USER=supabase_admin -e POSTGRES_PASSWORD=test -e POSTGRES_DB=postgres postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
         ready=0
         for _ in $(seq 1 90); do
@@ -395,11 +395,11 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        docker run -d --name af-minio -p 19000:9000 \
+        tools/ci/docker-run.sh -d --name af-minio -p 19000:9000 \
           -e MINIO_ROOT_USER=aftestaccess -e MINIO_ROOT_PASSWORD=aftestsecret123 \
           ghcr.io/antifailure/minio:2025.7.23-debian-12-r5@sha256:6dabb4a2088c9a79908de3bc05f4586c23ad2182c8908e7e3acbf61c1467fb20 \
           server /bitnami/minio/data
-        docker run -d --name af-azurite -p 11000:10000 \
+        tools/ci/docker-run.sh -d --name af-azurite -p 11000:10000 \
           mcr.microsoft.com/azure-storage/azurite:3.37.0@sha256:830430c1da1a2d537e08f3e6764dd1f5ae00cf0346bcaf625b968ec3f0971fd5 \
           azurite-blob --blobHost 0.0.0.0
         # NO TAG IN FRONT OF THIS ONE, which breaks the form the other two
@@ -410,7 +410,7 @@ runs:
         # have made the repository run TWO fake-gcs-servers, which is exactly
         # what TestEveryPinnedImageAgreesOnOneDigest refuses. One image, one
         # digest, across all four sites.
-        docker run -d --name af-fakegcs -p 14453:4443 \
+        tools/ci/docker-run.sh -d --name af-fakegcs -p 14453:4443 \
           fsouza/fake-gcs-server@sha256:797ce226d62f947c009dc40246b30cfb456b8473d8241407f9d6f2c04e4d69ef \
           -scheme http -backend memory
         # No `-f` on any of these. The wait is for a RESPONSE and not for a

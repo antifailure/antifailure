@@ -222,6 +222,7 @@ func TestNeitherTheEngineNorTheRunnerReadsTheWebsite(t *testing.T) {
 	t.Parallel()
 	explained := map[string]string{
 		"engine/internal/build/context_test.go":        "names of files that the test makes itself",
+		"engine/internal/cli/check_live_test.go":       "a folder inside a container",
 		"engine/internal/coverage/service_test.go":     "a service in a project that the test makes itself",
 		"engine/internal/env/browsergate_live_test.go": "a folder inside a container",
 		"engine/internal/uiinspect/apps_test.go":       "a service in a project that the test makes itself",
