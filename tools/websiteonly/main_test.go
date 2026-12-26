@@ -221,7 +221,10 @@ func TestTheAnswerIsTheOnlyWordOnStdout(t *testing.T) {
 func TestNeitherTheEngineNorTheRunnerReadsTheWebsite(t *testing.T) {
 	t.Parallel()
 	explained := map[string]string{
-		"engine/internal/build/context_test.go": "names of files that the test makes itself",
+		"engine/internal/build/context_test.go":        "names of files that the test makes itself",
+		"engine/internal/coverage/service_test.go":     "a service in a project that the test makes itself",
+		"engine/internal/env/browsergate_live_test.go": "a folder inside a container",
+		"engine/internal/uiinspect/apps_test.go":       "a service in a project that the test makes itself",
 	}
 	root := filepath.Join("..", "..")
 	names := regexp.MustCompile("[\"'`/]www[/\"'`]")
@@ -271,7 +274,9 @@ func TestNeitherTheEngineNorTheRunnerReadsTheWebsite(t *testing.T) {
 		want = append(want, f)
 	}
 	sort.Strings(got)
-	require.Equal(t, want, got, "a test left out of a website change may read the website")
+	sort.Strings(want)
+	require.Equal(t, want, got, "A pull request that changes only the website skips these tests, so none may read "+
+		"a file under www/. If a new one only makes a folder of that name itself, say so in explained above.")
 }
 
 // The script that decides a required check, over every result a job can have.
