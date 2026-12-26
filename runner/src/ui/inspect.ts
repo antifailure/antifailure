@@ -30,7 +30,7 @@ import { UI_KINDS, type Condition, type OpenOptions, type Reading, type UIFindin
 import { changedStates, knownKey, takeWalks, type WalkReport } from './walks.ts';
 import { duringOutage, outageOver } from './outage.ts';
 import { Watch } from './watch.ts';
-import { answerWithin, limitCalls, PageSilent, silences } from './limit.ts';
+import { answerWithin, limitCalls, PageSilent, silences, whileItLasts } from './limit.ts';
 
 export const VIEWPORTS: readonly Viewport[] = [
   { name: 'phone', width: 390, height: 844, mobile: true },
@@ -114,7 +114,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     };
     const elsewhere = (route: Route, onward: () => Promise<void>) => {
       const r = route.request();
-      if (r.isNavigationRequest() && r.frame().parentFrame() === null) return route.fulfill({ contentType: 'text/html', body: ELSEWHERE });
+      if (leadsAway(r)) return route.fulfill({ contentType: 'text/html', body: ELSEWHERE });
       return /^(?:GET|HEAD|OPTIONS)$/.test(r.method()) ? onward() : route.abort('blockedbyclient');
     };
     // The rule above is asked once for each request, and a redirect is not a new
@@ -177,11 +177,11 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
       });
       // The browser's own patience is half a minute for anything that is not
       // there, which is most of a budget spent on one missing field.
-      await context.route((u) => !ours(u), (route) => elsewhere(route, () => route.fallback()));
+      await context.route((u) => !ours(u), whileItLasts((route) => elsewhere(route, () => route.fallback())));
       // A window the page opens asks before anything can be attached to it. Its
       // first request is made here, and a hop that leads to somebody else is not
       // taken.
-      await context.route((u) => ours(u), async (route) => {
+      await context.route((u) => ours(u), whileItLasts(async (route) => {
         const r = route.request();
         if (!r.isNavigationRequest()) return route.fallback();
         try { r.frame(); return await route.fallback(); } catch { /* A window that is not there yet. */ }
@@ -192,7 +192,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
         const next = new URL(to, r.url());
         // Asked for afresh, which brings it through here again.
         return route.fulfill({ contentType: 'text/html', body: ours(next) ? `<!doctype html><script>location.replace(${JSON.stringify(next.href).replaceAll('<', '\\u003c')})</script>` : ELSEWHERE });
-      });
+      }));
       watchRefusals(context, lacks);
       await context.routeWebSocket((u) => !ours(u), (ws) => ws.close());
       context.setDefaultTimeout(5_000); context.setDefaultNavigationTimeout(30_000);
@@ -386,6 +386,12 @@ interface Paused {
 }
 
 export { sameHouse };
+/** leadsAway is a request that opens a page, and not a frame in one. A window's first
+ *  request has no frame yet, and asking for it is an error that ended the inspection. */
+export function leadsAway(r: Request): boolean {
+  if (!r.isNavigationRequest()) return false;
+  try { return r.frame().parentFrame() === null; } catch { return true; }
+}
 const ELSEWHERE = '<!doctype html><title>Another site</title><p>This is somebody else, and was not opened.</p>';
 
 /** within gives a check until a moment and no longer. What it left open is closed

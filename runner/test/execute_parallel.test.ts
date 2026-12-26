@@ -69,7 +69,9 @@ class FakeSession implements SessionLike {
   async close(name: string): Promise<Evidence> {
     this.closedAs.push(name);
     this.#events.push(`end:${this.agent}`);
-    return { console: [], failed: [], dom: [], responses: [] };
+    // Named after the attempt, the way a real session names its trace, so a
+    // result says which attempt its evidence came from.
+    return { trace: `${name}.trace.zip`, console: [], failed: [], dom: [], responses: [] };
   }
 }
 
@@ -342,11 +344,13 @@ test('a workflow that fails once and passes on retry is flaky, while its concurr
   ], {
     delayMs: 3, concurrency: 2,
     text: (agent, nth) => (agent === 'retried' && nth === 1 ? 'Nothing yet.' : 'Welcome aboard.'),
-    planner: new ScriptedPlanner({ retried: 8, steady: 20 }, (name, call, snapshot) => (
-      name === 'retried' && call === 1
-        ? { kind: 'stuck', why: 'nothing moved the flow on' }
-        : { kind: 'done', why: snapshot.title }
-    )),
+    // The first attempt presses a control before it gives up, so its steps are
+    // not the second attempt's and a reproduction shows which one it holds.
+    planner: new ScriptedPlanner({ retried: 8, steady: 20 }, (name, call, snapshot) => {
+      if (name === 'retried' && call === 1) return { kind: 'click', control: /Start/, why: 'begin' };
+      if (name === 'retried' && call === 2) return { kind: 'stuck', why: 'nothing moved the flow on' };
+      return { kind: 'done', why: snapshot.title };
+    }),
   });
   try {
     const results = await run(job);
@@ -355,6 +359,17 @@ test('a workflow that fails once and passes on retry is flaky, while its concurr
     assert.equal(retried?.outcome.verdict, 'flaky', 'a retry that passed is flaky, not a pass');
     assert.equal(steady?.outcome.verdict, 'pass', 'the neighbour is judged on its own attempts');
     assert.ok(overlapping(h.events, 'retried', 'steady'), `they ran at the same time: ${h.events.join(' ')}`);
+    // A flaky result says what went wrong on the attempt that failed, and its
+    // steps and trace are that attempt's. The retry that passed shows nothing a
+    // reader can act on.
+    assert.equal(retried?.outcome.cause, 'expectation-not-met', 'the cause is the failing attempt\'s');
+    assert.match(retried?.outcome.detail ?? '', /Attempt 1 failed: .*Welcome/,
+      'the detail quotes what the failing attempt saw');
+    assert.ok(retried?.outcome.reproduction.some((s) => s.includes('Press Start')),
+      `the reproduction is the failing attempt's: ${retried?.outcome.reproduction.join(' | ')}`);
+    assert.ok(retried?.steps.some((s) => s.startsWith('Press Start')), 'the steps are the failing attempt\'s');
+    assert.equal(retried?.evidence.trace, 'retried-1.trace.zip', 'the trace is the failing attempt\'s');
+    assert.equal(steady?.evidence.trace, 'steady-1.trace.zip', 'a pass keeps its own trace');
   } finally {
     rmSync(artifacts, { recursive: true, force: true });
   }

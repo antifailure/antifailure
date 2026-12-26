@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -103,21 +104,144 @@ func Acquire(path string, c clock.Clock, command string) (*Lock, error) {
 			}
 			return nil, heldBy(holder)
 		}
-		if readErr != nil {
-			// A truncated or unreadable lock file can only come from a crash,
-			// because publish never lets the name exist before its contents do.
-			// Refusing forever because of one would need a manual delete that
-			// no error message can make obvious, so it is treated as stale.
-			if rmErr := os.Remove(path); rmErr != nil && !os.IsNotExist(rmErr) && !transient(rmErr) {
+		if rmErr := reclaim(path); rmErr != nil {
+			if readErr != nil {
+				// A truncated or unreadable lock file can only come from a
+				// crash, because publish never lets the name exist before its
+				// contents do. Refusing forever because of one would need a
+				// manual delete that no error message can make obvious, so it
+				// is treated as stale.
 				return nil, fmt.Errorf("lock: reclaim an unreadable lock at %s: %w", path, rmErr)
 			}
-		} else if rmErr := os.Remove(path); rmErr != nil && !os.IsNotExist(rmErr) && !transient(rmErr) {
 			return nil, fmt.Errorf("lock: reclaim the stale lock at %s: %w", path, rmErr)
 		}
 		reclaimed = true
 		reclaims++
 	}
 }
+
+// reclaim removes the lock at path if nobody holds it, and leaves it where it
+// is if somebody does.
+//
+// Judging a lock stale and removing it are two steps, and the lock could
+// change hands between them. Two commands started together on a branch whose
+// last run had been killed both read the dead owner. The first removed the
+// file and published its own. The second then removed what it still took for
+// the dead owner's file, which by then was the first one's, and published
+// too: both held the branch, which is the one thing this package is for. An
+// expiry sweep and an af up meeting on a killed run's lock is the same race,
+// and it ends with the sweep removing a network the other is still placing
+// containers on.
+//
+// So the two steps are taken together. A file beside the lock is locked
+// through the operating system for as long as they take, and the lock is read
+// again once that is held, so a reclaim that had to wait for another finds
+// either no lock or the winner's and removes neither. Nothing else removes a
+// lock its owner is not alive to release, which is why what is read under the
+// guard is still what is there at the remove.
+//
+// The guard is not a second lock that can be left behind held: the operating
+// system lets go of it when the process holding it dies. The file itself
+// stays, empty, because removing it would bring back the same race one level
+// down, on the guard.
+func reclaim(path string) error {
+	release := holdReclaim(path + ".reclaim")
+	defer release()
+
+	holder, err := read(path)
+	if os.IsNotExist(err) || transient(err) || (err == nil && Alive(holder)) {
+		return nil
+	}
+	atReclaim(reclaimRemoving)
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) && !transient(err) {
+		return err
+	}
+	return nil
+}
+
+// holdReclaim takes the guard reclaim works under and returns what lets it go.
+//
+// It asks rather than waits, inside settleWithin, because Acquire has always
+// answered at once and a guard that could be waited on for ever would be a
+// way for it to hang: a holder stopped by a debugger, or a network filesystem
+// whose lock service is not answering. A guard that cannot be had in that
+// time, or at all on a filesystem with no locks, leaves the reclaim to go
+// ahead without one, which is what every reclaim did before.
+//
+// Reclaims inside this process are kept apart by a mutex first, and the
+// operating system's lock is taken after it. Not every filesystem gives that
+// lock to the open file: Linux serves flock on NFS with a record lock, which
+// belongs to the process, so a second reclaim from the same process would get
+// it at once. The mutex keeps two goroutines apart wherever the state
+// directory is.
+func holdReclaim(guard string) func() {
+	waiting := newSettle()
+	mu := reclaimMutex(guard)
+	for !mu.TryLock() {
+		atReclaim(reclaimWaiting)
+		if !waiting.wait() {
+			return func() {}
+		}
+	}
+	f, err := os.OpenFile(guard, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // the path is inside our own state directory
+	if err != nil {
+		mu.Unlock()
+		return func() {}
+	}
+	for {
+		held, err := osGuard(f)
+		if held {
+			return func() {
+				releaseGuard(f)
+				_ = f.Close()
+				mu.Unlock()
+			}
+		}
+		if err != nil {
+			_ = f.Close()
+			mu.Unlock()
+			return func() {}
+		}
+		atReclaim(reclaimWaiting)
+		if !waiting.wait() {
+			_ = f.Close()
+			mu.Unlock()
+			return func() {}
+		}
+	}
+}
+
+// reclaimMutexes holds one mutex for each guard a reclaim in this process has
+// used. There is one guard per branch, so the set stays as small as the number
+// of branches this process has worked on.
+var reclaimMutexes sync.Map
+
+func reclaimMutex(guard string) *sync.Mutex {
+	m, _ := reclaimMutexes.LoadOrStore(guard, new(sync.Mutex))
+	return m.(*sync.Mutex)
+}
+
+// osGuard is tryGuard, and a test replaces it with a lock that, as a record
+// lock does, gives way to every caller in this process.
+var osGuard = tryGuard
+
+// reclaimStage is a moment in a reclaim that its test has to be able to see.
+type reclaimStage int
+
+const (
+	// reclaimWaiting: another reclaim has the guard and this one is waiting
+	// for it.
+	reclaimWaiting reclaimStage = iota
+	// reclaimRemoving: the lock has been judged stale under the guard and is
+	// about to be removed.
+	reclaimRemoving
+)
+
+// atReclaim does nothing. The reclaim race is between one reclaim's last look
+// and its remove, and a second reclaim arriving in between; the test replaces
+// this to hold the first one there and to learn that the second is waiting,
+// so that the overlap is arranged on every run instead of being hoped for.
+var atReclaim = func(reclaimStage) {}
 
 // settleWithin is how long Acquire and Release keep looking at a lock that is
 // part way through being let go: released between an attempt and a look, or,

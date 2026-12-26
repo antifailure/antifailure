@@ -477,9 +477,16 @@ exercised, not a finding that the untouched parts are correct.
 
 ## Errors
 
-` + "`" + `AF-DET-010` + "`" + ` is the common one, and it is almost always a shallow checkout: a
-job cloned one commit deep shares no history with its base branch, so there is
-no merge base to diff against. ` + "`" + `fetch-depth: 0` + "`" + ` fixes it.
+` + "`" + `AF-DET-010` + "`" + ` is the common one. In CI it is almost always a shallow checkout:
+a job cloned one commit deep shares no history with its base branch, so there
+is no merge base to diff against. ` + "`" + `fetch-depth: 0` + "`" + ` fixes it. On your own
+machine it usually means the trunk is not called ` + "`" + `main` + "`" + ` or ` + "`" + `master` + "`" + `. The error
+lists the branches the checkout has, and ` + "`" + `af change --base develop` + "`" + ` measures
+against the one you name.
+
+` + "`" + `AF-DET-012` + "`" + ` means the command ran in a directory that is not inside a Git
+repository. Run it from the checkout, or pass a diff you already have with
+` + "`" + `--diff` + "`" + `.
 
 ` + "`" + `AF-DET-011` + "`" + ` means the file passed to ` + "`" + `--diff` + "`" + ` is not git's unified format.
 Produce it with ` + "`" + `git diff --unified=0 base...head` + "`" + `.
@@ -1202,22 +1209,39 @@ dialog.
 Each refusal is listed, so an unexplored corner reads as unexplored rather
 than as clean.
 
+## It stays inside the application
+
+The application is the host an exploration was pointed at, the names under that
+host, and its other services when the environment runs on this machine. When a
+link, a form or a redirect leads anywhere else, the exploration goes back. It
+does not read, type into or press anything there, and it lists the site the link
+leads to.
+
+The [egress rules](/docs/concepts/egress) decide whether the other site is
+contacted at all. Without a rule for it, the request is refused before it
+arrives. A sign in on another site needs a rule for that site, and without one
+the exploration is ` + "`" + `blocked` + "`" + ` and names the rule to add.
+
+A page that did not get a script, a style or data from another site is listed as
+not judged, because it may not work without it. A script that only measures
+visits does not count.
+
 ## The taxonomy
 
 Seven kinds. Every one is decided from something the runner measured, which is
 why there is no "confusion" and no "frustration" here: the runner can see a
-control that did nothing and a page it came back to twice, and it cannot see a
-person's patience.
+control that did nothing and steps that lead round in a circle, and it cannot
+see a person's patience.
 
 | Kind | What it means |
 | --- | --- |
 | ` + "`" + `no_effect` + "`" + ` | A control was activated and nothing changed: same address, same controls, same fields, same text. |
 | ` + "`" + `dead_end` + "`" + ` | A page offers no way onward at all: no control and no field, or nothing but controls an exploration must not press. Not a page whose controls this run happens to have tried already, which is just the run finishing. |
-| ` + "`" + `revisit` + "`" + ` | The path left a page and came back to it unchanged. The route loops. |
+| ` + "`" + `revisit` + "`" + ` | Steps that should lead forward, such as submitting a form or pressing Continue, go round in a circle. A menu link back to an earlier page is not a loop. |
 | ` + "`" + `unnamed_control` + "`" + ` | The page carries interactive elements with no accessible name, so neither a screen reader nor an agent can say what they do. |
 | ` + "`" + `slow_response` + "`" + ` | One step took longer than ` + "`" + `slow_ms` + "`" + ` allows. The reading and the threshold are both on the finding. |
 | ` + "`" + `unpressable_control` + "`" + ` | A control could not be pressed because another element covered it or the page would not let it be reached. It names the control and, when Playwright says so, what covers it. |
-| ` + "`" + `goal_unreached` + "`" + ` | The whole run ended without the goal ever being visible on any page. It names the goal's words that appeared nowhere, which is usually how you find out the goal described where somebody started rather than where they end up. |
+| ` + "`" + `goal_unreached` + "`" + ` | The goal could not be reached: the control it names is broken, or everything was explored and no page mentions it. When neither is true, the goal is listed as not judged, with its missing words. |
 
 Each finding carries the page, the control where one element is responsible,
 the step, a confidence, what happened and what to do about it. Confidence is
@@ -1524,8 +1548,9 @@ while you deploy.
 af insights
 ` + "`" + "`" + "`" + `
 
-These checks also run in ` + "`" + `af ci` + "`" + `, so the results reach your pull request. All of
-them are on by default.
+These checks also run in ` + "`" + `af ci` + "`" + `, so the results reach your pull request.
+` + "`" + `af test` + "`" + ` runs them when your change has a migration. All of them are on by
+default.
 
 To compare queries with your base branch, save a report there first:
 
@@ -2311,7 +2336,7 @@ Related: [the local runtime](/docs/guides/local-runtime), [providers](/docs/prov
 title: Leaked keys
 description: Every run reads the files in your repository and stops the merge when one holds a live key.
 sidebar:
-  order: 20
+  order: 22
 ---
 
 A key committed to a repository works for anyone who can read the repository,
@@ -7730,14 +7755,30 @@ While it runs, ` + "`" + `af status` + "`" + ` shows the services and ` + "`" + 
 af test
 ` + "`" + "`" + "`" + `
 
-An agent does each task listed under ` + "`" + `workflows` + "`" + ` in a real browser:
+It reads what you changed, committed or not, and runs what that change needs. An
+agent does each task listed under ` + "`" + `workflows` + "`" + ` in a real browser. A new migration
+also runs on a second copy of your data, to measure what it locks. At the end you
+get one answer:
 
 ` + "`" + "`" + "`" + `
-  ok    sign in                      pass in 4.1s
-  ok    place an order               pass in 11.7s
+  ok    sign in                      passed in 4.1s
+  ok    place an order               passed in 11.7s
 
-  2 passed, 0 failed, 0 flaky, 0 blocked, 0 unverified, in 16s
+Problems
+  fail A migration held AccessExclusiveLock on orders for at least 2.0s.
+
+  Not ready to merge
+  1 problem to fix.
 ` + "`" + "`" + "`" + `
+
+The answer is ready to merge, not ready to merge, or could not tell. A line below
+it names what your change did not need, and why.
+
+If no environment is up, ` + "`" + `af test` + "`" + ` starts one. If one is up, it keeps the
+database and restarts only the services whose code changed. To run one task
+quickly, use ` + "`" + `af test --only "place an order"` + "`" + `.
+
+Each task has a result:
 
 | Result | Meaning |
 | --- | --- |
@@ -12604,13 +12645,12 @@ one repository need different answers.
 AF_PORT_RANGE_START=51000 af up
 ` + "`" + "`" + "`" + `
 
-A port that is free when Antifailure reserves it can be taken by something else
+A port that is free when Antifailure picks it can be taken by something else
 before the daemon binds it. That is retried on a fresh port rather than
-reported, so the address ` + "`" + `af up` + "`" + ` prints is the one that was bound, which is not
-always the one a service was told at startup: an application that builds
-absolute URLs from ` + "`" + `AF_PUBLIC_URL` + "`" + ` or ` + "`" + `AF_ENV_URL` + "`" + ` may name the port it lost.
-Bringing the environment up again after freeing the port gives every container
-the same answer.
+reported. Every service's port is bound before the first service is created, so
+the address ` + "`" + `af up` + "`" + ` prints is also the one each service reads in
+` + "`" + `AF_PUBLIC_URL` + "`" + ` and ` + "`" + `AF_ENV_URL` + "`" + `, and a link an application builds from either
+opens this environment.
 
 ## Networks
 
@@ -14679,6 +14719,65 @@ egress:
       note: "no sandbox; responses are shaped like the real ones, not real"
 ` + "`" + "`" + "`" + `
 
+## What the model is told
+
+The form of the request, and none of its values:
+
+` + "`" + "`" + "`" + `
+POST https://api.enrichment.example/v1/orgs/[hidden-1]/people
+{"email": "[hidden-2]", "team_ids": ["[hidden-3]", "[hidden-4]"]}
+
+[hidden-1] text, one word
+[hidden-2] text, a mail address
+[hidden-3] number
+[hidden-4] number
+` + "`" + "`" + "`" + `
+
+- **Names.** The name of a field, or a word in the path, is sent only when your
+  code writes the same name. Any other name is hidden like a value, because a
+  name can be a customer's: ` + "`" + `/orgs/acme` + "`" + ` is sent as ` + "`" + `/orgs/[hidden-1]` + "`" + `. Tests,
+  comments, texts on pages and data files do not count as code.
+- **Values.** Hidden, with ten exceptions that decide what an answer looks like:
+  ` + "`" + `action` + "`" + `, ` + "`" + `method` + "`" + `, ` + "`" + `operation` + "`" + `, ` + "`" + `fields` + "`" + `, ` + "`" + `include` + "`" + `, ` + "`" + `expand` + "`" + `, ` + "`" + `format` + "`" + `,
+  ` + "`" + `version` + "`" + `, ` + "`" + `object` + "`" + ` and ` + "`" + `type` + "`" + `. Their value is sent when your code writes the
+  same value in the same letters.
+- **Secrets and personas.** A secret that Antifailure knows is never sent, and
+  neither is the name of a persona, even when your code has the same word.
+- **Files that are left out.** A file that is generated, or that has more than
+  about 1,000 names, gives no names, because it can be a list of people. The
+  report names it.
+- **The host** is sent as your manifest writes it. A rule for ` + "`" + `*.example.com` + "`" + `
+  hides the customer's part. A rule for ` + "`" + `acme.example.com` + "`" + ` does not. With
+  ` + "`" + `default: synth` + "`" + ` no rule names the host. Then each part of it is hidden that
+  your code does not use as a name, so the model may not know which service it is.
+- **Headers** are never sent.
+- A body that cannot be read is named by its type and size. A file is named by
+  its type.
+
+A customer who is called like a name in your code is not hidden, and neither is
+one in those ten fields whose name stands in a list in your code. This protects
+against accidents. It does not stop an application that wants to send its data
+to the model.
+
+## What comes back
+
+Where the model repeats a hidden value, your application gets its own value back.
+A value that looks like a secret, or that stands in a field named like one,
+stays hidden.
+
+The rest is made up, and it is cleaned before your application sees it:
+
+- An address leads to the host your application called, or to ` + "`" + `example.test` + "`" + `,
+  where nothing answers. In a field such as ` + "`" + `next` + "`" + ` it becomes empty, so that your
+  application stops there. If your rules allow some paths of that host, your
+  application can follow such an address to the real service.
+- Tags and script addresses are taken out of texts.
+- The status is 200 to 299 or 400 to 599. The model cannot send headers.
+
+A request in XML gets its answer in XML. An answer that is too large or cannot
+be read becomes a 502. One environment makes at most 200 calls to the model.
+After that your application gets a 502 and the report says so.
+
 ## When it is the right answer
 
 An API whose responses are descriptive rather than transactional: enrichment,
@@ -14697,7 +14796,7 @@ Use [` + "`" + `mock` + "`" + `](/docs/guides/mocking) for those, or a real sand
 
 ## Determinism
 
-Every request is a new call to the model. Nothing is stored, so the same request
+Every request is a new call to the model. No answer is stored, so the same request
 can get a different answer the next time, even in the same environment. Use a
 fixture when a test depends on the answer.
 
@@ -15387,9 +15486,9 @@ cd your-project
 af setup           # writes antifailure.yaml, starts a copy, runs your tests
 ` + "`" + "`" + "`" + `
 
-After that you need three commands: ` + "`" + `af up` + "`" + ` starts a copy, ` + "`" + `af test` + "`" + ` tests your
-change, and ` + "`" + `af down` + "`" + ` deletes the copy. If you are unsure what to do next, run
-` + "`" + `af start` + "`" + `.
+After that you need two commands. ` + "`" + `af test` + "`" + ` starts a copy if none is up, tests
+your change and says if it is ready to merge. ` + "`" + `af down` + "`" + ` deletes the copy. If you
+are unsure what to do next, run ` + "`" + `af start` + "`" + `.
 
 See [install options](/docs/getting-started/install) for Windows and other setups.
 
@@ -19495,7 +19594,16 @@ af chaos -o json
 
 Bring an environment up, run everything, write a report, tear it down.
 
-The whole check in one command, for a pull request.
+The whole check in one command, for a pull request. It checks:
+
+- migrations: if they apply to your data, what they lock, and if the release that
+  is still running can work with them
+- user flows: your workflows, in a real browser
+- screens: the pages your change can reach, on a phone and a laptop
+- data: your invariants, and personal data left in the copy
+- customers: if one can read what belongs to another, for the objects you list
+  under security.access
+- outside calls: addresses your app called that antifailure.yaml does not name
 
 The agents drive the workflows, the invariants are asked of the data, the
 migrations are rehearsed against a throwaway branch of the golden, and what the
@@ -21754,24 +21862,47 @@ af support bundle --archive af-support.zip
 
 ### ` + "`" + `af test` + "`" + `
 
-Test your change in the environment.
+Check your change and say if it is ready to merge.
 
-Agents use your app in a real browser and follow the workflows in
-antifailure.yaml. Each workflow gives you a result, a video, a trace and steps
-to repeat it. Workflows for terminal programs run in the same way.
+Checks your change and gives one answer: ready to merge, not ready to merge, or
+could not tell.
 
-It also opens the pages your change can reach. It checks their layout, submits
-their forms and makes their requests fail on purpose. This needs no setup. A
-defect your change can reach fails the run. --only skips this part.
+It reads what you changed since your branch left main, committed or not. It uses
+the environment that is up and restarts the services whose code changed. If none
+is up, it starts one. The environment stays up. Run af down to remove it.
 
-Your checks run next. A check is a command that passes or fails by its exit
-code. policy.check_failed decides whether a failed check fails the run, and
-policy.unevaluated decides the same for a check that could not run.
+It checks:
+
+- migrations: if they apply to your data, what they lock, and if the release that
+  is still running can work with them
+- user flows: your workflows, in a real browser
+- screens: the pages your change can reach, on a phone and a laptop
+- data: your invariants, and personal data left in the copy
+- customers: if one can read what belongs to another, for the objects you list
+  under security.access
+- outside calls: addresses your app called that antifailure.yaml does not name
+
+The change decides which of these run. A change to your app runs your workflows,
+your invariants, the screens and the security checks. A migration is also applied
+to a second copy of your data. Load and declared faults run only when
+antifailure.yaml turns them on and the change calls for them. One line names what
+was left out and why. A change to your tests, or to a file it cannot classify,
+runs everything. A change to nothing but documentation that no check reads starts
+nothing.
+
+Your checks run as well. A check is a command that passes or fails by its exit
+code. A project that has only checks needs no environment.
+
+--only is the quick path. It runs the workflows and checks you name on the
+environment as it is, and it does not say if the change is ready to merge.
+
+af ci makes the same checks on an environment of its own, runs all of them, and
+removes the environment.
 
 A workflow is blocked when it could not be tested, for example because the
-browser crashed. Blocked does not count as a failure of your app. The command
-exits 8 when a workflow or an invariant fails, and 9 when nothing could be
-tested.
+browser crashed. Blocked does not count as a failure of your app, and it is
+never a pass. The command exits 8 when a workflow or an invariant fails, and 9
+when nothing could be tested. Any other problem exits as it does in af ci.
 
 If you use a control plane and your organization turned on artifact storage,
 videos, traces and screenshots are uploaded to it. Set AF_ARTIFACTS=local to
@@ -24400,7 +24531,7 @@ The antifailure.yaml that af init generated is not valid, so nothing was written
 
 The changed files between {base} and {head} could not be read: {detail}
 
-**What to do.** Fetch the base branch, then run 'af change' again. In a GitHub Actions job, set 'fetch-depth: 0' on the checkout step.
+**What to do.** Pass the branch this change is going into with 'af change --base <branch>'. In a GitHub Actions job, fetch that branch first by setting 'fetch-depth: 0' on the checkout step.
 
 | | |
 | --- | --- |
@@ -24413,6 +24544,18 @@ The changed files between {base} and {head} could not be read: {detail}
 The diff at {path} could not be read: {detail}
 
 **What to do.** Create the file with 'git diff --unified=0 base...head'. Only git's unified diff format is supported.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `3` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/change-analysis](/docs/concepts/change-analysis) |
+
+### AF-DET-012
+
+The changed files could not be read: {dir} is not inside a Git repository.
+
+**What to do.** Run 'af change' from inside the repository's checkout, or pass a diff you already have with 'af change --diff <file>'.
 
 | | |
 | --- | --- |
@@ -27520,6 +27663,18 @@ Evidence comes in pages. Pass ` + "`" + `next_cursor` + "`" + ` from one respons
 ` + "`" + `cancel_rehearsal_run` + "`" + ` asks a run to stop. It stops at the next safe point and
 deletes the environment it created. A cancelled run is ` + "`" + `INCONCLUSIVE` + "`" + `.
 
+Teardown can take minutes. Until the run settles, ` + "`" + `get_rehearsal_run` + "`" + ` reports
+` + "`" + `cancel_requested: true` + "`" + ` and its summary says a stop was requested, so a caller
+can tell a cancel that arrived from one that was lost, and has no reason to
+cancel again. The run then settles as ` + "`" + `cancelled` + "`" + `, unless it finished first, in
+which case it keeps the verdict it reached. A run nobody asked to stop has no
+` + "`" + `cancel_requested` + "`" + ` field.
+
+The optional ` + "`" + `reason` + "`" + ` is written once to this server's own log, on standard
+error, as one line with the run id. It is flattened to one line, scrubbed of
+anything credential shaped and cut at 200 bytes. No tool returns it, so a
+reason never reaches another caller's context.
+
 ## Credentials never pass through this server
 
 No tool reads, returns, stores or removes a credential. There is no tool for
@@ -27604,6 +27759,11 @@ has the ` + "`" + `AF-` + "`" + ` code, the message, the next step and the docum
 If the cause has no code, its text is not returned, because it could name a host
 or a path. It is written to the server's standard error. Running the same command
 in a terminal also prints it.
+
+A submitted run that fails, read back with ` + "`" + `get_rehearsal_run` + "`" + `, keeps the same
+explanation in its error's ` + "`" + `detail` + "`" + `, though not the separate ` + "`" + `cause` + "`" + ` object. A
+` + "`" + `rehearse_migration_safety` + "`" + ` run with no environment up, say, ends ` + "`" + `AF-DB-014` + "`" + `,
+the environment it looked for, and "Run 'af up' to create one".
 
 ## What ` + "`" + `project_id` + "`" + ` is for
 
@@ -29259,8 +29419,11 @@ one outbound request. ` + "`" + `web/apps/api/src/providers/proxy.ts` + "`" + ` 
 does handle one, and that is the point of naming this path: the prompt described
 above passes through vendor-operated memory on its way to the model provider.
 
-A ` + "`" + `synth` + "`" + ` rule takes the same route from the sidecar, and what it carries is one
-outbound request line and a bounded piece of its body.
+A ` + "`" + `synth` + "`" + ` rule takes the same route from the sidecar. It carries the form of one
+outbound request: the host as your manifest writes it, the names of fields and
+the words of the path that your code writes, and the kind of each value. No value
+is in it, except short ones of ten fixed fields such as ` + "`" + `action` + "`" + ` and ` + "`" + `type` + "`" + `, when
+your code writes them too. See [what the model is told](/docs/guides/synth#what-the-model-is-told).
 
 ## Telemetry, analytics and crash reporting
 

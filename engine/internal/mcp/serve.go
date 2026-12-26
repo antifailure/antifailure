@@ -348,14 +348,33 @@ func (f *orchestratorFactory) reviewChange(
 		files, f.project.Gate.Review, review.DefaultCaps)
 	meta := reviewMeta{TouchedCode: true, HadKey: true, FilesReviewed: len(files)}
 	if err != nil {
-		// The model call itself failed. A fact about the call, not a verdict about
-		// the change, so it is a note and no finding, the same as the cli collector.
-		res.Notes = append(res.Notes,
-			"the code reviewer could not complete, so it reached no verdict: "+err.Error())
-		return res, meta, nil
+		return foldReviewFailure(res, err, f.cfg.Log), meta, nil
 	}
 	return res, meta, nil
 }
+
+// foldReviewFailure turns a failed model call into a no-verdict result.
+//
+// The call failing is a fact about the call, not a verdict about the change, so
+// it is a note and no finding, the same as the cli collector. The error's own
+// text is built from the transport's and the provider's words, which are not
+// ours to render into a result, so it goes, redacted, to the log on standard
+// error and the note carries a fixed sentence instead.
+func foldReviewFailure(res review.Result, err error, log io.Writer) review.Result {
+	if log != nil {
+		_, _ = fmt.Fprintf(log, "af mcp: review_change: %s\n", redact.New().String(err.Error()))
+	}
+	res.Incomplete = true
+	res.Answered = false
+	res.Notes = append(res.Notes, reviewFailureNote(err))
+	return res
+}
+
+// reviewFailureNote is the note a failed model call leaves on the result. It is
+// a fixed sentence plus, when the provider answered at all, the HTTP status,
+// which is the one part of the failure a caller can act on without the
+// provider's own text: a 401 is the key, a 429 or 529 is load.
+func reviewFailureNote(err error) string { return review.FailureNote(err) }
 
 // profileTouchesCode reports whether the classified change touched a code,
 // authorization-code or schema surface, so the reviewer runs only when there is

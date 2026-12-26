@@ -146,13 +146,16 @@ func (h *Hub) Publish(ev Event) {
 			Blocked: ev.Blocked, Unverified: ev.Unverified,
 		}
 	}
-	subs := make([]chan Event, 0, len(h.subs))
+	// Sent while the lock is still held, because a cancelled subscription
+	// closes its channel under this same lock. The sends used to happen after
+	// the lock was released, over a copy of the list, and a watcher that
+	// cancelled in between was sent to on a closed channel: a panic in the
+	// process, at the end of a run, which is when a watcher lets go while the
+	// last events can still be arriving. Holding the lock across the sends is
+	// safe only because none of them waits. One that did would stall every
+	// producer, and the cancel that closes the channel, behind a single
+	// watcher that had stopped reading.
 	for _, ch := range h.subs {
-		subs = append(subs, ch)
-	}
-	h.mu.Unlock()
-
-	for _, ch := range subs {
 		select {
 		case ch <- ev:
 		default:
@@ -160,6 +163,7 @@ func (h *Hub) Publish(ev Event) {
 			// the next Snapshot rather than block the producer here.
 		}
 	}
+	h.mu.Unlock()
 }
 
 // ensure returns the agent by id, creating it in first-seen order if new. The
@@ -206,6 +210,8 @@ func (h *Hub) Subscribe() (<-chan Event, func()) {
 	ch := make(chan Event, 256)
 	h.subs[id] = ch
 	return ch, func() {
+		// Removed and closed under the lock Publish sends under, so no send
+		// can reach the channel once it is closed.
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		if c, ok := h.subs[id]; ok {

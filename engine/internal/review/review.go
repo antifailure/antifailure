@@ -31,6 +31,7 @@ package review
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -129,6 +130,46 @@ type Result struct {
 	// answered with something that could not be read. They belong on the run as
 	// notes, never as findings, because they say nothing about the change.
 	Notes []string
+	// Answered is true only when the model was asked and its answer was read.
+	// It is the one fact that makes an empty Findings a clean bill. Without it,
+	// no findings means the model was never asked (nothing had added lines) or
+	// never usefully answered, and neither of those says the change is clean.
+	// It is false on the zero Result, so a caller that forgets to set it reports
+	// "not reviewed" and never a false pass.
+	Answered bool
+	// Incomplete is true when the model was asked and the review still did not
+	// finish: the call failed, or the answer was not JSON that could be read. A
+	// caller must report it as no verdict, never as an empty review.
+	Incomplete bool
+}
+
+// StatusError is a model call the provider answered with a non-2xx status.
+//
+// It is typed so a caller that must not render the provider's own text, which
+// is untrusted and may describe the host or the account, can still say which
+// status came back. Error keeps the full redacted wording for a log line or a
+// local report.
+type StatusError struct {
+	// Status is the HTTP status the provider answered.
+	Status int
+	msg    string
+}
+
+func (e *StatusError) Error() string { return e.msg }
+
+// FailureNote is the note a failed model call leaves wherever a review is
+// reported: a fixed sentence plus, when the provider answered at all, the HTTP
+// status. The provider's own words never go in it. They can quote the request,
+// and a note travels to places a log does not, a pull request comment or an
+// agent's tool result. A 401 is the key and a 429 or 529 is load, which is the
+// part a reader can act on.
+func FailureNote(err error) string {
+	const lead = "the code reviewer could not complete, so it reached no verdict: the model call failed"
+	var status *StatusError
+	if errors.As(err, &status) {
+		return fmt.Sprintf("%s with HTTP %d", lead, status.Status)
+	}
+	return lead
 }
 
 // The finding categories, which become the "review.<category>" rule namespace.
@@ -183,7 +224,7 @@ func Review(
 
 	raw, err := client.Complete(ctx, system, user)
 	if err != nil {
-		return Result{Notes: notes}, err
+		return Result{Notes: notes, Incomplete: true}, err
 	}
 
 	entries, ok := parseEntries(raw)
@@ -194,11 +235,14 @@ func Review(
 		// costs a note and not a false clean pass.
 		notes = append(notes, "the code reviewer's model answered with something that was not the "+
 			"expected JSON, so no review finding was produced from it")
-		return Result{Notes: notes}, nil
+		return Result{Notes: notes, Incomplete: true}, nil
 	}
 
-	findings := mapEntries(entries, level, addedByFile)
-	return Result{Findings: findings, Notes: notes}, nil
+	findings, dropped := mapEntries(entries, level, addedByFile)
+	if note := dropped.note(); note != "" {
+		notes = append(notes, note)
+	}
+	return Result{Findings: findings, Notes: notes, Answered: true}, nil
 }
 
 // boundDiff keeps only files that added lines, orders them by how much they
@@ -497,14 +541,16 @@ func splitLines(s string) []string {
 // widening the model's view can never widen what it may flag. An entry with no
 // line stays a file level finding, because it names no context line to have been
 // read off.
-func mapEntries(entries []rawFinding, level report.Level, addedByFile map[string]map[int]bool) []report.Finding {
+func mapEntries(entries []rawFinding, level report.Level, addedByFile map[string]map[int]bool) ([]report.Finding, droppedEntries) {
 	seen := map[string]bool{}
 	var out []report.Finding
+	var dropped droppedEntries
 	for _, e := range entries {
 		title := strings.TrimSpace(e.Title)
 		file := strings.TrimSpace(e.File)
 		if title == "" || file == "" {
 			// Nothing to point a reader at. Dropped, not guessed.
+			dropped.unplaced++
 			continue
 		}
 		added, sent := addedByFile[file]
@@ -512,6 +558,7 @@ func mapEntries(entries []rawFinding, level report.Level, addedByFile map[string
 			// A file the reviewer did not send the model. A finding on it cannot
 			// be trusted, so it is dropped rather than reported on code the model
 			// was never shown.
+			dropped.unsent++
 			continue
 		}
 		line := int(e.Line)
@@ -519,6 +566,7 @@ func mapEntries(entries []rawFinding, level report.Level, addedByFile map[string
 			// The finding sits on a context line the change did not add. Dropped:
 			// the reviewer reports only what the change introduced, and the extra
 			// context is there to judge the added lines, not to be flagged itself.
+			dropped.context++
 			continue
 		}
 		category := strings.ToLower(strings.TrimSpace(e.Category))
@@ -548,7 +596,42 @@ func mapEntries(entries []rawFinding, level report.Level, addedByFile map[string
 			Where:  where,
 		})
 	}
-	return out
+	return out, dropped
+}
+
+// droppedEntries counts the entries the model returned that mapEntries did not
+// keep, by why.
+type droppedEntries struct {
+	unplaced, unsent, context int
+}
+
+// note says what was dropped, or nothing when nothing was. Without it a review
+// whose every entry was dropped read exactly like a model that found nothing,
+// and an entry dropped because the model named no file, or a file it was never
+// shown, is the model misbehaving rather than the change being clean. Only
+// counts go in it, never the dropped entries' words.
+func (d droppedEntries) note() string {
+	var parts []string
+	if d.unplaced > 0 {
+		parts = append(parts, plural(d.unplaced, "named no file or title"))
+	}
+	if d.unsent > 0 {
+		parts = append(parts, plural(d.unsent, "named a file it was not shown"))
+	}
+	if d.context > 0 {
+		parts = append(parts, plural(d.context, "sat on a line the change did not add"))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "the code reviewer's model returned findings that were left out: " + strings.Join(parts, "; ")
+}
+
+func plural(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	return fmt.Sprintf("%d %s", n, what)
 }
 
 // clip bounds a string a model produced, so one verbose finding cannot fill the

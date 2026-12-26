@@ -87,6 +87,18 @@ test('nothing is sent to a site that is not the application', { timeout: 120_000
   } finally { await control.close(); for (const s of [app, other]) { s.closeAllConnections(); s.close(); } }
 });
 
+// Such a window's first request has no frame yet, and asking for it ended the inspection.
+test('a payment page that opens in a window of its own is not opened, and the inspection goes on', { timeout: 120_000 }, async () => {
+  let got = 0; const other: Server = createServer((_q, r) => { got++; r.end('<p>Pay</p>'); });
+  await new Promise<void>((ok) => other.listen(0, '127.0.0.1', ok)); const there = `http://not-ours.test:${(other.address() as { port: number }).port}/pay`;
+  const app: Server = createServer((_q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end(`<!doctype html><html lang="en"><head><title>Cart</title><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"></head><body style="font:16px sans-serif"><h1>Cart</h1><button style="padding:12px" onclick="window.open('${there}')">Pay in a window</button></body></html>`); });
+  await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok));
+  try {
+    const r = await inspectUI({ baseURL: `http://127.0.0.1:${(app.address() as { port: number }).port}`, artifacts: '/tmp', personas: [], browserArgs: ['--host-resolver-rules=MAP not-ours.test 127.0.0.1'], doc: { seed: 's', users: 0, maxWalks: 1, maxMs: 40_000, conditions: [] } });
+    assert.equal(got, 0); assert.ok(!r.findings.some((f) => f.kind === 'dead_control'), r.findings.map((f) => f.kind).join());
+  } finally { for (const s of [app, other]) { s.closeAllConnections(); s.close(); } }
+});
+
 // It refuses by count and not by time. A limit of so many a second was met on a
 // fast machine and never on a slow one, where this proved nothing.
 const limited = async (forever: boolean): Promise<{ readonly kinds: string[]; readonly missing: string[]; readonly refused: number; readonly pressed: number }> => {

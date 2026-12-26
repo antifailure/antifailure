@@ -28,6 +28,13 @@ const CUT = /(\n\.\.\. \(\d+ more characters\))/;
 const PARAMETER = /([?&#;][^\s=&"'<>#?]{1,80}=)([^\s&"'<>#]+)/g;
 const ADDRESS = /\b(https?:\/\/)([^\s"'<>/?#]+)([^\s"'<>]*)/gi;
 
+/** What a sentence goes on with after a value: "Shorten https://x.test/?from=mail." */
+const CLOSING = /[.,:;!?)]+$/;
+
+/** Where somebody types something secret, and where an address that holds one. */
+const SECRET_FIELD = /pass|secret|token|credential|signature|\b(?:key|pin|code)\b/i;
+const ADDRESS_FIELD = /\bur[il]\b|address|link|connection|\bdsn\b|database|endpoint|webhook|feed|repo|source|remote|host|server/i;
+
 /** A word of a page. One with an escape in it, or with a plus, which is a space
  *  in a form, can hold a value written in more ways than can be listed. */
 const WORD = /[^\s"'<>]+/g;
@@ -57,57 +64,67 @@ export class PromptGuard {
   /** wrap returns a complete that hides before it asks and restores after. */
   wrap(complete: Complete): Complete {
     return async (prompt, config) => {
-      const { text, hidden } = this.hide(prompt);
+      const task = config.task ?? '';
+      this.learn(namedIn(task));
+      const { text, hidden, secret } = this.hide(prompt);
       const answer = answerOf(await complete(text, config));
       if (hidden.length === 0) return answer;
-      return { ...answer, text: restore(answer.text, hidden), marked: answer.text };
+      return { ...answer, text: restore(answer.text, hidden, secret, task, prompt), marked: answer.text };
     };
   }
 
   /** hide takes the known values out of a text, and the values out of every
    *  address in it. Parameter names stay, because a page is often told apart by
    *  them and they are not secret. */
-  hide(prompt: string): { readonly text: string; readonly hidden: readonly string[] } {
-    const hidden: string[] = [];
+  hide(prompt: string): { readonly text: string; readonly hidden: readonly string[]; readonly secret: ReadonlySet<string> } {
+    const hidden: string[] = []; const secret = new Set<string>();
     const mark = (value: string): string => {
       const at = hidden.indexOf(value);
       return `[hidden-${at >= 0 ? at + 1 : hidden.push(value)}]`;
     };
-    let text = prompt;
+    const key = (value: string): string => { secret.add(value); return mark(value); };
+    // The full stop after an address is the sentence's and not the address's.
+    const seal = (part: string, as: (value: string) => string): string => {
+      const value = part.replace(CLOSING, '');
+      return value === '' || MARK.test(value) ? part : as(value) + part.slice(value.length);
+    };
+    // The numbers are for this prompt. One from an earlier step, in what was done
+    // so far or written on the page, would stand for another value now.
+    let text = prompt.replace(/\[hidden-\d+\]/g, '[hidden]');
     const known = [...this.#values];
     const pattern = this.#known();
     if (pattern) {
       const parts = text.split(CUT);
       text = parts.map((part, i) => {
         const half = i % 2 === 0 && parts[i + 1] !== undefined ? this.#cutValue(part) : '';
-        return half === '' ? part : part.slice(0, -half.length) + mark(half);
+        return half === '' ? part : part.slice(0, -half.length) + key(half);
       }).join('');
       // Escaped text first, piece by piece, so that a value is hidden whole and
       // not only the part of it that was not escaped.
       text = text.replace(WORD, (token) => {
         if (!/[%+]/.test(token) || !containsSecret(token, known)) return token;
-        const pieces = token.split(/([/?&#=;,:])/).map((p) => (containsSecret(p, known) ? mark(p) : p)).join('');
-        return containsSecret(pieces, known) ? mark(token) : pieces;
+        const pieces = token.split(/([/?&#=;,:])/).map((p) => (containsSecret(p, known) ? key(p) : p)).join('');
+        return containsSecret(pieces, known) ? key(token) : pieces;
       });
-      text = text.replace(pattern, (value) => mark(value));
+      text = text.replace(pattern, (value) => key(value));
     }
-    text = text.replace(KEY_BLOCK, (key) => mark(key));
+    text = text.replace(KEY_BLOCK, (block) => key(block));
     for (const { pattern: shape, group } of SHAPES) {
       text = text.replace(shape, (...found: unknown[]) => {
         const whole = found[0] as string;
-        if (group === 0) return mark(whole);
+        if (group === 0) return key(whole);
         const value = found[group] as string;
         const at = whole.lastIndexOf(value);
-        return MARK.test(value) ? whole : whole.slice(0, at) + mark(value) + whole.slice(at + value.length);
+        return whole.slice(0, at) + seal(value, key) + whole.slice(at + value.length);
       });
     }
-    text = text.replace(PARAMETER, (_, name: string, value: string) => name + (MARK.test(value) ? value : mark(value)));
+    text = text.replace(PARAMETER, (_, name: string, value: string) => name + seal(value, mark));
     text = text.replace(ADDRESS, (_, scheme: string, host: string, rest: string) => {
       const at = host.lastIndexOf('@');
-      const where = at < 0 ? host : `${mark(host.slice(0, at))}${host.slice(at)}`;
-      return scheme + where + rest.split(/([/?&#=])/).map((p) => (looksMinted(p) ? mark(p) : p)).join('');
+      const where = at < 0 ? host : `${key(host.slice(0, at))}${host.slice(at)}`;
+      return scheme + where + rest.split(/([/?&#=])/).map((p) => (looksMinted(p) ? seal(p, mark) : p)).join('');
     });
-    return { text, hidden };
+    return { text, hidden, secret };
   }
 
   #known(): RegExp | undefined {
@@ -134,17 +151,37 @@ export class PromptGuard {
 }
 
 /** A value that is nothing but a mark already. */
-const MARK = /^\[hidden-\d+\]$/;
+const MARK = /^\[hidden(?:-\d+)?\]$/;
+
+/** namedIn is the passwords and keys a task names. A page may print one after it was
+ *  typed, there without the word that gives it away here. After "password:" often
+ *  comes an ordinary word, and a page is full of those. */
+function namedIn(task: string): string[] {
+  return SHAPES.filter((s) => s.group > 0).flatMap(({ pattern, group }) => [...task.matchAll(pattern)].map((m) => ({ all: m[0], value: (m[group] ?? '').replace(CLOSING, '') })))
+    .filter(({ all, value }) => all.includes('://') || !/^\p{L}*$/u.test(value)).map(({ value }) => value);
+}
 
 /** restore puts the values back into the NAME a model asked for, so it is the
  *  name on the page again. What it asks to type stays a mark, because a comment
- *  on the page could otherwise have the password typed into a field, and so does
- *  its reason, because that is written down. */
-function restore(answer: string, hidden: readonly string[]): string {
-  return answer.replace(/"target"\s*:\s*"(?:[^"\\]|\\.)*"/g, (target) =>
+ *  on the page could otherwise have the password typed into a field. Only what
+ *  the task itself says is put back there: "Shorten https://x.test/?from=mail"
+ *  asks for just that. A password or a key it says goes nowhere but into a field
+ *  that is for one. The reason stays as it is, because that is written down. */
+function restore(answer: string, hidden: readonly string[], secret: ReadonlySet<string>, task: string, prompt: string): string {
+  const back = (part: string, may: (value: string) => boolean, plain = false) =>
     // Last first, because a later value can hold the mark of an earlier one.
-    hidden.reduceRight((text, value, n) =>
-      text.replaceAll(`[hidden-${n + 1}]`, () => JSON.stringify(value).slice(1, -1)), target));
+    hidden.reduceRight((text, value, n) => (may(value)
+      ? text.replaceAll(`[hidden-${n + 1}]`, () => (plain ? value : JSON.stringify(value).slice(1, -1))) : text), part);
+  const all = (value: string) => back(value, () => true, true);
+  const field = all(/"target"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(answer)?.[1] ?? '');
+  const forSecrets = SECRET_FIELD.test(field) || prompt.includes(`\n- ${field} (password)`);
+  return answer
+    .replace(/"target"\s*:\s*"(?:[^"\\]|\\.)*"/g, (target) => back(target, () => true))
+    .replace(/"value"\s*:\s*"(?:[^"\\]|\\.)*"/g, (typed) => {
+      const open = forSecrets || (typed.includes('://') && ADDRESS_FIELD.test(field));
+      const kept = (value: string) => [value, ...hidden.filter((h, n) => value.includes(`[hidden-${n + 1}]`))].some((v) => secret.has(v));
+      return back(typed, (value) => task.includes(all(value)) && (open || !kept(value)));
+    });
 }
 
 /** wellFormed replaces half of a character, which cannot be encoded. */

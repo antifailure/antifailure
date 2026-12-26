@@ -37,7 +37,7 @@ import type { InboxSource } from './inbox.ts';
 import { systemClock, type Clock } from './clock.ts';
 import { Seeded } from './random.ts';
 import {
-  failureSentence, freshIdentity, identityValueFor, judge, keywords,
+  chosen, failureSentence, freshIdentity, identityValueFor, judge, keywords,
   type Identity, type Snapshot,
 } from './workflow.ts';
 import { classify, type Attempt, type Cause, type Outcome } from './verdict.ts';
@@ -285,7 +285,11 @@ export interface Observation {
 export const DESTRUCTIVE: readonly RegExp[] = [
   /^(sign out|log out|logout|sign off)$/i,
   /\b(delete|destroy|erase|wipe)\b/i,
-  /\b(deactivate|close|cancel) (account|subscription|plan|workspace|organisation|organization)\b/i,
+  // What is ended may stand a few words further on: "Cancel your current plan". A
+  // menu or a panel that is closed ends nothing.
+  /\b(?:deactivate|disable|terminate|close|cancel)\s+(?:(?!(?:and|or|to)\b)\S+\s+){0,3}(?:account|subscription|plan|membership|trial|workspace|organi[sz]ation)s?\b(?!\s+(?:menu|switcher|picker|panel|sidebar|drawer|dialog|form|details|settings|preview|comparison|summary|banner|notice|message|changes)\b)/i,
+  // "Leave plans" is a page where people work, so these two end fewer things.
+  /^(?:end|leave)\s+(?:(?!(?:and|or|to)\b)\S+\s+){0,3}(?:subscription|membership|trial|workspace|organi[sz]ation)s?\b/i,
   /\bremove\b/i,
   /\brevoke\b/i,
 ];
@@ -508,6 +512,10 @@ export class Explorer {
 
     for (const field of snapshot.fields) {
       if (field.filled) continue;
+      // A checkbox named "Email me updates" matches the email rule, and typing
+      // into a checkbox, a radio or a dropdown throws. The throw was reported
+      // as a control the application did not let a person reach.
+      if (chosen(field.type)) continue;
       const key = `${url}|${field.name}`;
       if (this.#filled.has(key)) continue;
       const value = identityValueFor(field.name, this.#identity);

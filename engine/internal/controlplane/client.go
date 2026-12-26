@@ -430,7 +430,7 @@ func (c *Client) Send(ctx context.Context, events []Event) (SendResult, error) {
 	}
 
 	var out SendResult
-	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+	if err := decodeAnswer(res.Body, &out); err != nil {
 		return zero, fmt.Errorf("controlplane: the response was not the expected shape: %w", err)
 	}
 	return out, nil
@@ -483,7 +483,7 @@ func (c *Client) Pull(ctx context.Context, envID string) (Environment, error) {
 	}
 
 	var env Environment
-	if err := json.NewDecoder(res.Body).Decode(&env); err != nil {
+	if err := decodeAnswer(res.Body, &env); err != nil {
 		return zero, fmt.Errorf("controlplane: the response was not the expected shape: %w", err)
 	}
 	if env.EnvID == "" {
@@ -577,6 +577,36 @@ func (c *Client) statusError(res *http.Response) error {
 		return fmt.Errorf("controlplane: %s answered %d", c.baseURL.Host, res.StatusCode)
 	}
 	return fmt.Errorf("controlplane: %s answered %d: %s", c.baseURL.Host, res.StatusCode, detail)
+}
+
+// maxAnswer bounds an answer that is decoded.
+//
+// statusError bounds a refusal because an error path must not read an
+// unbounded body from a server that may not be the one intended. The same
+// server can as easily say 200, and the answers decoded here had no bound: one
+// that never ended was held in memory, all of it, until the request timed out.
+//
+// The longest answers the control plane sends this client are a batch's
+// outcomes, at most five hundred records of an identifier and a sentence, and a
+// claimed run, whose definition it caps at tens of thousands of characters.
+// This is many times either.
+const maxAnswer = 8 << 20
+
+// decodeAnswer decodes one JSON answer, reading at most maxAnswer bytes of it.
+//
+// An answer the bound cuts off is reported as not ending within it, where the
+// decoder would say "unexpected EOF" and send a reader looking for a
+// connection that dropped. Any other failure is the decoder's own, even when
+// the whole allowance was read: an answer that fits and is the wrong shape is
+// the wrong shape.
+func decodeAnswer(body io.Reader, out any) error {
+	bounded := &io.LimitedReader{R: body, N: maxAnswer}
+	err := json.NewDecoder(bounded).Decode(out)
+	if bounded.N <= 0 && errors.Is(err, io.ErrUnexpectedEOF) {
+		return fmt.Errorf("it does not end within the %d MiB an answer may be. "+
+			"Check that the control plane address is the right one", maxAnswer>>20)
+	}
+	return err
 }
 
 // scrub removes anything sensitive from text that is about to be shown.
