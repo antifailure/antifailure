@@ -19,7 +19,9 @@ export const FILES = ['Script', 'Stylesheet', 'Font', 'Image'] as const;
 const isFile = (r: Request) => FILES.some((f) => f.toLowerCase() === r.resourceType());
 /** isData is what a script of the page asked for. Next.js loads the data of every page a
  *  menu leads to, which for this project's console was ten requests for each page
- *  opened. One that asks as somebody gets the application's own answer. */
+ *  opened. One that asks as somebody gets the application's own answer. Data is told
+ *  apart by its address. An application that answers one address in two ways and does
+ *  not say so with Vary gets its first answer again, as it does from any cache. */
 const isData = (r: Request) => /^(?:fetch|xhr)$/.test(r.resourceType()) && r.headers()['authorization'] === undefined;
 const mayKeep = (r: Request) => r.method() === 'GET' && (isFile(r) || isData(r));
 
@@ -51,6 +53,7 @@ const MOST = 64 * 1024 * 1024;
 export class Kept {
   readonly #files = new Map<string, File & { readonly until: number }>();
   #changes = 0;
+  #dataEnded = false;
   readonly #given = new WeakMap<BrowserContext, Set<string>>();
   readonly #asking = new Set<string>();
   #size = 0;
@@ -91,6 +94,10 @@ export class Kept {
     await route.fulfill({ status: 200, headers: Object.fromEntries(had.headers.map((h) => [h.name, h.value])), body: had.body });
     return true;
   }
+  /** dataEnds is the last word about data: none is given and none is kept from here on.
+   *  With the database stopped, a page that is given what it had before has no failed
+   *  request, and what it shows a visitor who comes for the first time is never seen. */
+  dataEnds(): void { this.#dataEnded = true; this.changed(); }
   /** changed forgets the data, and not the files. Somebody pressed a button that sends
    *  something, and a person who opens the page now sees what became of it. */
   changed(): void {
@@ -99,7 +106,7 @@ export class Kept {
   }
   /** add keeps a file for as long as the application allows. */
   add(url: string, headers: readonly Header[], body: Buffer, ms: number, data = false): void {
-    if (ms <= 0) return;
+    if (ms <= 0 || (data && this.#dataEnded)) return;
     const size = this.#size - (this.#files.get(url)?.body.length ?? 0) + body.length;
     if (size > MOST) return;
     this.#size = size; this.#files.set(url, { headers: unpacked(headers), body, until: Date.now() + ms, data });
