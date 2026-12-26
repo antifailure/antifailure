@@ -418,10 +418,12 @@ func follow(root, name string) (passed []string, ok bool) {
 			continue
 		}
 		to, err := os.Readlink(full)
-		if links++; err != nil || links > 40 || filepath.IsAbs(to) {
+		// Windows does not call /x absolute, because it names no disk.
+		to = filepath.ToSlash(to)
+		if links++; err != nil || links > 40 || path.IsAbs(to) || filepath.VolumeName(to) != "" {
 			return nil, false
 		}
-		todo = append(strings.Split(filepath.ToSlash(to), "/"), todo...)
+		todo = append(strings.Split(to, "/"), todo...)
 		passed = append(passed, path.Join(append([]string{at}, todo...)...))
 	}
 	return passed, true
