@@ -2,12 +2,14 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/credentials"
+	"github.com/antifailure/antifailure/engine/internal/ghevent"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/security"
@@ -22,8 +24,9 @@ import (
 // not start. In both places it would report each key twice.
 func leakedKeyFindings(ctx context.Context, e *Env, gate report.Policy, run *report.Run, branch string) []report.Finding {
 	fam := credentials.New(e.WorkDir, credentials.Options{
-		Note:    func(note string) { run.Notes = append(run.Notes, note) },
-		Touched: func(ctx context.Context) (credentials.Touched, error) { return touchedFiles(ctx, e, branch) },
+		Note:        func(note string) { run.Notes = append(run.Notes, note) },
+		Touched:     func(ctx context.Context) (credentials.Touched, error) { return touchedFiles(ctx, e, branch) },
+		SinceTarget: func(ctx context.Context) (credentials.Touched, error) { return touchedSinceTarget(ctx, e) },
 	})
 	reg := security.NewRegistry()
 	reg.Register(fam)
@@ -115,9 +118,14 @@ func touchedFiles(ctx context.Context, e *Env, branch string) (credentials.Touch
 	if err != nil {
 		return nil, fmt.Errorf("git could not compare %s with %s", branch, base)
 	}
+	return readTouched(string(out)), nil
+}
+
+// readTouched reads the answer of git diff --raw -z.
+func readTouched(out string) credentials.Touched {
 	// Each file is two fields: ":100644 100644 <old> <new> M", then its name.
 	const submodule = "160000"
-	fields := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	fields := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
 	touched := map[string]bool{}
 	moved := false
 	for i := 0; i+1 < len(fields); i += 2 {
@@ -125,7 +133,44 @@ func touchedFiles(ctx context.Context, e *Env, branch string) (credentials.Touch
 		moved = moved || len(modes) < 2 || modes[0] == ":"+submodule || modes[1] == submodule
 		touched[fields[i+1]] = true
 	}
-	return func(path string) bool { return moved || touched[path] }, nil
+	return func(path string) bool { return moved || touched[path] }
+}
+
+// touchedSinceTarget is what a pull request changes, counted from the commit GitHub
+// says it goes into. The name of the branch is not enough: a tag can be called
+// origin/main, and git takes it first.
+//
+// Only into the default branch, as in nothingToCheck. The result stays with the
+// commit, so a pull request into a branch that already holds the key could be
+// pointed at main afterwards. The files are the ones on disk, because those are the
+// ones that were searched.
+func touchedSinceTarget(ctx context.Context, e *Env) (credentials.Touched, error) {
+	pr, err := ghevent.Read(e.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	if pr == nil || pr.BaseRef == "" || pr.BaseRef != pr.DefaultBranch || !fullHash.MatchString(pr.BaseSHA) {
+		return nil, errors.New("this is not a pull request into the default branch")
+	}
+	git := func(args ...string) (string, error) {
+		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", gitRoot(e.WorkDir)}, args...)...).Output()
+		return string(out), err
+	}
+	own, err := git("rev-list", "--count", pr.BaseSHA+"..HEAD", "--")
+	if err != nil || strings.TrimSpace(own) == "0" {
+		return nil, errors.New("the pull request has no commit of its own here")
+	}
+	// More than one means that the branches were merged into each other, and by one of
+	// them a file that the default branch has deleted since is not a change.
+	from, err := git("merge-base", "--all", pr.BaseSHA, "HEAD")
+	if err != nil || !fullHash.MatchString(strings.TrimSpace(from)) {
+		return nil, errors.New("git found no single commit that both branches come from")
+	}
+	out, err := git("diff", "--raw", "-z", "--no-renames", "--ignore-submodules=none", strings.TrimSpace(from), "--")
+	if err != nil {
+		return nil, errors.New("git could not compare the files with the default branch")
+	}
+	return readTouched(out), nil
 }
 
 // stoppedExit is what af ci exits with when the environment did not start.

@@ -205,13 +205,17 @@ async function tickOne(pw: PWPage): Promise<boolean> {
   });
 }
 
+/** shortName is an example that is small letters joined by hyphens, "checkout-friday",
+ *  and not the shape of a date. A field that shows one takes nothing else. */
+const shortName = (example: string): boolean => /^(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+)+$/.test(example) && !/(?:^|-)([a-z])\1+(?:-|$)/.test(example);
+
 export async function fillForm(pw: PWPage, seed: string): Promise<void> {
   const identity = freshIdentity(seed);
   const fields = pw.locator('input:visible, textarea:visible, select:visible');
   for (let i = 0, n = Math.min(await fields.count(), 30); i < n; i++) {
     const f = fields.nth(i);
     try {
-      const info = await f.evaluate((e: HTMLInputElement) => ({ type: e.tagName === 'SELECT' ? 'select' : e.type, name: (e.labels?.[0]?.textContent ?? e.getAttribute('aria-label') ?? e.placeholder ?? e.name ?? '').trim(), value: e.value, required: e.required, digits: /^(?:numeric|decimal)$/.test(e.inputMode) && e.autocomplete !== 'one-time-code' && !/code|card|post|zip|phone|account/i.test(`${e.name} ${e.labels?.[0]?.textContent ?? ''}`), off: e.disabled || e.readOnly, min: e.min ?? '', max: e.max ?? '',
+      const info = await f.evaluate((e: HTMLInputElement) => ({ type: e.tagName === 'SELECT' ? 'select' : e.type, name: (e.labels?.[0]?.textContent ?? e.getAttribute('aria-label') ?? e.placeholder ?? e.name ?? '').trim(), value: e.value, required: e.required, digits: /^(?:numeric|decimal)$/.test(e.inputMode) && e.autocomplete !== 'one-time-code' && !/code|card|post|zip|phone|account/i.test(`${e.name} ${e.labels?.[0]?.textContent ?? ''}`), off: e.disabled || e.readOnly, shows: e.placeholder ?? '', min: e.min ?? '', max: e.max ?? '',
         hint: `${(e.getAttribute('aria-describedby') ?? '').split(/\s+/).map((id) => (id && document.getElementById(id)?.textContent) || '').join(' ')} ${e.placeholder ?? ''}` }));
       if (info.off) continue;
       if (info.type === 'checkbox' || info.type === 'radio') { if (info.required) await f.check({ timeout: SLOW }); continue; }
@@ -221,7 +225,7 @@ export async function fillForm(pw: PWPage, seed: string): Promise<void> {
       // A page that says which code to use has said what a real one looks like.
       const given = /(?:for example|for instance|e\.g\.|such as|example:)[,:]? +["\u201c]?([^\n,;"\u201d]{2,40}?)["\u201d]?(?:\.?(?: |$)(?=[A-Z]|$)|[,;\n]|$)/i.exec(info.hint)?.[1]?.replace(/\.$/, '')
         ?? (/code|coupon|voucher|promo/i.test(info.name) ? /\b(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*\d)[A-Z0-9]{5,14}\b/.exec(info.hint)?.[0] : undefined);
-      await f.fill(typed[info.type] ?? given ?? (info.digits ? '3' : undefined) ?? identityValueFor(info.name || info.type, identity) ?? 'Antifailure test', { timeout: SLOW });
+      await f.fill(typed[info.type] ?? given ?? (info.digits ? '3' : undefined) ?? (info.type === 'text' && shortName(info.shows) ? 'antifailure-test' : undefined) ?? identityValueFor(info.name || info.type, identity) ?? 'Antifailure test', { timeout: SLOW });
     } catch (e) {
       // One field that will not take a value does not stop the rest. A mistake of
       // our own does, or every form is sent empty and nobody is told.

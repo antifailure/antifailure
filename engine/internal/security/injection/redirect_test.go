@@ -27,4 +27,5 @@ func TestSend_StaysOnTheApplication(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusFound, got.Status)
 	require.Zero(t, elsewhere.Load(), "another server was asked")
+	require.True(t, got.Moved, "the value was sent on")
 }
