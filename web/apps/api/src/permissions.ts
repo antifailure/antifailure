@@ -66,7 +66,8 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
   'audit.export': 'Export the audit log, and verify its hash chain.',
   'runtimes.manage': 'Register, tag, and remove runtimes.',
   'tokens.manage': 'Create and revoke the tokens engines use to send events.',
-  'organization.settings': 'Change the organization’s display name.',
+  'organization.settings':
+    'Change the organization’s display name, the time its checks run, and where their results are sent.',
   'organization.delete':
     'Ask for the organization to be deleted, follow that request, and call it off.',
   'sessions.manage': 'See who is signed in and sign any of them out.',

@@ -92,6 +92,17 @@ function optionalInputs(fields: Record<string, number | undefined>): Record<stri
   return out
 }
 
+/**
+ * What the checks and the dispatch below need of a request.
+ *
+ * Narrower than OrgContext, so that the timer in alerts/worker.ts goes through
+ * the same refusals as a person who presses the button. It has no session, no
+ * role and no browser behind it.
+ */
+export interface Acting extends Pick<OrgContext, 'pool' | 'tenant' | 'github' | 'clock' | 'requestId'> {
+  actor: { orgId: string; userId: string | null }
+}
+
 export interface Installation extends Record<string, unknown> {
   installation_id: string
   account_login: string
@@ -105,7 +116,7 @@ export interface Installation extends Record<string, unknown> {
  * of this product, not a fault in it, and the person reading the message is
  * the one who can fix it.
  */
-export async function installationFor(c: OrgContext): Promise<Installation> {
+export async function installationFor(c: Acting): Promise<Installation> {
   const installation = await c.pool.withTenant(c.tenant, async (db) => {
     const rows = await db.execute<Installation>(sql`
       SELECT installation_id, account_login FROM github_installations
@@ -146,7 +157,7 @@ export async function installationFor(c: OrgContext): Promise<Installation> {
  * open to the application role precisely so that this is one indexed read on
  * the hot path rather than a privileged connection nobody wants to open here.
  */
-async function refuseWhileFrozen(c: OrgContext): Promise<void> {
+export async function refuseWhileFrozen(c: Acting): Promise<void> {
   const reason = await c.pool.withTenant(c.tenant, (db) => engagedReason(db, 'new_runs'))
   if (reason !== null) {
     throw new TRPCError({
@@ -158,7 +169,7 @@ async function refuseWhileFrozen(c: OrgContext): Promise<void> {
   }
 }
 
-export async function refuseWhileSuspended(c: OrgContext): Promise<void> {
+export async function refuseWhileSuspended(c: Acting): Promise<void> {
   const reason = await c.pool.withTenant(c.tenant, async (db) => {
     const rows = await db.execute<{ suspended_reason: string | null }>(sql`
       SELECT suspended_reason FROM organizations
@@ -188,7 +199,7 @@ export async function refuseWhileSuspended(c: OrgContext): Promise<void> {
  * and workload routes go further and swallow the error, so this is the last
  * place that is certain to see it.
  */
-export function githubFailure(c: OrgContext, error: GitHubError, also = ''): TRPCError {
+export function githubFailure(c: Acting, error: GitHubError, also = ''): TRPCError {
   if (error.cause !== undefined) {
     console.error('a GitHub call failed', { requestId: c.requestId ?? 'unassigned' }, error)
   }
@@ -223,7 +234,7 @@ export function reachedTheWorkflow(error: TRPCError): boolean {
  * is thrown away, which is exactly what `members.sync` found.
  */
 export async function dispatch(
-  c: OrgContext,
+  c: Acting,
   installation: Installation,
   repository: string,
   workflow: string,
@@ -368,6 +379,83 @@ export const environmentReadiness = orgProcedure('environments.create')
 // environments.create
 // ---------------------------------------------------------------------------
 
+/**
+ * Refuses an environment that the plan, or what was sold on top of it, does not
+ * allow. `ttlHours` is how long it will live, when the caller knows.
+ */
+export async function refuseOverLimits(
+  db: Db, c: Pick<Acting, 'actor' | 'clock'>, repositoryId: string, ttlHours?: number,
+): Promise<void> {
+  // The quota is checked here rather than when the engine reports the
+  // environment, because refusing after the workflow has already started
+  // means the customer pays for a run this control plane was always going
+  // to reject. PLAN_QUOTAS and checkQuota already worked; nothing called
+  // them on a path that could refuse anything.
+  const counts = await db.execute<{ plan: string; environments: string }>(sql`
+    SELECT o.plan,
+           (SELECT count(*) FROM environments e
+             WHERE e.org_id = o.id AND e.state <> 'torn_down') AS environments
+    FROM organizations o WHERE o.id = ${c.actor.orgId}`)
+  const row = counts[0]
+  const plan = row?.plan || DEFAULT_PLAN
+
+  // The plan says what this organization gets; an override says what it was
+  // SOLD. Resolved here, inside the transaction that is already open, and
+  // in the same tenant scope, so the read costs one more statement rather
+  // than one more round trip and cannot see another tenant's grants.
+  //
+  // Both scopes that can apply to a creation are passed. The repository is
+  // the `project` scope, because capacity is routinely sold for one
+  // repository rather than for a whole organization, and the acting user is
+  // the `user` scope. Leaving either out would make a grant at that scope a
+  // row that changes nothing, which is the exact failure the catalogue's
+  // `enforcedAt` field exists to prevent.
+  const entitlements = await resolveEntitlements(db, c.clock.now(), {
+    orgId: c.actor.orgId,
+    plan,
+    userId: c.actor.userId,
+    repositoryId,
+  })
+
+  const quota = checkQuotaWithEntitlements(
+    entitlements, 'environments', Number(row?.environments ?? 0),
+  )
+  if (!quota.allowed) {
+    throw new TRPCError({ code: 'PRECONDITION_FAILED', message: quota.reason })
+  }
+
+  // The cost caps, in environment-hours, on the same call and for the same
+  // reason: refusing after the workflow has started means the customer
+  // paid for a run this control plane was always going to reject.
+  //
+  // The quota above answers "how many at once" and this answers "how
+  // much", and an organization can sit inside the first while a loop
+  // creating and tearing down one environment at a time runs up a month of
+  // environment time in an afternoon.
+  const now = c.clock.now()
+  const used = await environmentHoursSince(
+    db, c.actor.orgId, new Date(now.getTime() - 24 * 60 * 60 * 1000), now,
+  )
+  // What this run commits to is the lifetime the environment will be
+  // created with: the engine stamps runtime.ttl on the resources at
+  // creation and the reaper enforces it, so the hours asked for here are
+  // the hours that will actually be held.
+  // Absent means the caller did not say, and the conservative reading of
+  // "unknown lifetime" is the most the plan would allow for one: reserving
+  // less would let an unstated run slip past the daily cap that a stated
+  // one of the same size is refused for.
+  //
+  // Read off the ENTITLEMENT rather than off the plan, because an
+  // organization sold a longer per-run cap must have its unstated runs
+  // reserved at the cap it actually holds. Reserving the plan's smaller
+  // number here would refuse a run that the next line was about to allow.
+  const runHours = ttlHours ?? entitlements.number('perRunHours')
+  const cap = checkCostCapWithEntitlements(entitlements, runHours, used)
+  if (!cap.allowed) {
+    throw new TRPCError({ code: 'PRECONDITION_FAILED', message: cap.reason })
+  }
+}
+
 export const createEnvironment = orgProcedure('environments.create')
   .input(
     z.object({
@@ -412,74 +500,7 @@ export const createEnvironment = orgProcedure('environments.create')
       const repo = repos[0]
       if (!repo) throw noRepository(input.repository)
 
-      // The quota is checked here rather than when the engine reports the
-      // environment, because refusing after the workflow has already started
-      // means the customer pays for a run this control plane was always going
-      // to reject. PLAN_QUOTAS and checkQuota already worked; nothing called
-      // them on a path that could refuse anything.
-      const counts = await db.execute<{ plan: string; environments: string }>(sql`
-        SELECT o.plan,
-               (SELECT count(*) FROM environments e
-                 WHERE e.org_id = o.id AND e.state <> 'torn_down') AS environments
-        FROM organizations o WHERE o.id = ${c.actor.orgId}`)
-      const row = counts[0]
-      const plan = row?.plan || DEFAULT_PLAN
-
-      // The plan says what this organization gets; an override says what it was
-      // SOLD. Resolved here, inside the transaction that is already open, and
-      // in the same tenant scope, so the read costs one more statement rather
-      // than one more round trip and cannot see another tenant's grants.
-      //
-      // Both scopes that can apply to a creation are passed. The repository is
-      // the `project` scope, because capacity is routinely sold for one
-      // repository rather than for a whole organization, and the acting user is
-      // the `user` scope. Leaving either out would make a grant at that scope a
-      // row that changes nothing, which is the exact failure the catalogue's
-      // `enforcedAt` field exists to prevent.
-      const entitlements = await resolveEntitlements(db, c.clock.now(), {
-        orgId: c.actor.orgId,
-        plan,
-        userId: c.actor.userId,
-        repositoryId: repo.id,
-      })
-
-      const quota = checkQuotaWithEntitlements(
-        entitlements, 'environments', Number(row?.environments ?? 0),
-      )
-      if (!quota.allowed) {
-        throw new TRPCError({ code: 'PRECONDITION_FAILED', message: quota.reason })
-      }
-
-      // The cost caps, in environment-hours, on the same call and for the same
-      // reason: refusing after the workflow has started means the customer
-      // paid for a run this control plane was always going to reject.
-      //
-      // The quota above answers "how many at once" and this answers "how
-      // much", and an organization can sit inside the first while a loop
-      // creating and tearing down one environment at a time runs up a month of
-      // environment time in an afternoon.
-      const now = c.clock.now()
-      const used = await environmentHoursSince(
-        db, c.actor.orgId, new Date(now.getTime() - 24 * 60 * 60 * 1000), now,
-      )
-      // What this run commits to is the lifetime the environment will be
-      // created with: the engine stamps runtime.ttl on the resources at
-      // creation and the reaper enforces it, so the hours asked for here are
-      // the hours that will actually be held.
-      // Absent means the caller did not say, and the conservative reading of
-      // "unknown lifetime" is the most the plan would allow for one: reserving
-      // less would let an unstated run slip past the daily cap that a stated
-      // one of the same size is refused for.
-      //
-      // Read off the ENTITLEMENT rather than off the plan, because an
-      // organization sold a longer per-run cap must have its unstated runs
-      // reserved at the cap it actually holds. Reserving the plan's smaller
-      // number here would refuse a run that the next line was about to allow.
-      const runHours = input.ttlHours ?? entitlements.number('perRunHours')
-      const cap = checkCostCapWithEntitlements(entitlements, runHours, used)
-      if (!cap.allowed) {
-        throw new TRPCError({ code: 'PRECONDITION_FAILED', message: cap.reason })
-      }
+      await refuseOverLimits(db, c, repo.id, input.ttlHours)
 
       return { ref: input.branch ?? repo.default_branch }
     })

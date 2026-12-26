@@ -528,6 +528,54 @@ rules:
     column: backend
     transform: preserve
     why: "which store holds the bytes: a fixed vocabulary the application branches on"
+  - table: alert_channels
+    column: ciphertext
+    transform: hash_hex
+    satisfies_checks: true
+    why: "the sealed address a customer's alerts go to. Unreadable without the sealing key and not the customer's blob in a copy"
+  - table: alert_channels
+    column: nonce
+    transform: hash_hex
+    satisfies_checks: true
+    why: "the nonce the blob was sealed with, replaced beside the blob"
+  - table: alert_channels
+    column: host
+    transform: hash_hex
+    satisfies_checks: true
+    why: "names a customer's receiver"
+  - table: alert_channels
+    column: kind
+    transform: preserve
+    why: "how a result is sent. A fixed vocabulary the CHECK ties to the other columns"
+  - table: alert_channels
+    column: branch
+    transform: preserve
+    why: "the branch a channel follows, matched by value against the runs of the copy"
+  - table: alert_channels
+    column: last4
+    transform: preserve
+    why: "four characters a person recognizes an address by. The CHECK asks for four and they open nothing"
+  - table: alert_channels
+    column: key_version
+    transform: preserve
+    why: "the label of a sealing key. It names a key and holds none"
+  - table: alert_channels
+    column: fingerprint
+    transform: hash_hex
+    satisfies_checks: true
+    why: "a hash of the sealed address, replaced so that a copy cannot be lined up with production"
+  - table: alert_messages
+    column: body
+    transform: empty_json
+    why: "a message as it was sent, which names a customer's repository and workflows"
+  - table: alert_messages
+    column: state
+    transform: preserve
+    why: "where a message is in its life. A fixed vocabulary"
+  - table: alert_messages
+    column: last_error
+    transform: nullify
+    why: "it names the host of a customer receiver"
   - table: audit_stream_destinations
     column: url
     transform: url
@@ -543,6 +591,18 @@ rules:
     transform: hash_hex
     satisfies_checks: true
     why: "the nonce the blob was sealed with, replaced beside the blob"
+  - table: check_schedules
+    column: time_zone
+    transform: preserve
+    why: "the name of a time zone, which a timer is computed from"
+  - table: check_schedules
+    column: workflow_file
+    transform: preserve
+    why: "the name of a workflow file, antifailure.yml unless somebody chose another"
+  - table: check_schedules
+    column: workflows
+    transform: preserve
+    why: "names of workflows out of a manifest, matched by value against the runs of the copy"
   - table: feature_flags
     column: key
     transform: preserve
@@ -569,6 +629,18 @@ rules:
     column: state
     transform: preserve
     why: "where a command is in its life. A fixed vocabulary the CHECK ties to a timestamp"
+  - table: scheduled_check_runs
+    column: state
+    transform: preserve
+    why: "where a run is in its life. A fixed vocabulary"
+  - table: scheduled_check_runs
+    column: verdict
+    transform: preserve
+    why: "how a run came out. A fixed vocabulary"
+  - table: scheduled_check_runs
+    column: detail
+    transform: nullify
+    why: "why a run did not start, which names a customer repository"
   - table: sso_connections
     column: default_role
     transform: preserve

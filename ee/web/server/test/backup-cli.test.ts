@@ -45,7 +45,8 @@ describe('which tables each command line re-seals', () => {
 
     const community = run(COMMUNITY, ['sealed-tables'])
     assert.equal(community.status, 0, community.stderr)
-    assert.deepEqual(community.stdout.trim().split('\n').map((l) => l.split('\t')[0]), ['provider_keys'])
+    assert.deepEqual(community.stdout.trim().split('\n').map((l) => l.split('\t')[0]),
+      ['provider_keys', 'alert_channels'])
   })
 })
 

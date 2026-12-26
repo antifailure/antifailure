@@ -1059,3 +1059,33 @@ func TestAnExplorationThatNeverRanIsStillBlockedAndStillExitsNonZero(t *testing.
 	require.NotEqual(t, workload.VerdictPass, res.Verdict,
 		"nobody looked and the run reported a pass")
 }
+
+// A run on a machine of its own brings the environment up, and the answer when that
+// fails is a result that says so, with whatever did come up removed.
+func TestARunBringsItsEnvironmentUpFirst(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		err   error
+		state workload.State
+	}{
+		{"it comes up", nil, workload.StateSucceeded},
+		{"it does not", errors.New("web did not start"), workload.StateFailed},
+		{"it ran out of time", context.DeadlineExceeded, workload.StateTimedOut},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := &fakeRunner{envID: "main-1", testReport: &env.TestReport{Passed: 1}}
+			up := 0
+			res := execute(t, context.Background(), r, workload.Request{Kind: "agents"}, func(o *workload.Options) {
+				o.Teardown = true
+				o.BringUp = func(context.Context) error { up++; return c.err }
+			})
+			require.Equal(t, 1, up)
+			require.Equal(t, c.state, res.State)
+			require.Equal(t, 1, r.downCalls, "an environment that half came up was left standing")
+			if c.err != nil {
+				require.Equal(t, workload.VerdictBlocked, res.Verdict)
+				require.Nil(t, res.Measured.Workflows, "the work ran against nothing")
+			}
+		})
+	}
+}
