@@ -32,6 +32,14 @@ export interface ModelConfig {
   readonly baseURL?: string;
   readonly maxTokens?: number;
   readonly timeoutMs?: number;
+  /** task is the workflow in its author's words. A value that stands in it may
+   *  be typed although the model never sees it, see promptguard.ts. */
+  readonly task?: string;
+}
+
+/** forTask is the same model, asked about one workflow. */
+export function forTask(config: ModelConfig, workflow: Workflow): ModelConfig {
+  return { ...config, task: [workflow.description, ...workflow.expect].join('\n') };
 }
 
 /** fromEnvironment reads a configuration from the usual variables.
