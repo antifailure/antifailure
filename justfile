@@ -69,6 +69,7 @@ gate: _reports
     run "lint findings keep their ids" just lintcheck
     run "the event stream keeps its shape" just eventcheck
     run "the stable Go surface holds" just surfacecheck
+    run "people have no more to learn" just surfacelimit
     run "no credential in the tree" just scanrepo
     run "no unfinished merge" just conflictcheck
     run "gate matches CI" just gatecheck
@@ -158,6 +159,7 @@ gate-full: _reports
     run "self-hosting inputs are stable" just inputcheck
     run "documented config can be set"   just wirecheck
     run "a capability reaches every surface" just paritycheck
+    run "people have no more to learn" just surfacelimit
     run "every socket is plugged in"     just socketcheck
     run "the site calls routes that exist" just routecheck
     run "every hostname has an origin"   just origincheck
@@ -1744,6 +1746,14 @@ wirecheck:
 # it, so a fourth importer fails rather than being ignored.
 paritycheck:
     go run ./tools/paritycheck .
+
+# The number of top level commands, default agent tools, required settings and
+# top level manifest blocks stays at the limit in tools/docs/surface-limits.tsv.
+#
+# Only Vir may raise a limit. A new capability goes inside `af test`. Print the
+# names behind each count with `go run ./tools/surfacelimit -list .`
+surfacelimit:
+    go run ./tools/surfacelimit .
 
 # Every extension point in engine/pkg/extension is implementable from outside
 # the engine module, and either consulted by the engine or declared as one that
