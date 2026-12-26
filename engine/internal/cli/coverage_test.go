@@ -542,3 +542,30 @@ func TestCoverage_TestRunTranslatesWorkflowObservationsIntoTheReport(t *testing.
 	require.Equal(t, []string{"/about"}, got[0].Visited)
 	require.Equal(t, []explore.Request{{Method: "GET", Path: "/api/orders"}}, got[0].Requests)
 }
+
+// The first web service has no route in its code and the second has all of them, so
+// there is no share. A run that was asked for one must say so.
+func TestCoverage_AMinimumWithNoShareIsUnfinished(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeCoverageFile(t, filepath.Join(dir, "shop", "package.json"), `{"name": "shop", "dependencies": {"next": "14.2.5"}}`+"\n")
+	writeCoverageFile(t, filepath.Join(dir, "shop", "app", "page.tsx"), "export default function Home() { return null }\n")
+	m := &schema.Manifest{
+		Services: []schema.Service{{Name: "api", Path: "api", Kind: schema.ServiceWeb}, {Name: "shop", Path: "shop", Kind: schema.ServiceWeb}},
+		Policy:   &schema.Policy{Coverage: &schema.CoveragePolicy{Level: schema.PolicyFail, MinRatio: 0.5}},
+	}
+	attach := func() report.Run {
+		run := report.Run{Declared: 1, Workflows: []report.Workflow{{Name: "buy", Verdict: "pass"}}}
+		attachCoverage(coverageEnv(dir), m, &run, covEpoch, report.Configure(m.Policy))
+		return run
+	}
+	run := attach()
+	require.Len(t, run.Unfinished, 1)
+	require.NotContains(t, run.Markdown(), "### Antifailure: Ready to merge")
+	require.Contains(t, run.Markdown(), "The 1 route of shop is not counted")
+
+	m.Policy = nil
+	run = attach()
+	require.Empty(t, run.Unfinished)
+	require.Contains(t, run.Markdown(), "### Antifailure: Ready to merge")
+}

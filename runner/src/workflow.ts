@@ -205,8 +205,21 @@ export function identityValueFor(field: string, identity: Identity): string | un
   return FIELD_VALUES.find((r) => r.match.test(field))?.pick(identity);
 }
 
-/** Field types that are chosen rather than typed into. */
-const CHOSEN_TYPES = new Set(['checkbox', 'radio']);
+/** Field types that are chosen rather than typed into.
+ *
+ * A dropdown is one of them. Typing into a `<select>` throws ("Element is not
+ * an <input>, <textarea> or [contenteditable] element"), so a form with a
+ * required country, role or plan dropdown blocked every attempt of every
+ * workflow that reached it, and an exploration that met one reported it as a
+ * control nobody could reach. */
+const CHOSEN_TYPES = new Set(['checkbox', 'radio', 'select-one', 'select-multiple']);
+
+/** chosen answers whether a field of this type is chosen rather than typed
+ *  into. Exported so the exploratory planner skips the same fields the
+ *  declared one does: typing into any of them throws. */
+export function chosen(type: string): boolean {
+  return CHOSEN_TYPES.has(type);
+}
 
 /** Controls a deterministic planner will press, most likely first. */
 const PROGRESS_CONTROLS: readonly RegExp[] = [
@@ -247,8 +260,12 @@ export class DeterministicPlanner implements Planner {
     // What this workflow said to type, before anything this planner guesses.
     // An answer the caller wrote down beats a shape this file recognises,
     // always: the caller can see the application and this table cannot.
+    // A dropdown is answered here too: its answer names the option to choose,
+    // by value or by label, so a workflow that said France is never sent with
+    // the first option in its place.
     for (const field of snapshot.fields) {
-      if (field.filled || CHOSEN_TYPES.has(field.type)) continue;
+      if (field.filled) continue;
+      if (CHOSEN_TYPES.has(field.type) && !field.type.startsWith('select')) continue;
       const answer = answerFor(workflow, field.name);
       if (answer === undefined) continue;
       if (history.some(
@@ -320,7 +337,9 @@ export class DeterministicPlanner implements Planner {
         field: anchored(field.name),
         why: field.type === 'radio'
           ? `${field.name} is one option of a required choice that has not been made.`
-          : `${field.name} is a required acknowledgment and it is not ticked.`,
+          : field.type.startsWith('select')
+            ? `${field.name} is a required choice and nothing is chosen.`
+            : `${field.name} is a required acknowledgment and it is not ticked.`,
       };
     }
 
@@ -596,6 +615,15 @@ export function observed(text: string, from: 'start' | 'end'): string {
       ? flat.slice(0, room + 1).replace(/\S*$/, '').trimEnd() + '...'
       : '...' + flat.slice(flat.length - room - 1).replace(/^\S*/, '').trimStart();
   return `No error was showing. Instead it showed: "${cut}"`;
+}
+
+/** listExpectations names each expectation on its own, quoted, for a line a
+ *  person reads: `"Repository", "Branch", "State", "Created"`. Expectations are
+ *  judged one by one, and joined with a bare space four of them read as one
+ *  phrase nobody wrote and no page shows, so a reader following the steps went
+ *  looking for `Repository Branch State Created`. */
+export function listExpectations(expectations: readonly string[]): string {
+  return expectations.map(quoteExpectation).join(', ');
 }
 
 /** quoteExpectation renders an expectation the way its author wrote it, so a
