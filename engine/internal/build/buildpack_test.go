@@ -285,13 +285,97 @@ func TestGoBuildpack_BuildsStaticAndShipsNoToolchain(t *testing.T) {
 func TestGoBuildpack_DownloadsModulesBeforeCopyingSource(t *testing.T) {
 	t.Parallel()
 	d := detect(t, mapFS{"go.mod": "module x\n\ngo 1.23\n"}, "", "", 0).Dockerfile
-	require.Less(t, strings.Index(d, "go mod download"), strings.Index(d, "COPY . ."))
+	require.Less(t, strings.Index(d, "go mod download"), strings.Index(d, "COPY . /src"))
 }
 
 func TestGoBuildpack_BuildsThePackageForTheServiceDirectory(t *testing.T) {
 	t.Parallel()
 	bp := detect(t, mapFS{"go.mod": "module x\n\ngo 1.23\n"}, "cmd/worker", "", 0)
 	require.Contains(t, bp.Dockerfile, "go build -trimpath -o /out/app ./cmd/worker")
+}
+
+// The rule the go command follows. A program below its module was refused with
+// "No way to build", and one with a go.mod of its own copied a file that is not
+// at the root.
+func TestGoBuildpack_BuildsFromTheNearestModule(t *testing.T) {
+	t.Parallel()
+	const module = "module x\n\ngo 1.24\n"
+	for name, c := range map[string]struct {
+		files mapFS
+		dir   string
+		want  []string
+	}{
+		"a program below its module": {
+			mapFS{"engine/go.mod": module}, "engine/cmd/proxy",
+			[]string{"WORKDIR /src/engine\nCOPY engine/go.mod engine/go.su[m] ./\nRUN go mod download\nCOPY . /src\n", "-o /out/app ./cmd/proxy\n"},
+		},
+		"a program that is its module": {
+			mapFS{"api/go.mod": module}, "api",
+			[]string{"WORKDIR /src/api\nCOPY api/go.mod api/go.su[m] ./\n", "-o /out/app .\n"},
+		},
+		"the nearest of two": {
+			mapFS{"go.mod": "module y\n\ngo 1.21\n", "api/go.mod": module}, "./api/cmd/web/",
+			[]string{"FROM golang:1.24 AS build", "WORKDIR /src/api\n", "-o /out/app ./cmd/web\n"},
+		},
+		"a module that uses the folder beside it": {
+			mapFS{"api/go.mod": module + "replace y => ../shared\n"}, "api",
+			[]string{"WORKDIR /src/api\nCOPY . /src\nRUN go mod download\nRUN CGO_ENABLED=0"},
+		},
+		"a module replaced by another module": {
+			mapFS{"go.mod": module + "replace y => github.com/acme/y v1.0.0\n"}, "",
+			[]string{"WORKDIR /src\nCOPY go.mod go.su[m] ./\nRUN go mod download\nCOPY . /src\n"},
+		},
+	} {
+		bp := detect(t, c.files, c.dir, "", 0)
+		require.Equal(t, "go", bp.Name, name)
+		for _, want := range c.want {
+			require.Contains(t, bp.Dockerfile, want, name)
+		}
+	}
+	_, ok := DetectBuildpack(mapFS{"other/go.mod": module}, "engine/cmd/proxy", "", 0)
+	require.False(t, ok, "a module beside the program is not its module")
+}
+
+// The runtime starts a command through /bin/sh. The image had none, so every Go
+// service whose manifest named a command failed to start.
+func TestGoBuildpack_TheCommandCanStart(t *testing.T) {
+	t.Parallel()
+	files := mapFS{"go.mod": "module x\n\ngo 1.24\n"}
+	const shell = "/busybox/busybox /bin/sh\n"
+	plain := detect(t, files, "", "", 0).Dockerfile
+	require.NotContains(t, plain, shell, "without a command the image starts its own program")
+	named := detect(t, files, "cmd/web", "./web --verbose", 0).Dockerfile
+	require.Contains(t, named, shell)
+	require.Contains(t, named, "WORKDIR /srv\nCOPY --from=build /out/app /srv/web\n")
+	run := detect(t, files, "", "go run . --verbose", 0).Dockerfile
+	require.Contains(t, run, shell)
+	require.Contains(t, run, "COPY --from=build /out/go /bin/go\n")
+	require.NotContains(t, run, "/srv/", "no program is named")
+	odd := detect(t, files, "", "./../up/web; rm x", 0).Dockerfile
+	require.NotContains(t, odd, "/srv/", "a path is not a name")
+}
+
+// This repository's own API is in web/apps/api, and its workspace is in web.
+func TestNodeBuildpack_InstallsFromAWorkspaceBelowTheRoot(t *testing.T) {
+	t.Parallel()
+	files := mapFS{
+		"web/package.json":          `{"workspaces":["apps/*"]}`,
+		"web/package-lock.json":     "{}",
+		"web/apps/api/package.json": `{"name":"api","scripts":{"start":"node .","build":"tsc"},"dependencies":{"db":"*"}}`,
+	}
+	bp := detect(t, files, "web/apps/api", "", 3000)
+	require.Contains(t, bp.Dockerfile, "WORKDIR /app\nCOPY . .\nWORKDIR /app/web\nRUN npm ci\n")
+	require.Contains(t, bp.Dockerfile, "RUN cd \"apps/api\" && npm run build\nWORKDIR /app/web/apps/api\n")
+	require.Contains(t, bp.Why, "web/apps/api/package.json and the npm workspace in web")
+
+	files["web/apps/api/package-lock.json"] = "{}"
+	own := detect(t, files, "web/apps/api", "", 3000).Dockerfile
+	require.Contains(t, own, "WORKDIR /app/web/apps/api\nCOPY web/apps/api/package.json web/apps/api/package-lock.json ./\n")
+
+	delete(files, "web/apps/api/package-lock.json")
+	files["web/package.json"] = `{}`
+	require.NotContains(t, detect(t, files, "web/apps/api", "", 3000).Dockerfile, "WORKDIR /app/web\n",
+		"a folder that declares no workspace has no members")
 }
 
 func TestGoBuildpack_WinsOverNodeWhenBothArePresent(t *testing.T) {
