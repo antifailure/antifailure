@@ -2,6 +2,12 @@ package env
 
 import (
 	"context"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
 )
@@ -123,4 +129,66 @@ func (o *Orchestrator) FileContent(ctx context.Context, head, path string) (stri
 		return change.FileOnDisk(ctx, o.opts.Root, path)
 	}
 	return change.FileAtRef(ctx, o.opts.Root, head, path)
+}
+
+// RepoReader returns a function that reads a file whole on either side of the
+// diff that Change classifies.
+func (o *Orchestrator) RepoReader(ctx context.Context, opts ChangeOptions) (func(path string, base bool) (string, bool, error), error) {
+	source := o.changeSource(opts)
+	disk := source.WorkingTree && source.Head == "" || source.Head == change.WorkingTree
+	if disk {
+		source.Head = "HEAD"
+	}
+	read, err := change.RepoReader(ctx, source)
+	if err != nil || !disk {
+		return read, err
+	}
+	top, err := exec.CommandContext(ctx, "git", "-C", source.Root, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return nil, err
+	}
+	root := strings.TrimSuffix(string(top), "\n")
+	return func(name string, base bool) (string, bool, error) {
+		if base {
+			return read(name, true)
+		}
+		return diskDependency(root, name)
+	}, nil
+}
+
+// Includes are relative to the repository, even when af runs in a subfolder.
+// Refuse links and special files and bound the read as for a committed blob.
+func diskDependency(root, name string) (string, bool, error) {
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return "", false, err
+	}
+	defer func() { _ = dir.Close() }()
+	path := filepath.FromSlash(name)
+	if !filepath.IsLocal(path) {
+		return "", false, change.ErrNotAFile
+	}
+	for p := path; p != "."; p = filepath.Dir(p) {
+		info, err := dir.Lstat(p)
+		if errors.Is(err, os.ErrNotExist) {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || p == path && !info.Mode().IsRegular() {
+			return "", true, change.ErrNotAFile
+		}
+	}
+	f, err := dir.Open(path)
+	if err != nil {
+		return "", true, err
+	}
+	defer func() { _ = f.Close() }()
+	const limit = 32 << 20
+	body, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if len(body) > limit {
+		return "", true, errors.New("it is larger than 32 MB")
+	}
+	return string(body), true, err
 }

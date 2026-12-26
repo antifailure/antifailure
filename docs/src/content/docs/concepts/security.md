@@ -62,6 +62,32 @@ there. A control is as often evaded by an
 absent rule as by a wrong one, so a change anywhere near the security edge is
 treated as a security change rather than as ordinary code.
 
+## New sources of packages
+
+When a change touches a dependency file, Antifailure looks for new places
+the project gets packages from. For Python it reads requirements and
+constraints files, `pyproject.toml`, `uv.lock`, `poetry.lock`, `Pipfile` and
+`Pipfile.lock`. It also reads the files that a requirements file pulls in with
+`-r` or `-c`. A finding can name any of these sources.
+
+- a package from git, from a download link, or from a folder outside the project
+- another package index, a page of links, or a host whose certificate is not
+  checked
+
+The check compares both versions of the file. Moving a line or changing a
+login for the same index raises no warning. The report leaves out logins.
+For npm the check reads added lines in `package.json`, `package-lock.json`
+and `npm-shrinkwrap.json`.
+
+The report names each changed dependency file that this check has no rules for,
+such as `go.mod`. If the check cannot read a Python file on either side of
+the change, the report says why and cannot say ready to merge. The check
+follows local files up to ten levels deep and reads up to 256 files per
+requirements file. It reports loops and does not fetch files over the network.
+
+If only a file with another name changes, such as `deps/base.txt`,
+the check does not run, even when a requirements file pulls that file in.
+
 ## Checking that one user cannot read another user's data
 
 `af ci` opens an object that belongs to one persona as every other persona, and

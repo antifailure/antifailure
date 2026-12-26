@@ -76,6 +76,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/personas` creates the accounts an agent signs in as.
 - `engine/internal/pgcrash` crashes a running Postgres underneath a concurrent write workload and then proves what the recovery did, rather than observing that it finished.
 - `engine/internal/phasetime` records where the time went during a command.
+- `engine/internal/pip` reads the lines of a requirements file the way pip does.
 - `engine/internal/policy` decides what happens to every outbound request.
 - `engine/internal/privatefs/privatefstest` gives tests a folder that every user can read, which is the folder a private file has to be private in.
 - `engine/internal/privatefs` creates files and directories that only the current user can read, and checks whether an existing one is still like that.

@@ -268,7 +268,11 @@ func unevaluatedFinding(run report.Run, p report.Policy) *report.Finding {
 		}
 	}
 	return &report.Finding{
-		Rule: ruleUnevaluated, Level: p.Unevaluated,
+		// The reason can quote the project: a version, an address, the text of a
+		// database error. All of it is written as text, and none of our own words
+		// here need markup.
+		FromPage: true,
+		Rule:     ruleUnevaluated, Level: p.Unevaluated,
 		Count: invariants + checks, Where: where,
 		Title: "Something could not be checked, so the change is not proven.",
 		Detail: fmt.Sprintf("%s could not be evaluated and %s could not run. The first reason given: %s.",

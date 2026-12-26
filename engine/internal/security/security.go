@@ -144,6 +144,7 @@ type Input struct {
 	evidence        Evidence
 	baseline        *Baseline
 	dependencyFiles []DependencyFile
+	repoFile        RepoFile
 }
 
 // Environment is the sanitized twin a family drives.
