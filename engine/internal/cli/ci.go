@@ -103,10 +103,9 @@ change.`),
 			// and names an environment, so refusing after building one is
 			// refusing after doing part of what was refused.
 			//
-			// The one thing a refused run still does is look for leaked keys. It
-			// reads the files git tracks, inside the repository, as bytes: it runs
-			// none of them, asks no provider, needs no secret and takes no setting
-			// from them, so nothing that was refused has happened.
+			// A refused run still checks tracked files for leaked keys and
+			// vulnerable packages. It can fetch the public advisory database
+			// without sending package names or running code from the fork.
 			if fork := forkGate(e); fork.Refused {
 				announceComment(e)
 				return refusedRun(ctx, e, forkRun(e, branch, docsBase, fork), branch, output, jsonOutput)
