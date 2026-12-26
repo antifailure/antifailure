@@ -131,6 +131,7 @@ func addLeftover(e *Env, run *report.Run, leftover []string) {
 	}
 	for _, line := range leftover {
 		run.Cleanup.Pending = append(run.Cleanup.Pending, e.Redactor.String(line))
+		run.Cleanup.Kinds = append(run.Cleanup.Kinds, "interface environment")
 	}
 }
 

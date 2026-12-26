@@ -8,6 +8,9 @@ import { z } from 'zod'
 import { TRPCError } from '@trpc/server'
 import { sql } from 'drizzle-orm'
 import { verifyAuditChain, type Db } from '@antifailure/db'
+import {
+  baseFor, comparisonOf, describeRun, findCheckRun, historyOf, isBad, leftOutRuns, recentCheckRuns,
+} from '../checkhistory.ts'
 import { PolicyEngine, type Egress, type EgressRule, type Mode } from '@antifailure/policy'
 import { router, publicProcedure, orgProcedure, audit, registerRouter, type OrgContext, adopted } from '../trpc.ts'
 import {
@@ -626,6 +629,118 @@ const runsRouter = router({
           url: typeof verdict.url === 'string' ? verdict.url : null,
           duration: typeof verdict.duration === 'string' ? verdict.duration : null,
           markdown: typeof verdict.markdown === 'string' ? verdict.markdown : null,
+        }
+      })
+    }),
+
+  /**
+   * The history of every check of one project of a repository: a strip of its last runs, and
+   * where a failure began.
+   *
+   * Without a project it is the one that ran last. Without a branch it is the default branch when that has ever been checked,
+   * and every branch together when it has not, because a project that only
+   * checks pull requests has no run of the branch they merge into.
+   */
+  checks: orgProcedure('environments.view')
+    .input(
+      z
+        .object({ repository: z.string().optional(), project: z.string().optional(), branch: z.string().optional() })
+        .default({}),
+    )
+    .query(async ({ ctx, input }) => {
+      const c = ctx as OrgContext
+      return c.pool.withTenant(c.tenant, async (db) => {
+        const repositories = await db.execute<{ id: string; full_name: string; default_branch: string }>(sql`
+          SELECT r.id, r.full_name, r.default_branch FROM repositories r
+          JOIN LATERAL (
+            SELECT started_at FROM check_runs c
+            WHERE c.org_id = r.org_id AND c.repository_id = r.id
+            ORDER BY c.started_at DESC LIMIT 1) last ON true
+          ORDER BY last.started_at DESC`)
+        const names = repositories.map((r) => r.full_name)
+        const repo = input.repository
+          ? repositories.find((r) => r.full_name === input.repository)
+          : repositories[0]
+        if (!repo) {
+          return { repositories: names, repository: null, projects: [], project: null, branches: [], branch: null, runs: [], checks: [], defaultBranch: null, leftOut: [] }
+        }
+        const projects = (await db.execute<{ project: string }>(sql`
+          SELECT project FROM check_runs
+          WHERE org_id = current_org() AND repository_id = ${repo.id}::uuid
+          GROUP BY project ORDER BY max(started_at) DESC LIMIT 50`)).map((p) => p.project)
+        // One that never ran here has nothing to show, so the answer names another.
+        const project = projects.find((p) => p === input.project) ?? projects[0] ?? ''
+        const branches = await db.execute<{ branch: string }>(sql`
+          SELECT branch FROM check_runs
+          WHERE org_id = current_org() AND repository_id = ${repo.id}::uuid AND project = ${project}
+            AND (branch <> ${repo.default_branch} OR (of_branch AND NOT other_commit))
+          GROUP BY branch
+          ORDER BY (branch = ${repo.default_branch}) DESC, max(started_at) DESC LIMIT 50`)
+        const known = branches.map((b) => b.branch)
+        // An empty branch is the reader asking for all of them.
+        const branch =
+          input.branch === '' ? null
+            : input.branch ?? (known.includes(repo.default_branch) ? repo.default_branch : null)
+        const runs = await recentCheckRuns(db, repo.id, project, branch, branch === repo.default_branch)
+        const now = c.clock.now()
+        return {
+          repositories: names,
+          repository: repo.full_name,
+          projects,
+          project,
+          branches: known,
+          branch,
+          defaultBranch: repo.default_branch,
+          // What the default branch is not shown with, so that a history that
+          // stays empty says why.
+          leftOut: branch === null || branch === repo.default_branch
+            ? await leftOutRuns(db, repo.id, project, repo.default_branch) : [],
+          // Newest first, and every run a check below can point at.
+          runs: runs.map((run) => describeRun(run, now)),
+          checks: historyOf(runs).map(({ check, ...h }) => ({
+            key: check.key, kind: check.kind, name: check.name, place: check.place, title: check.title,
+            ...h,
+          })),
+        }
+      })
+    }),
+
+  /**
+   * What one run changed: which of its problems are new, which the base branch
+   * already has, and which are gone.
+   *
+   * Null for a run whose engine is too old to report its checks, which is not
+   * the same as a run that changed nothing.
+   */
+  changes: orgProcedure('environments.view')
+    .input(
+      z.union([
+        z.object({ runId: uuid }),
+        // The environment is the one the report names.
+        z.object({ pr: z.number().int().positive(), commit: z.string().min(1), environment: z.string().min(1) }),
+      ]),
+    )
+    .query(async ({ ctx, input }) => {
+      const c = ctx as OrgContext
+      return c.pool.withTenant(c.tenant, async (db) => {
+        const run = await findCheckRun(db, input)
+        if (!run) return null
+        const now = c.clock.now()
+        const compared = comparisonOf(run, await baseFor(db, run.repositoryId, {
+          id: run.id, project: run.project, branch: run.branch, baseBranch: run.baseBranch, pullRequest: run.pullRequest,
+          before: run.finishedAt ?? now.toISOString(),
+        }))
+        return {
+          run: describeRun(run, now),
+          ...compared,
+          problems: [...run.checks.values()]
+            .filter((check) => isBad(check.result))
+            .map((check) => ({
+              key: check.key, kind: check.kind, name: check.name, place: check.place,
+              title: check.title, result: check.result,
+              relation: compared.relations[check.key as keyof typeof compared.relations] ?? 'unknown',
+            })),
+          unanswered: [...run.checks.values()].filter((check) => check.result === 'none').length,
         }
       })
     }),

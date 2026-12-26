@@ -71,6 +71,10 @@ type checkOptions struct {
 	// the caller.
 	quietRows bool
 
+	// history is told that the run began and what every check said. Nil for a
+	// command that is not a whole run of its own, and then nothing is kept.
+	history checkHistory
+
 	// report is handed the finished run at the moment it is finished.
 	report func(report.Run)
 }
@@ -407,6 +411,10 @@ func runPhases(
 		run.Notes = append(run.Notes, opts.drafted.notes()...)
 	}
 	started := e.Clock.Now()
+	var began env.CheckRun
+	if opts.history != nil {
+		began = opts.history.ReportChecksStarted(ctx, run.Commit, baseBranch(e))
+	}
 	// rec times each phase in the order they run. The phases of the commands this
 	// calls keep their own events and join this timeline under an "up/" or
 	// "agents/" prefix.
@@ -488,18 +496,7 @@ func runPhases(
 		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 		defer cancel()
 		td, downErr := o.Down(c)
-		cl := &report.Cleanup{}
-		if td != nil {
-			cl.Removed = td.Removed
-			for _, p := range td.Pending {
-				cl.Pending = append(cl.Pending,
-					clean(fmt.Sprintf("%s %s: %s", p.Kind, p.ID, p.Reason)))
-			}
-		}
-		if downErr != nil {
-			cl.Error = clean(downErr.Error())
-		}
-		run.Cleanup = cl
+		run.Cleanup = cleanupOf(clean, td, downErr)
 		reportTeardown(e, td, downErr)
 	}
 	// The safety net, for a panic or an interrupt that never reaches finish below.
@@ -602,6 +599,9 @@ func runPhases(
 		run.Phases = phases
 		// Read from the finished run, after its last finding.
 		run.Conclusion = run.Conclude(gate)
+		if opts.history != nil {
+			recordHistory(ctx, e, opts.history, began, out.stopped, run, inspected.report, m, gate)
+		}
 		if opts.report != nil {
 			opts.report(*run)
 		}

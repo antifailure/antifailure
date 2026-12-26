@@ -14,10 +14,11 @@ func TestIdentity_CarriesEverythingTheControlPlaneNeedsToCreateARow(t *testing.T
 		Repository:  "antifailure/antifailure",
 		Branch:      "feature/a-branch",
 		PullRequest: 42,
-		Manifest:    &schema.Manifest{Runtime: &schema.Runtime{TTL: "24h"}},
+		Manifest:    &schema.Manifest{Name: "shop", Runtime: &schema.Runtime{TTL: "24h"}},
 	}}
 
 	got := fieldMap(t, o.identity())
+	require.Equal(t, "shop", got["project"], "one repository can hold several")
 
 	// repository and branch are the two NOT NULL columns. Without both of
 	// them the control plane cannot insert the row at all, which was the
@@ -33,11 +34,12 @@ func TestIdentity_OmitsWhatItWasNotToldRatherThanSendingEmptyStrings(t *testing.
 	// control plane distinguishes "not told" from "told nothing", and an empty
 	// string here would be a repository literally named "" holding every
 	// environment from every unconfigured machine.
-	o := &Orchestrator{opts: Options{Branch: "main"}}
+	o := &Orchestrator{opts: Options{Branch: "main", Manifest: &schema.Manifest{}}}
 
 	got := fieldMap(t, o.identity())
 
 	require.NotContains(t, got, "repository")
+	require.NotContains(t, got, "project")
 	require.NotContains(t, got, "pull_request")
 	require.NotContains(t, got, "ttl_seconds")
 	require.Equal(t, "main", got["branch"])

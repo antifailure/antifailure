@@ -133,3 +133,30 @@ test('one that never stops refusing is said to be unjudged, and still not blamed
   assert.ok(r.refused > 1, 'it was asked again'); assert.ok(!r.kinds.includes('script_failed'), r.kinds.join());
   assert.equal(r.missing.length, 1); assert.match(r.missing[0]!, /to the end/);
 });
+
+test('a page counts as inspected only when nothing on it was left out', { timeout: 180_000 }, async () => {
+  // The words on /cover lie over a gradient, so their contrast cannot be measured.
+  const body: Record<string, string> = {
+    '/': '<h1>Home</h1><p><a href="/plain">Plain</a> <a href="/cover">Cover</a></p>',
+    '/plain': '<h1>Plain</h1><p><a href="/">Back home</a></p>',
+    '/cover': '<h1>Cover</h1><div style="background:linear-gradient(#fff,#000);padding:40px"><p>Words over a gradient</p></div><p><a href="/">Back home</a></p>',
+  };
+  const server: Server = createServer((q, r) => { const b = body[q.url ?? '']; r.writeHead(b ? 200 : 404, { 'content-type': 'text/html' }); r.end(`<!doctype html><html lang="en"><head><title>Shop</title><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"></head><body style="font:16px sans-serif">${b ?? '<h1>Page not found</h1>'}</body></html>`); });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  const inspect = (more: object) => inspectUI({ baseURL: `http://127.0.0.1:${(server.address() as { port: number }).port}`, artifacts: '/tmp', personas: [], doc: { seed: 's', users: 0, maxWalks: 1, ...more } });
+  try {
+    const all = await inspect({ maxMs: 90_000 });
+    assert.deepEqual([...all.pages].sort(), ['/', '/cover', '/plain']);
+    assert.deepEqual([...all.inspected].sort(), ['/', '/plain'], all.missing.join('\n'));
+    // Three pages are mapped and one is inspected.
+    const one = await inspect({ maxMs: 60_000, maxPages: 1 });
+    assert.equal(one.pages.length, 3);
+    assert.equal(one.inspected.length, 1);
+    // A page with something behind a button that was left out is not finished.
+    body['/'] = '<h1>Home</h1><p><button onclick="document.getElementById(\'d\').hidden=false">Edit profile</button></p><div id="d" hidden><h2>Your profile</h2><p><label>Name <input name="n"></label></p><p><button onclick="document.getElementById(\'d\').hidden=true">Close profile</button></p></div>';
+    const behind = await inspect({ maxMs: 60_000, maxPages: 1 });
+    assert.deepEqual([...behind.pages], ['/']);
+    assert.ok(behind.missing.some((m) => m.includes('mapped and not inspected')), behind.missing.join('\n'));
+    assert.deepEqual([...behind.inspected], []);
+  } finally { server.closeAllConnections(); server.close(); }
+});
