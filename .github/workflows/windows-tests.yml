@@ -22,14 +22,22 @@ name: Windows tests
 
 # The run on each push to main moved to this nightly schedule so that a push fits
 # inside GitHub's 20 concurrent job cap. The pull request run is unchanged.
+#
+# A push to main runs the tests in one case: the pull request changed only the
+# website and did not wait for them. Any other change ran them before its merge. A
+# push that cannot be judged runs them too.
 on:
+  push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
   schedule:
     - cron: '41 3 * * *'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Each push to main is its own group. A run that waits is replaced by the next one
+  # in its group, and the next merge has no reason to test the one before it.
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
   # As in keyring.yml: a run on main is never cancelled, a superseded one on a
   # branch is, and nothing reads a per commit conclusion from this workflow.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -38,8 +46,65 @@ permissions:
   contents: read
 
 jobs:
+  # What this pull request changes. One that holds nothing but the website does not
+  # wait for the engine's tests, which no file under www/ can reach. Those jobs are
+  # skipped, and the required checks they are part of accept that for this reason
+  # and no other: tools/ci/required.sh.
+  changes:
+    name: what this changes, for Windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      answer: ${{ steps.website.outputs.answer }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: ./.github/actions/website-only
+        id: website
+        with:
+          after-merge: 'true'
+
+  # The required check. It starts on every pull request and reads the result of the
+  # tests, because GitHub counts a skipped job as passed.
   engine:
     name: engine on Windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [changes, engine-tests]
+    if: ${{ !cancelled() }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: The tests passed, or were not needed
+        run: tools/ci/required.sh engine-tests
+        env:
+          AFTER_MERGE: 'true'
+          NEEDS: ${{ toJSON(needs) }}
+
+  # The required check. It starts on every pull request and reads the result of the
+  # tests, because GitHub counts a skipped job as passed.
+  runner:
+    name: runner on Windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [changes, runner-tests]
+    if: ${{ !cancelled() }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: The tests passed, or were not needed
+        run: tools/ci/required.sh runner-tests
+        env:
+          AFTER_MERGE: 'true'
+          NEEDS: ${{ toJSON(needs) }}
+
+  engine-tests:
+    name: engine tests on Windows
+    needs: changes
+    if: needs.changes.outputs.answer == 'everything'
     runs-on: windows-latest
     # A full run measured 40 minutes with Docker out of the picture. The margin
     # is for a slow runner, and a job that hits it reports cancelled, which
@@ -107,12 +172,19 @@ jobs:
           AF_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:15432/antifailure
         run: go run ./tools/wintest .
 
-  runner:
-    name: runner on Windows
+  runner-tests:
+    name: runner tests on Windows ${{ matrix.part }}/2
+    needs: changes
+    if: needs.changes.outputs.answer == 'everything'
     runs-on: windows-latest
     # The Linux job takes about ten minutes. The terminal tests that wait out a
     # whole budget are the long pole, and they wait just as long here.
     timeout-minutes: 30
+    # In two parts like on Linux. One job ran into its 30 minutes with tests left.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -143,3 +215,5 @@ jobs:
       - name: Test
         run: npm test
         working-directory: runner
+        env:
+          AF_RUNNER_PART: ${{ matrix.part }}/2
