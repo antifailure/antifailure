@@ -59,6 +59,37 @@ test('with no other address to start from, it says so and passes nothing', async
   assert.equal(alone.blocked, '/ answers 404 and leads nowhere, and no workflow names another address to start from. Add a workflow whose start_path is a page.');
 });
 
+test('with no workflow, a page found in the code is a beginning', async () => {
+  const bare = [404, HTML] as const; const go = (pages: Record<string, readonly [number, string, boolean?]>, listed: string[], workflows: string[] = []) => { const s = says(pages); return begin(s.ask, [at('/')], workflows.map(at), false, listed.map(at)).then((r) => ({ ...r, asked: s.asked })); };
+  // One is enough: the others are found from it, or named.
+  const site = await go({ '/': bare, '/login': [200, HTML], '/team': [200, HTML] }, ['/customers/[id]', '/login', '/team']);
+  assert.deepEqual([site.starts, site.absent, site.asked], [[at('/login')], 404, ['/', '/login']]);
+  const second = await go({ '/': bare, '/login': [403, HTML], '/feed': [200, JSON_], '/team': [200, HTML] }, ['/login', '/feed', '/team']);
+  assert.deepEqual([second.starts, second.missing], [[at('/team')], ['Did not look at a page found in the code: /login answers 403.', 'Did not look at a page found in the code: /feed answers 200 with application/json.']]);
+  assert.deepEqual((await go({ '/': bare, '/shop': [200, HTML] }, ['/shop/[[...rest]]'])).starts, [at('/shop')]);
+  // What the workflows say comes first, and one that reads data hides no page.
+  assert.deepEqual((await go({ '/': bare, '/admin': [200, HTML], '/login': [200, HTML] }, ['/login'], ['/admin'])).asked, ['/', '/admin']);
+  assert.deepEqual((await go({ '/': bare, '/customers': [200, JSON_], '/login': [200, HTML] }, ['/login'], ['/customers'])).starts, [at('/login')]);
+  // None of them answers with a page. Then nobody knows.
+  const none = await go({ '/': [404, JSON_] }, ['/a', '/b', '/c', '/d', '/e', '/f']);
+  assert.deepEqual([none.skipped, none.blocked], [undefined, '/ answers 404 and leads nowhere, and /a did not answer, /b did not answer, /c did not answer, /d did not answer and 2 more addresses are no better, so nobody can tell whether there is an interface.']);
+});
+
+test('data at the first address and no page anywhere is no interface', async () => {
+  for (const [status, absent] of [[404, 404], [401, undefined]] as const) {
+    const api = await begin(says({ '/': [status, JSON_] }).ask, [at('/')], [], false, []);
+    assert.deepEqual([api.skipped, api.blocked, api.absent], [`/ answers ${status} with application/json, and no page was found in the code or in a workflow, so there is no interface to inspect.`, undefined, absent]);
+  }
+  assert.match((await begin(says({ '/': [404, 'text/plain'] }).ask, [at('/')], [], false)).skipped!, /no interface/);
+  // A refusal in plain text is what a proxy or a development server says too.
+  assert.match((await begin(says({ '/': [403, 'text/plain'] }).ask, [at('/')], [], false)).blocked!, /no workflow names another/);
+  // A page that needs a value is a page all the same.
+  for (const workflows of [[], [at('/customers')]]) {
+    const shut = await begin(says({ '/': [404, JSON_], '/customers': [200, JSON_] }).ask, [at('/')], workflows, false, [at('/customers/[id]')]);
+    assert.deepEqual([shut.skipped, shut.blocked], [undefined, '/ answers 404 and leads nowhere, and a page found in the code needs a value in its address: /customers/[id]. Add a workflow whose start_path is a page.']);
+  }
+});
+
 test('a home page that is missing is a defect when the project says there is one', async () => {
   const pages = { '/': [404, HTML], '/customers': [200, JSON_] } as const;
   const starts = await begin(says(pages).ask, [at('/')], [at('/'), at('/customers')], false);
@@ -91,9 +122,9 @@ test('a page that is expected and cannot be looked at is said', async () => {
 test('no answer of an application leaves nothing to look at without a word', async () => {
   const answers: (readonly [number, string, boolean?])[] = [];
   for (const status of [200, 401, 403, 404, 410, 418, 429, 500, 503]) for (const type of [HTML, JSON_, 'text/plain']) for (const leads of [true, false]) answers.push([status, type, leads]);
-  for (const root of answers) for (const other of [undefined, ...answers]) for (const starts of [[], [at('/')], [at('/x')], [at('/'), at('/x')]]) for (const home of [true, false]) {
-    const r = await begin(says({ '/': root, ...(other ? { '/x': other } : {}) }).ask, [at('/')], starts, home);
-    assert.ok(r.starts.length > 0 || r.observations.length > 0 || r.skipped !== undefined || r.blocked !== undefined, JSON.stringify({ root, other, starts, home }));
+  for (const root of answers) for (const other of [undefined, ...answers]) for (const starts of [[], [at('/')], [at('/x')], [at('/'), at('/x')]]) for (const home of [true, false]) for (const listed of [[], [at('/x')], [at('/[id]')]]) {
+    const r = await begin(says({ '/': root, ...(other ? { '/x': other } : {}) }).ask, [at('/')], starts, home, listed);
+    assert.ok(r.starts.length > 0 || r.observations.length > 0 || r.skipped !== undefined || r.blocked !== undefined, JSON.stringify({ root, other, starts, home, listed }));
   }
 });
 
@@ -101,9 +132,10 @@ test('no answer of an application leaves nothing to look at without a word', asy
 // missing has no viewport and nothing on it, which is what was reported as a defect.
 const BARE = '<!doctype html><html lang="en"><head><title>Not Found</title></head><body><h1>Not Found</h1><p>The requested resource was not found on this server.</p></body></html>';
 const PAGE = '<!doctype html><html lang="en"><head><title>Orders</title><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"></head><body style="font:16px sans-serif"><h1>Orders</h1><p>There are no orders yet.</p></body></html>';
-async function inspected(pages: Record<string, string>, doc: Partial<UIJobDoc>): Promise<UIReport> {
+async function inspected(pages: Record<string, string>, doc: Partial<UIJobDoc>, root = 200): Promise<UIReport> {
   const server = createServer((q, r) => {
     const body = pages[new URL(q.url!, 'http://x').pathname];
+    if (root !== 200) { r.writeHead(root, { 'content-type': JSON_ }); r.end('{"error":"not found"}'); return; }
     r.writeHead(body === undefined ? 404 : 200, { 'content-type': body?.startsWith('[') ? JSON_ : HTML }); r.end(body ?? BARE);
   });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
@@ -122,6 +154,15 @@ test('an application that only answers with data is not inspected', { timeout: 1
 test('a page only a workflow leads to is inspected', { timeout: 120_000 }, async () => {
   const r = await inspected({ '/customers': DATA, '/orders': PAGE }, { workflowStarts: ['/customers', '/orders'] });
   assert.deepEqual([r.verdict, r.pages, r.findings.filter((f) => f.severity === 'defect')], ['pass', ['/orders'], []], JSON.stringify(r, null, 1));
+});
+
+test('one of several services is told apart by what its code lists, without a workflow', { timeout: 180_000 }, async () => {
+  const api = await inspected({}, {}, 404);
+  assert.deepEqual([api.verdict, api.findings], ['skipped', []], JSON.stringify(api, null, 1));
+  const site = await inspected({ '/orders': PAGE }, { routes: ['/orders', '/orders/[id]'] });
+  assert.deepEqual([site.verdict, site.pages], ['pass', ['/orders']], JSON.stringify(site, null, 1));
+  const shut = await inspected({}, { routes: ['/orders/[id]'] }, 404);
+  assert.equal(shut.verdict, 'blocked'); assert.match(shut.detail, /needs a value in its address: \/orders\/\[id\]/);
 });
 
 test('a home page that a change broke is found', { timeout: 120_000 }, async () => {

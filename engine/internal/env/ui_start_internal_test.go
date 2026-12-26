@@ -38,7 +38,8 @@ func routesOf(o *Orchestrator, service string) []coverage.Route {
 func inspectedWith(t *testing.T, o *Orchestrator, service, findings string) (doc uiDoc, rep *uiinspect.Report) {
 	t.Helper()
 	if _, err := exec.LookPath("node"); err != nil {
-		require.False(t, inCI(os.Getenv), "node is missing, and in CI that is no reason to skip")
+		_, inCI := ciIdentity(os.Getenv)
+		require.False(t, inCI, "node is missing, and in CI that is no reason to skip")
 		t.Skip("node is not installed")
 	}
 	runner := filepath.Join(t.TempDir(), "runner.ts")
@@ -172,7 +173,8 @@ func missingHome(t *testing.T, o *Orchestrator) (warned string, limits []string)
 func missingHomeOf(t *testing.T, o *Orchestrator, service string) (warned string, limits []string) {
 	t.Helper()
 	if _, err := exec.LookPath("node"); err != nil {
-		require.False(t, inCI(os.Getenv), "node is missing, and in CI that is no reason to skip")
+		_, inCI := ciIdentity(os.Getenv)
+		require.False(t, inCI, "node is missing, and in CI that is no reason to skip")
 		t.Skip("node is not installed")
 	}
 	runner := filepath.Join(t.TempDir(), "runner.ts")
