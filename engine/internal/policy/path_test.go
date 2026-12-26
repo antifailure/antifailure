@@ -117,8 +117,7 @@ func TestLetterCaseOpensNothingAndClosesOnlyForAStricterRule(t *testing.T) {
 	// A rule for less than that does not name it.
 	require.Equal(t, schema.ModeBlock, pathEngine(t, upper, block).Evaluate(asked("/V1/charges")).Mode)
 
-	// Its rank comes from its longest path, and here it matched a shorter one than the
-	// rule that only letter case keeps away.
+	// The longer unrelated path sorts this rule first. The stricter rule still counts.
 	several := schema.EgressRule{Mode: schema.ModeAllow, Paths: []string{"/V1", "/a-long-other-path"}}
 	for _, rules := range [][]schema.EgressRule{{several, block}, {block, several}} {
 		require.Equal(t, schema.ModeBlock, pathEngine(t, rules...).Evaluate(asked("/V1/charges")).Mode)
@@ -397,5 +396,40 @@ func BenchmarkEvaluateUnusualPath(b *testing.B) {
 	b.ReportAllocs()
 	for range b.N {
 		e.Evaluate(req)
+	}
+}
+
+func TestRankUsesTheMatchingPath(t *testing.T) {
+	broad := schema.EgressRule{Mode: schema.ModeAllow, Paths: []string{"/v1", "/a-long-other-path"}}
+	narrow := schema.EgressRule{Mode: schema.ModeBlock, Paths: []string{"/v1/charges"}}
+	tied := schema.EgressRule{Mode: schema.ModeBlock, Paths: []string{"/v1"}}
+	veryLong := schema.EgressRule{Mode: schema.ModeAllow, Paths: []string{"/v1", "/" + strings.Repeat("a", 256)}}
+	method := schema.EgressRule{Mode: schema.ModeBlock, Methods: []string{"POST"}}
+	encoded := schema.EgressRule{Mode: schema.ModeAllow, Paths: []string{"/%761"}}
+	for _, tc := range []struct {
+		name          string
+		first, second schema.EgressRule
+		winner        int
+		bonus         int
+	}{
+		{"broad first", broad, narrow, 1, 44},
+		{"narrow first", narrow, broad, 0, 44},
+		{"tie", tied, broad, 0, 12},
+		{"tie reversed", broad, tied, 0, 12},
+		{"one encoded path", tied, encoded, 1, 20},
+		{"method without a path", veryLong, method, 1, 1024},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rules := []schema.EgressRule{tc.first, tc.second}
+			e := pathEngine(t, rules...)
+			req := asked("/v1/charges")
+			req.Method = "POST"
+			d, chain := e.Explain(req)
+			require.Equal(t, rules[tc.winner].Mode, d.Mode)
+			require.Len(t, chain, 2)
+			require.Equal(t, tc.winner, chain[0].Index)
+			require.Equal(t, 1<<20+tc.bonus, chain[0].Specificity)
+			require.Equal(t, 1<<20+12, chain[1].Specificity)
+		})
 	}
 }
