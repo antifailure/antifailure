@@ -176,7 +176,11 @@ func migrationsRead(full insights.Full) (int, []string) {
 			folders = append(folders, folder)
 		}
 	}
-	return len(full.Rehearsal.Pending), folders
+	named, total := checkedFiles(folders)
+	if len(named) != total {
+		named = nil
+	}
+	return len(full.Rehearsal.Pending), named
 }
 
 // saysMigrationsRead tells an agent what was read, so that it can see when the
@@ -277,16 +281,14 @@ func migrationMetrics(full insights.Full, m *report.Migration, p report.Policy) 
 	// The worst lock is the measurement the verdict most often turns on, so
 	// it is reported against the manifest's own threshold rather than left
 	// for a caller to compare by hand.
-	var worst float64
-	for _, l := range m.Locks {
-		if l.HeldMS > worst {
-			worst = l.HeldMS
-		}
-	}
+	_, worst := longestLock(full, m)
+	unseen := full.Rehearsal != nil && full.Rehearsal.LocksNotObserved
 	failMS := p.LockFailMS
 	out = append(out, Metric{
 		Name: "longest_lock_held_ms", Value: worst, Unit: "ms",
 		Threshold: &failMS, Breached: worst >= p.LockFailMS,
+		// A lock seen only before a COMMIT has no length, and 0 is not one.
+		NotObserved: unseen || (worst == 0 && full.Rehearsal != nil && len(full.Rehearsal.Locks) > 0),
 	})
 	if full.Rehearsal != nil {
 		out = append(out, Metric{
@@ -294,15 +296,40 @@ func migrationMetrics(full insights.Full, m *report.Migration, p report.Policy) 
 		})
 		out = append(out, Metric{
 			Name: "tables_locked", Value: float64(len(full.Rehearsal.Locks)), Unit: "tables",
+			NotObserved: unseen,
 		})
 	}
 	return out
 }
 
+// longestLock is the longest lock the rehearsal saw, and on which table.
+//
+// Every lock it saw, not the ones the report lists. The report leaves out a
+// lock under the project's warn threshold that nothing waited on, which is
+// right for a list of things to look at and wrong for a measurement.
+func longestLock(full insights.Full, m *report.Migration) (string, float64) {
+	var table string
+	var worst float64
+	consider := func(t string, ms float64) {
+		if ms > worst {
+			table, worst = t, ms
+		}
+	}
+	if full.Rehearsal != nil {
+		for _, l := range full.Rehearsal.Locks {
+			consider(l.Table, l.HeldMS)
+		}
+	}
+	for _, l := range m.Locks {
+		consider(l.Table, l.HeldMS)
+	}
+	return table, worst
+}
+
 // migrationEvidence points at where the detail lives, and never carries it.
 func migrationEvidence(full insights.Full, m *report.Migration, file *CheckedFile) []Evidence {
 	var out []Evidence
-	if file != nil {
+	if file != nil && matching(migrationFile, file.Rel) != "" {
 		out = append(out, Evidence{
 			URI: "repo://" + file.Rel, Kind: "migration_file",
 			Note: fmt.Sprintf(
@@ -337,6 +364,9 @@ func migrationSummary(
 ) string {
 	var b strings.Builder
 
+	if m != nil && m.Skipped > 0 {
+		fmt.Fprintf(&b, "%d migration %s not checked. ", m.Skipped, plural(m.Skipped, "file was", "files were"))
+	}
 	if full.Rehearsal == nil {
 		b.WriteString("The migrations were not rehearsed, so this says nothing about them. ")
 		for _, note := range full.Missing {
@@ -354,14 +384,7 @@ func migrationSummary(
 		m.Pending, plural(m.Pending, "migration", "migrations"), m.TotalMS)
 	b.WriteString(saysMigrationsRead(migrationsRead(full)) + " ")
 
-	if len(m.Locks) > 0 {
-		var worst float64
-		worstTable := ""
-		for _, l := range m.Locks {
-			if l.HeldMS > worst {
-				worst, worstTable = l.HeldMS, l.Table
-			}
-		}
+	if worstTable, worst := longestLock(full, m); worstTable != "" {
 		// Checked as a name, not only cleaned of control characters. The lock
 		// sampler reads relation names out of the catalogue, where a quoted
 		// name can be a sentence with spaces in it, and cleaning a sentence
@@ -370,6 +393,11 @@ func migrationSummary(
 		// withholding both of them already do.
 		table, _ := safeIdentifier(worstTable)
 		fmt.Fprintf(&b, "The longest lock was held on %s for at least %.0fms. ", table, worst)
+	} else if n := len(full.Rehearsal.Locks); n > 0 {
+		fmt.Fprintf(&b, "%d %s locked, too briefly to time. ", n, plural(n, "table was", "tables were"))
+	} else if full.Rehearsal.LocksNotObserved {
+		b.WriteString("No lock was observed, which is not the same as none being taken: " +
+			"the lock sampler did not see these migrations run, and the notes say why. ")
 	}
 
 	fail, warn := report.Run{Findings: findings}.Counts()
@@ -385,6 +413,9 @@ func migrationSummary(
 	}
 
 	for _, f := range findings {
+		if f.Rule == gate.RuleMigrationNotChecked && f.Count == 1 {
+			continue
+		}
 		if f.NotChecked {
 			fmt.Fprintf(&b, "%s Until somebody has, this is no pass. ", f.Title)
 		}
@@ -396,7 +427,7 @@ func migrationSummary(
 				"which is untrusted input; read those with af insights. ",
 			withheld, plural(withheld, "finding", "findings"))
 	}
-	if file != nil {
+	if file != nil && matching(migrationFile, file.Rel) != "" {
 		fmt.Fprintf(&b, "Submitted about %s at sha256 %s. ", file.Rel, short(file.SHA256))
 	}
 	if hypothesis != "" {

@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { commentBody, type CommentInput } from '../src/github/render.ts'
+import { commentBody, reachable, type CommentInput } from '../src/github/render.ts'
 
 const READY = 'Ready to merge'
 const NOT_READY = 'Not ready to merge'
@@ -73,4 +73,31 @@ describe('the pull request comment', () => {
       assert.ok(engine.includes(`readiness = "${answer}"`), answer)
     }
   })
+})
+
+it('keeps a runner address inside a command literal', () => {
+  const command = 'Ran `curl http://localhost:8080 [example](path)`.'
+  assert.equal(reachable(command), command)
+})
+
+it('labels a quoted runner address once', () => {
+  const line = 'Environment `af-1` is at `http://127.0.0.1:46001`'
+  assert.equal(reachable(line), line + ' (on the runner)')
+})
+
+it('makes no link to a runner address in a sentence of an older report', () => {
+  const at = (url: string) => reachable(`Check ${url} by hand.`)
+  assert.equal(
+    at('http://localhost:8080/admin'),
+    'Check `http://localhost:8080/admin` (on the runner) by hand.',
+  )
+  assert.equal(at('https://example.com/admin'), 'Check https://example.com/admin by hand.')
+})
+
+it('labels an address after a command and leaves a fenced one alone', () => {
+  const fence = '```sh\ncurl http://localhost:1/a\n```\n'
+  assert.equal(
+    reachable(fence + 'Ran `curl http://localhost:1/b` on http://localhost:1/c'),
+    fence + 'Ran `curl http://localhost:1/b` on `http://localhost:1/c` (on the runner)',
+  )
 })

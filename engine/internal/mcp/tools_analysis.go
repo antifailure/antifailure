@@ -369,7 +369,7 @@ func newExplainConfigTool(p *Project) *Tool {
 			"antifailure.yaml, so it works with no environment running and changes " +
 			"nothing. It never returns a secret value, only variable names and where " +
 			"each value would come from. It also leaves out the text of migrate and " +
-			"seed commands, invariant SQL and oracle request bodies.",
+			"seed commands, invariant SQL and descriptions, and oracle request bodies.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -515,9 +515,7 @@ type personaDoc struct {
 }
 
 type declaredInvariantDoc struct {
-	Name string `json:"name"`
-	// Description is the manifest's own sentence. The SQL is not reproduced.
-	Description string `json:"description,omitempty"`
+	Name        string `json:"name"`
 	SQLWithheld bool   `json:"sql_withheld"`
 }
 
@@ -525,14 +523,14 @@ func describeConfiguration(p *Project, section string) *configurationDoc {
 	if section == "" {
 		section = "all"
 	}
-	m := p.Manifest
+	m := report.SharedSettings(p.Manifest)
 	out := &configurationDoc{
 		Kind: "effective_configuration", Section: section,
 		Application:     neutralize(m.Name, 200),
 		ManifestVersion: m.Version,
 		Withheld: []string{
 			"every secret value, because a value is a credential and a variable name is not",
-			"the text of migrate, seed and service commands, and of every invariant's SQL, " +
+			"the text of migrate, seed and service commands, and of every invariant's SQL and description, " +
 				"because they are free form text from the repository",
 			"oracle probe headers and bodies, for the same reason",
 		},
@@ -581,13 +579,9 @@ func describeConfiguration(p *Project, section string) *configurationDoc {
 		}
 	}
 	if want("invariants") {
-		for i, inv := range m.Invariants {
-			if i >= maxInvariantsShown {
-				break
-			}
+		for _, inv := range m.Invariants {
 			out.Invariants = append(out.Invariants, declaredInvariantDoc{
 				Name:        neutralize(inv.Name, maxIdentifierBytes),
-				Description: neutralize(inv.Description, 300),
 				SQLWithheld: true,
 			})
 		}
@@ -1040,8 +1034,8 @@ func newInvariantsTool(p *Project, run runInvariants) *Tool {
 			"workflow fails, or while you write an invariant. It catches a flow that " +
 			"looks fine on screen and saves bad data. Needs a running environment. " +
 			"Each query runs in a read-only transaction, so it changes nothing. It " +
-			"returns which invariant failed, how many rows came back and their column " +
-			"names. It never returns the rows, because they come from a copy of " +
+			"shows up to 60 results, broken rules first, with names and row counts. " +
+			"It never returns the rows, because they come from a copy of " +
 			"production. To see them, a person can run af invariants. A project with " +
 			"no invariants gets INCONCLUSIVE, because nothing was checked.",
 		Input: &Schema{
@@ -1082,8 +1076,7 @@ type invariantsResult struct {
 }
 
 type invariantResultDoc struct {
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
+	Name string `json:"name"`
 	// Held is meaningless when Error is set, which is why Violated is a field
 	// of its own rather than the negation of Held.
 	Held     bool `json:"held"`
@@ -1092,10 +1085,9 @@ type invariantResultDoc struct {
 	Rows int `json:"rows_returned"`
 	// More reports that the statement returned more rows than were collected,
 	// so Rows is a floor rather than the count.
-	More       bool     `json:"more_rows_than_collected,omitempty"`
-	Columns    []string `json:"columns,omitempty"`
-	Error      string   `json:"error,omitempty"`
-	DurationMS int64    `json:"duration_ms"`
+	More       bool   `json:"more_rows_than_collected,omitempty"`
+	Error      string `json:"error,omitempty"`
+	DurationMS int64  `json:"duration_ms"`
 	// Checks is how many times a polled invariant was evaluated, present only
 	// for one with a timeout. TimedOut says the timeout passed while the
 	// invariant still returned rows, and WaitedMS is the time from the first
@@ -1103,6 +1095,36 @@ type invariantResultDoc struct {
 	Checks   int   `json:"checks,omitempty"`
 	WaitedMS int64 `json:"waited_ms,omitempty"`
 	TimedOut bool  `json:"timed_out,omitempty"`
+}
+
+// A violation on either side comes first even if the other side has no answer.
+func ruleRank(broken, unchecked bool) int {
+	if broken {
+		return 0
+	}
+	if unchecked {
+		return 1
+	}
+	return 2
+}
+
+// rankRules sorts a private copy and counts only the part the reader cannot see.
+func rankRules[T any](rows []T, limit int, rank func(T) int) string {
+	slices.SortStableFunc(rows, func(a, b T) int { return rank(a) - rank(b) })
+	if len(rows) <= limit {
+		return ""
+	}
+	var hidden [3]int
+	for _, r := range rows[limit:] {
+		hidden[rank(r)]++
+	}
+	return fmt.Sprintf("%d more omitted (%d broken, %d not checked, %d held).", len(rows)-limit, hidden[0], hidden[1], hidden[2])
+}
+
+func rankedInvariants(results []env.InvariantResult, limit int) ([]env.InvariantResult, string) {
+	rows := env.SharedInvariants(results)
+	note := rankRules(rows, limit, func(r env.InvariantResult) int { return ruleRank(r.Violated(), r.Error != "") })
+	return rows, note
 }
 
 func checkInvariants(ctx context.Context, p *Project, run runInvariants) (any, *Fault) {
@@ -1132,24 +1154,19 @@ func checkInvariants(ctx context.Context, p *Project, run runInvariants) (any, *
 		return out, nil
 	}
 
-	for _, r := range results {
+	rows, omitted := rankedInvariants(results, maxInvariantsShown)
+	for n, r := range rows {
+		name := neutralize(r.Name, maxIdentifierBytes)
+		if strings.TrimSpace(name) == "" {
+			name = fmt.Sprintf("unnamed rule %d", n+1)
+		}
 		doc := invariantResultDoc{
-			Name:        neutralize(r.Name, maxIdentifierBytes),
-			Description: neutralize(r.Description, 300),
-			Held:        r.Held, Violated: r.Violated(),
-			Rows: len(r.Rows), More: r.More,
+			Name: name,
+			Held: r.Held, Violated: r.Violated(),
+			Rows: report.RowCount(r.Rows, r.WithheldRows), More: r.More,
 			Error:      invariantNotAsked(r.Error),
 			DurationMS: r.DurationMs,
 			Checks:     r.Attempts, WaitedMS: r.WaitedMs, TimedOut: r.TimedOut,
-		}
-		for i, c := range r.Columns {
-			if i >= 32 {
-				break
-			}
-			// A column name is a bounded identifier and is treated as one.
-			// The VALUES underneath it are not reported at all.
-			safe, _ := safeIdentifier(c)
-			doc.Columns = append(doc.Columns, safe)
 		}
 		switch {
 		case r.Error != "":
@@ -1173,7 +1190,7 @@ func checkInvariants(ctx context.Context, p *Project, run runInvariants) (any, *
 	switch {
 	case out.Violated > 0:
 		out.Verdict = VerdictFail
-	case out.Errored > 0:
+	case out.Errored > 0 || len(results) < out.Declared:
 		out.Verdict = VerdictInconclusive
 	default:
 		out.Verdict = VerdictPass
@@ -1189,6 +1206,9 @@ func checkInvariants(ctx context.Context, p *Project, run runInvariants) (any, *
 		{Name: "invariants_errored", Value: float64(out.Errored), Unit: "invariants"},
 	}
 	out.Summary = invariantsSummary(out)
+	if out.Truncated {
+		out.Summary += " " + omitted + " Run af invariants locally to see them."
+	}
 	out.EvidenceNote = "Run af invariants for the same questions with the offending rows " +
 		"printed, which this result withholds."
 	return out, nil
@@ -1230,16 +1250,18 @@ func invariantsSummary(out invariantsResult) string {
 				broken = append(broken, r.Name)
 			}
 		}
-		fmt.Fprintf(&b, "The data is wrong: %s returned rows and must not. ",
-			strings.Join(broken, ", "))
-	case out.Errored > 0:
+		fmt.Fprintf(&b, "%s returned rows. ", strings.Join(broken, ", "))
+		if rest := out.Violated - len(broken); rest > 0 {
+			fmt.Fprintf(&b, "%d other rules failed. ", rest)
+		}
+	case out.Errored > 0 || out.Held < out.Declared:
 		b.WriteString("Nothing was shown to be broken, and something could not be asked, " +
 			"so this is INCONCLUSIVE rather than a pass. ")
 	default:
 		b.WriteString("Every declared invariant holds. ")
 	}
 	b.WriteString("The rows themselves are not reproduced here, because they come out of " +
-		"a copy of production; the count and the column names are.")
+		"a copy of production. Only the count is shown.")
 	return b.String()
 }
 

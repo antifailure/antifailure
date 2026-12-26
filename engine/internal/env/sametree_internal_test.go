@@ -285,7 +285,7 @@ func TestTheChangeIsReadBeforeTheRunLeavesFilesBehind(t *testing.T) {
 func inspected(t *testing.T, o *Orchestrator) *uiinspect.Report {
 	t.Helper()
 	if _, err := exec.LookPath("node"); err != nil {
-		require.False(t, inCI(os.Getenv), "node is missing, and in CI that is no reason to skip")
+		require.False(t, InCI(os.Getenv), "node is missing, and in CI that is no reason to skip")
 		t.Skip("node is not installed")
 	}
 	runner := filepath.Join(t.TempDir(), "runner.ts")

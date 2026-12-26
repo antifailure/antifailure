@@ -29,6 +29,9 @@ func briefInsights(o *Output, full insights.Full) string {
 	case r != nil && r.Failed:
 		fmt.Fprintf(&b, "  %s\n    %s\n\n", o.S(StyleWarn, "The migrations were not checked"), r.Error)
 	}
+	for _, gap := range full.Skipped {
+		fmt.Fprintln(&b, o.S(StyleWarn, gap.String()))
+	}
 	if r != nil && (len(r.Pending) > 0 || r.Failed) {
 		fmt.Fprintf(&b, "  %s rehearsed in %s\n\n",
 			count(len(r.Pending), "migration"), o.S(StyleBold, briefDuration(r.TotalMS)))
@@ -67,9 +70,13 @@ func briefInsights(o *Output, full insights.Full) string {
 				if longest > 0 {
 					n = max(1, int(l.HeldMS/longest*bar+0.5))
 				}
+				held := briefDuration(l.HeldMS)
+				if l.HeldMS == 0 {
+					held = "too short to time"
+				}
 				fmt.Fprintf(&b, "    %-*s  %s  %s%s  %s\n", name, l.Table, o.S(StyleDim, l.Mode),
 					o.S(StyleWarn, strings.Repeat("█", n)), strings.Repeat(" ", bar-n),
-					o.S(StyleBold, briefDuration(l.HeldMS)))
+					o.S(StyleBold, held))
 			}
 			b.WriteString("\n")
 		}

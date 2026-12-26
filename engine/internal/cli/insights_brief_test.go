@@ -88,3 +88,26 @@ func TestWrapWords(t *testing.T) {
 	}
 	require.Equal(t, []string{"one"}, wrapWords("one", 2), "a word longer than the width is kept whole")
 }
+
+func TestLastRewrite(t *testing.T) {
+	var buf bytes.Buffer
+	o := NewOutput(&buf, &buf)
+	o.Width = 110
+	full := briefFixture()
+	full.Rehearsal.Failed = true
+	got := briefInsights(o, full)
+	require.Contains(t, got, "rewrote orders (6.0M rows)")
+	require.Contains(t, got, "27.8s")
+	require.Contains(t, got, "1 migration rehearsed in 27.9s")
+}
+
+func TestSeparateBrief(t *testing.T) {
+	var buf bytes.Buffer
+	full := insights.Full{Rehearsal: &insights.Rehearsal{Tool: insights.ToolRails, Statements: []insights.StatementTiming{{SQL: "CREATE TABLE settings (token text DEFAULT 'private-value')", MS: 5}}}}
+	full.Skipped = []insights.SkippedMigration{{Path: "billing/migrations/001.sql", Reason: insights.UncheckedFile}}
+	got := briefInsights(NewOutput(&buf, &buf), full)
+	require.NotContains(t, got, "private-value")
+	require.Contains(t, got, "billing/migrations/001.sql")
+	full.Rehearsal = nil
+	require.Contains(t, briefInsights(NewOutput(&buf, &buf), full), "billing/migrations/001.sql")
+}

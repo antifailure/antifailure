@@ -56,7 +56,9 @@ func ciOnBranch(
 	env := event(dir)
 	md, js := filepath.Join(t.TempDir(), "report.md"), filepath.Join(t.TempDir(), "report.json")
 	var stdout, stderr bytes.Buffer
-	code := Execute(context.Background(), []string{"ci", "--timeout", "3m", "--report", md, "--report-json", js}, Options{
+	// Long, because the image build of a machine that builds ten others took three
+	// minutes, and the run then ended for a reason that is not the test's.
+	code := Execute(context.Background(), []string{"ci", "--timeout", "6m", "--report", md, "--report-json", js}, Options{
 		Stdout: &stdout, Stderr: &stderr, Stdin: strings.NewReader(""),
 		Getenv: func(k string) string { return env[k] }, Clock: clock.New(), WorkDir: dir,
 	})

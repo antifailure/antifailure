@@ -3,6 +3,7 @@ package report
 import (
 	"fmt"
 
+	"github.com/antifailure/antifailure/engine/internal/pgcrash"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -314,6 +315,7 @@ func (p Policy) LockLevel(heldMS float64) Level {
 // six months later is the rule name, which is also the manifest key that
 // decides what it does.
 type Finding struct {
+	Invariant *pgcrash.InvariantOutcome `json:"invariant,omitempty"`
 	// FromPage says the words quote something the change or its application
 	// chose: a page, a name in a migration, a message of a build or a database.
 	// They are written out as text in a comment, never as markup.

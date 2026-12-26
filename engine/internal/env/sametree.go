@@ -140,7 +140,7 @@ func (o *Orchestrator) isTheTarget(base string) bool {
 	if target := o.getenv("GITHUB_BASE_REF"); target != "" {
 		return base == target || base == "origin/"+target
 	}
-	return !inCI(o.getenv)
+	return !InCI(o.getenv)
 }
 
 // onTheBase reports a branch compared with itself, which proves nothing: on the

@@ -26,7 +26,9 @@ type LockHold struct {
 	Mode string `json:"mode"`
 	// HeldMS is how long the table was seen locked at any mode. It is a
 	// sampled figure, so it is a lower bound rounded to the sample interval,
-	// and it is reported as such rather than as a measurement.
+	// and it is reported as such rather than as a measurement. It is 0 for a
+	// table that no periodic sample saw locked and the look before COMMIT did:
+	// the lock was there, and too short for anybody to say how long.
 	HeldMS float64 `json:"held_ms"`
 	// Blocking is whether another session was ever seen waiting on it. A lock
 	// nothing waited for cost nothing, whatever its mode.
@@ -69,12 +71,20 @@ type sampler struct {
 	holds map[string]*LockHold
 	err   error
 
+	// looks counts the samples that read pg_locks, and refused the looks before
+	// a COMMIT that did not.
+	looks, refused int
+	// waited is how long migrations stood before a COMMIT for a look.
+	waited time.Duration
+
+	// ask is how an applier has the sampler look before a COMMIT.
+	ask  chan chan struct{}
 	stop chan struct{}
 	done chan struct{}
 }
 
 // watchLocks samples pg_locks and pg_stat_activity on its own connection until
-// the returned function is called.
+// finish is called.
 //
 // It has to be a second connection: the one running the migration is busy
 // running the migration, and a lock held by a statement in flight is invisible
@@ -82,33 +92,101 @@ type sampler struct {
 // when the interesting part is over.
 func watchLocks(
 	ctx context.Context, conn *pgx.Conn, exclude []int32, every time.Duration,
-) func() []LockHold {
+) *sampler {
+	// A migration can lock what this connection's own query reads, REINDEX of a
+	// system table for one. Before a COMMIT the query would then wait for the
+	// migration and the migration for the query, which Postgres cannot see as
+	// a deadlock.
+	_, _ = conn.Exec(ctx, "SET lock_timeout = '1s'; SET statement_timeout = '5s'")
 	s := &sampler{
 		conn: conn, exclude: exclude,
 		holds: map[string]*LockHold{},
+		ask:   make(chan chan struct{}),
 		stop:  make(chan struct{}), done: make(chan struct{}),
 	}
 	go s.run(ctx, every)
-	return func() []LockHold {
-		close(s.stop)
-		<-s.done
-		return s.result()
+	return s
+}
+
+// finish stops sampling and returns what was seen.
+func (s *sampler) finish() []LockHold {
+	close(s.stop)
+	<-s.done
+	return s.result()
+}
+
+// beforeCommit looks once, and returns when it has.
+//
+// Most migrations are over before the first periodic sample that could see
+// them. Every lock a transaction still has is held until its COMMIT, so one
+// look there sees it however short the migration was. It says which tables
+// were locked and how, and not for how long: nobody saw the locks being taken.
+func (s *sampler) beforeCommit(ctx context.Context) {
+	from := time.Now()
+	defer func() {
+		s.mu.Lock()
+		s.waited += time.Since(from)
+		s.mu.Unlock()
+	}()
+	done := make(chan struct{})
+	select {
+	case s.ask <- done:
+		<-done
+	case <-s.done:
+	case <-ctx.Done():
 	}
+}
+
+// waitedMS is the time that is the sampler's and not the migrations'.
+func (s *sampler) waitedMS() float64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return float64(s.waited) / float64(time.Millisecond)
+}
+
+// observed says how many samples read pg_locks, how many looks before a COMMIT
+// did not, and the first read that failed.
+func (s *sampler) observed() (looks, refused int, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.looks, s.refused, s.err
 }
 
 func (s *sampler) run(ctx context.Context, every time.Duration) {
 	defer close(s.done)
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
-	s.sample(ctx, every)
+	// Once immediately, so a migration shorter than one interval is not
+	// reported as having held nothing.
+	blocked := !s.sample(ctx, every)
+	look := func(done chan struct{}) {
+		// A read that was refused a moment ago would wait as long again, with
+		// the migration waiting for it.
+		if blocked || !s.sample(ctx, 0) {
+			s.mu.Lock()
+			s.refused++
+			s.mu.Unlock()
+		}
+		blocked = false
+		close(done)
+	}
 	for {
+		// A migration that waits comes before the clock.
+		select {
+		case done := <-s.ask:
+			look(done)
+			continue
+		default:
+		}
 		select {
 		case <-s.stop:
 			return
 		case <-ctx.Done():
 			return
+		case done := <-s.ask:
+			look(done)
 		case <-ticker.C:
-			s.sample(ctx, every)
+			blocked = !s.sample(ctx, every)
 		}
 	}
 }
@@ -262,19 +340,18 @@ WHERE l.pid <> pg_backend_pid()
   AND n.nspname <> 'information_schema'
   AND left(c.relname, $2::int) <> $3::text`
 
-func (s *sampler) sample(ctx context.Context, every time.Duration) {
+// sample reads what is locked and credits every table it sees with the given
+// time. It reports whether pg_locks could be read.
+func (s *sampler) sample(ctx context.Context, credit time.Duration) bool {
 	rows, err := s.conn.Query(ctx, lockQuery, s.exclude,
 		len(bookkeepingPrefix), bookkeepingPrefix,
 		len(systemSchemaPrefix), systemSchemaPrefix)
 	if err != nil {
 		s.mu.Lock()
+		defer s.mu.Unlock()
 		// Keep the first error. A cancelled context at the end of the run
 		// produces one every tick and the first is the informative one.
-		if s.err == nil {
-			s.err = err
-		}
-		s.mu.Unlock()
-		return
+		return s.failed(err)
 	}
 	defer rows.Close()
 
@@ -285,7 +362,7 @@ func (s *sampler) sample(ctx context.Context, every time.Duration) {
 		var table, mode, query string
 		var waiting, contended bool
 		if err := rows.Scan(&table, &mode, &query, &waiting, &contended); err != nil {
-			return
+			return s.failed(err)
 		}
 		hold, ok := s.holds[table]
 		if !ok {
@@ -298,16 +375,31 @@ func (s *sampler) sample(ctx context.Context, every time.Duration) {
 		if contended || waiting {
 			hold.Blocking = true
 		}
-		if q := strings.TrimSpace(query); q != "" && hold.Statement == "" {
+		// Not before a COMMIT, where the last statement is named, which need not
+		// be the one that took the lock.
+		if q := strings.TrimSpace(query); q != "" && hold.Statement == "" && credit > 0 {
 			hold.Statement = normalise(q)
 		}
-		// One interval per table per sample, not per row: a table appears once
+		// One credit per table per sample, not per row: a table appears once
 		// for every mode its session holds on it.
 		if !seen[table] {
 			seen[table] = true
-			hold.HeldMS += float64(every) / float64(time.Millisecond)
+			hold.HeldMS += float64(credit) / float64(time.Millisecond)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return s.failed(err)
+	}
+	s.looks++
+	return true
+}
+
+// failed keeps the first error of a read, with the lock already taken.
+func (s *sampler) failed(err error) bool {
+	if s.err == nil {
+		s.err = err
+	}
+	return false
 }
 
 func (s *sampler) result() []LockHold {

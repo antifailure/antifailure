@@ -6,7 +6,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/pgcrash"
+	reports "github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -180,8 +182,8 @@ func TestJudgeInvariants_TheDetailSaysWhichSideAndHowMany(t *testing.T) {
 		Before: held(), After: violated(3, false),
 	})
 	require.Contains(t, broke, "3 rows violate it", "the reader is not told how many rows are wrong")
-	require.Contains(t, broke, "no account may go negative",
-		"the manifest's own words for what the rule means were dropped")
+	require.Contains(t, broke, "balances")
+	require.NotContains(t, broke, "no account may go negative", "the description is private")
 
 	// The bound is at the server, so the kept count is a floor and never a
 	// total. Printing it as a total would understate a check that matched a
@@ -255,4 +257,53 @@ func TestPairInvariants_AMissingSideIsNotAMissingInvariant(t *testing.T) {
 	// And nothing at all when nothing was declared, which is the path most
 	// manifests take.
 	require.Nil(t, pgcrash.PairInvariantsForTest(nil, nil, nil))
+}
+
+func TestSharedFaultRule(t *testing.T) {
+	for _, c := range []struct {
+		before, after pgcrash.InvariantSide
+		want          string
+	}{
+		{unasked("private"), held(), "before the fault not asked"},
+		{held(), unasked("private"), "after the recovery not asked"},
+		{violated(1, false), unasked("private"), "before the fault violated"},
+		{unasked("private"), violated(2, false), "after the recovery violated"},
+	} {
+		proof := &pgcrash.Result{Invariants: []pgcrash.InvariantCheck{{Name: "no-orphans", Description: "private", Before: c.before, After: c.after}}}
+		pgcrash.JudgeForTest(proof, nil, nil)
+		findings := env.ChaosFindings(reports.ChaosFault{Name: "freeze", Injected: true, Undone: true}, proof, reports.Policy{ChaosUnverified: reports.LevelWarn})
+		run := reports.Run{Findings: findings}
+		body := run.Comment()
+		require.NotContains(t, body, "private")
+		require.Contains(t, body, "no-orphans")
+		require.Contains(t, body, c.want)
+	}
+}
+
+func TestUnaskedBeforeKeepsAfterCount(t *testing.T) {
+	for _, tc := range []struct {
+		more  bool
+		count int
+		words string
+	}{
+		{false, 2, "2 rows"}, {true, 0, "more than 2 rows"},
+	} {
+		proof := &pgcrash.Result{Invariants: []pgcrash.InvariantCheck{{Name: "orders", Before: unasked("private"), After: violated(2, tc.more)}}}
+		pgcrash.JudgeForTest(proof, nil, nil)
+		findings := env.ChaosFindings(reports.ChaosFault{Name: "freeze", Injected: true, Undone: true}, proof, reports.Policy{ChaosUnverified: reports.LevelWarn})
+		var found bool
+		for _, f := range findings {
+			if f.Rule != pgcrash.RuleInvariantUnevaluated {
+				continue
+			}
+			found = true
+			require.Equal(t, tc.count, f.Count)
+			require.Contains(t, f.Detail, tc.words)
+			body := reports.Run{Findings: []reports.Finding{f}}.Comment()
+			require.Contains(t, body, tc.words)
+			require.Contains(t, body, "before the fault not asked")
+			require.NotContains(t, body, "private")
+		}
+		require.True(t, found)
+	}
 }

@@ -486,7 +486,7 @@ jobs:
         run: |
           set -euo pipefail
           url="https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
-          curl -fsSL -o /tmp/tf.zip "$url"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o /tmp/tf.zip "$url"
           echo "${TERRAFORM_SHA256}  /tmp/tf.zip" | sha256sum -c -
           sudo unzip -o -q /tmp/tf.zip -d /usr/local/bin
 

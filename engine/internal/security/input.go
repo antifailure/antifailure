@@ -79,13 +79,26 @@ func (in Input) DependencyDiff() ([]DependencyFile, bool) {
 // what the supply rules read: its path, what the change did to it, and the
 // lines it adds. The added lines are the diff's own, without the leading plus.
 type DependencyFile struct {
+	// OldPath names the file before a rename.
+	OldPath string
 	// Path is the changed file, for example package.json or go.mod.
 	Path string
 	// Status is what the change did: added, modified or deleted.
 	Status string
 	// Added are the lines the change adds, without the leading plus.
 	Added []string
+	// Truncated reports that Added was cut, because the change adds more lines
+	// than are kept.
+	Truncated bool
 }
+
+// RepoFile reads one file of the repository, before the change when base is
+// true and after it otherwise. found is false for a file that is not there. An
+// error is a file that is there and could not be read.
+type RepoFile func(path string, base bool) (body string, found bool, err error)
+
+// RepoFile is how a family reads a file whole, or nil when nothing can.
+func (in Input) RepoFile() RepoFile { return in.repoFile }
 
 // Baseline returns the BASE twin's artifacts as one bundle, and ok reporting
 // whether a base twin was actually built and run. side_effect reads
@@ -221,6 +234,9 @@ type RunArtifacts struct {
 	// or nil when no dependency-diff source was attached, which
 	// Input.DependencyDiff surfaces as ok=false.
 	DependencyFiles []DependencyFile
+	// RepoFile reads a file of the repository on either side of the change. Nil
+	// when there is no repository to read.
+	RepoFile RepoFile
 }
 
 // WithRunArtifacts returns a copy of the Input carrying the per-run reader
@@ -236,5 +252,6 @@ func (in Input) WithRunArtifacts(a RunArtifacts) Input {
 	in.routes = a.Routes
 	in.baseline = a.Baseline
 	in.dependencyFiles = a.DependencyFiles
+	in.repoFile = a.RepoFile
 	return in
 }

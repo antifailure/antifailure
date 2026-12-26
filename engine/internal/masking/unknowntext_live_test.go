@@ -2,6 +2,7 @@ package masking_test
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -124,12 +125,14 @@ CREATE UNIQUE INDEX ON u (a, b); CREATE UNIQUE INDEX ON u (lower(c)); CREATE IND
 	require.Equal(t, map[string]bool{"a": true, "b": true, "c": true, "d": false, "e": false}, got)
 }
 
-// A rewrite rule swallows the update without an error, and the table was
-// reported as masked with every row still real.
-func TestApply_ARowTheUpdateDoesNotReachStopsTheRun(t *testing.T) {
-	conn, done := openLiveDatabase(t, `CREATE TABLE swallowed (id int PRIMARY KEY, word text NOT NULL);
+// A row that sits in an inheriting table is read through its parent. Without a key it
+// was not reached by the parent's update, and stayed real. It is addressed by the table
+// it sits in now.
+func TestApply_ARowInAnInheritingTableIsMaskedThroughItsParent(t *testing.T) {
+	conn, done := openLiveDatabase(t, `CREATE TABLE swallowed (id int NOT NULL, word text NOT NULL);
 INSERT INTO swallowed SELECT i, 'Zanzibar ' || i FROM generate_series(1, 5) i;
-CREATE RULE keep AS ON UPDATE TO swallowed DO INSTEAD NOTHING;`)
+CREATE TABLE swallowed_more () INHERITS (swallowed);
+INSERT INTO swallowed_more SELECT i, 'Zanzibar ' || i FROM generate_series(6, 9) i;`)
 	defer done()
 	ctx := context.Background()
 	tables, err := masking.ReadCatalog(ctx, conn)
@@ -145,10 +148,75 @@ CREATE RULE keep AS ON UPDATE TO swallowed DO INSTEAD NOTHING;`)
 	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New()})
 	require.NoError(t, err)
 	_, err = exec.Apply(ctx, conn, masking.BuildPlan(mine, rs.Assign(mine), "test"))
-	require.ErrorContains(t, err, "public.swallowed was read and its update changed no row")
-	require.ErrorContains(t, err, "INHERITS")
-	require.ErrorContains(t, err, "DROP RULE")
-	require.NotContains(t, err.Error(), "Zanzibar")
+	require.NoError(t, err)
+	var rows, real int
+	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE word LIKE 'Zanzibar%') FROM swallowed`).Scan(&rows, &real))
+	require.Equal(t, 9, rows)
+	require.Zero(t, real, "rows of the inheriting table kept what production had")
+}
+
+// A rule that swallows every update is switched off while the values are written and is
+// back afterwards. Before, the update changed no row and the run had to stop.
+func TestApply_ATableWhoseRuleSwallowsUpdatesIsMaskedAndKeepsItsRule(t *testing.T) {
+	conn, done := openLiveDatabase(t, `CREATE TABLE swallowed (id int PRIMARY KEY, word text NOT NULL);
+INSERT INTO swallowed SELECT i, 'Zanzibar ' || i FROM generate_series(1, 5) i;
+CREATE RULE keep AS ON UPDATE TO swallowed DO INSTEAD NOTHING;`)
+	defer done()
+	ctx := context.Background()
+	require.NoError(t, maskEverything(t, conn))
+
+	var rows, real int
+	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE word LIKE '%Zanzibar%') FROM swallowed`).Scan(&rows, &real))
+	require.Equal(t, 5, rows)
+	require.Zero(t, real, "the rule kept the real values in place")
+
+	var state string
+	require.NoError(t, conn.QueryRow(ctx, `SELECT ev_enabled::text FROM pg_rewrite WHERE rulename = 'keep' AND ev_class = 'swallowed'::regclass`).Scan(&state))
+	require.Equal(t, "O", state, "the rule is in force again")
+	tag, err := conn.Exec(ctx, `UPDATE swallowed SET word = 'changed'`)
+	require.NoError(t, err)
+	require.Zero(t, tag.RowsAffected(), "the rule swallows updates again")
+}
+
+// A parent is read and rewritten with the rows of every table under it, and a table with
+// a column of its own is masked once more by itself. Two workers did both at once: the
+// later one found the row moved, changed nothing, and the run stopped.
+func TestApply_InheritingTablesAreMaskedByOneWorkerWithAndWithoutAKey(t *testing.T) {
+	for _, key := range []string{"PRIMARY KEY", "NOT NULL"} {
+		t.Run(key, func(t *testing.T) {
+			conn, done := openLiveDatabase(t, `CREATE TABLE base_row (id int `+key+`, word text NOT NULL);
+CREATE TABLE child_row (id int `+key+`, own text NOT NULL) INHERITS (base_row);
+CREATE TABLE sibling_row (id int `+key+`, own text NOT NULL) INHERITS (base_row);
+CREATE TABLE grandchild_row (id int `+key+`, deep text NOT NULL) INHERITS (child_row);
+CREATE TABLE apart_row (id int PRIMARY KEY, word text NOT NULL);
+INSERT INTO base_row SELECT i, 'Zanzibar ' || i FROM generate_series(1, 900) i;
+INSERT INTO child_row SELECT i, 'Zanzibar ' || i, 'Zanzibar own ' || i FROM generate_series(1001, 1900) i;
+INSERT INTO sibling_row SELECT i, 'Zanzibar ' || i, 'Zanzibar own ' || i FROM generate_series(2001, 2900) i;
+INSERT INTO grandchild_row SELECT i, 'Zanzibar ' || i, 'Zanzibar own ' || i, 'Zanzibar deep ' || i FROM generate_series(3001, 3900) i;
+INSERT INTO apart_row SELECT i, 'Zanzibar ' || i FROM generate_series(1, 900) i;`)
+			defer done()
+			ctx := context.Background()
+			tables, err := masking.ReadCatalog(ctx, conn)
+			require.NoError(t, err)
+			rs, err := masking.NewRuleSet(nil)
+			require.NoError(t, err)
+			var opened atomic.Int32
+			exec, err := masking.NewExecutor(masking.ExecutorOptions{
+				Key: testKey(t), Clock: clock.New(), Parallel: 4, Connect: connectTo(conn, &opened),
+			})
+			require.NoError(t, err)
+			_, err = exec.Apply(ctx, conn, masking.BuildPlan(tables, rs.Assign(tables), "test"))
+			require.NoError(t, err)
+			require.GreaterOrEqual(t, opened.Load(), int32(2), "a serial run proves nothing here")
+
+			var rows, real int
+			require.NoError(t, conn.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE r::text LIKE '%Zanzibar%') FROM (
+SELECT b::text AS r FROM ONLY base_row b UNION ALL SELECT c::text FROM ONLY child_row c UNION ALL SELECT s::text FROM sibling_row s
+UNION ALL SELECT g::text FROM grandchild_row g UNION ALL SELECT a::text FROM apart_row a) r`).Scan(&rows, &real))
+			require.Equal(t, 4500, rows)
+			require.Zero(t, real)
+		})
+	}
 }
 
 func TestReadCatalog_KnowsAConstraintNobodyValidated(t *testing.T) {
