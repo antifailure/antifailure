@@ -339,6 +339,8 @@ func Explain(m *schema.Manifest, width int) string {
 			where := "on the host"
 			if c.Service != "" {
 				where = "in service " + c.Service
+			} else if c.Image != "" {
+				where = "in image " + c.Image
 			}
 			fmt.Fprintf(&b, "  %-24s %s, %s, up to %s\n",
 				c.Name, value(invocation, 27, width), where, c.EffectiveTimeout())

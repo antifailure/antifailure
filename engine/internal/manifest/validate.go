@@ -1932,6 +1932,23 @@ func (v *validator) checks(m *schema.Manifest) {
 			}
 		}
 
+		if c.Image != "" {
+			switch {
+			case c.Service != "":
+				v.add(base+".image",
+					fmt.Sprintf("Check %q names both an image and a service.", c.Name),
+					"A check runs in one place. Keep image to run it in a container of its own, or service to run it in the service's.")
+			case len(c.Env) > 0:
+				v.add(base+".image",
+					fmt.Sprintf("Check %q names an image and asks for environment variables.", c.Name),
+					"A check with an image is given no variable of the machine it runs on. Remove env, or set the value in the project's own test configuration.")
+			case len(m.Services) == 0:
+				v.add(base+".image",
+					fmt.Sprintf("Check %q names an image, and the manifest has no service.", c.Name),
+					"A check with an image runs beside the environment. Remove image, and the check runs on the machine itself.")
+			}
+		}
+
 		if c.Timeout != "" {
 			d, err := ParseDuration(c.Timeout)
 			switch {

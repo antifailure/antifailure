@@ -153,3 +153,12 @@ explore:
       start_path: /
       budget:
         steps: 10
+
+# The project's own tests, as af init writes them. image is where they run: in a
+# container with the packages from package-lock.json and the copy of the
+# database, where no credential of the run can be read.
+checks:
+  - name: test
+    command: npm
+    args: [test]
+    image: node:26

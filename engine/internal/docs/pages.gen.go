@@ -648,7 +648,7 @@ describes itself, in the files you use to run it.
 | Migration directories | The migrate command |
 | ` + "`" + `vercel.json` + "`" + ` and ` + "`" + `vercel.ts` + "`" + ` crons and schedules | Scheduled routes, fired with [` + "`" + `af cron run` + "`" + `](/docs/guides/webhooks#scheduled-routes) |
 | ` + "`" + `*.tf` + "`" + ` files | The Terraform root modules, which become [` + "`" + `infrastructure.stacks` + "`" + `](/docs/reference/manifest#infrastructure) |
-| Test scripts, ` + "`" + `go.mod` + "`" + ` with tests, pytest configuration, ` + "`" + `Cargo.toml` + "`" + ` | [Checks](/docs/guides/cli-or-library). Beside a web service they are listed and not drafted |
+| Test scripts, ` + "`" + `go.mod` + "`" + ` with tests, pytest configuration, ` + "`" + `Cargo.toml` + "`" + ` | [Checks](/docs/guides/cli-or-library). Beside a web service, Node and Python tests run in a container, and the rest are listed and not drafted |
 
 The dependency list is the one that surprises people. A ` + "`" + `stripe` + "`" + ` dependency
 produces an egress rule for ` + "`" + `api.stripe.com` + "`" + ` in sandbox mode, a ` + "`" + `resend` + "`" + `
@@ -9442,11 +9442,13 @@ install what the tests need in the workflow before ` + "`" + `af ci` + "`" + `. 
 private registry also have to be installed there, because a check is not given
 your registry's token.
 
-A check without ` + "`" + `service` + "`" + ` runs on the machine that runs Antifailure, as the same
-user. It is not handed the credentials the run uses, but it could read them out
+A check with neither ` + "`" + `service` + "`" + ` nor ` + "`" + `image` + "`" + ` runs as the user who started
+Antifailure. It is not handed the credentials the run uses, but it could read them out
 of the running process. So declare one beside a database only when you trust the
 tests, and every package they load, with that database's address. A check with
-` + "`" + `service` + "`" + ` runs inside the environment and cannot reach them.
+` + "`" + `image` + "`" + ` runs in its own container. A check with ` + "`" + `service` + "`" + ` shares that service's
+environment. See
+[what a check can reach](/docs/reference/manifest#what-a-check-can-reach).
 
 ## What ` + "`" + `af ci` + "`" + ` does with checks only
 
@@ -10398,8 +10400,24 @@ runs.
 
 ## Run your own tests
 
-Tests that need the database run inside the service, where ` + "`" + `DATABASE_URL` + "`" + ` is
-already the environment's copy and nothing else can be reached:
+` + "`" + `af init` + "`" + ` writes your pytest suite into the manifest as a check with an image:
+
+` + "`" + "`" + "`" + `yaml
+checks:
+  - name: pytest
+    command: pytest
+    image: python:3.13
+` + "`" + "`" + "`" + `
+
+It runs in a container of its own. The packages from your lockfile or
+requirements files are installed first, and ` + "`" + `DATABASE_URL` + "`" + ` is the environment's
+copy. No credential of the run can be read from there. If the install fails, the
+report says that the check could not run, never that a test failed.
+
+Django makes its own empty test database on the same server and removes it
+afterwards.
+
+You can also run a command inside the service itself:
 
 ` + "`" + "`" + "`" + `yaml
 checks:
@@ -10410,22 +10428,11 @@ checks:
 ` + "`" + "`" + "`" + `
 
 The command has to exist in the service's image. ` + "`" + `manage.py test` + "`" + ` comes with
-Django, so it needs nothing more. Django makes its own empty test database on
-the same server and removes it afterwards.
+Django, so it needs nothing more.
 
-A check without ` + "`" + `service` + "`" + ` runs on the machine that runs Antifailure, and is not
-given a database address. Use it for tests that need no database, and read
-[what a check can reach](/docs/reference/manifest#what-a-check-can-reach) first:
-
-` + "`" + "`" + "`" + `yaml
-checks:
-  - name: pytest
-    command: pytest
-` + "`" + "`" + "`" + `
-
-In CI, Antifailure installs the packages from your lockfile or requirements
-files first, into a virtual environment outside your checkout. An install that
-fails is reported as a check that could not run, never as a failed test.
+A check with neither runs on the machine that runs Antifailure. Read
+[what a check can reach](/docs/reference/manifest#what-a-check-can-reach) before
+you write one.
 
 Related: [building services](/docs/guides/build), [masking](/docs/concepts/masking).
 `,
@@ -26280,6 +26287,7 @@ manifest with only checks brings no environment up.
 | ` + "`" + `args` + "`" + ` | list | Its arguments, one per entry, passed as written. |
 | ` + "`" + `cwd` + "`" + ` | string | Where it runs, relative to the manifest, without a ` + "`" + `..` + "`" + ` segment. |
 | ` + "`" + `service` + "`" + ` | string | A web or worker service whose container runs the command. Local Docker runtime only. |
+| ` + "`" + `image` + "`" + ` | string | A container image, such as ` + "`" + `python:3.13` + "`" + `, that the command runs in. Not together with ` + "`" + `service` + "`" + ` or ` + "`" + `env` + "`" + `. See below. |
 | ` + "`" + `timeout` + "`" + ` | string | Above zero and at most ` + "`" + `2h` + "`" + `. Default ` + "`" + `10m` + "`" + `. A check that runs past it is ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `expect_exit` + "`" + ` | integer | The status that counts as a pass. Default ` + "`" + `0` + "`" + `. |
 | ` + "`" + `inputs` + "`" + ` | list | Globs, relative to the manifest, of the files the result depends on. Declaring them makes the result cacheable. A glob that matches nothing blocks the check. |
@@ -26297,8 +26305,27 @@ none of the engine's credentials, and a check that names a credential in ` + "`"
 is blocked. That is not a sandbox. These programs run as the same user as the
 engine, on the same machine, so on Linux they can read the engine's own
 environment through ` + "`" + `/proc` + "`" + `, and on any system they can read the user's files.
-A check that sets ` + "`" + `service` + "`" + ` runs inside that service's container instead. A
-pull request from an untrusted fork must not run host checks or terminal
+A check that sets ` + "`" + `service` + "`" + ` runs inside that service's container instead.
+
+A check that sets ` + "`" + `image` + "`" + ` runs in its own container. It gets a copy of the files
+git tracks. Outside CI it also gets new files that git does not ignore. The
+copy leaves out ` + "`" + `.git` + "`" + `, ` + "`" + `.antifailure` + "`" + `, ` + "`" + `.env` + "`" + ` files and local credentials such
+as ` + "`" + `.npmrc` + "`" + `. Keep secrets out of source files and the image itself.
+
+Package setup can reach the public npm, Yarn, Python and Go registries. For
+example, a check with ` + "`" + `command: go` + "`" + ` and ` + "`" + `image: golang:1.25` + "`" + ` downloads the
+modules in a project with a ` + "`" + `go.sum` + "`" + ` file unless it uses vendored packages.
+Tests then run under your egress rules. They have no Docker socket and get
+` + "`" + `DATABASE_URL` + "`" + ` from the local copy of the database. The check runs afresh even
+when its ` + "`" + `inputs` + "`" + ` match a previous run.
+
+This needs a running local Docker environment with an isolated bridge and a
+service that uses the local database address Antifailure supplied. If only a
+remote branch or a service override is available, the check is blocked.
+` + "`" + `af init` + "`" + ` writes ` + "`" + `image` + "`" + ` for web projects with a Node lockfile or declared pytest
+dependencies.
+
+A pull request from an untrusted fork must not run host checks or terminal
 workflows while secrets are present: ` + "`" + `fork_policy: label` + "`" + `, the default, holds
 every fork pull request until a maintainer reads it and adds the label, and the
 policy is read from the base branch, not from the pull request.
@@ -28071,6 +28098,7 @@ One command the verdict counts. The command is argv[0] and is run directly, neve
 | ` + "`" + `description` + "`" + ` | string | no | What the check proves, in words a reader of the report can use. Optional, because the command is usually description enough. Max length 512. |
 | ` + "`" + `env` + "`" + ` | list of string | no | Names of environment variables the check may read from the engine's environment, and only those. Names, never values, read when the check runs. Only a host check takes them: a service check runs in its container's environment. A check is the repository's own code and must not receive the engine's credentials, so the engine refuses its own credentials here, the variable named by database.source_url_env and every other *_env field, and the names of the provider and token families. Pass what the check needs through its own configuration where possible. Max items 50. |
 | ` + "`" + `expect_exit` + "`" + ` | integer | no | The exit status that means the check passed. Zero unless the program is one that reports success some other way. Defaults to ` + "`" + `0` + "`" + `. Minimum 0, maximum 255. |
+| ` + "`" + `image` + "`" + ` | string | no | Runs the command in a container of this image, such as python:3.13 or node:24, instead of on the machine that runs Antifailure. The container gets the files git tracks and the packages the lockfile names. It can reach the environment and its copy of the database. It cannot read any credential of the run. Not together with service or env. Min length 1, max length 255, matches ` + "`" + `^[a-z0-9][A-Za-z0-9._/:@-]*$` + "`" + `. |
 | ` + "`" + `inputs` + "`" + ` | list of string | no | Globs, relative to the manifest directory, of the files the result depends on. Declaring them makes the result cacheable: a later run whose inputs are unchanged reuses the last recorded pass, and the report says so. A glob that matches no files blocks the check. Do not declare inputs on a check that depends on a database, the network, the clock, environment variables or any file outside inputs, because the cache cannot see those changes and would keep answering with a stale pass. Declare them on pure checks such as unit tests, a type checker or a linter run over source files. A service check that declares inputs is also keyed on its image digest, but a service check usually talks to the database, so it should not declare inputs. Max items 50. |
 | ` + "`" + `name` + "`" + ` | string | **yes** | What the report calls the check and what --only selects. Unique across checks, workflows and terminal_workflows together. Max length 64, matches ` + "`" + `^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$` + "`" + `. |
 | ` + "`" + `service` + "`" + ` | string | no | Runs the command inside this service's container instead of on the host, for a check that needs the toolchain the image was built with. Must name a web or worker service, because a cron has no container of its own to run anything in. Max length 40, matches ` + "`" + `^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$` + "`" + `. |

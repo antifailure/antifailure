@@ -92,6 +92,9 @@ type Report struct {
 	Loose string `json:"loose,omitempty"`
 	// Changed is where the inspection began, filled in by the engine.
 	Refused []Refusal `json:"-"`
+	// RefusedUnread says the log of refused calls could not be read, so an empty
+	// Refused does not mean that nothing was refused.
+	RefusedUnread bool `json:"-"`
 	// Unruled are the hosts a page asked for that the egress rules refused without a
 	// rule that names them. A host somebody blocked by name is not here: the page is
 	// meant to work without it, and is judged as it is.

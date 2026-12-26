@@ -3953,14 +3953,33 @@ func (o *Orchestrator) orderByManifest(running []provider.RunningService) {
 
 // Decisions returns what the environment's egress proxy has decided.
 func (o *Orchestrator) Decisions(ctx context.Context, limit int) ([]local.Decision, error) {
-	rt, err := o.sidecarRuntime(ctx)
-	if err != nil {
-		return nil, err
+	return evenLate(ctx, func(ctx context.Context) ([]local.Decision, error) {
+		rt, err := o.sidecarRuntime(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer rt.close()
+		// No lock, for the same reason Status takes none: the moment somebody most
+		// wants to know what the environment reached is while it is doing it.
+		return rt.Decisions(ctx, o.envID, limit)
+	})
+}
+
+// lateRead is how long evidence may take to read once a run's own time is up.
+const lateRead = 30 * time.Second
+
+// evenLate reads evidence, and reads it once more when the run's time limit was
+// what stopped the reading. A run that is out of time still has to say what
+// happened in it, and its environment is up until that is written. A run that
+// somebody stopped is not read again.
+func evenLate[T any](ctx context.Context, read func(context.Context) (T, error)) (T, error) {
+	got, err := read(ctx)
+	if err == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return got, err
 	}
-	defer rt.close()
-	// No lock, for the same reason Status takes none: the moment somebody most
-	// wants to know what the environment reached is while it is doing it.
-	return rt.Decisions(ctx, o.envID, limit)
+	late, cancel := context.WithTimeout(context.WithoutCancel(ctx), lateRead)
+	defer cancel()
+	return read(late)
 }
 
 // Messages returns what the environment captured instead of sending.
