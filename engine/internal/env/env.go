@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,6 +31,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/build"
 	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/codewords"
 	dblabdb "github.com/antifailure/antifailure/engine/internal/db/dblab"
 	dockerdb "github.com/antifailure/antifailure/engine/internal/db/docker"
 	neondb "github.com/antifailure/antifailure/engine/internal/db/neon"
@@ -930,17 +932,7 @@ func (o *Orchestrator) mockPacks() ([]string, error) {
 // gets no key, because handing a credential to a container that has no use for
 // it is a credential in one more place for no reason.
 func (o *Orchestrator) modelEnv(ctx context.Context) []string {
-	if o.opts.Manifest.Egress == nil {
-		return nil
-	}
-	wanted := false
-	for _, r := range o.opts.Manifest.Egress.Rules {
-		if r.Mode == schema.ModeSynth {
-			wanted = true
-			break
-		}
-	}
-	if !wanted && o.opts.Manifest.Egress.Default != schema.ModeSynth {
+	if !o.makesUpAnswers() {
 		return nil
 	}
 
@@ -960,6 +952,40 @@ func (o *Orchestrator) modelEnv(ctx context.Context) []string {
 	// credential in one more place for no reason.
 	o.opts.Redactor.Register(cfg.Key.Reveal())
 	return cfg.Environment()
+}
+
+// makesUpAnswers says that a rule, or the default, has a model answer.
+func (o *Orchestrator) makesUpAnswers() bool {
+	e := o.opts.Manifest.Egress
+	return e != nil && (e.Default == schema.ModeSynth ||
+		slices.ContainsFunc(e.Rules, func(r schema.EgressRule) bool { return r.Mode == schema.ModeSynth }))
+}
+
+// codeWords is what lets the sidecar tell the name of a field from a customer's.
+// Read only for an environment that has a model answer, from the project's own
+// tree. A secret, or somebody the environment signs in, is on neither list even
+// when the code has the same word, at any length: a password can be a word too.
+func (o *Orchestrator) codeWords(resolved *secrets.Resolved) codewords.List {
+	if !o.makesUpAnswers() {
+		return codewords.List{}
+	}
+	known := o.opts.Redactor.Registered()
+	if resolved != nil {
+		for _, v := range resolved.Values() {
+			known = append(known, v.Reveal())
+		}
+	}
+	deriver := personas.NewDeriver(o.envID, o.personaPolicy())
+	for _, p := range o.opts.Manifest.Personas {
+		mailbox, _, _ := strings.Cut(p.Email, "@")
+		known = append(known, p.Email, mailbox, p.Phone, deriver.For(p).Password.Reveal())
+		known = append(known, formsOf(p.Name)...)
+		known = append(known, formsOf(p.Tenant)...)
+		for _, v := range p.Attributes {
+			known = append(known, v)
+		}
+	}
+	return codewords.Gather(o.opts.Root, slices.DeleteFunc(known, func(v string) bool { return v == "" }))
 }
 
 // needsInspection reports whether any rule requires reading inside TLS.
@@ -2305,6 +2331,8 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 			return serr
 		}
 		spec.MockPacks = packs
+		words := o.codeWords(resolved)
+		spec.CodeNames, spec.CodeValues = words.Names, words.Values
 
 		// Every service receives every datastore's address, under the variable
 		// named after the store. A service that declared the variable itself keeps
@@ -2421,7 +2449,7 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	err = rec.Run("personas", func() error {
 		pctx := phasetime.WithStages(ctx, rec, "personas")
 		if aerr := phasetime.Stage(pctx, "auth-site", func() error {
-			return o.applyAuthSite(ctx, s, result, env.URL())
+			return o.applyAuthSite(ctx, s, result, o.openedURL(env))
 		}); aerr != nil {
 			return aerr
 		}
@@ -2455,7 +2483,7 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 		return result, err
 	}
 
-	result.URL = env.URL()
+	result.URL = o.openedURL(env)
 	result.Proxied = env.ProxyReady
 	result.Duration = o.opts.Clock.Since(started)
 	return result, nil
@@ -3855,14 +3883,11 @@ func (o *Orchestrator) Status(ctx context.Context) (*Result, error) {
 		return nil, err
 	}
 	// Status sorts by name, which is a reasonable default for a runtime that
-	// has no manifest and the wrong one for a caller that does. `api` sorts
-	// before `app`, so the environment's URL became the API's, and `af test`
-	// drove the API with a browser: six workflows blocked on a login form that
-	// was never going to be there. The manifest is where the author says which
-	// service the product is.
+	// has no manifest and the wrong one for a caller that does: the manifest is
+	// where the author says which service the product is.
 	o.orderByManifest(env.Services)
 	res := &Result{
-		EnvID: o.envID, URL: env.URL(), Services: env.Services,
+		EnvID: o.envID, URL: o.openedURL(env), Services: env.Services,
 		Proxied: env.ProxyReady,
 	}
 	// Best effort, and never a reason to fail the answer above: a journal
@@ -3874,10 +3899,17 @@ func (o *Orchestrator) Status(ctx context.Context) (*Result, error) {
 	return res, nil
 }
 
+// openedURL is the address of the service a run opens, the same one whose pages
+// coverage lists.
+func (o *Orchestrator) openedURL(env provider.Env) string {
+	_, url := openedService(o.opts.Manifest, env.Services)
+	return url
+}
+
 // orderByManifest puts running services into the order they were declared in.
 //
-// Every reader of this list wants that order: the status table, the pull
-// request comment, and the address a person is told to open. Neither the
+// Every reader of this list wants that order, the status table and the pull
+// request comment among them. The address to open does not depend on it. Neither the
 // dependency sort that starts them nor an alphabetical one says anything about
 // which service somebody came to look at.
 func (o *Orchestrator) orderByManifest(running []provider.RunningService) {

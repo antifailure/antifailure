@@ -563,7 +563,7 @@ func describeWorkflows(rep *env.TestReport) *workflowsDoc {
 
 	if rep.UI != nil {
 		doc.Interface = neutralize(uiinspect.Summary(rep.UI, nil), 600)
-		for _, m := range rep.UI.Missing {
+		for _, m := range rep.UI.NotChecked() {
 			if len(doc.NotInspected) == 10 {
 				break
 			}

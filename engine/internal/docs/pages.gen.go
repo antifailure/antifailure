@@ -526,6 +526,32 @@ A workflow's ` + "`" + `start_path` + "`" + ` is not one of those. It points a w
 begins, so the route it names is marked as targeted, which is shown separately
 from exercised. A workflow may or may not get anywhere from its start path.
 
+## Projects with more than one web service
+
+Workflows, explorations and the load run open one web service, the first one in
+` + "`" + `antifailure.yaml` + "`" + `. If that service has no address, the run says so and does not open
+another in its place. The [interface inspection](/docs/concepts/interface) opens every web
+service the change can reach, and what it opens is not counted here.
+
+Each route belongs to the web service that serves it. That is read from the
+service's ` + "`" + `path` + "`" + ` and from what its Dockerfile copies, and there is nothing to
+configure. Two services that each have a ` + "`" + `/pricing` + "`" + ` have two routes.
+
+The share is counted over the routes they can reach:
+
+- the routes of that first service,
+- the routes that cannot be tied to one service, whose folders the report names,
+- every cron, wherever it is declared.
+
+The routes of another web service are not in the share. The report says how many
+there are and which service they belong to.
+
+A project with two or more web services can see its share change with this. It
+used to count the pages of all of them, so it can rise now. It used to count a
+visit for whichever service had a page with that path, so it can also fall. If you
+set ` + "`" + `min_ratio` + "`" + `, run ` + "`" + `af coverage --refresh` + "`" + ` and choose it from the share that
+prints. A project with one web service sees no change.
+
 ## What the number does not say
 
 The report says how many routes were reached out of the routes the source
@@ -544,7 +570,9 @@ policy:
     min_ratio: 0.8
 ` + "`" + "`" + "`" + `
 
-With no ` + "`" + `min_ratio` + "`" + ` the section is shown and nothing is raised.
+With no ` + "`" + `min_ratio` + "`" + ` the section is shown and nothing is raised. With one, and no route
+found in the service the workflows open, there is no share to compare, so the report
+says that it could not tell if the change is ready to merge.
 
 ## Production traffic
 
@@ -1503,8 +1531,9 @@ while you deploy.
 af insights
 ` + "`" + "`" + "`" + `
 
-These checks also run in ` + "`" + `af ci` + "`" + `, so the results reach your pull request. All of
-them are on by default.
+These checks also run in ` + "`" + `af ci` + "`" + `, so the results reach your pull request.
+` + "`" + `af test` + "`" + ` runs them when your change has a migration. All of them are on by
+default.
 
 To compare queries with your base branch, save a report there first:
 
@@ -1787,6 +1816,25 @@ source files in the diff are followed through their imports to the pages that us
 them, so a change to a button reaches every page that shows it. A changed page that
 no link leads to is listed as not reached. In another framework, or when only a
 stylesheet changed, it has no changed pages to put first.
+
+**It opens the application you changed.** With more than one web service in
+` + "`" + `antifailure.yaml` + "`" + `, each one the change can reach is opened. One is left out only when
+every changed file belongs elsewhere and nothing in it uses one of them, and the report
+names it with the reason. These open them all:
+
+- a file that nothing assigns to a service, such as a shared package,
+- a migration, ` + "`" + `antifailure.yaml` + "`" + ` and any file it names, ` + "`" + `.dockerignore` + "`" + `, a Dockerfile,
+- a source file outside every service that is too large to read, cannot be read or is a
+  link. Inside a service it opens that one.
+
+When every service has a Dockerfile that can be read in full and none of them copies the
+changed file, only the first web service is opened.
+
+A web service is taken to be an API, and not opened, when no page of it is found and its
+folder has no template or component either. When it has one, the service is opened, and an
+answer that is data says that it has no pages. The first web service is never left out for
+this. A persona signs in to another service than the first only when its ` + "`" + `sign_in_path` + "`" + `
+is a page there. Each service opened has the full ` + "`" + `ui.duration` + "`" + `.
 
 **It maps every flow.** A state is a place somebody can stand: a page, an open
 dialog, a chosen tab, the third step of a form. Every control in every state is
@@ -2271,7 +2319,7 @@ Related: [the local runtime](/docs/guides/local-runtime), [providers](/docs/prov
 title: Leaked keys
 description: Every run reads the files in your repository and stops the merge when one holds a live key.
 sidebar:
-  order: 20
+  order: 22
 ---
 
 A key committed to a repository works for anyone who can read the repository,
@@ -7690,14 +7738,30 @@ While it runs, ` + "`" + `af status` + "`" + ` shows the services and ` + "`" + 
 af test
 ` + "`" + "`" + "`" + `
 
-An agent does each task listed under ` + "`" + `workflows` + "`" + ` in a real browser:
+It reads what you changed, committed or not, and runs what that change needs. An
+agent does each task listed under ` + "`" + `workflows` + "`" + ` in a real browser. A new migration
+also runs on a second copy of your data, to measure what it locks. At the end you
+get one answer:
 
 ` + "`" + "`" + "`" + `
-  ok    sign in                      pass in 4.1s
-  ok    place an order               pass in 11.7s
+  ok    sign in                      passed in 4.1s
+  ok    place an order               passed in 11.7s
 
-  2 passed, 0 failed, 0 flaky, 0 blocked, 0 unverified, in 16s
+Problems
+  fail A migration held AccessExclusiveLock on orders for at least 2.0s.
+
+  Not ready to merge
+  1 problem to fix.
 ` + "`" + "`" + "`" + `
+
+The answer is ready to merge, not ready to merge, or could not tell. A line below
+it names what your change did not need, and why.
+
+If no environment is up, ` + "`" + `af test` + "`" + ` starts one. If one is up, it keeps the
+database and restarts only the services whose code changed. To run one task
+quickly, use ` + "`" + `af test --only "place an order"` + "`" + `.
+
+Each task has a result:
 
 | Result | Meaning |
 | --- | --- |
@@ -14639,6 +14703,65 @@ egress:
       note: "no sandbox; responses are shaped like the real ones, not real"
 ` + "`" + "`" + "`" + `
 
+## What the model is told
+
+The form of the request, and none of its values:
+
+` + "`" + "`" + "`" + `
+POST https://api.enrichment.example/v1/orgs/[hidden-1]/people
+{"email": "[hidden-2]", "team_ids": ["[hidden-3]", "[hidden-4]"]}
+
+[hidden-1] text, one word
+[hidden-2] text, a mail address
+[hidden-3] number
+[hidden-4] number
+` + "`" + "`" + "`" + `
+
+- **Names.** The name of a field, or a word in the path, is sent only when your
+  code writes the same name. Any other name is hidden like a value, because a
+  name can be a customer's: ` + "`" + `/orgs/acme` + "`" + ` is sent as ` + "`" + `/orgs/[hidden-1]` + "`" + `. Tests,
+  comments, texts on pages and data files do not count as code.
+- **Values.** Hidden, with ten exceptions that decide what an answer looks like:
+  ` + "`" + `action` + "`" + `, ` + "`" + `method` + "`" + `, ` + "`" + `operation` + "`" + `, ` + "`" + `fields` + "`" + `, ` + "`" + `include` + "`" + `, ` + "`" + `expand` + "`" + `, ` + "`" + `format` + "`" + `,
+  ` + "`" + `version` + "`" + `, ` + "`" + `object` + "`" + ` and ` + "`" + `type` + "`" + `. Their value is sent when your code writes the
+  same value in the same letters.
+- **Secrets and personas.** A secret that Antifailure knows is never sent, and
+  neither is the name of a persona, even when your code has the same word.
+- **Files that are left out.** A file that is generated, or that has more than
+  about 1,000 names, gives no names, because it can be a list of people. The
+  report names it.
+- **The host** is sent as your manifest writes it. A rule for ` + "`" + `*.example.com` + "`" + `
+  hides the customer's part. A rule for ` + "`" + `acme.example.com` + "`" + ` does not. With
+  ` + "`" + `default: synth` + "`" + ` no rule names the host. Then each part of it is hidden that
+  your code does not use as a name, so the model may not know which service it is.
+- **Headers** are never sent.
+- A body that cannot be read is named by its type and size. A file is named by
+  its type.
+
+A customer who is called like a name in your code is not hidden, and neither is
+one in those ten fields whose name stands in a list in your code. This protects
+against accidents. It does not stop an application that wants to send its data
+to the model.
+
+## What comes back
+
+Where the model repeats a hidden value, your application gets its own value back.
+A value that looks like a secret, or that stands in a field named like one,
+stays hidden.
+
+The rest is made up, and it is cleaned before your application sees it:
+
+- An address leads to the host your application called, or to ` + "`" + `example.test` + "`" + `,
+  where nothing answers. In a field such as ` + "`" + `next` + "`" + ` it becomes empty, so that your
+  application stops there. If your rules allow some paths of that host, your
+  application can follow such an address to the real service.
+- Tags and script addresses are taken out of texts.
+- The status is 200 to 299 or 400 to 599. The model cannot send headers.
+
+A request in XML gets its answer in XML. An answer that is too large or cannot
+be read becomes a 502. One environment makes at most 200 calls to the model.
+After that your application gets a 502 and the report says so.
+
 ## When it is the right answer
 
 An API whose responses are descriptive rather than transactional: enrichment,
@@ -14657,7 +14780,7 @@ Use [` + "`" + `mock` + "`" + `](/docs/guides/mocking) for those, or a real sand
 
 ## Determinism
 
-Every request is a new call to the model. Nothing is stored, so the same request
+Every request is a new call to the model. No answer is stored, so the same request
 can get a different answer the next time, even in the same environment. Use a
 fixture when a test depends on the answer.
 
@@ -15347,9 +15470,9 @@ cd your-project
 af setup           # writes antifailure.yaml, starts a copy, runs your tests
 ` + "`" + "`" + "`" + `
 
-After that you need three commands: ` + "`" + `af up` + "`" + ` starts a copy, ` + "`" + `af test` + "`" + ` tests your
-change, and ` + "`" + `af down` + "`" + ` deletes the copy. If you are unsure what to do next, run
-` + "`" + `af start` + "`" + `.
+After that you need two commands. ` + "`" + `af test` + "`" + ` starts a copy if none is up, tests
+your change and says if it is ready to merge. ` + "`" + `af down` + "`" + ` deletes the copy. If you
+are unsure what to do next, run ` + "`" + `af start` + "`" + `.
 
 See [install options](/docs/getting-started/install) for Windows and other setups.
 
@@ -19455,7 +19578,16 @@ af chaos -o json
 
 Bring an environment up, run everything, write a report, tear it down.
 
-The whole check in one command, for a pull request.
+The whole check in one command, for a pull request. It checks:
+
+- migrations: if they apply to your data, what they lock, and if the release that
+  is still running can work with them
+- user flows: your workflows, in a real browser
+- screens: the pages your change can reach, on a phone and a laptop
+- data: your invariants, and personal data left in the copy
+- customers: if one can read what belongs to another, for the objects you list
+  under security.access
+- outside calls: addresses your app called that antifailure.yaml does not name
 
 The agents drive the workflows, the invariants are asked of the data, the
 migrations are rehearsed against a throwaway branch of the golden, and what the
@@ -21714,24 +21846,47 @@ af support bundle --archive af-support.zip
 
 ### ` + "`" + `af test` + "`" + `
 
-Test your change in the environment.
+Check your change and say if it is ready to merge.
 
-Agents use your app in a real browser and follow the workflows in
-antifailure.yaml. Each workflow gives you a result, a video, a trace and steps
-to repeat it. Workflows for terminal programs run in the same way.
+Checks your change and gives one answer: ready to merge, not ready to merge, or
+could not tell.
 
-It also opens the pages your change can reach. It checks their layout, submits
-their forms and makes their requests fail on purpose. This needs no setup. A
-defect your change can reach fails the run. --only skips this part.
+It reads what you changed since your branch left main, committed or not. It uses
+the environment that is up and restarts the services whose code changed. If none
+is up, it starts one. The environment stays up. Run af down to remove it.
 
-Your checks run next. A check is a command that passes or fails by its exit
-code. policy.check_failed decides whether a failed check fails the run, and
-policy.unevaluated decides the same for a check that could not run.
+It checks:
+
+- migrations: if they apply to your data, what they lock, and if the release that
+  is still running can work with them
+- user flows: your workflows, in a real browser
+- screens: the pages your change can reach, on a phone and a laptop
+- data: your invariants, and personal data left in the copy
+- customers: if one can read what belongs to another, for the objects you list
+  under security.access
+- outside calls: addresses your app called that antifailure.yaml does not name
+
+The change decides which of these run. A change to your app runs your workflows,
+your invariants, the screens and the security checks. A migration is also applied
+to a second copy of your data. Load and declared faults run only when
+antifailure.yaml turns them on and the change calls for them. One line names what
+was left out and why. A change to your tests, or to a file it cannot classify,
+runs everything. A change to nothing but documentation that no check reads starts
+nothing.
+
+Your checks run as well. A check is a command that passes or fails by its exit
+code. A project that has only checks needs no environment.
+
+--only is the quick path. It runs the workflows and checks you name on the
+environment as it is, and it does not say if the change is ready to merge.
+
+af ci makes the same checks on an environment of its own, runs all of them, and
+removes the environment.
 
 A workflow is blocked when it could not be tested, for example because the
-browser crashed. Blocked does not count as a failure of your app. The command
-exits 8 when a workflow or an invariant fails, and 9 when nothing could be
-tested.
+browser crashed. Blocked does not count as a failure of your app, and it is
+never a pass. The command exits 8 when a workflow or an invariant fails, and 9
+when nothing could be tested. Any other problem exits as it does in af ci.
 
 If you use a control plane and your organization turned on artifact storage,
 videos, traces and screenshots are uploaded to it. Set AF_ARTIFACTS=local to
@@ -29248,8 +29403,11 @@ one outbound request. ` + "`" + `web/apps/api/src/providers/proxy.ts` + "`" + ` 
 does handle one, and that is the point of naming this path: the prompt described
 above passes through vendor-operated memory on its way to the model provider.
 
-A ` + "`" + `synth` + "`" + ` rule takes the same route from the sidecar, and what it carries is one
-outbound request line and a bounded piece of its body.
+A ` + "`" + `synth` + "`" + ` rule takes the same route from the sidecar. It carries the form of one
+outbound request: the host as your manifest writes it, the names of fields and
+the words of the path that your code writes, and the kind of each value. No value
+is in it, except short ones of ten fixed fields such as ` + "`" + `action` + "`" + ` and ` + "`" + `type` + "`" + `, when
+your code writes them too. See [what the model is told](/docs/guides/synth#what-the-model-is-told).
 
 ## Telemetry, analytics and crash reporting
 

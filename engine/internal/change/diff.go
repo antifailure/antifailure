@@ -259,17 +259,12 @@ func FromGit(ctx context.Context, opts GitOptions) ([]File, bool, error) {
 					branchesSuffix(ctx, opts.Dir))
 		}
 	}
-	args := []string{
-		"-C", opts.Dir, "diff", "--no-color", "--no-ext-diff", "--find-renames",
-		"--unified=0", opts.Base + "..." + head,
-	}
-	cmd := exec.CommandContext(ctx, "git", args...)
-	out, err := cmd.Output()
+	r, err := readGit(ctx, opts.Dir, opts.Base+"..."+head)
 	if err != nil {
 		return nil, false, aferrors.Coded(aferrors.AFDET010,
 			"base", opts.Base, "head", head, "detail", gitError(err))
 	}
-	return ParseUnifiedDiff(strings.NewReader(string(out)))
+	return r.files, r.truncated, nil
 }
 
 // FileAtRef returns the contents of path as of ref, which is the whole new side

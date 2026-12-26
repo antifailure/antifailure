@@ -410,7 +410,7 @@ func (o *Orchestrator) bringUpPreviousRelease(
 	if err != nil {
 		return nil, release, err
 	}
-	url := env.URL()
+	url := prev.openedURL(env)
 	if url == "" {
 		return nil, release, fmt.Errorf(
 			"no web service in the previous release answered, so there is nothing to drive")
@@ -508,6 +508,8 @@ func (o *Orchestrator) previousSpec(
 		return spec, err
 	}
 	spec.MockPacks = packs
+	words := prev.codeWords(resolved)
+	spec.CodeNames, spec.CodeValues = words.Names, words.Values
 
 	// After the secret chain, which is the order af up applies them in and the
 	// only order that works: the chain's values for these names are

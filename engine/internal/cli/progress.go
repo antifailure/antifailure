@@ -2,9 +2,11 @@ package cli
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -94,7 +96,12 @@ func NewProgress(o *Output, clk clock.Clock) *Progress {
 //
 // line is printed as the permanent record, exactly as it was before this type
 // existed, and the status line moves to sit under it.
+//
+// A line can hold the name of a file, a branch or a page, and whoever chose that name
+// must not be able to end the line and begin another one. A build service reads some
+// lines of its log as commands.
 func (p *Progress) Step(line string) {
+	line = oneLineOnly(line)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.stopped {
@@ -309,4 +316,30 @@ func mmss(d time.Duration) string {
 		return "99:59+"
 	}
 	return fmt.Sprintf("%02d:%02d", total/60, total%60)
+}
+
+// command is how a line speaks to a build service from anywhere in it: GitHub still
+// knows ##[error], and Azure Pipelines knows ##vso[task.complete].
+var command = regexp.MustCompile(`(?i)##((?:vso)?\[)`)
+
+// oneLineOnly takes a text's line breaks and control characters, and the invisible ones
+// that turn or hide the text around them. What a build service would then read as a
+// command gets a space inside. That comes last, because an invisible character in the
+// middle of a command would otherwise be taken out and leave the command whole.
+func oneLineOnly(line string) string {
+	line = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\r' || r == '\t' || r == '\u2028' || r == '\u2029':
+			return ' '
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
+			return -1
+		}
+		return r
+	}, line)
+	line = command.ReplaceAllString(line, "# #$1")
+	// Only at the start: std::vector.cpp is an ordinary name.
+	if rest := strings.TrimLeftFunc(line, unicode.IsSpace); strings.HasPrefix(rest, "::") {
+		line = line[:len(line)-len(rest)] + ": " + rest[1:]
+	}
+	return line
 }
