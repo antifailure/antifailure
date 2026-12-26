@@ -29,7 +29,7 @@ import { concurrencyFor, schedule, type Task } from './pool.ts';
  *  Session and nothing more, so a test can hand in a fake browser that has these
  *  four members and nothing else. */
 export type SessionLike = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 'markSignedIn'>
-  & Partial<Pick<Session, 'refused'>>;
+  & Partial<Pick<Session, 'filmed' | 'refused'>>;
 
 /** Everything one run needs. */
 export interface Job {
@@ -85,6 +85,12 @@ export interface WorkflowResult {
     readonly video?: string;
     readonly trace?: string;
     readonly screenshot?: string;
+    /** stepsAt is the second of the video each step was noted at, one for each
+     *  of steps. Absent when the video is not of those steps. */
+    readonly stepsAt?: readonly number[];
+    /** failedAt is the second to open the video at: when the last step of a
+     *  workflow that did not pass was noted. */
+    readonly failedAt?: number;
     readonly console: readonly string[];
     readonly failed: readonly string[];
   };
@@ -261,12 +267,15 @@ async function runOne(
   const desc = agentFor(job, workflow, assignment);
   const attempts: Attempt[] = [];
   const steps: string[] = [];
+  // Of the attempt the video is of, which is the last one. An attempt that threw
+  // leaves the steps of the one before it, and those are not on its video.
+  let stepsAt: readonly number[] = [];
   let evidence: WorkflowResult['evidence'] = { console: [], failed: [] };
   // The steps and evidence of the attempt classify reports a failure from, kept
   // beside the last attempt's. A flaky workflow failed and then passed, so the
   // last attempt is the one that worked, and its steps and trace show nothing
   // about what went wrong.
-  let failing: { steps: string[]; evidence?: WorkflowResult['evidence'] } | undefined;
+  let failing: { steps: string[]; stepsAt: readonly number[]; evidence?: WorkflowResult['evidence'] } | undefined;
   // One meter per workflow and assignment, shared by every attempt, so the
   // usage on the result is this workflow's total across its retries.
   const meter = new UsageMeter();
@@ -308,7 +317,8 @@ async function runOne(
     const observed = new Observation(identity, secrets);
     // Whether the sign in has ended in this attempt. Set by attemptOnce; until it
     // is, nothing the session reached is reported.
-    const marks: SignInMarks = {};
+    const marks: SignInMarks = { at: [] };
+    stepsAt = [];
     // Whether this attempt is the one a failure is reported from, so its
     // evidence is kept once the session below has closed.
     let failedHere = false;
@@ -350,14 +360,16 @@ async function runOne(
         });
         steps.length = 0;
         steps.push(...taken);
+        stepsAt = [...marks.at];
         break;
       }
       const { cause, detail } = settled;
       attempts.push({ cause, detail, durationMs: Date.now() - at });
       steps.length = 0;
       steps.push(...taken);
+      stepsAt = marks.at;
       if (failing === undefined && failingAttempt(attempts) === attempts.length - 1) {
-        failing = { steps: [...taken] };
+        failing = { steps: [...taken], stepsAt: marks.at };
         failedHere = true;
       }
       if (cause === 'succeeded') {
@@ -381,7 +393,12 @@ async function runOne(
         // Collected before the close, while the session still holds what it reached.
         observed.reached(marks.signedIn ? session.reached() : []);
         evidence = await session.close(artifactName(workflow, assignment, attempt), { interrupted })
-          .catch(() => evidence);
+          .catch(() => {
+            // What is left is an earlier attempt's video, and these steps are not on it.
+            stepsAt = [];
+            if (failedHere && failing) failing.stepsAt = [];
+            return evidence;
+          });
         if (failedHere && failing) failing.evidence = evidence;
       } else if (interrupted && opening) {
         // The budget ran out while the browser was still starting. The launch
@@ -409,8 +426,14 @@ async function runOne(
   // and trace are that attempt's and agree with the detail classify wrote. The
   // files are already on disk under that attempt's own name.
   const shown = outcome.verdict === 'flaky' && failing
-    ? { steps: failing.steps, evidence: failing.evidence ?? evidence }
-    : { steps, evidence };
+    ? { steps: failing.steps, stepsAt: failing.evidence ? failing.stepsAt : [], evidence: failing.evidence ?? evidence }
+    : { steps, stepsAt, evidence };
+  if (shown.evidence.video && shown.stepsAt.length > 0 && shown.stepsAt.length === shown.steps.length) {
+    shown.evidence = {
+      ...shown.evidence, stepsAt: shown.stepsAt,
+      ...(outcome.verdict === 'pass' ? {} : { failedAt: shown.stepsAt.at(-1)! }),
+    };
+  }
   return finaliseWorkflowResult({
     workflow,
     ...(assignment ? { personality: assignment.personality.id } : {}),
@@ -445,6 +468,8 @@ interface SignInMarks {
   /** Set once the sign in has ended, with the session's reached list cleared at
    *  that moment. Nothing the session reached before it is reported. */
   signedIn?: boolean;
+  /** The second of the video each step was noted at. */
+  readonly at: number[];
 }
 
 /** secretsFor lists the credentials of every persona a workflow signs in as,
@@ -475,6 +500,8 @@ async function attemptOnce(
   const record = (text: string, action?: string) => {
     const reported = scrubReported(text, secrets);
     taken.push(reported);
+    const second = session.filmed?.();
+    if (second !== undefined) marks.at.push(second);
     const url = page.url();
     emit(reported, url ? reduceURL(url, secrets) : url, action);
   };

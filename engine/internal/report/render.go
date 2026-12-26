@@ -77,6 +77,9 @@ func (r Run) problemSection() string {
 		} else {
 			fmt.Fprintf(&b, "- See it again: %s\n", r.rerun())
 		}
+		if w.Watch != "" {
+			fmt.Fprintf(&b, "\n[Watch it happen](%s)\n", w.Watch)
+		}
 		b.WriteString(traceLine(w.Trace))
 		b.WriteString("\n")
 	}

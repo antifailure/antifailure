@@ -192,13 +192,23 @@ type WorkflowResult struct {
 	} `json:"outcome"`
 	Steps    []string `json:"steps"`
 	Evidence struct {
-		Video      string   `json:"video"`
-		Trace      string   `json:"trace"`
-		Screenshot string   `json:"screenshot"`
-		Console    []string `json:"console"`
-		Failed     []string `json:"failed"`
+		Video      string `json:"video"`
+		Trace      string `json:"trace"`
+		Screenshot string `json:"screenshot"`
+		// StepsAt is the second of the video each step was noted at, and
+		// FailedAt the one to open it at when the workflow did not pass. Nil
+		// from an older runner, or when the video is not of these steps: there
+		// is no second then, and zero would be the start.
+		StepsAt  []float64 `json:"stepsAt,omitempty"`
+		FailedAt *float64  `json:"failedAt,omitempty"`
+		Console  []string  `json:"console"`
+		Failed   []string  `json:"failed"`
 	} `json:"evidence"`
-	DurationMs int64 `json:"durationMs"`
+	// Watch opens the stored video in the console, at the failing second when
+	// there is one. Set after an upload that was answered, never read from the
+	// runner's document.
+	Watch      string `json:"-"`
+	DurationMs int64  `json:"durationMs"`
 	// StartedAt and FinishedAt are when the runner ran this workflow, RFC 3339
 	// in UTC. They exist so an outbound request can be attributed to the
 	// workflow that caused it; see markSynthesized.

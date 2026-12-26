@@ -14071,6 +14071,14 @@ read. The engine sends the file's size and SHA-256 with it, and the control
 plane refuses a body that matches neither, or one whose first bytes are not
 the type it claims.
 
+The files of workflows that did not pass are sent first, the video of a failed
+one before anything else and the traces after the pictures. The files of
+workflows that passed come last. When there is no room for a file, smaller ones
+after it are still tried.
+
+A run for a pull request from a fork sends nothing, because the fork's code
+decides what its pages show.
+
 The run's report says what happened:
 
 ` + "`" + "`" + "`" + `text
@@ -14091,6 +14099,17 @@ AF_ARTIFACTS=local af test
 
 Use it on a machine whose recordings must never leave it. The run's report says
 the recordings stayed there and why.
+
+## From the pull request
+
+Under each failed workflow the comment has a link, **Watch it happen**. It opens
+the page of the run in the console with the video three seconds before the last
+step. It opens at its start when the step came sooner than that, or when its
+second is not known. Somebody who is not signed in signs in first and then lands
+on the same second. Only a member who can see the environment can open it.
+
+There is a link only when the video was stored. A failed upload leaves the
+comment without one and changes nothing about the result.
 
 ## Opening one
 
@@ -14121,9 +14140,11 @@ and leaves the files that are already kept until they expire.
 
 ## Limits
 
-An organization keeps at most 256 MiB of recordings. An upload that would pass
-that is refused, and the report says how much the organization holds. Space
-comes back as kept files expire. The check and the write happen under one lock
+An organization keeps at most 256 MiB of recordings. Recordings of workflows
+that passed may take half of that, so that there is room for the ones that fail.
+An upload that would go past either is refused, and the report says how much is
+held and how many files stayed on the machine. Nothing is deleted to make room.
+Space comes back as kept files expire. The check and the write happen under one lock
 per organization, so uploads from several runs at once cannot together keep
 more than the quota. A self-hosted installation can change the quota with
 ` + "`" + `AF_ARTIFACT_ORG_QUOTA_MIB` + "`" + `; see the
@@ -29297,6 +29318,10 @@ console, and every change goes to the audit log with what it was before.
 machine whose recordings must never leave it, whoever administers the
 organization.
 
+**A fork sends nothing.** The code of a pull request from a fork decides what its
+pages show, so its recordings stay on the machine that ran them, also when a
+maintainer let it run.
+
 **Only files the run made are sent.** The paths come from the runner's report,
 and a report is a file on disk. ` + "`" + `collectEvidence` + "`" + ` sends a path only if it
 resolves, symlinks and all, to a regular file inside this environment's
@@ -29320,7 +29345,8 @@ applies to files stored after it. Once it passes the file is not served, and a s
 lists the recording as dropped rather than as never made.
 
 **Who can open one.** A signed-in member of the organization who can view
-environments. A request for another organization's artifact is answered as if
+environments. The link in a pull request comment, **Watch it happen**, leads to the
+same check, and the comment itself holds no picture and no video. A request for another organization's artifact is answered as if
 it did not exist. The file is served with ` + "`" + `Content-Security-Policy: default-src
 'none'; sandbox` + "`" + `, ` + "`" + `X-Content-Type-Options: nosniff` + "`" + ` and ` + "`" + `Cache-Control: private,
 no-store` + "`" + `, so a recording cannot run script on the console's origin and is not

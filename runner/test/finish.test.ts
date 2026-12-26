@@ -53,6 +53,14 @@ test('every field of a result comes through, and each that holds text is hidden'
   assert.deepEqual(out.refused, full.refused, 'the engine looks the host up as it was asked for');
   assert.deepEqual(Object.keys(finish(result('x', []), known)).includes('visited'), false, 'an absent field stays absent');
 });
+test('the seconds of a video come through, and an absent one stays absent', () => {
+  const timed = result('a\nb', ['a', 'b']);
+  const out = finish({ ...timed, evidence: { ...timed.evidence, stepsAt: [0, 2.5], failedAt: 2.5 } }, known);
+  assert.deepEqual(out.evidence.stepsAt, [0, 2.5]); assert.equal(out.evidence.failedAt, 2.5); assert.equal(out.steps.length, 2);
+  // The very start is a second too.
+  assert.equal(finish({ ...timed, evidence: { ...timed.evidence, stepsAt: [0], failedAt: 0 } }, known).evidence.failedAt, 0);
+  assert.deepEqual(Object.keys(finish(timed, known).evidence).sort(), ['console', 'failed', 'video']);
+});
 test('the address and the action of a step are hidden too', () => {
   const heard: object[] = []; const sink = quiet({ ...nullSink(), step: (_, e) => { heard.push(e); } }, known);
   sink.step('a', { text: 'Open it', url: `http://a.test/v/${KEY}?t=${PASS}`, action: `press ${KEY}` }); sink.step('a', { text: 'plain' });

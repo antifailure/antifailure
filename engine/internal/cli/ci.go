@@ -522,7 +522,7 @@ func reportWorkflows(results []env.WorkflowResult) []report.Workflow {
 	for _, r := range results {
 		out = append(out, report.Workflow{
 			Name: r.Workflow, Verdict: r.Outcome.Verdict, Cause: r.Outcome.Cause, Detail: r.Outcome.Detail,
-			Steps: r.Outcome.Reproduction, Trace: r.Evidence.Trace,
+			Steps: r.Outcome.Reproduction, Trace: r.Evidence.Trace, Watch: r.Watch,
 			Visited: r.Visited, Requests: exploreRequests(r.Requests),
 		})
 	}

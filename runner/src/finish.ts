@@ -137,6 +137,8 @@ export function finish(raw: WorkflowResult, known: Known): Finished {
     evidence: present({
       // Files that are opened later. The runner names them and no page does.
       video: raw.evidence.video, trace: raw.evidence.trace, screenshot: raw.evidence.screenshot,
+      // Numbers, one for each step, and hiding never adds or drops a step.
+      stepsAt: raw.evidence.stepsAt, failedAt: raw.evidence.failedAt,
       console: lines(raw.evidence.console), failed: lines(raw.evidence.failed),
     } satisfies Every<WorkflowResult['evidence']>),
     durationMs: raw.durationMs,

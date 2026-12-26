@@ -185,6 +185,9 @@ type Workflow struct {
 	Detail string
 	Steps  []string
 	Trace  string
+	// Watch opens the workflow's recording, printed for a failed one only. Empty
+	// when no recording was stored.
+	Watch string `json:"watch,omitempty"`
 	// Visited and Requests are what the workflow's browser reached, carried into
 	// route coverage. Empty means the runner did not say, not that it reached
 	// nothing.

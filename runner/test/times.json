@@ -92,6 +92,7 @@
     "test/ui_watch.test.ts": 13.3,
     "test/usage.test.ts": 0,
     "test/verdict.test.ts": 0,
+    "test/video_moment.test.ts": 22,
     "test/workflow.test.ts": 0
   }
 }
