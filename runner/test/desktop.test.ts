@@ -1021,3 +1021,29 @@ test('the native surface drives a real macOS application through AXUIElement',
     assert.equal(failed[0]!.outcome.verdict, 'fail', failed[0]!.outcome.detail);
     assert.equal(failed[0]!.outcome.cause, 'expectation-not-met');
   });
+
+test('a flaky desktop workflow reports the steps of the attempt that failed', async () => {
+  let opened = 0;
+  const results = await runDesktop({
+    app: { kind: 'electron', executablePath: 'unused' },
+    attempts: 2,
+    settle: FAST,
+    open: async () => {
+      opened += 1;
+      // The first attempt presses Sign in and never sees what it expected.
+      // The retry finds it on the first screen and takes no step at all.
+      return opened === 1
+        ? scripted([
+          screen({ controls: ['Sign in'], submits: ['Sign in'], text: 'Sign in to Ledger' }),
+          screen({ text: 'Sign in to Ledger' }),
+        ])
+        : scripted([screen({ text: 'Your order has shipped.' })]);
+    },
+    workflows: [{ name: 'retried', description: 'Sign in.', expect: ['"Your order has shipped."'], maxSteps: 4 }],
+  });
+  const r = results[0]!;
+  assert.equal(r.outcome.verdict, 'flaky', r.outcome.detail);
+  assert.match(r.outcome.detail, /Attempt 1 failed: "Your order has shipped." was not found/);
+  assert.ok(r.steps.some((s) => /Sign in/.test(s)),
+    `the steps are not the failing attempt's: ${JSON.stringify(r.steps)}`);
+});
