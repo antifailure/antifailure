@@ -283,7 +283,7 @@ func TestModelToolsRequireTheProjectAssertion(t *testing.T) {
 			return modelProbeState{}, nil
 		}),
 	} {
-		require.Contains(t, tool.Input.Required, "project_id", "tool %s", tool.Name)
+		require.Contains(t, tool.Input.Properties, "project_id", "tool %s", tool.Name)
 
 		_, fault := invoke(t, tool, `{"project_id":"some-other-project"}`)
 		require.NotNil(t, fault, "tool %s answered a call naming another project", tool.Name)

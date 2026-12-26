@@ -1184,6 +1184,18 @@ The antifailure.yaml that af init generated is not valid, so nothing was written
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [concepts/detection](/docs/concepts/detection) |
 
+### AF-DET-007
+
+{path} is a link, or not a normal file or folder, so nothing was written through it.
+
+**What to do.** Replace {path} with a normal file or folder inside the checkout, then run the command again.
+
+| | |
+| --- | --- |
+| Exit code | `3` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/detection](/docs/concepts/detection) |
+
 ### AF-DET-010
 
 The changed files between {base} and {head} could not be read: {detail}
