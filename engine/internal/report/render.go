@@ -44,6 +44,7 @@ func (r Run) Markdown() string {
 	}
 
 	b.WriteString(r.problemSection())
+	b.WriteString(r.fixedSection())
 	b.WriteString(r.gapSection(answer))
 	b.WriteString(r.tally() + "\n\n")
 	b.WriteString(r.restSection(docs))
@@ -67,7 +68,7 @@ func (r Run) Markdown() string {
 func (r Run) problemSection() string {
 	var b strings.Builder
 	for _, w := range r.workflowsWith(VerdictFail) {
-		fmt.Fprintf(&b, "**Workflow %s failed.**", codeSpan(w.Name))
+		fmt.Fprintf(&b, "**Workflow %s failed.**%s", codeSpan(w.Name), r.sinceCheck(historyWorkflow, w.Name))
 		if w.Detail != "" {
 			b.WriteString(" " + prose(w.Detail))
 		}
@@ -82,7 +83,7 @@ func (r Run) problemSection() string {
 	}
 	for _, i := range r.Invariants {
 		if i.Violated() {
-			b.WriteString(violated(i))
+			b.WriteString(violated(i, r.sinceCheck(historyInvariant, i.Name)))
 			fmt.Fprintf(&b, "- See it again: %s\n\n", r.rerun())
 		}
 	}
@@ -92,7 +93,7 @@ func (r Run) problemSection() string {
 		if ownOutput {
 			again = "run the command below."
 		}
-		b.WriteString(findingBlock(f, again))
+		b.WriteString(findingBlock(f, again, r.sinceFinding(f)))
 		if ownOutput {
 			b.WriteString(r.checkOutput(VerdictFail))
 		}
@@ -127,7 +128,7 @@ func (r Run) gapSection(answer readiness) string {
 			continue
 		}
 		if g.finding != nil {
-			findings.WriteString(findingBlock(*g.finding, ""))
+			findings.WriteString(findingBlock(*g.finding, "", ""))
 		} else if g.line != "" {
 			lines.WriteString("- " + g.line + "\n")
 		}
@@ -166,6 +167,7 @@ func (r Run) expectedSection() string {
 // reason to stop, warnings first, and it drops nothing.
 func (r Run) restSection(docs string) string {
 	var b strings.Builder
+	b.WriteString(r.comparedSection())
 	b.WriteString(r.warningSection(docs))
 	b.WriteString(r.workflowSection())
 	b.WriteString(r.checksSection())
@@ -214,7 +216,7 @@ func (r Run) warningSection(docs string) string {
 	}
 	warned := r.warnings()
 	for _, f := range warned {
-		b.WriteString(findingBlock(f, ""))
+		b.WriteString(findingBlock(f, "", r.sinceFinding(f)))
 	}
 	switch {
 	case len(warned) == 0:
@@ -250,9 +252,10 @@ const toSeeIt = " To see it: "
 
 // findingBlock is one finding: what is wrong, what a person would see, how to see
 // it again, and what to do. again is the general answer, given after any steps the
-// finding carries itself, and empty says nothing. A finding that stops the
+// finding carries itself, and empty says nothing. since is what the last run of the
+// base branch says about it, or empty. A finding that stops the
 // merge or could not look is bold and a warning is not.
-func findingBlock(f Finding, again string) string {
+func findingBlock(f Finding, again, since string) string {
 	title, detail := flatten(f.Title), f.Detail
 	if i := strings.LastIndex(detail, toSeeIt); i >= 0 {
 		steps := flatten(detail[i+len(toSeeIt):])
@@ -275,6 +278,9 @@ func findingBlock(f Finding, again string) string {
 	fmt.Fprintf(&b, "%s `%s`", title, f.Rule)
 	if f.Where != "" {
 		fmt.Fprintf(&b, " on `%s`", strings.ReplaceAll(f.Where, "`", "'"))
+	}
+	if since != "" {
+		b.WriteString("." + since)
 	}
 	b.WriteString("\n\n")
 	if detail != "" {
@@ -359,7 +365,7 @@ func traceLine(trace string) string {
 // violated is one invariant that does not hold, with the rows that break it. The
 // rows are the diagnosis, and a reader who has to run the query to get them has
 // been told there is a problem and not what it is.
-func violated(i Invariant) string {
+func violated(i Invariant, since string) string {
 	var b strings.Builder
 	if i.TimedOut {
 		// Says how long it was asked for and how often, so a reader can tell a
@@ -369,6 +375,7 @@ func violated(i Invariant) string {
 	} else {
 		fmt.Fprintf(&b, "**Invariant `%s` does not hold.**", i.Name)
 	}
+	b.WriteString(since)
 	if i.Description != "" {
 		fmt.Fprintf(&b, " %s", i.Description)
 	}
@@ -432,8 +439,8 @@ func (r Run) checkOutput(verdict string) string {
 		// The command is shown so the reader can run exactly what ran. It is
 		// quoted as a code span, not as text, so a backtick in it cannot end the
 		// span and put the rest of the line into the comment's Markdown.
-		fmt.Fprintf(&b, "**Check %s %s.** Ran %s.\n\n",
-			codeSpan(c.Name), checkOutcome(c), codeSpan(flatten(c.Command)))
+		fmt.Fprintf(&b, "**Check %s %s.** Ran %s.%s\n\n",
+			codeSpan(c.Name), checkOutcome(c), codeSpan(flatten(c.Command)), r.sinceCheck(historyCheck, c.Name))
 		// The output is the command's own text, so it is fenced with a run of
 		// backticks longer than any run inside it. A line of output cannot close
 		// the fence early and turn what follows into links, mentions or HTML.

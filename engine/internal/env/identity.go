@@ -65,9 +65,13 @@ func startedField(at time.Time) events.Field {
 // the repository field would be a repository named "" rather than a missing
 // one.
 func (o *Orchestrator) identity() []events.Field {
-	fields := make([]events.Field, 0, 4)
+	fields := make([]events.Field, 0, 5)
 	if o.opts.Repository != "" {
 		fields = append(fields, events.F("repository", o.opts.Repository))
+	}
+	// One repository can hold several projects, each with a manifest of its own.
+	if m := o.opts.Manifest; m != nil && m.Name != "" {
+		fields = append(fields, events.F("project", m.Name))
 	}
 	if o.opts.Branch != "" {
 		fields = append(fields, events.F("branch", o.opts.Branch))

@@ -196,6 +196,9 @@ func (o *Orchestrator) hide(text string) string {
 	return text
 }
 
+// Hide takes every value this run knows out of text that leaves it.
+func (o *Orchestrator) Hide(text string) string { return o.hide(text) }
+
 // hideAlone replaces value where it is not a part of a longer word.
 func hideAlone(text, value string) string {
 	inWord := func(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }

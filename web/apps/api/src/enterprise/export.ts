@@ -531,6 +531,12 @@ export async function buildExport(
           'and a complete copy would be far larger than everything else here put together',
       },
       {
+        what: 'the history of each check',
+        why:
+          'what every check said in every run is not in this file yet. The Runs page shows it, ' +
+          'and deleting the organization deletes it with everything else',
+      },
+      {
         what: 'artifacts and reports',
         why:
           'they are files rather than rows. The recordings an organization chose to upload can be ' +

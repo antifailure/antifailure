@@ -7641,6 +7641,29 @@ what they locked and for how long, what Postgres rewrote, and what the
 fails the check by default; a rewrite warns. The
 [policy block](/docs/concepts/verdicts) is where you change that.
 
+When the run reports to a control plane, each problem also says if the branch you
+merge into has it: new, already there, or back again. What the change fixed is
+listed too. A problem is called fixed only when the run looked at the same place
+and did not find it, and it failed there every time before. One that comes and
+goes is named as that. The branch's last finished run is used. When it has none,
+the last pull request merged into it is used, and the comment names it. The Runs
+page in the console shows every check with its last 30 runs.
+
+A run counts as a run of the branch only when GitHub says so: a GitHub Actions
+workflow with ` + "`" + `id-token: write` + "`" + ` that a push, a schedule or a person started on
+that branch. A run in GitLab, CircleCI, Buildkite or any other CI system, a run
+with a pasted ` + "`" + `AF_CONTROL_PLANE_TOKEN` + "`" + `, and a run on a laptop never count, so
+nothing is called new or fixed because of them. They are kept, and the Runs page
+shows them under **All branches** with what started them.
+
+When a repository has more than one ` + "`" + `antifailure.yaml` + "`" + `, each project has a history
+of its own, kept under the ` + "`" + `name` + "`" + ` in that file. A new name starts a new history.
+
+A check is known by its name. If you keep the name and make the check easier,
+such as with a weaker ` + "`" + `expect` + "`" + ` or a lower load rate, it can pass and be called
+fixed though the problem is still there. Read a changed check as you read
+changed code.
+
 It edits that comment in place on the next push rather than adding another.
 
 ## Pull requests from forks
@@ -27887,6 +27910,8 @@ This page is generated from ` + "`" + `schemas/events.v1.json` + "`" + `. Edit t
 | ` + "`" + `build.log` + "`" + ` | A line of build output, redacted. |
 | ` + "`" + `build.started` + "`" + ` | A service build has started. |
 | ` + "`" + `capture.message` + "`" + ` | An outbound email or message was captured into the inbox. |
+| ` + "`" + `checks.finished` + "`" + ` | An af ci ended. The data carries what each check said and which places were looked at, so that the next run can be compared with it. |
+| ` + "`" + `checks.started` + "`" + ` | An af ci began. The data carries its run identifier, what started it, its commit and the branch it would merge into. |
 | ` + "`" + `cron.fired` + "`" + ` | A scheduled job fired. |
 | ` + "`" + `db.branched` + "`" + ` | A database branch is ready. |
 | ` + "`" + `db.branching` + "`" + ` | A database branch is being created from a golden version. |
@@ -29384,8 +29409,8 @@ publishes.
 
 Field by field, for the events the engine actually emits today:
 
-* **Environment lifecycle.** The repository as ` + "`" + `owner/name` + "`" + `, the branch, the
-  pull request number, and the lifetime the manifest declares. The preview URL
+* **Environment lifecycle.** The repository as ` + "`" + `owner/name` + "`" + `, the project's name in
+  its manifest, the branch, the pull request number, and the lifetime the manifest declares. The preview URL
   is carried as text and is stored as text. Nothing in the control plane fetches
   it.
 * **Goldens.** The version identifier, whether it was verified, a digest of the
@@ -29397,6 +29422,14 @@ Field by field, for the events the engine actually emits today:
   event carries one table's name and its row count. A finding carries the
   detector, the schema-qualified table, and the column. The value is not on the
   event.
+* **The history of each check.** One event when ` + "`" + `af ci` + "`" + ` begins and one when it
+  ends. Both say what started the run and which commit was checked out. The
+  second names every workflow, invariant, check and finding, says if it
+  passed, and lists the pages and parts of the run that were looked at. It
+  carries the title of a finding and the page, table, column, route, host or
+  button it is on. A check with no answer carries the reason, shortened. No
+  rows cross here. Before it writes the report, the run sends the same list to ` + "`" + `/v1/checks/compare` + "`" + ` and
+  is told which problems are new.
 * **Builds.** One event per line of build output. The line is redacted where it
   is read, in ` + "`" + `engine/internal/build/docker.go` + "`" + `, and redacted again on the way
   to the wire.

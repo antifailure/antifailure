@@ -84,6 +84,14 @@
           "description": "An outbound email or message was captured into the inbox."
         },
         {
+          "const": "checks.finished",
+          "description": "An af ci ended. The data carries what each check said and which places were looked at, so that the next run can be compared with it."
+        },
+        {
+          "const": "checks.started",
+          "description": "An af ci began. The data carries its run identifier, what started it, its commit and the branch it would merge into."
+        },
+        {
           "const": "cron.fired",
           "description": "A scheduled job fired."
         },

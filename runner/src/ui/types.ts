@@ -135,6 +135,9 @@ export interface UIReport {
   readonly detail: string;
   readonly findings: readonly UIFinding[];
   readonly pages: readonly string[];
+  /** The pages whose own checks all finished with nothing left out. A finding
+   *  that is not on one of them any more is gone. */
+  readonly inspected: readonly string[];
   readonly conditions: readonly Condition[];
   readonly users: number;
   readonly map: { readonly states: number; readonly transitions: number; readonly flows: readonly string[]; readonly unreached: readonly string[]; readonly refused: readonly string[] };

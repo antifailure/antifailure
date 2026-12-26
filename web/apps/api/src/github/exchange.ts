@@ -42,6 +42,7 @@ import type { Context, Hono } from 'hono'
 import type { ApiEnv } from '../env.ts'
 import { appendAudit, type Pool } from '@antifailure/db'
 import type { Clock } from '../clock.ts'
+import { claimsOf } from '../checkhistory.ts'
 import { suspensionReason } from '../ingest.ts'
 import { RateLimiter } from '../ratelimit.ts'
 import {
@@ -308,9 +309,10 @@ export async function exchangeWorkflowIdentity(
   await deps.pool.withTenant({ orgId: binding.org_id }, async (db) => {
     await db.execute(sql`
       INSERT INTO engine_tokens
-        (org_id, name, token_hash, prefix, kind, expires_at, binding_id, created_at)
+        (org_id, name, token_hash, prefix, kind, expires_at, binding_id, created_at, workflow)
       VALUES (${binding.org_id}::uuid, ${name.slice(0, 200)}, ${tokenHash}, ${prefix},
-              'oidc', ${expiresAt.toISOString()}, ${binding.id}::uuid, ${now.toISOString()})`)
+              'oidc', ${expiresAt.toISOString()}, ${binding.id}::uuid, ${now.toISOString()},
+              ${claimsOf(identity)}::jsonb)`)
     await db.execute(sql`
       UPDATE oidc_repository_bindings SET last_used_at = ${now.toISOString()}
       WHERE id = ${binding.id}::uuid`)

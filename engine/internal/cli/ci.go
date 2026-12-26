@@ -148,7 +148,7 @@ change.`),
 				branch: branch, docsBase: docsBase, runner: runner,
 				baseline: baseline, saveBaseline: saveBaseline, timeout: timeout,
 				loadWithAgents: withLoadDuringAgents, noCache: noCache, attempts: defaultAttempts,
-				drafted: drafted, throwaway: true, fresh: true, keep: skipTeardown,
+				history: o, drafted: drafted, throwaway: true, fresh: true, keep: skipTeardown,
 				report: func(run report.Run) { writeReport(e, run, output, jsonOutput) },
 			})
 			return ciEnd(e, out)
@@ -484,6 +484,24 @@ func verifyMasking(
 	return v
 }
 
+// cleanupOf is what a teardown says in the comment. A provider's own words are
+// in it, so they are redacted.
+func cleanupOf(clean func(string) string, td *env.Teardown, downErr error) *report.Cleanup {
+	cl := &report.Cleanup{}
+	if td != nil {
+		cl.Removed = td.Removed
+		for _, p := range td.Pending {
+			cl.Pending = append(cl.Pending,
+				clean(fmt.Sprintf("%s %s: %s", p.Kind, p.ID, p.Reason)))
+			cl.Kinds = append(cl.Kinds, p.Kind)
+		}
+	}
+	if downErr != nil {
+		cl.Error = clean(downErr.Error())
+	}
+	return cl
+}
+
 // verificationOf turns a scan into what the comment says about it, and the
 // note a scan that could not read a column owes the reader.
 //
@@ -503,6 +521,11 @@ func verificationOf(rep verify.Report) (*report.Verification, string) {
 	}
 	for _, f := range rep.Findings {
 		v.Findings = append(v.Findings, f.String())
+		v.Open = append(v.Open, f.Schema+"."+f.Table+"."+f.Column)
+	}
+	for _, s := range rep.Skipped {
+		column, _, _ := strings.Cut(s, ": ")
+		v.Unread = append(v.Unread, column)
 	}
 	if len(rep.Skipped) == 0 {
 		return v, ""
@@ -815,7 +838,9 @@ func loadReport(
 		Source:  res.Source,
 	}
 	for _, route := range res.Routes {
-		l.Routes = append(l.Routes, report.LoadRoute{Route: route.Route, Sent: route.Sent, Errors: route.Errors})
+		l.Routes = append(l.Routes, report.LoadRoute{
+			Route: route.Route, Sent: route.Sent, Errors: route.Errors, Compared: route.HasBaseline,
+		})
 	}
 	if res.Sent == 0 {
 		l.Unavailable = "the load run completed without sending any requests"

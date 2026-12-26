@@ -517,6 +517,10 @@ var typeMap = map[string]string{
 	// it happened, and ingest confirms the artifact it names exists.
 	string(events.ArtifactStored): "artifact.stored",
 
+	// Identity too. See env/reportchecks.go.
+	string(events.ChecksStarted):  "checks.started",
+	string(events.ChecksFinished): "checks.finished",
+
 	string(events.GoldenReady):    "golden.published",
 	string(events.EgressDecision): "network.decision",
 

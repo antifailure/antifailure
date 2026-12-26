@@ -61,14 +61,17 @@ type Report struct {
 	// Also are the inspections of the project's other web services. See Join.
 	Also []*Report `json:"also,omitempty"`
 
-	Seed       string    `json:"seed"`
-	Persona    string    `json:"persona"`
-	Verdict    string    `json:"verdict"`
-	Detail     string    `json:"detail"`
-	Findings   []Finding `json:"findings"`
-	Pages      []string  `json:"pages"`
-	Conditions []string  `json:"conditions"`
-	Users      int       `json:"users"`
+	Seed     string    `json:"seed"`
+	Persona  string    `json:"persona"`
+	Verdict  string    `json:"verdict"`
+	Detail   string    `json:"detail"`
+	Findings []Finding `json:"findings"`
+	Pages    []string  `json:"pages"`
+	// Inspected is the pages whose own checks all finished with nothing left
+	// out. An older runner sends none, and then nothing is called fixed.
+	Inspected  []string `json:"inspected"`
+	Conditions []string `json:"conditions"`
+	Users      int      `json:"users"`
 	Map        struct {
 		States      int      `json:"states"`
 		Transitions int      `json:"transitions"`
@@ -133,6 +136,10 @@ func Decode(raw json.RawMessage) (*Report, error) {
 	out.Detail = words(out.Detail)
 	out.Missing = wordsOf(out.Missing)
 	out.Pages = wordsOf(out.Pages)
+	for i, page := range out.Inspected {
+		// As scrubbed does to the address of a finding, so the two still match.
+		out.Inspected[i] = urlshape.Reduce(page)
+	}
 	out.Map.Flows = wordsOf(out.Map.Flows)
 	out.Map.Unreached = wordsOf(out.Map.Unreached)
 	out.Map.Refused = wordsOf(out.Map.Refused)
@@ -184,6 +191,7 @@ func (r *Report) Redact(clean func(string) string) {
 	r.Detail, r.Walks.Ended, r.Loose = clean(r.Detail), clean(r.Walks.Ended), clean(r.Loose)
 	all(r.Missing)
 	all(r.Pages)
+	all(r.Inspected)
 	all(r.Map.Flows)
 	all(r.Map.Unreached)
 	all(r.Map.Refused)
