@@ -45,179 +45,55 @@ func newTestCommand(e *Env) *cobra.Command {
 	var headed, noCache, ci bool
 	cmd := &cobra.Command{
 		Use:   "test",
-		Short: "Test your change in the environment",
+		Short: "Check your change and say if it is ready to merge",
 		Long: strings.TrimSpace(`
-Agents use your app in a real browser and follow the workflows in
-antifailure.yaml. Each workflow gives you a result, a video, a trace and steps
-to repeat it. Workflows for terminal programs run in the same way.
+Checks your change and gives one answer: ready to merge, not ready to merge, or
+could not tell.
 
-It also opens the pages your change can reach. It checks their layout, submits
-their forms and makes their requests fail on purpose. This needs no setup. A
-defect your change can reach fails the run. --only skips this part.
+It reads what you changed since your branch left main, committed or not. It uses
+the environment that is up and restarts the services whose code changed. If none
+is up, it starts one. The environment stays up. Run af down to remove it.
 
-Your checks run next. A check is a command that passes or fails by its exit
-code. policy.check_failed decides whether a failed check fails the run, and
-policy.unevaluated decides the same for a check that could not run.
+It checks:
+
+` + checkedList() + `
+
+The change decides which of these run. A change to your app runs your workflows,
+your invariants, the screens and the security checks. A migration is also applied
+to a second copy of your data. Load and declared faults run only when
+antifailure.yaml turns them on and the change calls for them. One line names what
+was left out and why. A change to your tests, or to a file it cannot classify,
+runs everything. A change to nothing but documentation that no check reads starts
+nothing.
+
+Your checks run as well. A check is a command that passes or fails by its exit
+code. A project that has only checks needs no environment.
+
+--only is the quick path. It runs the workflows and checks you name on the
+environment as it is, and it does not say if the change is ready to merge.
+
+af ci makes the same checks on an environment of its own, runs all of them, and
+removes the environment.
 
 A workflow is blocked when it could not be tested, for example because the
-browser crashed. Blocked does not count as a failure of your app. The command
-exits 8 when a workflow or an invariant fails, and 9 when nothing could be
-tested.
+browser crashed. Blocked does not count as a failure of your app, and it is
+never a pass. The command exits 8 when a workflow or an invariant fails, and 9
+when nothing could be tested. Any other problem exits as it does in af ci.
 
 If you use a control plane and your organization turned on artifact storage,
 videos, traces and screenshots are uploaded to it. Set AF_ARTIFACTS=local to
 keep them on this machine.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if fork := forkGate(e); fork.Refused {
-				return refuseFork(fork)
-			}
-			o, m, err := orchestratorWithManifest(e, branch)
-			if err != nil {
-				return err
-			}
-			if noCache {
-				o.MarkNoCache()
-			}
-			if ci {
-				o.MarkFreshDatabase()
-			}
-
-			// A checks-only project has no environment to drive and nothing to
-			// bring up, so Test is not called at all: calling it would ask the
-			// environment for a URL that a project with no service never has.
-			started := e.Clock.Now()
-			rep := &env.TestReport{}
-			if !m.ChecksOnly() {
-				e.Out.Section("Running workflows")
-				rep, err = o.Test(cmd.Context(), env.TestOptions{
-					Only: only, Attempts: attempts, Headed: headed, RunnerPath: runner,
-					Concurrency: concurrency,
-				})
-				if err != nil {
-					return err
-				}
-			}
-			// Coverage never fails the command: it is a report about the run, and
-			// the run's verdict is decided by the workflows alone.
-			// A project with only checks has no routes and no workflows to count.
-			var cov *coverage.Report
-			if !m.ChecksOnly() {
-				cov = testCoverage(e, m, rep.Results, started)
-			}
-			checks, err := o.RunChecks(cmd.Context(), only)
-			if err != nil {
-				return err
-			}
-			rep.Checks = env.CheckResultsOf(checks)
-			checksOnly := m.ChecksOnly()
-			warning, failure := checksVerdict(m, checks, e.Clock.Now())
-			unevalWarning, unevalFailure := unevaluatedVerdict(m, rep.Invariants, checks, e.Clock.Now())
-			if warning == "" {
-				warning = unevalWarning
-			}
-			if failure == nil {
-				failure = unevalFailure
-			}
-
-			if e.Out.Format == FormatJSON {
-				if err := e.Out.JSON(TestJSON{
-					Passed: rep.Passed, Failed: rep.Failed, Flaky: rep.Flaky,
-					Blocked: rep.Blocked, Unverified: rep.Unverified,
-					Duration:   rep.Duration.Round(time.Millisecond).String(),
-					Results:    rep.Results,
-					Invariants: rep.Invariants,
-					Checks:     rep.Checks,
-					Phases:     phasesOrEmpty(rep.Phases),
-					Usage:      rep.Usage,
-					Coverage:   cov,
-					UI:         rep.UI,
-				}); err != nil {
-					return err
-				}
-				return testVerdict(rep, failure, checksOnly)
-			}
-
-			e.Out.Println("")
-			for _, r := range rep.Results {
-				symbol, style := verdictStyle(e, r.Outcome.Verdict)
-				// The personality that drove this run, when several agents
-				// with different behavioral lenses drove one workflow, so a
-				// verdict reads against the personality that produced it.
-				label := r.Workflow
-				if r.Personality != "" {
-					label = fmt.Sprintf("%s [%s]", r.Workflow, r.Personality)
-				}
-				took := fmt.Sprintf("%s in %s", style, (time.Duration(r.DurationMs) * time.Millisecond).Round(time.Millisecond))
-				if r.Usage != nil {
-					took += ", " + groupDigits(r.Usage.InputTokens+r.Usage.OutputTokens) + " tokens"
-				}
-				e.Out.Status(symbol, label, took)
-				if r.Outcome.Verdict != "pass" {
-					e.Out.Printf("      %s\n", e.Out.Wrap(r.Outcome.Detail, 6))
-				}
-				for _, line := range r.Outcome.Reproduction {
-					e.Out.Printf("      %s\n", e.Out.S(StyleDim, line))
-				}
-				if r.Evidence.Trace != "" {
-					e.Out.Printf("      %s %s\n", e.Out.S(StyleDim, "trace"), e.Out.S(StyleDim, r.Evidence.Trace))
-				}
-				if len(r.Evidence.Failed) > 0 {
-					// Usually the egress policy, and saying so beats leaving
-					// somebody to guess why a page half loaded.
-					e.Out.Printf("      %s %d requests the page could not make, the first was %s\n",
-						e.Out.S(StyleDim, "network"), len(r.Evidence.Failed), r.Evidence.Failed[0])
-				}
-			}
-
-			printInvariants(e, rep)
-			printInterface(e, rep)
-
-			// What the run noticed that belongs to no single workflow. A
-			// note nobody prints is a note nobody has.
-			for _, n := range rep.Notes {
-				e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), e.Out.Wrap(n, 4))
-			}
-
-			if len(checks) > 0 {
-				e.Out.Section("Checks")
-				printCheckRows(e, checks, e.Clock.Now())
-			}
-			if warning != "" {
-				e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), warning)
-			}
-
-			e.Out.Println("")
-			if !checksOnly {
-				e.Out.Printf("  %d passed, %d failed, %d flaky, %d blocked, %d unverified, in %s\n",
-					rep.Passed, rep.Failed, rep.Flaky, rep.Blocked,
-					rep.Unverified, rep.Duration.Round(time.Second))
-			}
-			if rep.Usage != nil {
-				e.Out.Printf("  %s\n", formatUsage(rep.Usage))
-			}
-			if len(checks) > 0 {
-				printChecksSummary(e, checks)
-			}
-			if cov == nil {
-			} else if text := cov.Text(10); text != "" {
-				e.Out.Println("")
-				e.Out.Raw(text)
-			}
-			if rep.Blocked > 0 || rep.Unverified > 0 {
-				e.Out.Println(e.Out.Wrap(
-					"  Blocked is the runner or the environment failing to carry a workflow "+
-						"through. Unverified is a workflow that ran and proved nothing either "+
-						"way. Neither counts against the application, and a run made only of "+
-						"them has not tested it.", 2))
-			}
-			renderPhases(e, rep.Phases)
-			return testVerdict(rep, failure, checksOnly)
+			return runTest(cmd.Context(), e, CheckOptions{
+				Branch: branch, Only: only, Fresh: ci, NoCache: noCache, Runner: runner,
+				Attempts: attempts, Concurrency: concurrency, Headed: headed,
+			})
 		},
 	}
 	cmd.Flags().StringArrayVar(&only, "only", nil,
 		"Run only these workflows, by name")
-	cmd.Flags().IntVar(&attempts, "attempts", 2, "How many times to try a workflow before deciding its result")
+	cmd.Flags().IntVar(&attempts, "attempts", defaultAttempts, "How many times to try a workflow before deciding its result")
 	cmd.Flags().IntVar(&concurrency, "concurrency", 0,
 		"The most workflows marked independent to run at once. 0 uses AF_CONCURRENCY when it is set, or else the smaller of 4 and your CPU count")
 	cmd.Flags().BoolVar(&headed, "headed", false, "Show the browser window")
