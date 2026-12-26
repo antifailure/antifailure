@@ -271,6 +271,23 @@ function inPage(o: { readonly touch: boolean; readonly geometryOnly: boolean }):
   // A menu that was opened lies over what is under it until it is closed.
   const opened = [...document.querySelectorAll('[aria-expanded=true]')].flatMap((e) => [...(e.getAttribute('aria-controls') ?? '').split(/\s+/).map((id) => id && document.getElementById(id)), e.nextElementSibling]);
   const popup = (e: Element) => { for (let c: Element | null = e; c && c !== document.body; c = c.parentElement) if (opened.includes(c) || c.matches('[role=menu], [role=listbox], [role=tooltip], [popover], dialog[open]')) return true; return false; };
+  // A dialog that does not say it is one: a layer over the whole window, with a
+  // control of its own that can be pressed. What it lies on waits until it is closed.
+  // A layer with nothing on it is one that was left behind, and is a finding.
+  const layers = new Map<Element, boolean>();
+  const isDialog = (cover: Element, e: Element): boolean => {
+    for (let c: Element | null = cover; c && c !== document.body && !c.contains(e); c = c.parentElement) {
+      if (!layers.has(c)) {
+        const whole = [c, ...c.children].some((x) => { const b = x.getBoundingClientRect(); return css(x).position === 'fixed' && b.left <= 0 && b.top <= 0 && b.right >= innerWidth && b.bottom >= innerHeight; });
+        layers.set(c, whole && [...c.querySelectorAll<HTMLElement>(CONTROLS)].some((x) => {
+          const b = x.getBoundingClientRect(); const hit = shown(x) && !off(x) ? document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) : null;
+          return !!hit && x.contains(hit);
+        }));
+      }
+      if (layers.get(c)) return true;
+    }
+    return false;
+  };
   for (const e of controls) {
     if (off(e) || (modal && !modal.contains(e)) || css(e).pointerEvents === 'none') continue;
     bring(e);
@@ -290,7 +307,7 @@ function inPage(o: { readonly touch: boolean; readonly geometryOnly: boolean }):
       if (hit === e || e.contains(hit) || hit.contains(e) || labels.some((l) => l.contains(hit))) { reached = true; break; }
       cover = hit;
     }
-    if (asked > 0 && !reached && cover && !(popup(cover) && !popup(e))) push('control_covered', e, { coveredBy: where(cover) }, { other: nameOf(cover) || cover.tagName.toLowerCase() });
+    if (asked > 0 && !reached && cover && !(popup(cover) && !popup(e)) && !isDialog(cover, e)) push('control_covered', e, { coveredBy: where(cover) }, { other: nameOf(cover) || cover.tagName.toLowerCase() });
   }
 
   // A control past the edge of the box it is in, with nothing a person can

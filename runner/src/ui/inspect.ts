@@ -435,17 +435,20 @@ export function nearest(map: FlowMap, changed: readonly string[]): FlowState[] {
   return map.states.map((s, i) => ({ s, i, d: far.get(s.id) ?? Infinity })).sort((a, b) => (a.d === b.d ? a.i - b.i : a.d - b.d)).map((x) => x.s);
 }
 
+/** WHOLE_PAGE are the kinds that are about the page, whatever was pressed on it. */
+const WHOLE_PAGE: ReadonlySet<string> = new Set(['blank_page']);
 /** merge folds one problem seen many times into one finding. */
 export function merge(found: readonly Found[]): UIFinding[] {
   const by = new Map<string, Found[]>();
-  for (const f of found) { const k = [f.o.kind, template(f.o.url), f.o.control ?? '', f.condition ?? ''].join('|'); by.set(k, [...(by.get(k) ?? []), f]); }
+  for (const f of found) { const k = [f.o.kind, template(f.o.url), WHOLE_PAGE.has(f.o.kind) ? '' : f.o.control ?? '', f.condition ?? ''].join('|'); by.set(k, [...(by.get(k) ?? []), f]); }
   const kinds = Object.keys(UI_KINDS);
   return gather([...by.values()].map((all): UIFinding => {
     const worst = all.find((f) => f.o.severity === 'defect') ?? all[0]!;
     const told = all.find((f) => f.path.length > 0) ?? worst;
     const users = all.find((f) => f.users);
+    const others = WHOLE_PAGE.has(worst.o.kind) ? new Set(all.flatMap((f) => (f.o.control && f.o.control !== worst.o.control ? [f.o.control] : []))).size : 0;
     return {
-      ...worst.o, viewports: [...new Set(all.flatMap((f) => (f.viewport ? [f.viewport] : [])))],
+      ...worst.o, ...(others > 0 ? { detail: `${worst.o.detail} So ${others === 1 ? 'does one other control' : `do ${others} other controls`} there.` } : {}), viewports: [...new Set(all.flatMap((f) => (f.viewport ? [f.viewport] : [])))],
       ...(worst.condition ? { condition: worst.condition } : {}), ...(users?.users ? { users: users.users } : {}),
       measured: { ...all.find((f) => f.o.measured['walk'])?.o.measured, ...worst.o.measured, ...(users?.devices ? { devices: users.devices } : {}) }, reproduction: told.path,
     };
