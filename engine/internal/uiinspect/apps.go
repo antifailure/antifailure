@@ -2,6 +2,7 @@ package uiinspect
 
 import (
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -282,8 +283,9 @@ func folder(s schema.Service) string {
 func within(dir, f string) bool { return f == dir || strings.HasPrefix(f, dir+"/") }
 
 // shapesAll reports a file that decides how every application is built or run: the
-// manifest, a file the manifest names, .dockerignore, or a Dockerfile, whoever it is
-// for.
+// manifest, a file the manifest names, the .env beside it, .dockerignore, or a Dockerfile,
+// whoever it is for. A submodule with such a file in it counts too, because git names it by
+// its folder alone.
 func (c *changeIn) shapesAll(f string) bool {
 	base := strings.ToLower(path.Base(f))
 	if base == ".dockerignore" || strings.Contains(base, "dockerfile") {
@@ -294,7 +296,7 @@ func (c *changeIn) shapesAll(f string) bool {
 		return true
 	}
 	return slices.ContainsFunc(c.namedByManifest(), func(named string) bool {
-		return named == "." || within(named, f)
+		return named == "." || within(named, f) || within(f, named)
 	})
 }
 
@@ -306,8 +308,12 @@ var notPaths = []string{"name", "kind", "surface", "provider", "strategy", "mode
 // to be a folder counts too, which opens more than it has to and never less. The name
 // and the folder of a service are left out, because they say whose a file is, and so
 // are the rules that only sort the files of a change. A pattern counts as the folder it
-// begins in, and a command as every word in it that looks like a path. A manifest that
-// cannot be read this way names everything.
+// begins in, and a command as every word in it that looks like a path. The Dockerfile of
+// each service and the .env at the top count as named, whatever a Dockerfile is called.
+//
+// What a link leads to has another name in a change, so every name is followed, and all the
+// names on the way count. A manifest that cannot be read this way names everything, and so
+// does a link that cannot be followed inside the repository.
 func (c *changeIn) namedByManifest() []string {
 	if c.named != nil {
 		return c.named
@@ -364,7 +370,61 @@ func (c *changeIn) namedByManifest() []string {
 		}
 	}
 	walk("", all)
+	// secrets.LocalChain fills the settings of every service from this file.
+	c.named = append(c.named, ".env")
+	for _, s := range c.m.Services {
+		file := path.Join(folder(s), "Dockerfile")
+		if s.Build != nil && s.Build.Dockerfile != "" {
+			file = s.Build.Dockerfile
+		}
+		c.named = append(c.named, path.Clean(filepath.ToSlash(file)))
+	}
+	for _, link := range c.graph.links {
+		if slices.ContainsFunc(c.named, func(named string) bool { return within(named, link) }) {
+			c.named = append(c.named, link)
+		}
+	}
+	for _, name := range slices.Clone(c.named) {
+		passed, ok := follow(c.root, name)
+		if !ok {
+			c.named = []string{"."}
+			break
+		}
+		c.named = append(c.named, passed...)
+	}
 	return c.named
+}
+
+// follow is every name that a path of the project has on the way to the file itself, when
+// it goes through links. It has none more when there is no link. ok is false for a link
+// that leaves the project, goes in a circle or cannot be read.
+func follow(root, name string) (passed []string, ok bool) {
+	if !fs.ValidPath(name) {
+		// An address, or a path of the container, is no file of the project.
+		return nil, true
+	}
+	at, todo := ".", strings.Split(name, "/")
+	for links := 0; len(todo) > 0; {
+		next := path.Join(at, todo[0])
+		todo = todo[1:]
+		if !fs.ValidPath(next) {
+			return nil, false
+		}
+		full := filepath.Join(root, filepath.FromSlash(next))
+		info, err := os.Lstat(full)
+		if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+			// One that is not there can still be named by the change that removed it.
+			at = next
+			continue
+		}
+		to, err := os.Readlink(full)
+		if links++; err != nil || links > 40 || filepath.IsAbs(to) {
+			return nil, false
+		}
+		todo = append(strings.Split(filepath.ToSlash(to), "/"), todo...)
+		passed = append(passed, path.Join(append([]string{at}, todo...)...))
+	}
+	return passed, true
 }
 
 // usersOf are the files that import f, directly or through others. f can be a picture,
