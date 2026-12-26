@@ -28,6 +28,8 @@ const (
 	profileMix = "mix"
 	// profileScenarios walks the declared journeys in order.
 	profileScenarios = "scenarios"
+	// profileCompare sends the mix to this branch and to its base branch.
+	profileCompare = "compare"
 )
 
 // The bounds the schema publishes and enforces.
@@ -86,6 +88,7 @@ type loadOutcome struct {
 	Mix     *load.Result
 	Refused []load.Route
 	Runs    []load.ScenarioResult
+	Compare *loadComparison
 	// P95Increase and ErrorRate are the manifest's thresholds, carried out of
 	// the engine so the result can report each measurement beside the limit it
 	// was judged against rather than leaving a caller to guess.
@@ -113,7 +116,8 @@ func newRunLoadTestTool(p *Project, eng *Engine, send sendLoad) *Tool {
 			"the result, so a route that charges a card is not called by accident. " +
 			"Nothing is sent to production. Needs a running environment, so call " +
 			"start_environment first. Without one it reports INCONCLUSIVE, which says " +
-			"nothing about your change. It runs for the duration you choose, so it " +
+			"nothing about your change. The compare profile says whether your change " +
+			"made a route slower than on the base branch. It runs for the duration you choose, so it " +
 			"returns a run_id at once. Poll it with get_rehearsal_run.",
 		Input: &Schema{
 			Type:     "object",
@@ -126,22 +130,25 @@ func newRunLoadTestTool(p *Project, eng *Engine, send sendLoad) *Tool {
 					// and the length cap is what stops a caller spending the
 					// argument budget on a value that was never going to match.
 					Type: "string", MinLength: 1, MaxLength: 16,
-					Enum: []string{profileSmoke, profileMix, profileScenarios},
+					Enum: []string{profileSmoke, profileMix, profileScenarios, profileCompare},
 					Description: "Which traffic to send. Default \"smoke\": a 10 second burst at a tenth of " +
 						"production's rate, to check that the app answers. \"mix\": the full mix of " +
 						"routes at production's rate, for real response times. It takes a minute " +
 						"by default. \"scenarios\": the ordered requests declared in " +
-						"antifailure.yaml. Only this one checks the responses.",
+						"antifailure.yaml. Only this one checks the responses. \"compare\": the mix, sent " +
+						"to this branch and to its base branch in turns. It starts what is not " +
+						"running, and deletes the base environment again. Allow several minutes. It " +
+						"needs load.comparison in antifailure.yaml.",
 				},
 				"duration_seconds": {
 					Type: "integer", HasMin: true, Minimum: 1, HasMax: true, Maximum: maxLoadSeconds,
-					Description: "Optional. How many seconds to send traffic, for smoke and mix. Without " +
+					Description: "Optional. How many seconds to send traffic, for smoke, mix and each side of compare. Without " +
 						"it, load.duration in antifailure.yaml decides, or else 10 for smoke and " +
 						"60 for mix. 60 is enough to see a p95.",
 				},
 				"scale": {
 					Type: "number", HasMin: true, Minimum: 0.01, HasMax: true, Maximum: maxLoadScale,
-					Description: "Optional. Multiplier on production's request rate, for smoke and mix. " +
+					Description: "Optional. Multiplier on production's request rate, for smoke, mix and compare. " +
 						"1.0 is production's rate, and more than 1.0 is an overload. Without it, " +
 						"load.scale in antifailure.yaml decides, or else 0.1 for smoke and 1.0 " +
 						"for mix.",
@@ -306,6 +313,9 @@ func runLoadTest(
 
 	out, err := send(ctx, req)
 	if err != nil {
+		if fault := compareFault(req, err); fault != nil {
+			return "", nil, fault
+		}
 		// No traffic was measured, so this says nothing about how the branch
 		// serves it. Reporting a pass because no threshold was crossed would
 		// be reporting an experiment that did not happen as one that found
@@ -319,6 +329,11 @@ func runLoadTest(
 			Retryable: true,
 			wrapped:   err,
 		}
+	}
+
+	if out.Compare != nil {
+		native, body := describeLoadComparison(out.Compare, hypothesis)
+		return native, body, nil
 	}
 
 	eng.Phase(ctx, runID, "ranking what the traffic showed")
@@ -833,6 +848,11 @@ func (f *orchestratorFactory) sendLoad(ctx context.Context, req loadRequest) (lo
 		}
 		out.Runs = runs
 		return out, nil
+	}
+
+	if req.Profile == profileCompare {
+		out.Compare, err = f.compareLoad(ctx, o, req)
+		return out, err
 	}
 
 	// Ceiling for the smoke, exactly as af load smoke sets it: the promise is

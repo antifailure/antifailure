@@ -203,6 +203,7 @@ runner/artifacts/
 /socketcheck
 /statuscheck
 /surfacecheck
+/surfacelimit
 /tfsecignores
 /varcheck
 /vulncheck

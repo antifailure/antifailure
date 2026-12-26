@@ -13,9 +13,11 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/env"
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/model"
 	"github.com/antifailure/antifailure/engine/internal/redact"
+	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/review"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/state"
@@ -64,15 +66,103 @@ type Config struct {
 	// never as "already up to date". A build with no upgrade path did not find
 	// the installation current; it could not look.
 	Upgrade func(ctx context.Context, check bool) (UpgradeOutcome, error)
+	// CheckChange runs everything af test runs and returns its report. It is
+	// handed in for the same reason. It must write nothing to standard output,
+	// and it must stop when the context is cancelled.
+	//
+	// A nil value is reported as NOT AVAILABLE, and never as a pass.
+	CheckChange func(ctx context.Context, opts CheckOptions) (report.Run, error)
+	// JudgeLoad is what run_load_test's compare profile uses. Without it that
+	// profile refuses, and never passes.
+	JudgeLoad JudgeLoad
+	// SetUp writes the first antifailure.yaml. Nil is reported as NOT AVAILABLE.
+	SetUp func(ctx context.Context, answers map[string]string) (SetUpOutcome, error)
+	// RefuseFork is the gate of github.fork_policy. It returns why nothing may run
+	// for the pull request that this checkout is of, or nil. It is asked each time an
+	// orchestrator is built and each time a model key is looked up, before either.
+	// Without it every tool that needs one of them refuses, because nobody asked whose
+	// code this is.
+	RefuseFork func() error
+	// AllTools puts every tool in the first tools/list, for a client that does
+	// not read the list again.
+	AllTools bool
 }
 
-// Serve binds a project, restores its runs and serves until the input ends.
+// binder finds the project and opens its run store. It is used at startup, and
+// again on each call that needs a project until there is one.
+type binder struct {
+	cfg     Config
+	project *Project
+	store   *Store
+	db      *state.DB
+}
+
+// bind fills in the project and the store that the tools already hold.
 //
-// The order matters. The project is bound first, so that a checkout with no
-// manifest fails at startup rather than accepting calls it will refuse one by
-// one. Interrupted runs are settled next, before a single frame is read, so
-// that a caller polling a run from a previous process is told the truth on its
-// first request instead of after a timeout.
+// Nothing else reads either of them before bind succeeds: every tool that uses
+// one is refused until then, and no experiment can have started.
+func (b *binder) bind(ctx context.Context) (string, error) {
+	found, err := BindProject(b.cfg.WorkDir)
+	if err != nil {
+		return "", err
+	}
+	stateDir := filepath.Join(found.Root, state.DirName)
+	if err := os.MkdirAll(stateDir, 0o755); err != nil {
+		return "", fmt.Errorf("creating %s: %w", stateDir, err)
+	}
+	db, err := state.Open(ctx, stateDir)
+	if err != nil {
+		return "", err
+	}
+	b.db = db
+	*b.store = *NewStore(db, b.cfg.Clock)
+	*b.project = *found
+
+	settled, running, err := b.store.RecoverInterruptedReporting(ctx)
+	if err != nil {
+		// Not fatal. A store that could not be tidied still answers every
+		// question correctly except the status of runs a dead process left,
+		// and refusing to start would be a worse answer than that.
+		_, _ = fmt.Fprintf(b.cfg.Log, "af mcp: settling interrupted runs: %v\n", err)
+	}
+	if settled > 0 {
+		_, _ = fmt.Fprintf(b.cfg.Log,
+			"af mcp: settled %d run(s) left in flight by a process that has exited, "+
+				"each reported INCONCLUSIVE\n", settled)
+	}
+	if running > 0 {
+		// Left alone, and said so. Another af mcp process on this checkout is
+		// running them; this one answers get_rehearsal_run for them from the
+		// shared store and cancel_rehearsal_run reaches them the same way.
+		_, _ = fmt.Fprintf(b.cfg.Log,
+			"af mcp: %d run(s) are in flight in another af mcp process on this "+
+				"checkout and were left to it\n", running)
+	}
+	return b.project.ID, nil
+}
+
+func (b *binder) close() {
+	if b.db != nil {
+		_ = b.db.Close()
+	}
+}
+
+// manifestProblem reports an error that is about antifailure.yaml: there is
+// none, or it cannot be used. Anything else stops the server at startup.
+func manifestProblem(err error) bool {
+	var coded *aferrors.Error
+	return aferrors.As(err, &coded) && strings.HasPrefix(string(coded.Code()), "AF-MAN-")
+}
+
+// Serve finds the project, restores its runs and serves until the input ends.
+//
+// A checkout with no usable antifailure.yaml is served too. An agent can set it
+// up, search the documentation and explain an error, and every other tool says
+// what is missing.
+//
+// Interrupted runs are settled before a call can read one, so that a caller
+// polling a run from a previous process is told the truth on its first request
+// and does not wait for a timeout.
 func Serve(ctx context.Context, cfg Config) error {
 	if cfg.Clock == nil {
 		cfg.Clock = clock.New()
@@ -85,41 +175,16 @@ func Serve(ctx context.Context, cfg Config) error {
 	}
 	SetBuildVersion(cfg.Version)
 
-	project, err := BindProject(cfg.WorkDir)
+	root, err := filepath.Abs(cfg.WorkDir)
 	if err != nil {
 		return err
 	}
-
-	stateDir := filepath.Join(project.Root, state.DirName)
-	if err := os.MkdirAll(stateDir, 0o755); err != nil {
-		return fmt.Errorf("creating %s: %w", stateDir, err)
-	}
-	db, err := state.Open(ctx, stateDir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
-
-	store := NewStore(db, cfg.Clock)
-	settled, running, err := store.RecoverInterruptedReporting(ctx)
-	if err != nil {
-		// Not fatal. A store that could not be tidied still answers every
-		// question correctly except the status of runs a dead process left,
-		// and refusing to start would be a worse answer than that.
-		_, _ = fmt.Fprintf(cfg.Log, "af mcp: settling interrupted runs: %v\n", err)
-	}
-	if settled > 0 {
-		_, _ = fmt.Fprintf(cfg.Log,
-			"af mcp: settled %d run(s) left in flight by a process that has exited, "+
-				"each reported INCONCLUSIVE\n", settled)
-	}
-	if running > 0 {
-		// Left alone, and said so. Another af mcp process on this checkout is
-		// running them; this one answers get_rehearsal_run for them from the
-		// shared store and cancel_rehearsal_run reaches them the same way.
-		_, _ = fmt.Fprintf(cfg.Log,
-			"af mcp: %d run(s) are in flight in another af mcp process on this "+
-				"checkout and were left to it\n", running)
+	project, store := &Project{Root: root}, &Store{}
+	bound := &binder{cfg: cfg, project: project, store: store}
+	defer bound.close()
+	_, missing := bound.bind(ctx)
+	if missing != nil && !manifestProblem(missing) {
+		return missing
 	}
 
 	// The experiments run under a context that outlives any one call, so a
@@ -131,7 +196,7 @@ func Serve(ctx context.Context, cfg Config) error {
 	orch := &orchestratorFactory{project: project, cfg: cfg}
 
 	server := NewServer(project.ID, store, cfg.Log)
-	server.Register(newGetRunTool(project, store))
+	server.Register(newGetRunTool(project, store, orch.lastCheck))
 	server.Register(newCancelRunTool(project, store))
 	server.Register(newReadSecurityFindingsTool(project, store))
 	server.Register(newInspectEgressTool(project, orch.observe))
@@ -176,11 +241,23 @@ func Serve(ctx context.Context, cfg Config) error {
 	server.Register(newVerifyModelKeyTool(project, orch.probeModel))
 	server.Register(newReviewChangeTool(project, orch.reviewChange))
 	server.Register(newUpgradeTool(project, cfg.Upgrade))
-	server.Register(newInspectAgentIncidentTool(project))
-	server.Register(newReplayAgentIncidentTool(project, engine))
-	server.Register(newRecoverAgentReplayTool(project))
+	server.Register(newInspectAgentIncidentTool(project, orch.buildReplay))
+	server.Register(newReplayAgentIncidentTool(project, engine, orch.buildReplay))
+	server.Register(newRecoverAgentReplayTool(project, orch.buildReplay))
+	server.Register(newCheckChangeTool(project, engine, cfg.CheckChange))
+	server.Register(newSetUpTool(project, cfg.SetUp))
+	server.Register(newFindToolsTool(project, server))
 
-	_, _ = fmt.Fprintf(cfg.Log, "af mcp: serving project %q from %s\n", project.ID, project.Root)
+	server.bind, server.missing = bound.bind, missing
+	if !cfg.AllTools {
+		server.ShowOnly(defaultTools)
+	}
+
+	if missing != nil {
+		_, _ = fmt.Fprintf(cfg.Log, "af mcp: no project in %s: %v\n", project.Root, missing)
+	} else {
+		_, _ = fmt.Fprintf(cfg.Log, "af mcp: serving project %q from %s\n", project.ID, project.Root)
+	}
 
 	serveErr := server.Serve(ctx, cfg.In, cfg.Out)
 
@@ -212,6 +289,24 @@ type orchestratorFactory struct {
 	cfg     Config
 }
 
+// open is the only place in this package that makes an orchestrator, so no tool can
+// go around the fork gate. The gate comes first, because making one already reaches
+// for providers and for Docker.
+func (f *orchestratorFactory) open(opts env.Options) (*env.Orchestrator, error) {
+	if err := f.refused(); err != nil {
+		return nil, err
+	}
+	return env.New(opts)
+}
+
+// refused asks the fork gate. A server without one refuses.
+func (f *orchestratorFactory) refused() error {
+	if f.cfg.RefuseFork == nil {
+		return errNoForkGate
+	}
+	return f.cfg.RefuseFork()
+}
+
 // build constructs the orchestrator for the bound project.
 //
 // Every field here is decided by this server, not by a caller. There is no
@@ -220,7 +315,7 @@ type orchestratorFactory struct {
 // a different database or a weaker policy.
 func (f *orchestratorFactory) build() (*env.Orchestrator, error) {
 	r := redact.New()
-	return env.New(env.Options{
+	return f.open(env.Options{
 		Root:       f.project.Root,
 		Manifest:   f.project.Manifest,
 		Branch:     currentBranch(f.project.Root),
@@ -331,7 +426,11 @@ func (f *orchestratorFactory) reviewChange(
 	// it ran.
 	var client review.Client
 	hadKey := false
-	if cfg, rerr := model.Resolve(ctx, f.modelChain()); rerr == nil && cfg != nil {
+	chain, err := f.modelChain()
+	if err != nil {
+		return review.Result{}, reviewMeta{}, err
+	}
+	if cfg, rerr := model.Resolve(ctx, chain); rerr == nil && cfg != nil {
 		client = review.NewProviderClient(*cfg)
 		hadKey = true
 	}

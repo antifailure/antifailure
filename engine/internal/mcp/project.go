@@ -2,10 +2,12 @@ package mcp
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -49,12 +51,39 @@ type Project struct {
 	Gate report.Policy
 }
 
+// noProjectFault says why there is no project and what to do about it.
+//
+// It repeats nothing from antifailure.yaml. The server also puts this text into
+// its instructions, which an agent trusts more than a result.
+func noProjectFault(err error) *Fault {
+	cause := causeWithoutValues(err)
+	switch {
+	case isCoded(err, aferrors.AFMAN001):
+		return faultf(FaultNotSetUp, "This folder has no antifailure.yaml. Call set_up_project to "+
+			"write one. If this is the wrong folder, start the server in the checkout, or pass the "+
+			"checkout's path with -C before mcp.")
+	case !manifestProblem(err) || cause == nil:
+		return &Fault{Code: FaultSafetyUnavailable, Retryable: true, wrapped: err, withoutCause: true,
+			Detail: "The project's .antifailure folder could not be opened, so nothing can run."}
+	}
+	return &Fault{Code: FaultNotSetUp, Retryable: true, wrapped: err, withoutCause: true,
+		Detail: fmt.Sprintf("antifailure.yaml could not be used: %s. Run 'af explain' in a terminal to see "+
+			"the line, fix it, then call the tool again.", cause.Code)}
+}
+
+// shownName is the project's name when it looks like one, and otherwise empty.
+// The name comes from antifailure.yaml, so a pull request can choose it.
+func shownName(id string) string {
+	if name, ok := safeIdentifier(id); ok {
+		return name
+	}
+	return ""
+}
+
 // BindProject finds the manifest above workDir and resolves the project.
 //
-// It fails rather than degrading. A server that started without a manifest
-// would accept calls and refuse every one of them at the point where the
-// experiment was supposed to begin, which wastes a caller's time to report
-// something that was knowable at startup.
+// It fails when there is no usable manifest. The server then offers the tools
+// that need none, and tries again on the next call that needs a project.
 func BindProject(workDir string) (*Project, error) {
 	path, err := manifest.Find(workDir)
 	if err != nil {
@@ -97,47 +126,45 @@ func (p *Project) settingsChanged() bool {
 	return err != nil || !bytes.Equal(now, p.settings)
 }
 
-// checkAssertion refuses a call that does not name this project.
+// checkAssertion refuses a call that names another project.
 //
-// Required rather than optional, and the difference is a real failure mode.
-// Agents commonly have several of these servers configured at once, one per
-// repository. With the field optional, a call routed to the wrong server
-// succeeds quietly against the wrong checkout, and the agent gets a confident
-// verdict about code it was not asking about. Required plus must-match turns
-// that silent success into a loud refusal, which is the fail closed version.
+// Leaving the name out is accepted, because there is one project here and
+// nothing to choose. A name is still worth passing when several of these
+// servers are connected: a call sent to the wrong one is then refused.
 //
-// It still selects nothing and grants nothing. There is exactly one project
-// and this function can only agree or refuse; there is no value that would
-// reach a different repository.
+// It selects nothing and grants nothing. There is no value that would reach a
+// different repository.
 func (p *Project) checkAssertion(args map[string]any) *Fault {
 	raw, present := args["project_id"]
 	if !present {
-		return fieldFault(FaultInvalidArgument, "project_id",
-			"This field is required. This server serves the project %q; pass that "+
-				"value so a call meant for another repository is refused here rather "+
-				"than answered against this one.", p.ID)
+		return nil
 	}
 	asserted, ok := raw.(string)
 	if !ok {
 		return fieldFault(FaultInvalidArgument, "project_id", "This field must be a string.")
 	}
+	if p.ID == "" {
+		// There is no project to compare with. Only the tools that need none get
+		// this far, and set_up_project makes its own check.
+		return nil
+	}
 	if asserted != p.ID {
+		serves := "another project"
+		if name := shownName(p.ID); name != "" {
+			serves = fmt.Sprintf("the project %q", name)
+		}
 		return fieldFault(FaultProjectMismatch, "project_id",
-			"This server serves the project %q. It cannot run an experiment against "+
-				"another project; start a server in that repository instead.", p.ID)
+			"This server serves %s. It cannot run an experiment against "+
+				"another project; start a server in that repository instead.", serves)
 	}
 	return nil
 }
 
-// projectIDSchema is the shared declaration, so that every tool describes the
-// field identically and none of them can accidentally describe it as a way to
-// choose something.
+// projectIDSchema is the shared declaration. It is repeated in every tool, so
+// every word here is paid for in every tool.
 func projectIDSchema() *Schema {
 	return &Schema{
 		Type: "string", MaxLength: 200, MinLength: 1,
-		Description: "Required. The project this server serves. Its name is in the server " +
-			"instructions and at the end of every tool description. A call that names " +
-			"another project is refused. This matters because you may have one server " +
-			"per repository. It does not select a project or grant access.",
+		Description: "Optional. The project's name. Another project's name is refused.",
 	}
 }

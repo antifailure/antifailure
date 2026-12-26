@@ -128,6 +128,13 @@ errors:
     docs: concepts/detection
     retryable: false
     exit_code: 2
+  - code: AF-DET-007
+    area: DET
+    message: "{path} is a link, or not a normal file or folder, so nothing was written through it."
+    next_step: "Replace {path} with a normal file or folder inside the checkout, then run the command again."
+    docs: concepts/detection
+    retryable: false
+    exit_code: 3
   - code: AF-DET-010
     area: DET
     message: "The changed files between {base} and {head} could not be read: {detail}"

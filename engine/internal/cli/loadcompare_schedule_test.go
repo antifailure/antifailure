@@ -8,6 +8,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/load"
+	"github.com/antifailure/antifailure/engine/internal/workload"
 )
 
 // The seam between what was typed and what it means, through the real
@@ -53,7 +54,7 @@ func TestRoundsArePairedInOrderAndAZeroIsAbsent(t *testing.T) {
 		BaselineRounds:  []*load.Result{side(10), side(11), side(12)},
 		CandidateRounds: []*load.Result{side(20), side(21)},
 	}
-	got := roundP95s(res)
+	got := workload.LoadRounds(res)
 	require.Len(t, got, 2, "an unpaired trailing round is not a pair")
 	require.Equal(t, 10.0, got[0].Base["GET /a"])
 	require.Equal(t, 20.0, got[0].Candidate["GET /a"])

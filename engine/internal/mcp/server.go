@@ -115,6 +115,19 @@ type Server struct {
 	out         *frameWriter
 	initialized bool
 	caller      string
+
+	// The fields below belong to the read loop. Every call is handled on it,
+	// one at a time, so they need no lock.
+
+	// open is the tools that tools/list shows. Nil shows every tool.
+	open map[string]bool
+	// listUnread says the list changed and the client has not read it since.
+	listUnread bool
+	// bind finds the project before a call that needs one. Nil means the
+	// server was built with its project already known.
+	bind func(ctx context.Context) (id string, err error)
+	// missing is why there is no project yet, or nil when there is one.
+	missing error
 }
 
 // NewServer builds a server bound to one project and one run store.
@@ -138,9 +151,58 @@ func (s *Server) Register(t *Tool) {
 	if _, exists := s.tools[t.Name]; exists {
 		panic(fmt.Sprintf("mcp: the tool %q is registered twice", t.Name))
 	}
+	t.Input = projectIDOptional(t.Input)
 	s.tools[t.Name] = t
 	s.order = append(s.order, t.Name)
 	sort.Strings(s.order)
+}
+
+// projectIDOptional lets a caller leave project_id out. A server serves one
+// project, so there is nothing to choose, and a wrong value is still refused.
+//
+// It is done here, for every tool, so that no tool can ask for it on its own.
+func projectIDOptional(in *Schema) *Schema {
+	if in == nil {
+		return nil
+	}
+	out := *in
+	out.Required = nil
+	for _, name := range in.Required {
+		if name != "project_id" {
+			out.Required = append(out.Required, name)
+		}
+	}
+	return &out
+}
+
+// ShowOnly limits tools/list to these tools until find_tools opens more. Every
+// other registered tool still answers a call made by its name.
+func (s *Server) ShowOnly(names []string) {
+	s.open = map[string]bool{}
+	for _, name := range names {
+		if _, known := s.tools[name]; !known {
+			panic(fmt.Sprintf("mcp: the default tool %q is not registered", name))
+		}
+		s.open[name] = true
+	}
+}
+
+// listed reports whether tools/list shows a tool.
+func (s *Server) listed(name string) bool { return s.open == nil || s.open[name] }
+
+// openTool adds a tool to tools/list, and reports whether that changed it.
+func (s *Server) openTool(name string) bool {
+	if s.listed(name) {
+		return false
+	}
+	s.open[name] = true
+	return true
+}
+
+// toolsChanged tells the client to read tools/list again.
+func (s *Server) toolsChanged() {
+	s.listUnread = true
+	s.send(map[string]any{"jsonrpc": jsonRPCVersion, "method": "notifications/tools/list_changed"})
 }
 
 // logf writes one diagnostic line to standard error.
@@ -283,14 +345,16 @@ func (s *Server) handleInitialize(req request) {
 	s.initialized = true
 	s.caller = caller
 	s.mu.Unlock()
+	if listChangedIgnoredBy[caller] {
+		s.open = nil
+	}
 
-	s.logf("session with %s, protocol %s, project %s", caller, version, s.project)
+	s.logf("session with %s, protocol %s, project %q", caller, version, s.project)
 	s.respond(req.ID, map[string]any{
 		"protocolVersion": version,
 		"capabilities": map[string]any{
-			// listChanged is false: the tool set is fixed at startup, so there
-			// is no notification this server would ever send.
-			"tools": map[string]any{"listChanged": false},
+			// find_tools adds specialist tools to the list during a session.
+			"tools": map[string]any{"listChanged": true},
 		},
 		"serverInfo": map[string]any{
 			"name": serverName, "version": engineVersion(), "title": "Antifailure",
@@ -299,36 +363,65 @@ func (s *Server) handleInitialize(req request) {
 	})
 }
 
-// serverInstructions is what a client shows a model about this server.
-//
-// It states the one thing a model most needs to know and most often gets
-// wrong: it chooses what to test, and it does not choose how safely the test
-// runs. Saying so plainly costs nothing and heads off a class of calls that
-// would only be refused.
+// instructions is what a client shows a model about this server. Some clients
+// load only this and the tool names at first, so it says which tool to call.
 func (s *Server) instructions() string {
-	return fmt.Sprintf(`Antifailure tests a code change in a temporary copy of the app, called an environment, before it merges. The data in it is a masked copy of production.
+	where := "This server serves one project."
+	if name := shownName(s.project); name != "" {
+		where = fmt.Sprintf("This server serves the project %q.", name)
+	}
+	if s.missing != nil {
+		where = "This server has no project yet. " + noProjectFault(s.missing).document().Detail
+	}
+	return "Antifailure checks a change against a masked copy of production before it merges.\n\n" +
+		where + " project_id is optional. If you pass another project's name, the call is refused.\n\n" +
+		"After you edit code, call check_change. It returns a run_id. Poll get_rehearsal_run with it. " +
+		"The finished run says whether the change may merge, what is wrong and what to do next. " +
+		"INCONCLUSIVE means there is no answer, and NOT CHECKED means that nothing looked. Neither is ever a pass.\n\n" +
+		"Your tool list is short on purpose. Call find_tools with a plain question to open a " +
+		"specialist tool, for example to read captured email, send load or prepare the masked copy.\n\n" +
+		"No tool here can turn off masking, open the network rules, lower a pass mark or reach the " +
+		"production database. The project's own antifailure.yaml decides those."
+}
 
-THIS SERVER SERVES THE PROJECT %q. Pass that as project_id on every call. There is usually one server per repository. A call that names another project is refused, so you never get an answer about the wrong code.
+// projectNote ends every description with the project it serves.
+func (s *Server) projectNote() string {
+	name := shownName(s.project)
+	if name == "" {
+		return ""
+	}
+	return fmt.Sprintf(" Project: %q.", name)
+}
 
-You choose what to test. You cannot turn off masking, open the network, lower a limit or run a test on a real database. The limits that decide a result are in the project's antifailure.yaml.
-
-Start with check_prerequisites and plan_checks_for_change. Most tests need a running environment, so call start_environment first and teardown_environment when you finish.
-
-A tool that takes minutes returns a run_id at once. Poll it with get_rehearsal_run. The result is PASS, FAIL or INCONCLUSIVE. INCONCLUSIVE means the test did not finish, so it says nothing about the change. NOT CHECKED means that nothing looked. Never treat either as a PASS.`, s.project)
+// findProject looks for the project again. It is called until it succeeds, so a
+// file written by set_up_project, a person or an editor is found on the next
+// call, with whatever edits it has by then.
+func (s *Server) findProject(ctx context.Context) error {
+	id, err := s.bind(ctx)
+	if err != nil {
+		s.missing = err
+		return err
+	}
+	s.project, s.missing = id, nil
+	s.logf("serving project %q", id)
+	// Every description names the project, so the list is different now.
+	s.toolsChanged()
+	return nil
 }
 
 func (s *Server) handleToolsList(req request) {
+	s.listUnread = false
 	list := make([]map[string]any, 0, len(s.order))
 	for _, name := range s.order {
+		if !s.listed(name) {
+			continue
+		}
 		t := s.tools[name]
 		entry := map[string]any{
 			"name": t.Name,
-			// The project is appended to every description rather than stated
-			// once in the instructions, because a client that renders a tool
-			// picker may never show the instructions block, and an agent that
-			// cannot see the value cannot pass the field that is now required.
-			"description": t.Description +
-				fmt.Sprintf(" This server serves the project %q; pass that as project_id.", s.project),
+			// Every description names the project. An agent connected to
+			// several of these servers may see only this text when it chooses.
+			"description": t.Description + s.projectNote(),
 			"inputSchema": t.Input.document(),
 		}
 		if t.Title != "" {
@@ -386,11 +479,24 @@ func (s *Server) handleToolsCall(ctx context.Context, req request) {
 		s.respondToolFault(req.ID, fault)
 		return
 	}
+	if s.bind != nil && s.missing != nil && !worksWithoutProject[tool.Name] {
+		if err := s.findProject(ctx); err != nil {
+			s.respondToolFault(req.ID, noProjectFault(err))
+			return
+		}
+	}
+	if _, takes := tool.Input.Properties["project_id"]; takes && s.project != "" {
+		// A call that leaves the project out means this one. Filling it in makes
+		// both forms the same request to the idempotency check.
+		if _, given := args["project_id"]; !given {
+			args["project_id"] = s.project
+		}
+	}
 
 	call := &Call{Caller: caller, Project: s.project, log: s.log}
 	result, fault := tool.Handler(ctx, call, args)
 	if fault != nil {
-		fault = refineLockFault(fault)
+		fault = refineForkFault(refineLockFault(fault))
 		s.logf("%s refused: %s", p.Name, fault.Error())
 		if fault.wrapped != nil {
 			s.logf("%s cause: %v", p.Name, fault.wrapped)
@@ -459,8 +565,11 @@ func (s *Server) respondError(id json.RawMessage, code int, message string, data
 	})
 }
 
-// write serialises one frame onto the protocol stream.
-func (s *Server) write(r response) {
+// write serialises one response onto the protocol stream.
+func (s *Server) write(r response) { s.send(r) }
+
+// send serialises one frame of any kind.
+func (s *Server) send(r any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.out == nil {

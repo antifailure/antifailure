@@ -67,7 +67,12 @@ func (d *draft) notes() []string {
 // more command. A pull request check has nobody at the keyboard, and a refusal
 // costs the check.
 func draftManifest(ctx context.Context, e *Env, root string) (*draft, error) {
-	res, err := detect.Run(ctx, os.DirFS(root), root, detect.Options{Clock: e.Clock})
+	checkout, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = checkout.Close() }()
+	res, err := detect.Run(ctx, checkout.FS(), root, detect.Options{Clock: e.Clock})
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +119,7 @@ func draftManifest(ctx context.Context, e *Env, root string) (*draft, error) {
 	sort.Strings(d.Dropped)
 
 	// A migrate command the image cannot run is dropped, as af init drops it.
-	d.Dropped = append(d.Dropped, dropUnrunnableMigrations(os.DirFS(root), res.Draft)...)
+	d.Dropped = append(d.Dropped, dropUnrunnableMigrations(checkout.FS(), res.Draft)...)
 	d.Dropped = append(d.Dropped, res.Unapplied...)
 
 	// Normalised and validated exactly the way af init does before it writes,

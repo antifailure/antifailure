@@ -145,7 +145,7 @@ func TestExplore_TheServersOrchestratorIsGivenTheCallsSteering(t *testing.T) {
 				Name: "billing", Goal: "Download the latest invoice.", Seed: "billing",
 			}}},
 		}},
-		cfg: Config{Getenv: func(string) string { return "" }},
+		cfg: Config{Getenv: func(string) string { return "" }, RefuseFork: noFork},
 	}
 	_, _, err := f.driveExploration(context.Background(), env.ExploreOptions{
 		Steer: explore.Steering{Persona: "admin"},

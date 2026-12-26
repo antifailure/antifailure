@@ -511,7 +511,7 @@ func TestDomainSchemas_AreBoundedAndDescribed(t *testing.T) {
 		require.NotEmpty(t, tool.Title, "a tool picker shows the title")
 		require.Greater(t, len(tool.Description), 200,
 			"%s: the description is what a model chooses on", tool.Name)
-		require.Contains(t, tool.Input.Required, "project_id",
+		require.Contains(t, tool.Input.Properties, "project_id",
 			"%s: the assertion is required on every tool", tool.Name)
 		checkSchema(t, tool.Name, tool.Input)
 		// The published document has to be encodable, or tools/list breaks
@@ -577,7 +577,7 @@ func TestServe_PublishesTheEnvironmentTools(t *testing.T) {
 		WorkDir: root,
 		In: bytes.NewBufferString(initFrame + "\n" +
 			`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}` + "\n"),
-		Out: out, Log: logs, Version: "test",
+		Out: out, Log: logs, Version: "test", AllTools: true,
 	})
 	require.NoError(t, err)
 

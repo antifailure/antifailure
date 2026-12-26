@@ -648,7 +648,7 @@ func newSQLServer(t *testing.T, send sendSQLWorkload) *sqlHarness {
 	h.engine = NewEngine(context.Background(), project, store, &bytes.Buffer{})
 	t.Cleanup(h.engine.Wait)
 	h.server = NewServer(project.ID, store, &bytes.Buffer{})
-	h.server.Register(newGetRunTool(project, store))
+	h.server.Register(newGetRunTool(project, store, nil))
 	h.server.Register(newRunSQLWorkloadTool(project, h.engine, send))
 	return h
 }

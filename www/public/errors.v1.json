@@ -1048,6 +1048,17 @@
       "planned": false
     },
     {
+      "code": "AF-DET-007",
+      "area": "DET",
+      "areaName": "Detection",
+      "message": "{path} is a link, or not a normal file or folder, so nothing was written through it.",
+      "resolution": "Replace {path} with a normal file or folder inside the checkout, then run the command again.",
+      "docs": "https://antifailure.dev/docs/concepts/detection",
+      "retryable": false,
+      "exitCode": 3,
+      "planned": false
+    },
+    {
       "code": "AF-DET-010",
       "area": "DET",
       "areaName": "Detection",

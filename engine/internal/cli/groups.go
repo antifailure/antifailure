@@ -206,6 +206,14 @@ var commandNotes = map[string]string{
 	"af start":          "New here? Run 'af setup'. It does the whole first run.",
 	"af init":           "New here? Run 'af setup'. It does this step and the rest of the first run.",
 	"af runner install": "'af setup' does this step for you.",
+
+	"af insights":    "'af test' runs this for you when your change needs it.",
+	"af mask verify": "'af test' runs this for you when your change needs it.",
+	"af load":        "'af test' runs this for you when antifailure.yaml turns it on and your change needs it.",
+	"af chaos":       "'af test' runs this for you when antifailure.yaml turns it on and your change needs it.",
+	"af explore":     "'af test' runs this for you when antifailure.yaml turns it on and your change needs it.",
+	"af change":      "'af test' uses this to choose which checks to run.",
+	"af ci":          "'af test' runs the checks your change needs and leaves the environment up. 'af ci' runs every check, then deletes it.",
 }
 
 // noteKey is where a command's note is kept on the command.
