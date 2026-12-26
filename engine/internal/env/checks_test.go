@@ -137,6 +137,9 @@ func TestTest_ChecksOnlyReturnsWithoutAnEnvironment(t *testing.T) {
 // the run, and when they cannot be asked each one reports as blocked with the
 // reason, the same as a run that had workflows.
 func TestTest_InvariantsOnlyReportsThemAsBlockedWhenTheDataCannotBeAsked(t *testing.T) {
+	// Without this the test found the database of any other project called shop
+	// on the same machine, asked it, and had nothing to report.
+	t.Setenv("DOCKER_HOST", "tcp://127.0.0.1:1")
 	m := &schema.Manifest{Name: "shop",
 		Invariants: []schema.Invariant{{Name: "no-orphans", SQL: "SELECT 1 WHERE false"}},
 	}
