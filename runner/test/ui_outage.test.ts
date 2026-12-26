@@ -9,7 +9,7 @@ import type { FlowState } from '../src/ui/map.ts';
 
 // A server that renders from its database, in three tempers: one that copes,
 // one that prints its insides, and one that never comes back.
-type Temper = 'copes' | 'leaks' | 'dies' | 'lies';
+type Temper = 'copes' | 'leaks' | 'dies' | 'lies' | 'patient';
 async function site(temper: Temper) {
   let down = false; let dead = false; const asked: string[] = [];
   const server: Server = createServer((q, r) => {
@@ -20,6 +20,12 @@ async function site(temper: Temper) {
     }
     const failing = down || dead; const html = (b: string, code = 200) => { r.writeHead(code, { 'content-type': 'text/html' }); r.end(`<!doctype html><html lang="en"><body>${b}</body></html>`); };
     if (path === '/api/save') { q.resume(); r.writeHead(failing ? 500 : 200).end(); return; }
+    // Its script comes late, as on a slow machine, and then waits a while itself.
+    if (temper === 'patient') {
+      if (path === '/late.js') { setTimeout(() => { r.writeHead(200, { 'content-type': 'text/javascript' }); r.end("const t=setTimeout(()=>{o.textContent='Something went wrong on our side. Try again in a minute.'},1500);fetch('/api/me').then(()=>{clearTimeout(t);o.innerHTML='<h1>Orders</h1><p>You have 3 orders on the way to you this week.</p>'})"); }, 2_500); return; }
+      if (path === '/api/me') { if (!failing) r.end('{}'); return; }
+      html('<main id="o"></main><script src="/late.js"></script>'); return;
+    }
     if (!failing || (temper === 'lies' && path === '/')) { html(`<h1>Orders</h1><p>You have 3 orders on the way to you this week.</p><form id="f"><label>Full name <input name="n"></label><button>Save name</button></form><p id="o"></p><script>f.onsubmit=async e=>{e.preventDefault();const r=await fetch('/api/save',{method:'POST'});o.textContent=${temper === 'lies' ? "'Name saved.'" : "r.ok?'Name saved.':'We could not save that. Try again.'"}}</script>`); return; }
     if (temper === 'leaks') html('<pre style="all:unset">error: connect ECONNREFUSED 10.0.0.4:5432</pre><p>at Pool.connect (/srv/app/db.js:12:9)</p>', 500);
     else html('<h1>Orders</h1><p>Something went wrong on our side. Try again in a minute.</p>', 500);
@@ -43,9 +49,10 @@ const run = async (temper: Temper, token = 't') => {
 };
 
 test('an outage is told apart by how the application takes it', { concurrency: true }, async (t) => {
-  await Promise.all(([['copes', []], ['leaks', ['raw_error']], ['dies', ['no_recovery']], ['lies', ['false_success']]] as const).map(([temper, want]) => t.test(temper, async () => {
+  await Promise.all(([['copes', []], ['leaks', ['raw_error']], ['dies', ['no_recovery']], ['lies', ['false_success']], ['patient', []]] as const).map(([temper, want]) => t.test(temper, async () => {
     const r = await run(temper);
-    assert.deepEqual(r.kinds, want); assert.deepEqual(r.missing, []);
+    // Together, so that a page nobody could watch says why.
+    assert.deepEqual({ kinds: r.kinds, missing: r.missing }, { kinds: want, missing: [] });
     assert.deepEqual(r.asked, ['/break', '/mend'], 'what was stopped was started again');
   })));
   await t.test('an outage that was refused is said, not passed', async () => {

@@ -60,15 +60,15 @@ export function judgeUnderFailure(healthy: PageState, act: ActionState, what: st
   // it is by the reading that finds it, and not a second time as silence.
   const told = saysFailure(act.name ? appeared : text) || rawErrorIn(text) !== undefined;
 
-  // One word and a mark while the answer is still awaited is a page that is
-  // loading. How long it may go on is judged below.
-  if (text.length < 40 && text.length * 5 < healthy.text.trim().length && !(act.hung && loading)) {
+  // One word and a mark is a page that is loading, and that is not an empty one.
+  // How long it may go on is judged below.
+  if (text.length < 40 && text.length * 5 < healthy.text.trim().length && !loading) {
     add('blank_page', `${said} while ${what} left the page almost empty: ${text.length} characters where there are ${healthy.text.trim().length} when it works.`, 'Catch the failure at the page level and say what happened.');
   } else if (act.name && !told && first && MUTATING.test(first.method) && saysSuccess(appeared)) {
     add('false_success', `${said} said "${line(appeared, saysSuccess)}" when ${request} had failed because ${what}. The person leaves believing it worked.`, 'Check the response before saying it worked.');
   } else if (loading && !told) {
     if (act.hung) add('no_timeout', `${said} was still loading after 12 seconds because ${what}, with nothing said and no way out.`, 'Give the request a time limit and offer to try again.');
-    else add('stuck_loading', `${request} failed because ${what}, and 5 seconds later the page still says it is loading. It will say so forever.`, 'Handle the failed request: stop the loading state and say what happened.');
+    else add('stuck_loading', `${request} failed because ${what}, and 10 seconds later the page still says it is loading. It will say so forever.`, 'Handle the failed request: stop the loading state and say what happened.');
   } else if (!told && !act.hung && saysEmpty(appeared) && !saysEmpty(healthy.text)) {
     add('false_empty', `${request} failed because ${what}, and the page says "${line(appeared, saysEmpty)}". A failure is being shown as having no data.`, 'Tell the two apart: an empty answer is empty, a failed one is an error.');
   } else if (act.name && !told && !act.hung && appeared === '' ) {
@@ -243,6 +243,18 @@ export interface ConditionRun {
   readonly readText?: (pw: PWPage) => Promise<Reading>;
 }
 
+/** loaded looks again at a page that only says it is loading, until it says
+ *  something else or its time is over. On a slow machine the message about a
+ *  failure comes after the word Loading, and that word was once taken for all
+ *  the page had to say. */
+async function loaded(pw: PWPage, first: PageState, patienceMs = 9_000): Promise<PageState> {
+  let state = first;
+  for (const until = Date.now() + patienceMs; Date.now() < until && (state.busy || saysLoading(state.text) || /^(?:loading|fetching|searching)\b/im.test(state.text));) {
+    await pw.waitForTimeout(300); state = await readState(pw);
+  }
+  return state;
+}
+
 /** runCondition reads one page healthy, then failing, then recovered. */
 export async function runCondition(o: ConditionRun): Promise<Reading> {
   const observations: UIObservation[] = [];
@@ -279,8 +291,8 @@ export async function runCondition(o: ConditionRun): Promise<Reading> {
     }
     if (hung) await p.pw.waitForTimeout(10_500);
     let after = await readState(p.pw);
-    // Only a page that still looks busy earns the longer wait.
-    if (!hung && (after.busy || saysLoading(after.text) || /^(?:loading|fetching|searching)\b/im.test(after.text))) { await p.pw.waitForTimeout(3_500); after = await readState(p.pw); }
+    // Only a page that still looks busy earns the longer wait, and ends it itself.
+    if (!hung) after = await loaded(p.pw, after);
     observations.push(...judgeUnderFailure(healthy.state, { before: healthy.state, after, failed: broke.calls, hung }, what));
     if (!hung) await leaks(p.pw);
     await broke.lift();
@@ -313,7 +325,7 @@ export async function runCondition(o: ConditionRun): Promise<Reading> {
       if (broke.calls.length === 0) { missing.push(`Pressing "${c.name}" on ${o.url} made no request to fail, so it was not judged while ${what}.`); return; }
       await p.pw.waitForTimeout(hung ? 11_300 : 800);
       let after = await readState(p.pw);
-      if (!hung && (after.busy || saysLoading(after.text))) { await p.pw.waitForTimeout(3_500); after = await readState(p.pw); }
+      if (!hung) after = await loaded(p.pw, after);
       observations.push(...judgeUnderFailure(before, { name: c.name, before, after, failed: broke.calls, hung }, what));
       if (!hung) await leaks(p.pw);
     } catch (err) {
