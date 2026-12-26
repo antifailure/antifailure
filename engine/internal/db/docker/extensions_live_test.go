@@ -246,11 +246,9 @@ func requireImage(t *testing.T, ref string) {
 	if _, err := cli.ImageInspect(ctx, ref); err == nil {
 		return
 	}
-	rc, err := cli.ImagePull(ctx, ref, client.ImagePullOptions{})
-	if err != nil {
+	if err := dockerutil.PullImage(ctx, cli, ref, nil); err != nil {
 		t.Skipf("skipped: %s is not present and could not be pulled: %v", ref, err)
 	}
-	dockerutil.Discard(rc)
 	if _, err := cli.ImageInspect(ctx, ref); err != nil {
 		t.Skipf("skipped: %s is not present after pulling it: %v", ref, err)
 	}

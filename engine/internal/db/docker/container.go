@@ -229,13 +229,9 @@ func (p *Provider) ensureImage(ctx context.Context, ref string) error {
 	if err := airgap.CheckImage(airgap.SiteImagePull, ref); err != nil {
 		return fmt.Errorf("db.docker: %s is not present locally and cannot be pulled: %w", ref, err)
 	}
-	rc, err := p.cli.ImagePull(ctx, ref, client.ImagePullOptions{})
-	if err != nil {
+	if err := dockerutil.PullImage(ctx, p.cli, ref, nil); err != nil {
 		return fmt.Errorf("db.docker: pull %s: %w", ref, err)
 	}
-	// The stream has to be drained before the pull is finished, or the image
-	// is only partly present when the next call inspects it.
-	dockerutil.Discard(rc)
 	if _, err := p.cli.ImageInspect(ctx, ref); err != nil {
 		return fmt.Errorf("db.docker: %s is not present after pulling it: %w", ref, err)
 	}
