@@ -21,6 +21,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/check` runs the plain commands a manifest declares: a unit suite, a type checker, a linter.
 - `engine/internal/cli` implements the command surface.
 - `engine/internal/clock` provides the only source of time the engine is allowed to use.
+- `engine/internal/codewords` gathers the names and the short values a project's code writes.
 - `engine/internal/controlplane` talks to a self-hosted or hosted control plane.
 - `engine/internal/coverage` builds a static inventory of the routes an application exposes: its pages, its API endpoints and its scheduled crons.
 - `engine/internal/credentials` is the security check family that reads every file git tracks and reports a live key or a private key written into one.
@@ -68,6 +69,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/migratetools` says whether the image built for a service can run the service's migrate command.
 - `engine/internal/mockpack` answers a third-party API offline.
 - `engine/internal/model` is the key that drives the agents, on this machine.
+- `engine/internal/modelcall` is the one way from the engine and the proxy to a model provider, and it takes only text that went through a guard.
 - `engine/internal/oracle` compares two versions of the same application running against the same starting data, and reports what they did differently.
 - `engine/internal/personality` decides how each agent behaves, from a fixed catalogue and a seed, so that a run can be repeated.
 - `engine/internal/personas` creates the accounts an agent signs in as.
