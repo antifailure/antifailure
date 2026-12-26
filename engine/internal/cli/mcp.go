@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,7 +12,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/antifailure/antifailure/engine/internal/detect"
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/mcp"
+	"github.com/antifailure/antifailure/engine/internal/report"
 )
 
 // newMCPCommand serves the rehearsal tools to a model over the Model Context
@@ -24,7 +29,8 @@ import (
 // corrupts the session, and the client reports it as a parse error somewhere
 // unrelated.
 func newMCPCommand(env *Env) *cobra.Command {
-	return &cobra.Command{
+	tools := toolsDefault
+	cmd := &cobra.Command{
 		Use:   "mcp",
 		Short: "Let your coding agent test its own changes, over MCP",
 		Long: strings.TrimSpace(`
@@ -46,31 +52,100 @@ HTTP bridge that you run yourself.`),
 		// through the root command's own handling.
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return mcp.Serve(cmd.Context(), mcp.Config{
-				WorkDir: env.WorkDir,
-				In:      env.Stdin,
-				Out:     os.Stdout,
-				Log:     os.Stderr,
-				Clock:   env.Clock,
-				Getenv:  env.Getenv,
-				Version: Version,
-				// The two machine checks are handed in rather than called from
-				// inside the server, because they live here and this package
-				// imports that one. Reimplementing either over there would
-				// give two instruments that can disagree about the same
-				// machine, which is the failure this repository keeps finding
-				// in its own gates. Left nil, the tool reports NOT CHECKED
-				// rather than a pass.
-				Diagnose:    func(ctx context.Context) (mcp.Diagnosis, error) { return diagnose(ctx, env) },
-				RunnerReady: func(ctx context.Context) (mcp.RunnerReadiness, error) { return runnerReady(ctx, env) },
-				// The same in-place update af update performs, so a tool call
-				// and the command cannot install different things. Handed in
-				// because the swap lives here and this package imports that
-				// one. Left nil, the tool reports a refusal, never a pass.
-				Upgrade: upgradeInPlace,
-			})
+			if tools != toolsDefault && tools != toolsAll {
+				return &usageError{err: fmt.Errorf("af mcp: --tools takes %s or %s, and got %q", toolsDefault, toolsAll, tools)}
+			}
+			return mcp.Serve(cmd.Context(), mcpConfig(env, tools == toolsAll))
 		},
 	}
+	cmd.Flags().StringVar(&tools, "tools", toolsDefault,
+		"Which tools to list at first: default, or all for a client that never shows the tools find_tools opens")
+	return cmd
+}
+
+// mcpConfig is everything the server gets from this package. A test holds that none
+// of the functions is left out, because the server then only refuses.
+func mcpConfig(env *Env, allTools bool) mcp.Config {
+	return mcp.Config{
+		WorkDir: env.WorkDir,
+		In:      env.Stdin,
+		Out:     os.Stdout,
+		Log:     os.Stderr,
+		Clock:   env.Clock,
+		Getenv:  env.Getenv,
+		Version: Version,
+		// The two machine checks are handed in rather than called from
+		// inside the server, because they live here and this package
+		// imports that one. Reimplementing either over there would
+		// give two instruments that can disagree about the same
+		// machine, which is the failure this repository keeps finding
+		// in its own gates. Left nil, the tool reports NOT CHECKED
+		// rather than a pass.
+		Diagnose:    func(ctx context.Context) (mcp.Diagnosis, error) { return diagnose(ctx, env) },
+		RunnerReady: func(ctx context.Context) (mcp.RunnerReadiness, error) { return runnerReady(ctx, env) },
+		// The same in-place update af update performs, so a tool call
+		// and the command cannot install different things. Handed in
+		// because the swap lives here and this package imports that
+		// one. Left nil, the tool reports a refusal, never a pass.
+		Upgrade:   upgradeInPlace,
+		JudgeLoad: judgeLoadForAgent,
+		CheckChange: func(ctx context.Context, opts mcp.CheckOptions) (report.Run, error) {
+			return checkForAgent(ctx, env, opts)
+		},
+		SetUp: func(ctx context.Context, answers map[string]string) (mcp.SetUpOutcome, error) {
+			return setUpForAgent(ctx, env, answers)
+		},
+		RefuseFork: func() error {
+			if fork := forkGate(env); fork.Refused {
+				return refuseFork(fork)
+			}
+			return nil
+		},
+		AllTools: allTools,
+	}
+}
+
+// The two values of --tools.
+const (
+	toolsDefault = "default"
+	toolsAll     = "all"
+)
+
+// setUpForAgent is af init for the MCP server, so that both write the same file.
+//
+// Its output goes nowhere, because standard output carries the protocol. It
+// returns names only. The draft never asks this shell for the value of a
+// variable, and forAgent keeps it from opening the production database.
+func setUpForAgent(ctx context.Context, env *Env, answers map[string]string) (mcp.SetUpOutcome, error) {
+	quiet := *env
+	quiet.Out = NewOutput(io.Discard, io.Discard)
+	quiet.Stdin = strings.NewReader("")
+	var out initOutcome
+	err := runInit(ctx, &quiet, initOptions{
+		nonInteractive: true, quiet: true, forAgent: true, answers: answers, outcome: &out,
+	})
+	if err != nil {
+		return mcp.SetUpOutcome{}, askedByInit(err)
+	}
+	set := mcp.SetUpOutcome{
+		Project: out.Res.Draft.Name, Services: out.Report.Services, Outside: out.Report.EgressRules,
+		Assumed: out.Assumed, Partial: out.Report.Partial, Database: !out.Res.Draft.ChecksOnly(),
+	}
+	for _, path := range out.Report.Written {
+		set.Written = append(set.Written, short(env.WorkDir, path))
+	}
+	if out.Report.IgnoreChanged {
+		set.Written = append(set.Written, ".gitignore")
+	}
+	for _, c := range out.Res.Draft.Checks {
+		set.Checks = append(set.Checks, c.Name)
+	}
+	for _, d := range out.Report.Env {
+		if d.Class == detect.EnvClassUnset {
+			set.Variables = append(set.Variables, d.Name)
+		}
+	}
+	return set, nil
 }
 
 // diagnose runs the machine checks for the MCP server.
@@ -148,4 +223,18 @@ func runnerReady(ctx context.Context, env *Env) (mcp.RunnerReadiness, error) {
 		})
 	}
 	return out, nil
+}
+
+// askedByInit turns the refusal for an unanswered question into the question. Any
+// other error comes back as it is.
+func askedByInit(err error) error {
+	var coded *aferrors.Error
+	if !aferrors.As(err, &coded) || coded.Code() != aferrors.AFDET004 {
+		return err
+	}
+	q := &mcp.SetUpQuestion{ID: coded.Fields["id"]}
+	if _, options, ok := strings.Cut(coded.Fields["question"], "(one of: "); ok {
+		q.Options = strings.Split(strings.TrimSuffix(options, ")"), ", ")
+	}
+	return q
 }

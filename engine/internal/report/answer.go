@@ -1,5 +1,7 @@
 package report
 
+import "strings"
+
 // The three answers to "may this change merge".
 const (
 	MayMergeYes = "yes"
@@ -7,6 +9,15 @@ const (
 	// MayMergeUnknown is a run with a check that has no answer. It is not a yes.
 	MayMergeUnknown = "could_not_tell"
 )
+
+// NothingNeeded begins the Skipped of a run whose change needs no check. It is not
+// a pass, and it is not a run that was stopped either, so Answer says it apart.
+const NothingNeeded = "Nothing needed checking."
+
+// OnlyYourChecks begins the Skipped of a run whose change needs only the project's
+// own commands under checks, and they passed. The application was not checked, so it
+// is not a pass either. When one of them failed, Skipped is empty.
+const OnlyYourChecks = "Only your checks were needed."
 
 // The kinds of gap, for a caller that has its own words for each.
 const (
@@ -93,6 +104,10 @@ func (r Run) Answer() Answer {
 	case couldNotTell:
 		out.Because = "Some checks have no answer. This is not a pass."
 		switch {
+		case strings.HasPrefix(r.Skipped, NothingNeeded):
+			out.Because = "Nothing in this change can reach the application, so nothing was checked. This is not a pass."
+		case strings.HasPrefix(r.Skipped, OnlyYourChecks):
+			out.Because = "Only the project's own checks ran, because nothing in this change can reach the application. The application was not checked, so this is not a pass."
 		case r.Skipped != "":
 			out.Because = "Nothing was checked. This is not a pass."
 		case r.Stopped != "":

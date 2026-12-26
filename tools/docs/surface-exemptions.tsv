@@ -16,6 +16,11 @@
 #   unreached   reachable from no surface at all. Either dead, or called only
 #               from inside engine/internal/env, and the row has to say which.
 #
+# BEFORE YOU ADD A ROW, OR A COMMAND, OR A TOOL: a capability that runs inside
+# the whole check counts for both surfaces, because `af test` and the MCP tool
+# check_change run the same function. When that function starts to run one of the
+# capabilities below, its row FAILS as stale and has to go.
+#
 # THE REASON IS THE WHOLE POINT OF THE ROW. It is what the next person reads
 # instead of asking, and it is the difference between a gap somebody decided to
 # leave and a gap nobody knew about. The second kind is what this file exists to
@@ -23,7 +28,7 @@
 # and from nothing else for as long as it existed, and no instrument in this
 # repository could see it.
 #
-# A row here is not an endorsement. Six of these are real capabilities the MCP
+# A row here is not an endorsement. Some of these are real capabilities the MCP
 # server does not have, and each says what would have to change for the row to
 # go away.
 #
@@ -32,41 +37,21 @@
 # them. A ForTest method in a shipped file would appear as unreached and would
 # need a row, which is the right way round.
 
-# The security pass. af ci drives all three, and nothing on the MCP server runs
-# that pass: read_security_findings is a projection over the findings a finished
-# run already left in the store and runs nothing itself. All three move onto
-# this surface together, in the commit that gives the MCP server a tool that
-# RUNS the pass rather than reading its output.
-AccessProbe	cli-only	A step inside af ci's security pass, which drives the authenticated authorization differential against a live environment. Nothing on the MCP server runs that pass, and read_security_findings reads a finished run's findings rather than producing any.
 SaveIncident	cli-only	Approves an immutable scenario and its outcome assertion from explicit local input. Candidate-driven MCP calls can replay approved scenarios but cannot replace their evaluator or policy.
-BaselineTwin	cli-only	Builds a SECOND environment from the base revision so the security families have something to compare the candidate against. The pass that needs it is af ci's, and this surface reads that pass's output rather than running it.
-ReadChange	cli-only	Reads the change once, before af ci starts anything, so that a lock file which an install rewrites is not taken for a change. It decides how that run's findings are blamed, and nothing on the MCP server makes such a run.
-DependencyFiles	cli-only	Reads the dependency manifests af ci's security pass scans. The third of the same pass, and it arrives here when a tool runs the pass rather than reading its findings.
 
-# Found by this gate on the day it was written, on a capability nobody aimed it
-# at. af load compare landed in #511 the same day, and it is on the command line
-# alone. The row is what this file is for: the gap is written down, with what
-# would close it, instead of being silent the way the SQL workload was.
-LoadCompare	cli-only	Brings a SECOND environment up from the base revision, pinned to the candidate's golden, sends the same mix at both under one seed and reports what moved. It arrives on this surface as a profile on run_load_test or a tool of its own, and until then an agent can send traffic at the candidate and cannot difference it against the base branch.
-
-# The three that WRITE A FILE into the checkout. No tool on the MCP server
-# writes one, and that is checked rather than assumed: engine/internal/mcp calls
-# neither os.WriteFile nor os.Create anywhere. A tool that wrote into the
-# repository would be a new kind of act for this server and is a decision rather
-# than a wiring job.
-MaskDraft	cli-only	Classifies a schema with the built in rules alone so af mask init can write masking.yaml into the checkout for a person to edit and commit. Nothing on the MCP server writes a file into the repository.
-RecordTraffic	cli-only	Reads a traffic export and produces the profile af traffic record writes into the repository with traffic.Write. Same reason as MaskDraft: this surface does not write files into the checkout.
+# The three that WRITE A FILE into the checkout. One MCP tool writes there, by a
+# decision Vir made on 2026-12-22: set_up_project writes the first
+# antifailure.yaml, through the same function as af init, and never replaces one.
+# These three write files a person reviews, and each would be a new decision.
+MaskDraft	cli-only	Classifies a schema with the built in rules alone so af mask init can write masking.yaml into the checkout for a person to edit and commit. It needs the production database, and set_up_project, the one MCP tool that writes into the repository, never opens that.
+RecordTraffic	cli-only	Reads a traffic export and produces the profile af traffic record writes into the repository with traffic.Write. The profile is a file for a person to review, and no MCP tool writes one.
 RecordVolume	cli-only	Measures the environment's data volume and produces the profile af volume record writes into the repository. Same reason as RecordTraffic, and assess_environment_fidelity is how this surface reports what the copy's volume actually is.
-ReportPhases	cli-only	Puts the phases af ci and af test timed themselves on the event stream after the run. No tool here makes the whole check, so there is nothing to call it from; the MCP up and run_browser_workflows results carry the phases of the commands they do run.
-RunningCopy	cli-only	Reads what a copy that is already up was made from, so that af test can keep its database or replace it. The step belongs to the whole check, and no tool here makes that check.
 
 # Values the caller already has. None of these takes a context and none of them
 # does work, so a tool that called one would be reading back its own argument or
 # a fact about the checkout that an agent with a filesystem can read for itself.
 AddSink	accessor	Takes an events.Sink the caller constructed. It configures an orchestrator rather than doing anything with one, and the MCP server's sinks are the ones its own Serve builds.
 Branch	accessor	Reports the branch its caller passed into env.Options, so a tool asking for it would be reading back its own argument.
-EnvID	accessor	Reports the environment name this orchestrator was built for. describe_environment carries the same name out of the run's own result.
-MarkEphemeral	accessor	Sets the lifetime the caller chose before anything runs. On this server that choice belongs to start_environment's own arguments.
 MaskingRulesPath	accessor	Reports where masking.yaml sits on disk, which is a fact about the checkout rather than about the change.
 SendableRoutes	accessor	Reports the routes the recorded traffic profile holds. run_load_test reports the routes it actually sent and the ones it refused, which is the same fact measured rather than predicted.
 TrafficMaxAge	accessor	Reports the manifest's load.traffic.max_age. explain_effective_configuration is how this surface answers a question about a manifest value.
@@ -88,16 +73,9 @@ SafeRoutes	unreached	Called only from inside engine/internal/env, by the load an
 WebhookSecrets	unreached	Called only from inside engine/internal/env, by WebhookSecretFor and by the service environment builder. WebhookSecretFor is the one both surfaces use.
 GoldensInUse	cli-only	Lists which golden versions environments are branched from, for af golden gc --all. The MCP golden tool keeps to the retention rules and removes nothing the provider would refuse; removing every golden and the environment databases that use them is a deliberate act at a terminal with --yes.
 DestroyEnvironmentDatabases	cli-only	Removes the databases of environments that still use a golden, for af golden gc --all --with-environments. It deletes data an agent did not create, so it is kept to the command line behind two explicit flags.
-Messages	cli-only	The raw capture reader. The inbox on both surfaces now reads PersonaMail, which wraps it and adds the sign in codes the engine makes; what still calls this directly is af security's baseline, which must read only what the proxy captured and must never rotate a persona's code. Nothing on the MCP server runs that pass.
 WaitForMessage	mcp-only	Legacy method that calls WaitForMessageSince with since=nil and mint=true. The inbox wait command now calls WaitForMessageSince directly. The MCP server reaches WaitForMessage but the command line uses the newer method.
 WaitForMessageSince	cli-only	Waits for a message with a since marker and mint flag. The inbox wait command is the only surface that calls it. The MCP server does not have an inbox wait tool.
 PersonaSession	cli-only	A session is a credential. It is read by the runner through the command line, and over MCP it would put an access token into a model's context.
 MissingSecrets	cli-only	The names the manifest needs that no source supplies, read by af setup to ask for each one in turn. It returns names and kinds, never a value. Nothing on the MCP server asks a person to type a secret,. A read-only MCP tool listing the missing names would remove this row.
 Recordings	cli-only	The sanitized responses the egress sidecar kept, read by af net record to build a mock pack the person owns and reviews. The pack is written to the working tree, which is the command line's job. An MCP tool that returns the sanitized recordings, or runs the same command, would remove this row.
-MarkFreshDatabase	accessor	Asks for a clean database on a run that judges a change. The command line sets it for af ci, af test --ci and af up --fresh; the MCP server brings environments up interactively, where an environment that is already up keeps its data.
-InspectInterface	cli-only	af ci calls this by itself, after load and security, because it breaks what they measure. The MCP server has the same inspection through run_browser_workflows, which calls Test, and Test runs it as its last step. The gate counts direct calls, so it sees only the one in af ci.
-InterfaceTwin	cli-only	af ci calls this to inspect the interface in a second environment while it drives the first, which only saves time in a run that does both. The inspection itself is InspectInterface, and the MCP server has it through run_browser_workflows.
-BrowserNotes	accessor	Reports what a run already learned about its test browser. A run started over MCP carries the same lines in the notes of its report, and the command line asks again at the end because more browsers ran after the workflows.
-BrowserUnwatched	accessor	Reports why the outbound counts do not cover everything a run drove. A run started over MCP carries the same lines in the notes of its report, and only the command line writes the counts they belong to.
 LegacyGoldenIdentity	cli-only	Read by af golden gc alone, to count the goldens made before unknown text was replaced as this project's own, because they still hold that text and nothing else would remove them. The MCP server removes old goldens through remove_old_goldens, which takes the current identity and refuses the rest.
-MaskedByDefaultNote	cli-only	Names the columns that were replaced only because no rule names them, under a failed af ci. It is a line of that report, computed when a check has failed. The MCP server lists the same columns through inspect_data_masking.
