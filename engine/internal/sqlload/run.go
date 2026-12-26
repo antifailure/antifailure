@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"net"
 	"sort"
 	"strings"
 	"sync"
@@ -599,6 +600,10 @@ func runTransaction(
 
 		reason := classify(err)
 		if conn.IsClosed() || isConnectionGone(err) {
+			// Whatever the error says, a closed connection is why this client ends.
+			if reason == reasonQueryFailed {
+				reason = reasonConnectionGone
+			}
 			m.failed(tx.Name, reason)
 			return outcome{fatal: reason}
 		}
@@ -778,6 +783,13 @@ func isConnectionGone(err error) bool {
 		// Anything else the server answered with is a live connection: it
 		// answered.
 		return false
+	}
+	// The network itself failed while reading, writing or connecting. The words
+	// for it differ between systems: Windows says that a connection "was forcibly
+	// closed by the remote host", which none of the words below match.
+	var broken *net.OpError
+	if errors.As(err, &broken) {
+		return true
 	}
 	text := err.Error()
 	switch {
