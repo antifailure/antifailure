@@ -12,11 +12,16 @@
 import type { BrowserContext, Request, Route } from 'playwright';
 
 export interface Header { readonly name: string; readonly value: string }
-export interface File { readonly headers: readonly Header[]; readonly body: Buffer }
+export interface File { readonly headers: readonly Header[]; readonly body: Buffer; readonly data: boolean }
 
 /** FILES are what a page is made of, and what can be the same for everybody. */
 export const FILES = ['Script', 'Stylesheet', 'Font', 'Image'] as const;
-const isFile = (r: Request) => r.method() === 'GET' && FILES.some((f) => f.toLowerCase() === r.resourceType());
+const isFile = (r: Request) => FILES.some((f) => f.toLowerCase() === r.resourceType());
+/** isData is what a script of the page asked for. Next.js loads the data of every page a
+ *  menu leads to, which for this project's console was ten requests for each page
+ *  opened. One that asks as somebody gets the application's own answer. */
+const isData = (r: Request) => /^(?:fetch|xhr)$/.test(r.resourceType()) && r.headers()['authorization'] === undefined;
+const mayKeep = (r: Request) => r.method() === 'GET' && (isFile(r) || isData(r));
 
 /** offline are the windows that have no network. What such a window did not have
  *  before is not there, and handing it over would hide what a person sees. */
@@ -38,10 +43,15 @@ export function keepsFor(status: number, headers: readonly Header[]): number {
  *  held as the page reads it. */
 export const unpacked = (headers: readonly Header[]): Header[] => headers.filter((h) => !/^(?:content-encoding|content-length|transfer-encoding)$/i.test(h.name));
 
+/** asked are the headers a page sent, for the same request once more. */
+const asked = (r: Request) => Object.fromEntries(Object.entries(r.headers()).filter(([k]) => !/^(?:host|cookie|accept-encoding|if-|range)/.test(k)));
+
 const MOST = 64 * 1024 * 1024;
 
 export class Kept {
   readonly #files = new Map<string, File & { readonly until: number }>();
+  #changes = 0;
+  readonly #given = new WeakMap<BrowserContext, Set<string>>();
   readonly #asking = new Set<string>();
   #size = 0;
   /** get is the file at an address, while it may be given again. */
@@ -54,31 +64,44 @@ export class Kept {
    *  its bytes: another encoding is lost, and so is a mark at its start. It can also be
    *  empty without an error. When that fails nothing is kept, and the next window tries. */
   async take(r: Request): Promise<void> {
-    const url = r.url(); if (!isFile(r) || this.get(url)) return;
+    const url = r.url(); if (!mayKeep(r) || this.get(url)) return;
+    const changes = this.#changes;
     const seen = await r.response(); if (!seen || keepsFor(seen.status(), await seen.headersArray()) <= 0) return;
     if (this.#asking.has(url) || this.get(url)) return;
     this.#asking.add(url);
     try {
-      const got = await r.frame().page().context().request.get(url, { maxRedirects: 0, timeout: 10_000 });
-      this.add(url, got.headersArray(), await got.body(), keepsFor(got.status(), got.headersArray()));
+      const got = await r.frame().page().context().request.get(url, { maxRedirects: 0, timeout: 10_000, headers: asked(r) });
+      const body = await got.body();
+      if (isFile(r) || changes === this.#changes) this.add(url, got.headersArray(), body, keepsFor(got.status(), got.headersArray()), isData(r));
     } finally { this.#asking.delete(url); }
   }
   /** give answers a request with the kept file, and says whether it did. It belongs in a
    *  route of the window. Those of a page are asked first, so a file that a check
    *  makes fail on purpose fails. */
   async give(route: Route): Promise<boolean> {
-    const r = route.request(); const had = isFile(r) ? this.get(r.url()) : undefined; if (!had) return false;
+    const r = route.request(); const had = mayKeep(r) ? this.get(r.url()) : undefined; if (!had) return false;
     // A request can come before its frame is known. Then nobody can say whether its window has a network.
-    try { if (offline.has(r.frame().page().context())) return false; } catch { return false; }
+    try {
+      const window = r.frame().page().context(); if (offline.has(window)) return false;
+      // A page that asks for the same data once more wants to know what is new. Whether
+      // it asked for a fresh answer cannot be seen here, so the application is asked.
+      if (had.data) { const given = this.#given.get(window) ?? new Set(); if (given.has(r.url())) return false; this.#given.set(window, given.add(r.url())); }
+    } catch { return false; }
     // Of two headers with one name the last is given. A script, style, font or picture has no use for both.
     await route.fulfill({ status: 200, headers: Object.fromEntries(had.headers.map((h) => [h.name, h.value])), body: had.body });
     return true;
   }
+  /** changed forgets the data, and not the files. Somebody pressed a button that sends
+   *  something, and a person who opens the page now sees what became of it. */
+  changed(): void {
+    this.#changes++;
+    for (const [url, f] of this.#files) if (f.data) { this.#files.delete(url); this.#size -= f.body.length; }
+  }
   /** add keeps a file for as long as the application allows. */
-  add(url: string, headers: readonly Header[], body: Buffer, ms: number): void {
+  add(url: string, headers: readonly Header[], body: Buffer, ms: number, data = false): void {
     if (ms <= 0) return;
     const size = this.#size - (this.#files.get(url)?.body.length ?? 0) + body.length;
     if (size > MOST) return;
-    this.#size = size; this.#files.set(url, { headers: unpacked(headers), body, until: Date.now() + ms });
+    this.#size = size; this.#files.set(url, { headers: unpacked(headers), body, until: Date.now() + ms, data });
   }
 }
