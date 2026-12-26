@@ -73,7 +73,7 @@ func (b Sources) ReadInFull(service string) bool {
 // folder nor its Dockerfile can say so, and for a service that is not known.
 func (b Sources) Built(service, file string) (in, sure bool) {
 	ask := func(svc schema.Service, c imageContents) (bool, bool) {
-		if dir := cleanDir(svc.Path); dir != "." && holds(dir, file) {
+		if inFolder(svc, file) {
 			return true, true
 		}
 		got := c.has(file)
@@ -92,12 +92,19 @@ func (b Sources) Built(service, file string) (in, sure bool) {
 	return false, false
 }
 
+// inFolder reports a file in the folder of a service, or a submodule with that folder in
+// it. A service at the top has no folder of its own.
+func inFolder(svc schema.Service, file string) bool {
+	dir := cleanDir(svc.Path)
+	return dir != "." && (holds(dir, file) || holds(file, dir))
+}
+
 // InNoImage reports a file that no service of the project is built from. It is known
 // only when each of them has a Dockerfile that was read in full. A ready image cannot
 // be looked into, and without a Dockerfile a build can take in the whole repository.
 func (b Sources) InNoImage(file string) bool {
 	check := func(svc schema.Service, c imageContents) bool {
-		if dir := cleanDir(svc.Path); dir != "." && holds(dir, file) {
+		if inFolder(svc, file) {
 			return false
 		}
 		return c.read && c.has(file) == no
@@ -219,6 +226,7 @@ type imageContents struct {
 	unknown bool
 	// read means that a Dockerfile was read in full.
 	read    bool
+	root    string
 	context string
 	copied  []string
 	ignore  *build.Ignore
@@ -228,26 +236,44 @@ func (c imageContents) has(source string) answer {
 	if c.unknown {
 		return maybe
 	}
+	// git names a submodule by its folder alone, so what is built can lie below it.
+	if c.read && holds(source, c.context) {
+		return yes
+	}
 	if !holds(c.context, source) {
 		return no
 	}
-	if c.leavesOut(source) {
+	rel := c.inContext(source)
+	if c.leavesOut(source) && (c.isFile(source) || !c.ignore.MayHoldAnException(rel)) {
 		return no
 	}
-	rel := c.inContext(source)
 	for _, p := range c.copied {
-		if holds(p, rel) {
+		if meets(p, rel) {
 			return yes
-		}
-		if strings.ContainsAny(p, "*?[") {
-			for at := rel; at != "."; at = path.Dir(at) {
-				if ok, err := path.Match(p, at); err != nil || ok {
-					return yes
-				}
-			}
 		}
 	}
 	return no
+}
+
+// meets reports whether a path that is copied, which can be a pattern, is the file, a
+// folder above it, or something below it. A pattern that cannot be read may be any of them.
+func meets(copied, file string) bool {
+	if copied == "." {
+		return true
+	}
+	of, at := strings.Split(copied, "/"), strings.Split(file, "/")
+	for i := range min(len(of), len(at)) {
+		if ok, err := path.Match(of[i], at[i]); err == nil && !ok && of[i] != at[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// isFile reports a file that is there. Anything else can be a submodule.
+func (c imageContents) isFile(source string) bool {
+	info, err := os.Lstat(filepath.Join(c.root, filepath.FromSlash(source)))
+	return err == nil && !info.IsDir()
 }
 
 func (c imageContents) inContext(file string) string {
@@ -314,8 +340,10 @@ func contentsOf(root string, svc schema.Service) imageContents {
 			}
 		}
 	}
-	// The builder reads .dockerignore from the context, the same as Docker.
-	ignored, err := ReadInside(root, path.Join(context, ".dockerignore"))
+	// The build of every service goes by the .dockerignore at the top (readIgnore in
+	// env/env.go), whatever its context is. The context is sent as an archive, and of one
+	// of those BuildKit reads no .dockerignore. So one further down leaves nothing out.
+	ignored, err := ReadInside(root, ".dockerignore")
 	if err != nil && !os.IsNotExist(err) {
 		return unknown
 	}
@@ -323,7 +351,7 @@ func contentsOf(root string, svc schema.Service) imageContents {
 	if err != nil {
 		return unknown
 	}
-	c := imageContents{read: true, context: context, copied: copied, ignore: ig}
+	c := imageContents{read: true, root: root, context: context, copied: copied, ignore: ig}
 	// A Dockerfile that the context does not hold is not the one that is built. The
 	// builder writes one of its own, and that can take in the whole repository.
 	if !holds(context, file) || c.leavesOut(file) {
