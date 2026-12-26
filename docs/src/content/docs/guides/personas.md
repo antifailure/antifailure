@@ -194,14 +194,38 @@ The command runs once for each test user, with these variables:
 
 ## Real sessions are removed
 
-Masking does not remove session tokens, and a real one could still sign in as a customer.
-So Antifailure empties the session and token tables of the adapter in use. **If your app
-has its own, list them**, or they stay in the copy:
+A real session in the copy could still sign in as a customer. So `af up` and `af ci` empty
+the session and token tables in every copy, whatever your test users are. They do it
+before your app starts, and again after your migrations have run. If a table cannot be
+emptied, the run stops with `AF-DB-052` and removes the environment.
+
+Antifailure knows the tables of Supabase Auth, Auth.js, Better Auth, Lucia,
+`connect-pg-simple`, Django, Rails, Laravel, Doorkeeper and Phoenix. It never guesses
+about another table. If the name of one says session or token, `af up` names the table and
+prints the line to add. **List your own tables**, or they stay in the copy:
 
 ```yaml
 auth:
   sessions: [app_sessions, api_tokens]
 ```
+
+A name here that has no table in the database is reported.
+
+If another table refers to a session, its foreign key decides what happens to those rows,
+as when a session ends in your app. A reference that forbids the removal is set to null.
+`af up` names each table this changes. If a reference cannot be null, the run stops and
+names the table to add to `auth.sessions`.
+
+An environment that an older version started is emptied when you run `af up` for it again.
+
+### Sessions without a table
+
+Some apps keep no session in the database. They sign it, as a JWT or a cookie, or they keep
+it in Redis. Emptying tables does nothing for those. A session signed with your production
+secret is valid in any environment that has the same secret, and one signed in the
+environment is valid in production. **Give the environment a secret of its own** for names
+such as `JWT_SECRET`, `AUTH_SECRET` and `SECRET_KEY_BASE`. Antifailure passes on the value
+it finds and does not check whose it is. See [secrets](/docs/guides/secrets).
 
 ## Emailed codes on a Supabase branch
 

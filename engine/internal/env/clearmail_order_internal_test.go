@@ -130,10 +130,15 @@ func (d *orderDB) ClearAuthMail(_ context.Context, _ provider.Branch) error {
 type orderRuntime struct {
 	*fakeRT
 	log *orderLog
+	// look, when set, runs at the moment the application would start.
+	look func()
 }
 
 func (r *orderRuntime) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, error) {
 	r.log.add("runtime.up")
+	if r.look != nil {
+		r.look()
+	}
 	return r.fakeRT.Up(ctx, spec)
 }
 

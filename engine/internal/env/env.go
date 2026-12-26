@@ -2141,6 +2141,9 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 		if errors.As(err, &refusal) {
 			return result, o.removeAfterMailRefusal(ctx, s, refusal.err)
 		}
+		if codeOf(err) == aferrors.AFDB052 {
+			return result, o.removeAfter(ctx, s, err, sessionsStay)
+		}
 		return result, err
 	}
 	branch, dbURL, migrateURL := p.branch, p.dbURL, p.migrateURL
@@ -2439,6 +2442,13 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 		return result, err
 	}
 
+	// Again now that the migrations have run, because one of them can have moved the
+	// sessions to a table of another name. Before the personas, whose own sessions
+	// have to stay.
+	if _, err := o.emptySessions(ctx, s, branch, true, p.emptied...); err != nil {
+		return result, o.removeAfter(ctx, s, err, sessionsStay)
+	}
+
 	// The branch's sign in site address is set once the services are up and
 	// before any account is created: a sign in link made later must lead to
 	// the environment. A failure is degraded, except AF-DB-050, which tears the
@@ -2499,6 +2509,7 @@ type prepared struct {
 	dbURL          secrets.Value
 	migrateURL     secrets.Value
 	emptySource    bool
+	emptied        []string // the session tables
 	storeVars      map[string]secrets.Value
 	providedStores []string
 	platform       *provider.ServiceEnv
@@ -2571,6 +2582,12 @@ func (o *Orchestrator) prepareDatabases(
 	// returned, not a second lookup.
 	if merr := o.clearMailOnBranch(ctx, s, p.branch); merr != nil {
 		return &mailClearRefusal{err: merr}
+	}
+
+	// Nobody real may be signed in to the copy, whatever the personas are. Here,
+	// because nothing can reach the branch yet and nothing of ours is in it.
+	if p.emptied, err = o.emptySessions(ctx, s, p.branch, false); err != nil {
+		return err
 	}
 
 	// The second store, and every one after it, before the services are built.
