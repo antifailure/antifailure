@@ -30,6 +30,9 @@ const (
 )
 
 const (
+	// lookLimit bounds one look at all services together. Each log gets an equal
+	// share of what is left of it, so a loud service cannot use up the time of the
+	// ones after it.
 	lookLimit = time.Minute
 	// logLimit bounds one read of one log. A service that writes more than
 	// this between two looks is read on from there at the next.
@@ -48,6 +51,10 @@ const (
 )
 
 var errEnough = errors.New("enough of this log was read")
+
+// errOurTime is the cause of a context that ended because a look has a limit, and
+// not because the run was cancelled or was out of time itself.
+var errOurTime = errors.New("the time for one look ran out")
 
 // Part is a part of a run, by what the base environment gets of it.
 type Part int
@@ -76,6 +83,8 @@ type Event struct {
 	// After is how long the service had been running, the first time.
 	After time.Duration
 	Part  Part
+	// Withheld is why Lines were taken away, when they were.
+	Withheld string
 	// Unexplained is an end whose log could not be read. It is compared with the
 	// base by its rule and exit code, because its reason is not known.
 	Unexplained bool
@@ -111,6 +120,9 @@ type Watcher struct {
 	clean  func(string) string
 	begun  time.Time
 	limit  int
+	within time.Duration
+	// reads is how many logs are still to be read in this look.
+	reads  int
 	tracks map[string]*track
 	unread map[unreadKey]bool
 	// most is how many copies of each service have run at once.
@@ -159,7 +171,7 @@ type logged struct {
 // cleaned by clean before it is cut and before any of it is kept.
 func Watch(src provider.ServiceWatcher, envID string, now func() time.Time, clean func(string) string) *Watcher {
 	return &Watcher{
-		src: src, envID: envID, now: now, clean: clean, limit: logLimit,
+		src: src, envID: envID, now: now, clean: clean, limit: logLimit, within: lookLimit,
 		tracks: map[string]*track{}, unread: map[unreadKey]bool{}, most: map[string]int{},
 		running: map[string]int{}, index: map[eventKey]int{}, kinds: map[string]int{},
 	}
@@ -193,7 +205,7 @@ func (w *Watcher) Reading() Reading {
 // started again while the environment came up is not judged, but a service that
 // has already ended is.
 func (w *Watcher) Look(ctx context.Context, part Part) {
-	ctx, cancel := context.WithTimeout(ctx, lookLimit)
+	ctx, cancel := context.WithTimeoutCause(ctx, w.within, errOurTime)
 	defer cancel()
 	at := w.now()
 	instances, err := w.src.ServiceInstances(ctx, w.envID)
@@ -207,6 +219,7 @@ func (w *Watcher) Look(ctx context.Context, part Part) {
 	}
 	listed := map[string]bool{}
 	w.running = map[string]int{}
+	w.reads = len(instances)
 	for _, in := range instances {
 		listed[in.ID] = true
 		if in.Running {
@@ -256,6 +269,9 @@ func (w *Watcher) follow(ctx context.Context, in provider.ServiceInstance, first
 		w.seen.Events[t.last].Restarts += again
 	}
 	restarted := (ended || again > 0) && in.Running && !first
+	if restarted {
+		w.reads++
+	}
 	told := w.read(ctx, in, t, restarted || !in.Running, first, part)
 	if ended {
 		w.end(in, t, again, told, part)
@@ -271,6 +287,13 @@ func (w *Watcher) follow(ctx context.Context, in provider.ServiceInstance, first
 func (w *Watcher) read(
 	ctx context.Context, in provider.ServiceInstance, t *track, ended, first bool, part Part,
 ) bool {
+	share := w.within
+	if until, ok := ctx.Deadline(); ok {
+		share = time.Until(until) / time.Duration(max(1, w.reads))
+	}
+	w.reads--
+	ctx, cancel := context.WithTimeoutCause(ctx, share, errOurTime)
+	defer cancel()
 	size := 0
 	var err error
 	t.read, err = w.src.ServiceLog(ctx, w.envID, in, ended, t.read, func(at time.Time, raw string) error {
@@ -300,6 +323,9 @@ func (w *Watcher) read(
 	case errors.Is(err, errEnough):
 		w.missedPart(in.Service, "Not all of the log of the "+in.Service+" service was searched for crashes",
 			fmt.Sprintf("it wrote more than %d MB between two looks", w.limit>>20))
+	case err != nil && size > 0 && errors.Is(context.Cause(ctx), errOurTime):
+		w.missedPart(in.Service, "Not all of the log of the "+in.Service+" service was searched for crashes",
+			fmt.Sprintf("one look at all services may take %s, and the time for this log ran out", w.within))
 	case err != nil:
 		w.missed(in.Service, "The log of the "+in.Service+" service could not be read, so nobody knows whether "+
 			"it logged a crash", err.Error())

@@ -128,3 +128,41 @@ func TestAShortKeyAtTheCutOfALongLineLeavesNoHalf(t *testing.T) {
 	require.Len(t, lines, 1)
 	require.True(t, strings.HasSuffix(lines[0], "x [re…"), lines[0][len(lines[0])-20:])
 }
+
+// closesAfter is a store that answers for a while and then cannot be read.
+type closesAfter struct {
+	secrets.Source
+	answers int
+}
+
+func (c *closesAfter) Lookup(ctx context.Context, name string) (secrets.Value, bool, error) {
+	if c.answers--; c.answers < 0 {
+		return secrets.Value{}, false, errors.New("the store is closed for 8k2qz1")
+	}
+	return c.Source.Lookup(ctx, name)
+}
+
+// af up could read the value and started the worker with it. The process that writes
+// the report cannot, so it does not know what to take out.
+func TestNoLineIsQuotedWhenADeclaredValueCouldNotBeRead(t *testing.T) {
+	store := &closesAfter{Source: secrets.NewProvidedSource("test", map[string]string{"SIGNING": "8k2qz1", "EXTRA": "7h3tw9"}), answers: 2}
+	reading := func() (*ServiceWatch, string) {
+		src := &oneWorker{pieces: []string{"Error: no queue\n", "8k2qz1\n"}, dead: true}
+		w := leakOrchestrator(t, secrets.NewChain(store)).watchThrough(context.Background(), src, func() {})
+		return w, said(t, w)
+	}
+	_, got := reading()
+	require.Contains(t, got, "It wrote: Error: no queue / [redacted]", "the control: both values could be read")
+
+	w, got := reading()
+	findings, _ := servicehealth.Findings(w.Reading(), nil, report.Configure(nil))
+	require.Equal(t, servicehealth.RuleCrashed, findings[0].Rule)
+	require.Equal(t, report.LevelFail, findings[0].Level)
+	require.NotContains(t, got, "8k2qz1")
+	require.NotContains(t, got, "no queue")
+	require.Contains(t, got, "What it wrote is not shown, because no value could be read for EXTRA, SIGNING, so none could be hidden.")
+	require.Equal(t, w.Watcher.Reading().Events[0].Signature, w.Reading().Events[0].Signature, "it is compared with the base as before")
+
+	o := &Orchestrator{unreadSecrets: []string{"A", "B", "C", "D", "E"}}
+	require.Equal(t, "no value could be read for A, B, C and 2 more, so none could be hidden", o.withheld())
+}

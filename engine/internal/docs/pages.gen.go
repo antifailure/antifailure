@@ -646,10 +646,20 @@ while load runs and while the security checks run.
 
 Each finding shows the line that says why, and the last lines the service wrote.
 Secrets are removed first, also when a colour code or a line break divides them.
-From a private key no line is kept. Everything else in these lines is shown as
-the service wrote it. That can be a value that is neither registered as a secret
-nor recognised by its form, an email address, or what stands in a row of the
-database. These lines go wherever the report goes, which includes the pull
+From a private key no line is kept. When the value of a name in your manifest
+could not be read, no line of any service is shown, and the finding names it.
+
+Everything else in these lines is shown as the service wrote it. That can be:
+
+- a value that is neither in your manifest nor recognised by its form
+- a declared value of fewer than 4 characters, or one that is an ordinary word
+  such as ` + "`" + `admin` + "`" + `
+- a declared value of fewer than 12 characters inside a longer word
+- a value marked ` + "`" + `required: false` + "`" + ` that was there when the environment started
+  and was gone, without an error, when the report was written
+- an email address, or what stands in a row of the database
+
+These lines go wherever the report goes, which includes the pull
 request comment. A crash that happens many times is one finding with a count.
 
 ## What fails the check
@@ -685,9 +695,12 @@ warning and nothing more.
 
 ` + "`" + `policy.service_crash: warn` + "`" + ` reports without failing, and ` + "`" + `ignore` + "`" + ` turns it off.
 What nobody could look at follows ` + "`" + `policy.unevaluated` + "`" + `, which also fails by
-default. With ` + "`" + `ignore` + "`" + ` the report still names it, in the folded part. A service
-that wrote more than 256 MB between two looks was read in part. That is a warning
-at most, and the report says that nobody could tell.
+default. With ` + "`" + `ignore` + "`" + ` the report still names it, in the folded part.
+
+A service that wrote more than 256 MB between two looks was read in part. So was
+one whose log could not be read to its end in the minute that all services share
+at each look. That is a warning at most, and the report says that nobody could
+tell. A crash in the part that was read still counts.
 
 ## What it does not count
 
@@ -701,6 +714,8 @@ at most, and the report says that nobody could tell.
 
 These can still pass:
 
+- A new crash behind a workflow for a new feature. That workflow fails on the base
+  branch, which does not have the feature, so the crash is only a warning.
 - A crash that is only logged while load or the security checks run. It is a
   warning.
 - Nothing watches the services after the security checks. The interface

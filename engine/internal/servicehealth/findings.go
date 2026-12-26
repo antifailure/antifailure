@@ -266,6 +266,9 @@ func detail(k groupKey, events []Event, base *Reading) string {
 	if len(lines) > 0 {
 		parts = append(parts, "It wrote: "+quote(lines))
 	}
+	if i := slices.IndexFunc(events, func(e Event) bool { return e.Withheld != "" }); i >= 0 {
+		parts = append(parts, "What it wrote is not shown, because "+events[i].Withheld+".")
+	}
 	return strings.Join(parts, " ")
 }
 

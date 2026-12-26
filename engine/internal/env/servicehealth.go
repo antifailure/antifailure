@@ -13,8 +13,9 @@ import (
 // ServiceWatch follows this environment's services until Close.
 type ServiceWatch struct {
 	*servicehealth.Watcher
-	clean func(string) string
-	close func()
+	clean    func(string) string
+	withheld func() string
+	close    func()
 }
 
 // Close releases the runtime the services are read through.
@@ -37,17 +38,23 @@ func (o *Orchestrator) WatchServices(ctx context.Context) *ServiceWatch {
 func (o *Orchestrator) watchThrough(ctx context.Context, src provider.ServiceWatcher, closeRuntime func()) *ServiceWatch {
 	o.learnSecrets(ctx, nil)
 	w := &ServiceWatch{
-		Watcher: servicehealth.Watch(src, o.envID, time.Now, o.hide), clean: o.hide, close: closeRuntime,
+		Watcher: servicehealth.Watch(src, o.envID, time.Now, o.hide), clean: o.hide, withheld: o.withheld, close: closeRuntime,
 	}
 	w.Look(ctx, servicehealth.Repeated)
 	return w
 }
 
 // Reading is what became of the services. It is cleaned once more, because the
-// run learns values after a line was read, such as the password of a test user.
+// run learns values after a line was read, such as the password of a test user. When
+// a declared value could not be read, no line is quoted at all: what is not known
+// cannot be taken out.
 func (w *ServiceWatch) Reading() servicehealth.Reading {
 	r := w.Watcher.Reading()
+	why := w.withheld()
 	for i := range r.Events {
+		if why != "" && len(r.Events[i].Lines) > 0 {
+			r.Events[i].Lines, r.Events[i].Withheld = nil, why
+		}
 		for j, line := range r.Events[i].Lines {
 			r.Events[i].Lines[j] = w.clean(line)
 		}

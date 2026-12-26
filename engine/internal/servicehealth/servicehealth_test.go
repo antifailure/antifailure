@@ -630,3 +630,114 @@ func gate(crash report.Level) report.Policy {
 }
 
 func ptr(r Reading) *Reading { return &r }
+
+// streams writes ordinary lines of every service until its time is up. first is
+// what a service writes before them.
+type streams struct {
+	in     []provider.ServiceInstance
+	first  map[string]string
+	silent map[string]bool
+	failed error
+	begun  func()
+}
+
+func (s *streams) ServiceInstances(context.Context, string) ([]provider.ServiceInstance, error) {
+	return s.in, nil
+}
+
+func (s *streams) ServiceLog(ctx context.Context, _ string, in provider.ServiceInstance, _ bool,
+	pos provider.LogPosition, line func(time.Time, string) error,
+) (provider.LogPosition, error) {
+	for i := 0; ctx.Err() == nil; i++ {
+		text := "a request was answered"
+		if i == 0 && s.first[in.Service] != "" {
+			text = s.first[in.Service]
+		}
+		if !s.silent[in.Service] {
+			if err := line(at(float64(i)), text); err != nil {
+				return pos, err
+			}
+		}
+		if i == 0 && s.begun != nil {
+			s.begun()
+		}
+		if s.failed != nil {
+			return pos, s.failed
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return pos, ctx.Err()
+}
+
+func TestALogThatTheTimeForOneLookWasTooShortForIsReadInPart(t *testing.T) {
+	strict := report.Policy{ServiceCrash: report.LevelFail, Unevaluated: report.LevelFail}
+	watch := func(s *streams) *Watcher {
+		w := Watch(s, "env", func() time.Time { return t0 }, redact.New().String)
+		w.within = 200 * time.Millisecond
+		return w
+	}
+	levels := func(r Reading) map[string]report.Level {
+		out := map[string]report.Level{}
+		found, _ := Findings(r, nil, strict)
+		for _, f := range found {
+			out[f.Where+" "+f.Rule] = f.Level
+		}
+		return out
+	}
+	both := []provider.ServiceInstance{running("a", "web"), running("b", "web")}
+
+	t.Run("two loud services", func(t *testing.T) {
+		w := watch(&streams{in: both})
+		w.Look(context.Background(), Repeated)
+		r := w.Reading()
+		require.Equal(t, map[string]report.Level{
+			"a " + RuleNotChecked: report.LevelWarn, "b " + RuleNotChecked: report.LevelWarn,
+		}, levels(r), "neither uses up the time of the other")
+		require.Contains(t, r.Unread[0].What, "Not all of the log of the a service")
+		require.Contains(t, r.Unread[0].Why, "may take 200ms, and the time for this log ran out")
+	})
+	t.Run("a crash in the part that was read", func(t *testing.T) {
+		w := watch(&streams{in: both, first: map[string]string{"b": "[FATAL] no queue"}})
+		w.Look(context.Background(), Repeated)
+		w.Look(context.Background(), Repeated)
+		require.Equal(t, report.LevelFail, levels(w.Reading())["b "+RuleLogged])
+	})
+	t.Run("a loud service that was replaced", func(t *testing.T) {
+		s := &streams{in: []provider.ServiceInstance{running("a", "web")}}
+		w := watch(s)
+		w.Look(context.Background(), Repeated)
+		s.in = []provider.ServiceInstance{restarted("a", "web", 137, 1, 5)}
+		w.Look(context.Background(), Repeated)
+		require.Equal(t, map[string]report.Level{"a " + RuleNotChecked: report.LevelWarn}, levels(w.Reading()),
+			"the run that ended leaves time for the new one")
+	})
+
+	for name, c := range map[string]struct {
+		s   *streams
+		ctx func() (context.Context, context.CancelFunc)
+	}{
+		"nobody could read a line of it":  {s: &streams{silent: map[string]bool{"b": true}}},
+		"the runtime failed after a line": {s: &streams{failed: errors.New("the daemon went away")}},
+		"the run was out of time itself": {s: &streams{}, ctx: func() (context.Context, context.CancelFunc) {
+			return context.WithTimeout(context.Background(), 20*time.Millisecond)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			if c.ctx != nil {
+				ctx, cancel = c.ctx()
+			}
+			defer cancel()
+			c.s.in = both
+			w := watch(c.s)
+			w.Look(ctx, Repeated)
+			require.Equal(t, report.LevelFail, levels(w.Reading())["b "+RuleNotChecked])
+		})
+	}
+	t.Run("the run was cancelled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		w := watch(&streams{in: both, begun: cancel})
+		w.Look(ctx, Repeated)
+		require.Equal(t, report.LevelFail, levels(w.Reading())["a "+RuleNotChecked])
+	})
+}
