@@ -95,8 +95,18 @@ jobs:
           GOTOOLCHAIN: local
         run: |
           set -euo pipefail
-          curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/v2.13.1/install.sh \
-            | sh -s -- -b "$(go env GOPATH)/bin" v2.13.1
+          # GitHub answered 503 here twice in one night, and the job was red
+          # without having linted anything. To a file first, because a second try
+          # would write behind what a broken first one already sent to the shell.
+          # The script then fetches the release itself, once, so it is tried again too.
+          installer="$RUNNER_TEMP/golangci-install.sh"
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 3 -o "$installer" \
+            https://raw.githubusercontent.com/golangci/golangci-lint/v2.13.1/install.sh
+          for try in 1 2 3; do
+            sh "$installer" -b "$(go env GOPATH)/bin" v2.13.1 && break
+            [ "$try" -lt 3 ] || exit 1
+            sleep $((try * 5))
+          done
           for target in windows darwin; do
             echo "::group::GOOS=$target"
             GOOS="$target" "$(go env GOPATH)/bin/golangci-lint" run --timeout 15m

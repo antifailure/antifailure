@@ -1705,7 +1705,7 @@ jobs:
           set -euo pipefail
           version=3.19.0
           sha=c8f9d6c8055442bc7e9c121b2498e6f0e3fb670f4665e6ee577f1897f7665cf6
-          curl -sfLo vale.tar.gz \
+          curl -sfL --retry 5 --retry-all-errors --retry-delay 3 -o vale.tar.gz \
             "https://github.com/errata-ai/vale/releases/download/v${version}/vale_${version}_Linux_64-bit.tar.gz"
           echo "${sha}  vale.tar.gz" | sha256sum -c -
           sudo tar -xzf vale.tar.gz -C /usr/local/bin vale
