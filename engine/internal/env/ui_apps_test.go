@@ -294,3 +294,24 @@ func TestAnAPIThatWasOpenedToBeSureIsNoGap(t *testing.T) {
 	require.Len(t, rep.Also, 1)
 	require.Empty(t, rep.NotOpened)
 }
+
+// A project with several applications is inspected in a loop of its own, and a short key
+// is hidden there as well as in a project with one. The redactor alone refuses a value
+// this short, because it would also hide parts of ordinary words.
+func TestAShortKeyIsHiddenInWhatEveryAppShowed(t *testing.T) {
+	const pin = "8k2q"
+	env, _, _ := twoApps(t)
+	env.o.learn("PIN", pin)
+	rep, findings, err := env.o.inspectApps(context.Background(), func(_ context.Context, service string, _ []coverage.Route) (*uiinspect.Report, error) {
+		return &uiinspect.Report{Verdict: "fail", Findings: []uiinspect.Finding{{
+			Kind: "uncaught_error", Severity: "blocking", Confidence: "high", URL: "http://shop.test/",
+			Detail: "the page of " + service + " showed " + pin + " to everybody",
+		}}}, nil
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, findings)
+	said, err := json.Marshal([]any{rep, findings})
+	require.NoError(t, err)
+	require.Contains(t, string(said), "to everybody", "the finding itself stays")
+	require.NotContains(t, string(said), pin)
+}

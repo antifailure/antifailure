@@ -684,6 +684,25 @@ A guess presented as a fact is worse than a question. Anything inferred rather
 than read is listed under **Assumed**, so the things worth a second look are
 the short list rather than the whole file.
 
+` + "`" + `af init` + "`" + ` asks only when there is a real choice, such as two files that name
+different ports. When there is one possible answer it takes it and lists it here.
+Answer a question with its number or its name. To change a value afterwards, edit
+the file, or run ` + "`" + `af init` + "`" + ` with ` + "`" + `--answer service.web.port=4000` + "`" + `.
+
+## What it leaves out
+
+` + "`" + "`" + "`" + `
+Not added, nothing in the code waits for requests: tools/seed, tools/report.
+Not added, in a folder for examples, docs or tests: examples/shop, docs.
+` + "`" + "`" + "`" + `
+
+A Go program becomes a service when its own code, or a package of the repository
+it imports, starts a server. Command line tools do not, so they are named here
+and left out. A program with its own Dockerfile, compose entry or Procfile line is
+always kept. Programs in folders named ` + "`" + `examples` + "`" + `, ` + "`" + `docs` + "`" + ` or ` + "`" + `tests` + "`" + ` are left out
+when the repository has an application outside them. If one of them is part of
+your application, add it under ` + "`" + `services` + "`" + `.
+
 Every question has a default, so a run with nobody at the terminal still
 finishes. A port with no evidence defaults per language: 3000 for node and
 ruby, 8000 for python, 8080 for go. A start command with no evidence defaults
@@ -14376,11 +14395,17 @@ See [sandbox credentials](/docs/guides/sandbox). Checked before anything starts.
 ## Values never reach a log
 
 Every value of 12 characters or more is registered with the redactor when it is
-resolved, and the text the engine writes goes through it. A shorter value is not
-registered. Screenshots, videos and traces are not redacted, so a secret that a page
+resolved, and the text the engine writes goes through it. A shorter value is hidden
+in what your application says, where it stands alone. One that is under 4 characters or
+an ordinary word, such as ` + "`" + `admin` + "`" + `, is not hidden, and the run names it. Screenshots, videos and traces are not redacted, so a secret that a page
 shows appears in them. Redaction happens at the writer rather than at each call site,
 because a call site somebody forgot is exactly how a secret ends up in a CI
 log.
+
+What your application prints or shows in a test is searched for the same values and for
+the passwords made for your test users, also when a line break divides one. A value that
+your application has changed first is not found: written in hexadecimal, reversed, or put
+inside a longer text that is then encoded in base64.
 
 The engine has five writers that can put an event somewhere a person later
 reads it: the local NDJSON log, the spool on disk, a span attribute, the bytes

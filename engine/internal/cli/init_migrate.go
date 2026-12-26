@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"strings"
 
+	"github.com/antifailure/antifailure/engine/internal/detect"
 	"github.com/antifailure/antifailure/engine/internal/migratetools"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -38,7 +39,7 @@ func dropUnrunnableMigrations(fsys fs.FS, m *schema.Manifest) []string {
 				"already carries the schema, so nothing is lost until a migration newer than the golden exists; "+
 				"`af golden refresh` brings those in. To run the command in the environment instead, add a "+
 				"Dockerfile for %s that installs %s and put the command back under migrate.",
-			g.Service, g.Command, g.Binary, g.Image, g.Service, g.Binary)
+			g.Service, detect.ShortCommand(g.Command), g.Binary, g.Image, g.Service, g.Binary)
 		if g.Binary == "supabase" {
 			note += " The SQL files under supabase/migrations are still read by the migration rehearsal."
 		}

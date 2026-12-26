@@ -213,6 +213,13 @@ type Options struct {
 
 // Orchestrator runs the lifecycle for one environment.
 type Orchestrator struct {
+	// learned says the declared secrets were looked up once. See learnSecrets.
+	learned sync.Once
+	// short are secrets the redactor refuses, and unhidden is what was said
+	// about those that nothing can recognise.
+	short, unhidden []string
+	learning        sync.Mutex
+
 	opts     Options
 	envID    string
 	progress func(string)
