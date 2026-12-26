@@ -30,6 +30,9 @@ import (
 // environment with a route out, it accepts connections and forwards them, and
 // it is where the egress proxy will live when the policy sidecar lands.
 const (
+	// Internal removes the route out. Isolated also removes the host's
+	// address on the bridge, where a local database could be listening.
+	bridgeMode         = "com.docker.network.bridge.gateway_mode_ipv4"
 	innerNetworkPrefix = "af-net-"
 	edgeNetworkPrefix  = "af-edge-"
 )
@@ -83,7 +86,12 @@ func (r *Runtime) ensureOneNetwork(
 	if err := journal(kindNetwork, name); err != nil {
 		return "", err
 	}
+	var options map[string]string
+	if internal {
+		options = map[string]string{bridgeMode: "isolated", "com.docker.network.bridge.gateway_mode_ipv6": "isolated"}
+	}
 	res, err := r.cli.NetworkCreate(ctx, name, client.NetworkCreateOptions{
+		Options:  options,
 		Driver:   "bridge",
 		Internal: internal,
 		Labels:   r.managed(dockerutil.KindNetwork, envID),

@@ -26,7 +26,7 @@ describes itself, in the files you use to run it.
 | Migration directories | The migrate command |
 | `vercel.json` and `vercel.ts` crons and schedules | Scheduled routes, fired with [`af cron run`](/docs/guides/webhooks#scheduled-routes) |
 | `*.tf` files | The Terraform root modules, which become [`infrastructure.stacks`](/docs/reference/manifest#infrastructure) |
-| Test scripts, `go.mod` with tests, pytest configuration, `Cargo.toml` | [Checks](/docs/guides/cli-or-library). Beside a web service they are listed and not drafted |
+| Test scripts, `go.mod` with tests, pytest configuration, `Cargo.toml` | [Checks](/docs/guides/cli-or-library). Beside a web service, Node and Python tests run in a container, and the rest are listed and not drafted |
 
 The dependency list is the one that surprises people. A `stripe` dependency
 produces an egress rule for `api.stripe.com` in sandbox mode, a `resend`

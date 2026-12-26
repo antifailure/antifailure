@@ -68,26 +68,23 @@ func (r *Runner) preparePython(ctx context.Context, s Spec, dir string) (venv, w
 	if err != nil {
 		return "", ""
 	}
-	at, files := "", []string(nil)
 	for d := dir; within(root, d); d = filepath.Dir(d) {
 		for _, name := range []string{".venv", "venv"} {
 			if v := filepath.Join(d, name); hasPytest(v) {
 				return v, ""
 			}
 		}
-		if files == nil {
-			at, files = d, pythonFiles(d)
-		}
 		if d == root {
 			break
 		}
 	}
+	at, files := findPython(root, dir)
 	onPath, err := exec.LookPath("pytest")
 	if err == nil && !r.standalonePytest(ctx, onPath, at, files) {
 		return "", ""
 	}
 	if files == nil {
-		return "", "pytest is not installed, and the project has no lockfile or requirements file to install it from"
+		return "", noPythonFiles
 	}
 	if !r.InstallPackages {
 		return "", "the project's Python packages are not installed: " + pythonAdvice(files)
@@ -115,6 +112,22 @@ func (r *Runner) removePython() {
 		}
 	}
 	r.python = nil
+}
+
+const noPythonFiles = "pytest is not installed, and the project has no lockfile or requirements file to install it from"
+
+// findPython is the nearest directory, from dir up to root, that says which
+// packages the project has, and the files that say it.
+func findPython(root, dir string) (at string, files []string) {
+	for d := dir; within(root, d); d = filepath.Dir(d) {
+		if files = pythonFiles(d); files != nil {
+			return d, files
+		}
+		if d == root {
+			break
+		}
+	}
+	return "", nil
 }
 
 // pythonFiles is what a directory's packages are installed from: one lockfile,

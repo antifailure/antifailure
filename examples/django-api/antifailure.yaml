@@ -105,9 +105,10 @@ workflows:
       - "spent 47500"
     tags: [smoke]
 
-# The project's own tests, which need no database. In CI the packages in the
-# requirements files are installed first, into an environment outside this
-# directory. On your own machine, activate one that has them.
+# The project's own tests, as af init writes them. image is where they run: in a
+# container with the packages from the requirements files and the copy of the
+# database, where no credential of the run can be read.
 checks:
   - name: pytest
     command: pytest
+    image: python:3.15
