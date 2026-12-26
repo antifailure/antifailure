@@ -61,8 +61,9 @@ export function judgeUnderFailure(healthy: PageState, act: ActionState, what: st
   const told = saysFailure(act.name ? appeared : text) || rawErrorIn(text) !== undefined;
 
   // One word and a mark is a page that is loading, and that is not an empty one.
-  // How long it may go on is judged below.
-  if (text.length < 40 && text.length * 5 < healthy.text.trim().length && !loading) {
+  // How long it may go on is judged below. "Server Error (500)" is short as well,
+  // and it does say what happened.
+  if (!told && text.length < 40 && text.length * 5 < healthy.text.trim().length && !loading) {
     add('blank_page', `${said} while ${what} left the page almost empty: ${text.length} characters where there are ${healthy.text.trim().length} when it works.`, 'Catch the failure at the page level and say what happened.');
   } else if (act.name && !told && first && MUTATING.test(first.method) && saysSuccess(appeared)) {
     add('false_success', `${said} said "${line(appeared, saysSuccess)}" when ${request} had failed because ${what}. The person leaves believing it worked.`, 'Check the response before saying it worked.');

@@ -52,6 +52,8 @@ describe('healthy pages a careless check gets wrong', { concurrency: 6 }, () => 
     'an opaque menu over text': '<p>Words under the menu that are long enough</p><div style="position:absolute;top:10px;left:10px;width:300px;height:80px;background:#fff">Menu item goes here</div>',
     'a sticky header over text': '<div style="position:sticky;top:0">Header words here</div><p style="margin-top:-30px">Scrolled words here</p>',
     'a covered control behind a dialog': '<button>Behind</button><div role="dialog" aria-modal="true" style="position:fixed;inset:0;background:#fff"><button>Close</button></div>',
+    'a layer over the page with a form on it, and no word that it is a dialog': '<button>Behind</button><div style="position:fixed;inset:0;background:#0008"><form style="background:#fff;margin:60px;padding:20px"><label>Name <input style="min-height:44px"></label> <button style="min-height:48px">Create</button></form></div>',
+    'a shade beside the dialog it belongs to': '<button>Behind</button><div><div style="position:fixed;inset:0;background:#0008"></div><section style="position:fixed;left:40px;top:200px;background:#fff;padding:20px"><button style="min-height:48px">Create</button></section></div>',
     'a styled checkbox': '<label style="position:relative;display:inline-block;padding:12px"><input type="checkbox" style="position:absolute;left:12px"><span style="position:absolute;left:12px;width:20px;height:20px;background:#333"></span><span style="margin-left:30px">I agree</span></label>',
     'grey text on a disabled button': '<button disabled style="color:#bbb;background:#fff;height:44px">Save</button>',
     'prose about undefined': '<p>The value is undefined until the page loads, and null is returned.</p><pre>TypeError: x at /srv/app.js:1:2</pre>',
@@ -68,6 +70,11 @@ describe('healthy pages a careless check gets wrong', { concurrency: 6 }, () => 
 });
 
 describe('defects the fixture does not carry', { concurrency: 6 }, () => {
+  for (const [name, html] of Object.entries({
+    'a shade left behind with nothing on it': '<button>Behind</button><div><div style="position:fixed;inset:0"></div></div>',
+    'a shade left behind over its own button': '<button>Behind</button><div><button style="min-height:48px">Create</button><div style="position:fixed;inset:0"></div></div>',
+    'a bar with a button of its own that lies on another one': '<button style="position:absolute;left:20px;top:20px;width:60px;height:44px">Behind</button><div style="position:fixed;left:0;top:0;width:100%;height:120px;background:#fff"><button style="min-height:48px;margin-left:200px">Accept</button></div>',
+  })) test(name, async () => assert.ok((await on({ html }, full)).observations.some((o) => o.kind === 'control_covered' && o.control === 'Behind'), name));
   test('contrast over a gradient is said to be unmeasured, not passed', async () => {
     const r = await on({ html: '<div style="background:linear-gradient(#fff,#eee)"><p style="color:#ddd">Hard to say</p></div>' }, full);
     assert.deepEqual(r.observations, []);
