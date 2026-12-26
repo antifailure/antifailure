@@ -289,3 +289,92 @@ func requireNoFillFile(t *testing.T, sh *fault.Shell) {
 	require.NotContains(t, out.Stdout, "antifailure-fault-fill",
 		"a fill file was left in %s", fillDir)
 }
+
+// lateWriter is a daemon that is slow to start one command, the one that writes
+// the fill: the run is cancelled at that moment, and the command starts only
+// when the test says so, which is after the undo.
+type lateWriter struct {
+	fault.Docker
+	cancel context.CancelFunc
+	exec   string
+}
+
+func (d *lateWriter) ExecCreate(ctx context.Context, id string, o client.ExecCreateOptions) (client.ExecCreateResult, error) {
+	created, err := d.Docker.ExecCreate(ctx, id, o)
+	if err == nil && strings.Contains(strings.Join(o.Cmd, " "), "dd if=/dev/zero") {
+		d.exec = created.ID
+	}
+	return created, err
+}
+
+func (d *lateWriter) ExecAttach(ctx context.Context, id string, o client.ExecAttachOptions) (client.ExecAttachResult, error) {
+	if id == d.exec {
+		d.cancel()
+		return client.ExecAttachResult{}, context.Canceled
+	}
+	return d.Docker.ExecAttach(ctx, id, o)
+}
+
+// A command in a container outlives the call that started it, so after a cancel
+// the undo runs beside the writer. This is the first way that goes wrong: the
+// file is created after it was removed, and stays.
+func TestDiskFill_AWriterThatStartsAfterTheUndoCanWriteNothing(t *testing.T) {
+	cli := requireDocker(t)
+	envID := envName("fillF")
+	vol := "af-fill-late-" + envID
+	boundedVolume(t, cli, vol, dockerutil.Managed(dockerutil.KindVolume, envID, time.Now()), 64<<20)
+	id := sleeperWithMount(t, cli, ours(envID, "branch", ""), vol)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	late := &lateWriter{Docker: cli, cancel: cancel}
+	inj, err := fault.New(late, envID)
+	require.NoError(t, err)
+	_, err = inj.InjectInto(ctx, id, fill("fill-late", 1<<20, 64<<20))
+	require.Error(t, err)
+	require.NotEmpty(t, late.exec, "the fill was never started, so this proves nothing")
+
+	attached, err := cli.ExecAttach(t.Context(), late.exec, client.ExecAttachOptions{TTY: true})
+	require.NoError(t, err)
+	defer attached.Close()
+	require.Eventually(t, func() bool {
+		in, err := cli.ExecInspect(t.Context(), late.exec, client.ExecInspectOptions{})
+		return err == nil && !in.Running
+	}, 20*time.Second, 50*time.Millisecond, "the writer never ended")
+
+	sh, err := inj.Shell(t.Context(), fault.Target{Role: fault.RoleDatabase})
+	require.NoError(t, err)
+	requireNoFillFile(t, sh)
+}
+
+// And the second way: the file is removed while it is being written, and the
+// writer goes on taking space nobody can see. The container gets a sliver of a
+// processor, so that the rest of the fill would take far longer than this waits.
+func TestDiskFill_AFillCancelledHalfwayStopsWriting(t *testing.T) {
+	cli := requireDocker(t)
+	envID := envName("fillG")
+	vol := "af-fill-halfway-" + envID
+	boundedVolume(t, cli, vol, dockerutil.Managed(dockerutil.KindVolume, envID, time.Now()), 512<<20)
+	id := sleeperWithMount(t, cli, ours(envID, "branch", ""), vol)
+	inj, err := fault.New(cli, envID)
+	require.NoError(t, err)
+	before := freeBytesIn(t, inj, fillDir)
+	_, err = cli.ContainerUpdate(t.Context(), id, client.ContainerUpdateOptions{
+		Resources: &container.Resources{NanoCPUs: 20_000_000},
+	})
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := inj.InjectInto(ctx, id, fill("fill-halfway", 1<<20, 512<<20))
+		done <- err
+	}()
+	require.Eventually(t, func() bool { return freeBytesIn(t, inj, fillDir) < before }, 30*time.Second, 50*time.Millisecond,
+		"the fill never began")
+	cancel()
+	require.Error(t, <-done, "the fill had finished before it was cancelled, so this proves nothing")
+	require.Eventually(t, func() bool { return freeBytesIn(t, inj, fillDir) == before }, 8*time.Second, 100*time.Millisecond,
+		"the fill was undone and its writer went on taking space")
+}

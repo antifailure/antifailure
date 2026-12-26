@@ -55,6 +55,9 @@ type BaselineTwinOptions struct {
 	// BaseRef overrides the ref the base is resolved from. Empty resolves
 	// origin/HEAD, origin/main and the rest, in the order resolveBaseline uses.
 	BaseRef string
+	// Uncommitted says that the candidate runs files no commit holds, so the commit
+	// it stands on is a base to compare it with, and not the same code.
+	Uncommitted bool
 	// Limit is how many messages to read back. Zero reads the default window.
 	// Decisions are always read whole.
 	Limit int
@@ -126,7 +129,7 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 		return nil, err
 	}
 	head := gitOutput(o.opts.Root, "rev-parse", "HEAD")
-	if head != "" && head == rev {
+	if head != "" && head == rev && !opts.Uncommitted {
 		return nil, ErrBaselineSameCommit
 	}
 

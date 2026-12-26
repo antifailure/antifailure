@@ -395,7 +395,7 @@ func TestCI_ALeakedKeyFailsAProjectWithOnlyChecks(t *testing.T) {
 // a key twice is read out of the source: one call, and no second registration.
 func TestCI_LooksForLeakedKeysOnce(t *testing.T) {
 	t.Parallel()
-	file, err := parser.ParseFile(token.NewFileSet(), "ci.go", nil, 0)
+	file, err := parser.ParseFile(token.NewFileSet(), "checkchange.go", nil, 0)
 	require.NoError(t, err)
 	calls := map[string]int{}
 	ast.Inspect(file, func(n ast.Node) bool {
@@ -405,6 +405,51 @@ func TestCI_LooksForLeakedKeysOnce(t *testing.T) {
 		return true
 	})
 	require.Equal(t, 1, calls["leakedKeyFindings"])
-	require.Positive(t, calls["supply.New"], "the registry was not found in ci.go")
+	require.Positive(t, calls["supply.New"], "the registry was not found in checkchange.go")
 	require.Zero(t, calls["credentials.New"])
+}
+
+// af test looks for keys at the same places: where a run ends before anything
+// starts, over a change of nothing but prose, and before a copy is asked for.
+func TestAfTest_LooksForLeakedKeysWhereverItEnds(t *testing.T) {
+	const manifest = "version: 1\nname: shop\nchecks:\n  - name: unit\n    command: \"true\"\n    inputs: [\"*.js\"]\n"
+	base := map[string]string{"antifailure.yaml": manifest, "lib.js": "x\n", "README.md": "# r\n"}
+	for name, c := range map[string]struct {
+		change map[string]*string
+		fork   bool
+		clean  aferrors.ExitCode
+	}{
+		"a run to its end":           {map[string]*string{"lib.js": to("y\n")}, false, 0},
+		"nothing but prose":          {map[string]*string{"README.md": to("# s\n")}, false, 0},
+		"a fork nobody has allowed":  {map[string]*string{"lib.js": to("y\n")}, true, aferrors.ExitPolicyDenied},
+		"a manifest that is no good": {map[string]*string{"antifailure.yaml": to(manifest + "nonsense: 1\n")}, false, aferrors.ExitConfiguration},
+		"no manifest":                {map[string]*string{"antifailure.yaml": nil}, false, aferrors.ExitConfiguration},
+	} {
+		for _, format := range []string{"text", "json"} {
+			t.Run(name+", "+format, func(t *testing.T) {
+				run := func(before map[string]string) (int, string) {
+					dir := changedRepo(t, before, c.change)
+					env := map[string]string{}
+					if c.fork {
+						env = prEnv(forkEvent(t, dir, "stranger/shop"))
+					}
+					env["PATH"] = os.Getenv("PATH")
+					var stdout, stderr bytes.Buffer
+					code := Execute(context.Background(), []string{"test", "-o", format}, Options{Stdout: &stdout, Stderr: &stderr,
+						Stdin: strings.NewReader(""), Getenv: func(k string) string { return env[k] }, Clock: clock.New(), WorkDir: dir})
+					if format == "json" {
+						require.True(t, json.Valid(stdout.Bytes()), "one document: %s", stdout.String())
+					}
+					return code, unwrapped(stdout.String() + stderr.String())
+				}
+				code, printed := run(base)
+				require.Equal(t, int(c.clean), code, printed)
+				code, printed = run(with(base, "old.env", "A=1\ngh"+"p_"+plantedSecret+"\n"))
+				require.Equal(t, int(aferrors.ExitVerification), code, printed)
+				require.Contains(t, printed, "old.env:2")
+				require.NotContains(t, printed, plantedSecret[:16])
+				require.NotContains(t, printed, "Ready to merge")
+			})
+		}
+	}
 }

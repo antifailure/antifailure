@@ -20,13 +20,16 @@ before(async () => {
 });
 after(async () => { await browser.close(); server.closeAllConnections(); server.close(); });
 
-async function heard(path: string): Promise<{ first: string[]; all: string[]; ms: number }> {
+// rounds is how often it waited, not for how long: a machine that stands still for
+// some seconds makes a round longer and adds none.
+async function heard(path: string): Promise<{ first: string[]; all: string[]; rounds: number }> {
   const c = await browser.newContext(); const pw = await c.newPage(); const w = await Watch.attach(c, pw);
   try {
     await pw.goto(base + path); await pw.waitForTimeout(600);
     const first = (await w.take()).observations.map((o) => o.kind);
-    const t = Date.now(); await w.listen(); const ms = Date.now() - t;
-    return { first, all: [...first, ...(await w.take()).observations.map((o) => o.kind)], ms };
+    let rounds = 0; const wait = pw.waitForTimeout.bind(pw); pw.waitForTimeout = (ms) => { rounds++; return wait(ms); };
+    await w.listen();
+    return { first, all: [...first, ...(await w.take()).observations.map((o) => o.kind)], rounds };
   } finally { await c.close(); }
 }
 
@@ -41,9 +44,10 @@ test('a request that starts the next one', async () => assert.deepEqual((await h
 test('a poll every second, and a burst that ends, are neither', async () => {
   const [poll, burst] = await Promise.all([heard('/every-second'), heard('/a-burst')]);
   assert.deepEqual([poll.all, burst.all], [[], []]);
-  assert.ok(burst.ms < 2_500, `a burst that has ended was waited on for ${burst.ms}ms`);
+  // A burst is over a second and a half after it, which is eight rounds. Sixteen is all there are.
+  assert.ok(burst.rounds < 10, `a burst that has ended was waited on for ${burst.rounds} rounds`);
 });
-test('a page that asks nothing costs no time', async () => assert.ok((await heard('/quiet')).ms < 150));
+test('a page that asks nothing costs no time', async () => assert.equal((await heard('/quiet')).rounds, 0));
 
 // A browser drops what it is loading when the network of its own machine
 // changes, which a container that starts next door is enough for. On a harmless

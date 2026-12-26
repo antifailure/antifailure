@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { chromium, type Browser, type Page } from 'playwright';
 import { inspectUI } from '../src/ui/inspect.ts';
 import { goTo, mapFlows, type FlowMap, type FlowState } from '../src/ui/map.ts';
+import { answerWithin, limitCalls } from '../src/ui/limit.ts';
 import { Watch } from '../src/ui/watch.ts';
 import { retryNetworkChange } from '../src/navigate.ts';
 
@@ -12,7 +13,7 @@ import { retryNetworkChange } from '../src/navigate.ts';
 // had no answer, and the report could not tell whether the change was fine.
 let browser: Browser;
 before(async () => { browser = await chromium.launch(); });
-after(() => browser.close());
+after(() => answerWithin('closing the browser', 60_000, browser.close()));
 
 const page = (title: string, body: string) => `<!doctype html><html lang="en"><head><title>${title}</title><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"></head><body style="font:16px/1.5 sans-serif"><h1>${title}</h1>${body}</body></html>`;
 const serve = async <T>(answer: RequestListener, act: (url: string) => Promise<T>): Promise<T> => {
@@ -20,7 +21,9 @@ const serve = async <T>(answer: RequestListener, act: (url: string) => Promise<T
   try { return await act(`http://127.0.0.1:${(app.address() as AddressInfo).port}/`); } finally { app.closeAllConnections(); app.close(); }
 };
 const html = (body: string): RequestListener => (_, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end(body); };
-const open = (width = 1280) => async () => { const c = await browser.newContext({ viewport: { width, height: 800 } }); const pw = await c.newPage(); const go = pw.goto.bind(pw); pw.goto = (to, how) => retryNetworkChange(() => go(to, how)); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() }; };
+// Opened with the limits the inspection has. Without them one call the browser never
+// answers takes the whole time of the test, and the test cannot say which call it was.
+const open = (width = 1280) => async () => { const c = await browser.newContext({ viewport: { width, height: 800 } }); c.setDefaultTimeout(5_000); c.setDefaultNavigationTimeout(30_000); const pw = await c.newPage(); limitCalls(pw); const go = pw.goto.bind(pw); pw.goto = (to, how) => retryNetworkChange(() => go(to, how)); return { pw, watch: await Watch.attach(c, pw), close: () => answerWithin('closing', 30_000, c.close()) }; };
 const map = (url: string): Promise<FlowMap> => mapFlows({ open: open(), starts: [url], seed: 's' });
 const at = (m: FlowMap, place: string): FlowState => { const s = m.states.find((x) => x.place === place); assert.ok(s, `${place} is not on the map: ${m.states.map((x) => x.place).join()}`); return s; };
 const stand = async <T>(state: FlowState, see: (pw: Page) => Promise<T>, width = 1280): Promise<T> => { const p = await open(width)(); try { assert.equal(await goTo(p.pw, state, 's'), true, state.place); return await see(p.pw); } finally { await p.close(); } };

@@ -1,16 +1,20 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/env"
+	"github.com/antifailure/antifailure/engine/internal/lastrun"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
 )
@@ -66,6 +70,11 @@ func prosePR(t *testing.T, dir, base string) map[string]string {
 
 func askNothing(dir string, env map[string]string) string {
 	return nothingToCheck(context.Background(), &Env{WorkDir: dir, Clock: clock.New(), Redactor: redact.New(),
+		Getenv: func(k string) string { return env[k] }, Out: NewOutput(&strings.Builder{}, &strings.Builder{})})
+}
+
+func askNothingOnDisk(dir string, env map[string]string) string {
+	return nothingToCheckOnDisk(context.Background(), &Env{WorkDir: dir, Clock: clock.New(), Redactor: redact.New(),
 		Getenv: func(k string) string { return env[k] }, Out: NewOutput(&strings.Builder{}, &strings.Builder{})})
 }
 
@@ -153,14 +162,19 @@ func TestNothingToCheck_OnlyForPlainProse(t *testing.T) {
 			t.Parallel()
 			dir := changedRepo(t, before, nil)
 			c.change(t, dir)
-			if !c.staged {
-				gitOut(t, dir, "add", "-A")
-			}
-			gitOut(t, dir, "commit", "-q", "--allow-empty", "-m", "x")
 			want := ""
 			if c.nothing {
 				want = nothingButProse
 			}
+			// af test asks it of the files on disk: new to git, then staged, then
+			// committed.
+			require.Equal(t, want, askNothingOnDisk(dir, nil), "not committed")
+			if !c.staged {
+				gitOut(t, dir, "add", "-A")
+			}
+			require.Equal(t, want, askNothingOnDisk(dir, nil), "staged")
+			gitOut(t, dir, "commit", "-q", "--allow-empty", "-m", "x")
+			require.Equal(t, want, askNothingOnDisk(dir, nil), "committed")
 			require.Equal(t, want, askNothing(dir, prosePR(t, dir, gitOut(t, dir, "rev-parse", "main"))))
 		})
 	}
@@ -369,4 +383,93 @@ func TestForkGate_AForkCannotAnswerForItselfThatThereIsNothingToCheck(t *testing
 			require.NotContains(t, said, "Ready to merge")
 		})
 	}
+}
+
+// A change on disk is part of the change, and so is a file git was not told about.
+func TestNothingToCheckOnDisk_ReadsWhatIsNotCommitted(t *testing.T) {
+	for name, c := range map[string]struct {
+		after   func(t *testing.T, dir string)
+		nothing bool
+	}{
+		"only the commit":    {func(*testing.T, string) {}, true},
+		"code edited":        {func(t *testing.T, dir string) { put(t, dir, "app.js", "y\n", 0o644) }, false},
+		"new code":           {func(t *testing.T, dir string) { put(t, dir, "new.js", "y\n", 0o644) }, false},
+		"new prose":          {func(t *testing.T, dir string) { put(t, dir, "new.md", "y\n", 0o644) }, true},
+		"a new executable":   {func(t *testing.T, dir string) { put(t, dir, "new.md", "y\n", 0o755) }, false},
+		"a file git ignores": {func(t *testing.T, dir string) { put(t, dir, "ignored.js", "y\n", 0o644) }, true},
+		"a new link":         {func(t *testing.T, dir string) { link(t, "app.js", filepath.Join(dir, "new.md")) }, false},
+		"a link nobody staged": {func(t *testing.T, dir string) {
+			require.NoError(t, os.Remove(filepath.Join(dir, "README.md")))
+			link(t, "app.js", filepath.Join(dir, "README.md"))
+		}, false},
+		"a repository inside": {func(t *testing.T, dir string) {
+			inner := filepath.Join(dir, "sub.md")
+			put(t, inner, "a.js", "y\n", 0o644)
+			gitOut(t, inner, "init", "-q")
+		}, false},
+		"code taken away": {func(t *testing.T, dir string) { require.NoError(t, os.Remove(filepath.Join(dir, "app.js"))) }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if name == "a new executable" && runtime.GOOS == "windows" {
+				t.Skip("Windows has no mode that says a file can be run")
+			}
+			dir := changedRepo(t, map[string]string{"antifailure.yaml": servedFrom("app", "app"), "app/Dockerfile": "FROM alpine\n", "Dockerfile": "FROM alpine\n",
+				"app.js": "x\n", "README.md": "# r\n", ".gitignore": "ignored.js\n"}, map[string]*string{"README.md": to("# s\n")})
+			c.after(t, dir)
+			require.Equal(t, c.nothing, askNothingOnDisk(dir, nil) != "")
+		})
+	}
+}
+
+func put(t *testing.T, dir, name, body string, mode os.FileMode) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(body), mode))
+}
+
+func link(t *testing.T, to, at string) {
+	t.Helper()
+	if err := os.Symlink(to, at); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+}
+
+// The exit status of af test is a check on the commit in a pull request job, so it
+// starts nothing only when af ci starts nothing.
+func TestNothingToCheckOnDisk_InAPullRequestJobAsksWhatAfCIAsks(t *testing.T) {
+	dir := changedRepo(t, map[string]string{"antifailure.yaml": servedFrom("app", "app"), "app/Dockerfile": "FROM alpine\n", "Dockerfile": "FROM alpine\n",
+		"README.md": "# r\n"}, map[string]*string{"README.md": to("# s\n")})
+	env := prosePR(t, dir, gitOut(t, dir, "rev-parse", "main"))
+	require.NotEmpty(t, askNothingOnDisk(dir, env))
+	body, err := os.ReadFile(env["GITHUB_EVENT_PATH"])
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(env["GITHUB_EVENT_PATH"],
+		[]byte(strings.Replace(string(body), `"default_branch":"main"`, `"default_branch":"release"`, 1)), 0o644))
+	require.Empty(t, askNothing(dir, env))
+	require.Empty(t, askNothingOnDisk(dir, env))
+}
+
+// Both commands say the same about a change of nothing but prose, and start
+// nothing.
+func TestAfTest_AProseChangeIsAnsweredAsAfCIAnswersIt(t *testing.T) {
+	dir := changedRepo(t, map[string]string{"antifailure.yaml": forkManifest("label"),
+		"Dockerfile": "FROM alpine\n", "README.md": "# r\n"}, map[string]*string{"README.md": to("# s\n")})
+	var printed bytes.Buffer
+	e := checkEnv(t, &printed)
+	e.WorkDir = dir
+	run, err := CheckChange(t.Context(), e, CheckOptions{})
+	require.NoError(t, err)
+	require.Equal(t, nothingButProse, run.NothingToCheck)
+	require.Empty(t, run.Skipped)
+	require.Empty(t, run.Environment, "nothing is up")
+	require.Equal(t, report.VerdictPass, run.Verdict())
+
+	require.NoError(t, runTest(t.Context(), e, CheckOptions{}))
+	require.Contains(t, unwrapped(printed.String()), "Ready to merge "+nothingButProse)
+	require.NotContains(t, printed.String(), "still up")
+	require.NoFileExists(t, filepath.Join(dir, ".antifailure"), "nothing was started")
+
+	kept, err := lastrun.Load(dir, env.EnvID("standing", "attack"))
+	require.NoError(t, err)
+	require.Equal(t, nothingButProse, kept.Run.NothingToCheck)
 }

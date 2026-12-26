@@ -26,6 +26,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -122,9 +123,29 @@ func (v Value) MarshalJSON() ([]byte, error) {
 // therefore yields the marker rather than the secret, which is intended: a
 // secret must be loaded from a secret source, never from a document that has
 // already been through a marshaller.
+//
+// A JSON string is decoded, so the Value holds the characters the document
+// meant: a quote written as \", a backslash written as \\, and an ampersand
+// or angle bracket written as \u0026 or \u003c come back as themselves, and
+// the password reaches the database exactly as it was set.
+//
+// A null leaves the Value as it was, which is what encoding/json asks of an
+// Unmarshaler, so a document with no password in it, decoded into a new
+// Value, leaves it zero and a check for a missing credential sees it missing.
+//
+// Anything else is kept as written: a bare token with no quotes, and a quoted
+// one a decoder refuses, which loses its quotes and nothing more.
 func (v *Value) UnmarshalJSON(b []byte) error {
 	s := string(b)
+	if s == "null" {
+		return nil
+	}
 	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+		var decoded string
+		if err := json.Unmarshal(b, &decoded); err == nil {
+			v.v = decoded
+			return nil
+		}
 		s = s[1 : len(s)-1]
 	}
 	v.v = s
