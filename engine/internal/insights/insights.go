@@ -235,11 +235,19 @@ func collectQueries(ctx context.Context, conn *pgx.Conn, limit int) ([]Query, er
 	// Ordered by total time rather than by mean. A query taking two
 	// milliseconds four hundred times is the N+1 worth finding, and ordering
 	// by mean buries it under one slow report nobody runs.
+	//
+	// And only this database's statements. The view is the whole server's,
+	// and a server can hold the golden, the rehearsal branch, a baseline twin
+	// or another environment beside this one. Copies of one golden share its
+	// OIDs and so each statement's queryid, so a twin's statement arrived as a
+	// second row with this database's queryid and the twin's call count.
+	// sqlload.readStatements filters the same way for the same reason.
 	const query = `
 SELECT COALESCE(queryid, 0), query, calls, total_exec_time, mean_exec_time, rows
 FROM pg_stat_statements
 WHERE query NOT LIKE '%pg_stat_statements%'
   AND query NOT LIKE 'COMMIT%' AND query NOT LIKE 'BEGIN%'
+  AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
 ORDER BY total_exec_time DESC
 LIMIT $1`
 

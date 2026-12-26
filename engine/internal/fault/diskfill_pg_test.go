@@ -371,7 +371,9 @@ func TestDiskFill_AFillCancelledHalfwayStopsWriting(t *testing.T) {
 		_, err := inj.InjectInto(ctx, id, fill("fill-halfway", 1<<20, 512<<20))
 		done <- err
 	}()
-	require.Eventually(t, func() bool { return freeBytesIn(t, inj, fillDir) < before }, 30*time.Second, 50*time.Millisecond,
+	// Asked seldom, because the question runs in the same container. On a busy
+	// machine the questions took the sliver that the writer needed to begin.
+	require.Eventually(t, func() bool { return freeBytesIn(t, inj, fillDir) < before }, 2*time.Minute, 500*time.Millisecond,
 		"the fill never began")
 	cancel()
 	require.Error(t, <-done, "the fill had finished before it was cancelled, so this proves nothing")

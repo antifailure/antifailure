@@ -40,8 +40,9 @@ type Dialect interface {
 	// "structural" for a type that cannot carry a sentence, and "unread" for
 	// one the scanner has no way to read.
 	Kind(dataType string) string
-	// Columns is the statement listing every column of every ordinary table,
-	// as schema, table, column, type.
+	// Columns is the statement listing every column of every relation that
+	// stores rows of its own, as schema, table, column, type: every ordinary
+	// table, and in Postgres every populated materialized view.
 	Columns() string
 	// Sample is the statement reading up to limit non null values of one
 	// column.
@@ -150,23 +151,74 @@ func (postgresDialect) Canonical(dataType string) string { return dataType }
 
 func (postgresDialect) Kind(dataType string) string { return KindOf(dataType) }
 
-// Columns lists every column of every ordinary table.
+// Columns lists every column of every ordinary table and of every populated
+// materialized view.
 //
 // Everything, with the structural types dropped afterwards rather than in the
 // statement. This used to be six text types named in the WHERE clause, and the
 // cost of that was not the columns it skipped, it was that the report did not
 // say it had skipped them: a bytea holding a sealed private key and an enum
 // were equally invisible, and "clean" covered both.
+//
+// A materialized view is listed because it stores rows of its own. They are
+// the rows its query returned when it was last refreshed, and a golden copied
+// whole refreshes each populated view while its tables still hold production's
+// rows, so masking the tables afterwards leaves the view holding what
+// production held. information_schema does not list one at all, so the
+// scan never opened it, and a golden with real addresses left in a view passed
+// as clean. It is read from pg_catalog with information_schema's own
+// expression for the type name and its own rule for which columns a role may
+// see, so a view's column is classified and listed exactly as the same column
+// of a table would be.
+//
+// Two kinds of view are left out. One that was never populated holds no rows
+// and refuses to be read, so listing it would count it as a column the scan
+// could not read. A temporary one belongs to the session that made it, is not
+// part of the golden, and cannot be read from any other session, so listing it
+// would refuse a branch because an application connected to it was holding
+// one. The table half never lists a temporary table either, because
+// information_schema never calls one a BASE TABLE. A plain view is not listed,
+// as before: it stores nothing, and what it shows is read where it is stored.
 func (postgresDialect) Columns() string {
 	return `
-SELECT c.table_schema, c.table_name, c.column_name, c.data_type
-FROM information_schema.columns c
-JOIN information_schema.tables t
-  ON t.table_schema = c.table_schema AND t.table_name = c.table_name
-WHERE t.table_type = 'BASE TABLE'
-  AND c.table_schema NOT IN ('pg_catalog', 'information_schema')
-  AND c.table_schema NOT LIKE 'pg_toast%'
-ORDER BY c.table_schema, c.table_name, c.ordinal_position`
+SELECT table_schema, table_name, column_name, data_type
+FROM (
+  SELECT c.table_schema, c.table_name, c.column_name, c.data_type, c.ordinal_position
+  FROM information_schema.columns c
+  JOIN information_schema.tables t
+    ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+  WHERE t.table_type = 'BASE TABLE'
+    AND c.table_schema NOT IN ('pg_catalog', 'information_schema')
+    AND c.table_schema NOT LIKE 'pg_toast%'
+  UNION ALL
+  SELECT ns.nspname, cl.relname, att.attname,
+         CASE WHEN ty.typtype = 'd' THEN
+                CASE WHEN bt.typelem <> 0 AND bt.typlen = -1 THEN 'ARRAY'
+                     WHEN nbt.nspname = 'pg_catalog' THEN format_type(ty.typbasetype, NULL)
+                     ELSE 'USER-DEFINED' END
+              ELSE
+                CASE WHEN ty.typelem <> 0 AND ty.typlen = -1 THEN 'ARRAY'
+                     WHEN nty.nspname = 'pg_catalog' THEN format_type(att.atttypid, NULL)
+                     ELSE 'USER-DEFINED' END
+         END,
+         att.attnum
+  FROM pg_catalog.pg_class cl
+  JOIN pg_catalog.pg_namespace ns ON ns.oid = cl.relnamespace
+  JOIN pg_catalog.pg_attribute att
+    ON att.attrelid = cl.oid AND att.attnum > 0 AND NOT att.attisdropped
+  JOIN pg_catalog.pg_type ty ON ty.oid = att.atttypid
+  JOIN pg_catalog.pg_namespace nty ON nty.oid = ty.typnamespace
+  LEFT JOIN pg_catalog.pg_type bt ON bt.oid = ty.typbasetype AND ty.typtype = 'd'
+  LEFT JOIN pg_catalog.pg_namespace nbt ON nbt.oid = bt.typnamespace
+  WHERE cl.relkind = 'm'
+    AND cl.relispopulated
+    AND cl.relpersistence <> 't'
+    AND ns.nspname NOT IN ('pg_catalog', 'information_schema')
+    AND ns.nspname NOT LIKE 'pg_toast%'
+    AND (pg_catalog.pg_has_role(cl.relowner, 'USAGE')
+         OR pg_catalog.has_column_privilege(cl.oid, att.attnum, 'SELECT, INSERT, UPDATE, REFERENCES'))
+) columns (table_schema, table_name, column_name, data_type, position)
+ORDER BY table_schema, table_name, position`
 }
 
 func (postgresDialect) Sample(c Column, limit int) string {

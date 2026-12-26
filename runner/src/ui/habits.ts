@@ -149,12 +149,19 @@ export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewpor
     // Numbers are not always numbers.
     attempt('a leading nought', async () => {
       const cut = await at(async ({ pw }) => {
-        const f = pw.locator('input[inputmode=numeric], input[autocomplete=one-time-code], input[type=tel], input[autocomplete=postal-code]').filter({ visible: true }).first(); if (await f.count() === 0) return undefined;
+        // A seed, a number of days or an amount is the same without its nought.
+        // What is one is said by the field: its kind, or its name.
+        const all = pw.locator('input[inputmode=numeric], input[autocomplete=one-time-code], input[type=tel], input[autocomplete=postal-code]');
+        const nth = await all.evaluateAll((es) => es.findIndex((e) => {
+          const i = e as HTMLInputElement; const name = i.labels?.[0]?.textContent ?? i.getAttribute('aria-label') ?? i.placeholder;
+          return i.checkVisibility({ visibilityProperty: true }) && (i.type === 'tel' || /one-time-code|postal-code/.test(i.autocomplete) || /code|card|post|zip|phone|mobile|account|passport|\bpin\b|\bid\b|\w number\b/i.test(`${i.name} ${name}`));
+        }));
+        if (nth < 0) return undefined; const f = all.nth(nth);
         const bodies: string[] = []; pw.on('request', (r) => { bodies.push(`${r.url()} ${r.postData() ?? ''}`); });
         await fillForm(pw, o.seed); const said = await text(pw); await f.fill('042917', { timeout: 2_000 }); if (await f.inputValue() !== '042917') return undefined;
         await f.press('Enter'); await settle(pw, 4_000, 300);
-        const got = newLines(said, await text(pw)); const all = bodies.join('\n');
-        const lost = /(?<!0)42917/.test(all) && !/042917/.test(all) || (!/042917/.test(all) && /\b(?:five|5|short|six|6) ?(?:digits?|numbers?)?\b/i.test(got) && /\b(?:five|5|too short)\b/i.test(got));
+        const got = newLines(said, await text(pw)); const sent = bodies.join('\n');
+        const lost = /(?<!0)42917/.test(sent) && !/042917/.test(sent) || (!/042917/.test(sent) && /\b(?:five|5|short|six|6) ?(?:digits?|numbers?)?\b/i.test(got) && /\b(?:five|5|too short)\b/i.test(got));
         return lost ? await f.evaluate(nameOf, undefined, { timeout: 1_000 }).catch(() => 'a field') : undefined;
       });
       if (cut) add('typed_is_changed', cut, `"042917" typed in "${cut}" is sent without its first digit, so everybody whose number begins with a nought is refused.`, 'Keep it as text. It is made of digits and it is not an amount.');
