@@ -640,6 +640,7 @@ type streams struct {
 	in     []provider.ServiceInstance
 	first  map[string]string
 	silent map[string]bool
+	short  map[string]bool
 	failed error
 	begun  func()
 }
@@ -666,6 +667,9 @@ func (s *streams) ServiceLog(ctx context.Context, _ string, in provider.ServiceI
 		}
 		if s.failed != nil {
 			return pos, s.failed
+		}
+		if s.short[in.Service] {
+			return pos, nil
 		}
 		time.Sleep(time.Millisecond)
 	}
@@ -808,6 +812,21 @@ func TestALookIsStoppedByTheRunWhenTheRunEndsFirstOrWithIt(t *testing.T) {
 			}
 		})
 	}
+	t.Run("only the first of two logs is long", func(t *testing.T) {
+		for left, want := range map[time.Duration]report.Level{2 * time.Second: report.LevelFail, time.Hour: report.LevelWarn} {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), left)
+				defer cancel()
+				w := Watch(&streams{in: []provider.ServiceInstance{a, b}, short: map[string]bool{"b": true}}, "env", time.Now, redact.New().String)
+				w.Look(ctx, Repeated)
+				require.NoError(t, ctx.Err(), "the look was over before the run, so only the share can tell")
+				found, _ := Findings(w.Reading(), nil, report.Policy{ServiceCrash: report.LevelFail, Unevaluated: report.LevelFail})
+				require.Len(t, found, 1)
+				require.Equal(t, "a", found[0].Where)
+				require.Equal(t, want, found[0].Level, "%s left", left)
+			})
+		}
+	})
 	t.Run("the run was cancelled in the middle of a log", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
