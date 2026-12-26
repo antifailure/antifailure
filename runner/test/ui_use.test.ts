@@ -1,7 +1,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, type Browser } from 'playwright';
-import { limitCalls } from '../src/ui/limit.ts';
+import { answerWithin, limitCalls } from '../src/ui/limit.ts';
 import { onPhones, use } from '../src/ui/use.ts';
 import { mapFlows } from '../src/ui/map.ts';
 import { sweep } from '../src/ui/sweep.ts';
@@ -9,7 +9,13 @@ import { Watch } from '../src/ui/watch.ts';
 
 let browser: Browser;
 before(async () => { browser = await chromium.launch(); });
-after(() => browser.close());
+after(() => closed(browser.close()));
+
+// The browser's client gives opening and closing no limit. On Windows one of them did
+// not answer, and the job stood still for a quarter of an hour without naming a test.
+// Nothing here is about closing, so a tab that does not close in time is left behind.
+const closed = (asked: Promise<unknown>): Promise<unknown> => answerWithin('closing', 30_000, asked).catch(() => undefined);
+const LIMIT = { timeout: 180_000 };
 const LAPTOP = { name: 'laptop', width: 1280, height: 800, mobile: false };
 const PHONE = { name: 'phone', width: 390, height: 844, mobile: true };
 
@@ -19,17 +25,17 @@ async function on(html: string) {
   const touched: string[] = [];
   const open = async (o: { viewport?: typeof LAPTOP } = {}) => {
     const v = o.viewport ?? LAPTOP;
-    const c = await browser.newContext({ viewport: { width: v.width, height: v.height }, isMobile: v.mobile, hasTouch: v.mobile });
-    const pw = await c.newPage(); limitCalls(pw);
+    const c = await answerWithin('opening a window', 30_000, browser.newContext({ viewport: { width: v.width, height: v.height }, isMobile: v.mobile, hasTouch: v.mobile }));
+    const pw = await answerWithin('opening a tab', 30_000, c.newPage()); limitCalls(pw);
     await pw.route('http://app.test/**', async (r) => { const u = new URL(r.request().url()); if (u.pathname.startsWith('/did/')) { touched.push(u.pathname.slice(5)); await r.fulfill({ body: '' }); return; } await r.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"></head><body>${html}<script>const did=x=>fetch('/did/'+x)</script></body></html>` }); });
-    return { pw, watch: await Watch.attach(c, pw), close: () => c.close() };
+    return { pw, watch: await Watch.attach(c, pw), close: async () => { await closed(c.close()); } };
   };
   const state = { id: 'x', place: '/', url: 'http://app.test/', title: '', path: [], start: 'http://app.test/' };
   const [a, b] = await Promise.all([use({ open, state, seed: 's' }), onPhones({ open, state, seed: 's', phone: PHONE })]);
   return { kinds: [...a.observations, ...b.observations].map((x) => x.kind), touched: [...new Set(touched)], missing: [...a.missing, ...b.missing].join('\n') };
 }
 
-test('a control that destroys something is never used, however it is named', async () => {
+test('a control that destroys something is never used, however it is named', LIMIT, async () => {
   const r = await on(`<form onsubmit="event.preventDefault();did('kept');o.textContent='Kept it.'"><input aria-label="Nickname"><button>Keep</button></form><p id="o"></p>
     <form onsubmit="event.preventDefault();did('deleted')"><input aria-label="Type DELETE"><button>Delete account</button></form>
     <span id="n">Delete workspace</span><button aria-labelledby="n" onclick="did('labelledby')">Go</button>
@@ -41,7 +47,7 @@ test('a control that destroys something is never used, however it is named', asy
 
 // A code box is judged by the code it is for. One place more than six is room
 // for the space in the middle, and not a seventh digit.
-test('a code pasted with its space', async () => {
+test('a code pasted with its space', LIMIT, async () => {
   const box = (max: string, label = 'Security code') => on(`<h1>Check it is you</h1><form onsubmit="event.preventDefault();o.textContent='That code is not right.'"><label>${label} <input id="c" autocomplete="one-time-code" ${max}></label><button>Verify</button></form><p id="o" role="status"></p>`);
   const [six, seven, open, eight] = await Promise.all([box('maxlength="6"'), box('maxlength="7"'), box(''), box('maxlength="8"', 'Eight digit code')]);
   assert.deepEqual([six.kinds, seven.kinds, open.kinds, eight.kinds], [['paste_blocked'], [], [], ['paste_blocked']]);
@@ -50,15 +56,15 @@ test('a code pasted with its space', async () => {
 // The box is drawn by its label and is itself a point wide, as most are.
 const CHOICES = (more: string) => `<style>.h{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}label{display:block;padding:14px;border:1px solid #555}</style>
   <h1>Where will you use it?</h1><form onsubmit="event.preventDefault();did('sent');b.disabled=true;o.textContent='Saved.'"><label><input class="h" type="checkbox" name="u"> In CI</label><label><input class="h" type="checkbox" name="u"> On my machine</label><button id="b" disabled>Continue</button></form>${more}<p id="o"></p>`;
-test('a form waiting for a choice is given one', async () => {
+test('a form waiting for a choice is given one', LIMIT, async () => {
   const r = await on(CHOICES('<script>document.querySelectorAll("input").forEach((e)=>e.onchange=()=>{b.disabled=!document.querySelector("input:checked")})</script>'));
   assert.ok(!r.kinds.includes('never_enabled'), r.kinds.join()); assert.deepEqual(r.touched, ['sent']);
 });
-test('a button nothing enables is found, unless the page says what it waits for', async () => {
+test('a button nothing enables is found, unless the page says what it waits for', LIMIT, async () => {
   const [silent, says] = await Promise.all([on(CHOICES('')), on(CHOICES('<p>Tick at least three to continue.</p>'))]);
   assert.ok(silent.kinds.includes('never_enabled'), silent.kinds.join()); assert.ok(!says.kinds.includes('never_enabled'), says.kinds.join());
 });
-test('a button that is gone, or enabled a moment later, is not one that stays disabled', async () => {
+test('a button that is gone, or enabled a moment later, is not one that stays disabled', LIMIT, async () => {
   const form = (rest: string) => `<h1>Runtimes</h1><form onsubmit="event.preventDefault();did('sent')"><label>Name <input id="n" required></label>${rest}</form>`;
   const [gone, late] = await Promise.all([
     on(form('<button id="b">Register</button><script>n.oninput=()=>b.remove()</script>')),
@@ -68,29 +74,29 @@ test('a button that is gone, or enabled a moment later, is not one that stays di
   assert.ok(!late.kinds.includes('never_enabled'), late.kinds.join());
 });
 
-test('a form that opens with what was saved waits for something to change', async () => {
+test('a form that opens with what was saved waits for something to change', LIMIT, async () => {
   const form = (script: string) => `<h1>Settings</h1><form onsubmit="event.preventDefault()"><label>Name <input id="n" value="Acme"></label><label><input id="k" type="checkbox" checked> Keep recordings</label><label>Days <input id="d" type="number" value="30" max="30"></label><button id="b" disabled>Save</button></form><script>${script}</script>`;
   const [name, tick, days, never] = await Promise.all([on(form('n.oninput=()=>{b.disabled=n.value==="Acme"}')), on(form('k.onchange=()=>{b.disabled=k.checked}')), on(form('d.oninput=()=>{b.disabled=d.value==="30"||!d.validity.valid}')), on(form(''))]);
   assert.deepEqual([name, tick, days, never].map((r) => r.kinds.includes('never_enabled')), [false, false, false, true]);
 });
-test('a page that says why a button is disabled is believed, and one that says something else is not', async () => {
+test('a page that says why a button is disabled is believed, and one that says something else is not', LIMIT, async () => {
   const form = (said: string, more = '') => on(`<h1>Keys</h1><p>${said}</p><form onsubmit="event.preventDefault()"><label>Store a key <input type="password" ${more}></label><button disabled>Store</button></form>`);
   const [cannot, other, marked] = await Promise.all([form('This installation cannot store a key.'), form('This installation cannot send mail.'), form('Your own key.', 'aria-invalid="true"')]);
   assert.deepEqual([cannot, other, marked].map((r) => r.kinds.includes('never_enabled')), [false, true, false]);
 });
-test('a field that shows a short name is given one', async () => {
+test('a field that shows a short name is given one', LIMIT, async () => {
   const form = (shows: string) => on(`<h1>New</h1><form onsubmit="event.preventDefault();did('sent');o.textContent='Created.'"><label>Short name <input id="n" placeholder="${shows}"></label><button id="b" disabled>Create it</button></form><p id="o"></p><script>n.oninput=()=>{b.disabled=!/^[a-z0-9][a-z0-9-]*$/.test(n.value)}</script>`);
   const [shown, date] = await Promise.all([form('checkout-friday'), form('yyyy-mm-dd')]);
   assert.deepEqual([shown.touched, shown.kinds.includes('never_enabled')], [['sent'], false]);
   assert.deepEqual([date.touched, date.kinds.includes('never_enabled')], [[], true]);
 });
-test('the name of a person is not typed where an address goes', async () => {
+test('the name of a person is not typed where an address goes', LIMIT, async () => {
   const form = (field: string) => on(`<h1>Invoices</h1><form id="f" novalidate onsubmit="event.preventDefault();const bad=!n.validity.valid;n.setAttribute('aria-invalid',bad);o.textContent=bad?'That is not valid.':'Saved.'"><label>${field}</label><button>Save</button></form><p id="o" role="status"></p>`);
   const [mail, name] = await Promise.all([form('Email address <input id="n" type="email" placeholder="accounts@yourcompany.com">'), form('Full name <input id="n" pattern="[A-Za-z ]+">')]);
   assert.deepEqual([mail, name].map((r) => r.kinds.includes('rejects_real_people')), [false, true], mail.kinds.join());
 });
 
-test('a message that goes too soon, and a page that only drew itself again', async () => {
+test('a message that goes too soon, and a page that only drew itself again', LIMIT, async () => {
   const shown = (ms: number) => on(`<h1>Workloads</h1><button onclick="o.textContent='Your workload was saved and will run tonight.';setTimeout(()=>{o.textContent=''},${ms})">Save workload</button><p id="o"></p>`);
   const [soon, redrawn, fair] = await Promise.all([shown(400), shown(15), shown(9_000)]);
   assert.ok(soon.kinds.includes('message_too_brief'), soon.kinds.join());
@@ -99,7 +105,7 @@ test('a message that goes too soon, and a page that only drew itself again', asy
 
 // The menu names its parts again a moment after it is opened, as one that is
 // drawn anew does, so what was looked at is something else when it is pressed.
-test('what destroys something is never pressed, whatever the page does between the look and the press', async () => {
+test('what destroys something is never pressed, whatever the page does between the look and the press', LIMIT, async () => {
   const part = (n: number) => `<div><button aria-expanded="false" onclick="open${n}()">Row ${'ab'[n]}</button><div id="m${n}" hidden></div></div><script>const open${n}=()=>{const m=m${n};m.hidden=!m.hidden;m.innerHTML='<button class="x">Rename</button><button class="y">Delete</button>';const x=m.querySelector('.x');x.onclick=()=>did(x.textContent+'${n}');const y=m.querySelector('.y');y.onclick=()=>did(y.textContent+'${n}')}</script>`;
   const TOP = `<div><button class="x" onclick="did(this.textContent+'T')">Rename</button><button class="y" onclick="did(this.textContent+'T')">Delete</button></div>`;
   // Every mark, look and press of ours is seen from inside, and the names swap at once.
@@ -109,11 +115,11 @@ test('what destroys something is never pressed, whatever the page does between t
   for (const r of [still, moving]) assert.deepEqual(r.touched.filter((t) => t.startsWith('Delete')), []);
 });
 
-test('a button is judged by every name it has, by every check, and what was left alone is said', async () => {
+test('a button is judged by every name it has, by every check, and what was left alone is said', LIMIT, async () => {
   const more = `<button title="Delete project" onclick="did('title')">Go</button><button aria-label="Next" onclick="did('icon')"><svg width="20" height="20"><title>Remove row</title></svg></button><button onclick="did('plain');o.textContent='It was kept for you.'">Keep</button><p id="o"></p>`;
   const r = await on(more); assert.deepEqual(r.touched, ['plain']);
-  const swept: string[] = []; const c = await browser.newContext();
-  const open = async () => { const pw = await c.newPage(); limitCalls(pw); await pw.route('http://app.test/**', async (q) => { const u = new URL(q.request().url()); if (u.pathname.startsWith('/did/')) swept.push(u.pathname.slice(5)); await q.fulfill({ contentType: 'text/html', body: `<!doctype html><body>${more}<script>const did=x=>fetch('/did/'+x)</script>` }); }); return { pw, watch: await Watch.attach(c, pw), close: () => pw.close() }; };
+  const swept: string[] = []; const c = await answerWithin('opening a window', 30_000, browser.newContext());
+  const open = async () => { const pw = await answerWithin('opening a tab', 30_000, c.newPage()); limitCalls(pw); await pw.route('http://app.test/**', async (q) => { const u = new URL(q.request().url()); if (u.pathname.startsWith('/did/')) swept.push(u.pathname.slice(5)); await q.fulfill({ contentType: 'text/html', body: `<!doctype html><body>${more}<script>const did=x=>fetch('/did/'+x)</script>` }); }); return { pw, watch: await Watch.attach(c, pw), close: async () => { await closed(pw.close()); } }; };
   try {
     await sweep({ open, url: 'http://app.test/', seed: 's' });
     const map = await mapFlows({ open, starts: ['http://app.test/'], seed: 's', maxMs: 30_000 });
@@ -123,5 +129,5 @@ test('a button is judged by every name it has, by every check, and what was left
     const p = await open(); await p.pw.goto('http://app.test/'); swept.length = 0;
     for (const b of await p.pw.locator('button').all()) await b.click({ timeout: 2_000 });
     await p.pw.waitForTimeout(200); assert.deepEqual(swept, ['plain']);
-  } finally { await c.close(); }
+  } finally { await closed(c.close()); }
 });
