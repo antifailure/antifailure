@@ -8,7 +8,8 @@ sidebar:
 A key committed to a repository works for anyone who can read the repository,
 and it keeps working after the line is deleted. Every run reads every file git
 tracks, whatever the change touched, and fails when it finds one. There is
-nothing to set up.
+nothing to set up. A key that was already in the code of a test is a warning in
+a pull request that does not touch it, because most of those are made up.
 
 The report names the kind of key, the file and the lines. It never shows the key.
 
@@ -47,6 +48,7 @@ policy:
   security:
     security.secret_exposure.in_repository: fail
     security.secret_exposure.private_key_in_test: warn
+    security.secret_exposure.in_untouched_test: warn
     security.secret_exposure.public_identifier: ignore
     security.secret_exposure.marked_as_test: warn
     security.secret_exposure.not_checked: warn
@@ -57,6 +59,12 @@ These are the defaults.
 - `in_repository` is a live key or a private key in any tracked file.
 - `private_key_in_test` is a private key in a test file. Most are made for the
   test, so it warns.
+- `in_untouched_test` is any other key in the code of a test that a pull request
+  into the default branch does not touch. Everywhere else such a key counts as
+  `in_repository`: on the main branch, in a merge queue, in settings such as YAML,
+  and when the change cannot be read. So does a Google service account key, which
+  names its account. Settings written as code, such as `environment.test.ts`,
+  count as code.
 - `public_identifier` is a live value the provider treats as public: a Stripe
   publishable key, a Twilio account identifier, or the key field of a Firebase
   app configuration.

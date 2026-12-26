@@ -30,6 +30,10 @@ func TestStartFailure_CleanupDoesNotHangOnDeadDaemon(t *testing.T) {
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]string{"Id": "c1"})
 		},
+		"PUT /containers/*": func(w http.ResponseWriter, _ *http.Request) {
+			// The pg_hba.conf that goes in between the create and the start.
+			w.WriteHeader(http.StatusOK)
+		},
 		"POST /containers/*/start": func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusInternalServerError)
 			w.Write([]byte(`{"message":"container start failed"}`))
@@ -97,4 +101,43 @@ waitResult:
 	case <-time.After(dockerutil.InterruptWait + 2*time.Second):
 		t.Fatal("startWithRetry did not return within the interrupt wait plus two seconds")
 	}
+}
+
+// A container that did not get its pg_hba.conf would follow the golden's, which
+// may let everybody in. It must never start, and it must not stay behind.
+func TestAContainerWithoutItsAccessRulesNeverStarts(t *testing.T) {
+	fd := fakes.NewFakeDocker(t, map[string]http.HandlerFunc{
+		"POST /containers/create*": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]string{"Id": "c1"})
+		},
+		"PUT /containers/*": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"message":"the copy failed"}`))
+		},
+		"POST /containers/c1/start": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		},
+		"DELETE /containers/test-db": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]string{"message": "No such container"})
+		},
+		"DELETE /containers/c1": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		},
+		"GET /images/*": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"Id": "sha256:fake-image-id", "Config": map[string]any{}})
+		},
+	}, fakes.BehaviorHang)
+	p, err := New(Options{Version: 17, Clock: clock.New()})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = p.Close() })
+
+	_, err = p.startWithRetry(context.Background(), "test-db", "postgres:17-alpine", map[string]string{}, nil, nil, 0)
+	require.ErrorContains(t, err, "the copy failed")
+	asked := strings.Join(fd.Requests(), "\n")
+	require.NotContains(t, asked, "/start")
+	require.Contains(t, asked, "DELETE /containers/c1")
 }

@@ -329,6 +329,9 @@ func runWorkflows(ctx context.Context, opts Options, res *Result) {
 		settle(res, opts, orFailure(err), "", "")
 		return
 	}
+	shared := *out
+	shared.Invariants = env.SharedInvariants(out.Invariants)
+	out = &shared
 	nativeOf(res, out)
 	projectWorkflows(res, opts, out)
 	settle(res, opts, err, workflowVerdict(out), workflowDetail(out))
@@ -359,7 +362,7 @@ func projectWorkflows(res *Result, opts Options, out *env.TestReport) {
 			Name:     inv.Name,
 			Measure:  "invariant",
 			Value:    VerdictPass,
-			Detail:   inv.Description,
+			Detail:   "the invariant holds",
 			Position: i,
 		}
 		switch {
@@ -368,7 +371,7 @@ func projectWorkflows(res *Result, opts Options, out *env.TestReport) {
 			v.Detail = "the invariant could not be evaluated: " + inv.Error
 		case inv.Violated():
 			v.Value = VerdictFail
-			v.Detail = "the invariant does not hold"
+			v.Detail = "the invariant does not hold. " + inv.Note
 		}
 		res.Thresholds = append(res.Thresholds, v)
 	}
@@ -392,7 +395,7 @@ func workflowVerdict(out *env.TestReport) string {
 		return VerdictFlaky
 	case out.Blocked > 0:
 		return VerdictBlocked
-	case out.Unverified > 0:
+	case out.Unverified > 0 || out.InvariantsBlocked() > 0:
 		return VerdictUnverified
 	}
 	return VerdictPass

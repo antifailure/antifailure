@@ -2,6 +2,7 @@ package env
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -335,8 +336,32 @@ func (o *Orchestrator) bringUpPreviousRelease(
 	prev := o.previousOrchestrator(in.envID, in.tree, in.manifest)
 
 	o.progress("branching " + in.golden + " for " + in.envID)
-	branch, _, err := o.guardedBranch(ctx, s, in.golden, in.envID, false, nil)
+	// Recorded like the environment's own branch, so that a check interrupted here
+	// leaves a record af down can remove the branch by (rollingDown).
+	var rec journal.Record
+	begunHere := false // the record is this call's own, and not one an earlier run left open
+	before := func(c context.Context) error {
+		if s.journal == nil {
+			return nil
+		}
+		earlier, e := o.mayHaveMadeBranch(c, s, in.envID)
+		begunHere = e == nil && !earlier
+		rec, e = s.journal.Intent(c, in.envID, s.dbProv.Name(), journal.KindDatabaseBranch, in.envID, nil)
+		return e
+	}
+	branch, _, err := o.guardedBranch(ctx, s, in.golden, in.envID, false, before)
+	if rec.ID != 0 && branch.ProviderRef != "" {
+		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		if cerr := s.journal.Commit(c, rec.ID, branch.ProviderRef); cerr != nil {
+			o.progress("the previous release's branch could not be recorded: " + o.opts.Redactor.String(cerr.Error()))
+		}
+		cancel()
+	}
 	if err != nil {
+		if rec.ID != 0 && begunHere && branch.ProviderRef == "" && refusedBeforeMaking(err) {
+			// Refused before anything was made, so no later teardown may look for it.
+			_ = s.journal.Compensated(context.WithoutCancel(ctx), rec.ID)
+		}
 		return nil, nil, err
 	}
 	torn := false
@@ -357,6 +382,8 @@ func (o *Orchestrator) bringUpPreviousRelease(
 		if derr := o.guardedDestroy(c, s, in.envID, branch.ProviderRef, func(c context.Context) error { return s.dbProv.Destroy(c, branch) }); derr != nil {
 			o.progress("the previous release's branch could not be removed: " +
 				o.opts.Redactor.String(derr.Error()))
+		} else if rec.ID != 0 {
+			_ = s.journal.Compensated(c, rec.ID)
 		}
 	}
 
@@ -866,13 +893,35 @@ func (o *Orchestrator) rollingDown(ctx context.Context, s *session, parent strin
 				td.Pending = append(td.Pending, rt.Pending...)
 			}
 		}
-		if err := o.destroyDatabase(ctx, s, envID); err != nil {
+		if err := o.destroyDatabase(ctx, s, envID); err == nil {
+			o.closeBranchRecords(ctx, s, envID)
+		} else if !errors.Is(err, errNoBranchMadeHere) {
 			td.Pending = append(td.Pending, provider.PendingResource{
 				Kind: "database", ID: envID, Reason: err.Error(),
 			})
 		}
 	}
 	o.pruneWorktree(parent)
+}
+
+// closeBranchRecords marks the branches this checkout recorded for envID as gone.
+// The journal replay does it for the environment under test and does not read
+// these children, and a record left open would let a later af down look through
+// the account for a branch that by then is another run's.
+func (o *Orchestrator) closeBranchRecords(ctx context.Context, s *session, envID string) {
+	if s.journal == nil {
+		return
+	}
+	records, err := s.journal.All(ctx, envID)
+	if err != nil {
+		return
+	}
+	for _, rec := range records {
+		if rec.Kind == journal.KindDatabaseBranch && rec.Provider == s.dbProv.Name() &&
+			rec.State != journal.StateCompensated {
+			_ = s.journal.Compensated(ctx, rec.ID)
+		}
+	}
 }
 
 // pruneWorktree removes the linked worktree the check checks the previous
