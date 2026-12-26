@@ -184,25 +184,25 @@ export type Reached = Pick<FlowState, 'start' | 'path' | 'place'> & Partial<Pick
  *  fields the map saw there. That is quicker, and what is offered only once, as
  *  "Skip for now" is, is not needed again. Otherwise it goes the way the map
  *  took, and where that cannot be gone any more the address is still good if it
- *  shows the same place under the same heading. */
+ *  comes to show the same place under the same heading. */
 export async function wayTo(pw: PWPage, state: Reached, seed: string, patience = 3_000, leave = 0): Promise<void> {
   const steps = state.path.slice(0, state.path.length - leave);
   const base = state.addressed && leave === 0 ? state : state.base;
   const screen = (pw.viewportSize()?.width ?? 1280) < 700 ? 'phone' : 'laptop';
   const rest = async (from: Reached) => { for (const a of steps.slice(from.path.length)) await step(pw, a, seed, patience); };
-  const byAddress = async (from: Reached): Promise<'the same' | 'alike' | 'other'> => {
+  const byAddress = async (from: Reached, ms = 1_500): Promise<'the same' | 'alike' | 'other'> => {
     await pw.goto(from.url!, { waitUntil: 'load', timeout: 30_000 }); await settle(pw, 6_000, 350);
     const same = (s: string | undefined) => (s ?? '').replace(/\d+/g, '#');
-    for (const until = Date.now() + 1_500; ;) {
+    for (const asked = Date.now(); ;) {
       const here = await look(pw);
       if (idOf(here) === from.id) return 'the same';
       const near = place(here) === from.place && same(here.title) === same(from.title);
       if (near && alike.get(from)?.has(screen)) return 'alike';
-      if (Date.now() > until) return near ? 'alike' : 'other';
+      if (Date.now() - asked > (near ? 1_500 : ms)) return near ? 'alike' : 'other';
       await pw.waitForTimeout(250);
     }
   };
-  let shows: 'the same' | 'alike' | 'other' = 'other';
+  let shows: 'the same' | 'alike' | 'other' | undefined;
   if (base?.url && base.path.length > 0 && base.path.length <= steps.length) {
     shows = await byAddress(base);
     if (shows === 'the same' || (shows === 'alike' && alike.get(base)?.has(screen))) return rest(base);
@@ -211,7 +211,9 @@ export async function wayTo(pw: PWPage, state: Reached, seed: string, patience =
     await pw.goto(state.start, { waitUntil: 'load', timeout: 30_000 }); await settle(pw, 6_000, 350);
     for (const a of steps) await step(pw, a, seed, patience);
   } catch (e) {
-    if (shows !== 'alike' || await byAddress(base!) === 'other') throw e;
+    // The address is the last way there is, and a busy application is slow to show
+    // what it leads to, so it gets the time that a second try gets.
+    if (!shows || await byAddress(base!, PATIENT) === 'other') throw e;
     alike.set(base!, (alike.get(base!) ?? new Set<string>()).add(screen));
     await rest(base!);
   }
