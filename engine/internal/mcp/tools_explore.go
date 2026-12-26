@@ -407,9 +407,8 @@ type workflowDoc struct {
 // select it. The count says how many rows broke it, which is what somebody
 // needs in order to go and look, and af invariants shows them.
 type invariantDoc struct {
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	Held        bool   `json:"held"`
+	Name string `json:"name"`
+	Held bool   `json:"held"`
 	// Violations is how many offending rows were returned, and RowsWithheld
 	// is always true when there were any, stated rather than implied so that
 	// a caller looking for them learns why they are absent.
@@ -578,15 +577,16 @@ func describeWorkflows(rep *env.TestReport) *workflowsDoc {
 			len(rep.Checks), maxCheckRowsReported))
 	}
 
-	for i, inv := range rep.Invariants {
+	invariants, omitted := rankedInvariants(rep.Invariants, maxInvariantsReported)
+	for i, inv := range invariants {
 		if i >= maxInvariantsReported {
 			doc.Notes = append(doc.Notes, fmt.Sprintf(
-				"%d invariants were asked and the first %d are shown.",
-				len(rep.Invariants), maxInvariantsReported))
+				"%d invariants are shown, broken rules first. %s",
+				maxInvariantsReported, omitted))
 			break
 		}
 		entry := invariantDoc{
-			Name: neutralize(inv.Name, 128), Description: neutralize(inv.Description, 300),
+			Name: neutralize(inv.Name, 128),
 			Held: inv.Held && inv.Error == "", More: inv.More,
 			Blocked: inv.Error != "",
 		}
@@ -600,7 +600,7 @@ func describeWorkflows(rep *env.TestReport) *workflowsDoc {
 				"Read it with af invariants."
 		}
 		if !entry.Held && !entry.Blocked {
-			entry.Violations = len(inv.Rows)
+			entry.Violations = report.RowCount(inv.Rows, inv.WithheldRows)
 			entry.RowsWithheld = true
 		}
 		doc.Invariants = append(doc.Invariants, entry)

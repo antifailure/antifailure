@@ -60,6 +60,9 @@ migrations are rehearsed against a throwaway branch of the golden, and what the
 environment reached for is summarised. Every finding is ranked by the manifest's
 policy block, which decides what fails the check and what is only reported.
 
+Reports written to a file leave out private rows returned by data checks.
+Run 'af ci -o json' on your own computer to see those rows.
+
 Load runs when the manifest enables it. A missing traffic source produces a
 read-only smoke from the literal safe routes, not a production benchmark.
 
@@ -663,8 +666,9 @@ func writeReport(e *Env, run report.Run, output, jsonOutput string) {
 		// Answered before a manifest was read, so there is no policy to name.
 		run.Conclusion = run.Conclude(report.Policy{})
 	}
-	body := run.Comment()
+	shared := run.ForSharing()
 	if output != "" {
+		body := run.Comment()
 		if err := os.WriteFile(output, []byte(body), 0o644); err != nil {
 			e.Out.Printf("  could not write the report to %s: %v\n", output, err)
 		}
@@ -675,7 +679,7 @@ func writeReport(e *Env, run report.Run, output, jsonOutput string) {
 		// whatever reads this looking at half a report, which is worse than
 		// looking at none: half a report decodes, and the counts it carries
 		// are wrong rather than absent.
-		if encoded, err := json.MarshalIndent(run, "", "  "); err != nil {
+		if encoded, err := json.MarshalIndent(shared, "", "  "); err != nil {
 			e.Out.Printf("  could not encode the report as JSON: %v\n", err)
 		} else if err := os.WriteFile(jsonOutput, append(encoded, '\n'), 0o644); err != nil {
 			e.Out.Printf("  could not write the report to %s: %v\n", jsonOutput, err)
@@ -685,9 +689,13 @@ func writeReport(e *Env, run report.Run, output, jsonOutput string) {
 	// result without anybody opening the log.
 	if summary := e.Getenv("GITHUB_STEP_SUMMARY"); summary != "" {
 		if f, err := os.OpenFile(summary, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o644); err == nil {
-			_, _ = f.WriteString(run.Markdown())
+			_, _ = f.WriteString(shared.Markdown())
 			_ = f.Close()
 		}
+	}
+	// A runner writes its terminal to the job log.
+	if sharedLog(e) {
+		run = shared
 	}
 	if e.Out.Format == FormatJSON {
 		_ = e.Out.JSON(run)

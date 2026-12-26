@@ -11869,7 +11869,29 @@ $ af invariants
 ` + "`" + "`" + "`" + `
 
 A violated invariant fails the run, and the pull request comment says so on its
-first line rather than reporting that every workflow passed.
+first line rather than reporting that every workflow passed. The comment
+gives a count or a lower bound. To see the rows, check out that commit and
+run ` + "`" + `af ci` + "`" + ` locally. To save the result in a private file, run
+` + "`" + `af ci -o json > local.json` + "`" + `. A new run may return different rows.
+
+With no rules, ` + "`" + `af invariants` + "`" + ` says there is nothing to check. Its JSON
+includes a reason in ` + "`" + `skipped` + "`" + ` and sets ` + "`" + `held` + "`" + ` to false.
+
+## What CI prints
+
+In CI, ` + "`" + `af invariants` + "`" + `, ` + "`" + `af test` + "`" + `, ` + "`" + `af ci` + "`" + ` and ` + "`" + `af chaos` + "`" + ` report rule names,
+results and counts. They leave out the descriptions, column names, rows
+and database messages. The report files always use that limit. In CI,
+` + "`" + `af explain` + "`" + ` also leaves out the statements and descriptions. Support
+bundles omit them even on a local machine.
+
+The engine treats any nonempty value of ` + "`" + `CI` + "`" + ` except ` + "`" + `0` + "`" + ` and ` + "`" + `false` + "`" + ` as
+CI. A nonempty value of any of the following also counts, even when
+` + "`" + `CI` + "`" + ` is unset or false.
+
+- ` + "`" + `GITHUB_ACTIONS` + "`" + `, ` + "`" + `GITLAB_CI` + "`" + `, ` + "`" + `BUILDKITE` + "`" + `, ` + "`" + `CIRCLECI` + "`" + `
+- ` + "`" + `TF_BUILD` + "`" + `, ` + "`" + `JENKINS_URL` + "`" + `, ` + "`" + `TEAMCITY_VERSION` + "`" + `, ` + "`" + `BITBUCKET_BUILD_NUMBER` + "`" + `
+- ` + "`" + `APPVEYOR` + "`" + `, ` + "`" + `DRONE` + "`" + `, ` + "`" + `CODEBUILD_BUILD_ID` + "`" + `
 
 ## Waiting for a background worker
 
@@ -11910,7 +11932,7 @@ Cancelling the run stops the polling. The invariant is reported as not run to
 completion. It is never reported as violated, because nothing was shown to be
 wrong.
 
-The report says what happened. A worker that finishes in time reads:
+The local terminal says what happened. A worker that finishes in time reads:
 
 ` + "`" + "`" + "`" + `
   invariants
@@ -19910,6 +19932,9 @@ migrations are rehearsed against a throwaway branch of the golden, and what the
 environment reached for is summarised. Every finding is ranked by the manifest's
 policy block, which decides what fails the check and what is only reported.
 
+Reports written to a file leave out private rows returned by data checks.
+Run 'af ci -o json' on your own computer to see those rows.
+
 Load runs when the manifest enables it. A missing traffic source produces a
 read-only smoke from the literal safe routes, not a production benchmark.
 
@@ -20302,9 +20327,11 @@ af eval run suite.json --candidate HEAD
 
 Show every setting in use, or look up an error code.
 
-Prints the value of every setting in antifailure.yaml, including the defaults
-you did not set. Give it an error code to see what the error means and what to
-do next.
+Shows the settings in antifailure.yaml, including defaults. In CI, it hides
+the description and SQL of each data check because other people can read
+the job log. Run 'af explain -o json' locally to see both.
+
+Give it an error code to see what the error means and what to do next.
 
 ` + "`" + "`" + "`" + `
 af explain [code]
@@ -20839,8 +20866,9 @@ them under invariants in antifailure.yaml.
 them on their own. Each query runs in a read-only transaction with its own time
 limit, so it cannot change data.
 
-If a query returns rows, the rows are printed and the command exits 8. If a
-query could not run, policy.unevaluated decides whether the command fails.
+If a query returns rows, the command exits 8. It prints the rows locally
+and gives the rule name and count in CI. If a query could not run,
+policy.unevaluated decides whether the command fails.
 
 ` + "`" + "`" + "`" + `
 af invariants [flags]
@@ -27867,7 +27895,7 @@ workflows.
 
 It never returns a secret. It shows variable names and where each value would
 come from. It also leaves out the text of ` + "`" + `migrate` + "`" + ` and ` + "`" + `seed` + "`" + ` commands,
-invariant SQL and ` + "`" + `oracle` + "`" + ` request bodies, and says which it left out.
+invariant SQL and descriptions and ` + "`" + `oracle` + "`" + ` request bodies, and says which it left out.
 
 ### ` + "`" + `plan_checks_for_change` + "`" + `
 
@@ -27918,9 +27946,11 @@ return no rows, such as orders with no customer. It catches a flow that looks
 fine on screen and saves bad data.
 
 Each query runs in a ` + "`" + `READ ONLY` + "`" + ` transaction, so it cannot write. The result says
-which invariant failed, how many rows came back and their column names. The rows
-are not returned, and neither is a database error, because it can quote a value.
-A person can see both with ` + "`" + `af invariants` + "`" + `.
+which invariant failed and how many rows came back, or a lower bound.
+It shows up to 60 results, with broken rules first, then unanswered rules,
+then those that held. It says how many results it left out.
+Run ` + "`" + `af invariants` + "`" + ` locally against the running environment to see the rows,
+column names and database messages.
 
 A project with no invariants gets ` + "`" + `INCONCLUSIVE` + "`" + `, because nothing was checked.
 
@@ -28183,7 +28213,7 @@ word the server does not know is reported as blocked, never as a pass.
 No tool returns a value from the database, even though the data is masked.
 
 - ` + "`" + `inspect_data_masking` + "`" + ` says whether a value changed and how long it was.
-- ` + "`" + `check_data_invariants` + "`" + ` returns a count and column names.
+- ` + "`" + `check_data_invariants` + "`" + ` returns the rule name and a count.
 - ` + "`" + `compare_with_previous_release` + "`" + ` says which request and field differed.
 
 Each result says when it left something out. A person can see the values with the
@@ -29540,7 +29570,7 @@ Related: [masking](/docs/concepts/masking), [verification](/docs/concepts/verifi
 `,
 	"security/data-boundary.md": `---
 title: The trust boundary
-description: What the engine sends a control plane, field by field, what never leaves the machine at all, and the five places the boundary is thinner than the marketing says.
+description: What the engine sends a control plane, field by field, what never leaves the machine at all, and the four places the boundary is thinner than the marketing says.
 sidebar:
   order: 2
 ---
@@ -29550,7 +29580,7 @@ and a control plane receives evidence rather than records. This page is the
 code behind that claim, written so a reviewer can check it instead of accepting
 it. Every assertion names the file it came from.
 
-It holds on the paths that matter most and it does not hold everywhere. Five
+It holds on the paths that matter most and it does not hold everywhere. Four
 places carry more than the word evidence suggests, and they are named in
 [Where the claim is thinner than it sounds](#where-the-claim-is-thinner-than-it-sounds)
 rather than left for a reviewer to find.
@@ -29626,7 +29656,7 @@ detail behind a row.
 | Build output | Yes | ` + "`" + `engine/internal/build/docker.go` + "`" + ` |
 | Route paths | Yes | ` + "`" + `engine/internal/workload/result.go` + "`" + ` |
 | The reproduce command | Yes | ` + "`" + `engine/internal/workload/result.go` + "`" + ` |
-| Twin database rows | Yes, five | ` + "`" + `engine/internal/report/report.go` + "`" + ` |
+| Rows returned by an invariant | Local only | ` + "`" + `engine/internal/report/report.go` + "`" + ` |
 | Unmasked production values | Possible | ` + "`" + `engine/internal/masking/unknowntext.go` + "`" + ` |
 | Twin page text | Opt in | ` + "`" + `runner/src/model.ts` + "`" + ` |
 | Traces | Opt in | ` + "`" + `engine/internal/telemetry/otel.go` + "`" + ` |
@@ -29808,8 +29838,19 @@ and the duration, and keeps none of the rest. It does store the Markdown,
 truncated, on the generation row, and it publishes it as a check run and a
 comment on your pull request.
 
-That Markdown is the one place records cross. See
-[Where the claim is thinner than it sounds](#where-the-claim-is-thinner-than-it-sounds).
+For a data rule, the report gives the name and the result. If a query
+returns rows, it gives the count or a lower bound. The engine keeps up to
+five rows locally. It leaves the rows, descriptions, column names and database messages
+out of both report files, the job summary and the result a coding agent
+receives. A query that could not run still carries a message from the
+engine, so the control plane can tell it apart from a broken rule.
+The [CI markers](/docs/guides/invariants#what-ci-prints) also turn on these limits for job logs.
+
+To see the rows, check out the commit and run ` + "`" + `af ci` + "`" + ` locally. To save
+the local result, run ` + "`" + `af ci -o json > local.json` + "`" + ` instead. Keep that file
+private. A new run can see different data. Earlier engines could send
+rows in both files. Updating the control plane alone does not change
+what an older engine sends or remove earlier comments.
 
 ## Redaction is a credential control, not a privacy control
 
@@ -29987,30 +30028,7 @@ tracing API.
 
 ## Where the claim is thinner than it sounds
 
-Five things, stated because a reviewer will find them. The last one is a current
-limitation of the product rather than a property of the boundary, and it is here
-because it changes what the first one can carry.
-
-**Rows from the twin reach the control plane.** An invariant holds when its
-statement returns no rows, so the rows are the evidence, and
-` + "`" + `engine/internal/invariant/invariant.go` + "`" + ` keeps up to five of them.
-` + "`" + `engine/internal/report/report.go` + "`" + ` renders them as a Markdown table in the check
-comment, and ` + "`" + `web/apps/api/src/github/lifecycle.ts` + "`" + ` stores that Markdown on the
-generation row. The JSON alongside it is read for counts and dropped, so the
-rows persist in the comment and only there.
-
-Those rows come from the branch and not from production, and the branch is
-masked, which is the whole reason a golden is scanned before it may be branched.
-They are still row values, so "evidence, not records" is not an accurate
-description of this path.
-
-Read this together with
-[masking and its check are not equals](#masking-and-its-check-are-not-equals),
-because the two compound. A column that still holds its real value, one of the
-five kinds listed there, is in the branch as it was, so a statement that selects
-it puts a real production value into the comment. That is the one place in this system where a production
-value can leave the customer boundary, and it takes a violated invariant that
-selects such a column to get there.
+Four limits matter when you decide which data to use in a run.
 
 **Schema is not a secret in this design.** Table names, column names and row
 counts cross on ordinary masking events. For most buyers that is uninteresting.
