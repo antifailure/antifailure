@@ -85,7 +85,7 @@ func TestASecretDividedAnywhereIsNotKept(t *testing.T) {
 					}
 					entries = append(entries, "TypeError: x is not a function\n")
 					d := &dockerLog{in: running("s", "worker"), entries: entries}
-					w := Watch(d, "env", func() time.Time { return t0 }, red)
+					w := Watch(d, "env", func() time.Time { return t0 }, red.String)
 					w.Look(context.Background(), Repeated)
 					if later {
 						// A look that ends in the middle of the line.

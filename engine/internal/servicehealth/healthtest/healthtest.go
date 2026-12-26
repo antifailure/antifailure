@@ -74,7 +74,7 @@ func Run(t *testing.T, rt provider.Runtime, envID, image string, after time.Dura
 	})
 	require.NoError(t, err)
 
-	w := servicehealth.Watch(src, envID, time.Now, red)
+	w := servicehealth.Watch(src, envID, time.Now, red.String)
 	w.Look(ctx, servicehealth.Repeated)
 	require.Empty(t, w.Reading().Events, "the services failed before the first look")
 

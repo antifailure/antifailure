@@ -31,8 +31,8 @@ func (h *heldBaseline) BaselineTwin(ctx context.Context, opts env.BaselineTwinOp
 }
 
 // serviceFindings is what became of the services, compared with the base when
-// there was one. The lines are the application's own, so they are redacted
-// again here and written out as text.
+// there was one. The orchestrator has cleaned the lines, and they are redacted
+// again here because the command knows values of its own.
 func (h *heldBaseline) serviceFindings(
 	e *Env, run *report.Run, seen servicehealth.Reading, gate report.Policy,
 ) []report.Finding {

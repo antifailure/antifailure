@@ -42,17 +42,17 @@ func Plain(line string) string {
 	}, line)
 }
 
-// Lines redacts one log that arrives line by line. A Redactor sees one line at a
-// time and a private key is many, so this remembers that it is inside one.
+// Lines cleans one log that arrives line by line. What cleans it sees one line at
+// a time and a private key is many, so this remembers that it is inside one.
 //
 // It is for one reader of one log and is not safe for concurrent use.
 type Lines struct {
-	r     *Redactor
+	clean func(string) string
 	inKey bool
 }
 
-// Lines starts at the beginning of a log.
-func (r *Redactor) Lines() *Lines { return &Lines{r: r} }
+// NewLines starts at the beginning of a log. clean hides the secrets in one line.
+func NewLines(clean func(string) string) *Lines { return &Lines{clean: clean} }
 
 // Next returns the line as it may be kept. lastWasKey says that the log began in
 // the middle of a key that ends here, so the line before this one, which looked
@@ -84,7 +84,7 @@ func (l *Lines) Next(line string) (text string, lastWasKey bool) {
 			return KeyMarker, false
 		}
 	}
-	return kept + l.r.String(PrivateKeys(line)), lastWasKey
+	return kept + l.clean(PrivateKeys(line)), lastWasKey
 }
 
 func lastIndex(re *regexp.Regexp, s string) int {

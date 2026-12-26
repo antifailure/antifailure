@@ -86,7 +86,7 @@ func restarted(service, kind string, code, times int, when float64) provider.Ser
 func story(t *testing.T, after provider.ServiceInstance, lines ...logLine) Reading {
 	t.Helper()
 	f := newFake(running(after.Service, after.Kind))
-	w := Watch(f, "env", f.now, redact.New())
+	w := Watch(f, "env", f.now, redact.New().String)
 	w.Look(context.Background(), Repeated)
 	f.clock, f.in = 30, []provider.ServiceInstance{after}
 	f.logs[after.ID] = lines
@@ -136,7 +136,7 @@ func TestTheOrderThingsHappenIn(t *testing.T) {
 	t.Run("ended before anybody looked", func(t *testing.T) {
 		f := newFake(ended("s", "worker", 1, 1))
 		f.logs["s"] = []logLine{{0.5, "no queue"}}
-		w := Watch(f, "env", f.now, redact.New())
+		w := Watch(f, "env", f.now, redact.New().String)
 		w.Look(ctx, Repeated)
 		w.Look(ctx, Repeated)
 		r := w.Reading()
@@ -145,7 +145,7 @@ func TestTheOrderThingsHappenIn(t *testing.T) {
 	})
 	t.Run("restarted while the environment came up", func(t *testing.T) {
 		f := newFake(restarted("s", "worker", 1, 3, 1))
-		w := Watch(f, "env", f.now, redact.New())
+		w := Watch(f, "env", f.now, redact.New().String)
 		w.Look(ctx, Repeated)
 		w.Look(ctx, Repeated)
 		require.Empty(t, w.Reading().Events)
@@ -156,7 +156,7 @@ func TestTheOrderThingsHappenIn(t *testing.T) {
 	t.Run("what it wrote before the start is not judged", func(t *testing.T) {
 		f := newFake(running("s", "web"))
 		f.logs["s"] = []logLine{{1, "[FATAL] warming up"}, {2, "panic: early"}}
-		w := Watch(f, "env", f.now, redact.New())
+		w := Watch(f, "env", f.now, redact.New().String)
 		w.Look(ctx, Repeated)
 		f.logs["s"] = append(f.logs["s"], logLine{3, "goroutine 1 [running]:"})
 		w.Look(ctx, Repeated)
@@ -168,7 +168,7 @@ func TestTheOrderThingsHappenIn(t *testing.T) {
 	})
 	t.Run("a crash and its trace on two sides of a look", func(t *testing.T) {
 		f := newFake(running("s", "web"))
-		w := Watch(f, "env", f.now, redact.New())
+		w := Watch(f, "env", f.now, redact.New().String)
 		w.Look(ctx, Repeated)
 		f.logs["s"] = []logLine{{1, "panic: late"}}
 		w.Look(ctx, Repeated)
@@ -178,7 +178,7 @@ func TestTheOrderThingsHappenIn(t *testing.T) {
 	})
 	t.Run("the run before a restart is read for its last lines", func(t *testing.T) {
 		f := newFake(running("s", "worker"))
-		w := Watch(f, "env", f.now, redact.New())
+		w := Watch(f, "env", f.now, redact.New().String)
 		w.Look(ctx, Repeated)
 		f.in = []provider.ServiceInstance{restarted("s", "worker", 2, 1, 5)}
 		f.previous["s"] = []logLine{{4.9, "panic: gone"}, {4.95, "goroutine 1 [running]:"}}
@@ -192,7 +192,7 @@ func TestTheOrderThingsHappenIn(t *testing.T) {
 	})
 	t.Run("seen after it ended and before it was started again", func(t *testing.T) {
 		f := newFake(running("s", "worker"))
-		w := Watch(f, "env", f.now, redact.New())
+		w := Watch(f, "env", f.now, redact.New().String)
 		w.Look(ctx, Repeated)
 		f.in = []provider.ServiceInstance{ended("s", "worker", 1, 5)}
 		w.Look(ctx, Repeated)
@@ -221,7 +221,7 @@ func TestWhatCouldNotBeReadIsSaid(t *testing.T) {
 	ctx := context.Background()
 	f := newFake(running("a", "web"), running("b", "worker"))
 	f.logErr["a"] = errors.New("gone")
-	w := Watch(f, "env", f.now, redact.New())
+	w := Watch(f, "env", f.now, redact.New().String)
 	w.Look(ctx, Repeated)
 	f.in[1] = ended("b", "worker", 1, 5)
 	w.Look(ctx, Repeated)
@@ -233,7 +233,7 @@ func TestWhatCouldNotBeReadIsSaid(t *testing.T) {
 
 	broken := newFake()
 	broken.listErr = errors.New("no daemon")
-	w = Watch(broken, "env", broken.now, redact.New())
+	w = Watch(broken, "env", broken.now, redact.New().String)
 	w.Look(ctx, Repeated)
 	require.Contains(t, w.Reading().Unread[0].Why, "no daemon")
 	broken.listErr, broken.in = nil, []provider.ServiceInstance{restarted("s", "worker", 1, 4, 1)}
@@ -243,7 +243,7 @@ func TestWhatCouldNotBeReadIsSaid(t *testing.T) {
 
 func TestAHugeLogIsCutAndReadOn(t *testing.T) {
 	f := newFake(running("s", "web"))
-	w := Watch(f, "env", f.now, redact.New())
+	w := Watch(f, "env", f.now, redact.New().String)
 	w.limit = 1 << 20
 	w.Look(context.Background(), Repeated)
 	big := strings.Repeat("x", 1<<18)
@@ -366,7 +366,7 @@ func TestTheReportStaysShort(t *testing.T) {
 func TestAKilledServiceThatIsReplacedIsNothing(t *testing.T) {
 	ctx := context.Background()
 	f := newFake(running("s", "worker"))
-	w := Watch(f, "env", f.now, redact.New())
+	w := Watch(f, "env", f.now, redact.New().String)
 	w.Look(ctx, Repeated)
 	f.in = []provider.ServiceInstance{ended("s", "worker", 137, 5)}
 	w.Look(ctx, Repeated)
@@ -392,7 +392,7 @@ func TestAKilledServiceThatIsReplacedIsNothing(t *testing.T) {
 func TestAnEndWithoutItsLogIsComparedByWhatIsKnown(t *testing.T) {
 	gone := func(code int) Reading {
 		f := newFake(running("s", "worker"))
-		w := Watch(f, "env", f.now, redact.New())
+		w := Watch(f, "env", f.now, redact.New().String)
 		w.Look(context.Background(), Repeated)
 		f.clock, f.in = 30, []provider.ServiceInstance{ended("s", "worker", code, 5)}
 		f.logErr["s"] = provider.ErrRunGone
@@ -458,7 +458,7 @@ func TestAnEndIsBlamedOnlyWhereTheBaseWasAsked(t *testing.T) {
 func TestACopyThatIsGoneIsSaid(t *testing.T) {
 	ctx := context.Background()
 	f := newFake(running("s", "web"))
-	w := Watch(f, "env", f.now, redact.New())
+	w := Watch(f, "env", f.now, redact.New().String)
 	w.Look(ctx, Repeated)
 	other := running("s", "web")
 	other.ID = "s2"
@@ -580,7 +580,7 @@ func TestNoSecretIsKept(t *testing.T) {
 			require.True(t, red.Register(secret))
 			require.True(t, red.Register(three))
 			f := newFake(running("s", "worker"))
-			w := Watch(f, "env", f.now, red)
+			w := Watch(f, "env", f.now, red.String)
 			w.Look(context.Background(), Repeated)
 			lines := []logLine{{1, "started"}}
 			for i, l := range c.lines {

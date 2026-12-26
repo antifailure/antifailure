@@ -13,6 +13,7 @@ import (
 // ServiceWatch follows this environment's services until Close.
 type ServiceWatch struct {
 	*servicehealth.Watcher
+	clean func(string) string
 	close func()
 }
 
@@ -27,9 +28,34 @@ func (o *Orchestrator) WatchServices(ctx context.Context) *ServiceWatch {
 	if err != nil {
 		src = unwatchable{err: err}
 	}
-	w := &ServiceWatch{Watcher: servicehealth.Watch(src, o.envID, time.Now, o.opts.Redactor), close: closeRuntime}
+	return o.watchThrough(ctx, src, closeRuntime)
+}
+
+// watchThrough learns the values the manifest names before the first line is
+// read. The command may not have started the services itself, and a service can
+// print one and die before anything else in the run asks for them.
+func (o *Orchestrator) watchThrough(ctx context.Context, src provider.ServiceWatcher, closeRuntime func()) *ServiceWatch {
+	o.learnSecrets(ctx, nil)
+	w := &ServiceWatch{
+		Watcher: servicehealth.Watch(src, o.envID, time.Now, o.hide), clean: o.hide, close: closeRuntime,
+	}
 	w.Look(ctx, servicehealth.Repeated)
 	return w
+}
+
+// Reading is what became of the services. It is cleaned once more, because the
+// run learns values after a line was read, such as the password of a test user.
+func (w *ServiceWatch) Reading() servicehealth.Reading {
+	r := w.Watcher.Reading()
+	for i := range r.Events {
+		for j, line := range r.Events[i].Lines {
+			r.Events[i].Lines[j] = w.clean(line)
+		}
+	}
+	for i := range r.Unread {
+		r.Unread[i].Why = w.clean(r.Unread[i].Why)
+	}
+	return r
 }
 
 func (o *Orchestrator) serviceWatcher(ctx context.Context) (provider.ServiceWatcher, func(), error) {

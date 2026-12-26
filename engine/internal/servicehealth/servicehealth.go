@@ -108,7 +108,7 @@ type Watcher struct {
 	src    provider.ServiceWatcher
 	envID  string
 	now    func() time.Time
-	red    *redact.Redactor
+	clean  func(string) string
 	begun  time.Time
 	limit  int
 	tracks map[string]*track
@@ -156,10 +156,10 @@ type logged struct {
 }
 
 // Watch prepares a watcher. Nothing is read before the first Look. Every line is
-// redacted by red before any of it is kept.
-func Watch(src provider.ServiceWatcher, envID string, now func() time.Time, red *redact.Redactor) *Watcher {
+// cleaned by clean before it is cut and before any of it is kept.
+func Watch(src provider.ServiceWatcher, envID string, now func() time.Time, clean func(string) string) *Watcher {
 	return &Watcher{
-		src: src, envID: envID, now: now, red: red, limit: logLimit,
+		src: src, envID: envID, now: now, clean: clean, limit: logLimit,
 		tracks: map[string]*track{}, unread: map[unreadKey]bool{}, most: map[string]int{},
 		running: map[string]int{}, index: map[eventKey]int{}, kinds: map[string]int{},
 	}
@@ -234,7 +234,7 @@ func (w *Watcher) Look(ctx context.Context, part Part) {
 func (w *Watcher) follow(ctx context.Context, in provider.ServiceInstance, first bool, part Part) {
 	t, known := w.tracks[in.ID]
 	if !known {
-		t = &track{service: in.Service, lines: w.red.Lines(), last: -1}
+		t = &track{service: in.Service, lines: redact.NewLines(w.clean), last: -1}
 		w.tracks[in.ID] = t
 	}
 	t.alive = in.Running
@@ -261,7 +261,7 @@ func (w *Watcher) follow(ctx context.Context, in provider.ServiceInstance, first
 		w.end(in, t, again, told, part)
 	}
 	if restarted {
-		t.scan, t.lines, t.tail = scanner{}, w.red.Lines(), nil
+		t.scan, t.lines, t.tail = scanner{}, redact.NewLines(w.clean), nil
 		w.read(ctx, in, t, false, first, part)
 	}
 }
@@ -433,7 +433,7 @@ func (w *Watcher) note(u Unread) {
 	k := unreadKey{u.Service, u.InPart}
 	if !w.unread[k] {
 		w.unread[k] = true
-		u.Why = w.red.String(u.Why)
+		u.Why = w.clean(u.Why)
 		w.seen.Unread = append(w.seen.Unread, u)
 	}
 }

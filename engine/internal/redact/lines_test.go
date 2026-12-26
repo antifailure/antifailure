@@ -25,7 +25,7 @@ func TestPrivateKeys(t *testing.T) {
 }
 
 func TestLines_AKeyOnOneLineEndsThere(t *testing.T) {
-	l := redact.New().Lines()
+	l := redact.NewLines(redact.New().String)
 	got, _ := l.Next(`{"key":"-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n","at":1}`)
 	require.NotContains(t, got, "abc")
 	next, _ := l.Next("ordinary")
@@ -40,7 +40,7 @@ func TestLines_AKeyOnOneLineEndsThere(t *testing.T) {
 // A digest is as long as a line of a key and is not one.
 func TestLines_ADigestIsNotAKey(t *testing.T) {
 	line := "pulled sha256 " + strings.Repeat("0a1b2c3d", 8)
-	got, _ := redact.New().Lines().Next(line)
+	got, _ := redact.NewLines(redact.New().String).Next(line)
 	require.Equal(t, line, got)
 }
 
@@ -49,14 +49,14 @@ func TestRegister_AValueIsFoundInALineThatWasMadePlain(t *testing.T) {
 	require.True(t, r.Register("left-half\tright-half"))
 	require.True(t, r.Register("one line of it\tand more\nsecond line of\u200b it here"))
 	for _, line := range []string{"x left-half\tright-half", "x one line of it\tand more", "x second line of\u200b it here"} {
-		got, _ := r.Lines().Next(line)
+		got, _ := redact.NewLines(r.String).Next(line)
 		require.Equal(t, "x "+redact.Marker, got)
 	}
 }
 
 func TestLines_TextBesideAKeyThatEndsIsDropped(t *testing.T) {
 	const begin, end = "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----"
-	l := redact.New().Lines()
+	l := redact.NewLines(redact.New().String)
 	_, _ = l.Next(begin)
 	got, orphan := l.Next("c2hvcnQ=" + end + begin)
 	require.Equal(t, redact.KeyMarker+redact.KeyMarker, got)
@@ -66,6 +66,6 @@ func TestLines_TextBesideAKeyThatEndsIsDropped(t *testing.T) {
 	got, _ = l.Next(end + " and on")
 	require.Equal(t, redact.KeyMarker+" and on", got)
 
-	_, orphan = redact.New().Lines().Next("c2hvcnQ=" + end + begin)
+	_, orphan = redact.NewLines(redact.New().String).Next("c2hvcnQ=" + end + begin)
 	require.True(t, orphan, "the line before belonged to the first key")
 }

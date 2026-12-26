@@ -68,6 +68,11 @@ const (
 		"printf 'content-type: text/plain\\r\\n\\r\\nsign in first\\n'\n"
 	probesIt = "security:\n  access:\n    objects:\n      - {route: '/cgi-bin/account/{id}', id: '1', owner: {tenant: other, user: ann}, " +
 		"object_class: another customer's account, canary: af-canary-ann-4711}\n"
+	// Its last line is a key too short for the redactor. It sleeps because a service
+	// that is dead before the copy is up stops the run, and nothing is watched then.
+	pinKey     = "8k2qz1"
+	printsKey  = "sleep 2; echo 'Error: no queue'; echo \"$QUEUE_PIN\"; exit 1\n"
+	declaresIt = "    env: [{name: QUEUE_PIN}]\n"
 	otherDeath = "sleep 2; echo 'could not read the orders table'; exit 1\n"
 )
 
@@ -97,7 +102,12 @@ func TestCI_ACrashNobodyLookedAtIsAFinding(t *testing.T) {
 		var out syncBuffer
 		code := cli.Execute(ctx, args, cli.Options{
 			Stdout: &out, Stderr: &out, Stdin: strings.NewReader(""),
-			Getenv: os.Getenv, Clock: clock.New(), WorkDir: dir,
+			Getenv: func(name string) string {
+				if name == "QUEUE_PIN" {
+					return pinKey
+				}
+				return os.Getenv(name)
+			}, Clock: clock.New(), WorkDir: dir,
 		})
 		return code, out.String()
 	}
@@ -124,6 +134,8 @@ func TestCI_ACrashNobodyLookedAtIsAFinding(t *testing.T) {
 		// there is nothing to compare with.
 		manifest string
 		noBase   bool
+		// workerNeeds is added to the worker in the manifest.
+		workerNeeds string
 		// account and baseAccount answer the access probe. Empty is healthy.
 		account, baseAccount string
 	}{
@@ -152,6 +164,9 @@ func TestCI_ACrashNobodyLookedAtIsAFinding(t *testing.T) {
 			orders: healthyOrders, worker: healthyWorker, account: panicAccount, baseAccount: panicAccount, extra: "# a comment\n",
 			manifest: probesIt, code: 0,
 			rule: "service.logged_crash", level: "warn", says: "as it does on the base branch"},
+		{name: "a worker that prints its key and dies", baseWorker: healthyWorker,
+			orders: healthyOrders, worker: printsKey, workerNeeds: declaresIt, code: 8,
+			rule: "service.crashed", level: "fail", says: "It wrote: Error: no queue / [redacted]", answer: notReady},
 		{name: "a worker that crashed and now finishes", baseWorker: dyingWorker,
 			orders: healthyOrders, worker: "sleep 2; exit 0\n", code: 0},
 		{name: "a change that crashes nothing", baseWorker: healthyWorker,
@@ -169,7 +184,7 @@ func TestCI_ACrashNobodyLookedAtIsAFinding(t *testing.T) {
 				require.NoError(t, err, string(out))
 			}
 			git("init", "-q", "-b", "main")
-			write("antifailure.yaml", crashManifest+c.manifest)
+			write("antifailure.yaml", strings.Replace(crashManifest, "terminal_workflows:", c.workerNeeds+"terminal_workflows:", 1)+c.manifest)
 			write("Dockerfile", crashDockerfile)
 			write("orders", healthyOrders)
 			write("worker.sh", c.baseWorker)
@@ -191,6 +206,7 @@ func TestCI_ACrashNobodyLookedAtIsAFinding(t *testing.T) {
 			var rep crashReport
 			require.NoError(t, json.Unmarshal(raw, &rep))
 
+			require.NotContains(t, string(raw)+out, pinKey, "not in the report, the output or the comment")
 			var rules []string
 			for _, f := range rep.Findings {
 				if !strings.HasPrefix(f.Rule, "service.") {
