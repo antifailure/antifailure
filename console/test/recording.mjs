@@ -137,6 +137,10 @@ async function main() {
     }
     const plain = (await open(`/runs?run=${RUN}`, (v) => v.text.includes("acme/shop"))).seen;
     expect(!plain.text.includes("Recording\n") && plain.video === null, "a run opened without a file shows a player");
+    expect(/expires in \d+d/.test(plain.text), "the list does not say when a recording expires");
+    answers["runs.artifacts"] = [];
+    const empty = (await open(`/runs?run=${RUN}`, (v) => v.text.includes("No artifacts"))).seen;
+    expect(empty.text.includes("when it is full"), "a run with no recordings does not say that storage may be full");
   } finally {
     await browser.close();
   }

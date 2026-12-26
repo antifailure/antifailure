@@ -98,10 +98,8 @@ func TestWhenThereIsNoRoomSmallerFilesAreStillSent(t *testing.T) {
 	require.Equal(t, []string{"Long video", "Short video", "Long screenshot", "Short screenshot"}, sentKinds(cp))
 	require.Empty(t, run.report.Results[0].Watch)
 	require.NotEmpty(t, run.report.Results[1].Watch)
-	require.Contains(t, notes, "3 stayed on this machine")
-	// The report knows this sentence by its first words, as one that says nothing
-	// about the change. Another wording would keep the run from being ready to merge.
-	require.Equal(t, 1, strings.Count("\n"+notes, "\nthe remaining recordings were not uploaded: "), notes)
+	require.Equal(t, 1, strings.Count(notes, "is full"), notes)
+	require.Contains(t, "\n"+notes, "\nthe storage for recordings is full, so 3 of 6 stayed on the machine that ran this: refused: quota")
 }
 
 func TestAForkSendsNothing(t *testing.T) {

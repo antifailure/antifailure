@@ -181,7 +181,7 @@ func (o *Orchestrator) uploadEvidence(
 				// About this file's size as much as about the organization: a
 				// smaller one may still fit, and the ones that matter most came
 				// first.
-				tooBig, full = f.size, finalRefusal(refused)
+				tooBig, full = f.size, refused.Message
 				left++
 				continue
 			}
@@ -208,7 +208,8 @@ func (o *Orchestrator) uploadEvidence(
 	}
 
 	if left > 0 {
-		notes = append(notes, fmt.Sprintf("%s. %d stayed on this machine", strings.TrimRight(o.opts.Redactor.String(full), ". "), left))
+		notes = append(notes, fmt.Sprintf("the storage for recordings is full, so %d of %d stayed on the machine that ran this: %s",
+			left, len(files), o.opts.Redactor.String(full)))
 	}
 	if sent > 0 {
 		// The artifact.stored events are the timeline's record of the uploads,
@@ -269,8 +270,6 @@ func finalRefusal(r *controlplane.ArtifactRefused) string {
 	case controlplane.ArtifactUploadsDisabled:
 		return "the run's recordings stayed on this machine: this organization has not turned on " +
 			"artifact storage. An administrator can turn it on in the console under Settings, Artifacts"
-	case controlplane.ArtifactQuota:
-		return "the remaining recordings were not uploaded: " + r.Message
 	default:
 		return "the run's recordings were not uploaded: " + r.Message
 	}

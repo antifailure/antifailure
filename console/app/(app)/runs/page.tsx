@@ -295,8 +295,9 @@ function Detail({ runId, moment = null, onClose }: { runId: string; moment?: Mom
           {(rows) =>
             rows.length === 0 ? (
               <Empty title="No artifacts">
-                Nothing was stored for this run. Recordings stay on the machine that ran it
-                unless an admin turns on artifact storage in Settings.
+                Nothing was stored for this run. Recordings stay on the machine that ran it when
+                artifact storage is off in Settings, when it is full, and for a pull request from
+                a fork.
               </Empty>
             ) : (
               <TableWrap>
@@ -334,7 +335,7 @@ function Detail({ runId, moment = null, onClose }: { runId: string; moment?: Mom
                             </Badge>
                             {a.retained && a.expires_at ? (
                               <span className="ml-2 text-[12px] text-dim">
-                                until <When value={a.expires_at} />
+                                expires <When value={a.expires_at} />
                               </span>
                             ) : null}
                           </Td>
