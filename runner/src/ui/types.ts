@@ -106,6 +106,11 @@ export interface UIFinding extends UIObservation {
 export interface UIJobDoc {
   readonly seed: string;
   readonly startPaths?: readonly string[];
+  /** workflowStarts are the addresses the project's workflows start from. They are
+   *  asked when the first address is missing and leads nowhere. */
+  readonly workflowStarts?: readonly string[];
+  /** home says that "/" was a page before the change, and the change took its file away. */
+  readonly home?: boolean;
   readonly persona?: string;
   /** changed are the routes the change under review touches. They are looked at
    *  first and the walks begin there. Absent means nobody said. */
@@ -141,5 +146,8 @@ export interface UIReport {
   /** walks says how far past the map the run went before its budget ended. */
   readonly walks: { readonly taken: number; readonly longest: number; readonly unseen: number; readonly ended: string };
   readonly missing: readonly string[];
+  /** homeMissing is the status "/" answers with when it is missing and nothing says that a
+   *  page belongs there. The engine knows whether there is a change that could have. */
+  readonly homeMissing?: number;
   readonly durationMs: number;
 }

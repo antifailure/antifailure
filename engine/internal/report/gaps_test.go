@@ -136,7 +136,7 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"The pages of site were not opened: every changed file belongs elsewhere or is in no image.", "../uiinspect/apps.go", `"every changed file belongs elsewhere or is in no image"`},
 		{"The pages of site were not opened: no page of it could be listed, and its address answers with data.", "../uiinspect/apps.go", `"no page of it could be listed, and its address answers with data"`},
 		{"The pages of site were not opened: no page of it was found in the code.", "../env/ui_apps.go", "The pages of %s were not opened: %s."},
-		{"Interface: / answers with application/json rather than a page, so there is no interface to inspect.", "../../../runner/src/ui/inspect.ts", "rather than a page, so there is no interface to inspect."},
+		{"Interface: / answers with application/json rather than a page, so there is no interface to inspect.", "../../../runner/src/ui/start.ts", "rather than a page, so there is no interface to inspect."},
 		{"personalities: 4 built in used across the run", "../env/test.go", "personalities: %d built in used"},
 		{"load ran at the same time as the agents, so its latency", "../cli/ciload.go", "load ran at the same time as the agents, "},
 		{"a model invented 2 responses outside any workflow's run, for x", "../env/test.go", "a model invented %d responses outside any workflow's run"},

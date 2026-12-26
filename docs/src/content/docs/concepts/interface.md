@@ -43,6 +43,14 @@ answer that is data says that it has no pages. The first web service is never le
 this. A persona signs in to another service than the first only when its `sign_in_path`
 is a page there. Each service opened has the full `ui.duration`.
 
+**It leaves an application without pages alone.** When the start page is missing, it
+goes to the addresses your workflows start from, and then to a page found in your code.
+If none of them is a page and the addresses answer with data, there is no interface to
+inspect. A missing start page is a defect when a workflow starts there,
+or when your Next.js code has a page there or had one before the change. In another
+framework the report warns when the change takes away a route for `/`, or deletes, moves
+or edits a template. A home page lost in another way, such as a setting, is not seen.
+
 **It maps every flow.** A state is a place somebody can stand: a page, an open
 dialog, a chosen tab, the third step of a form. Every control in every state is
 used once, and forms are really submitted, both filled in and empty. Orders 17

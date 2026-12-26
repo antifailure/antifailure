@@ -26,6 +26,7 @@ import { habits } from './habits.ts';
 import { looks, preview } from './looks.ts';
 import { onPhones, use } from './use.ts';
 import { UI_KINDS, type Condition, type OpenOptions, type Reading, type UIFinding, type UIJobDoc, type UIObservation, type UIReport, type UserRate } from './types.ts';
+import { answerOf, begin } from './start.ts';
 import { changedStates, knownKey, takeWalks, type WalkReport } from './walks.ts';
 import { duringOutage, outageOver } from './outage.ts';
 import { Watch } from './watch.ts';
@@ -74,7 +75,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0]!;
   let tooFast = 0; let stillTooFast = 0;
   let map: FlowMap = { states: [], transitions: [], flows: [], unreached: [], refused: [], missing: [] };
-  let walks: WalkReport | undefined; let crowd: Crowd | undefined; let signedInAs = ''; let blocked: string | undefined; let skipped: string | undefined;
+  let walks: WalkReport | undefined; let crowd: Crowd | undefined; let signedInAs = ''; let blocked: string | undefined; let skipped: string | undefined; let absent: number | undefined;
 
   const keep = (r: Reading, more: Omit<Found, 'o'>): Found[] => { missing.push(...r.missing); return r.observations.map((o) => ({ o, ...more })); };
   const add = (r: Reading, more: Omit<Found, 'o'>) => { found.push(...keep(r, more)); };
@@ -209,12 +210,19 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     const laptop = () => open({ viewport: LAPTOP });
     const left = () => end - Date.now();
     const base = job.baseURL.replace(/\/+$/, '');
-    const starts = (doc.startPaths?.length ? doc.startPaths : ['/']).map((p) => `${base}/${p.replace(/^\/+/, '')}`);
+    const to = (p: string) => `${base}/${p.replace(/^\/+/, '')}`;
+    let starts: readonly string[] = (doc.startPaths?.length ? doc.startPaths : ['/']).map(to);
 
-    // An application that answers with data has no interface to inspect, and
-    // judging its JSON as a page would invent defects.
-    const type = await using(laptop(), async (p) => { await p.pw.goto(starts[0]!, { waitUntil: 'domcontentloaded', timeout: 30_000 }); return p.pw.evaluate(() => document.contentType); });
-    if (type !== 'text/html' && type !== 'application/xhtml+xml') { skipped = `${template(starts[0]!)} answers with ${type} rather than a page, so there is no interface to inspect.`; return; }
+    const first = await begin((url) => using(laptop(), (p) => answerOf(p, url)), starts, (doc.workflowStarts ?? []).map(to), doc.home === true || (doc.routes ?? []).includes('/'), (doc.routes ?? []).map(to));
+    for (const o of first.observations) found.push({ o, viewport: LAPTOP.name, path: [`Open ${template(o.url)}`] });
+    missing.push(...first.missing); absent = first.absent;
+    if (first.skipped !== undefined) { skipped = first.skipped; return; }
+    if (first.blocked !== undefined) throw new Error(first.blocked);
+    if (first.starts.length === 0) {
+      if (first.observations.length === 0) throw new Error('No page to begin at was found, and nothing says why.');
+      return;
+    }
+    starts = first.starts;
 
     map = await mapFlows({ open: laptop, starts, seed: doc.seed, ...(doc.routes ? { routes: doc.routes } : {}), maxMs: left() * 0.3, atOnce, heard: (r) => add(r, { viewport: LAPTOP.name, path: [] }) });
     missing.push(...map.missing); ahead.delete('the map of the application');
@@ -354,7 +362,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     findings, pages: [...new Set(map.states.map((s) => s.place))].map(say), conditions, users: crowd?.users ?? 0,
     map: { states: map.states.length, transitions: map.transitions.length, flows: map.flows.map((f) => say(f.name)), unreached: map.unreached, refused: map.refused.map(say) },
     walks: { taken: walks?.walks ?? 0, longest: walks?.longest ?? 0, unseen: walks?.unseen ?? 1, ended: walks?.ended ?? 'not started' },
-    missing: [...new Set(missing.map(say))], durationMs: Date.now() - began,
+    missing: [...new Set(missing.map(say))], ...(absent === undefined ? {} : { homeMissing: absent }), durationMs: Date.now() - began,
   };
   }
 }
