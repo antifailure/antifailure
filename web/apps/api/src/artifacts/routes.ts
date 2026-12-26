@@ -34,6 +34,7 @@ import {
   ArtifactRefusal, KIND_POLICIES, bytesMatchType, contentDisposition, isArtifactKind,
   parseRange, readDeclaration, type UploadDeclaration,
 } from './policy.ts'
+import { trimTrailingSlashes } from '../trailingslash.ts'
 import type { ArtifactStores } from './store.ts'
 
 const MIB = 1024 * 1024
@@ -419,9 +420,10 @@ function refusalBody(err: ArtifactRefusal) {
 export function mountArtifacts<E extends Env>(app: Hono<E>, options: ArtifactRouteOptions): void {
   const { pool, clock, stores } = options
   const quota = options.orgQuotaBytes ?? DEFAULT_ORG_QUOTA_BYTES
+  const consoleBase = options.consoleBase ? trimTrailingSlashes(options.consoleBase) : null
   const watch = (kind: string, run: string, id: string): { watch?: string } =>
-    kind === 'video' && options.consoleBase
-      ? { watch: `${options.consoleBase.replace(/\/+$/, '')}/runs?run=${encodeURIComponent(run)}&file=${encodeURIComponent(id)}` }
+    kind === 'video' && consoleBase
+      ? { watch: `${consoleBase}/runs?run=${encodeURIComponent(run)}&file=${encodeURIComponent(id)}` }
       : {}
   const budget = new ByteBudget(options.inFlightBytes ?? DEFAULT_IN_FLIGHT_BYTES)
   const orgShare = options.orgInFlightBytes ?? DEFAULT_ORG_IN_FLIGHT_BYTES

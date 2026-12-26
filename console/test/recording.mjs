@@ -24,6 +24,7 @@ const RED = JSON.parse(readFileSync(path.join(here, "recording-fixture.json"), "
 
 const id = (n) => `0b9f6a52-1111-4222-8333-44445555000${n}`;
 const RUN = id(0);
+const LINK = `/runs?run=${RUN}&file=${id(1)}&at=${RED}`;
 const file = (n, more = {}) => ({ id: id(n), kind: "video", step: null, workflow: "Pay for an order", content_type: "video/webm",
   size_bytes: film.length, sha256: "ab".repeat(32), retained: true, expires_at: new Date(Date.now() + 9e8).toISOString(), ...more });
 const answers = {
@@ -41,7 +42,7 @@ const server = createServer((req, res) => {
   if (url.pathname === "/auth/session") return json(200, signedIn ? session : { signedIn: false });
   if (url.pathname === "/auth/github") {
     signedIn = true;
-    res.writeHead(302, { location: url.searchParams.get("redirect_to") ?? "/" });
+    res.writeHead(302, { location: url.searchParams.get("redirect_to") === LINK ? LINK : "/" });
     return res.end();
   }
   if (url.pathname === `/v1/artifacts/${id(1)}`) {
@@ -101,7 +102,7 @@ async function main() {
       return last;
     };
 
-    const link = `/runs?run=${RUN}&file=${id(1)}&at=${RED}`;
+    const link = LINK;
     const { tab, seen } = await open(link, (v) => v.github);
     const back = seen.github && new URL(seen.github, base).searchParams.get("redirect_to");
     expect(back === link, `the sign in goes back to ${back}, not to ${link}`);
