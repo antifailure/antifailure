@@ -348,19 +348,24 @@ export function createPool(options: PoolOptions): Pool {
     settings: Record<string, string>,
     fn: (db: Db) => Promise<T>,
   ): Promise<T> {
-    return root.transaction(async (tx) => {
+    const all: Record<string, string> = {
       // Clear the MCP lookup scopes for every entry point, including webhook
-      // and operator paths. Explicit settings below replace these defaults.
-      await tx.execute(rawSql`SELECT set_config('antifailure.mcp_client_id', '', true),
-        set_config('antifailure.mcp_code_hash', '', true),
-        set_config('antifailure.mcp_token_hash', '', true)`)
-      await tx.execute(rawSql`SELECT set_config('statement_timeout', ${String(statementTimeout)}, true)`)
-      if (options.rowSecurity === false) {
-        await tx.execute(rawSql`SELECT set_config('row_security', 'off', true)`)
-      }
-      for (const [key, value] of Object.entries(settings)) {
-        await tx.execute(rawSql`SELECT set_config(${key}, ${value}, true)`)
-      }
+      // and operator paths. The caller's own settings replace these defaults.
+      'antifailure.mcp_client_id': '',
+      'antifailure.mcp_code_hash': '',
+      'antifailure.mcp_token_hash': '',
+      statement_timeout: String(statementTimeout),
+      ...(options.rowSecurity === false ? { row_security: 'off' } : {}),
+      ...settings,
+    }
+    // In one statement. A trip to the database for each of them was over forty
+    // before the first question, with the connection held the whole time.
+    const setAll = rawSql.join(
+      Object.entries(all).map(([key, value]) => rawSql`set_config(${key}, ${value}, true)`),
+      rawSql`, `,
+    )
+    return root.transaction(async (tx) => {
+      await tx.execute(rawSql`SELECT ${setAll}`)
       return fn(tx as unknown as Db)
     })
   }
