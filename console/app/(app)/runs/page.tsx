@@ -32,6 +32,7 @@ import {
   type Tone,
 } from "@/components/ui";
 import { POLL_MS, useInterval } from "@/components/load/polling";
+import { Checks, Choices, RunChanges } from "@/components/checks";
 import { ReportMarkdown } from "@/lib/reportmarkdown";
 import {
   agentsRunArgs,
@@ -162,7 +163,16 @@ function Reproduction({ value }: { value: unknown }) {
 /** The verdicts table's columns, which the reproduction line under a row spans. */
 const VERDICT_COLUMNS = 6;
 
-function Detail({ runId, onClose }: { runId: string; onClose: () => void }) {
+function Detail({
+  runId,
+  changes = true,
+  onClose,
+}: {
+  runId: string;
+  /** Off beside a pull request's report, which shows the same changes. */
+  changes?: boolean;
+  onClose: () => void;
+}) {
   const run = useApi<Run>(() => query("runs.get", { runId }), [runId]);
   const verdicts = useApi<Verdict[]>(() => query("runs.verdicts", { runId }), [runId]);
   const artifacts = useApi<Artifact[]>(() => query("runs.artifacts", { runId }), [runId]);
@@ -275,6 +285,10 @@ function Detail({ runId, onClose }: { runId: string; onClose: () => void }) {
           }
         </Loaded>
       </Card>
+
+      {/* Mounted again when the run ends, because that is when it can be
+          compared with anything. */}
+      {changes ? <RunChanges key={String(inFlight)} of={{ runId }} /> : null}
 
       <Card
         title="Artifacts"
@@ -454,6 +468,12 @@ function PullRequestReport({
                 </dl>
               </div>
             </Card>
+            {r.environment === null ? null : (
+              <RunChanges
+                key={r.state}
+                of={{ pr, commit: r.headSha, environment: r.environment }}
+              />
+            )}
             {r.markdown ? (
               <Card title="Full report" note="Everything this run reported.">
                 <ReportMarkdown source={r.markdown} />
@@ -522,7 +542,7 @@ function ReportRun({
       {(page) => {
         const choice = runForReport(report, page.runs, listed, pr);
         return choice.kind === "run" ? (
-          <Detail runId={choice.runId} onClose={onClose} />
+          <Detail runId={choice.runId} changes={report === null} onClose={onClose} />
         ) : report === null ? null : (
           <Card title="Run">
             <Empty title="No run to show">
@@ -764,8 +784,9 @@ function Runs() {
   // and polling one is a request every six seconds forever on a tab somebody
   // left open. Hooks run before the two early returns below because they have
   // to, so the condition carries the "is this list even on screen" part.
+  const view = params.get("view") === "checks" ? "checks" : "runs";
   useInterval(
-    selected === null && prNumber === null && rows.some((r) => runIsInFlight(r.state)),
+    selected === null && prNumber === null && view === "runs" && rows.some((r) => runIsInFlight(r.state)),
     POLL_MS,
     state.reload,
   );
@@ -793,11 +814,36 @@ function Runs() {
     );
   }
 
+  // Two ways to read the same runs, on one page: each run, or each check.
+  const views = (
+    <div className="mb-6">
+      <Choices<"runs" | "checks">
+        label="What to list"
+        value={view}
+        options={[
+          { key: "runs", label: "By run" },
+          { key: "checks", label: "By check" },
+        ]}
+        onChange={(next) => router.push(next === "checks" ? "/runs?view=checks" : "/runs")}
+      />
+    </div>
+  );
+
+  if (view === "checks") {
+    return (
+      <Page title="Runs" lede="Every check across the last runs: what fails, and since when.">
+        {views}
+        <Checks />
+      </Page>
+    );
+  }
+
   return (
     <Page
       title="Runs"
       lede="Every run across every environment, newest first. A run with failing verdicts is one that found something."
     >
+      {views}
       {may(session.data?.role, "agents.run") ? (
         <div className="mb-6">
           <Start onStarted={state.reload} />

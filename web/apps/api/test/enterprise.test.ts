@@ -864,6 +864,7 @@ describe(
         for (const entry of doc.notIncluded) {
           assert.ok(entry.what.length > 0 && entry.why.length > 0)
         }
+        assert.ok(doc.notIncluded.some((e) => e.what === 'the history of each check'))
 
         const [entry] = await h.admin<{ action: string }[]>`
           SELECT action FROM audit_entries WHERE org_id = ${org.orgId}

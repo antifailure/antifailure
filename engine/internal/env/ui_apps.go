@@ -66,13 +66,11 @@ func (o *Orchestrator) inspectApps(
 		// MCP are all handed the same clean words.
 		rep.Redact(o.hide)
 		found := uiinspect.Findings(rep, o.opts.Manifest.UI, policy)
-		if service != "" {
-			for i := range found {
-				found[i].Title += " in " + service
-			}
-			if err != nil {
-				err = fmt.Errorf("%s: %w", service, err)
-			}
+		for i := range found {
+			found[i].Title = uiinspect.TitleIn(service, found[i].Title)
+		}
+		if service != "" && err != nil {
+			err = fmt.Errorf("%s: %w", service, err)
 		}
 		reps, findings, errs = append(reps, rep), append(findings, found...), append(errs, err)
 	}
