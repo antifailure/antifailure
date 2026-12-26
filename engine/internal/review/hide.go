@@ -1,10 +1,13 @@
 package review
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"path"
 	"regexp"
 	"slices"
@@ -41,6 +44,254 @@ type hider struct {
 	repeats map[string]string
 	// long says that a value on several lines was hidden.
 	long bool
+	// lost are the places in each file of the lines that the change takes away, in the order
+	// in which they are shown.
+	lost map[string][]int
+	// unread are the files made to hold secrets, and withheld those out of which a
+	// key could not be taken. None of them is shown.
+	unread, withheld []string
+}
+
+// named is a file with no secret in any name that is said about it. It is not ok when
+// one is still there, and then the file must not be shown.
+func (h *hider) named(ctx context.Context, f change.File) (change.File, bool) {
+	real := f.Path
+	// Each is text that somebody chose. From here on the file is called by its clean
+	// name, in the report too.
+	for _, name := range []*string{&f.Path, &f.OldPath, &f.Gone} {
+		if *name == "" {
+			continue
+		}
+		clean, ok := h.path(ctx, *name)
+		if !ok {
+			h.withheld = append(h.withheld, h.called(ctx, real))
+			return f, false
+		}
+		*name = clean
+	}
+	h.real = real
+	return f, true
+}
+
+// open is a file that may be shown once its contents are clean, under its clean name.
+func (h *hider) open(ctx context.Context, reader FileReader, f change.File) (change.File, bool) {
+	real := f
+	f, ok := h.named(ctx, f)
+	if !ok {
+		return f, false
+	}
+	for _, l := range f.AddedLines {
+		if isBroken(l.Text) {
+			h.places = append(h.places, place{at: fmt.Sprintf("%s:%d", f.Path, l.N), broken: true})
+		}
+	}
+	if marks.MatchString(real.Path) {
+		h.places = append(h.places, place{at: f.Path, forged: true})
+	}
+	// A shell runs a script whatever it is called, so its name alone cannot keep it from
+	// the review.
+	if !keepsSecrets(real.Path) || f.Script || f.WasScript {
+		return f, true
+	}
+	now, known := "", false
+	if len(real.RemovedLines) > 0 && real.Status != change.StatusDeleted {
+		now, known, _ = fetchContent(ctx, reader, real, real.Path)
+	}
+	switch {
+	case h.onlySecrets(ctx, real) && h.losesOnlySecrets(ctx, asItWas(real, now, known)):
+		h.unread = append(h.unread, f.Path)
+	case !isEnv(real.Path):
+		// What the change did to it is more than secrets, or cannot be told from them.
+		h.withheld = append(h.withheld, f.Path)
+	default:
+		return f, true
+	}
+	return f, false
+}
+
+var (
+	// pemEdge is the first or the last line of a key or a certificate, and ofKey is a
+	// line between the two, also one that is written into strings.
+	pemEdge = regexp.MustCompile(`^\s*-----(BEGIN|END) [A-Z0-9 ]+-----\s*$`)
+	ofKey   = regexp.MustCompile("^[\\s\"'`+,;]*(?:[A-Z][A-Za-z-]*: .*|[A-Za-z0-9+/=]*(?:\\\\[nr])*)[\\s\"'`+,;]*$")
+	// keyEnd is the last line of a private key.
+	keyEnd = regexp.MustCompile(`-----END [A-Z0-9 ]*PRIVATE KEY`)
+)
+
+// losesOnlySecrets says of a file made to hold secrets that the change takes nothing but
+// them out of it. A key that is gone can go unread, and a command cannot.
+func (h *hider) losesOnlySecrets(ctx context.Context, was old) bool {
+	inside := false
+	for i, line := range was.lines {
+		edge := pemEdge.FindStringSubmatch(line)
+		if edge != nil {
+			inside = edge[1] == "BEGIN"
+		}
+		if was.of[i] != 0 && edge == nil && (!inside || !ofKey.MatchString(line)) && !remark.MatchString(line) && !h.isSecret(ctx, line) {
+			return false
+		}
+	}
+	return true
+}
+
+// old is a file as it was before the change, as far as anybody can tell.
+type old struct {
+	lines []string
+	// removed are the lines that the change takes away, in their order, and of tells
+	// which of them each line is, counted from one.
+	removed []change.RemovedLine
+	of      map[int]int
+}
+
+func (o old) text() string { return strings.Join(o.lines, "\n") }
+
+// asItWas puts a file together as it was. now is what it holds after the change, when
+// that is known, and without it there are only the lines that the change takes away.
+func asItWas(f change.File, now string, known bool) old {
+	o := old{removed: slices.Clone(f.RemovedLines), of: map[int]int{}}
+	slices.SortStableFunc(o.removed, func(a, b change.RemovedLine) int { return cmp.Compare(a.At, b.At) })
+	upTo := func(at int) {
+		for len(o.of) < len(o.removed) && o.removed[len(o.of)].At <= at {
+			l := o.removed[len(o.of)]
+			o.lines = append(o.lines, strings.ReplaceAll(l.Text, "\n", " "))
+			o.of[len(o.lines)-1] = len(o.of) + 1
+		}
+	}
+	if known && f.Status != change.StatusDeleted {
+		added := addedSet(f)
+		for i, line := range splitLines(now) {
+			upTo(i + 1)
+			if !added[i+1] {
+				o.lines = append(o.lines, line)
+			}
+		}
+	}
+	upTo(math.MaxInt)
+	return o
+}
+
+// removed is a file with no secret in the lines that the change takes away. now is what
+// the file holds after the change, when that is known. With it the file is put together
+// as it was before, because one line alone does not tell a key from code, and a key can
+// stand on lines of which the change takes only some.
+func (h *hider) removed(ctx context.Context, f change.File, now string, known bool) (change.File, error) {
+	if len(f.RemovedLines) == 0 {
+		return f, nil
+	}
+	name, gone := f.Path, f.Status == change.StatusDeleted
+	if f.OldPath != "" && !gone {
+		name = f.OldPath
+	}
+	was := asItWas(f, now, known)
+	text, lines, of := was.text(), was.removed, was.of
+	// Of a file that nobody can read these are only some of its lines.
+	partly := !gone && (!known || isInFull(f, now))
+	var why error
+	switch {
+	case partly && hasKey(now) && slices.ContainsFunc(lines, func(l change.RemovedLine) bool {
+		return wordly.MatchString(l.Text) && ofKey.MatchString(l.Text)
+	}):
+		// It can be a line of the key that the file still holds.
+		why = errStillHasOne
+	case isServiceAccount(text):
+		why = errHoldsSecrets
+	case partly && (keyBody.MatchString(text) || keyEnd.MatchString(text)):
+		// The last line of a key can be too short to look like one.
+		why = errStillHasOne
+	case f.WasScript || !keepsSecrets(name) || (isEnv(name) && !partly):
+	case h.losesOnlySecrets(ctx, was):
+		why = errHoldsSecrets
+	default:
+		// What is more than secrets in it cannot be told from them.
+		why = errStillHasOne
+	}
+	if why != nil {
+		if gone {
+			return f, why
+		}
+		// What the file holds now is judged by itself.
+		if name == f.Path {
+			name += " as it was before"
+		}
+		h.refuse(name, why)
+		f.RemovedLines = nil
+		return f, nil
+	}
+	var numbers []int
+	if partly {
+		for i := range was.lines {
+			numbers = append(numbers, i+1)
+		}
+	}
+	places := len(h.places)
+	clean, ok := h.file(ctx, name, text, numbers)
+	after := strings.Split(clean, "\n")
+	if !ok || len(after) != len(was.lines) {
+		return f, errStillHasOne
+	}
+	for i, n := range of {
+		lines[n-1].Text = after[i]
+	}
+	// The other lines are said where the file is read as it is now.
+	said := h.places[places:]
+	h.places = h.places[:places]
+	for _, p := range said {
+		n, at, code, whole := 0, 0, false, false
+		for i := p.first - 1; i < p.last; i++ {
+			if of[i] == 0 {
+				continue
+			}
+			if n++; n == 1 {
+				at = lines[of[i]-1].At
+			}
+			code = code || !ofKey.MatchString(was.lines[i]) && !strings.Contains(was.lines[i], "-----")
+			whole = whole || hidesAll(was.lines[i], after[i])
+		}
+		switch {
+		case n == 0:
+			continue
+		case p.key:
+			// Whatever stands between the two ends of a key is hidden with it, and code there
+			// went away unseen.
+			p.at, p.held = fmt.Sprintf("%s of %s that the change removes at line %d", countLines(n), f.Path, at), code
+		default:
+			// With nothing left of a line nobody can say that it was only a value.
+			p.at, p.held = fmt.Sprintf("%s:%d (removed)", f.Path, at), whole
+		}
+		h.places = append(h.places, p)
+	}
+	f.RemovedLines = lines
+	return f, nil
+}
+
+// isInFull says of a file with a new name that all its lines count as added. That is how
+// one comes that a check reads for the first time, so nobody can tell which of them were
+// there before, and the old file cannot be put together. Under its old name a file with
+// only new lines has lost all of its old ones, and those are the whole of it.
+func isInFull(f change.File, now string) bool {
+	added, lines := addedSet(f), splitLines(now)
+	for n := range lines {
+		if !added[n+1] {
+			return false
+		}
+	}
+	return f.Status == change.StatusRenamed && len(lines) > 0
+}
+
+// hasKey says that a private key begins or ends in a text.
+func hasKey(text string) bool { return keyBlock.MatchString(text) || keyEnd.MatchString(text) }
+
+// hidesAll says that nothing is left of a line, from its start on. A value in quotes or
+// behind a name leaves those.
+func hidesAll(line, clean string) bool {
+	return wordly.MatchString(line) && startsHidden.MatchString(clean) && !wordly.MatchString(marks.ReplaceAllString(clean, ""))
+}
+
+func countLines(n int) string {
+	if n == 1 {
+		return "1 line"
+	}
+	return fmt.Sprintf("%d lines", n)
 }
 
 // path is a path without a secret in it. It is not ok when one is still there.
@@ -248,7 +499,7 @@ func newHider(known *redact.Redactor) *hider {
 	if known == nil {
 		known = redact.New()
 	}
-	return &hider{known: known, marks: map[string]string{}, repeats: map[string]string{}}
+	return &hider{known: known, marks: map[string]string{}, repeats: map[string]string{}, lost: map[string][]int{}}
 }
 
 // place is where something was hidden: one line, with the marks that stand there now, or a
@@ -544,11 +795,7 @@ func (h *hider) note(name, before, after string, keys []block, exact map[int]boo
 		return i + 1
 	}
 	for _, k := range keys {
-		what := "1 line"
-		if n := k.last - k.first + 1; n > 1 {
-			what = fmt.Sprintf("%d lines", n)
-		}
-		h.places = append(h.places, place{at: fmt.Sprintf("%s of %s from line %d", what, name, number(k.first)), first: number(k.first), last: number(k.last), key: true})
+		h.places = append(h.places, place{at: fmt.Sprintf("%s of %s from line %d", countLines(k.last-k.first+1), name, number(k.first)), first: number(k.first), last: number(k.last), key: true})
 	}
 	h.long = h.long || len(keys) > 0
 	a, b := strings.Split(before, "\n"), strings.Split(after, "\n")
@@ -565,11 +812,30 @@ func (h *hider) note(name, before, after string, keys []block, exact map[int]boo
 var (
 	marks  = regexp.MustCompile(`\[hidden-\d+\]`)
 	wordly = regexp.MustCompile(`[\pL\pN]`)
+	// startsHidden is a line that was hidden from its start on.
+	startsHidden = regexp.MustCompile(`^\s*\[hidden-\d+\]`)
 )
+
+// refuse names a file that is not shown because of what stands in it.
+func (h *hider) refuse(name string, why error) {
+	if errors.Is(why, errHoldsSecrets) {
+		h.unread = append(h.unread, name)
+	} else {
+		h.withheld = append(h.withheld, name)
+	}
+}
 
 // said are the notes for the report. Without them a review of lines that were hidden
 // would read as a clean one.
 func (h *hider) said() (out []string) {
+	if len(h.unread) > 0 {
+		out = append(out, fmt.Sprintf("files made to hold secrets are not shown to the code reviewer's model, "+
+			"so these were not reviewed: %s", strings.Join(h.unread, ", ")))
+	}
+	if len(h.withheld) > 0 {
+		out = append(out, fmt.Sprintf("a key in a changed file could not be taken out, so the code reviewer's model "+
+			"was not shown these and they were not reviewed: %s", strings.Join(h.withheld, ", ")))
+	}
 	var values, keys, held, forged, broken []string
 	hidden := map[string]bool{}
 	for _, p := range h.places {

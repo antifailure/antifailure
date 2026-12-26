@@ -378,7 +378,7 @@ egress hooks.slack.com: an added line names hooks.slack.com, which no rule for
 outside calls matches, so the default of block applies
 ` + "`" + "`" + "`" + `
 
-Only added lines are read, and only in source, configuration and the manifest.
+For this, only added lines are read, and only in source, configuration and the manifest.
 A URL in a README is a link and not a call.
 
 ## Teaching it your layout
@@ -415,6 +415,11 @@ report names them in one line.
 A ` + "`" + `Dockerfile` + "`" + `, a ` + "`" + `Makefile` + "`" + `, a workflow file and an executable text without that
 first line are not read by the code review.
 
+The code review also gets what a change takes away: the lines it removes, the
+files it deletes, and a file that moves to where no check reads it. A permission
+check that is gone is as much a change as a new line. Files that are only renamed
+are listed with both names.
+
 A list of packages, such as ` + "`" + `package.json` + "`" + ` or ` + "`" + `requirements.txt` + "`" + `, is read by the
 dependency check in any folder, whatever a rule calls it.
 
@@ -448,8 +453,18 @@ read them. These are ordinary and hold nothing:
 Of a link, a pointer of Git LFS, a file too large to read or one with bytes that are
 not text, only the name says what it is. When the name does not say it, such as
 ` + "`" + `bin/tool` + "`" + ` or ` + "`" + `setup.bin` + "`" + `, the file can be a program, and it keeps the change from
-being ready. The name of a picture, a table or a document does say so. A link is let
+being ready. The name of a picture, a table, a SQLite database or a document does say
+so. A link is let
 go when a check reads the file it leads to.
+
+To keep such a file in your repository, such as a ` + "`" + `.jar` + "`" + `, take it as it comes with
+the same rule as for a submodule, by its exact path and in the ` + "`" + `antifailure.yaml` + "`" + ` of
+your base branch. The report shows the line to add. Source code, a migration and a
+list of packages cannot be taken this way. The rule counts for what your base branch
+has at that path. A new file is held once, and so is a file, a link, a pointer or a
+submodule that takes the place of another one of these, and so is text that becomes
+something nobody can read. A link or a pointer that you accept may lead somewhere
+else after a change.
 
 The pieces of a video that end in ` + "`" + `.ts` + "`" + ` have the ending of source code, and their
 bytes cannot be read. They keep a change from being ready.
@@ -457,6 +472,9 @@ bytes cannot be read. They keep a change from being ready.
 When a change is larger than the code review can read, your application's own
 code comes first. If only source in a folder of tests or documents is left over,
 the report names those files and the change can still be ready, up to 200 files.
+What is taken away has a limit of its own, about 120 KB, so that a large file you
+delete takes no room from your new code. A file that does not fit is named, and
+the report then says that it could not tell.
 
 Three things a rule cannot do. It cannot assign ` + "`" + `service` + "`" + `, ` + "`" + `manifest` + "`" + `,
 ` + "`" + `masking` + "`" + `, ` + "`" + `egress` + "`" + `, ` + "`" + `auth` + "`" + `, ` + "`" + `database_config` + "`" + `, ` + "`" + `capacity` + "`" + ` or ` + "`" + `network_rule` + "`" + `.
@@ -518,7 +536,7 @@ the same list as a comma separated string.
 Stated in the report itself, on every run, because a report that implies
 coverage it does not have is worse than no report:
 
-- It reads paths and added lines. It does not run the program, so a one line
+- The plan is made from paths and added lines. It does not run the program, so a one line
   change to a configuration default can change behaviour nothing here can see,
   and a thousand line refactor that changes nothing will still select every
   check its files touch.
@@ -528,7 +546,8 @@ coverage it does not have is worse than no report:
   checked whether they will need a masking rule once they carry production
   data. The masking check reads the golden, not the diff.
 - A rename is classified by the new path, so moving a file between categories
-  changes the classification without changing a line of code.
+  changes the classification without changing a line of code. The code review is
+  still shown what the file held, when nothing reads it at the new path.
 - A binary file has no added lines to read.
 - Nothing in a run applies your infrastructure as code. The environment stands
   in for the runtime a Terraform change describes, so the checks it selects
@@ -5155,7 +5174,7 @@ the verdict.
 | ` + "`" + `egress_surprise` + "`" + ` | The app copy tried to reach a host the manifest does not mention. The request was refused either way; this decides whether the attempt stops the merge. A host that the base branch calls in the same way only gives a warning. It still counts when your change also edits ` + "`" + `antifailure.yaml` + "`" + `, when it is an address and not a name, or when a service runs a published image without ` + "`" + `external: true` + "`" + `. Names that are reserved for tests, such as ` + "`" + `shop.test` + "`" + ` and ` + "`" + `example.com` + "`" + `, are listed and never count. |
 | ` + "`" + `masking` + "`" + ` | The environment's own branch read back with something in it that still parses as real data. |
 | ` + "`" + `cleanup` + "`" + ` | Teardown left a resource behind. |
-| ` + "`" + `review` + "`" + ` | The static code reviewer read the change's added lines and flagged a correctness defect. It defaults to ` + "`" + `warn` + "`" + ` because the reviewer is model backed and its findings are probabilistic, and it runs only when a model key is configured. |
+| ` + "`" + `review` + "`" + ` | The static code reviewer read the lines the change adds and removes and flagged a correctness defect. It defaults to ` + "`" + `warn` + "`" + ` because the reviewer is model backed and its findings are probabilistic, and it runs only when a model key is configured. |
 
 A migration that rewrites a table or sets no ` + "`" + `lock_timeout` + "`" + ` gives no warning when
 the copy showed that it is quick. That needs a complete copy of your source
@@ -28897,7 +28916,7 @@ refused at the line rather than treated as the weakest one.
 | ` + "`" + `unevaluated` + "`" + ` | ` + "`" + `fail` + "`" + ` | An invariant that could not be evaluated, or a check that could not run, counts against the change at this level. |
 | ` + "`" + `must_happen` + "`" + ` | ` + "`" + `warn` + "`" + ` | An invariant with ` + "`" + `must_happen` + "`" + ` never returned a new row, so the run never did what it says. This is about how far the run got, not about the change. |
 | ` + "`" + `invariant_healed` + "`" + ` | ` + "`" + `warn` + "`" + ` | An invariant was broken for a while during the workflows and held again after them. One with ` + "`" + `always` + "`" + ` fails instead, whatever this says. |
-| ` + "`" + `review` + "`" + ` | ` + "`" + `warn` + "`" + ` | The static code reviewer flagged a correctness defect in the change's added lines. Advisory by default because the reviewer is model backed; runs only when a model key is configured. |
+| ` + "`" + `review` + "`" + ` | ` + "`" + `warn` + "`" + ` | The static code reviewer flagged a correctness defect in the lines the change adds and removes. Advisory by default because the reviewer is model backed; runs only when a model key is configured. |
 | ` + "`" + `chaos_failure` + "`" + ` | ` + "`" + `fail` + "`" + ` | A fault's recovery was wrong: a commit the client was told was committed is gone, a row is present that no client wrote, a replay stopped short, a heap and an index disagree, or one of this project's own ` + "`" + `invariants` + "`" + ` held before the fault and does not hold after the recovery. |
 | ` + "`" + `chaos_unverified` + "`" + ` | ` + "`" + `warn` + "`" + ` | A fault run could not establish what it set out to: nothing crashed, no replay is recorded, the control file would not parse, ` + "`" + `amcheck` + "`" + ` is absent, an invariant could not be asked, or an invariant was already violated before the fault so nothing after it is attributable to the fault. A separate key because a check that found a problem and a check that could not look are different facts. |
 | ` + "`" + `ui` + "`" + ` | ` + "`" + `fail` + "`" + ` | A defect in the interface on a page the change reaches. One on a page it does not reach is a warning at most, and so is anything smaller than a defect. |
@@ -30930,7 +30949,7 @@ What each class of finding does to the pull request check. A finding at 'fail' f
 | ` + "`" + `must_happen` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | An invariant with must_happen never returned a new row, so the run never did what it says. It defaults to warn, because this is about how far the run got and not about the change. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `plan_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A query plan that got worse in one of three plan regressions: a table is now read end to end, an index is no longer used, or the planner's estimate grew. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `query_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A statement that runs more often, or slower, than the saved baseline did. Without a saved baseline, af ci compares how often it runs on the base branch. Defaults to ` + "`" + `warn` + "`" + `. |
-| ` + "`" + `review` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A finding from the static code reviewer, the model-backed lane that reads the change's added lines and reports the correctness defects a diff introduces: an off-by-one, a nil dereference, an unhandled error, a boundary the new code does not hold, a new code path with no caller. It defaults to warn rather than fail because the reviewer is an LLM reading a diff and its findings are probabilistic, so it advises without blocking a merge on a model's say-so. Raise it to fail once the project trusts it, or set it to ignore to drop the findings. The reviewer runs only when the change touched code and only when a model key is configured; with no key it is skipped and the run says so. Defaults to ` + "`" + `warn` + "`" + `. |
+| ` + "`" + `review` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A finding from the static code reviewer, the model-backed lane that reads the lines the change adds and removes and reports the correctness defects a diff introduces: an off-by-one, a nil dereference, an unhandled error, a boundary the new code does not hold, a new code path with no caller. It defaults to warn rather than fail because the reviewer is an LLM reading a diff and its findings are probabilistic, so it advises without blocking a merge on a model's say-so. Raise it to fail once the project trusts it, or set it to ignore to drop the findings. The reviewer runs only when the change touched code and only when a model key is configured; with no key it is skipped and the run says so. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `rolling_compatibility` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | The previous release breaks on the migrated database. During a deploy both versions use that database. A workflow counts only when it passes without the migrations. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `security` + "`" + ` | object | no | What each dynamic security check finding does to the pull request check, keyed by the finding's rule such as security.authz.idor or security.headers.cookie_not_secure. A finding at fail stops the merge, one at warn is reported and the check still passes, and one at ignore is dropped. The keys are open on purpose: the legal ones are the keys the security check families declare, which the engine knows and this document does not, so a key set here that no family reads is carried until the family that reads it lands. Only the level is constrained, the same three values every other policy key takes. |
 | ` + "`" + `service_crash` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A service that ended by itself, ran out of memory or logged a crash while the environment was in use. A crash the base branch has as well is a warning at most. Defaults to ` + "`" + `fail` + "`" + `. |
@@ -31950,18 +31969,20 @@ is in it, except short ones of ten fixed fields such as ` + "`" + `action` + "`"
 your code writes them too. See [what the model is told](/docs/guides/synth#what-the-model-is-told).
 
 The code reviewer sends source code, from ` + "`" + `af ci` + "`" + ` and from the ` + "`" + `review_change` + "`" + ` tool.
-It carries the changed files, whole or in part, with a mark such as ` + "`" + `[hidden-1]` + "`" + ` in
-place of each value that looks like a key, a token or a password. Files made to hold
-secrets, such as private keys, ` + "`" + `.npmrc` + "`" + ` and the key file of a service account, are not
-sent. A ` + "`" + `.env` + "`" + ` file is sent when the change wrote more than plain secrets into it. Then
-switches and numbers such as ` + "`" + `AUTH_DISABLED=true` + "`" + ` are shown, and every other value is
-hidden. The report names the lines that were hidden and the files that the reviewer left
-out. When a value that can be a secret was hidden on a line of the change, that line could
-not be reviewed, so the change is not called ready. In source code, a hidden value that
-is only the name under which the code looks up a secret, a message such as ` + "`" + `Password is
-required` + "`" + `, or the ` + "`" + `...` + "`" + ` of an example is named and holds nothing. A
-plain secret in a file of settings holds nothing either. A secret that looks like
-ordinary text can still pass, so keep secrets out of the code.
+It carries the changed files, whole or in part, and the lines that the change takes
+away, with a mark such as ` + "`" + `[hidden-1]` + "`" + ` in place of each value that looks like a key, a
+token or a password. Files made to hold secrets, such as private keys, ` + "`" + `.npmrc` + "`" + ` and the
+key file of a service account, are not sent. A ` + "`" + `.env` + "`" + ` file is sent when the change did
+more than write or remove plain secrets in it. Then switches and numbers such as
+` + "`" + `AUTH_DISABLED=true` + "`" + ` are shown, and every other value is hidden. The report names the
+lines that were hidden and the files that the reviewer left out. When a value that can be
+a secret was hidden on a line that the change wrote, that line could not be reviewed, so
+the change is not called ready. In source code, a hidden value that is only the name
+under which the code looks up a secret, a message such as ` + "`" + `Password is required` + "`" + `, or the
+` + "`" + `...` + "`" + ` of an example is named and holds nothing. A plain secret in a file of settings
+holds nothing either. A secret on a line that the change takes away is hidden and named
+as well, and it holds the change only when nothing else is left of the line. A secret
+that looks like ordinary text can still pass, so keep secrets out of the code.
 With no model key the reviewer does not run.
 
 ## Telemetry, analytics and crash reporting

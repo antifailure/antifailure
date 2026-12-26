@@ -191,7 +191,7 @@ func reviewProjection(res review.Result, meta reviewMeta) any {
 		// different facts and only one of them is a clean bill. The wording
 		// matches the CLI's so the fix a caller is told is the same one.
 		notes = append(notes, "code review skipped: no model key is set. Set one with 'af "+
-			"model set' to look for bugs in the lines that the change adds.")
+			"model set' to look for bugs in the lines that the change adds and removes.")
 		return map[string]any{
 			"kind": "review_findings",
 			"summary": "There is code in this change, but no model key is set, so the " +

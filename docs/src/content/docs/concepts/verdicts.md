@@ -126,7 +126,7 @@ the verdict.
 | `egress_surprise` | The app copy tried to reach a host the manifest does not mention. The request was refused either way; this decides whether the attempt stops the merge. A host that the base branch calls in the same way only gives a warning. It still counts when your change also edits `antifailure.yaml`, when it is an address and not a name, or when a service runs a published image without `external: true`. Names that are reserved for tests, such as `shop.test` and `example.com`, are listed and never count. |
 | `masking` | The environment's own branch read back with something in it that still parses as real data. |
 | `cleanup` | Teardown left a resource behind. |
-| `review` | The static code reviewer read the change's added lines and flagged a correctness defect. It defaults to `warn` because the reviewer is model backed and its findings are probabilistic, and it runs only when a model key is configured. |
+| `review` | The static code reviewer read the lines the change adds and removes and flagged a correctness defect. It defaults to `warn` because the reviewer is model backed and its findings are probabilistic, and it runs only when a model key is configured. |
 
 A migration that rewrites a table or sets no `lock_timeout` gives no warning when
 the copy showed that it is quick. That needs a complete copy of your source

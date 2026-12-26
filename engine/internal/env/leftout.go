@@ -44,7 +44,7 @@ func (o *Orchestrator) LeftOutNotes() []string {
 	}{
 		{"not read by the code review, because the name says test", o.change.leftOut},
 		{"links to files that the checks read when they change", o.change.links},
-		{"not read, because change.rules on the base branch accepts the submodule", o.change.accepted},
+		{"not read, because change.rules on the base branch accepts it as it comes", o.change.accepted},
 	} {
 		if len(l.files) == 0 {
 			continue

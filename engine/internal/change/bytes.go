@@ -86,7 +86,7 @@ func readBytes(ctx context.Context, dir string, files []File, rules *schema.Chan
 		}
 	}
 	for i, f := range files {
-		if !f.Binary || f.Kind != KindFile || f.Status == StatusDeleted || len(f.readers(rules)) == 0 {
+		if (!f.Binary || f.Kind != KindFile) && !f.wasBinary || len(f.readers(rules)) == 0 {
 			continue
 		}
 		wanted = append(wanted, i)
@@ -112,16 +112,30 @@ func readBytes(ctx context.Context, dir string, files []File, rules *schema.Chan
 	})
 	for _, i := range wanted {
 		f := &files[i]
+		was, wasText := "", false
+		if f.oldBlob != "" {
+			was, wasText = TextOf(f.before(), marked[f.oldBlob])
+		}
+		// A check that has not read the file before gets all of it.
+		from := was
+		if f.movedIn(rules) {
+			from = ""
+		}
 		now, ok := TextOf(f.Path, marked[f.blob])
-		if !ok {
-			continue
+		if ok {
+			f.Binary, f.AddedLines = false, linesBetween(from, now)
+			f.Added = len(f.AddedLines)
 		}
-		was := ""
-		if !f.movedIn(rules) {
-			was, _ = TextOf(f.before(), marked[f.oldBlob])
+		// Without a text to compare with, all of it is gone from the first line on.
+		if wasText {
+			f.RemovedLines, f.RemovedCut = nil, false
+			for _, l := range linesBetween(now, was) {
+				f.RemovedLines = append(f.RemovedLines, RemovedLine{At: l.N, Text: l.Text})
+			}
+			for i := range f.RemovedLines {
+				f.RemovedLines[i].At = f.RemovedLines[0].At
+			}
 		}
-		f.Binary, f.AddedLines = false, linesBetween(was, now)
-		f.Added = len(f.AddedLines)
 	}
 }
 

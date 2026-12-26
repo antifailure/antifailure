@@ -1,5 +1,6 @@
 // Package review is the static, model-backed code reviewer: it reads the lines a
-// change ADDS and reports the concrete correctness defects a diff introduces.
+// change adds and takes away, and reports the concrete correctness defects that
+// the diff introduces.
 //
 // It is the complement to the rehearsal the rest of the product does. The twin
 // proves what the change does when it runs; this reads what the change is, the
@@ -11,11 +12,11 @@
 //
 // Three things keep it honest rather than noisy.
 //
-// It reads ONLY the added lines. A reviewer that reported pre-existing problems
-// would drown the one thing the author can act on now, and would make every
-// unrelated change red. The diff handed to the model is the additions, with the
-// line numbers they carry in the new file, so a finding can point at a line the
-// author just wrote.
+// It reports ONLY what the change adds or takes away. A reviewer that reported
+// pre-existing problems would drown the one thing the author can act on now, and
+// would make every unrelated change red. Everything around the changed lines is
+// shown as context, with the line numbers of the new file, and a finding on it is
+// dropped.
 //
 // It is told to prefer silence. An empty review is the common, correct outcome
 // for a small clean change, and a model that invents a defect to look useful is
@@ -33,6 +34,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -120,6 +122,11 @@ type Caps struct {
 	// one name and end in another, and take away those between them. Nil leaves the
 	// names as they are.
 	CleanName func(string) string
+	// MaxRemovedBytes bounds what is shown of what the change takes away: the
+	// removed lines, and the files that only lose lines with what is around them.
+	// It is a room of its own, so that a deleted file costs no added line its
+	// place. The smallest come first, and a file that finds no room is named.
+	MaxRemovedBytes int
 	// ContextWindow is how many unchanged lines are shown on each side of an
 	// added hunk in the per file fallback, when a file is too large to show
 	// whole. Zero leaves only the added lines with no surrounding context.
@@ -146,6 +153,7 @@ func (c Caps) name(f change.File) string {
 var DefaultCaps = Caps{
 	MaxFiles: 40, MaxLines: 1500, MaxBytes: 60000,
 	MaxFileBytes: 24000, MaxContextBytes: 120000, ContextWindow: 40,
+	MaxRemovedBytes: 120000,
 }
 
 // Result is what one review produced.
@@ -258,15 +266,46 @@ func review(
 ) (Result, error) {
 	caps.CleanName = func(name string) string { return hide.called(ctx, name) }
 	selected, notes := boundDiff(files, caps)
-	if len(selected) == 0 {
-		// Nothing with added lines to review. Not an error and not a finding:
-		// a change that added no code lines (a pure deletion, a binary file, a
-		// rename with no edits) has nothing for a line reviewer to read.
-		return Result{Notes: notes}, nil
+	taken := boundRemoved(ctx, reader, hide, files, selected, caps)
+	if len(selected) == 0 && taken.text == "" {
+		// Not an error and not a finding: a change of a file's mode has nothing to
+		// read, and of one that found no room, or that holds a key, the notes speak.
+		return Result{Notes: append(append(notes, taken.notes...), hide.said()...)}, nil
 	}
 
-	user, renderNotes, around, addedByFile := renderContext(ctx, reader, hide, selected, changed, caps)
-	notes = append(notes, renderNotes...)
+	user, renderNotes, around, addedByFile, shownFiles := renderContext(ctx, reader, hide, taken.inline(selected), caps)
+	notes = append(append(notes, renderNotes...), taken.notes...)
+	user += taken.text
+	for _, f := range taken.files {
+		hide.loses(f)
+	}
+	// The same name can be in both. What one of them shows must not take away what
+	// the other does.
+	for path, lines := range taken.spots {
+		if addedByFile[path] == nil {
+			addedByFile[path] = lines
+			continue
+		}
+		maps.Copy(addedByFile[path], lines)
+	}
+	maps.Copy(shownFiles, taken.shown)
+	if len(addedByFile) > 0 {
+		silent, unclean, cut := hide.learnFrom(ctx, reader, changed, shownFiles)
+		for _, of := range []struct {
+			said  string
+			files []change.File
+		}{{noneFound, silent}, {notRead, unclean}, {readInPart, cut}} {
+			if len(of.files) > 0 {
+				names := make([]string, len(of.files))
+				for i, f := range of.files {
+					names[i] = caps.name(f)
+				}
+				notes = append(notes, change.NamesNote(strings.TrimSuffix(of.said, ": "), names))
+			}
+		}
+	}
+	user = hide.again(user, addedByFile)
+	notes = append(notes, hide.said()...)
 	if len(addedByFile) == 0 {
 		// No file could be shown without a key in it.
 		return Result{Notes: notes}, nil
@@ -416,53 +455,26 @@ func leftOut(files []change.File, caps Caps, held string) string {
 // so widening the model's view to the whole file can never turn a pre existing
 // bug into a reported one. A file that was not sent, because the total budget
 // was spent before it, is absent from the set, so a finding the model somehow
-// returns for it is dropped too.
+// returns for it is dropped too. Last come the real names of the files that were sent.
 func renderContext(
-	ctx context.Context, reader FileReader, hide *hider, files, changed []change.File, caps Caps,
-) (string, []string, []string, map[string]map[int]bool) {
+	ctx context.Context, reader FileReader, hide *hider, files []change.File, caps Caps,
+) (string, []string, []string, map[string]map[int]bool, map[string]bool) {
 	var b strings.Builder
 	b.WriteString(contextLegend)
 	var notes, around []string
 	addedByFile := make(map[string]map[int]bool, len(files))
 	total := 0
 	sent := 0
-	var unread, withheld []string
 	shownFiles := map[string]bool{}
 	for i, f := range files {
-		added := addedSet(f)
-		// The path is shown as well, and it is text that somebody chose. From here on
-		// the file is called by its clean name, in the report too.
-		shown, ok := hide.path(ctx, f.Path)
+		f, ok := hide.open(ctx, reader, f)
 		if !ok {
-			withheld = append(withheld, caps.name(f))
 			continue
 		}
-		for _, l := range f.AddedLines {
-			if isBroken(l.Text) {
-				hide.places = append(hide.places, place{at: fmt.Sprintf("%s:%d", shown, l.N), broken: true})
-			}
-		}
-		if marks.MatchString(f.Path) {
-			hide.places = append(hide.places, place{at: shown, forged: true})
-		}
-		// A shell runs a script whatever it is called, so its name alone cannot keep it
-		// from the review.
-		if keepsSecrets(f.Path) && !f.Script && !f.WasScript {
-			if hide.onlySecrets(ctx, f) {
-				unread = append(unread, shown)
-				continue
-			}
-			if !isEnv(f.Path) {
-				// What the change wrote into it is more than secrets, or cannot be told from them.
-				withheld = append(withheld, shown)
-				continue
-			}
-		}
-		f.Path, hide.real = shown, f.Path
 		seen, places := len(hide.marks), len(hide.places)
-		text, windowed, note, err := renderFile(ctx, reader, hide, f, added, caps)
+		text, windowed, note, err := renderFile(ctx, reader, hide, &f, caps)
 		if err != nil {
-			withheld = append(withheld, shown)
+			hide.refuse(f.Path, err)
 			hide.forget(seen, places)
 			continue
 		}
@@ -471,7 +483,8 @@ func renderContext(
 		// alone over budget, so a review is never cut to nothing; each further
 		// file is sent only while the budget holds, and the rest are noted rather
 		// than dropped in silence.
-		if caps.MaxContextBytes > 0 && sent > 0 && total+len(text) > caps.MaxContextBytes {
+		size := len(text) - removedBytes(f)
+		if caps.MaxContextBytes > 0 && sent > 0 && total+size > caps.MaxContextBytes {
 			hide.forget(seen, places)
 			remaining := len(files) - i
 			notes = append(notes, leftOut(files[i:], caps, fmt.Sprintf(
@@ -483,9 +496,10 @@ func renderContext(
 
 		b.WriteString(text)
 		b.WriteByte('\n')
-		total += len(text)
+		total += size
 		sent++
-		addedByFile[f.Path] = added
+		addedByFile[f.Path] = spots(f)
+		hide.loses(f)
 		shownFiles[hide.real] = true
 		if note != "" {
 			notes = append(notes, note)
@@ -493,37 +507,13 @@ func renderContext(
 			around = append(around, caps.name(f))
 		}
 	}
-	if len(unread) > 0 {
-		notes = append(notes, fmt.Sprintf("files made to hold secrets are not shown to the code reviewer's model, "+
-			"so these were not reviewed: %s", strings.Join(unread, ", ")))
-	}
-	if len(withheld) > 0 {
-		notes = append(notes, fmt.Sprintf("a key in a changed file could not be taken out, so the code reviewer's model "+
-			"was not shown these and they were not reviewed: %s", strings.Join(withheld, ", ")))
-	}
-	if sent > 0 {
-		silent, unclean, cut := hide.learnFrom(ctx, reader, changed, shownFiles)
-		for _, of := range []struct {
-			said  string
-			files []change.File
-		}{{noneFound, silent}, {notRead, unclean}, {readInPart, cut}} {
-			if len(of.files) > 0 {
-				names := make([]string, len(of.files))
-				for i, f := range of.files {
-					names[i] = caps.name(f)
-				}
-				notes = append(notes, change.NamesNote(strings.TrimSuffix(of.said, ": "), names))
-			}
-		}
-	}
-	clean := hide.again(b.String(), addedByFile)
-	return clean, append(notes, hide.said()...), around, addedByFile
+	return b.String(), notes, around, addedByFile, shownFiles
 }
 
 // contextLegend heads the model's input so it reads the markers the way the
 // renderer writes them, and repeats the one rule the whole context feature turns
 // on: report only on the added lines.
-const contextLegend = "Each file below is shown with its line numbers. A line that begins with \"+ \" was ADDED by this change. A line that begins with two spaces is unchanged context, shown only so you can understand the added lines. Report defects ONLY on the added (\"+ \") lines; use the surrounding context to decide whether an added line is wrong.\n\n"
+const contextLegend = "Each file below is shown with its line numbers. A line that begins with \"+ \" was ADDED by this change. A line that begins with \"- \" was REMOVED by this change: it stood there before, it is not in the file any more, and it has no number. A line that begins with two spaces is unchanged context, shown only so you can understand the change. Report ONLY defects that the added (\"+ \") and the removed (\"- \") lines cause; use the surrounding context to decide whether one is wrong. For a removed line give the number of the line that follows it. Of a file that was deleted, or that was only renamed, give 0.\n\n"
 
 // noneFound is said of files made to hold secrets that no rule can read, or whose secrets are
 // too short or too plain to be looked for in other files.
@@ -539,20 +529,28 @@ const notRead = "a changed file could not be searched for secrets, so one that i
 const readInPart = "of a very large changed file at most the new lines were searched for secrets, so one that it has or had " +
 	"can stand unhidden in what the code reviewer's model was shown: "
 
-var errStillHasOne = errors.New("a secret in the file could not be taken out")
+var (
+	errHoldsSecrets = errors.New("the file is made to hold secrets")
+	errStillHasOne  = errors.New("a secret in the file could not be taken out")
+)
 
 // renderFile renders one file for the model. It shows the whole file when it fits
 // the per file byte cap, falls back to the added lines with a window of context
 // when the file is too large, which windowed reports, and falls back again to the
 // added lines alone when the file's content cannot be read at all. The note is
 // for a file of which the model does not get all that it should. An error says why
-// the file must not be shown.
+// the file must not be shown. The secrets are taken out of its removed lines in place.
 func renderFile(
-	ctx context.Context, reader FileReader, hide *hider, f change.File, added map[int]bool, caps Caps,
+	ctx context.Context, reader FileReader, hide *hider, file *change.File, caps Caps,
 ) (text string, windowed bool, note string, err error) {
-	// What was hidden on a line of the change is a part of it that nobody reviewed.
+	content, ok, note := fetchContent(ctx, reader, *file, hide.real)
+	if *file, err = hide.removed(ctx, *file, content, ok); err != nil {
+		return "", false, "", err
+	}
+	f, added := *file, addedSet(*file)
+	// What was hidden on a line of the change is a part of it that nobody reviewed. That
+	// is about the lines it adds: a secret that it takes away is the ordinary case.
 	places := len(hide.places)
-	content, ok, note := fetchContent(ctx, reader, f, hide.real)
 	if !ok {
 		clean, ok := hide.added(ctx, f, addedText(f))
 		if !ok {
@@ -573,7 +571,7 @@ func renderFile(
 	}
 	hide.hold(ctx, places, f)
 	if windowed {
-		show := inWindow(len(splitLines(content)), added, caps.ContextWindow)
+		show := inWindow(len(splitLines(content)), spots(f), caps.ContextWindow)
 		hide.onlyShown(places, show)
 		text = renderWindowed(f, content, added, show)
 	} else {
@@ -582,6 +580,8 @@ func renderFile(
 	if !showsEveryAddedLine(text, asShown(f, before, splitLines(content)), len(before), caps.ContextWindow) {
 		note = fmt.Sprintf("the code reviewer was not shown every line that the change adds to %s, "+
 			"so a finding's absence there is not a clean bill", f.Path)
+	} else if !showsEveryRemovedLine(text, f) {
+		note = heldRemoved + f.Path
 	}
 	return text, windowed, note, nil
 }
@@ -609,6 +609,10 @@ func showsEveryAddedLine(text string, f change.File, length, window int) bool {
 	numbers, added := map[string]bool{}, map[string]bool{}
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSuffix(line, "\r")
+		if strings.HasPrefix(line, "- ") {
+			// It has no number, and its text may look like one.
+			continue
+		}
 		if number, _, ok := strings.Cut(line, ": "); ok && len(number) > 2 {
 			numbers[number[2:]] = true
 		}
@@ -657,20 +661,25 @@ func fetchContent(ctx context.Context, reader FileReader, f change.File, real st
 func renderWhole(f change.File, content string, added map[int]bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "FILE: %s (%s)\n", f.Path, statusOf(f))
+	gone := removedAt(f)
 	if f.LinesTruncated {
 		b.WriteString("  (this file added more lines than the reviewer marks; some added lines below are shown as context)\n")
 	}
-	for i, ln := range splitLines(content) {
+	lines := splitLines(content)
+	for i, ln := range lines {
+		gone.writeUpTo(&b, i+1)
 		writeLine(&b, i+1, ln, added[i+1])
 	}
+	gone.writeRest(&b)
 	return b.String()
 }
 
-// inWindow says of each line of a file of n lines, from 1, if it is shown: the added ones
-// and the lines around each.
-func inWindow(n int, added map[int]bool, window int) []bool {
+// inWindow says of each line of a file of n lines, from 1, if it is shown: the changed
+// ones and the lines around each. Changed are the added lines, and those on either side
+// of one that is gone.
+func inWindow(n int, changed map[int]bool, window int) []bool {
 	show := make([]bool, n+1)
-	for a := range added {
+	for a := range changed {
 		if a < 1 || a > n {
 			continue
 		}
@@ -698,6 +707,7 @@ func renderWindowed(f change.File, content string, added map[int]bool, show []bo
 	var b strings.Builder
 	fmt.Fprintf(&b, "FILE: %s (%s)\n", f.Path, statusOf(f))
 	prev := false
+	gone := removedAt(f)
 	for i := 1; i <= n; i++ {
 		if !show[i] {
 			if prev {
@@ -706,9 +716,11 @@ func renderWindowed(f change.File, content string, added map[int]bool, show []bo
 			prev = false
 			continue
 		}
+		gone.writeUpTo(&b, i)
 		writeLine(&b, i, lines[i-1], added[i])
 		prev = true
 	}
+	gone.writeRest(&b)
 	return b.String()
 }
 
@@ -722,9 +734,12 @@ func renderAddedOnly(f change.File) string {
 	if f.LinesTruncated {
 		b.WriteString("  (the added lines below are a prefix; this file's diff was truncated)\n")
 	}
+	gone := removedAt(f)
 	for _, al := range f.AddedLines {
+		gone.writeUpTo(&b, al.N)
 		writeLine(&b, al.N, al.Text, true)
 	}
+	gone.writeRest(&b)
 	return b.String()
 }
 
@@ -752,8 +767,13 @@ func addedSet(f change.File) map[int]bool {
 // statusOf is the file's status, defaulting to modified when the diff carried
 // none, so the model always sees what happened to the path.
 func statusOf(f change.File) string {
-	if f.Status == "" {
+	switch {
+	case f.Gone != "":
+		return f.Gone
+	case f.Status == "":
 		return "modified"
+	case f.Status == change.StatusRenamed && f.OldPath != "":
+		return "renamed from " + f.OldPath
 	}
 	return string(f.Status)
 }
@@ -783,7 +803,7 @@ func splitLines(s string) []string {
 // addedByFile is the drop rule that keeps whole file context honest. The model
 // now sees unchanged code around the added lines, so it could report a pre
 // existing defect the change did not introduce. Only a line the change added is
-// eligible for a finding: an entry on a file that was not sent is dropped, and
+// eligible for a finding, or one beside a line it removed: an entry on a file that was not sent is dropped, and
 // an entry on a line the change did not add, a context line, is dropped, so
 // widening the model's view can never widen what it may flag. An entry with no
 // line stays a file level finding, because it names no context line to have been
@@ -809,6 +829,11 @@ func mapEntries(entries []rawFinding, level report.Level, addedByFile map[string
 			continue
 		}
 		line := int(e.Line)
+		if added == nil {
+			// The file is gone or only has another name, so it has no line to point
+			// at. A finding about it is about the file, whatever line it names.
+			line = 0
+		}
 		if line > 0 && !added[line] {
 			// The finding sits on a context line the change did not add. Dropped:
 			// the reviewer reports only what the change introduced, and the extra
@@ -823,8 +848,8 @@ func mapEntries(entries []rawFinding, level report.Level, addedByFile map[string
 		rule := "review." + category
 
 		where := file
-		if e.Line > 0 {
-			where = fmt.Sprintf("%s:%d", file, e.Line)
+		if line > 0 {
+			where = fmt.Sprintf("%s:%d", file, line)
 		}
 
 		key := rule + "\x00" + where + "\x00" + strings.ToLower(title)

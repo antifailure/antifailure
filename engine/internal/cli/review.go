@@ -125,7 +125,7 @@ func reviewFindings(
 		// different facts and only one of them is a clean bill.
 		run.Notes = append(run.Notes,
 			"code review skipped: no model key configured. Set one with 'af model set' to review "+
-				"the change's added lines for correctness defects.")
+				"the lines the change adds and removes for correctness defects.")
 		return nil
 	}
 
