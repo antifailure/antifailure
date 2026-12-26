@@ -206,7 +206,6 @@ func foundOrUnjudged(t *testing.T, base string, routes []security.Route, pol rep
 		go func() {
 			f := newTestFamily()
 			f.client = &http.Client{Timeout: 30 * time.Second}
-			f.sleep = 400 * time.Millisecond
 			findings, err := f.Probe(context.Background(), inputWithRoutes(base, []security.Route{route}, pol))
 			if err != nil {
 				t.Log(err)
