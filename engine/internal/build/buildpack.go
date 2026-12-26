@@ -3,6 +3,7 @@ package build
 import (
 	"encoding/json"
 	"fmt"
+	"path"
 	"regexp"
 	"sort"
 	"strconv"
@@ -100,6 +101,32 @@ var nodeManagers = []nodeManager{
 
 var nvmrcVersion = regexp.MustCompile(`^v?(\d+)`)
 
+// under is the part of a fileSet below one folder.
+type under struct {
+	fs  fileSet
+	dir string
+}
+
+func (u under) Has(p string) bool            { return u.fs.Has(path.Join(u.dir, p)) }
+func (u under) Read(p string) ([]byte, bool) { return u.fs.Read(path.Join(u.dir, p)) }
+
+// nodeWorkspaceAbove returns the folder of the nearest workspace that dir is a
+// member of, when that folder is neither dir nor the context root.
+func nodeWorkspaceAbove(fs fileSet, dir string) string {
+	dir = path.Clean("./" + dir)
+	for _, m := range nodeManagers {
+		if fs.Has(at(dir, m.lockfile)) {
+			return ""
+		}
+	}
+	for up := path.Dir(dir); up != "." && !strings.HasPrefix(up, ".."); up = path.Dir(up) {
+		if isNodeWorkspace(under{fs, up}) {
+			return up
+		}
+	}
+	return ""
+}
+
 func nodeBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool) {
 	pkgPath := at(dir, "package.json")
 	raw, ok := fs.Read(pkgPath)
@@ -118,6 +145,13 @@ func nodeBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool)
 	// service. Refusing here would send the user to the buildpack that fits
 	// worst rather than to the error that says what is wrong with their file.
 	_ = json.Unmarshal(raw, &pkg)
+
+	major := nodeMajor(fs, dir, pkg.Engines.Node)
+	// A workspace in a folder is read as if that folder were the root.
+	base := nodeWorkspaceAbove(fs, dir)
+	if base != "" {
+		fs, dir = under{fs, base}, strings.TrimPrefix(path.Clean("./"+dir), base+"/")
+	}
 
 	// The fallback when nothing is found. npm install rather than npm ci: ci
 	// refuses to run at all without a lockfile, so a Dockerfile that reaches
@@ -143,7 +177,6 @@ func nodeBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool)
 		}
 	}
 
-	major := nodeMajor(fs, dir, pkg.Engines.Node)
 	hasBuild := pkg.Scripts["build"] != ""
 	start := command
 	if start == "" {
@@ -164,7 +197,7 @@ func nodeBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool)
 	// root's build script rather than the package's; and it starts the
 	// process from the root, where `pnpm run start` is somebody else's start.
 	if dir != "" && dir != "." {
-		return nodeNestedBuildpack(fs, dir, mgr, found, major, pkg.Name, hasBuild, start, command, port), true
+		return nodeNestedBuildpack(fs, dir, base, mgr, found, major, pkg.Name, hasBuild, start, command, port), true
 	}
 
 	var b strings.Builder
@@ -243,7 +276,7 @@ func nodeBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool)
 // build that cannot install is not a trade anybody would take. It is also how
 // a hand written workspace Dockerfile does it.
 func nodeNestedBuildpack(
-	fs fileSet, dir string, mgr nodeManager, found bool, major, name string,
+	fs fileSet, dir, base string, mgr nodeManager, found bool, major, name string,
 	hasBuild bool, start, command string, port int,
 ) *Buildpack {
 	dir = strings.TrimSuffix(dir, "/")
@@ -266,14 +299,21 @@ func nodeNestedBuildpack(
 		// it. node_modules and .git are not in the context for a generated
 		// build, so this is source.
 		b.WriteString("COPY . .\n")
+		if base != "" {
+			fmt.Fprintf(&b, "WORKDIR /app/%s\n", base)
+		}
 		fmt.Fprintf(&b, "RUN %s\n", mgr.installArgs)
 		b.WriteString("ENV NODE_ENV=production\n")
 		if hasBuild {
 			fmt.Fprintf(&b, "RUN %s\n", workspaceBuild(fs, dir, mgr, name))
 		}
-		why = fmt.Sprintf("%s/package.json and the %s workspace at the root put this on Node %s, "+
+		where := "at the root"
+		if base != "" {
+			where = "in " + base
+		}
+		why = fmt.Sprintf("%s/package.json and the %s workspace %s put this on Node %s, "+
 			"so the whole workspace installs from %s and the service starts from %s.",
-			dir, mgr.name, major, orDefault(mgr.lockfile, "the root package.json"), dir)
+			path.Join(base, dir), mgr.name, where, major, orDefault(mgr.lockfile, "the root package.json"), path.Join(base, dir))
 	} else {
 		fmt.Fprintf(&b, "FROM node:%s-bookworm-slim AS deps\n", major)
 		fmt.Fprintf(&b, "WORKDIR /app/%s\n", dir)
@@ -311,7 +351,7 @@ func nodeNestedBuildpack(
 		}
 	}
 	if workspace {
-		fmt.Fprintf(&b, "WORKDIR /app/%s\n", dir)
+		fmt.Fprintf(&b, "WORKDIR %s\n", path.Join("/app", base, dir))
 	}
 	if port > 0 {
 		fmt.Fprintf(&b, "ENV PORT=%d\nEXPOSE %d\n", port, port)
@@ -543,22 +583,45 @@ func pythonVersion(fs fileSet, dir string) string {
 
 var goDirectiveRe = regexp.MustCompile(`(?m)^go\s+(\d+\.\d+)`)
 
-func goBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool) {
-	modPath := at(dir, "go.mod")
-	raw, ok := fs.Read(modPath)
-	if !ok {
-		if raw, ok = fs.Read("go.mod"); !ok {
-			return nil, false
+// goLocalReplaceRe finds a replace directive that points at a folder. Its
+// target has to be there before the modules can be downloaded.
+var goLocalReplaceRe = regexp.MustCompile(`(?m)=>\s*\.\.?/`)
+
+// goProgramRe finds the name in a command that starts a program from the working
+// directory, such as "./server --verbose".
+var goProgramRe = regexp.MustCompile(`^\./([A-Za-z0-9_][A-Za-z0-9_.-]*)(?:\s|$)`)
+
+// goRunScript stands in for the go command in an image without a toolchain. It
+// drops "run", the flags of go run and the package.
+const goRunScript = `'#!/bin/sh' 'shift' 'while [ "${1#-}" != "$1" ]; do shift; done' 'shift' 'exec /app "$@"'`
+
+// goModuleOf returns the folder of the go.mod that governs dir, which is the
+// nearest one at or above it. That is the rule the go command follows.
+func goModuleOf(fs fileSet, dir string) (string, []byte, bool) {
+	for at := path.Clean("./" + dir); ; at = path.Dir(at) {
+		if raw, ok := fs.Read(path.Join(at, "go.mod")); ok {
+			return at, raw, true
 		}
-		modPath = "go.mod"
+		if at == "." || at == ".." || strings.HasPrefix(at, "../") {
+			return "", nil, false
+		}
 	}
+}
+
+func goBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool) {
+	mod, raw, ok := goModuleOf(fs, dir)
+	if !ok {
+		return nil, false
+	}
+	modPath := path.Join(mod, "go.mod")
 	version := "1.23"
 	if m := goDirectiveRe.FindSubmatch(raw); m != nil {
 		version = string(m[1])
 	}
+	// The package is named from its module, because the go command runs there.
 	pkg := "."
-	if dir != "" && dir != "." {
-		pkg = "./" + strings.TrimSuffix(dir, "/")
+	if in := path.Clean("./" + dir); in != mod {
+		pkg = "./" + strings.TrimPrefix(in, mod+"/")
 	}
 
 	var b strings.Builder
@@ -567,13 +630,38 @@ func goBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool) {
 	b.WriteString("WORKDIR /src\n")
 	// The module cache is its own layer, so editing a source file does not
 	// re-download the dependency graph.
-	b.WriteString("COPY go.mod go.su[m] ./\n")
-	b.WriteString("RUN go mod download\n")
-	b.WriteString("COPY . .\n")
+	if mod != "." {
+		fmt.Fprintf(&b, "WORKDIR /src/%s\n", mod)
+	}
+	if goLocalReplaceRe.Match(raw) {
+		b.WriteString("COPY . /src\n")
+		b.WriteString("RUN go mod download\n")
+	} else {
+		fmt.Fprintf(&b, "COPY %s %s ./\n", modPath, path.Join(mod, "go.su[m]"))
+		b.WriteString("RUN go mod download\n")
+		b.WriteString("COPY . /src\n")
+	}
 	// Static, so the runtime stage can be a distroless base with no libc.
-	fmt.Fprintf(&b, "RUN CGO_ENABLED=0 go build -trimpath -o /out/app %s\n\n", pkg)
+	fmt.Fprintf(&b, "RUN CGO_ENABLED=0 go build -trimpath -o /out/app %s\n", pkg)
+	if strings.HasPrefix(command, "go run ") {
+		// The program is already built, so "go run ./x arg" starts it with arg.
+		fmt.Fprintf(&b, "RUN printf '%%s\\n' %s > /out/go && chmod 755 /out/go\n", goRunScript)
+	}
+	b.WriteString("\n")
 	b.WriteString("FROM gcr.io/distroless/static-debian12:nonroot AS runtime\n")
 	b.WriteString("COPY --from=build /out/app /app\n")
+	if command != "" {
+		// The runtime starts a command through /bin/sh, which this base does
+		// not have. The program is also put under the name the command uses.
+		b.WriteString("COPY --from=gcr.io/distroless/static-debian12:debug /busybox/busybox /bin/sh\n")
+		b.WriteString("WORKDIR /srv\n")
+		if m := goProgramRe.FindStringSubmatch(command); m != nil {
+			fmt.Fprintf(&b, "COPY --from=build /out/app /srv/%s\n", m[1])
+		}
+		if strings.HasPrefix(command, "go run ") {
+			b.WriteString("COPY --from=build /out/go /bin/go\n")
+		}
+	}
 	if port > 0 {
 		fmt.Fprintf(&b, "ENV PORT=%d\nEXPOSE %d\n", port, port)
 	}

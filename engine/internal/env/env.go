@@ -3472,7 +3472,7 @@ func (o *Orchestrator) buildOneFrom(
 
 	if svc.Build != nil && svc.Build.Strategy == schema.BuildImage {
 		if svc.Build.Image == "" {
-			err := aferrors.Coded(aferrors.AFBLD010, "service", svc.Name)
+			err := noWayToBuild(svc.Name, dir)
 			o.eventErr(s, events.BuildFailed, err.Error(), events.F("service", svc.Name))
 			return "", false, err
 		}
@@ -3613,7 +3613,7 @@ func (o *Orchestrator) buildOneFrom(
 		}
 		bp, ok := build.DetectBuildpack(bctx, detectIn, svc.Command, svc.Port)
 		if !ok {
-			err := aferrors.Coded(aferrors.AFBLD010, "service", svc.Name)
+			err := noWayToBuild(svc.Name, dir)
 			o.eventErr(s, events.BuildFailed, err.Error(), events.F("service", svc.Name))
 			return "", false, err
 		}
@@ -4157,6 +4157,14 @@ func generatesDockerfile(
 		return false
 	}
 	return dir != "" || !present("Dockerfile")
+}
+
+// noWayToBuild is AF-BLD-010 with the folder a Dockerfile would go in.
+func noWayToBuild(service, dir string) error {
+	if dir == "" || dir == "." {
+		dir = "the repository root"
+	}
+	return aferrors.Coded(aferrors.AFBLD010, "service", service, "path", dir)
 }
 
 func serviceDir(inContext func(string) (string, bool), dir, name string) string {
