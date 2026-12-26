@@ -81,7 +81,8 @@ test('steps of an attempt that is not on the video get no second', { timeout: 12
 });
 
 test('a flaky workflow names the second of the attempt that failed, on its own video', { timeout: 180_000 }, async () => {
-  // The first try turns red and shows nothing, the second is slower, turns green and passes.
+  // The first try is slow, turns red and shows nothing. The second is quick and
+  // passes, so its second is one where the first video is still white.
   let tries = 0;
   const server = createServer((q, r) => {
     if (q.url !== '/') { r.writeHead(404).end(); return; }
@@ -89,7 +90,7 @@ test('a flaky workflow names the second of the attempt that failed, on its own v
     setTimeout(() => {
       r.setHeader('content-type', 'text/html');
       r.end(`<body style="background:#fff"><button onclick="document.body.style.background='${second ? '#0f0' : '#f00'}';${second ? "document.body.append('Done');" : ''}this.remove()">Continue</button></body>`);
-    }, second ? 4_000 : 0);
+    }, second ? 0 : 4_000);
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   try {
