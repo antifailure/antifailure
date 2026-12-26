@@ -355,7 +355,7 @@ test('a link that was pressed is no gap in the setup, and a script the page lack
 
 test('a page that only lacks a script that measures is judged', { timeout: 120_000 }, async () => {
   const { x, asked } = await behind('<button>Dead</button><script src="http://www.googletagmanager.com/gtm.js"></script>');
-  assert.ok(asked.includes('www.googletagmanager.com'), 'the control: the page asked for it');
+  assert.ok(asked.some((host) => host === 'www.googletagmanager.com'), 'the control: the page asked for it');
   assert.deepEqual(x.findings.map((f) => `${f.kind} ${f.control}`), ['no_effect Dead'], x.missing.join(' | '));
 });
 

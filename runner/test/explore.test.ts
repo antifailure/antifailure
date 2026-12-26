@@ -782,7 +782,7 @@ test('a page that sends the browser outside by itself is caught before the outsi
   }, clock, `${APP}/`);
   const { explorer, journey } = await pursue(goal({ startPath: `${APP}/` }), site, clock);
   assert.ok(!read.includes('outside'), read.join(' '));
-  assert.ok(explorer.missing.some((m) => m.includes('github.com')), explorer.missing.join(' | '));
+  assert.ok(explorer.missing.some((m) => m.includes(' leads to github.com, which is not part of ')), explorer.missing.join(' | '));
   assert.equal(journey.filter((m) => m.kind === 'click').length, 2, 'and the run went on');
 });
 
@@ -798,7 +798,7 @@ test('a start page that sends the browser outside ends the run with nothing expl
   assert.equal(taken, 0);
   assert.deepEqual(explorer.visited, []);
   assert.deepEqual(explorer.findings, []);
-  assert.ok(explorer.missing.some((m) => m.includes('sso.example.com')), explorer.missing.join(' | '));
+  assert.ok(explorer.missing.some((m) => m.includes(' leads to sso.example.com, which is not part of ')), explorer.missing.join(' | '));
 });
 
 // The same page leaving at each moment it can. The address asked for first is
@@ -877,7 +877,7 @@ test('what a page could not load is not held against it', async () => {
   assert.deepEqual(kinds((await look([])).findings), ['unnamed_control', 'no_effect', 'goal_unreached'], 'the control');
   const partial = await look(['https://cdn.example.com/app.js']);
   assert.deepEqual(partial.findings, []);
-  assert.equal(partial.missing.filter((m) => m.includes('cdn.example.com')).length, 1, partial.missing.join(' | '));
+  assert.equal(partial.missing.filter((m) => m.includes(' did not get a part of itself from cdn.example.com. ')).length, 1, partial.missing.join(' | '));
 });
 
 test('a control that opens a window did something', async () => {
@@ -925,7 +925,7 @@ test('the browser half never reads an outside page, so its text is not kept as e
   assert.ok(x!.journey.some((m) => m.kind === 'click'), 'the link was pressed');
   assert.ok(read.length > 0 && read.every((u) => u.startsWith(BASE)), read.join(' '));
   assert.deepEqual(x!.visited, ['/']);
-  assert.ok(x!.missing.some((m) => m.includes('github.com')), x!.missing.join(' | '));
+  assert.ok(x!.missing.some((m) => m.includes(' leads to github.com, which is not part of ')), x!.missing.join(' | '));
   assert.match(x!.outcome.detail, /did not judge whether the goal was reached/);
 });
 
