@@ -255,6 +255,8 @@ type Options struct {
 
 // Full is every check's answer.
 type Full struct {
+	// Skipped is independent of whether a rehearsal was available.
+	Skipped []SkippedMigration `json:"skipped,omitempty"`
 	// Stats is what the database noticed while the environment ran.
 	Stats Report `json:"stats"`
 	// Plans are this run's plans, for saving as somebody else's baseline.
@@ -302,6 +304,9 @@ func (f Full) IsBlocked() bool { return len(f.Blocked) > 0 }
 
 // Clean reports whether every check that ran found nothing.
 func (f Full) Clean() bool {
+	if len(f.Skipped) > 0 {
+		return false
+	}
 	if f.Rehearsal != nil && (f.Rehearsal.Failed || len(f.Rehearsal.Lint) > 0) {
 		return false
 	}
