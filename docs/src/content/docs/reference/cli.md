@@ -69,6 +69,8 @@ repository and does not save the draft.
 In a GitHub Actions job it writes one output per check, so a later step can
 skip work this change does not need.
 
+'af test' uses this to choose which checks to run.
+
 ```
 af change [flags]
 ```
@@ -107,6 +109,8 @@ that no unknown row appeared.
 Anything it could not check is reported as unverified. A failure that changed
 nothing is refused. The command exits non-zero when a finding is set to fail
 under policy in antifailure.yaml.
+
+'af test' runs this for you when antifailure.yaml turns it on and your change needs it.
 
 ```
 af chaos [flags]
@@ -174,6 +178,8 @@ A real finding exits non zero, and so does a run that verified nothing, with a
 code of its own. One blocked workflow beside one that passed says what was
 missing and exits zero, so a gap in the environment does not read as a broken
 change.
+
+'af test' runs the checks your change needs and leaves the environment up. 'af ci' runs every check, then deletes it.
 
 ```
 af ci [flags]
@@ -567,6 +573,8 @@ Flags change the goal for one run and write nothing. --viewport takes phone
 (390x844 with touch), tablet (768x1024), desktop (1440x900), or a size such as
 1024x600, from 320 to 3840 a side. --budget takes a number of steps such as 8,
 or a time such as 5m. --persona takes a test user from antifailure.yaml.
+
+'af test' runs this for you when antifailure.yaml turns it on and your change needs it.
 
 ```
 af explore [flags]
@@ -1036,6 +1044,8 @@ Exits 5 when a migration fails and 8 when the previous release breaks. Exits 7
 when your migrations could not be tested. Checks you turned off are listed by
 name.
 
+'af test' runs this for you when your change needs it.
+
 ```
 af insights [flags]
 ```
@@ -1160,6 +1170,8 @@ antifailure.yaml lists it. Leave out routes that charge a card or send email.
 
 Exits 8 when a limit you set is exceeded. Exits 3 when you set a p95 limit and
 there was no production number to compare with.
+
+'af test' runs this for you when antifailure.yaml turns it on and your change needs it.
 
 ```
 af load
@@ -1609,6 +1621,8 @@ Exits 7 when it finds any.
 Columns it cannot read are listed. If such a column has no masking rule and its
 name suggests a secret, the check fails. It also prints how many columns were
 copied unchanged because no rule covered them.
+
+'af test' runs this for you when your change needs it.
 
 ```
 af mask verify [flags]
