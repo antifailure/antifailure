@@ -659,8 +659,10 @@ Everything else in these lines is shown as the service wrote it. That can be:
   and was gone, without an error, when the report was written
 - an email address, or what stands in a row of the database
 
-These lines go wherever the report goes, which includes the pull
-request comment. A crash that happens many times is one finding with a count.
+These lines go wherever the report goes, which includes the pull request comment.
+An agent that asks with ` + "`" + `check_change` + "`" + ` gets the rule and the name of the service,
+and none of these lines. A crash that happens many times is one finding with a
+count.
 
 ## What fails the check
 

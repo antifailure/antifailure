@@ -41,6 +41,7 @@ func TestPlaceOf_KeepsTheUsefulPlaces(t *testing.T) {
 		{"migration_lock", "public.orders", "public.orders"},
 		{"migration_rewrite", "orders, lines", "orders, lines"},
 		{"egress_surprise", "api.stripe.com", "api.stripe.com"},
+		{"service.crashed", "worker", "worker"},
 		{"ui.blank", "/members/{id}", "/members/{id}"},
 		{"security.authz.idor", "GET /api/orders/{id}", "GET /api/orders/{id}"},
 		{"review.security", "api/src/pay.ts:41", "api/src/pay.ts:41"},
