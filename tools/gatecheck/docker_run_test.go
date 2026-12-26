@@ -69,3 +69,19 @@ func TestEveryServiceOfTheEngineTestsIsFetchedWithASecondTry(t *testing.T) {
 	}
 	require.Equal(t, 6, started, "the services this file starts")
 }
+
+// A workflow starts these files by name. Git keeps whether that is allowed, and a
+// computer that was told to ignore it sees nothing wrong until CI is red.
+func TestEveryScriptOfCIMayBeStarted(t *testing.T) {
+	t.Parallel()
+	out, err := exec.Command("git", "ls-files", "-s", filepath.Join("..", "ci")).Output()
+	require.NoError(t, err)
+	scripts := 0
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.HasSuffix(line, ".sh") {
+			scripts++
+			require.True(t, strings.HasPrefix(line, "100755 "), "run git update-index --chmod=+x on it: %s", line)
+		}
+	}
+	require.Greater(t, scripts, 6)
+}
