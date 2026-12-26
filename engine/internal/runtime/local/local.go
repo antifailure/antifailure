@@ -278,33 +278,8 @@ func (r *Runtime) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, 
 	// case this closes, and seeding after it had started would be seeding
 	// after it had already failed.
 	r.seedCloudResources(ctx, spec, nets, journal, progress)
-	// Reserved before anything starts, because a service has to be told its
-	// own public address before it runs, and the ingress that publishes it is
-	// created after the service it forwards to.
-	if spec.PublicPorts == nil {
-		spec.PublicPorts = map[string]int{}
-	}
-	for _, s := range order {
-		if s.Kind != "web" || s.Port <= 0 {
-			continue
-		}
-		if _, taken := spec.PublicPorts[s.Name]; taken {
-			continue
-		}
-		// An ingress left by an earlier run already holds a port, and reusing
-		// it is what makes a second Up address the same environment rather
-		// than a new one.
-		if existing, err := r.cli.ContainerInspect(ctx, ingressName(spec.EnvID, s.Name), client.ContainerInspectOptions{}); err == nil {
-			if p, ok := publishedPort(existing.Container.NetworkSettings.Ports); ok {
-				spec.PublicPorts[s.Name] = p
-				continue
-			}
-		}
-		p, err := r.ports.Free()
-		if err != nil {
-			return env, err
-		}
-		spec.PublicPorts[s.Name] = p
+	if err := r.publishServices(ctx, &spec, order, nets, journal); err != nil {
+		return env, err
 	}
 	// Services start at the same time wherever their dependencies and the
 	// schema order allow it, which is what makes a stack come up in the time of
@@ -372,6 +347,52 @@ func (r *Runtime) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, 
 	// pull request comment, and the address a person opens.
 	sortByManifestOrder(env.Services, spec.Services)
 	return env, nil
+}
+
+// publishServices binds the host port of every web service, before any service
+// is created, and records each one where a service reads its own address from.
+//
+// Published before anything starts, and not only reserved. A service is told
+// its own public address when it is created, so the address has to be settled
+// before the first one is. Reserving a port settles nothing: the allocator can
+// say only that nothing was listening when it looked, and the daemon used to
+// bind the port after the service had been built and started, which is long
+// enough for an environment starting beside this one to reserve the same
+// number. The one that lost was moved to a fresh port and its containers kept
+// the address they had been told. Its application built sign in links from
+// that address, the links opened the other environment, and every workflow
+// that signs in came back unverified. Bound here, a lost port is retried while
+// nobody has been told anything.
+//
+// The forwarder dials the service afresh for every connection, so it does not
+// need the service to exist yet. Until the service listens, a connection to
+// the port is accepted and closed, which is what a client reads as the service
+// not being up, and it is not.
+func (r *Runtime) publishServices(
+	ctx context.Context,
+	spec *provider.EnvSpec,
+	order []provider.ServiceSpec,
+	nets networks,
+	journal func(string, string) error,
+) error {
+	if spec.PublicPorts == nil {
+		spec.PublicPorts = map[string]int{}
+	}
+	for _, s := range order {
+		if s.Kind != "web" || s.Port <= 0 {
+			continue
+		}
+		// A forwarder left by an earlier run is found by startIngress and
+		// keeps its port, which is what makes a second Up address the same
+		// environment rather than a new one. Written back here because that
+		// path answers with the port and records nothing.
+		p, err := r.startIngress(ctx, *spec, s, nets, journal)
+		if err != nil {
+			return err
+		}
+		r.setPublicPort(*spec, s.Name, p)
+	}
+	return nil
 }
 
 // runStanceJobs brings every declared datastore to the state its stance asks
@@ -574,7 +595,16 @@ func (r *Runtime) Down(ctx context.Context, envID string) (provider.Teardown, er
 		// network, and the network could then never be removed either, so
 		// "the state goes away with the environment" would have been false in
 		// exactly the way nobody checks.
-		case dockerutil.KindService, dockerutil.KindSidecar, dockerutil.KindEmulator:
+		//
+		// The network_delay helper is here because the environment created it
+		// and nothing else owns it either. The fault removes each helper it
+		// starts before moving on, and labels it as this environment's so that
+		// a run killed between the create and that remove leaves something
+		// this sweep finds. With its kind left out of this list the sweep found it
+		// and skipped it, and nothing else in the engine removes one, so it
+		// stayed on the daemon and af down did not name it among what it
+		// could not remove.
+		case dockerutil.KindService, dockerutil.KindSidecar, dockerutil.KindEmulator, dockerutil.KindNetem:
 		default:
 			// The database branch carries this environment's label because it
 			// belongs to this environment, but the database provider owns it.

@@ -35,9 +35,9 @@ cd your-project
 af setup           # writes antifailure.yaml, starts a copy, runs your tests
 ```
 
-After that you need three commands: `af up` starts a copy, `af test` tests your
-change, and `af down` deletes the copy. If you are unsure what to do next, run
-`af start`.
+After that you need two commands. `af test` starts a copy if none is up, tests
+your change and says if it is ready to merge. `af down` deletes the copy. If you
+are unsure what to do next, run `af start`.
 
 See [install options](/docs/getting-started/install) for Windows and other setups.
 

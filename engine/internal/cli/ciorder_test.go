@@ -43,7 +43,7 @@ func TestExternalCallsAreComparedBeforeTheInterfaceIsInspected(t *testing.T) {
 			require.Len(t, compared, 1, "%s compares more than once, so this test has to say which one counts", fn.Name.Name)
 			inspected := callsNamed(fn, "result")
 			require.Len(t, inspected, 1, "%s does not take the inspection itself any more: hold the order where it does", fn.Name.Name)
-			read := callsNamed(fn, "Decisions")
+			read := callsNamed(fn, "decisions")
 			require.NotEmpty(t, read)
 			require.Less(t, read[0].Pos(), compared[0].Pos(), "the log is read before it is compared")
 			require.Less(t, compared[0].End(), inspected[0].Pos(), "the comparison comes before the inspection")

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -337,4 +338,163 @@ func TestProject_CheckAssertionRefusesAnAbsentProjectDirectly(t *testing.T) {
 	require.Equal(t, FaultProjectMismatch, fault.Code)
 
 	require.Nil(t, p.checkAssertion(map[string]any{"project_id": "test-project"}))
+}
+
+func TestLifecycle_ARunBeingStoppedSaysSoWhileItTearsDown(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+
+	ack := h.call(t, "fake_rehearsal", map[string]any{})
+	runID := ack["run_id"].(string)
+	<-h.started
+
+	before := h.call(t, "get_rehearsal_run", map[string]any{"run_id": runID})
+	_, present := before["cancel_requested"]
+	require.False(t, present, "a run nobody asked to stop does not mention stopping")
+	require.NotContains(t, before["summary"], "stop was requested")
+
+	h.call(t, "cancel_rehearsal_run", map[string]any{"run_id": runID})
+
+	// The experiment has not yet noticed the flag, which is the minutes long
+	// window a real teardown spends. A caller polling now has to be able to
+	// tell that its cancel arrived, or it cancels again in a loop.
+	mid := h.call(t, "get_rehearsal_run", map[string]any{"run_id": runID})
+	require.Equal(t, string(StatusRunning), mid["status"])
+	require.Equal(t, true, mid["cancel_requested"])
+	require.Equal(t, string(VerdictInconclusive), mid["verdict"])
+	require.Contains(t, mid["summary"], "A stop was requested")
+	require.Contains(t, mid["summary"], "keep polling rather than cancelling again")
+
+	close(h.release)
+	h.engine.Wait()
+
+	done := h.call(t, "get_rehearsal_run", map[string]any{"run_id": runID})
+	require.Equal(t, string(StatusCancelled), done["status"])
+	require.NotContains(t, done["summary"], "stop was requested",
+		"a settled run reads as what it settled as")
+}
+
+func TestLifecycle_TheCancelReasonGoesToTheServerLogOnlyAndBounded(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+
+	ack := h.call(t, "fake_rehearsal", map[string]any{})
+	runID := ack["run_id"].(string)
+	<-h.started
+
+	// A reason a caller wrote: a forged second log line, a credential pasted
+	// by mistake and enough padding to run past the log bound.
+	reason := "the branch moved on\naf mcp: forged line " + theToken + " " +
+		strings.Repeat("padding ", 40)
+	require.Less(t, len(reason), 500, "within the schema, so the handler runs")
+
+	got := h.call(t, "cancel_rehearsal_run",
+		map[string]any{"run_id": runID, "reason": reason})
+	require.Equal(t, "cancellation_requested", got["kind"])
+	mid := h.call(t, "get_rehearsal_run", map[string]any{"run_id": runID})
+
+	close(h.release)
+	h.engine.Wait()
+	done := h.call(t, "get_rehearsal_run", map[string]any{"run_id": runID})
+
+	// Never returned: a result is read by a model, and the reason is the
+	// operator's.
+	for _, result := range []map[string]any{got, mid, done} {
+		raw, err := json.Marshal(result)
+		require.NoError(t, err)
+		require.NotContains(t, string(raw), "the branch moved on")
+	}
+
+	var lines []string
+	for _, line := range strings.Split(h.logs.String(), "\n") {
+		if strings.Contains(line, "stop requested") {
+			lines = append(lines, line)
+		}
+	}
+	require.Len(t, lines, 1, "logged once, on one line: %q", h.logs.String())
+	line := lines[0]
+	require.True(t, strings.HasPrefix(line, "af mcp: "+runID+": stop requested: the branch moved on"), line)
+	require.Contains(t, line, "forged line", "the newline is flattened into the same line")
+	require.NotContains(t, line, theToken, "a pasted credential is scrubbed")
+	require.True(t, strings.HasSuffix(line, "[truncated]"), "the clip is marked: %q", line)
+	require.Less(t, len(line), 300)
+	require.NotContains(t, h.logs.String(), "\naf mcp: forged line")
+}
+
+// The reason is scrubbed in exactly the one-line form it is written in.
+func TestLifecycle_TheCancelReasonIsScrubbedAfterItIsMadeOneLine(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+
+	ack := h.call(t, "fake_rehearsal", map[string]any{})
+	runID := ack["run_id"].(string)
+	<-h.started
+
+	split := theToken[:13] + "\ufffd" + theToken[13:]
+	h.call(t, "cancel_rehearsal_run",
+		map[string]any{"run_id": runID, "reason": "pasted by mistake: " + split})
+	close(h.release)
+	h.engine.Wait()
+
+	logs := h.logs.String()
+	require.Contains(t, logs, "stop requested: pasted by mistake:", logs)
+	require.NotContains(t, logs, theToken, "the credential is scrubbed from the line as written")
+	require.NotContains(t, logs, theToken[:13], logs)
+}
+
+// A run can finish before it notices the stop and keep its verdict, so the
+// acknowledgement does not promise a status the run may never reach.
+func TestLifecycle_TheCancelAcknowledgementSaysARunCanFinishFirst(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+
+	ack := h.call(t, "fake_rehearsal", map[string]any{})
+	runID := ack["run_id"].(string)
+	<-h.started
+	got := h.call(t, "cancel_rehearsal_run", map[string]any{"run_id": runID})
+	close(h.release)
+	h.engine.Wait()
+
+	note, _ := got["note"].(string)
+	require.Contains(t, note, "no longer queued or running")
+	require.Contains(t, note, "finished or failed if it got there first")
+	require.NotContains(t, note, "until the status is cancelled")
+}
+
+func TestLifecycle_ACancelWithNoReasonLogsNothing(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+
+	ack := h.call(t, "fake_rehearsal", map[string]any{})
+	runID := ack["run_id"].(string)
+	<-h.started
+	h.call(t, "cancel_rehearsal_run", map[string]any{"run_id": runID})
+	close(h.release)
+	h.engine.Wait()
+	require.NotContains(t, h.logs.String(), "stop requested")
+}
+
+func TestView_AQueuedRunWithAStopRequestedSaysSo(t *testing.T) {
+	t.Parallel()
+	got, fault := view(Run{
+		ID: "run_0123456789abcdef0123456789abcdef", Tool: "fake_rehearsal",
+		Status: StatusQueued, Phase: phaseAccepted, CancelRequested: true,
+	}, "")
+	require.Nil(t, fault)
+	require.True(t, got.CancelRequested)
+	require.Contains(t, got.Summary, "A stop was requested")
+	require.Contains(t, got.Summary, "was accepted")
+	require.Equal(t, VerdictInconclusive, got.Verdict)
+}
+
+func TestView_ARunBeingStoppedThatReportedNoPhaseSaysSoPlainly(t *testing.T) {
+	t.Parallel()
+	got, fault := view(Run{
+		ID: "run_0123456789abcdef0123456789abcdef", Tool: "fake_rehearsal",
+		Status: StatusRunning, CancelRequested: true,
+	}, "")
+	require.Nil(t, fault)
+	require.Contains(t, got.Summary, "A stop was requested")
+	require.Contains(t, got.Summary, "it has not reported a phase yet")
+	require.NotContains(t, got.Summary, "was in an unreported phase")
 }

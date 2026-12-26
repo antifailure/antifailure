@@ -66,8 +66,28 @@ func (i *Injector) execAs(ctx context.Context, id, user string, argv []string) (
 	if err != nil {
 		return execResult{}, fmt.Errorf("fault: attaching to an exec in %s: %w", id, err)
 	}
+	// The connection ignores its context once it is open, so a read on it
+	// lasts until the command closes its output. A cancelled run went on
+	// waiting here for as long as the command had left to run, which for a
+	// disk fill is until dd has written its last block, and the undo could not
+	// start before then. Closing the connection when the context ends is what
+	// lets the read return.
+	read := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			attached.Close()
+		case <-read:
+		}
+	}()
 	out, readErr := io.ReadAll(io.LimitReader(attached.Reader, execOutputLimit))
+	close(read)
 	attached.Close()
+	if ctx.Err() != nil {
+		// Whatever was read is half an answer from a command nobody waited
+		// for, and the read's own error is only the connection being closed.
+		return execResult{Output: string(out)}, ctx.Err()
+	}
 	if readErr != nil {
 		return execResult{Output: string(out)}, fmt.Errorf("fault: reading an exec in %s: %w", id, readErr)
 	}
