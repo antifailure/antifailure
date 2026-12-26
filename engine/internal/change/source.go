@@ -29,6 +29,9 @@ type Source struct {
 	// system that already has one and a checkout that may not have the base
 	// ref.
 	DiffPath string
+	// WorkingTree measures the files as they are on disk, committed or not. Head
+	// and DiffPath each name something else to measure, and win over it.
+	WorkingTree bool
 	// Getenv is how the base ref is discovered from the job's environment.
 	// Nil falls back to the process environment.
 	Getenv func(string) string
@@ -73,10 +76,17 @@ func Read(ctx context.Context, s Source) (files []File, base, head string, trunc
 			return nil, base, head, false, err
 		}
 	}
+	if s.WorkingTree && s.Head == "" {
+		head = WorkingTree
+	}
 	if s.Progress != nil {
 		s.Progress("reading the diff between " + base + " and " + head)
 	}
-	files, truncated, err = FromGit(ctx, GitOptions{Dir: s.Root, Base: base, Head: head})
+	if head == WorkingTree {
+		files, truncated, err = FromWorkingTree(ctx, s.Root, base)
+	} else {
+		files, truncated, err = FromGit(ctx, GitOptions{Dir: s.Root, Base: base, Head: head})
+	}
 	if err != nil {
 		return nil, base, head, truncated, err
 	}

@@ -23,12 +23,15 @@ import (
 // caller that renders a finding needs to recognise them, and because the
 // command line aliases these rather than keeping a second spelling.
 const (
-	RuleMigrationFailed  = "migration_failed"
-	RuleMigrationLock    = "migration_lock"
-	RuleMigrationRewrite = "migration_rewrite"
-	RuleMigrationLint    = "migration_lint"
-	RulePlanRegression   = "plan_regression"
-	RuleQueryRegression  = "query_regression"
+	RuleMigrationFailed = "migration_failed"
+	// RuleMigrationNotChecked is a migration with a statement that Antifailure does
+	// not run. It has a name of its own so that a refusal never reads as a failure.
+	RuleMigrationNotChecked = "migration_not_checked"
+	RuleMigrationLock       = "migration_lock"
+	RuleMigrationRewrite    = "migration_rewrite"
+	RuleMigrationLint       = "migration_lint"
+	RulePlanRegression      = "plan_regression"
+	RuleQueryRegression     = "query_regression"
 	// RuleRollingBreak is the previous release breaking on the migrated
 	// database. RuleRollingUnverified is nobody knowing whether it does. It has
 	// a name of its own so that a gap never reads as a break.
@@ -56,7 +59,15 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 		m.Pending = len(r.Pending)
 		m.TotalMS = r.TotalMS
 
-		if r.Failed {
+		if r.Declined {
+			out = append(out, report.Finding{
+				Rule: RuleMigrationNotChecked, Level: p.Unevaluated, NotChecked: true,
+				Title:  "Nobody could check the migrations, because one of their statements was not run.",
+				Detail: r.Error,
+				Fix: "This says nothing against the migration. Move the statement out of your migrations, " +
+					"or look at them yourself before you merge.",
+			})
+		} else if r.Failed {
 			out = append(out, report.Finding{
 				Rule: RuleMigrationFailed, Level: p.MigrationFailed,
 				Title:  "The migrations did not apply to a branch with production's shape in it.",

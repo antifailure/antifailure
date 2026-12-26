@@ -657,6 +657,36 @@ func TestRehearse_SaysTheLocksOfAnOwnCommandWereNotObserved(t *testing.T) {
 	}
 }
 
+// A statement that cannot run in a transaction ends the one before it, so a file can
+// commit in the middle. The lock taken before that commit is seen like any other.
+func TestRehearse_SeesALockTakenBeforeAStatementThatRunsAlone(t *testing.T) {
+	db, done := requireDatabase(t, "insightsmidfile")
+	defer done()
+	r := rehearse(t, db, map[string]string{"001_mixed.sql": "LOCK TABLE orders IN ACCESS EXCLUSIVE MODE;\n" +
+		"CREATE TABLE beside (id int);\nCREATE INDEX CONCURRENTLY beside_id ON beside (id);\n"})
+	require.False(t, r.Failed, r.Error)
+	var modes []string
+	for _, l := range r.Locks {
+		if l.Table == "orders" || l.Table == "public.orders" {
+			modes = append(modes, l.Mode)
+		}
+	}
+	require.Contains(t, modes, "AccessExclusiveLock", "%+v", r.Locks)
+}
+
+// It also has no COMMIT of its own to look before, so when no read landed on its
+// lock the empty list is not evidence that there was none.
+func TestRehearse_SaysTheLocksOfAStatementThatRunsAloneWereNotObserved(t *testing.T) {
+	db, done := requireDatabase(t, "insightsalone")
+	defer done()
+	r := rehearse(t, db, map[string]string{"001_alone.sql": "CREATE INDEX CONCURRENTLY quick_total ON orders (id);\n"})
+	require.False(t, r.Failed, r.Error)
+	require.Equal(t, len(r.Locks) == 0, r.LocksNotObserved)
+	if r.LocksNotObserved {
+		require.Contains(t, strings.Join(r.Missing, "\n"), "no lock was seen in")
+	}
+}
+
 // ownTool applies the migrations the way a project's own migrate command does:
 // on its own connection, committing when it likes, with no way for the
 // rehearsal to ask it to wait before COMMIT.

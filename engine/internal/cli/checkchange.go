@@ -1,0 +1,1018 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/antifailure/antifailure/engine/internal/canaryleak"
+	"github.com/antifailure/antifailure/engine/internal/change"
+	"github.com/antifailure/antifailure/engine/internal/check"
+	"github.com/antifailure/antifailure/engine/internal/dbsecurity"
+	"github.com/antifailure/antifailure/engine/internal/env"
+	"github.com/antifailure/antifailure/engine/internal/insights"
+	"github.com/antifailure/antifailure/engine/internal/lastrun"
+	"github.com/antifailure/antifailure/engine/internal/phasetime"
+	"github.com/antifailure/antifailure/engine/internal/redact"
+	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/internal/runtime/local"
+	"github.com/antifailure/antifailure/engine/internal/security"
+	"github.com/antifailure/antifailure/engine/internal/security/authz"
+	"github.com/antifailure/antifailure/engine/internal/security/injection"
+	"github.com/antifailure/antifailure/engine/internal/security/sideeffect"
+	"github.com/antifailure/antifailure/engine/internal/security/ssrf"
+	"github.com/antifailure/antifailure/engine/internal/supply"
+	"github.com/antifailure/antifailure/engine/internal/uiinspect"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
+)
+
+// checkChange is the whole check of a change, and the only one.
+//
+// af ci, af test and the check an agent asks for over MCP all come through here,
+// so that no two of them can give different answers about the same change. What
+// differs is in checkOptions: af ci brings up a copy of its own, looks at
+// everything and removes it. af test uses the copy that is up, or starts one and
+// leaves it, and looks at what the change calls for.
+
+// checkOptions are the choices a command makes.
+type checkOptions struct {
+	// command names the command on the event stream, as "af ci".
+	command string
+	// plan is what to look at. planned, when set, answers it once the change has
+	// been read, and wins.
+	plan    checkPlan
+	planned func(context.Context) checkPlan
+
+	branch, docsBase, runner string
+	baseline, saveBaseline   string
+	// timeout bounds a throwaway copy's lifetime. The caller's context is what
+	// ends the run.
+	timeout        time.Duration
+	loadWithAgents bool
+	noCache        bool
+	fresh          bool
+
+	attempts, concurrency int
+	headed                bool
+
+	drafted *draft
+
+	// throwaway is a copy made for this run: its database is new and its lifetime
+	// is short. keep leaves even that one up.
+	throwaway bool
+	keep      bool
+	// oneAtATime never brings a second environment up beside the first. A person
+	// is using this machine while it runs.
+	oneAtATime bool
+	// quietRows leaves printing the checks and why the workflows did not run to
+	// the caller.
+	quietRows bool
+
+	// report is handed the finished run at the moment it is finished.
+	report func(report.Run)
+}
+
+// checked is what a run found, with what the report has no field for.
+type checked struct {
+	Run     report.Run
+	Plan    checkPlan
+	Profile *change.Profile
+	// Test and Checks are the results as they came back, for a caller that prints
+	// more of them than the report holds.
+	Test   *env.TestReport
+	Checks []check.Result
+	// TestErr is why the workflows did not run, and ChecksErr why the checks did
+	// not.
+	TestErr, ChecksErr error
+	// UpErr is why the copy did not come up.
+	UpErr error
+	// Started says this run started the copy, and Up that it is still up.
+	Started, Up bool
+	// Replaced are the services of a copy that was up which this run restarted.
+	Replaced []string
+	// LeftOut names the calls in the copy's log that were not judged, and why.
+	LeftOut []skippedPart
+	Took    time.Duration
+	// stopped is why the run ended early, read once when the last step was over. A
+	// limit that passes while the copy is removed stops nothing.
+	stopped error
+	// keys are the leaked keys that were found, which decide the exit status.
+	keys []report.Finding
+	// clean takes the secrets this run knows out of a text.
+	clean    func(string) string
+	services []provider.RunningService
+}
+
+// checkTarget is everything the check asks for. It is an interface so that each
+// order of events can be a test without a container.
+type checkTarget interface {
+	copyTarget
+	checkSteps
+}
+
+// checkSteps are the steps this package builds from more than one question to the
+// copy.
+type checkSteps interface {
+	verifyMasking(context.Context, *Env, report.Policy, *report.Run) *report.Verification
+	readDatabase(context.Context, *Env, report.Policy, insights.Config, *report.Run, string, string) []report.Finding
+	runLoad(ctx context.Context, p95Increase, errorRate float64) loadOutcome
+}
+
+// copyTarget is what is asked of the copy itself. The orchestrator answers all of
+// it.
+type copyTarget interface {
+	changeReader
+	reviewReader
+	interfaceInspector
+	explorer
+	accessProber
+	EnvID() string
+	MarkEphemeral(time.Duration)
+	MarkNoCache()
+	MarkFreshDatabase()
+	ReadChange(ctx context.Context, onDisk bool)
+	Status(context.Context) (*env.Result, error)
+	Up(context.Context) (*env.Result, error)
+	Down(context.Context) (*env.Teardown, error)
+	RunningCopy(context.Context) (env.RunningCopy, error)
+	Test(context.Context, env.TestOptions) (*env.TestReport, error)
+	RunChecks(context.Context, []string) ([]check.Result, error)
+	RunChaos(context.Context, report.Policy) (*env.ChaosRun, error)
+	Decisions(context.Context, int) ([]local.Decision, error)
+	BrowserNotes() []string
+	BrowserUnwatched() []string
+	MaskedByDefaultNote(context.Context) string
+	Thresholds() (float64, float64)
+	ReportPhases(context.Context, string, []phasetime.Timing)
+}
+
+// liveTarget is the orchestrator as a checkTarget.
+type liveTarget struct {
+	*env.Orchestrator
+	getenv func(string) string
+	// workingTree measures the files as they are on disk.
+	workingTree bool
+	headed      bool
+}
+
+func (l liveTarget) options(opts env.ChangeOptions) env.ChangeOptions {
+	opts.WorkingTree = l.workingTree
+	return opts
+}
+
+func (l liveTarget) Change(ctx context.Context, opts env.ChangeOptions) (*change.Profile, error) {
+	return l.Orchestrator.Change(ctx, l.options(opts))
+}
+
+func (l liveTarget) CodeFiles(ctx context.Context, opts env.ChangeOptions) ([]change.File, error) {
+	return l.Orchestrator.CodeFiles(ctx, l.options(opts))
+}
+
+func (l liveTarget) DependencyFiles(ctx context.Context, opts env.ChangeOptions) ([]change.File, error) {
+	return l.Orchestrator.DependencyFiles(ctx, l.options(opts))
+}
+
+func (l liveTarget) FileContent(ctx context.Context, head, path string) (string, bool, error) {
+	if l.workingTree && head == "" {
+		head = change.WorkingTree
+	}
+	return l.Orchestrator.FileContent(ctx, head, path)
+}
+
+// BaselineTwin compares a change that is on disk and in no commit with the commit
+// it stands on.
+func (l liveTarget) BaselineTwin(ctx context.Context, opts env.BaselineTwinOptions) (*env.BaselineTwin, error) {
+	if l.workingTree {
+		p, err := l.Change(ctx, env.ChangeOptions{Getenv: l.getenv})
+		opts.Uncommitted = err == nil && p.Files > 0
+	}
+	return l.Orchestrator.BaselineTwin(ctx, opts)
+}
+
+func (l liveTarget) InspectInterface(
+	ctx context.Context, opts env.TestOptions,
+) (*uiinspect.Report, []report.Finding, error) {
+	opts.Headed = l.headed
+	return l.Orchestrator.InspectInterface(ctx, opts)
+}
+
+func (l liveTarget) verifyMasking(ctx context.Context, e *Env, gate report.Policy, run *report.Run) *report.Verification {
+	return verifyMasking(ctx, e, l.Orchestrator, gate, run)
+}
+
+func (l liveTarget) readDatabase(
+	ctx context.Context, e *Env, gate report.Policy, cfg insights.Config, run *report.Run, baseline, save string,
+) []report.Finding {
+	return readDatabase(ctx, e, l.Orchestrator, gate, cfg, run, baseline, save)
+}
+
+func (l liveTarget) runLoad(ctx context.Context, p95Increase, errorRate float64) loadOutcome {
+	return runLoad(ctx, l.Orchestrator, p95Increase, errorRate)
+}
+
+// securityFamilies are the families every check runs.
+//
+// They register here, in the cli layer, and not in security.Default. A family
+// imports the security package for its contract, so a Default that imported the
+// families back would be a cycle. db_security's findings ride the migration path
+// and its Probe does nothing, but the registry is where its policy keys live.
+// supply_chain reads the dependency diff the collector attaches to each run.
+func securityFamilies() *security.Registry {
+	reg := security.Default()
+	reg.Register(authz.New())
+	reg.Register(injection.New())
+	reg.Register(ssrf.New())
+	reg.Register(sideeffect.New())
+	reg.Register(dbsecurity.New())
+	reg.Register(canaryleak.New())
+	reg.Register(supply.New())
+	return reg
+}
+
+// copyLog reads the network log and the captured mail of a copy that may have
+// been up before this run began.
+//
+// The log covers the copy's whole life and does not say which service made a
+// call. So a call is left out only when no code that runs now can have made it.
+type copyLog struct {
+	changeReader
+	o copyTarget
+	// current is a moment at which every service of the copy was replaced at once.
+	// What was called before that was called by code that is gone. Zero when no such
+	// moment is known, and then nothing is left out.
+	current time.Time
+	// began is when this run started to touch the copy, before it brought the code
+	// up to date, because new code can call out while it starts. The base version is
+	// driven once and this copy may have been driven ten times, so what the change
+	// adds is counted from here. Zero for a copy that this run made.
+	began time.Time
+}
+
+// decisions are the calls the code that runs now is judged by, and how many were
+// left out.
+func (l copyLog) decisions(ctx context.Context) ([]local.Decision, int, error) {
+	all, err := l.o.Decisions(ctx, -1)
+	kept := since(all, l.current)
+	return kept, len(all) - len(kept), err
+}
+
+// thisRun is the part of decisions made after the run began.
+func (l copyLog) thisRun(ds []local.Decision) []local.Decision { return since(ds, l.began) }
+
+func (l copyLog) Messages(ctx context.Context, limit int) ([]local.Message, error) {
+	all, err := l.changeReader.Messages(ctx, limit)
+	if err != nil || l.began.IsZero() || all == nil {
+		return all, err
+	}
+	out := []local.Message{}
+	for _, m := range all {
+		if at := m.At(); at.IsZero() || !at.Before(l.began) {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
+// clockSkew is how far the clock of the containers may be from this one.
+const clockSkew = 2 * time.Second
+
+// since keeps the decisions at or after a time. Nil stays nil, because every
+// reader takes nil for a log that could not be read. A decision with no time on
+// it is kept.
+func since(ds []local.Decision, from time.Time) []local.Decision {
+	if ds == nil || from.IsZero() {
+		return ds
+	}
+	out := []local.Decision{}
+	for _, d := range ds {
+		if d.At.IsZero() || !d.At.Before(from) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// allReplaced reports that nothing which ran before still runs, which takes
+// knowing what ran on both sides.
+func allReplaced(before, after []string) bool {
+	return len(before) > 0 && len(after) > 0 &&
+		!slices.ContainsFunc(before, func(id string) bool { return slices.Contains(after, id) })
+}
+
+// copyIsUp reports whether anything of this branch is running.
+func copyIsUp(status *env.Result) bool {
+	if status == nil {
+		return false
+	}
+	for _, s := range status.Services {
+		if s.Ready {
+			return true
+		}
+	}
+	return status.URL != ""
+}
+
+// runChangeCheck makes the check and keeps what came out of it.
+func runChangeCheck(ctx context.Context, e *Env, o checkTarget, m *schema.Manifest, opts checkOptions) *checked {
+	root := projectRoot(e)
+	// Read before anything else. An edit made while the check runs was not checked.
+	// A branch somebody named is not what is on disk.
+	code := ""
+	if opts.branch == "" {
+		code, _ = change.Fingerprint(ctx, root)
+	}
+	out := runPhases(ctx, e, root, o, o, m, opts)
+	// From here on they are printed, or handed to an agent.
+	out.UpErr = cleanError(out.UpErr, out.clean)
+	out.TestErr = cleanError(out.TestErr, out.clean)
+	out.ChecksErr = cleanError(out.ChecksErr, out.clean)
+	keepResult(e, root, code, opts, out)
+	return out
+}
+
+// keepResult writes the record that af status and an agent read. A run that was
+// stopped, and one of named workflows, says nothing about the change, so the
+// record of the last one that did stays.
+func keepResult(e *Env, root, code string, opts checkOptions, out *checked) {
+	if len(out.Plan.Only) > 0 || couldNotCheck(out) != nil {
+		return
+	}
+	rec := lastrun.Record{
+		Command: opts.command, Finished: e.Clock.Now().UTC(), Code: code, Up: out.Up,
+		NotNeeded: out.Plan.Skipped, Run: out.Run,
+	}
+	if err := lastrun.Save(root, rec); err != nil {
+		e.Out.Printf("  %s af status cannot show this result later: %s\n",
+			e.Out.S(StyleWarn, SymbolWarn), cleanerFor(e)(err.Error()))
+	}
+}
+
+// replacedServices are the services that ran before and run now as something
+// else, in the order they are listed.
+func replacedServices(before, after []provider.RunningService) []string {
+	was := map[string]string{}
+	for _, s := range before {
+		was[s.Name] = s.ContainerID
+	}
+	var out []string
+	for _, s := range after {
+		if id := was[s.Name]; id != "" && s.ContainerID != "" && id != s.ContainerID {
+			out = append(out, s.Name)
+		}
+	}
+	return out
+}
+
+func runPhases(
+	ctx context.Context, e *Env, root string, o copyTarget, steps checkSteps, m *schema.Manifest, opts checkOptions,
+) *checked {
+	clean := cleanerFor(e)
+	out := &checked{clean: clean, Plan: opts.plan, Run: report.Run{
+		Environment: o.EnvID(), Branch: branchName(e, opts.branch),
+		Commit: commitSHA(e), DocsBase: opts.docsBase,
+		// Read from the manifest here, before anything can fail, so that a run
+		// which dies before the workflows still knows how many it was supposed to
+		// run. Reading it later would put it behind exactly the failures it exists
+		// to describe.
+		Declared:        declaredWorkflows(m),
+		AccessNotTested: accessNotTested(m),
+		Drafted:         opts.drafted != nil,
+	}}
+	run := &out.Run
+	gate := report.Configure(m.Policy)
+
+	// A crashed af ci is where the money leaks. The teardown below runs on a
+	// return, a panic and an interrupt, but not on a SIGKILL, an OOM kill or the
+	// runner being torn out from under the process, and on those paths the
+	// environment is left up carrying the manifest's day-long default lifetime.
+	// Bounding it to this run's budget means the reaper collects it within the
+	// hour instead. The normal path still tears it down at once; this only changes
+	// when the BACKSTOP fires. Set before Up, because Up is what stamps the
+	// lifetime.
+	ttl := ciRunTTL(opts.timeout, m)
+	if opts.throwaway {
+		o.MarkEphemeral(ttl)
+	}
+	if opts.noCache {
+		o.MarkNoCache()
+	}
+	if opts.drafted != nil {
+		e.Out.Section("No antifailure.yaml here, so one was drafted")
+		for _, n := range opts.drafted.notes() {
+			e.Out.Printf("  %s\n", n)
+		}
+		run.Notes = append(run.Notes, opts.drafted.notes()...)
+	}
+	started := e.Clock.Now()
+	// rec times each phase in the order they run. The phases of the commands this
+	// calls keep their own events and join this timeline under an "up/" or
+	// "agents/" prefix.
+	rec := phasetime.New(e.Clock, nil)
+
+	if opts.planned != nil {
+		out.Plan = opts.planned(ctx)
+	}
+	plan := out.Plan
+	// whole is a run that answers for the change. A run of named workflows does
+	// not, so nothing that judges the whole of it is asked.
+	whole := len(plan.Only) == 0
+	if plan.App && whole {
+		run.Exploration = declaredExploration(m)
+	}
+	switch {
+	case !plan.App:
+		run.Declared = 0
+	case !whole:
+		run.Declared = countNamed(m, plan.Only)
+	}
+	if opts.fresh {
+		o.MarkFreshDatabase()
+	}
+	if whole {
+		o.ReadChange(ctx, opts.command == "af test" && opts.branch == "")
+	}
+
+	var migration []report.Finding
+	// The fault injection findings. The faults run last of all, after everything
+	// else has measured an environment nothing broke on purpose, and are appended
+	// in finish in one line like the rest.
+	var chaosResults []report.Finding
+	// What the inspection of the interface found, with its levels.
+	var uiResults []report.Finding
+	var egressResults []report.Finding
+	// The security families' findings, run against the twin while it is up and
+	// appended in finish in one line, exactly as migration is.
+	var securityResults []report.Finding
+	// The static code reviewer's findings. It reads the diff and not the twin, so
+	// it is computed below before the environment is brought up and appended in
+	// finish in one line, beside the security results.
+	var reviewResults []report.Finding
+	reg := securityFamilies()
+
+	// Leaked keys are looked for first, in the files alone, so a run whose
+	// environment never starts still reports them. Only here: the family is not in
+	// the registry above, which would report each key twice.
+	if whole {
+		_ = rec.Run("leaked-keys", func() error {
+			out.keys = leakedKeyFindings(ctx, e, gate, run, opts.branch)
+			return nil
+		})
+	}
+
+	// The static code reviewer runs here, before the environment is brought up,
+	// because it reads the diff and not the twin: an off-by-one, a nil dereference
+	// or a new code path with no caller is in the change whether or not the
+	// environment starts, so the review is worth having even on a run whose
+	// environment never comes up. Its findings are advisory by default and folded
+	// into the verdict by the same one append line in finish that carries the
+	// security results. A nil client means no model key resolved, which the
+	// collector records as an honest skip note when there is code to review.
+	if whole {
+		reviewResults = reviewFindings(ctx, e, o, reviewClient(ctx, e), gate, run, opts.branch)
+	}
+
+	// Teardown runs at most once and it runs BEFORE the report is written, which
+	// is the change that makes a failed cleanup mean anything. It used to be a
+	// deferred call after the report, so a run that could not remove its database
+	// reported pass and exited zero while the branch stayed up.
+	tornDown := !opts.throwaway
+	tearDown := func() {
+		if opts.keep || tornDown {
+			return
+		}
+		tornDown = true
+		out.Up = false
+		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+		defer cancel()
+		td, downErr := o.Down(c)
+		cl := &report.Cleanup{}
+		if td != nil {
+			cl.Removed = td.Removed
+			for _, p := range td.Pending {
+				cl.Pending = append(cl.Pending,
+					clean(fmt.Sprintf("%s %s: %s", p.Kind, p.ID, p.Reason)))
+			}
+		}
+		if downErr != nil {
+			cl.Error = clean(downErr.Error())
+		}
+		run.Cleanup = cl
+		reportTeardown(e, td, downErr)
+	}
+	// The safety net, for a panic or an interrupt that never reaches finish below.
+	// Idempotent, so the two together tear down once.
+	defer tearDown()
+
+	// Idempotent, so a path that reaches it twice writes the report and the phase
+	// events once.
+	finished := false
+	// The concurrent load, once started. It is joined from finish, and from this
+	// defer on any path that returns or panics before finish runs, so a started
+	// load is never abandoned and its outcome never lost. Zero until startLoad, so
+	// a run that never starts it joins nothing. Registered after tearDown's defer,
+	// so it runs first.
+	var pending pendingLoad
+	defer pending.join(e, run)
+	// The base twin, once started. Stopped and torn down on any path that leaves
+	// before the security phase reads it.
+	var early *earlyBaseline
+	defer func() { early.stop() }()
+	// The inspection of the interface, once started, on the same terms.
+	var earlyUI *earlyInterface
+	var inspected interfaceResult
+	defer func() { earlyUI.stop() }()
+	finish := func() {
+		if finished {
+			return
+		}
+		finished = true
+		// Read here and nowhere else, before anything below takes time. A limit that
+		// passes while the copy is removed did not cut the check short, and one that
+		// passed before is in the report and in the exit status alike.
+		if ctx.Err() != nil {
+			out.stopped = cleanError(fmt.Errorf("stopped before the check finished: %w", context.Cause(ctx)), clean)
+			run.Unfinished = append(run.Unfinished, report.Unfinished{
+				Check: "The run was stopped before it finished", Reason: clean(context.Cause(ctx).Error())})
+		}
+		// The load is joined before the report is assembled, so its figures and its
+		// verdict are in the run that gets written.
+		pending.join(e, run)
+		tearDown()
+		addLeftover(e, run, inspected.leftover)
+		switch {
+		case opts.throwaway:
+			attachCoverage(e, m, run, started, gate)
+		case plan.App && whole && !m.ChecksOnly():
+			run.Coverage = buildCoverage(e, m, run, started, "test")
+			run.Findings = append(run.Findings, report.CoverageFindings(run.Coverage, gate)...)
+		case plan.App && out.Test != nil && !m.ChecksOnly():
+			run.Coverage = testCoverage(e, m, out.Test.Results, started)
+		}
+		// Assembled in one place and in a deliberate order, because findings at the
+		// same level are shown in the order they were added: what the change does to
+		// the database, what it reached for, what its data looked like, what it cost
+		// under load, and what we failed to clean up.
+		// A leaked key comes before all of them: it works today, whether or not this
+		// change is merged.
+		run.Findings = append(run.Findings, out.keys...)
+		run.Findings = append(run.Findings, migration...)
+		run.Findings = append(run.Findings, egressResults...)
+		// A run that was asked for no workflow has not failed to run one.
+		var unverified *report.Finding
+		if opts.throwaway || (plan.App && !m.ChecksOnly()) {
+			unverified = workflowsUnverifiedFinding(*run, gate)
+		}
+		for _, f := range []*report.Finding{
+			unverified,
+			unevaluatedFinding(*run, gate),
+			egressFinding(run.Egress, gate),
+			maskingFinding(run.Verification, gate),
+			loadFinding(run.Load, gate),
+			cleanupFinding(run.Cleanup, gate),
+		} {
+			if f != nil {
+				run.Findings = append(run.Findings, *f)
+			}
+		}
+		// The security families' findings, computed above while the environment was
+		// up. One append line, the whole of the spine's wiring into the verdict: from
+		// here they ride Verdict, the exit code, the pull request comment and
+		// read_security_findings like every other finding.
+		run.Findings = append(run.Findings, securityResults...)
+		// The static code reviewer's findings, computed above from the diff before
+		// the environment came up. One append line, the whole of the reviewer's
+		// wiring into the verdict: from here they ride Verdict, the exit code and the
+		// pull request comment like every other finding, at the advisory level the
+		// policy resolved.
+		run.Findings = append(run.Findings, reviewResults...)
+		// The fault injection findings, computed above while the twin was still up.
+		// One append line, the same wiring as every other family: from here a lost
+		// commit rides Verdict, the exit code and the pull request comment.
+		run.Findings = append(run.Findings, chaosResults...)
+		run.Findings = append(run.Findings, uiResults...)
+		run.Findings = append(run.Findings, checkFindings(*run, gate)...)
+		// Before anybody reads it: the report, the terminal, the record and an agent.
+		*run = redactedReport(e, *run)
+		out.Took = e.Clock.Since(started)
+		run.Duration = out.Took.Round(time.Second).String()
+		phases := rec.Timings()
+		run.Phases = phases
+		// Read from the finished run, after its last finding.
+		run.Conclusion = run.Conclude(gate)
+		if opts.report != nil {
+			opts.report(*run)
+		}
+		// The top level phases go out on the event stream here, batched. The sub
+		// phases already went out during their own commands.
+		o.ReportPhases(ctx, opts.command, topLevelPhases(phases))
+		if e.Out.Format != FormatJSON && !opts.quietRows {
+			renderPhases(e, phases)
+		}
+	}
+
+	runChecks := func() {
+		if plan.Checks != nil && len(plan.Checks) == 0 {
+			return
+		}
+		out.Checks, out.ChecksErr = o.RunChecks(ctx, plan.Checks)
+		if out.ChecksErr != nil {
+			run.Unfinished = append(run.Unfinished, report.Unfinished{
+				Check: "The checks did not run", Reason: clean(out.ChecksErr.Error())})
+			e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), clean(out.ChecksErr.Error()))
+			return
+		}
+		if len(out.Checks) == 0 {
+			return
+		}
+		now := e.Clock.Now()
+		if !opts.quietRows {
+			e.Out.Section("Running checks")
+			printCheckRows(e, redact.Copy(out.Checks, clean, printedAsWritten), now)
+		}
+		run.Checks = append(run.Checks, reportChecks(out.Checks, now)...)
+	}
+
+	// A checks-only project has no environment to bring up, so none is: the checks
+	// run on the host and the report is written with nothing to tear down. Set
+	// before finish, so the teardown it would otherwise run is a no op. A change
+	// that calls for nothing in the application is the same.
+	if m.ChecksOnly() || !plan.copyNeeded() {
+		tornDown = true
+		runChecks()
+		finish()
+		return out
+	}
+
+	wasUp := false
+	var was env.RunningCopy
+	var wasErr error
+	var before []provider.RunningService
+	if !opts.throwaway {
+		status, err := o.Status(ctx)
+		if err != nil {
+			run.Stopped = clean(err.Error())
+			out.UpErr = err
+			finish()
+			return out
+		}
+		wasUp = copyIsUp(status)
+		run.URL, before = status.URL, status.Services
+	}
+	out.Started, out.Up = !wasUp, true
+	if wasUp && whole {
+		// Keeping the database takes proof that it was made the way the project says
+		// now, or a change that cannot have altered that.
+		was, wasErr = o.RunningCopy(ctx)
+		if !opts.fresh && (was.Database == env.Different || was.Database == env.Unknown && plan.NewDatabase) {
+			o.MarkFreshDatabase()
+		}
+	}
+	touchedAt := e.Clock.Now().Add(-clockSkew)
+
+	// The quick path drives the copy as it is. Everything else goes through Up,
+	// which keeps the database and every service whose code is the same, and
+	// replaces the ones that changed. Without it the answer would be about the
+	// code as it was when somebody last ran af up.
+	if !wasUp || whole || opts.fresh {
+		switch {
+		case opts.throwaway:
+			e.Out.Section("Bringing up " + o.EnvID())
+		case wasUp:
+			e.Out.Section("Using the copy that is up, with the code as it is now")
+		default:
+			e.Out.Section("No copy is up, so starting one")
+		}
+		var up *env.Result
+		upErr := rec.Run("up", func() error {
+			offset := rec.Elapsed()
+			var err error
+			up, err = o.Up(ctx)
+			if up != nil {
+				mergePhases(rec, offset, "up/", up.Phases)
+			}
+			return err
+		})
+		if up != nil {
+			run.URL, run.Golden, run.EmptySource = up.URL, up.Golden, up.EmptySource
+			out.services = up.Services
+		}
+		if upErr != nil {
+			// The environment did not come up, which is not evidence about the change.
+			// The report says so and the exit code agrees. It says what stopped it too,
+			// scrubbed, because it is posted where anybody who can read the pull request
+			// can read it.
+			run.Workflows = nil
+			run.Stopped = clean(upErr.Error())
+			out.UpErr = upErr
+			if note := o.MaskedByDefaultNote(ctx); note != "" {
+				run.Notes = append(run.Notes, note)
+			}
+			finish()
+			return out
+		}
+	}
+	if wasUp && whole {
+		if out.Replaced = replacedServices(before, out.services); len(out.Replaced) > 0 {
+			e.Out.Printf("  Restarted %s, because the code or its settings changed.\n", englishAnd(out.Replaced))
+		}
+	}
+	log := copyLog{changeReader: o, o: o}
+	if wasUp && whole {
+		// Up names the masked copy it would branch today. This database can have been
+		// branched earlier, and the base version has to be given the same one.
+		is, err := o.RunningCopy(ctx)
+		if err = errors.Join(wasErr, err); err != nil {
+			run.Golden = ""
+			run.Notes = append(run.Notes, "what the running copy was made from could not be read, so its log is read whole, "+
+				"with what earlier runs did: "+clean(err.Error()))
+		} else {
+			run.Golden, run.EmptySource = is.Golden, is.EmptySource
+			log.began = touchedAt
+			if allReplaced(was.Containers, is.Containers) {
+				log.current = touchedAt
+			} else if len(is.Containers) > 0 {
+				// What replaced one of them was made in this run, so a moment that held
+				// for the ones before holds for these. It cannot be later than this run.
+				limit := was.Oldest
+				if touchedAt.Before(limit) {
+					limit = touchedAt
+				}
+				log.current = lastrun.LogStart(root, o.EnvID(), was.Containers, limit)
+			}
+			if !log.current.IsZero() {
+				_ = lastrun.SaveLogStart(root, o.EnvID(), log.current, is.Containers)
+			}
+		}
+	}
+
+	// Decided once, here, so the paths below cannot disagree about whether load
+	// runs and where it runs.
+	concurrentLoad := plan.Load && loadDuringAgents(m, opts.loadWithAgents)
+
+	// The environment the security phase compares this one with, brought up and
+	// driven while this one is.
+	// Read once, before either is started, so the first does not count against the
+	// second.
+	free := availableCPUs()
+	if plan.App && whole && !opts.oneAtATime && canOverlapBaseline(free, concurrentLoad) {
+		early = startBaseline(ctx, o, reg, env.ChangeOptions{Head: opts.branch, Getenv: e.Getenv},
+			baselineOptions(run, opts.runner, ttl),
+			func(fn func() error) error { return rec.Run("base-twin", fn) })
+	}
+
+	// The interface, in an environment of its own, on a machine that can hold a
+	// third one without slowing the pages it is judging.
+	if plan.App && whole && !opts.oneAtATime && free >= interfaceCPUs && !concurrentLoad {
+		earlyUI = startInterface(ctx, o, env.InterfaceTwinOptions{
+			Golden: run.Golden, RunnerPath: opts.runner, TTL: ttl,
+		}, func(fn func() error) error { return rec.Run("interface-twin", fn) })
+	}
+
+	// Before the workflows, not after. The scan is about what came out of the
+	// golden, and an agent that types a plausible email address into a signup form
+	// would otherwise be indistinguishable from a masking rule that missed.
+	if plan.Masking {
+		_ = rec.Run("verify-masking", func() error {
+			run.Verification = steps.verifyMasking(ctx, e, gate, run)
+			return nil
+		})
+	}
+
+	// Exploration can submit forms. Run it before Test so the final invariants
+	// observe those writes instead of blessing earlier data.
+	if run.Exploration != nil {
+		_ = rec.Run("explore", func() error {
+			e.Out.Section("Exploring configured goals")
+			exploreConfigured(ctx, o, env.ExploreOptions{RunnerPath: opts.runner}, run.Exploration)
+			return nil
+		})
+	}
+
+	// The access-probe pass, when the manifest declares access fixtures. It reaches
+	// each declared object as every persona so the authenticated authorization
+	// differential has observations to assess, and it is what turns that
+	// differential from a reader with no producer into a live check. Off entirely
+	// when no fixtures are declared, which is every manifest that has not opted in.
+	if plan.App && whole && env.HasAccessProbes(m) {
+		_ = rec.Run("access-probes", func() error {
+			e.Out.Section("Probing declared access objects")
+			accessProbeConfigured(ctx, o, env.AccessProbeOptions{RunnerPath: opts.runner}, clean, run)
+			return nil
+		})
+	}
+
+	if plan.App {
+		e.Out.Section("Running workflows")
+	}
+	// The concurrent load starts before the agents and is joined after them. Its
+	// thresholds are read here and handed over by value, so the goroutine reads
+	// nothing af ci writes. Its phase is recorded from inside the goroutine, which
+	// is what lets the phase table show the two overlapping.
+	if concurrentLoad {
+		e.Out.Section("Generating load")
+		p95, errorRate := o.Thresholds()
+		pending.start(func() loadOutcome {
+			var out loadOutcome
+			_ = rec.Run("load", func() error {
+				out = steps.runLoad(ctx, p95, errorRate).redacted(clean)
+				return nil
+			})
+			return out
+		})
+	}
+	if plan.App {
+		_ = rec.Run("agents", func() error {
+			offset := rec.Elapsed()
+			out.Test, out.TestErr = o.Test(ctx, env.TestOptions{
+				Only: plan.Only, Attempts: opts.attempts, Concurrency: opts.concurrency,
+				Headed: opts.headed, RunnerPath: opts.runner, LoadOverlap: concurrentLoad,
+				InterfaceLater: true,
+			})
+			if out.Test != nil {
+				mergePhases(rec, offset, "agents/", out.Test.Phases)
+			}
+			return out.TestErr
+		})
+	}
+	if out.TestErr != nil && !opts.quietRows {
+		e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), clean(out.TestErr.Error()))
+	}
+	if out.Test != nil {
+		run.Workflows = append(run.Workflows, reportWorkflows(out.Test.Results)...)
+		// What the run noticed that belongs to no single workflow. A synthesized
+		// response nobody's window claimed is the case this exists for, and dropping
+		// it here would put the run back where it started: the fact reaching the
+		// engine and stopping there.
+		run.Notes = append(run.Notes, out.Test.Notes...)
+		run.Invariants = append(run.Invariants, reportInvariants(out.Test.Invariants)...)
+	}
+	runChecks()
+
+	// Joined here, after the agents have returned and before anything else reads or
+	// writes the run. Waiting is unconditional: the load is not cancelled when the
+	// agents fail, so it has to be collected even when they did.
+	pending.join(e, run)
+
+	// Everything from here on is timed against a threshold, so the other
+	// environments are finished and gone before any of it is measured.
+	if earlyUI != nil {
+		_ = rec.Run("interface-wait", func() error { earlyUI.wait(); return nil })
+	}
+	if early != nil {
+		_ = rec.Run("base-twin-wait", func() error { early.wait(); return nil })
+	}
+
+	// After the workflows, because the query regression and the plan statements come
+	// from what this environment actually ran.
+	if plan.Migration {
+		_ = rec.Run("db-insights", func() error {
+			migration = steps.readDatabase(ctx, e, gate,
+				insights.Configure(m.Insights), run, opts.baseline, opts.saveBaseline)
+			return nil
+		})
+	}
+
+	if plan.Load && !concurrentLoad {
+		_ = rec.Run("load", func() error {
+			e.Out.Section("Generating load")
+			p95, errorRate := o.Thresholds()
+			applyLoad(e, run, steps.runLoad(ctx, p95, errorRate).redacted(clean))
+			return nil
+		})
+	}
+	// Read the complete decision stream after load, while the sidecar is still
+	// running. A bounded or early snapshot can report a clean run despite outbound
+	// behavior that occurred under load.
+	if plan.App && whole {
+		_ = rec.Run("security", func() error {
+			var decisions []local.Decision
+			if ds, left, dErr := log.decisions(ctx); dErr != nil {
+				egressResults = append(egressResults, unreadEgress(clean(dErr.Error()), gate))
+			} else {
+				decisions = log.thisRun(ds)
+				if left > 0 {
+					out.LeftOut = append(out.LeftOut, skippedPart{
+						Check: plural(left, "earlier outside call", "earlier outside calls"),
+						Why:   "every service was restarted with new code since",
+					})
+				}
+				if len(ds) > 0 {
+					run.Egress = summariseEgress(ds)
+					run.Egress.BrowserUnwatched = o.BrowserUnwatched()
+				}
+			}
+
+			// Security families run here, last of the run and while the twin is still up:
+			// the active families drive it and the readers read what the run captured
+			// above. Their findings are folded into the verdict by the one append line in
+			// finish. Empty registry, empty result.
+			var reader changeReader = log
+			if early != nil {
+				reader = early
+			}
+			securityResults = securityFindings(ctx, e, reader, reg, gate, run, m, decisions, opts.branch,
+				opts.runner, ttl)
+			return nil
+		})
+
+		// The interface, unless it was inspected in an environment of its own. Here it
+		// comes after everything that measures an environment nothing broke and before
+		// the declared faults. It submits every form and stops the database, and starts
+		// it again.
+		_ = rec.Run("interface", func() error {
+			inspected = earlyUI.result(ctx, o, opts.runner)
+			uiResults = inspected.apply(e, run, m.UI)
+			if out.Test != nil {
+				out.Test.UI, out.Test.UIFindings = inspected.report, inspected.findings
+			}
+			return inspected.err
+		})
+	}
+
+	// The faults run LAST, after everything else has been measured, and that
+	// ordering is the whole of their safety. Every check above ran against an
+	// environment nothing had broken on purpose; a fault injected earlier would
+	// leave every one of them describing a system this command had damaged, and a
+	// workflow that failed because the database was killed under it would be
+	// reported as a workflow the change broke.
+	if plan.Faults {
+		_ = rec.Run("chaos", func() error {
+			if chaos, cErr := o.RunChaos(ctx, gate); cErr != nil {
+				cErr = errors.New(clean(cErr.Error()))
+				e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), cErr.Error())
+				run.Notes = append(run.Notes, "the faults were not injected: "+cErr.Error())
+				chaosResults = append(chaosResults, recordChaosFailure(run, chaos, cErr, gate)...)
+			} else if chaos != nil {
+				run.Chaos = &chaos.Report
+				chaosResults = chaos.Findings
+			}
+			return nil
+		})
+	}
+	// Active security checks and faults may also generate outbound decisions. The
+	// final summary must cover them before teardown. What the interface asked of the
+	// network from its own environment is part of the same account.
+	if plan.App && whole {
+		ds, _, dErr := log.decisions(ctx)
+		ds = append(ds, inspected.decisions...)
+		if dErr = errors.Join(dErr, inspected.unread); dErr != nil {
+			if len(egressResults) == 0 {
+				egressResults = append(egressResults, unreadEgress(clean(dErr.Error()), gate))
+			}
+		} else if unwatched := o.BrowserUnwatched(); len(ds) > 0 || len(unwatched) > 0 {
+			run.Egress = summariseEgress(ds)
+			run.Egress.BrowserUnwatched = unwatched
+		}
+	}
+	// Without counts, as in a quick run or beside a log nobody could read, the notes
+	// are the only place left that says what was not watched.
+	var withCounts []string
+	if run.Egress != nil {
+		withCounts = run.Egress.BrowserUnwatched
+	}
+	run.Notes = browserNotes(run.Notes, o.BrowserNotes(), withCounts)
+
+	finish()
+	return out
+}
+
+// redacted is the outcome with secrets taken out of what the load generator said.
+func (l loadOutcome) redacted(clean func(string) string) loadOutcome {
+	l.warn = clean(l.warn)
+	for i := range l.notes {
+		l.notes[i] = clean(l.notes[i])
+	}
+	if l.report != nil {
+		l.report.Unavailable = clean(l.report.Unavailable)
+	}
+	return l
+}
+
+// unreadEgress is the finding for a network log nobody could read.
+func unreadEgress(why string, gate report.Policy) report.Finding {
+	return report.Finding{
+		Rule: "egress_evidence_unverified", Level: gate.EgressSurprise,
+		Title:  "Egress evidence could not be inspected",
+		Detail: why,
+		Fix:    "Restore the sidecar decision log and rerun the check.",
+	}
+}
+
+// countNamed is how many of the manifest's workflows were asked for by name.
+func countNamed(m *schema.Manifest, names []string) int {
+	n := 0
+	for _, w := range m.Workflows {
+		if slices.Contains(names, w.Name) {
+			n++
+		}
+	}
+	for _, w := range m.TerminalWorkflows {
+		if slices.Contains(names, w.Name) {
+			n++
+		}
+	}
+	return n
+}

@@ -731,6 +731,51 @@ does not read what is sent inside one. Under ` + "`" + `allow` + "`" + ` it is p
 report say that its inside was not looked at. ` + "`" + `sandbox` + "`" + ` and ` + "`" + `emulate` + "`" + ` need a rule of their own and
 are refused as the default.
 
+## The test browser
+
+The browser that runs your workflows follows the same rules. It opens your
+application directly. Everything else a page asks for goes through the proxy.
+
+A workflow that signs in on another company's page needs a rule for that page:
+
+` + "`" + "`" + "`" + `yaml
+egress:
+  default: block
+  rules:
+    - host: login.example.com
+      mode: allow
+      note: "the sign in page our workflow uses"
+` + "`" + "`" + "`" + `
+
+Without it the page never opens. The workflow is then blocked and not failed,
+because the setup has a gap and your change is not to blame. Its result opens with
+the host and the rule to add. An error of the application's own is still a failure,
+and the refused host is named beside it. The same goes for a host you block on
+purpose: your page has to work without it.
+
+A rule with ` + "`" + `mode: allow` + "`" + ` opens the host for your services too, not only for the
+browser. Look twice at a host that the change under test added.
+
+The report lists every host your pages asked for and no rule mentions,
+as one block to paste. Look for sign in pages, payment forms and scripts that come
+from another host. A rule for ` + "`" + `api.stripe.com` + "`" + ` does not cover ` + "`" + `js.stripe.com` + "`" + `.
+
+A host that no workflow needed, such as a font, is a warning. Add it with
+` + "`" + `mode: block` + "`" + ` to stop hearing about it.
+
+In ` + "`" + `sandbox` + "`" + ` mode the browser reaches the provider without the sandbox key, because
+your customers' browsers do not have it. If the page sends a key of its own, the
+report says so: that key is in your front end, where every visitor can read it.
+
+A page can reach the addresses your services are published on, and nothing else on
+the machine that runs the test. The names your services use for each other, such as
+` + "`" + `http://api:4000` + "`" + `, do not work in a page, and the report names them on a line of their
+own.
+
+Phones and desktop applications do not follow these rules. When a run drives one, or
+when the runner is older than this version, the report says that its counts are not
+all that left.
+
 ## Check a rule
 
 ` + "`" + "`" + "`" + `sh
@@ -1451,8 +1496,9 @@ while you deploy.
 af insights
 ` + "`" + "`" + "`" + `
 
-These checks also run in ` + "`" + `af ci` + "`" + `, so the results reach your pull request. All of
-them are on by default.
+These checks also run in ` + "`" + `af ci` + "`" + `, so the results reach your pull request.
+` + "`" + `af test` + "`" + ` runs them when your change has a migration. All of them are on by
+default.
 
 To compare queries with your base branch, save a report there first:
 
@@ -1560,8 +1606,15 @@ Each finding shows the table's row count. It also has a fixed identifier such as
 | **Table dropped** | The rows are gone, and instances of the old release may still read the table. | Deploy code that stops reading it. Then rename the table, and drop it a release later. |
 | **Table truncated** | Removes every row at once under an ` + "`" + `ACCESS EXCLUSIVE` + "`" + ` lock. | Check that you want this in production. To reload a table, truncate and load in one transaction. |
 
-**The check runs each file in a transaction**, so a migration that uses ` + "`" + `CONCURRENTLY` + "`" + `
-fails here today. Use ` + "`" + `--no-rehearsal` + "`" + ` for that change. A rule fires on a table of any
+**The check runs each file in a transaction.** A statement that Postgres refuses there, such
+as ` + "`" + `CREATE INDEX CONCURRENTLY` + "`" + `, runs on its own. It still fails inside a ` + "`" + `BEGIN` + "`" + ` of your own
+file, and in a Drizzle migration, because Drizzle runs everything in one transaction. Two
+cases pass here and can fail in your deploy: Prisma before 7.4, and Flyway without ` + "`" + `mixed` + "`" + `.
+Both need such a statement to be alone in its file.
+
+The check refuses statements that can change more of the server than this copy, and says so:
+` + "`" + `ALTER SYSTEM` + "`" + `, creating or dropping a database, and ` + "`" + `ALTER DATABASE` + "`" + ` for anything other than
+a setting on the database it runs in. A rule fires on a table of any
 size. Safe changes, such as ` + "`" + `varchar` + "`" + ` to ` + "`" + `text` + "`" + `, are not reported.
 
 The ` + "`" + `lock_timeout` + "`" + ` rule fires once per migration run. A timeout set on the role or
@@ -1572,10 +1625,13 @@ taken. ` + "`" + `ALTER ROLE` + "`" + ` and ` + "`" + `ALTER DATABASE` + "`" + `
 
 During a deploy, your previous release runs against the new schema for a while. If it
 still reads a column you dropped, those requests fail. Antifailure builds the previous
-release, runs it on the migrated branch, and runs its workflows. This works for SQL
-migrations. For Rails, Django, Alembic and Knex the new migrations are not applied yet. The
-result is then ` + "`" + `blocked` + "`" + `, and the report lists it as something nobody could check. It does
-not say ready to merge. A failure looks like this:
+release and starts it on a copy of the database, with the schema it was deployed on. It opens
+the first page of each workflow, applies your new migrations while the release runs, and then
+runs its workflows. For Rails, Django, Alembic and Knex, the service's ` + "`" + `migrate` + "`" + ` command
+applies them.
+
+If the new migrations could not be applied, the result is ` + "`" + `blocked` + "`" + `. The report then lists it
+as something nobody could check, and does not say ready to merge. A failure looks like this:
 
 ` + "`" + "`" + "`" + `
 Rolling deploy compatibility:
@@ -1672,7 +1728,7 @@ A full read of a table smaller than ` + "`" + `large_table_rows` + "`" + ` is no
 | --- | --- | --- |
 | Prisma | ` + "`" + `prisma/migrations/<name>/migration.sql` + "`" + ` | ` + "`" + `_prisma_migrations.migration_name` + "`" + ` |
 | Supabase CLI | ` + "`" + `supabase/migrations/*.sql` + "`" + ` | ` + "`" + `supabase_migrations.schema_migrations.version` + "`" + ` |
-| Drizzle | the directory beside ` + "`" + `meta/_journal.json` + "`" + ` | not matched yet, so every migration is treated as new |
+| Drizzle | the directory beside ` + "`" + `meta/_journal.json` + "`" + ` | the newest ` + "`" + `created_at` + "`" + ` in ` + "`" + `drizzle.__drizzle_migrations` + "`" + `, or the table ` + "`" + `drizzle.config` + "`" + ` names |
 | Flyway | ` + "`" + `db/migration` + "`" + `, ` + "`" + `sql` + "`" + `, or ` + "`" + `src/main/resources/db/migration` + "`" + ` | ` + "`" + `flyway_schema_history.version` + "`" + ` |
 | A plain SQL directory | ` + "`" + `migrations` + "`" + `, ` + "`" + `db/migrations` + "`" + `, ` + "`" + `sql/migrations` + "`" + `, or any directory of numbered files such as ` + "`" + `0042_add_index.sql` + "`" + ` | ` + "`" + `schema_migrations` + "`" + ` or ` + "`" + `migrations` + "`" + ` |
 | A directory you set | ` + "`" + `database.migrations.dir` + "`" + ` | ` + "`" + `database.migrations.table` + "`" + `, or the same two tables |
@@ -2214,7 +2270,7 @@ Related: [the local runtime](/docs/guides/local-runtime), [providers](/docs/prov
 title: Leaked keys
 description: Every run reads the files in your repository and stops the merge when one holds a live key.
 sidebar:
-  order: 20
+  order: 22
 ---
 
 A key committed to a repository works for anyone who can read the repository,
@@ -7665,14 +7721,30 @@ While it runs, ` + "`" + `af status` + "`" + ` shows the services and ` + "`" + 
 af test
 ` + "`" + "`" + "`" + `
 
-An agent does each task listed under ` + "`" + `workflows` + "`" + ` in a real browser:
+It reads what you changed, committed or not, and runs what that change needs. An
+agent does each task listed under ` + "`" + `workflows` + "`" + ` in a real browser. A new migration
+also runs on a second copy of your data, to measure what it locks. At the end you
+get one answer:
 
 ` + "`" + "`" + "`" + `
-  ok    sign in                      pass in 4.1s
-  ok    place an order               pass in 11.7s
+  ok    sign in                      passed in 4.1s
+  ok    place an order               passed in 11.7s
 
-  2 passed, 0 failed, 0 flaky, 0 blocked, 0 unverified, in 16s
+Problems
+  fail A migration held AccessExclusiveLock on orders for at least 2.0s.
+
+  Not ready to merge
+  1 problem to fix.
 ` + "`" + "`" + "`" + `
+
+The answer is ready to merge, not ready to merge, or could not tell. A line below
+it names what your change did not need, and why.
+
+If no environment is up, ` + "`" + `af test` + "`" + ` starts one. If one is up, it keeps the
+database and restarts only the services whose code changed. To run one task
+quickly, use ` + "`" + `af test --only "place an order"` + "`" + `.
+
+Each task has a result:
 
 | Result | Meaning |
 | --- | --- |
@@ -11854,6 +11926,15 @@ access and nothing more.
 than off the spec that was sent, because a runtime that echoed the request back
 would agree with the manifest whether or not anything was applied.
 
+## The test browser
+
+The browser that runs your workflows reaches other sites through the environment's
+sidecar, so it follows the same egress rules as your services. ` + "`" + `af` + "`" + ` opens that path
+with an exec, so its account needs the ` + "`" + `create` + "`" + ` verb on ` + "`" + `pods/exec` + "`" + ` in the
+environment's namespace. Without it the browser reaches your application and nothing
+else, and the report gives the reason in its notes. The report cannot count what the
+browser reached on a cluster, for the reason ` + "`" + `af net log` + "`" + ` cannot show it.
+
 ## Teardown
 
 ` + "`" + `af down` + "`" + ` deletes the namespace and waits for it to be gone. Reporting success
@@ -15313,9 +15394,9 @@ cd your-project
 af setup           # writes antifailure.yaml, starts a copy, runs your tests
 ` + "`" + "`" + "`" + `
 
-After that you need three commands: ` + "`" + `af up` + "`" + ` starts a copy, ` + "`" + `af test` + "`" + ` tests your
-change, and ` + "`" + `af down` + "`" + ` deletes the copy. If you are unsure what to do next, run
-` + "`" + `af start` + "`" + `.
+After that you need two commands. ` + "`" + `af test` + "`" + ` starts a copy if none is up, tests
+your change and says if it is ready to merge. ` + "`" + `af down` + "`" + ` deletes the copy. If you
+are unsure what to do next, run ` + "`" + `af start` + "`" + `.
 
 See [install options](/docs/getting-started/install) for Windows and other setups.
 
@@ -17612,6 +17693,9 @@ database per golden and one database per environment on it. A spare box, a
 second instance beside production, or a container on the machine running ` + "`" + `af` + "`" + `
 are all fine. Production is not.
 
+Copies on one server are not kept apart from each other: a migration or a service in one
+can reach the others. So keep nothing else on that server.
+
 There is no ` + "`" + `project` + "`" + `. A manifest that sets one for ` + "`" + `pgurl` + "`" + ` is refused at
 validation rather than ignored, because a field that is accepted and never read
 is a field somebody writes and believes.
@@ -19418,7 +19502,16 @@ af chaos -o json
 
 Bring an environment up, run everything, write a report, tear it down.
 
-The whole check in one command, for a pull request.
+The whole check in one command, for a pull request. It checks:
+
+- migrations: if they apply to your data, what they lock, and if the release that
+  is still running can work with them
+- user flows: your workflows, in a real browser
+- screens: the pages your change can reach, on a phone and a laptop
+- data: your invariants, and personal data left in the copy
+- customers: if one can read what belongs to another, for the objects you list
+  under security.access
+- outside calls: addresses your app called that antifailure.yaml does not name
 
 The agents drive the workflows, the invariants are asked of the data, the
 migrations are rehearsed against a throwaway branch of the golden, and what the
@@ -21677,24 +21770,47 @@ af support bundle --archive af-support.zip
 
 ### ` + "`" + `af test` + "`" + `
 
-Test your change in the environment.
+Check your change and say if it is ready to merge.
 
-Agents use your app in a real browser and follow the workflows in
-antifailure.yaml. Each workflow gives you a result, a video, a trace and steps
-to repeat it. Workflows for terminal programs run in the same way.
+Checks your change and gives one answer: ready to merge, not ready to merge, or
+could not tell.
 
-It also opens the pages your change can reach. It checks their layout, submits
-their forms and makes their requests fail on purpose. This needs no setup. A
-defect your change can reach fails the run. --only skips this part.
+It reads what you changed since your branch left main, committed or not. It uses
+the environment that is up and restarts the services whose code changed. If none
+is up, it starts one. The environment stays up. Run af down to remove it.
 
-Your checks run next. A check is a command that passes or fails by its exit
-code. policy.check_failed decides whether a failed check fails the run, and
-policy.unevaluated decides the same for a check that could not run.
+It checks:
+
+- migrations: if they apply to your data, what they lock, and if the release that
+  is still running can work with them
+- user flows: your workflows, in a real browser
+- screens: the pages your change can reach, on a phone and a laptop
+- data: your invariants, and personal data left in the copy
+- customers: if one can read what belongs to another, for the objects you list
+  under security.access
+- outside calls: addresses your app called that antifailure.yaml does not name
+
+The change decides which of these run. A change to your app runs your workflows,
+your invariants, the screens and the security checks. A migration is also applied
+to a second copy of your data. Load and declared faults run only when
+antifailure.yaml turns them on and the change calls for them. One line names what
+was left out and why. A change to your tests, or to a file it cannot classify,
+runs everything. A change to nothing but documentation that no check reads starts
+nothing.
+
+Your checks run as well. A check is a command that passes or fails by its exit
+code. A project that has only checks needs no environment.
+
+--only is the quick path. It runs the workflows and checks you name on the
+environment as it is, and it does not say if the change is ready to merge.
+
+af ci makes the same checks on an environment of its own, runs all of them, and
+removes the environment.
 
 A workflow is blocked when it could not be tested, for example because the
-browser crashed. Blocked does not count as a failure of your app. The command
-exits 8 when a workflow or an invariant fails, and 9 when nothing could be
-tested.
+browser crashed. Blocked does not count as a failure of your app, and it is
+never a pass. The command exits 8 when a workflow or an invariant fails, and 9
+when nothing could be tested. Any other problem exits as it does in af ci.
 
 If you use a control plane and your organization turned on artifact storage,
 videos, traces and screenshots are uploaded to it. Set AF_ARTIFACTS=local to

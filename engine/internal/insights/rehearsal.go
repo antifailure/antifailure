@@ -2,7 +2,10 @@ package insights
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -76,6 +79,14 @@ type Rehearsal struct {
 	// when there is no profile, which Missing then says.
 	Extrapolations     []Extrapolation `json:"extrapolations,omitempty"`
 	ProfileCollectedAt time.Time       `json:"profile_collected_at,omitempty"`
+	// Recorded is what the project's own tool had written to its history when it
+	// finished. The rolling deploy check compares its own copy with it, because
+	// a command that ends well may still have applied nothing. Nil when the
+	// history could not be read, and for a tool whose files are SQL.
+	Recorded map[string]bool `json:"-"`
+	// Unmoved says that the history reads the same as before the tool ran. The
+	// project's command can still have changed something its tool does not record.
+	Unmoved bool `json:"-"`
 	// Unseen says that the project's own tool ran, and that nobody knows what it
 	// changed: the tool's files are not SQL and the server could not be asked.
 	Unseen bool `json:"unseen,omitempty"`
@@ -84,9 +95,16 @@ type Rehearsal struct {
 	// rehearsal itself: the rehearsal did its job.
 	Failed bool   `json:"failed"`
 	Error  string `json:"error,omitempty"`
+	// Declined says that it did not apply because Antifailure refused to run one of
+	// its statements. Nobody knows then whether it works.
+	Declined bool `json:"declined,omitempty"`
 	// Missing says what could not be measured, and why.
 	Missing []string `json:"missing,omitempty"`
 }
+
+// Broke reports a migration that was run and did not apply, which is what would have
+// happened in production.
+func (r *Rehearsal) Broke() bool { return r != nil && r.Failed && !r.Declined }
 
 // LargeTableRows is the default row count above which a table is large enough
 // that a rewrite or a blocking lock on it is an outage rather than a pause.
@@ -192,7 +210,7 @@ func Rehearse(
 		exclude = append(exclude, p)
 	}
 
-	ledger, ledgerRead := readLedger(ctx, conn, set.Tool)
+	before := Recorded(ctx, conn, set.Tool)
 
 	locks := watchLocks(ctx, watch, exclude, LockSampleInterval)
 	clock := startStopwatch()
@@ -227,26 +245,41 @@ func Rehearse(
 		attachRewrites(&r, watcher.rewrites(ctx))
 	}
 
-	recorded := !sameLedger(ctx, conn, set.Tool, ledger, ledgerRead)
-	r.Unseen = watcher == nil && len(r.Statements) == 0 && !set.SQLAvailable() && recorded
+	// A tool's history that reads the same before and after says that the command
+	// applied nothing. One that cannot be read says neither.
+	after := Recorded(ctx, conn, set.Tool)
+	readable := before != nil && after != nil
+	same := readable && maps.Equal(before, after)
+	if !set.SQLAvailable() {
+		r.Recorded = after
+		r.Unmoved = same
+		r.Unseen = watcher == nil && len(r.Statements) == 0 && !same
+	}
 
 	// An empty list of locks reads as migrations that locked nothing. Where a
 	// lock could have been missed, that has to be said.
 	looks, refused, sampleErr := locks.observed()
-	if runsTransactions {
-		if refused > 0 {
-			r.LocksNotObserved = len(r.Locks) == 0
-			r.Missing = append(r.Missing, fmt.Sprintf("the locks of %d of %d migrations were not "+
-				"all observed, because pg_locks could not be read before their COMMIT (%s)",
-				refused, len(r.Pending), short(sampleErr)))
+	switch {
+	case runsTransactions && refused > 0:
+		r.LocksNotObserved = len(r.Locks) == 0
+		r.Missing = append(r.Missing, fmt.Sprintf("the locks of %d of %d migrations were not "+
+			"all observed, because pg_locks could not be read before their COMMIT (%s)",
+			refused, len(r.Pending), short(sampleErr)))
+	case len(r.Locks) > 0:
+	case runsTransactions:
+		// A statement that cannot run in a transaction has no COMMIT to look
+		// before, so its locks are seen only by the periodic reads.
+		if anyRunsAlone(stmts, serverMajor(conn)) {
+			r.LocksNotObserved = true
+			r.Missing = append(r.Missing, notObserved(r.TotalMS, looks, sampleErr))
 		}
-	} else if len(r.Locks) == 0 {
-		// A project's own command has no pending files to count. Its ledger
+	default:
+		// A project's own command has no pending files to count. Its history
 		// says whether it applied anything, and where there is none to read,
 		// what the server recorded does.
-		ran := len(r.Pending) > 0 || recorded
-		if !ledgerRead {
-			ran = len(r.Pending) > 0 || len(r.Statements) > 0 || r.Unseen
+		ran := len(r.Pending) > 0 || (readable && !same)
+		if !readable {
+			ran = ran || len(r.Statements) > 0 || r.Unseen
 		}
 		if ran {
 			r.LocksNotObserved = true
@@ -257,11 +290,19 @@ func Rehearse(
 	if applyErr != nil {
 		r.Failed = true
 		r.Error = short(applyErr)
+		var refused declined
+		r.Declined = errors.As(applyErr, &refused)
 	}
 	return r, nil
 }
 
-// notObserved says why no lock in a rehearsal by a project's own command does
+// anyRunsAlone reports whether one of the statements ran outside a transaction.
+func anyRunsAlone(stmts []Statement, major int) bool {
+	return slices.ContainsFunc(stmts, func(st Statement) bool { return runsAlone(st.SQL, major) })
+}
+
+// notObserved says why no lock in a rehearsal by a project's own command, or by a
+// statement that has no transaction to look into, does
 // not mean that its migrations took none.
 func notObserved(totalMS float64, looks int, err error) string {
 	const notNone = "; no table locked here does not mean no lock was taken"
@@ -416,9 +457,10 @@ func (*SQLApplier) Name() string { return "sql" }
 
 // Apply runs every statement, stopping at the first failure.
 //
-// Each migration runs in its own transaction, which is what every tool in the
-// list does, so a failure leaves the branch in the state a real failed deploy
-// would leave production in rather than halfway through a file.
+// Each migration runs in its own transaction, so a failure leaves the branch in
+// the state a real failed deploy would leave production in. A file that holds a
+// statement Postgres refuses inside a transaction, such as CREATE INDEX
+// CONCURRENTLY, is the exception: see fileTx.
 func (a *SQLApplier) Apply(
 	ctx context.Context, url secrets.Value, pending []Migration,
 ) ([]StatementTiming, error) {
@@ -441,49 +483,30 @@ func (a *SQLApplier) applyWatched(
 		if a.Progress != nil {
 			a.Progress("rehearsing " + m.Name)
 		}
-		tx, err := conn.Begin(ctx)
-		if err != nil {
-			return out, err
+		// Only Drizzle's migrations carry a time, and Drizzle keeps every
+		// statement in a transaction.
+		tx := &fileTx{conn: conn, whole: m.When > 0}
+		if locks != nil {
+			tx.beforeCommit = locks.beforeCommit
 		}
 		for _, st := range Split(m.Name, m.SQL) {
-			if isTransactionControl(st.SQL) {
-				// The file carries its own BEGIN and COMMIT, which is what a
-				// runner that sends the whole file as one simple query wants
-				// from it. Here each file already runs inside one transaction,
-				// so the file's COMMIT would end that transaction early and
-				// leave the statements after it, and the Commit below, outside
-				// of it. Skipped rather than executed, and not timed, because
-				// a COMMIT that takes no time is not a finding.
-				continue
-			}
 			clock := startStopwatch()
-			_, err := tx.Exec(ctx, st.SQL)
+			ran, err := tx.exec(ctx, st.SQL)
 			ms := clock.elapsedMS()
-			out = append(out, StatementTiming{
-				Migration: st.Migration, Index: st.Index,
-				SQL: normalise(st.SQL), MS: ms,
-			})
+			if ran {
+				out = append(out, StatementTiming{
+					Migration: st.Migration, Index: st.Index,
+					SQL: normalise(st.SQL), MS: ms,
+				})
+			}
 			if err != nil {
-				_ = tx.Rollback(ctx)
+				tx.rollback(ctx)
 				return out, fmt.Errorf("%s statement %d: %w", m.Name, st.Index, err)
 			}
 		}
-		if locks != nil {
-			locks.beforeCommit(ctx)
-		}
-		if err := tx.Commit(ctx); err != nil {
+		if err := tx.commit(ctx); err != nil {
 			return out, fmt.Errorf("%s: %w", m.Name, err)
 		}
 	}
 	return out, nil
-}
-
-// isTransactionControl reports whether a statement opens or closes a
-// transaction, which the SQL applier does on the file's behalf.
-func isTransactionControl(sql string) bool {
-	switch firstWord(sql) {
-	case "BEGIN", "COMMIT", "END", "START", "ROLLBACK":
-		return true
-	}
-	return false
 }

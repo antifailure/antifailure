@@ -402,6 +402,9 @@ func Run(ctx context.Context, opts Options) (Full, error) {
 			}
 			Extrapolate(&r, opts.Volume, opts.VolumeReason)
 			f.Rehearsal = &r
+			if r.Declined {
+				f.Blocked = append(f.Blocked, "the migrations were not checked: "+r.Error)
+			}
 			if r.Tool == ToolNone {
 				// The rehearsal ran and had nothing to rehearse, which is
 				// the same defect wearing different clothes: discovery

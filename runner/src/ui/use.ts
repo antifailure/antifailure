@@ -10,7 +10,7 @@ import type { Page as PWPage, Response } from 'playwright';
 import { destructive } from '../explore.ts';
 import { find, judged, pressJudged } from './control.ts';
 import { fillForm, readState, settle, turnedDown } from './conditions.ts';
-import { goTo, look, place, take, template, type FlowState } from './map.ts';
+import { goTo, look, place, take, template, wayTo, type FlowState } from './map.ts';
 import { listControls, type Watched } from './sweep.ts';
 import { alike, undone } from './reload.ts';
 import type { OpenOptions, Reading, UIKind, UIObservation } from './types.ts';
@@ -297,8 +297,7 @@ export async function use(o: UseRun): Promise<Reading> {
     let r: { from: string; before: Shown; after: Shown; status: number; drawn: boolean; lost: ReturnType<typeof undone> };
     try {
       const read = async (): Promise<Shown> => { const seen = await look(p.pw); return { url: seen.url, title: seen.title, place: place(seen) }; };
-      await p.pw.goto(o.state.start, { waitUntil: 'load', timeout: 30_000 }); await settle(p.pw);
-      for (const a of o.state.path.slice(0, -1)) await take(p.pw, a, o.seed);
+      await wayTo(p.pw, o.state, o.seed, 3_000, 1);
       const from = p.pw.url(); const words = () => p.pw.evaluate(() => document.body?.innerText ?? '').catch(() => ''); const first = await words(); const was = (await read()).title; await p.pw.evaluate(() => { (window as unknown as { __afSame: boolean }).__afSame = true; });
       await take(p.pw, o.state.path.at(-1)!, o.seed);
       const drawn = await p.pw.evaluate(() => (window as unknown as { __afSame?: boolean }).__afSame === true);

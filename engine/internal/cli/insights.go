@@ -143,7 +143,7 @@ func insightsResult(e *Env, full insights.Full) error {
 
 // insightsBreaks is the proven breaks, and only the proven breaks.
 func insightsBreaks(full insights.Full) error {
-	if full.Rehearsal != nil && full.Rehearsal.Failed {
+	if full.Rehearsal.Broke() {
 		// A migration that fails on a branch with production's shape is one
 		// that would have failed in production, so exiting zero would turn
 		// the whole check into a note nobody reads.

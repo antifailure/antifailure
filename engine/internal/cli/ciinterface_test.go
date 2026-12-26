@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -163,13 +162,18 @@ func TestEarlyInterface_SaysWhatItLeftBehindAndWhatItCouldNotRead(t *testing.T) 
 }
 
 // Read any later, what the run itself leaves in the checkout is taken for the
-// change. No test can bring an environment up here, so the order is read.
+// change.
 func TestTheChangeIsReadBeforeTheEnvironmentComesUp(t *testing.T) {
-	src, err := os.ReadFile("ci.go")
+	f := newFakeCopy("app/main.go")
+	_, err := afCI(t, t.Context(), f)
 	require.NoError(t, err)
-	read, up := strings.Index(string(src), "o.ReadChange(ctx)"), strings.Index(string(src), "o.Up(ctx)")
-	require.Positive(t, read)
-	require.Less(t, read, up)
+	require.Equal(t, []string{"committed, after 0 steps"}, f.changeRead)
+	require.True(t, f.didIt("up"))
+
+	f = newFakeCopy("app/main.go")
+	_, _, err = afTest(t, t.Context(), f, CheckOptions{})
+	require.NoError(t, err)
+	require.Equal(t, []string{"on disk, after 0 steps"}, f.changeRead)
 }
 
 // Without a manifest one is drafted before the change is read. A file written
@@ -187,4 +191,8 @@ func TestDraftingAManifestWritesNothingIntoTheCheckout(t *testing.T) {
 	_, err := draftManifest(context.Background(), e, root)
 	require.NoError(t, err)
 	require.Equal(t, before, list())
+}
+
+func TestWhatTheBrowsersSayIsInTheNotesOnce(t *testing.T) {
+	require.Equal(t, []string{"other", "no exec"}, browserNotes([]string{"no exec", "other", "old runner"}, []string{"no exec"}, []string{"old runner"}))
 }

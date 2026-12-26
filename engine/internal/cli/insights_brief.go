@@ -23,8 +23,11 @@ func briefInsights(o *Output, full insights.Full) string {
 	width := min(o.Width, 100)
 	r := full.Rehearsal
 
-	if r != nil && r.Failed {
+	switch {
+	case r.Broke():
 		fmt.Fprintf(&b, "  %s\n    %s\n\n", o.S(StyleBad, "The migrations did not apply"), r.Error)
+	case r != nil && r.Failed:
+		fmt.Fprintf(&b, "  %s\n    %s\n\n", o.S(StyleWarn, "The migrations were not checked"), r.Error)
 	}
 	if r != nil && (len(r.Pending) > 0 || r.Failed) {
 		fmt.Fprintf(&b, "  %s rehearsed in %s\n\n",

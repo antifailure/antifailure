@@ -25,7 +25,7 @@ people on every other one.
 Platforms: darwin/amd64, darwin/arm64, linux/amd64, linux/arm64,
 windows/amd64, windows/arm64.
 
-### Go modules (105)
+### Go modules (108)
 
 - `filippo.io/edwards25519` v1.2.0, BSD-3-Clause
 - `github.com/Microsoft/go-winio` v0.6.4, MIT
@@ -69,6 +69,7 @@ windows/amd64, windows/arm64.
 - `github.com/go-sql-driver/mysql` v1.11.0, MPL-2.0
 - `github.com/google/gnostic-models` v0.7.0, Apache-2.0
 - `github.com/google/uuid` v1.6.0, BSD-3-Clause
+- `github.com/gorilla/websocket` v1.5.4-0.20250319132907-e064f32e3674, BSD-2-Clause
 - `github.com/inconshreveable/mousetrap` v1.1.0, Apache-2.0
 - `github.com/jackc/pgpassfile` v1.0.0, MIT
 - `github.com/jackc/pgservicefile` v0.0.0-20240606120523-5a60cdf6a761, MIT
@@ -82,6 +83,7 @@ windows/amd64, windows/arm64.
 - `github.com/moby/docker-image-spec` v1.3.1, Apache-2.0
 - `github.com/moby/moby/api` v1.57.1, Apache-2.0
 - `github.com/moby/moby/client` v0.6.4, Apache-2.0
+- `github.com/moby/spdystream` v0.5.1, Apache-2.0
 - `github.com/modern-go/concurrent` v0.0.0-20180306012644-bacd9c7ef1dd, Apache-2.0
 - `github.com/modern-go/reflect2` v1.0.3-0.20250322232337-35a7c28c31ee, Apache-2.0
 - `github.com/muesli/ansi` v0.0.0-20230316100256-276c6243b2f6, MIT
@@ -123,6 +125,7 @@ windows/amd64, windows/arm64.
 - `k8s.io/client-go` v0.37.4, Apache-2.0
 - `k8s.io/klog/v2` v2.140.0, Apache-2.0
 - `k8s.io/kube-openapi` v0.0.0-20260721132016-d427ff9ee9ad, Apache-2.0
+- `k8s.io/streaming` v0.37.4, Apache-2.0
 - `k8s.io/utils` v0.0.0-20260626114624-be93311217bd, Apache-2.0
 - `modernc.org/libc` v1.80.1, BSD-3-Clause AND MIT
 - `modernc.org/mathutil` v1.7.1, BSD-3-Clause
@@ -225,6 +228,28 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
+```
+
+##### `github.com/moby/spdystream` NOTICE
+
+```text
+SpdyStream
+Copyright 2014-2021 Docker Inc.
+
+This product includes software developed at
+Docker Inc. (https://www.docker.com/).
+
+SPDY implementation (spdy/)
+
+The spdy directory contains code derived from the Go project (golang.org/x/net).
+
+Copyright 2009-2013 The Go Authors.
+Licensed under the BSD 3-Clause License.
+
+Modifications Copyright 2014-2021 Docker Inc.
+
+The BSD license text and Go patent grant are included in
+spdy/LICENSE and spdy/PATENTS.
 ```
 
 ##### `go.yaml.in/yaml/v2` NOTICE
