@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createServer, type Server, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
 import { chromium, request, type Page, type Request } from 'playwright';
@@ -103,6 +103,62 @@ test('a file is kept although the window that asked for it has closed', { timeou
     await pw.goto(at); await second; await c.close(); answer(); await taken;
     assert.equal(files.get(`${at}app.js`)?.body.toString(), "document.title='ran'");
   } finally { answer(); await browser.close(); app.closeAllConnections(); app.close(); }
+});
+
+/** heard is who asked a server for what: the page, or the inspection for itself, and with
+ *  which cookies. A browser says what a file is for, and the inspection does not. */
+type Heard = [who: 'page' | 'own', url: string, cookie: string];
+const hear = (to: Heard[], q: IncomingMessage): 'page' | 'own' => { const who = q.headers['sec-fetch-dest'] === undefined ? 'own' : 'page'; if (q.url !== '/favicon.ico') to.push([who, q.url ?? '', q.headers.cookie ?? '']); return who; };
+
+// The inspection sends the cookie of the page by hand. It may go only where the browser
+// sent it: not to a host the answer points to, and not to another host the page uses.
+test('the cookie of a login goes to no host the browser did not send it to', { timeout: 60_000 }, async () => {
+  const first: Heard[] = []; const second: Heard[] = []; const js = { 'content-type': 'text/javascript', 'cache-control': FOREVER };
+  const other = createServer((q, r) => { hear(second, q); r.writeHead(200, js); r.end('1'); });
+  await new Promise<void>((ok) => other.listen(0, '127.0.0.1', ok)); const away = `http://localhost:${(other.address() as { port: number }).port}`;
+  const app = createServer((q, r) => {
+    const who = hear(first, q);
+    if (q.url !== '/app.js') { r.writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'who=ada' }); r.end(`<!doctype html><title>none</title><script src="/app.js"></script><script src="${away}/lib.js"></script>`); return; }
+    if (who === 'own') { r.writeHead(302, { location: `${away}/pointed-to.js`, 'cache-control': FOREVER }); r.end(); return; }
+    r.writeHead(200, js); r.end('1');
+  });
+  await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok)); const at = `http://127.0.0.1:${(app.address() as { port: number }).port}/`;
+  const browser = await chromium.launch(); const files = new Kept();
+  try {
+    const pw = await (await browser.newContext()).newPage(); const taken: Promise<void>[] = [];
+    pw.on('requestfinished', (r) => { if (r.url().endsWith('.js')) taken.push(files.take(r)); });
+    await pw.goto(at, { waitUntil: 'networkidle' }); assert.equal(taken.length, 2); await Promise.all(taken);
+    assert.deepEqual(first, [['page', '/', ''], ['page', '/app.js', 'who=ada'], ['own', '/app.js', 'who=ada']]);
+    assert.deepEqual(second, [['page', '/lib.js', ''], ['own', '/lib.js', '']]);
+    assert.deepEqual([files.get(`${at}app.js`), files.get(`${away}/lib.js`)?.body.toString()], [undefined, '1']);
+  } finally { await browser.close(); for (const s of [app, other]) { s.closeAllConnections(); s.close(); } }
+});
+
+// A cookie that comes back with such an answer belongs to nobody. A window without a login
+// is among them, because a cookie that was stored is added only where none is sent.
+test('a cookie set by the answer to the inspection reaches no window and no other login', { timeout: 60_000 }, async () => {
+  const heard: Heard[] = [];
+  const app = createServer((q, r) => {
+    const who = hear(heard, q);
+    if (q.url !== '/app.js') { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!doctype html><title>none</title><script src="/app.js"></script>'); return; }
+    r.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': FOREVER, ...(who === 'own' ? { 'set-cookie': 'who=eve; Path=/' } : {}) }); r.end('1');
+  });
+  await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok)); const at = `http://127.0.0.1:${(app.address() as { port: number }).port}/`;
+  const browser = await chromium.launch(); const files = new Kept();
+  try {
+    for (const login of ['who=ada', '', 'who=bob']) {
+      // With a route, as every window of an inspection has one, the browser leaves its own cache alone.
+      const c = await browser.newContext(); await c.route('**/*', (route) => route.fallback()); if (login) await c.addCookies([{ name: 'who', value: login.slice(4), url: at }]);
+      for (const visit of ['first', 'second']) {
+        heard.length = 0; const pw = await c.newPage(); const taken: Promise<void>[] = [];
+        pw.on('requestfinished', (r) => { if (r.url().endsWith('.js')) taken.push(files.take(r)); });
+        await pw.goto(at, { waitUntil: 'networkidle' }); await Promise.all(taken); await pw.close();
+        assert.deepEqual(heard, [['page', '/', login], ['page', '/app.js', login], ['own', '/app.js', login]], `the ${visit} visit with ${login || 'no login'}`);
+      }
+      await c.close();
+    }
+    assert.equal(files.get(`${at}app.js`), undefined, 'an answer with a cookie is for one person');
+  } finally { await browser.close(); app.closeAllConnections(); app.close(); }
 });
 
 // One request that hangs left nothing kept for a whole inspection, because nobody else asks
