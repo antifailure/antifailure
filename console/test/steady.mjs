@@ -72,7 +72,7 @@ const FROM_A_ROW = { [ENVIRONMENT]: "/environments", [RUN]: "/runs", [CHECKS]: "
 /** The checks are another view of the runs, and a button leads there. */
 const BY_CHECK = `document.querySelectorAll('[aria-label="What to list"] button')[1]`;
 const PAGES = [
-  "/environments", ENVIRONMENT, "/runs", RUN, PULL_REQUEST, CHECKS, "/load", WORKLOAD, "/masking",
+  "/environments", ENVIRONMENT, "/runs", RUN, PULL_REQUEST, CHECKS, "/load", WORKLOAD, "/alerts", "/masking",
   "/network", "/audit", "/members", "/plan", "/keys", "/settings",
 ];
 

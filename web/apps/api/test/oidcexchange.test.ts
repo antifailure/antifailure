@@ -421,6 +421,18 @@ describe(
       assert.ok(expiresAt <= api.clock.now().getTime() + OIDC_TOKEN_TTL_MS)
     })
 
+    test('what GitHub signed about the job is kept with the token', async () => {
+      await claim(repository)
+      const issued = await exchange(identityToken({ repository }, api.clock.now()))
+      assert.equal(issued.status, 200)
+      const [row] = await api.admin<{ workflow: unknown }[]>`
+        SELECT workflow FROM engine_tokens WHERE org_id = ${org.orgId} AND kind = 'oidc'`
+      const kept = row!.workflow as Record<string, unknown>
+      assert.deepEqual(
+        [kept.repository, kept.event, kept.ref, kept.sha],
+        [repository, 'push', 'refs/heads/main', 'e'.repeat(40)])
+    })
+
     test('the exchanged token is stored as a hash and never returned again', async () => {
       await claim(repository)
       const issued = await exchange(identityToken({ repository }, api.clock.now()))
