@@ -562,16 +562,24 @@ func (phoneTransform) Apply(k *Key, c Column, in *string) (*string, error) {
 	if nullOK(in) {
 		return nil, nil
 	}
+	if out, ok, err := inJSON(phoneTransform{}, k, c, *in); ok || err != nil {
+		return out, err
+	}
 	runes := []rune(*in)
 	letters := phoneLetters(runes)
 	subkey := k.Sub(c)
+	makeUpNumbers(subkey, runes)
+	replaceWords(newPRFStream(subkey, *in), runes, letters)
+	return str(string(runes)), nil
+}
+
+// makeUpNumbers replaces the digits of every number in a value.
+func makeUpNumbers(subkey []byte, runes []rune) {
 	for start := 0; start < len(runes); {
 		end := endOfNumber(runes, start)
 		makeUpNumber(subkey, runes[start:end])
 		start = end
 	}
-	replaceWords(newPRFStream(subkey, *in), runes, letters)
-	return str(string(runes)), nil
 }
 
 // replaceWords replaces the marked letters. A word that comes out as one that says
@@ -976,6 +984,9 @@ func (stringFPETransform) Apply(k *Key, c Column, in *string) (*string, error) {
 	if *in == "" {
 		return in, nil
 	}
+	if out, ok, err := inJSON(stringFPETransform{}, k, c, *in); ok || err != nil {
+		return out, err
+	}
 	s := newPRFStream(k.Sub(c), *in)
 	runes := []rune(*in)
 	last := latinSmall
@@ -1171,7 +1182,7 @@ func (emptyJSONTransform) Name() string { return "empty_json" }
 
 func (emptyJSONTransform) Describe() string {
 	return "Replaces a JSON value with an empty one of the same kind, an object or an array. " +
-		"This is what empties a JSON column that cannot hold null, which nullify cannot do."
+		"A bare null stays. This is what empties a JSON column that cannot hold null, which nullify cannot do."
 }
 
 // Every row becomes the same two characters, so nothing is distinct afterwards.
@@ -1180,6 +1191,9 @@ func (emptyJSONTransform) PreservesUniqueness() bool { return false }
 func (emptyJSONTransform) Apply(_ *Key, _ Column, in *string) (*string, error) {
 	if nullOK(in) {
 		return in, nil
+	}
+	if strings.TrimSpace(*in) == "null" {
+		return in, nil // empty already, and an application tells it from an object
 	}
 	// The kind is decided by the first character that is not whitespace, which
 	// is what Postgres itself renders: an array starts with `[` and everything

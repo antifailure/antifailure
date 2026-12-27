@@ -56,6 +56,9 @@ type Rule struct {
 	// SatisfiesChecks means the author confirmed this transform's output
 	// passes every CHECK constraint on the column, so the plan does not refuse it.
 	SatisfiesChecks bool `json:"satisfies_checks,omitempty" yaml:"satisfies_checks,omitempty"`
+	// KeepKeys means the author says that every key inside the JSON of this column
+	// is the name of a field. The values are replaced all the same.
+	KeepKeys bool `json:"keep_keys,omitempty" yaml:"keep_keys,omitempty"`
 
 	table, column *regexp.Regexp
 }
@@ -68,6 +71,9 @@ func (r *Rule) compile() error {
 	if _, ok := Lookup(r.Transform); !ok {
 		return fmt.Errorf("masking: %s names the transform %q, which does not exist; there is %s",
 			r.describe(), r.Transform, strings.Join(Names(), ", "))
+	}
+	if r.KeepKeys && !inPlace(r.Transform) {
+		return fmt.Errorf("masking: %s has keep_keys, which works only with phone, string_fpe and postcode", r.describe())
 	}
 	var err error
 	if r.table, err = compileGlob(r.Table); err != nil {
@@ -348,6 +354,8 @@ type Assignment struct {
 	// ChecksSatisfied means the transform's output was confirmed to pass every
 	// CHECK constraint on the column.
 	ChecksSatisfied bool
+	// KeepKeys leaves the keys inside JSON as they are.
+	KeepKeys bool
 	// ChecksProven means the plan tested this transform's output against the
 	// column's CHECK constraints in the database and every generated value
 	// passed.
@@ -565,7 +573,7 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 				best = score
 				a.Transform, a.Link, a.Why = r.Transform, r.Link, r.Why
 				a.FromDefault = defaults[r.describe()+"/"+r.Transform]
-				a.ChecksSatisfied = r.SatisfiesChecks
+				a.ChecksSatisfied, a.KeepKeys = r.SatisfiesChecks, r.KeepKeys
 			}
 
 			if leaveAlone && best < 0 {

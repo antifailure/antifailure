@@ -52,3 +52,62 @@ func TestMask_ReplacesLettersInsideTheEncodingOfTheColumn(t *testing.T) {
 		})
 	}
 }
+
+// Such a column holds a character outside its encoding only as \u.
+func TestMask_KeepsAnEscapedCharacterEscaped(t *testing.T) {
+	server := requireServer(t)
+	for charset, v := range map[string]string{
+		"utf8mb3": `{"home":"0770 \ud83d\ude00"}`,
+		"latin1":  `{"home":"\u0422\u0438\u043b"}`,
+	} {
+		t.Run(charset, func(t *testing.T) {
+			name, db := source(t, server)
+			exec(t, db, "CREATE TABLE people (id int PRIMARY KEY, phone varchar(40), code varchar(40)) CHARACTER SET "+charset)
+			_, err := db.Exec("INSERT INTO people VALUES (1, ?, ?)", v, v)
+			require.NoError(t, err)
+			rules, err := masking.NewRuleSet([]masking.Rule{
+				{Column: "phone", Transform: "phone", Why: "a number"},
+				{Column: "code", Transform: "string_fpe", Why: "a code"},
+			})
+			require.NoError(t, err)
+			at, err := url.Parse(server.Reveal())
+			require.NoError(t, err)
+			at.Path = "/" + name
+			_, err = mysql.Mask(context.Background(), secrets.New(at.String()), mysql.MaskOptions{Key: liveKey(t), Rules: rules, RulesHash: "live"})
+			require.NoError(t, err)
+			for _, c := range []string{"phone", "code"} {
+				var got string
+				require.NoError(t, db.QueryRow("SELECT "+c+" FROM people").Scan(&got))
+				require.NotEqual(t, v, got)
+				require.Len(t, got, len(v), "every escape is one still: %s", got)
+			}
+		})
+	}
+}
+
+// The copy says which column with JSON the app may not be able to read.
+func TestMask_SaysWhereKeysInsideJSONWereReplaced(t *testing.T) {
+	server := requireServer(t)
+	name, db := source(t, server)
+	exec(t, db, "CREATE TABLE people (id int PRIMARY KEY, phone varchar(80), code varchar(80))",
+		`INSERT INTO people VALUES (1, '{"tilda":"0770","home":null}', '{"tilda":"0770"}')`)
+	rules, err := masking.NewRuleSet([]masking.Rule{
+		{Column: "phone", Transform: "phone", Why: "a number"},
+		{Column: "code", Transform: "string_fpe", Why: "a code", KeepKeys: true},
+	})
+	require.NoError(t, err)
+	at, err := url.Parse(server.Reveal())
+	require.NoError(t, err)
+	at.Path = "/" + name
+	res, err := mysql.Mask(context.Background(), secrets.New(at.String()), mysql.MaskOptions{Key: liveKey(t), Rules: rules, RulesHash: "live"})
+	require.NoError(t, err)
+	require.Len(t, res.ReplacedKeys, 1)
+	require.Contains(t, res.ReplacedKeys[0].Column, "people.phone")
+	require.Equal(t, 1, res.ReplacedKeys[0].Keys)
+	var phone, code string
+	require.NoError(t, db.QueryRow("SELECT phone, code FROM people").Scan(&phone, &code))
+	require.NotContains(t, phone, "tilda")
+	require.Contains(t, phone, `"home":null`)
+	require.Contains(t, code, `"tilda"`)
+	require.NotContains(t, code, "0770")
+}

@@ -62,6 +62,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/internal/state"
 	"github.com/antifailure/antifailure/engine/internal/telemetry"
+	"github.com/antifailure/antifailure/engine/internal/verify"
 	"github.com/antifailure/antifailure/engine/internal/webhook"
 	"github.com/antifailure/antifailure/engine/pkg/edition"
 	"github.com/antifailure/antifailure/engine/pkg/extension"
@@ -567,8 +568,10 @@ type session struct {
 	stores []*datastoreHandle
 	// goldens is what database listed before it chose one.
 	goldens []provider.GoldenVersion
-	runtime provider.Runtime
-	builder *build.DockerBuilder
+	// replacedKeys is what masking says about JSON, for the report of the copy.
+	replacedKeys []verify.ReplacedKeys
+	runtime      provider.Runtime
+	builder      *build.DockerBuilder
 	// keep is a run that brings a copy that is up to date and touches nothing else:
 	// its database stays, and production is not read. See BringUpToDate.
 	keep bool

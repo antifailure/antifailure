@@ -956,6 +956,11 @@ func (o *Orchestrator) maskDatabase(
 		events.F("percent", 100))
 
 	o.tellLeftovers(res.Left)
+	replaced := exec.Replaced()
+	if s != nil {
+		s.replacedKeys = replaced
+	}
+	o.tellReplacedKeys(replaced)
 	return res.Rows, res.Tables, nil
 }
 
@@ -967,6 +972,13 @@ func (o *Orchestrator) tellLeftovers(left masking.Leftovers) {
 	}
 	if len(left.Removed) > 0 {
 		o.progress("removed, because the copy could reach another server through it: " + strings.Join(left.Removed, ", "))
+	}
+}
+
+// tellReplacedKeys names each column that the app may not be able to read now.
+func (o *Orchestrator) tellReplacedKeys(replaced []verify.ReplacedKeys) {
+	for _, r := range replaced {
+		o.progress(r.String())
 	}
 }
 
@@ -1003,6 +1015,9 @@ func (o *Orchestrator) verifyDatabase(
 			"detector", "scan", "table", "any", "column", "any")
 	}
 
+	if s != nil {
+		report.ReplacedKeys = s.replacedKeys
+	}
 	_, priv, err := verify.GenerateKey()
 	if err != nil {
 		return report, "", err
@@ -1366,6 +1381,7 @@ func (o *Orchestrator) MaskApply(ctx context.Context) (masking.Result, error) {
 	}
 	if err == nil {
 		o.tellLeftovers(res.Left)
+		o.tellReplacedKeys(exec.Replaced())
 	}
 	return res, err
 }

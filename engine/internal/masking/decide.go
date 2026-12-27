@@ -189,6 +189,9 @@ func replaceRuleNode(rules *yaml.Node, r Rule, item *yaml.Node) bool {
 			continue
 		}
 		item.HeadComment = existing.HeadComment
+		if mappingValue(existing, "keep_keys") == "true" && !r.KeepKeys && inPlace(r.Transform) {
+			addTrue(item, "keep_keys") // a decision about the values says nothing about the keys
+		}
 		rules.Content[i] = item
 		return true
 	}
@@ -207,7 +210,7 @@ func mappingValue(m *yaml.Node, key string) string {
 }
 
 // decisionNode builds one rule as a mapping in the order the file reads:
-// table, column, transform, link, why, satisfies_checks. The strings a person
+// table, column, transform, link, why, satisfies_checks, keep_keys. The strings a person
 // wrote are double quoted, and a transform is quoted only when it holds
 // characters a plain scalar cannot carry, the same rule RulesFile follows.
 func decisionNode(r Rule) *yaml.Node {
@@ -229,11 +232,18 @@ func decisionNode(r Rule) *yaml.Node {
 	}
 	add("why", strings.TrimSpace(r.Why), yaml.DoubleQuotedStyle)
 	if r.SatisfiesChecks {
-		m.Content = append(m.Content,
-			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "satisfies_checks"},
-			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
+		addTrue(m, "satisfies_checks")
+	}
+	if r.KeepKeys {
+		addTrue(m, "keep_keys")
 	}
 	return m
+}
+
+func addTrue(m *yaml.Node, key string) {
+	m.Content = append(m.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key},
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
 }
 
 // encodeDecisionDocument renders the tree with the two space indent the rules

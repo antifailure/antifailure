@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -159,7 +160,36 @@ type Report struct {
 	// never read as a claim about them: what no question to the database answers. A
 	// place it could be asked about, and that was not read, is in Skipped.
 	NotLooked []string `json:"not_looked_at,omitempty"`
+	// ReplacedKeys names the columns with JSON in which masking replaced keys.
+	ReplacedKeys []ReplacedKeys `json:"replaced_keys,omitempty"`
 }
+
+// ReplacedKeys says how many different keys inside the JSON of a column were replaced,
+// because each could be the name of a person. It never holds one of them.
+type ReplacedKeys struct {
+	Column string `json:"column"`
+	Keys   int    `json:"keys"`
+	// More means that counting ended at Keys.
+	More bool `json:"more,omitempty"`
+	// Keep is what keeps the keys, for the rules file.
+	Keep string `json:"keep"`
+}
+
+// Explain says what it means for the app. What comes after it is Keep.
+func (r ReplacedKeys) Explain() string {
+	count, where := strconv.Itoa(r.Keys), "your masking rules"
+	if r.More {
+		count += " or more"
+	}
+	if strings.HasPrefix(r.Keep, "keep_keys") {
+		where = "the masking rule of this column"
+	}
+	return fmt.Sprintf("%s holds JSON. Different keys in it that were replaced, because they could be names of people: %s. "+
+		"The app may not be able to read this column. If the keys are names of fields, add this line to %s "+
+		"and run 'af golden refresh'. The values stay masked:", r.Column, count, where)
+}
+
+func (r ReplacedKeys) String() string { return r.Explain() + " " + r.Keep }
 
 // CoverageRecorded reports whether this report was made by a scanner that
 // recorded what it could not read and what masking left alone.

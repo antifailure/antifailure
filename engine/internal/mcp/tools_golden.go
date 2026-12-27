@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -539,6 +540,8 @@ type goldenDoc struct {
 	UnreadColumns  int      `json:"verification_columns_not_readable"`
 	UnruledColumns int      `json:"columns_copied_unchanged_with_no_rule"`
 	Unruled        []string `json:"unruled_columns,omitempty"`
+	// ReplacedKeys says for each column with JSON that the app may not be able to read it.
+	ReplacedKeys []string `json:"columns_with_replaced_json_keys,omitempty"`
 	// Findings are columns that still hold something that looks like real
 	// data. The value found is NEVER reproduced: it is by definition the
 	// production data this whole subsystem exists to keep out of a copy.
@@ -594,6 +597,18 @@ func goldenBody(outcome goldenOutcome) *ResultBody {
 	}
 	if outcome.Duration > 0 {
 		doc.DurationSec = outcome.Duration.Seconds()
+	}
+	for i, r := range outcome.Report.ReplacedKeys {
+		if i >= maxFindings {
+			break
+		}
+		// Schema, table and column, each of which can be as long as a name may be.
+		parts := strings.Split(r.Column, ".")
+		if slices.Contains(boundIdentifiers(parts, len(parts)), withheldName) {
+			// The line holds the same name.
+			r.Column, r.Keep = withheldName, "keep_keys: true"
+		}
+		doc.ReplacedKeys = append(doc.ReplacedKeys, safeProse(r.String(), 900))
 	}
 	for i, f := range outcome.Report.Findings {
 		if i >= maxFindings {
@@ -671,6 +686,10 @@ func goldenSummary(outcome goldenOutcome, doc goldenDoc) string {
 			"scan could not read the type of %d %s. ",
 			len(outcome.Report.Unruled), plural(len(outcome.Report.Unruled), "column", "columns"),
 			len(outcome.Report.Unread), plural(len(outcome.Report.Unread), "column", "columns"))
+		if n := len(outcome.Report.ReplacedKeys); n > 0 {
+			fmt.Fprintf(&b, "%d %s JSON whose keys were replaced, so the app may not be able to "+
+				"read them. columns_with_replaced_json_keys says what to do. ", n, plural(n, "column holds", "columns hold"))
+		}
 	default:
 		b.WriteString("It did not pass, so this copy is not published and no app copy can use " +
 			"it. ")

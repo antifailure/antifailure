@@ -418,6 +418,17 @@ type AttestationReport struct {
 	Unruled     []string             `json:"unruled,omitempty"`
 	Definitions []string             `json:"definitions,omitempty"`
 	NotLooked   []string             `json:"not_looked_at,omitempty"`
+
+	ReplacedKeys []AttestationReplacedKeys `json:"replaced_keys,omitempty"`
+}
+
+// AttestationReplacedKeys is one column with JSON in which keys were replaced. It mirrors
+// the engine's verify.ReplacedKeys.
+type AttestationReplacedKeys struct {
+	Column string `json:"column"`
+	Keys   int    `json:"keys"`
+	More   bool   `json:"more,omitempty"`
+	Keep   string `json:"keep"`
 }
 
 // AttestationUnread is one column the scan could not read as text, mirroring

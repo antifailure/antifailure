@@ -3203,6 +3203,7 @@ rules:
 | ` + "`" + `link` + "`" + ` | Columns with the same link mask the same value to the same result. |
 | ` + "`" + `why` + "`" + ` | One sentence for the next reader. ` + "`" + `af mask plan` + "`" + ` prints it. |
 | ` + "`" + `satisfies_checks` + "`" + ` | ` + "`" + `true` + "`" + ` says you checked that the result passes the column's ` + "`" + `CHECK` + "`" + ` constraints. |
+| ` + "`" + `keep_keys` + "`" + ` | ` + "`" + `true` + "`" + ` says that the keys inside the JSON of this column are names of fields, not of people. They stay, and the values are still masked. Only for ` + "`" + `phone` + "`" + `, ` + "`" + `string_fpe` + "`" + ` and ` + "`" + `postcode` + "`" + `. |
 
 The most specific rule wins, and the order in the file does not matter. Your rules
 always win over the built in ones.
@@ -30696,7 +30697,7 @@ before anything runs.
 | ` + "`" + `date_shift` + "`" + ` | no | Moves a date or timestamp by a deterministic offset of up to a year, keeping its format and its time of day. |
 | ` + "`" + `domain` + "`" + ` | yes | Replaces a domain name with a unique synthetic one under example.test, which is reserved and can never resolve. It keeps the shape a domain check expects: lower case, dotted, no leading or trailing hyphen. |
 | ` + "`" + `email` + "`" + ` | yes | Replaces an address with a unique synthetic one at example.test, which is reserved and can never receive mail. |
-| ` + "`" + `empty_json` + "`" + ` | no | Replaces a JSON value with an empty one of the same kind, an object or an array. This is what empties a JSON column that cannot hold null, which nullify cannot do. |
+| ` + "`" + `empty_json` + "`" + ` | no | Replaces a JSON value with an empty one of the same kind, an object or an array. A bare null stays. This is what empties a JSON column that cannot hold null, which nullify cannot do. |
 | ` + "`" + `empty_list` + "`" + ` | no | Replaces a list or a map with an empty one, for a list whose elements each: cannot rewrite. |
 | ` + "`" + `empty_string` + "`" + ` | no | Sets the column to an empty string. For a string column an application reads as never null, where nullify would break the reader and a hash would keep a value that is not needed. |
 | ` + "`" + `first_name` + "`" + ` | no | Replaces a given name with a synthetic one. |
@@ -30815,6 +30816,19 @@ This paragraph said otherwise about both of them, one at a time. It is checked
 against the registry now, by the same test that generates the table above it,
 because the table was right the whole time and sitting directly above the
 sentence contradicting it.
+
+When a value is a JSON object or list, ` + "`" + `phone` + "`" + `, ` + "`" + `string_fpe` + "`" + ` and ` + "`" + `postcode` + "`" + ` change the
+text and the numbers inside it, and it stays valid JSON. ` + "`" + `null` + "`" + `, ` + "`" + `true` + "`" + ` and ` + "`" + `false` + "`" + ` stay.
+A text inside gets the replacement it has in a column of its own, with one exception: with
+` + "`" + `string_fpe` + "`" + ` and ` + "`" + `postcode` + "`" + `, a phone number inside JSON gets the made-up digits of the
+` + "`" + `phone` + "`" + ` rule. A number that JSON writes without quotes can also come out different, because
+JSON allows no 0 at the start. So a made-up phone number written like that does not start
+with 000.
+A key can be the name of a person, so a key stays only when it is made of common words for
+fields, such as ` + "`" + `home` + "`" + `, ` + "`" + `country_code` + "`" + ` or ` + "`" + `line1` + "`" + `. Any other key is replaced too, and then
+your app may not be able to read the column. ` + "`" + `af golden refresh` + "`" + ` names each column where
+that happened and says how many keys it was. If they are names of fields, add
+` + "`" + `keep_keys: true` + "`" + ` to the rule of that column. The values are still masked.
 
 ` + "`" + `string_remap` + "`" + ` keeps a longer value's punctuation, spaces, length, capitals and
 script. A very typical name or address can then be recognized by its shape, so use

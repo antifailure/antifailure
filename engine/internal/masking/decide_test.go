@@ -143,6 +143,22 @@ func TestDecideRule_ReplacingAKeepsTheCommentAboveTheOldRule(t *testing.T) {
 	require.Contains(t, string(written), "# The owner asked for this one by name.")
 }
 
+// A new decision about the values must not take back the one about the keys.
+func TestDecideRule_KeepsWhatWasSaidAboutTheKeys(t *testing.T) {
+	t.Parallel()
+	path := decisionPath(t)
+	for _, step := range []struct {
+		transform string
+		say, want bool
+	}{{"phone", true, true}, {"string_fpe", false, true}, {"email", false, false}, {"phone", false, false}} {
+		_, err := masking.DecideRule(path, masking.Rule{Table: "public.users", Column: "phones", Transform: step.transform, Why: "decided", KeepKeys: step.say})
+		require.NoError(t, err)
+		rules := readRules(t, path)
+		require.Len(t, rules, 1)
+		require.Equal(t, step.want, rules[0].KeepKeys, step.transform)
+	}
+}
+
 func TestDecideRule_RefusesWhatItCannotHold(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("a", 401)

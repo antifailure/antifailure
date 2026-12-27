@@ -15,6 +15,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
+	"github.com/antifailure/antifailure/engine/internal/verify"
 )
 
 // The executor reads a chunk, computes the masked values in Go, and writes
@@ -72,6 +73,8 @@ type Executor struct {
 	// parallel workers (execute_parallel.go) report from their own goroutines.
 	report   func(Progress)
 	reportMu sync.Mutex
+	// keys counts what was replaced of the keys inside JSON.
+	keys Keys
 	// parallel is the most workers a run may use, and connect opens each one its
 	// own connection. A run is parallel only when both are set and no checkpoints
 	// are kept (execute_parallel.go).
@@ -598,6 +601,9 @@ func readChunk(ctx context.Context, tx pgx.Tx, tp TablePlan, after []string) ([]
 	return batch, nil
 }
 
+// Replaced says which columns had keys inside JSON that were replaced.
+func (e *Executor) Replaced() []verify.ReplacedKeys { return e.keys.Replaced() }
+
 // writeChunk computes the masked values for a chunk and writes them on tx. It
 // returns the address of the last row written.
 func (e *Executor) writeChunk(ctx context.Context, tx pgx.Tx, tp TablePlan, batch []chunkRow) ([]string, error) {
@@ -615,10 +621,7 @@ func (e *Executor) writeChunk(ctx context.Context, tx pgx.Tx, tp TablePlan, batc
 			params = append(params, k)
 		}
 		for i, c := range tp.Columns {
-			col := Column{
-				Schema: tp.Table.Schema, Table: tp.Table.Name,
-				Name: c.Column.Name, Link: c.Link,
-			}
+			col := e.keys.Column(tp.Table, c)
 			transform, ok := Lookup(c.Transform)
 			if !ok {
 				return nil, fmt.Errorf("masking: no transform called %s", c.Transform)
@@ -755,10 +758,7 @@ func Preview(
 		var row []PreviewRow
 		for i, c := range tp.Columns {
 			before := toStringPtr(vals[tp.AddressWidth()+i])
-			col := Column{
-				Schema: tp.Table.Schema, Table: tp.Table.Name,
-				Name: c.Column.Name, Link: c.Link,
-			}
+			col := (*Keys)(nil).Column(tp.Table, c)
 			transform, ok := Lookup(c.Transform)
 			if !ok {
 				continue
