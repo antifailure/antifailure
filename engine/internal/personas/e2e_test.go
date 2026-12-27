@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -44,6 +46,7 @@ import (
 
 // authApp is an application with users, sessions and a sign in page.
 type authApp struct {
+	t        testing.TB
 	conn     *pgx.Conn
 	table    string
 	strategy schema.LoginStrategy
@@ -309,6 +312,7 @@ func (a *authApp) send(to, subject, text, link, code string) {
 // addressed to: an address for mail, a number for a text.
 func (a *authApp) sendTo(kind, to, subject, text, link, code string) {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.messages = append(a.messages, inboxMessage{
 		Seq: len(a.messages) + 1, At: time.Now().UTC().Format(time.RFC3339),
 		Provider: "capture", Kind: kind, To: []string{to},
@@ -319,10 +323,24 @@ func (a *authApp) sendTo(kind, to, subject, text, link, code string) {
 	for i, m := range a.messages {
 		out[len(a.messages)-1-i] = m
 	}
-	encoded, _ := json.Marshal(out)
-	path := a.msgPath
-	a.mu.Unlock()
-	_ = os.WriteFile(path, encoded, 0o600)
+	if err := writeMessages(a.msgPath, out); err != nil {
+		a.t.Errorf("the application could not record the message it sent: %v", err)
+	}
+}
+
+// writeMessages replaces the messages file in one step, by writing beside it
+// and renaming. The runner may be reading at that moment, and os.WriteFile
+// empties the file before it fills it, so a reader could find half a message.
+func writeMessages(path string, messages []inboxMessage) error {
+	encoded, err := json.Marshal(messages)
+	if err != nil {
+		return err
+	}
+	beside := path + ".next"
+	if err := os.WriteFile(beside, encoded, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(beside, path)
 }
 
 func (a *authApp) lookup(ctx context.Context, email string) (id, hash, secret string, ok bool) {
@@ -365,6 +383,97 @@ type runnerReport struct {
 	Blocked    int `json:"blocked"`
 	Flaky      int `json:"flaky"`
 	Unverified int `json:"unverified"`
+}
+
+// writeInboxStandIn writes a stand in for `af inbox list` and `af inbox wait`
+// and returns its path. The real engine returns messages the egress proxy
+// captured; this returns the ones the application sent. The JSON shapes are
+// pinned by the golden files in engine/internal/cli/testdata/
+// (inbox_list.golden.json, inbox_wait.golden.json).
+//
+// `inbox list` prints the messages file, newest first.
+//
+// `inbox wait --to X --since N --timeout 30s` prints one object: the message
+// with the greatest seq above N, addressed to X (case insensitive, to is an
+// array), carrying a code or a link. Like the real command it goes on looking
+// until the timeout has passed, and only then exits 1 with a line on stderr.
+// The runner asks as soon as it has pressed the button, which can be before
+// the application has sent anything.
+func writeInboxStandIn(t *testing.T, work, msgPath string) string {
+	t.Helper()
+	afPath := filepath.Join(work, "af")
+	script := `#!/bin/sh
+msgPath="` + msgPath + `"
+subcmd="$1"
+shift
+case "$subcmd" in
+  inbox)
+    cmd="$1"
+    shift
+    case "$cmd" in
+      list)
+        cat "$msgPath"
+        ;;
+      wait)
+        # Parse --to, --since and --timeout from args
+        to=""
+        since=0
+        timeout=60s
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            --to) to="$2"; shift 2 ;;
+            --since) since="$2"; shift 2 ;;
+            --timeout) timeout="$2"; shift 2 ;;
+            *) shift ;;
+          esac
+        done
+        node -e '
+          const fs = require("fs");
+          const msgPath = process.argv[1];
+          const to = process.argv[2].toLowerCase();
+          const since = parseInt(process.argv[3], 10);
+          const seconds = /^(\d+)s$/.exec(process.argv[4]);
+          if (!seconds) {
+            console.error("Unknown --timeout: " + process.argv[4]);
+            process.exit(2);
+          }
+          const deadline = Date.now() + Number(seconds[1]) * 1000;
+          const look = () => {
+            const msgs = JSON.parse(fs.readFileSync(msgPath, "utf8"));
+            // msgs is newest first (seq descending)
+            for (const m of msgs) {
+              if (m.seq > since) {
+                const match = (m.to || []).some(r => r.toLowerCase() === to);
+                if (match && (m.code || m.link)) {
+                  console.log(JSON.stringify(m, null, 2));
+                  return;
+                }
+              }
+            }
+            if (Date.now() >= deadline) {
+              console.error("No matching message found");
+              process.exitCode = 1;
+              return;
+            }
+            setTimeout(look, 50);
+          };
+          look();
+        ' "$msgPath" "$to" "$since" "$timeout"
+        ;;
+      *)
+        echo "Unknown inbox command: $cmd" >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  *)
+    echo "Unknown command: $subcmd" >&2
+    exit 1
+    ;;
+esac
+`
+	require.NoError(t, os.WriteFile(afPath, []byte(script), 0o755))
+	return afPath
 }
 
 // signInEndToEnd provisions a persona, serves an application, and drives the
@@ -483,80 +592,15 @@ func signInEndToEndWith(
 
 	work := t.TempDir()
 	app := &authApp{
-		conn: conn, table: table, strategy: strategy,
+		t: t, conn: conn, table: table, strategy: strategy,
 		msgPath: filepath.Join(work, "messages.json"),
 	}
-	require.NoError(t, os.WriteFile(app.msgPath, []byte("[]"), 0o600))
+	require.NoError(t, writeMessages(app.msgPath, []inboxMessage{}))
 
 	server := httptest.NewServer(app.handler())
 	defer server.Close()
 
-	// A stand in for `af inbox list` and `af inbox wait`. The real engine
-	// returns messages the egress proxy captured; this returns the ones the
-	// application sent. The JSON shapes are pinned by the golden files in
-	// engine/internal/cli/testdata/ (inbox_list.golden.json,
-	// inbox_wait.golden.json). Both commands are answered:
-	//   inbox list ...           -> prints the messages file (newest first)
-	//   inbox wait --to X --since N ... -> prints ONE object: the message
-	//       with greatest seq > N, addressed to X (case insensitive, to is an
-	//       array), carrying a code or a link; exits 1 with stderr if none.
-	afPath := filepath.Join(work, "af")
-	script := `#!/bin/sh
-msgPath="` + app.msgPath + `"
-subcmd="$1"
-shift
-case "$subcmd" in
-  inbox)
-    cmd="$1"
-    shift
-    case "$cmd" in
-      list)
-        cat "$msgPath"
-        ;;
-      wait)
-        # Parse --to and --since from args
-        to=""
-        since=0
-        while [ $# -gt 0 ]; do
-          case "$1" in
-            --to) to="$2"; shift 2 ;;
-            --since) since="$2"; shift 2 ;;
-            *) shift ;;
-          esac
-        done
-        node -e '
-          const fs = require("fs");
-          const msgPath = process.argv[1];
-          const to = process.argv[2].toLowerCase();
-          const since = parseInt(process.argv[3], 10);
-          const msgs = JSON.parse(fs.readFileSync(msgPath, "utf8"));
-          // msgs is newest first (seq descending)
-          for (const m of msgs) {
-            if (m.seq > since) {
-              const match = (m.to || []).some(r => r.toLowerCase() === to);
-              if (match && (m.code || m.link)) {
-                console.log(JSON.stringify(m, null, 2));
-                process.exit(0);
-              }
-            }
-          }
-          console.error("No matching message found");
-          process.exit(1);
-        ' "$msgPath" "$to" "$since"
-        ;;
-      *)
-        echo "Unknown inbox command: $cmd" >&2
-        exit 1
-        ;;
-    esac
-    ;;
-  *)
-    echo "Unknown command: $subcmd" >&2
-    exit 1
-    ;;
-esac
-`
-	require.NoError(t, os.WriteFile(afPath, []byte(script), 0o755))
+	afPath := writeInboxStandIn(t, work, app.msgPath)
 
 	job := map[string]any{
 		"base_url":  server.URL,
@@ -695,4 +739,87 @@ func TestAPersonaCanSignInWithATextedCode(t *testing.T) {
 	// match: sms_code was declared in the manifest schema, listed in the
 	// documentation, and impossible to use.
 	requireSignedIn(t, signInEndToEnd(t, schema.LoginSMSCode, false))
+}
+
+// inboxWait asks the stand in the way the runner does.
+func inboxWait(t *testing.T, afPath, to, timeout string) (stdout, stderr string, exit int) {
+	t.Helper()
+	cmd := exec.Command(afPath, "inbox", "wait", "--to", to, "--since", "1",
+		"--timeout", timeout, "--reveal", "-o", "json")
+	var out, errOut strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	_ = cmd.Run()
+	require.NotNil(t, cmd.ProcessState, "the stand in did not start")
+	return out.String(), errOut.String(), cmd.ProcessState.ExitCode()
+}
+
+// messagesForSomebodyElse is an inbox in which nothing answers a wait for
+// owner@example.test after message 1: that one is too old, and the newer one
+// went to another address.
+func messagesForSomebodyElse() []inboxMessage {
+	return []inboxMessage{
+		{Seq: 2, Kind: "email", To: []string{"other@example.test"}, Code: "222222"},
+		{Seq: 1, Kind: "email", To: []string{"owner@example.test"}, Code: "111111"},
+	}
+}
+
+func requireInboxStandIn(t *testing.T) (afPath, msgPath string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("skipped: the stand in is a shell script")
+	}
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("skipped: the stand in needs node, which is not installed")
+	}
+	work := t.TempDir()
+	msgPath = filepath.Join(work, "messages.json")
+	require.NoError(t, writeMessages(msgPath, messagesForSomebodyElse()))
+	return writeInboxStandIn(t, work, msgPath), msgPath
+}
+
+func TestTheInboxStandInWaitsForAMessageThatIsStillOnItsWay(t *testing.T) {
+	afPath, msgPath := requireInboxStandIn(t)
+	written := make(chan error, 1)
+	go func() {
+		time.Sleep(time.Second)
+		written <- writeMessages(msgPath, append([]inboxMessage{
+			{Seq: 3, Kind: "email", To: []string{"owner@example.test"}, Code: "333333"},
+		}, messagesForSomebodyElse()...))
+	}()
+
+	stdout, stderr, exit := inboxWait(t, afPath, "owner@example.test", "30s")
+	require.NoError(t, <-written)
+	require.Equalf(t, 0, exit, "the stand in gave up before the message came: %s", stderr)
+	var got inboxMessage
+	require.NoError(t, json.Unmarshal([]byte(stdout), &got))
+	require.Equal(t, "333333", got.Code)
+}
+
+func TestTheInboxStandInFailsWhenTheMessageNeverComes(t *testing.T) {
+	afPath, _ := requireInboxStandIn(t)
+	began := time.Now()
+	stdout, stderr, exit := inboxWait(t, afPath, "owner@example.test", "1s")
+	require.Equalf(t, 1, exit, "a message that never came did not fail the wait: %s", stdout)
+	require.Contains(t, stderr, "No matching message found")
+	require.GreaterOrEqual(t, time.Since(began), time.Second, "the stand in did not wait for its timeout")
+}
+
+func TestTheMessagesFileIsNeverSeenHalfWritten(t *testing.T) {
+	_, msgPath := requireInboxStandIn(t)
+	before, err := os.ReadFile(msgPath)
+	require.NoError(t, err)
+	reader, err := os.Open(msgPath)
+	require.NoError(t, err)
+	defer func() { _ = reader.Close() }()
+
+	require.NoError(t, writeMessages(msgPath, []inboxMessage{}))
+
+	// Somebody who had opened the file still reads all of what it held, so the
+	// file was replaced rather than emptied and filled again.
+	seen, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	require.Equal(t, string(before), string(seen))
+	after, err := os.ReadFile(msgPath)
+	require.NoError(t, err)
+	require.Equal(t, "[]", string(after))
 }
