@@ -216,14 +216,17 @@ just merge 231 -confirm-only  # prove a merge landed, and name its commit
 GitHub merges whatever branch protection lets through and says nothing about
 what landed. `just merge` checks first and reads back afterwards:
 
-* it requires all eleven of main's required contexts to report the literal word
+* it requires all twelve of main's required contexts to report the literal word
   `success` on the pull request's exact head sha, and confirms that list
   against branch protection rather than trusting the copy in its own source;
 * it reads `mergeStateStatus` and never `mergeable`, which only says whether
   the branch conflicts;
-* it says which red checks it is ignoring, because `Antifailure` and
-  `dogfood, against the control plane` are not required and reading a red mark
-  on either as a block has cost this project hours;
+* one of the twelve is Antifailure's own run on the change, `dogfood / dogfood,
+  against the control plane`. It takes about 35 minutes. When it says that it
+  could not tell, the change does not merge;
+* it says which red checks it is ignoring, because `Antifailure` and `dogfood /
+  dogfood, our own test suites` are not required and reading a red mark on
+  either as a block has cost this project hours;
 * it always passes the squash body it was given, even an empty one, so nothing
   writes one nobody chose, and it refuses an attribution trailer in it;
 * it never passes `--delete-branch`, which deletes the branch even when the

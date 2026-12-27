@@ -13,7 +13,7 @@
 //
 //   - a required context that is not the literal word `success` on the pull
 //     request's exact head sha, including one that never reported;
-//   - a required list that has drifted from the eleven this file names;
+//   - a required list that has drifted from the twelve this file names;
 //   - an unmergeable `mergeStateStatus`, read instead of `mergeable`, which
 //     only answers whether the branch conflicts;
 //   - an empty check list, which usually means the pull request conflicts and
@@ -53,7 +53,7 @@ import (
 	"time"
 )
 
-// required is the eleven contexts main's protection blocks a merge on.
+// required is the twelve contexts main's protection blocks a merge on.
 //
 // Named here AND compared against the live list on every run. Named so a
 // refusal can say which context is missing rather than print whatever the API
@@ -61,10 +61,11 @@ import (
 // a tenth context added to protection and not added here would otherwise be a
 // gate this command merges straight past, which is a check that cannot say no.
 //
-// `Antifailure` and `dogfood, against the control plane` are deliberately NOT
-// here. Neither is required by protection, and three agents in one session read
-// a red mark on one of them as a block and lost hours to it. A red
-// non required context is reported by this command and does not stop it.
+// `Antifailure` and `dogfood / dogfood, our own test suites` are deliberately
+// NOT here. Neither is required by protection, and three agents in one session
+// read a red mark on a check that was not required as a block and lost hours to
+// it. A red non required context is reported by this command and does not stop
+// it.
 var required = []string{
 	"engine",
 	"control plane",
@@ -84,6 +85,11 @@ var required = []string{
 	// windows-tests.yml, from #634. Every terminal workflow there runs under
 	// ConPTY, and nothing else in CI runs one.
 	"runner on Windows",
+	// The product's own run on the change. A job of a called workflow reports
+	// under the name of its caller as well, so this is the whole name. A merge
+	// before it ended also turned it red, because the control plane takes no
+	// report about a pull request that is closed.
+	"dogfood / dogfood, against the control plane",
 }
 
 // willMerge are the `mergeStateStatus` values this command will merge on, with
@@ -99,8 +105,8 @@ var willMerge = map[string]string{
 	"HAS_HOOKS": "satisfied, with a repository pre-receive hook still to run",
 	// UNSTABLE means a check protection does not require is red or still
 	// running. That is the ordinary state of a pull request here, because
-	// `Antifailure` and Dogfood are not required contexts, and refusing it
-	// would refuse nearly every pull request this repository opens. The eleven
+	// `Antifailure` is not a required context, and refusing it would refuse
+	// nearly every pull request this repository opens. The twelve
 	// required contexts are checked one by one above, so this state is not
 	// being trusted for anything protection would have blocked.
 	"UNSTABLE": "a check protection does not require is red or still running, which does not block a merge",
@@ -301,7 +307,7 @@ const pullFields = "number,title,state,isDraft,closed,mergedAt,mergeStateStatus,
 // check is one reported context on a commit, whether it arrived as a check run
 // or as a commit status.
 //
-// Both shapes are read. The eleven required contexts are all check runs today,
+// Both shapes are read. The twelve required contexts are all check runs today,
 // and a required context that was a commit status would be invisible to a
 // command that read only check runs: it would report as never having run, and
 // this command would refuse a pull request that was in fact green. Refusing
@@ -619,7 +625,7 @@ func listDrift(live []string) []string {
 	return problems
 }
 
-// contexts is the verdict on the eleven, and the whole reason for reading a
+// contexts is the verdict on the twelve, and the whole reason for reading a
 // commit's checks one by one rather than trusting a rollup.
 //
 // Only the literal word `success` passes. `skipped` and `cancelled` are the two
@@ -662,7 +668,7 @@ func contexts(sha string, all []check, out io.Writer) []string {
 // unrequired reports the contexts that are red and do not block anything.
 //
 // Printed rather than counted, because the opposite mistake is expensive here:
-// `Antifailure` and `dogfood, against the control plane` are not required, and
+// `Antifailure` and `dogfood / dogfood, our own test suites` are not required, and
 // three agents in one session read a red mark on one of them as a block and
 // lost hours to it.
 func unrequired(all []check) []string {
