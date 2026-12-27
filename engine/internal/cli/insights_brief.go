@@ -79,7 +79,7 @@ func briefInsights(o *Output, full insights.Full) string {
 				}
 				held := briefDuration(l.HeldMS)
 				if l.HeldMS == 0 {
-					held = "too short to time"
+					held = "not seen long enough to time"
 				}
 				fmt.Fprintf(&b, "    %-*s  %s  %s%s  %s\n", name, coverage.Flatten(l.Table), o.S(StyleDim, l.Mode),
 					o.S(StyleWarn, strings.Repeat("█", n)), strings.Repeat(" ", bar-n),

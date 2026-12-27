@@ -508,16 +508,20 @@ func (r Run) migrationSection() string {
 		b.WriteString("\n")
 	}
 	if len(m.Locks) > 0 {
-		b.WriteString("| Table | Lock | Held for at least | Blocked another session |\n")
+		b.WriteString("| Table | Strongest lock | Locked for at least | Blocked another session |\n")
 		b.WriteString("| --- | --- | --- | --- |\n")
 		for _, l := range m.Locks {
 			waited := "no"
 			if l.Blocking {
 				waited = "yes"
 			}
-			fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", tableSpan(l.Table), cell(l.Mode), duration(l.HeldMS), waited)
+			held := duration(l.HeldMS)
+			if l.HeldMS == 0 {
+				held = "not seen long enough to time"
+			}
+			fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", tableSpan(l.Table), cell(l.Mode), held, waited)
 		}
-		b.WriteString("\nSampled every 250ms, so each figure is a lower bound rather than a measurement.\n\n")
+		b.WriteString("\nSampled every 50ms, so each figure is a lower bound rather than a measurement.\n\n")
 	}
 	return b.String()
 }

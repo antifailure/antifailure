@@ -135,7 +135,7 @@ get one answer:
   ok    place an order               passed in 11.7s
 
 Problems
-  fail A migration held AccessExclusiveLock on orders for at least 2.0s.
+  fail A migration held locks on orders for at least 2.0s, the strongest was AccessExclusiveLock.
 
   Not ready to merge
   1 problem to fix.

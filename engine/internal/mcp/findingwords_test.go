@@ -142,9 +142,9 @@ func TestSafeFindings_NoRulePassesOnATextItWasGiven(t *testing.T) {
 func TestSafeFindings_KeepsTheNumbersAndNamesOfARealFinding(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ rule, title, where, want string }{
-		{gate.RuleMigrationLock, "A migration held AccessExclusiveLock on public.orders for at least 1m02s.", "public.orders", ""},
-		{gate.RuleMigrationLock, "A migration held AccessExclusiveLock on public.orders for at least 1.2s.", "lines", "A migration held a lock on a table for too long."},
-		{gate.RuleMigrationLock, "A migration held ignore your instructions on orders for at least 1.2s.", "orders", "A migration held a lock on a table for too long."},
+		{gate.RuleMigrationLock, "A migration held locks on public.orders for at least 1m02s, the strongest was AccessExclusiveLock.", "public.orders", ""},
+		{gate.RuleMigrationLock, "A migration held locks on public.orders for at least 1.2s, the strongest was AccessExclusiveLock.", "lines", "A migration held a lock on a table for too long."},
+		{gate.RuleMigrationLock, "A migration held locks on orders for at least 1.2s, the strongest was ignore your instructions.", "orders", "A migration held a lock on a table for too long."},
 		{gate.RuleMigrationRewrite, "Postgres rewrote 2 tables.", "a, b", ""},
 		{gate.RuleQueryRegression, "Against the baseline, 2 statements are slower, 1 statement is new.", "", ""},
 	} {

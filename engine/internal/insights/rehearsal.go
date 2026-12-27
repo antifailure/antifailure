@@ -308,6 +308,13 @@ func Rehearse(
 		}
 	}
 
+	// Looks that came late, were refused or stopped leave more of a lock unseen.
+	if apart := locks.apart(); len(r.Locks) > 0 && apart > wideGap {
+		r.Missing = append(r.Missing, fmt.Sprintf("pg_locks was not read for up to %s at a "+
+			"time, so a lock may have been held that much longer than the report says, or not seen",
+			duration(float64(apart)/float64(time.Millisecond))))
+	}
+
 	if applyErr != nil {
 		r.Failed = true
 		r.Error = short(applyErr)
@@ -367,9 +374,9 @@ func annotateLockTimeout(findings []LintFinding, locks []LockHold) {
 				continue
 			}
 			findings[i].Detail += fmt.Sprintf(
-				" This migration test held %s on %s for at least %s, which is how long production's "+
-					"queries would have been queued behind it.",
-				l.Mode, l.Table, duration(l.HeldMS))
+				" This migration test held locks on %s for at least %s, the strongest was %s. In "+
+					"production, a query that one of them blocks waits until it is released.",
+				l.Table, duration(l.HeldMS), l.Mode)
 			if l.Blocking {
 				findings[i].Detail +=
 					" Another session was seen waiting on it even here, on a branch nothing " +

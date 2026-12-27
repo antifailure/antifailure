@@ -38,15 +38,16 @@ func TestGate_ALockOverTheFailingThresholdReachesTheReport(t *testing.T) {
 	require.Len(t, findings, 1)
 	require.Equal(t, ruleMigrationLock, findings[0].Rule)
 	require.Equal(t, report.LevelFail, findings[0].Level)
-	require.Contains(t, findings[0].Title, "AccessExclusiveLock on orders")
-	require.Contains(t, findings[0].Title, "4.2s")
+	require.Equal(t, "A migration held locks on orders for at least 4.2s, the strongest was AccessExclusiveLock.",
+		findings[0].Title, "the time is of every lock, and not of the strongest alone")
+	require.Contains(t, findings[0].Detail, "the strongest may have been held for less")
 	require.Contains(t, findings[0].Detail, "Another session was seen waiting on it")
 
 	r := report.Run{Findings: findings, Migration: migration,
 		Workflows: []report.Workflow{{Name: "checkout", Verdict: report.VerdictPass}}}
 	require.Equal(t, report.VerdictFail, r.Verdict())
 	out := r.Markdown()
-	require.Contains(t, out, "AccessExclusiveLock on orders")
+	require.Contains(t, out, "the strongest was AccessExclusiveLock")
 	require.Contains(t, out, "`migration_lock`")
 	// The evidence as well as the answer.
 	require.Contains(t, out, "| `orders` | AccessExclusiveLock |")
@@ -62,6 +63,20 @@ func TestGate_ALockBetweenTheThresholdsWarnsAndDoesNotFail(t *testing.T) {
 		Workflows: []report.Workflow{{Name: "checkout", Verdict: report.VerdictPass}}}
 	require.Equal(t, report.VerdictWarn, r.Verdict())
 	require.NoError(t, ciExit(r), "a warning must not fail the build")
+}
+
+func TestGate_TheReportSaysHowOftenLocksAreLookedAt(t *testing.T) {
+	t.Parallel()
+	full := lockRun(900, false)
+	full.Rehearsal.Locks = append(full.Rehearsal.Locks, insights.LockHold{
+		Table: "customers", Mode: "AccessExclusiveLock", Blocking: true,
+	})
+	findings, migration := migrationFindings(full, defaultGate())
+	out := report.Run{Findings: findings, Migration: migration}.Markdown()
+	require.Contains(t, out, "Sampled every "+insights.LockSampleInterval.String()+
+		", so each figure is a lower bound", "the line under the table of locks")
+	require.Contains(t, out, "| `customers` | AccessExclusiveLock | not seen long enough to time | yes |",
+		"a lock that one look saw has no time, and 0ms would be one")
 }
 
 func TestGate_ALockUnderBothThresholdsIsNotAFinding(t *testing.T) {

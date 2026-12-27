@@ -252,5 +252,5 @@ func TestMigrationMetrics_ALockTooShortToTimeIsNotZeroMilliseconds(t *testing.T)
 	require.False(t, metricNamed(t, metrics, "tables_locked").NotObserved)
 	require.InDelta(t, 1.0, metricNamed(t, metrics, "tables_locked").Value, 0)
 	summary := migrationSummary(full, m, findings, report.VerdictPass, 0, nil, "")
-	require.Contains(t, summary, "1 table was locked, for too short a time to measure.")
+	require.Contains(t, summary, "1 table was locked, but not seen long enough to measure.")
 }

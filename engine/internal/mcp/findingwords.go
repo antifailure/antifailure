@@ -157,9 +157,10 @@ func asSentence(s string) string {
 // migrationTitles are the shapes of a title that says more than our own sentence: a
 // name that was checked as Where, one of Postgres's lock modes, and numbers.
 var migrationTitles = map[string]*regexp.Regexp{
-	gate.RuleMigrationLock: regexp.MustCompile(`^A migration held (?:ACCESS SHARE|ROW SHARE|ROW EXCLUSIVE|` +
+	gate.RuleMigrationLock: regexp.MustCompile(`^A migration held locks on ([A-Za-z0-9_.-]{1,63}) ` +
+		`for at least [0-9.ms]{2,12}, the strongest was (?:ACCESS SHARE|ROW SHARE|ROW EXCLUSIVE|` +
 		`SHARE UPDATE EXCLUSIVE|SHARE|SHARE ROW EXCLUSIVE|EXCLUSIVE|ACCESS EXCLUSIVE|` +
-		`(?:Access|Row|Share|Update|Exclusive)+Lock) on ([A-Za-z0-9_.-]{1,63}) for (?:at least )?[0-9.ms]{2,12}\.$`),
+		`(?:Access|Row|Share|Update|Exclusive)+Lock)\.$`),
 	gate.RuleMigrationRewrite: regexp.MustCompile(`^Postgres rewrote [0-9]{1,6} tables?\.$`),
 	gate.RuleQueryRegression: regexp.MustCompile(`^Against the baseline, ` +
 		`(?:[0-9]{1,6} statements? (?:is slower|are slower|runs more often|run more often|is new|are new)(?:, |\.$)){1,3}$`),

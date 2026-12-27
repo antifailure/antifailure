@@ -48,10 +48,10 @@ func TestExtrapolate_StatesTheProjectionAndCallsItAnExtrapolation(t *testing.T) 
 	require.InDelta(t, 4_200_000_000.0/1390.0, e.Factor, 1)
 	require.InDelta(t, 512*4_200_000_000.0/1390.0, e.AtThisRateMS, 1000)
 
-	require.Contains(t, e.Sentence, "held AccessExclusiveLock on events for 512ms over 1,390 rows")
+	require.Contains(t, e.Sentence, "held locks on events for 512ms over 1,390 rows, the strongest was AccessExclusiveLock")
 	require.Contains(t, e.Sentence, "Production holds 4,200,000,000 rows in that table")
 	require.Contains(t, e.Sentence, "3,021,582 times as many")
-	require.Contains(t, e.Sentence, "the lock would be held for roughly 17.9 days")
+	require.Contains(t, e.Sentence, "the locks would be held for roughly 17.9 days")
 	require.Contains(t, e.Sentence, "extrapolation from one measurement rather than a second measurement",
 		"the projection was printed as though it were a timing")
 }
@@ -201,13 +201,13 @@ func TestRun_TheProfileReachesTheRehearsalsExtrapolation(t *testing.T) {
 
 	// The sleep is what makes this test say the same thing on every machine,
 	// and it is worth explaining because it looks like padding. The lock
-	// sampler wakes every LockSampleInterval, 250ms, and Extrapolate only has
+	// sampler wakes every LockSampleInterval and Extrapolate only has
 	// something to project from once a lock has been SEEN. This migration
 	// rewrites fifty thousand rows, which takes long enough to be sampled on
 	// a loaded workstation and finished inside one interval on a CI runner,
 	// so the first version of this test passed locally and failed there
 	// having proved nothing about the wiring it exists to check. Holding the
-	// transaction open for a second puts the lock across four samples, which
+	// transaction open for a second puts the lock across many samples, which
 	// is a property of the test rather than of the machine.
 	set := insights.Discover(migrationsFS(map[string]string{
 		"001_widen.sql": "ALTER TABLE orders ALTER COLUMN total_cents TYPE bigint;\n" +

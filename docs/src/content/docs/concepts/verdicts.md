@@ -112,7 +112,7 @@ the verdict.
 
 | Key | The finding |
 | --- | --- |
-| `migration_lock` | How long a migration held a lock on one table. Both figures are milliseconds, compared against a sampled lower bound, so a run that breaches one really did hold the lock at least that long. `fail_ms` must not be below `warn_ms`. |
+| `migration_lock` | How long a migration held locks on one table. Both figures are milliseconds, compared against a sampled lower bound, so a run that breaches one really did hold locks on the table at least that long. The time covers every lock on it together, and the finding names the strongest, which may have been held for less. The time can be short, for each transaction by about 50 milliseconds plus the time one look at the locks takes. So a lock just over a limit can read as just under it, and many short ones can add up to 0. A lock that no two looks saw has no time and does not reach a limit above 0. `fail_ms` must not be below `warn_ms`. |
 | `migration_failed` | The migrations did not apply or the [record comparison](/docs/concepts/insights) found fewer records or fewer filled values in a column. |
 | `migration_rewrite` | Postgres reported rewriting a table, which copies every row under a lock nothing can read through. |
 | `migration_lint` | Any of the seventeen migration lint rules. The finding names the rule it broke. |

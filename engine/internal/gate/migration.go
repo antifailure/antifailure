@@ -111,15 +111,19 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 				continue
 			}
 			detail := fmt.Sprintf(
-				"Sampled every %s, so it was held at least that long and probably longer.",
+				"The time covers every lock on the table together, so the strongest may have been held "+
+					"for less. Sampled every %s, so the time can be too short.",
 				insights.LockSampleInterval)
 			if l.Blocking {
 				detail = "Another session was seen waiting on it. " + detail
 			}
 			out = append(out, report.Finding{
 				Rule: RuleMigrationLock, Level: level, Where: l.Table,
-				Title: fmt.Sprintf("A migration held %s on %s for at least %s.",
-					l.Mode, l.Table, msWord(l.HeldMS)),
+				// The time is of every lock on the table. A table that was written
+				// for two seconds and altered for two milliseconds has the mode of
+				// the second and the time of the first.
+				Title: fmt.Sprintf("A migration held locks on %s for at least %s, the strongest was %s.",
+					l.Table, msWord(l.HeldMS), l.Mode),
 				Detail: detail,
 				Fix: "Split the statement, or take the lock in a transaction that does nothing " +
 					"else, so the window is the statement rather than the migration.",

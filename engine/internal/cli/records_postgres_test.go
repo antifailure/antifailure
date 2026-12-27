@@ -193,7 +193,13 @@ func TestRecordRules(t *testing.T) {
 				if insightsResult(e, full) != nil || full.IsBlocked() || !strings.Contains(briefInsights(e.Out, full), "Not checked: public.t") {
 					t.Error("missing note or nonzero insights exit")
 				}
-				if len(fs) != 0 || !strings.Contains(run.Comment(), "Not checked: public.t") || run.Conclusion.Answer != "ready" || ciExit(run) != nil {
+				for _, f := range fs {
+					// The delete itself can be slow here, and then it is right to say so.
+					if f.Rule != ruleMigrationLock || f.Level != report.LevelWarn {
+						t.Errorf("an uncounted table became a finding: %v", f)
+					}
+				}
+				if !strings.Contains(run.Comment(), "Not checked: public.t") || run.Conclusion.Answer != "ready" || ciExit(run) != nil {
 					t.Errorf("uncounted table failed CI: %s %v %q", run.Conclusion.Answer, fs, r.RecordSummary())
 				}
 			case "loss":

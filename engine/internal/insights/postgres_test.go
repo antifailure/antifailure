@@ -493,7 +493,7 @@ func TestRehearse_SamplesTheLockAMigrationHolds(t *testing.T) {
 
 	// A deliberately long held lock. pg_sleep inside the same transaction as
 	// the ALTER keeps the ACCESS EXCLUSIVE lock held for long enough that the
-	// sampler, which asks every 250 milliseconds, cannot miss it.
+	// sampler, which asks every 50 milliseconds, cannot miss it.
 	r := rehearse(t, db, map[string]string{
 		"001_slow.sql": "ALTER TABLE orders ADD COLUMN slow_col text;\nSELECT pg_sleep(1);\n",
 	})
@@ -512,7 +512,7 @@ func TestRehearse_SamplesTheLockAMigrationHolds(t *testing.T) {
 		"a lock held for a second must be reported as held for most of a second")
 }
 
-// A migration that is over before the first 250 millisecond sample is the
+// A migration that is over before the first periodic sample is the
 // common case, not the edge one. 0052 of this repository took 54ms to 73ms and
 // held ACCESS EXCLUSIVE on two tables until its COMMIT, and the rehearsal
 // reported no table locked and a longest lock of 0ms, which a reader takes as
@@ -558,9 +558,8 @@ func TestRehearse_ALockTakenLateIsNotCountedFromTheStart(t *testing.T) {
 		files[fmt.Sprintf("00%d_late.sql", i)] = fmt.Sprintf(
 			"SELECT pg_sleep(0.24);\nALTER TABLE users ADD COLUMN late%d text;\n", i)
 	}
-	// On windows-latest more samples than that landed on the short lock once. The
-	// mistake adds the wait of every file in every run, so it exceeds the limit in
-	// all three, and chance does not.
+	// The mistake adds the wait of every file in every run, so it exceeds the limit
+	// in all three. A COMMIT that is slow, which holds the lock too, does not.
 	var r insights.Rehearsal
 	var altering float64
 	for attempt := 1; attempt <= 3; attempt++ {
@@ -582,10 +581,8 @@ func TestRehearse_ALockTakenLateIsNotCountedFromTheStart(t *testing.T) {
 		}
 		t.Logf("run %d: held %.1fms, the ALTERs took %.1fms", attempt, r.Locks[0].HeldMS, altering)
 	}
-	// Every file waits most of an interval before its ALTER, so counting that wait
-	// gives four intervals or more. A periodic sample may still land on a lock that
-	// is there for a moment, and credits a whole interval each time; on a slow
-	// machine two did. Three is what chance may do and the mistake cannot.
+	// Every file waits 240 milliseconds before its ALTER, so counting that wait
+	// gives 960 and more.
 	require.LessOrEqual(t, r.Locks[0].HeldMS, 3*250+altering,
 		"the ALTERs took %.1fms together", altering)
 }
@@ -672,6 +669,14 @@ func (w *refusedReads) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, q pgx.Tra
 	var pg *pgconn.PgError
 	if !w.opened || !errors.As(q.Err, &pg) || pg.Code != "55P03" {
 		return
+	}
+	if w.after > 0 {
+		// Once the migration goes on, its COMMIT still has the catalogue, and a read
+		// that is refused then keeps nobody waiting.
+		var waits bool
+		if waits, w.err = w.migrationIsDone(ctx); !waits {
+			return
+		}
 	}
 	if w.after++; w.after > 1 {
 		return

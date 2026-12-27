@@ -165,7 +165,7 @@ func TestGatePostgres_ARealExclusiveLockReachesThePullRequestComment(t *testing.
 	require.NotNil(t, lock, "a three second ACCESS EXCLUSIVE lock produced no finding: %+v", findings)
 	require.Equal(t, report.LevelFail, lock.Level,
 		"three seconds is over the two second default and must fail the check")
-	require.Contains(t, lock.Title, "AccessExclusiveLock on orders")
+	require.Contains(t, lock.Title, "the strongest was AccessExclusiveLock")
 
 	run := report.Run{
 		Environment: "shop-x", Branch: "feature/refunds",
@@ -176,7 +176,7 @@ func TestGatePostgres_ARealExclusiveLockReachesThePullRequestComment(t *testing.
 
 	comment := run.Comment()
 	require.Contains(t, comment, report.Marker)
-	require.Contains(t, comment, "AccessExclusiveLock on orders")
+	require.Contains(t, comment, "the strongest was AccessExclusiveLock")
 	require.Contains(t, comment, "`migration_lock`")
 	// The measured figure, not a fixture's.
 	require.Contains(t, comment, "| `orders` | AccessExclusiveLock |")
