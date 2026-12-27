@@ -435,6 +435,9 @@ runs:
         name: workload-result
         path: workload-result.json
         retention-days: 30
+        # A workflow can use this action more than once in a run. The second
+        # upload under one name is refused, and that failed a run that passed.
+        overwrite: true
 
     # One comment, edited in place. Always, because the report of a failing
     # run is the one worth reading. Not when the manifest says no comment,

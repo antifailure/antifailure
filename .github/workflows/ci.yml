@@ -3120,7 +3120,7 @@ jobs:
           check equal "the command output" scenario "$COMMAND"
           check calls scenario \
             "af change --write report.md" \
-            "af workload run --kind scenario --select checkout,signup --duration '' --scale '' --seed 7 --concurrency 3 --run-id '' --result workload-result.json"
+            "af workload run --kind scenario --select checkout\,signup --duration '' --scale '' --seed 7 --concurrency 3 --run-id '' --result workload-result.json"
           exit "$status"
 
       # 6. Load, which passes every value positionally, so an empty one must
