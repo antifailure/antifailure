@@ -254,6 +254,13 @@ func (o *Orchestrator) pullWithin(ctx context.Context, s *session, version strin
 	// for, and write access to the store is the trust boundary. What protects
 	// the data itself is Verify below, re-running the scan on what arrived.
 	if attested := attestedProvenance(attestation); attested != prov.digest() {
+		source := ""
+		if url, err := o.sourceURL(ctx); err == nil && url.IsZero() {
+			source = "the source database"
+		}
+		if old := o.goldenFromOldDefaults([]provider.GoldenVersion{{ID: version, Provenance: attested}}, "", source); old != nil {
+			return nil, old
+		}
 		return nil, aferrors.Coded(aferrors.AFDB015,
 			"version", version, "store", store.Name())
 	}

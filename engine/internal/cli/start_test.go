@@ -400,6 +400,25 @@ func TestAManifestWithWorkflowsCountsThem(t *testing.T) {
 	}
 }
 
+// A copy that an older af made for this very project is not another project's, and the
+// person is told why it does not count.
+func TestTheGoldenRungNamesACopyFromAnOlderAf(t *testing.T) {
+	dir := t.TempDir()
+	writeManifest(t, dir, startManifest+dockerWithSource)
+	write(t, dir, "masking.yaml", "version: 1\nrules: []\n")
+	e, _ := startEnv(t, dir)
+	probe := goldensOf(startProbeFor(t, t.TempDir()), provider.GoldenVersion{ID: "gv_older", Verified: true,
+		// What version 2 of the built in decisions recorded for this project.
+		Provenance: "gp1-c88e3b4f8fb336061a02", CreatedAt: madeYesterday})
+	g := stageNamed(t, firstRun(t.Context(), e, probe), "a golden")
+	if g.state != StagePending || g.command != "af golden refresh" {
+		t.Errorf("the golden rung is %q and offers %q, want pending and af golden refresh", g.state, g.command)
+	}
+	if !strings.Contains(g.detail, "gv_older was made by an older version of af") || strings.Contains(g.detail, "other projects") {
+		t.Errorf("the detail %q does not say that an older af made it", g.detail)
+	}
+}
+
 // The golden rung answers for Docker, and it answers with af up's own rule.
 //
 // It used to decline, because Orchestrator.Goldens goes through open and takes

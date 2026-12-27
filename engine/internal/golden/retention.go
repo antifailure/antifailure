@@ -3,6 +3,7 @@ package golden
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -14,11 +15,13 @@ type Version struct {
 	CreatedAt   time.Time
 	Verified    bool
 	SealUnknown bool
+	// Old says that an earlier version of af made it, so nothing can branch from it.
+	Old bool
 }
 
 // ForRetention keeps uncertainty separate from permission to branch.
 func ForRetention(g provider.GoldenVersion) Version {
-	return Version{ID: g.ID, CreatedAt: g.CreatedAt, Verified: g.Verified, SealUnknown: g.SealUnknown}
+	return Version{ID: g.ID, CreatedAt: g.CreatedAt, Verified: g.Verified, SealUnknown: g.SealUnknown, Old: g.FromOlderAF}
 }
 
 // Decision is what should happen to one version, and why.
@@ -47,6 +50,30 @@ type Decision struct {
 func Sweep(versions []Version, keep int) []Decision {
 	if keep < 1 {
 		keep = 1
+	}
+	// In a shared pool an earlier af may still make copies, so the newest one is not
+	// always one that can be used.
+	current, old := make([]Version, 0, len(versions)), []Version(nil)
+	for _, v := range versions {
+		if v.Old {
+			old = append(old, v)
+		} else {
+			current = append(current, v)
+		}
+	}
+	_, usable := Newest(current)
+	if !usable && len(current) > 0 && len(old) > 0 {
+		// Each kind by itself. An old copy says nothing about a current one that could
+		// not be checked.
+		return append(Sweep(current, keep), Sweep(old, keep)...)
+	}
+	if usable && len(old) > 0 {
+		out := Sweep(current, keep)
+		for _, d := range SweepAll(old) {
+			d.Reason = "an earlier version of af made it, and there is a newer kind of copy to use"
+			out = append(out, d)
+		}
+		return out
 	}
 	sorted := append([]Version(nil), versions...)
 	// Newest first, with the identifier as the tiebreak so that two versions
@@ -89,6 +116,36 @@ func Sweep(versions []Version, keep int) []Decision {
 		}
 	}
 	return out
+}
+
+// SweepProject decides about one project's copies in a listing that can hold those of
+// others, which it counts and leaves alone. The database and each datastore, whose
+// versions are named store.version, are swept apart.
+func SweepProject(goldens []provider.GoldenVersion, mine string, keep int, all bool) (decisions []Decision, others int) {
+	var stores []string
+	byStore := map[string][]Version{}
+	for _, g := range goldens {
+		if !g.FromOlderAF && (g.Provenance == "" || g.Provenance != mine) {
+			others++
+			continue
+		}
+		store, _, ok := strings.Cut(g.ID, ".gv_")
+		if !ok {
+			store = ""
+		}
+		if byStore[store] == nil {
+			stores = append(stores, store)
+		}
+		byStore[store] = append(byStore[store], ForRetention(g))
+	}
+	for _, store := range stores {
+		if all {
+			decisions = append(decisions, SweepAll(byStore[store])...)
+		} else {
+			decisions = append(decisions, Sweep(byStore[store], keep)...)
+		}
+	}
+	return decisions, others
 }
 
 // Stale reports whether the newest golden is old enough that branching it is

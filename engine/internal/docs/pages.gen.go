@@ -1668,6 +1668,9 @@ The failure is printed.
 ` + "`" + `af golden gc` + "`" + ` lists the versions past ` + "`" + `retain` + "`" + `, and ` + "`" + `--yes` + "`" + ` removes them. Use
 ` + "`" + `--keep` + "`" + ` to change the count for one run. It only looks at this project's copies.
 A copy that was never scanned is always listed and does not count toward ` + "`" + `retain` + "`" + `.
+The same goes for a copy that an earlier version of af made, once there is one that
+this version can use. Each database under ` + "`" + `datastores` + "`" + ` is counted apart, and its
+copies are listed with its name in front, such as ` + "`" + `events.gv_20260830044013125431_74234e98` + "`" + `.
 
 It always keeps the newest scanned copy. A version that an environment still uses
 is refused:
@@ -3190,13 +3193,12 @@ holds that text:
 
 ` + "`" + "`" + "`" + `sh
 af golden refresh
-af golden gc --keep 1 --yes
+af golden gc --yes
 ` + "`" + "`" + "`" + `
 
 An environment that is already running keeps its database, with the old text in it.
-Remove it with ` + "`" + `af down` + "`" + `, or bring it up again with ` + "`" + `af up --fresh` + "`" + `. A copy that you
-published to a store before this still holds the text too: publish a new one and
-delete the old one from the store.
+Replace it with ` + "`" + `af down` + "`" + `, then ` + "`" + `af up` + "`" + `. A copy that you published to a store before
+this still holds the text too: publish a new one and delete the old one from the store.
 
 A text column named ` + "`" + `timezone` + "`" + `, ` + "`" + `time_zone` + "`" + `, ` + "`" + `tz` + "`" + `, ` + "`" + `locale` + "`" + `, ` + "`" + `currency` + "`" + `,
 ` + "`" + `currency_code` + "`" + ` or ` + "`" + `country_code` + "`" + ` is kept only if every sampled value is a real
@@ -21459,7 +21461,11 @@ these copies, so read the list first.
 
 It keeps the newest ones, as many as database.golden.retain says. --keep changes
 that number for one run. It never removes the newest verified copy, or a copy
-that an app copy or a saved replay test case is using.
+that an app copy or a saved replay test case is using. A copy that an earlier
+version of af made goes as soon as there is a newer kind to use.
+
+The copies of the databases under datastores are counted apart, and listed with
+the name of the datastore in front.
 
 --all removes every copy of this project, including the newest verified one, and
 ignores the number to keep. If an app copy still uses one, --all --yes stops

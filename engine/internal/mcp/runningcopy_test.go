@@ -282,7 +282,7 @@ func TestEveryToolAboutTheApplicationBringsTheCopyUpToDate(t *testing.T) {
 	uses := map[string]string{
 		"current": "is the one place", "lastCheck": static, "rehearse": itself, "reviewChange": static, "analyseChange": static,
 		"compareReleases": itself, "crons": static, "inventory": static, "sweep": static, "extend": static,
-		"goldens": static, "publishedGoldens": static, "goldenPolicy": static, "destroyGolden": static, "prepare": static,
+		"goldens": static, "goldensToSweep": static, "publishedGoldens": static, "goldenPolicy": static, "destroyGolden": static, "prepare": static,
 		"bringUp": itself, "tearDown": "takes it away", "maskingReaders": static, "maskApply": static,
 		"status": reading, "messages": reading, "waitForMessage": reading, "fidelity": reading, "readStatus": reading, "readLogs": reading,
 		"observe": reading, "sendLoad": itself,

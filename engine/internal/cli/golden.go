@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,6 +39,9 @@ type GoldenJSON struct {
 	// an operator reading it wants to see that two rows differ.
 	Provenance string `json:"provenance,omitempty"`
 	Mine       bool   `json:"mine"`
+	// FromOlderAF says that an earlier version of af made it for this project, so it
+	// can hold names and is not used any more.
+	FromOlderAF bool `json:"made_by_an_older_af,omitempty"`
 	// CopiedUnchanged is how many columns masking left exactly as production
 	// had them because no rule covered them, read from the attestation, and
 	// Unruled names them. Absent when the attestation predates the count,
@@ -188,6 +193,7 @@ func newGoldenListCommand(env *Env) *cobra.Command {
 						CreatedAt: g.CreatedAt.UTC().Format(time.RFC3339),
 						SizeBytes: g.SizeBytes, RulesHash: g.RulesHash,
 						Provenance: g.Provenance, Mine: g.Provenance == mine,
+						FromOlderAF: g.FromOlderAF,
 					}
 					if att, ok := verify.ParseAttestation(g.Attestation); ok && att.Report.CoverageRecorded() {
 						doc.CoverageRecorded = true
@@ -231,11 +237,13 @@ func newGoldenListCommand(env *Env) *cobra.Command {
 				// cannot happen anyway, because an identity always carries at
 				// least the manifest name and the major version.
 				owner := env.Out.S(StyleWarn, "another project")
-				switch g.Provenance {
-				case mine:
+				switch {
+				case g.Provenance == mine:
 					owner = env.Out.S(StyleGood, "this project")
-				case "":
+				case g.Provenance == "":
 					owner = env.Out.S(StyleWarn, "not recorded")
+				case g.FromOlderAF:
+					owner = env.Out.S(StyleWarn, "this project, from an older af")
 				}
 				// How many columns hold exactly what production held, beside
 				// the word verified. A verified golden with 145 of them is a
@@ -314,7 +322,11 @@ type GoldenGCJSON struct {
 	Kept          int      `json:"kept"`
 	Refused       []string `json:"refused"`
 	OtherProjects int      `json:"other_projects"`
-	Proceed       string   `json:"proceed,omitempty"`
+	// RemovedVersions names what went. NotLookedAt names the datastores that did not
+	// answer, so nothing is known about their copies.
+	RemovedVersions []string `json:"removed_versions,omitempty"`
+	NotLookedAt     []string `json:"not_looked_at,omitempty"`
+	Proceed         string   `json:"proceed,omitempty"`
 }
 
 // GoldenUseJSON is one entry in the in_use array.
@@ -348,31 +360,16 @@ func planGoldenGC(
 	// enforced was a count across all of them. The same shared pool
 	// that let `af up` branch somebody else's golden let this delete
 	// it. Left alone is counted so the outcome is not silent.
-	skipped := 0
-	versions := make([]golden.Version, 0, len(goldens))
-	for _, g := range goldens {
-		if g.Provenance != mine {
-			skipped++
-			continue
-		}
-		versions = append(versions, golden.ForRetention(g))
-	}
-
-	var decisions []golden.Decision
-	if all {
-		decisions = golden.SweepAll(versions)
-	} else {
-		decisions = golden.Sweep(versions, keep)
-	}
+	decisions, skipped := golden.SweepProject(goldens, mine, keep, all)
 
 	// Filter inUse to only this project's versions. The Docker provider
 	// keeps every project's goldens and environments on one daemon, so
 	// the provider's Inventory lists other projects' environments too.
 	// An environment of ANOTHER project must never make `--all --yes`
 	// refuse, and must never be removed by --with-environments.
-	ourVersions := make(map[string]struct{}, len(versions))
-	for _, v := range versions {
-		ourVersions[v.ID] = struct{}{}
+	ourVersions := make(map[string]struct{}, len(decisions))
+	for _, d := range decisions {
+		ourVersions[d.Version.ID] = struct{}{}
 	}
 	projectInUse := make([]envpkg.GoldenUse, 0, len(inUse))
 	for _, iu := range inUse {
@@ -391,8 +388,9 @@ func planGoldenGC(
 // goldenSweep is what af golden gc decided, before anything is destroyed.
 type goldenSweep struct {
 	decisions   []golden.Decision
-	keep        int                // number to keep (0 when --all)
-	source      string             // where keep came from ("--all" or "database.golden.retain")
+	keep        int    // number to keep (0 when --all)
+	source      string // where keep came from ("--all" or "database.golden.retain")
+	unseen      *envpkg.UnseenStores
 	skipped     int                // other projects' versions, left alone
 	all         bool               // whether --all was passed
 	inUse       []envpkg.GoldenUse // goldens still used by environments (this project only)
@@ -416,7 +414,11 @@ these copies, so read the list first.
 
 It keeps the newest ones, as many as database.golden.retain says. --keep changes
 that number for one run. It never removes the newest verified copy, or a copy
-that an app copy or a saved replay test case is using.
+that an app copy or a saved replay test case is using. A copy that an earlier
+version of af made goes as soon as there is a newer kind to use.
+
+The copies of the databases under datastores are counted apart, and listed with
+the name of the datastore in front.
 
 --all removes every copy of this project, including the newest verified one, and
 ignores the number to keep. If an app copy still uses one, --all --yes stops
@@ -448,8 +450,9 @@ databases too. Their containers stay, so run 'af down' for them.
 				effective, source = policy.Retain, "database.golden.retain"
 			}
 
-			goldens, err := o.Goldens(cmd.Context())
-			if err != nil {
+			goldens, err := o.GoldensToSweep(cmd.Context())
+			var unseen *envpkg.UnseenStores
+			if err != nil && !errors.As(err, &unseen) {
 				return err
 			}
 			mine, err := o.GoldenIdentity()
@@ -466,22 +469,13 @@ databases too. Their containers stay, so run 'af down' for them.
 				inUse = inUseResult
 			}
 
-			legacy, err := o.LegacyGoldenIdentity()
-			if err != nil {
-				return err
-			}
-			for i := range goldens {
-				if goldens[i].Provenance == legacy {
-					goldens[i].Provenance = mine
-				}
-			}
-
 			plan := planGoldenGC(goldens, mine, all, effective, inUse)
 
 			return runGoldenGC(cmd.Context(), env, goldenSweep{
 				decisions:   plan.decisions,
 				keep:        effective,
 				source:      source,
+				unseen:      unseen,
 				skipped:     plan.skipped,
 				all:         all,
 				inUse:       plan.projectInUse,
@@ -527,6 +521,9 @@ func runGoldenGC(
 		InUse:         []GoldenUseJSON{},
 		Refused:       []string{},
 		OtherProjects: sweep.skipped,
+	}
+	if sweep.unseen != nil {
+		doc.NotLookedAt = sweep.unseen.Names
 	}
 	for _, iu := range sweep.inUse {
 		doc.InUse = append(doc.InUse, GoldenUseJSON{Version: iu.Version, Environments: iu.Environments})
@@ -595,6 +592,7 @@ func runGoldenGC(
 			continue
 		}
 		doc.Removed++
+		doc.RemovedVersions = append(doc.RemovedVersions, d.Version.ID)
 	}
 
 	// Proceed hint: when --all and inUse is non-empty, always suggest --with-environments
@@ -617,9 +615,9 @@ func runGoldenGC(
 		}
 	} else if remove {
 		if sweep.all {
-			if doc.Removed > 0 && len(doc.Refused) == 0 {
+			if doc.Removed > 0 && len(doc.Refused) == 0 && sweep.unseen == nil {
 				env.Out.Printf("Removed %d database copies. This project has none now. The next af golden refresh makes one.\n", doc.Removed)
-			} else if doc.Removed > 0 && len(doc.Refused) > 0 {
+			} else if doc.Removed > 0 {
 				env.Out.Printf("Removed %d database copies. %d could not be removed.\n", doc.Removed, len(doc.Refused))
 			} else {
 				env.Out.Printf("Removed 0 database copies, keeping 0 from --all.\n")
@@ -659,6 +657,13 @@ func runGoldenGC(
 					env.Out.S(StyleGood, SymbolOK), d.Version.ID, d.Reason)
 			case !remove:
 				env.Out.Printf("  would remove %s: %s\n", d.Version.ID, d.Reason)
+			case slices.Contains(doc.RemovedVersions, d.Version.ID):
+				env.Out.Printf("  removed %s: %s\n", d.Version.ID, d.Reason)
+			}
+		}
+		if sweep.unseen != nil {
+			for _, r := range sweep.unseen.Reasons {
+				env.Out.Printf("  %s not looked at: %s\n", env.Out.S(StyleWarn, SymbolWarn), r)
 			}
 		}
 		for _, r := range doc.Refused {
@@ -671,6 +676,12 @@ func runGoldenGC(
 	}
 	if len(doc.Refused) > 0 {
 		return aferrors.Coded(aferrors.AFRUN030, "count", fmt.Sprint(len(doc.Refused)))
+	}
+	if sweep.unseen != nil {
+		unseen := aferrors.Wrap(sweep.unseen, aferrors.AFRUN030, "count", fmt.Sprint(len(doc.NotLookedAt)))
+		unseen.Entry.Message = "The database copies of these datastores could not be looked at: " + strings.Join(doc.NotLookedAt, ", ") + "."
+		unseen.Entry.NextStep = "Make sure that each one can be reached, then run 'af golden gc' again."
+		return unseen
 	}
 	return nil
 }

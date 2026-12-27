@@ -1,6 +1,7 @@
 package env
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/masking"
 	"github.com/antifailure/antifailure/engine/internal/verify"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -237,40 +239,102 @@ func (o *Orchestrator) provenanceOf() (provenance, error) {
 	return p, nil
 }
 
-// goldenFromOldDefaults says that a golden here was made for this project by a
-// version whose built in decisions copied text no rule names. It is not
-// branched, because its recipe is another one, and a refusal that says only that
-// no golden fits would not tell anybody that the old one still holds that text.
-func (o *Orchestrator) goldenFromOldDefaults(goldens []provider.GoldenVersion) string {
-	old, err := o.LegacyGoldenIdentity()
-	if err != nil {
-		return ""
-	}
-	for _, g := range goldens {
-		if g.Provenance == old {
-			return "golden " + g.ID + " was made by an earlier version of af, which copied a NOT NULL text column " +
-				"that no rule names as it was. It is not used. Make a new one with 'af golden refresh', " +
-				"then delete the old one with 'af golden gc --keep 1 --yes': it still holds that text"
-		}
-	}
-	return ""
+// leftByDefaults is what a copy made under an earlier masking.DefaultsVersion still holds.
+var leftByDefaults = map[int]string{
+	1: "copied text as it was where no rule named the column and it could not be empty",
+	2: "could leave a name as it was in a column of phone numbers or codes",
 }
 
-// LegacyGoldenIdentity is what this project's goldens recorded before the version
-// of the built in decisions was part of it. af golden gc counts those goldens as
-// this project's, because they still hold text and nothing else would ever
-// remove them.
-func (o *Orchestrator) LegacyGoldenIdentity() (string, error) {
+// goldenFromOldDefaults says that a golden here was made for this project by a
+// version whose built in decisions let something stand. It is not branched, because
+// its recipe is another one, and a refusal that says only that no golden fits, or that
+// the source is not set, would not tell anybody why. store is the name of a datastore,
+// or empty for the primary database, and source is the variable that names production
+// when this machine does not hold it. Nil when there is no such golden.
+func (o *Orchestrator) goldenFromOldDefaults(goldens []provider.GoldenVersion, store, source string) error {
+	old := o.oldGoldenIdentities()
+	for _, g := range goldens {
+		left := leftByDefaults[old[strings.TrimSuffix(g.Provenance, storeSuffix(store))]]
+		if left == "" || !strings.HasSuffix(g.Provenance, storeSuffix(store)) {
+			continue
+		}
+		said := aferrors.Coded(aferrors.AFMSK001, "version", g.ID)
+		said.Entry.Message = "The safe database copy " + g.ID + " was made by an earlier version of af, which " + left +
+			". It is not used any more."
+		said.Entry.NextStep = o.howToRenew(store, source) + " Then delete the old one with 'af golden gc --yes'."
+		return said
+	}
+	return nil
+}
+
+// howToRenew says how this machine gets a new copy. source is the variable that names
+// production when this machine does not hold it. Only the database's copies are
+// published, so a datastore is always refreshed here.
+func (o *Orchestrator) howToRenew(store, source string) string {
+	if source == "" {
+		return "Run 'af golden refresh' to make a new one."
+	}
+	if published, err := o.goldenStore(); store == "" && err == nil && published != nil {
+		return "Run 'af golden refresh' with this version of af on the machine that publishes, then 'af golden pull' here."
+	}
+	return "Set " + source + " here, then run 'af golden refresh'."
+}
+
+// oldCopyInUse is said of a database that an app copy keeps. It is not refused, because
+// somebody may be working in it.
+const oldCopyInUse = "%s of this app copy was made from a copy by an earlier version of af and can hold names. %s"
+
+// howToReplace says how an app copy gets off an old copy of the database. While there is
+// no new one, 'af down' would only take a working app copy away, so that comes first.
+func (o *Orchestrator) howToReplace(ctx context.Context, goldens []provider.GoldenVersion) string {
+	const swap = "Run 'af down', then 'af up'"
+	db := o.opts.Manifest.Database
+	want, err := o.GoldenIdentity()
+	if usable, _ := SelectGolden(goldens, want); err != nil || usable != nil || db == nil || db.SourceURLEnv == "" {
+		return swap + "."
+	}
+	missing := ""
+	if url, err := o.sourceURL(ctx); err == nil && url.IsZero() {
+		missing = db.SourceURLEnv
+	}
+	return o.howToRenew("", missing) + " When it is there: " + swap + "."
+}
+
+// storeSuffix is what a datastore's goldens carry behind the project's identity.
+func storeSuffix(store string) string {
+	if store == "" {
+		return ""
+	}
+	return ":" + store
+}
+
+// MarkOldGoldens marks the goldens this project made under an earlier version of the
+// built in decisions.
+func (o *Orchestrator) MarkOldGoldens(goldens []provider.GoldenVersion) {
+	old := o.oldGoldenIdentities()
+	for i := range goldens {
+		goldens[i].FromOlderAF = old[goldens[i].Provenance] > 0
+	}
+}
+
+// oldGoldenIdentities is what this project's goldens recorded under each earlier
+// version of the built in decisions, with that version. It is empty when the rules
+// cannot be read, which every caller refuses on its own.
+func (o *Orchestrator) oldGoldenIdentities() map[string]int {
 	p, err := o.provenanceOf()
 	if err != nil {
-		return "", err
+		return nil
 	}
 	declared, err := o.declaredRules()
 	if err != nil {
-		return "", err
+		return nil
 	}
-	p.Rules = legacyRulesHash(declared)
-	return p.digest(), nil
+	out := map[string]int{}
+	for v := 1; v < masking.DefaultsVersion; v++ {
+		p.Rules = rulesHashOf(declared, v)
+		out[p.digest()] = v
+	}
+	return out
 }
 
 // subsetIdentity describes the slice a manifest asks for, and is empty when it

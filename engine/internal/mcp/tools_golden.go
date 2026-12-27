@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -91,7 +92,7 @@ type prepareGolden func(ctx context.Context, action, version string) (goldenOutc
 // pkg/provider has a test that fails if it ever leaves this range.
 func goldenVersionSchema(purpose string) *Schema {
 	return &Schema{
-		Type: "string", MaxLength: 64, MinLength: 4, Pattern: `gv_[0-9]{8,20}_[0-9a-f]{4,32}`,
+		Type: "string", MaxLength: 96, MinLength: 4, Pattern: `([A-Za-z0-9_-]{1,40}\.)?gv_[0-9]{8,20}_[0-9a-f]{4,32}`,
 		Description: purpose + " Use a version from inspect_goldens, such as " +
 			"gv_20260830044013125431_74234e98. Wildcards do not work.",
 	}
@@ -136,6 +137,9 @@ type goldenVersionDoc struct {
 	// Mine says whether this project may branch it. A version made for
 	// another project is refused by the engine rather than branched.
 	Mine bool `json:"branchable_by_this_project"`
+	// FromOlderAF says that an earlier version of af made it for this project, so it
+	// can hold names and is not used any more.
+	FromOlderAF bool `json:"made_by_an_older_af,omitempty"`
 	// CopiedUnchanged is how many columns masking left exactly as production
 	// had them because no rule covered them, and UnruledColumns names them,
 	// both read from the version's own attestation. A verified golden with
@@ -288,7 +292,7 @@ func describeGoldens(
 		isMine := v.Provenance != "" && v.Provenance == mine
 		doc := goldenVersionDoc{
 			Version: id, Verified: v.Verified, SizeBytes: v.SizeBytes,
-			RulesRecorded: v.RulesHash != "", Mine: isMine,
+			RulesRecorded: v.RulesHash != "", Mine: isMine, FromOlderAF: v.FromOlderAF,
 		}
 		if !v.CreatedAt.IsZero() {
 			doc.CreatedAt = v.CreatedAt.UTC().Format(time.RFC3339)
@@ -696,6 +700,8 @@ type goldenSweepResult struct {
 	Refused       int                 `json:"refused"`
 	ConfirmWith   []string            `json:"confirm_with,omitempty"`
 	Note          string              `json:"note,omitempty"`
+	// NotLookedAt names the datastores that did not answer.
+	NotLookedAt []string `json:"not_looked_at,omitempty"`
 }
 
 type goldenDecisionDoc struct {
@@ -782,7 +788,8 @@ func removeOldGoldens(
 	}
 
 	versions, mine, err := read(ctx)
-	if err != nil {
+	var unseen *env.UnseenStores
+	if err != nil && !errors.As(err, &unseen) {
 		return nil, &Fault{
 			Code: FaultSafetyUnavailable,
 			Detail: "The database copies could not be listed, so nothing was planned and " +
@@ -795,24 +802,19 @@ func removeOldGoldens(
 	// courtesy. A golden pool is shared, so sweeping every version on the
 	// machine would destroy another repository's copies and enforce a
 	// retention count across all of them.
-	skipped := 0
-	own := make([]golden.Version, 0, len(versions))
-	for _, v := range versions {
-		if v.Provenance == "" || v.Provenance != mine {
-			skipped++
-			continue
-		}
-		own = append(own, golden.ForRetention(v))
-	}
-	decisions := golden.Sweep(own, keep)
+	decisions, skipped := golden.SweepProject(versions, mine, keep, false)
 
 	out := goldenSweepResult{
 		Kind: "golden_sweep", Keep: keep, KeepFrom: keepFrom,
 		OtherProjects: skipped, Decisions: []goldenDecisionDoc{},
 	}
+	if unseen != nil {
+		out.NotLookedAt = unseen.Names
+		out.Note = "The copies of these datastores could not be looked at: " + strings.Join(unseen.Names, ", ") + ". "
+	}
 	var planned []string
 	for _, d := range decisions {
-		id, ok := safeIdentifier(d.Version.ID)
+		id, ok := safeGoldenID(d.Version.ID)
 		doc := goldenDecisionDoc{Version: id, Outcome: "keep", Reason: safeProse(d.Reason, 200)}
 		if d.Remove {
 			doc.Outcome = "would-remove"
@@ -833,17 +835,17 @@ func removeOldGoldens(
 				"Nothing would be removed. This project has %d %s and keeps %d, as %s says. "+
 					"The newest one that passed the scan for personal data is never "+
 					"removed, whatever that number says.",
-				len(own), plural(len(own), "database copy", "database copies"), keep, keepFrom)
+				len(decisions), plural(len(decisions), "database copy", "database copies"), keep, keepFrom)
 		default:
 			out.Summary = fmt.Sprintf(
 				"%d of this project's %d database copies would be PERMANENTLY DELETED, "+
 					"keeping %d, as %s says. Nothing has been deleted. To replace one, "+
 					"production has to be read again. Call again with confirm_versions "+
 					"set to exactly the list in confirm_with to carry this out.",
-				len(planned), len(own), keep, keepFrom)
+				len(planned), len(decisions), keep, keepFrom)
 		}
 		if skipped > 0 {
-			out.Note = fmt.Sprintf(
+			out.Note += fmt.Sprintf(
 				"%d database copies on this machine were made for another project and were "+
 					"left alone. This project may not remove them.", skipped)
 		}
@@ -902,6 +904,41 @@ func (f *orchestratorFactory) goldens(
 		return nil, "", err
 	}
 	return versions, mine, nil
+}
+
+// safeGoldenID is safeIdentifier for a version that can have a datastore's name in
+// front, which together are longer than one name.
+func safeGoldenID(id string) (string, bool) {
+	store, version, ok := strings.Cut(id, ".")
+	if !ok {
+		return safeIdentifier(id)
+	}
+	_, one := safeIdentifier(store)
+	_, two := safeIdentifier(version)
+	if !one || !two {
+		return withheldName, false
+	}
+	return id, true
+}
+
+// goldensToSweep is goldens, with those of the project's datastores.
+func (f *orchestratorFactory) goldensToSweep(
+	ctx context.Context,
+) ([]provider.GoldenVersion, string, error) {
+	o, err := f.build()
+	if err != nil {
+		return nil, "", err
+	}
+	versions, err := o.GoldensToSweep(ctx)
+	var unseen *env.UnseenStores
+	if err != nil && !errors.As(err, &unseen) {
+		return nil, "", err
+	}
+	mine, identityErr := o.GoldenIdentity()
+	if identityErr != nil {
+		return nil, "", identityErr
+	}
+	return versions, mine, err
 }
 
 // publishedGoldens lists what this project's store holds.

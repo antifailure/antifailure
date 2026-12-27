@@ -17,7 +17,11 @@ import (
 // DefaultsVersion is part of a golden's recipe. It goes up when the built in
 // decisions change what a golden holds, so that a golden made before is refused
 // and made again, and is never branched as though nothing had changed.
-const DefaultsVersion = 2
+//
+// 1 left text no rule names as it was where the column could not be NULL. 2 left names
+// standing in a phone column, and names in other letters than a to z in a column
+// masked by string_fpe or postcode.
+const DefaultsVersion = 3
 
 // replaceUnknown gives a column nothing recognised the replacement its type
 // takes. It returns false for a type that holds no text, which is left to the

@@ -360,7 +360,13 @@ func (o *Orchestrator) datastoreGolden(
 		// holds nothing is one unset variable, and answering that with a count
 		// of other people's goldens sends somebody to the wrong command.
 		if _, srcErr := o.datastoreSource(ctx, h.decl); srcErr != nil {
+			if old := o.goldenFromOldDefaults(goldens, h.decl.Name, h.decl.SourceURLEnv); old != nil {
+				return secrets.Value{}, old
+			}
 			return secrets.Value{}, srcErr
+		}
+		if old := o.goldenFromOldDefaults(goldens, h.decl.Name, ""); old != nil {
+			return secrets.Value{}, old
 		}
 		return secrets.Value{}, aferrors.Coded(aferrors.AFDB012, "count", fmt.Sprint(refused))
 	}
@@ -393,6 +399,11 @@ func (o *Orchestrator) datastoreGolden(
 		return secrets.Value{}, err
 	}
 	o.hideAddress(url)
+	for _, g := range goldens {
+		if g.ID == branch.From && o.goldenFromOldDefaults([]provider.GoldenVersion{g}, h.decl.Name, "") != nil {
+			o.progress(fmt.Sprintf(oldCopyInUse, "The datastore "+h.decl.Name, "Run 'af down', then 'af up'."))
+		}
+	}
 	o.event(s, events.Progress,
 		fmt.Sprintf("the datastore %s is made from database copy %s", h.decl.Name, branch.From))
 	return url, nil
@@ -642,6 +653,72 @@ func (o *Orchestrator) datastoreSource(
 	}
 	o.opts.Redactor.Register(value.Reveal())
 	return value, nil
+}
+
+// UnseenStores says which datastores could not be asked for their goldens. What the
+// others hold comes back beside it.
+type UnseenStores struct{ Names, Reasons []string }
+
+func (e *UnseenStores) Error() string {
+	return "these datastores could not be looked at: " + strings.Join(e.Reasons, "; ")
+}
+
+// GoldensToSweep lists the goldens af golden gc decides about: the database's, and
+// after them this project's in each datastore, whose versions are named store.version
+// here and in DestroyGolden. A datastore that does not answer is named in an
+// UnseenStores, beside the list of the rest.
+func (o *Orchestrator) GoldensToSweep(ctx context.Context) ([]provider.GoldenVersion, error) {
+	all, err := o.Goldens(ctx)
+	if err != nil {
+		return nil, err
+	}
+	mine, err := o.GoldenIdentity()
+	if err != nil {
+		return nil, err
+	}
+	unseen := &UnseenStores{}
+	for _, ds := range datastoreDeclarations(o.opts.Manifest) {
+		if !isGoldenStore(ds) {
+			continue
+		}
+		var goldens []provider.GoldenVersion
+		if err := o.withDatastore(ctx, ds, func(p provider.Datastore) (err error) {
+			goldens, err = p.ListGoldens(ctx)
+			return err
+		}); err != nil {
+			unseen.Names = append(unseen.Names, ds.Name)
+			unseen.Reasons = append(unseen.Reasons, ds.Name+": "+o.hide(err.Error()))
+			continue
+		}
+		for i := range goldens {
+			identity, ours := strings.CutSuffix(goldens[i].Provenance, storeSuffix(ds.Name))
+			if ours {
+				goldens[i].Provenance = identity
+			}
+		}
+		o.MarkOldGoldens(goldens)
+		for _, g := range goldens {
+			if g.Provenance == mine || g.FromOlderAF {
+				g.ID = ds.Name + "." + g.ID
+				all = append(all, g)
+			}
+		}
+	}
+	if len(unseen.Names) > 0 {
+		return all, unseen
+	}
+	return all, nil
+}
+
+// withDatastore opens one datastore for do, so that another one that does not answer is
+// not in the way. A server that is not there holds nothing, and do is not called.
+func (o *Orchestrator) withDatastore(ctx context.Context, ds schema.Datastore, do func(provider.Datastore) error) error {
+	h, err := o.newDatastoreProvider(ctx, ds, true)
+	if err != nil || h == nil {
+		return err
+	}
+	defer func() { _ = h.prov.Close() }()
+	return do(h.prov)
 }
 
 // datastoreTeardown removes every declared store's branch for an environment.
