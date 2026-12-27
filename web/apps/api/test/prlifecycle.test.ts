@@ -108,6 +108,8 @@ interface IdentityClaims {
   expiresInSeconds?: number
   key?: KeyObject
   algorithm?: string
+  event?: string
+  ref?: string
 }
 
 function identityToken(claims: IdentityClaims, now: Date): string {
@@ -119,11 +121,12 @@ function identityToken(claims: IdentityClaims, now: Date): string {
     iat: seconds - 10,
     exp: seconds + (claims.expiresInSeconds ?? 600),
     repository: claims.repository,
+    repository_id: '7007',
     repository_owner: claims.repository.split('/')[0],
     run_id: String(claims.runId),
     run_attempt: String(claims.runAttempt ?? 1),
-    ref: 'refs/pull/1/merge',
-    event_name: 'pull_request',
+    ref: claims.ref ?? 'refs/pull/1/merge',
+    event_name: claims.event ?? 'pull_request',
     job_workflow_ref: `${claims.repository}/.github/workflows/antifailure.yml@refs/heads/main`,
     sha: 'e'.repeat(40),
   }
@@ -734,12 +737,14 @@ describe(
     // -----------------------------------------------------------------------
 
     /** The credential the engine would hold, through the endpoint it calls. */
-    async function engineTokenFor(runId: number): Promise<Response> {
+    async function engineTokenFor(
+      runId: number, started: { event?: string; ref?: string } = {},
+    ): Promise<Response> {
       return h.fetch('/v1/engine/token', {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          authorization: `Bearer ${identityToken({ repository, runId }, h.clock.now())}`,
+          authorization: `Bearer ${identityToken({ repository, runId, ...started }, h.clock.now())}`,
         },
         body: '{}',
       })
@@ -779,6 +784,36 @@ describe(
         SELECT id FROM events
         WHERE idempotency_key = ${'ev-minted-1'} AND org_id = ${org.orgId}`
       assert.ok(row, 'the event never reached the database')
+    })
+
+    it('a run says that it is of its branch only when GitHub signed that it is', async () => {
+      const signed = 'e'.repeat(40)
+      const push = { event: 'push', ref: 'refs/heads/main' }
+      for (const [n, [started, ofBranch, checkedOut]] of ([
+        [push, 'main', signed],
+        [{ event: 'pull_request', ref: 'refs/pull/7/merge' }, null, signed],
+        // Started for main, and it checked something else or does not say what.
+        [push, null, 'f'.repeat(40)],
+        [push, null, undefined],
+      ] as const).entries()) {
+        const res = await engineTokenFor(6010 + n, started)
+        const { token } = (await res.json()) as { token: string }
+        const envId = `env-of-branch-${n}`
+        const sent = await h.fetch('/v1/events', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            events: [{
+              id: envId, type: 'run.started', envId, sequence: 1, occurredAt: h.clock.now().toISOString(),
+              payload: { repository, branch: 'main', run_id: 'run_1', kind: 'workflows', checked_out: checkedOut },
+            }],
+          }),
+        })
+        assert.equal(sent.status, 202)
+        const [run] = await h.admin<{ of_branch: string | null }[]>`
+          SELECT r.of_branch FROM runs r JOIN environments e ON e.id = r.environment_id WHERE e.env_id = ${envId}`
+        assert.equal(run?.of_branch, ofBranch, `${started.event} ${checkedOut}`)
+      }
     })
 
     it('the credential expires, and the column that says so is enforced', async () => {

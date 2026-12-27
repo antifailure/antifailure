@@ -52,7 +52,7 @@ func (o *Orchestrator) beginChecks(commit, base string) CheckRun {
 	if built := builtBranch(getenv); built != "" && (run.branch == "" || run.branch == "default") {
 		run.branch = built
 	}
-	run.head, run.trigger = checkedOut(o.opts.Root), Trigger(getenv)
+	run.head, run.trigger = CheckedOut(o.opts.Root), Trigger(getenv)
 	run.id = runID(run.started, o.envID)
 	return run
 }

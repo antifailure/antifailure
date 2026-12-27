@@ -25,7 +25,10 @@ export interface Repository {
  */
 export function WithRepository({
   children,
+  why = "Masking and network rules belong to a repository.",
 }: {
+  /** Why the screen needs one, for the person who has none yet. */
+  why?: string;
   children: (repository: string, all: Repository[]) => ReactNode;
 }) {
   const params = useSearchParams();
@@ -50,8 +53,8 @@ export function WithRepository({
   if (repos.length === 0) {
     return (
       <Empty title="Connect a repository first" action={<LinkButton href="/environments" variant="secondary">Set up an environment</LinkButton>}>
-        Masking and network rules belong to a repository. Install the GitHub App on one, or
-        start an environment for it from your terminal, then come back here.
+        {why} Install the GitHub App on one, or start an environment for it from your terminal,
+        then come back here.
       </Empty>
     );
   }
