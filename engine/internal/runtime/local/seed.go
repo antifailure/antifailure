@@ -186,6 +186,9 @@ func (r *Runtime) seedTransport(
 	// A forwarder left by an interrupted run holds the name, and its published
 	// port is not one this process knows. Removed rather than reused.
 	if existing, err := r.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{}); err == nil {
+		if err := r.checkExisting(ctx, existing.Container); err != nil {
+			return nil, nil, err
+		}
 		if rmErr := dockerutil.RemoveContainer(ctx, r.cli, existing.Container.ID); rmErr != nil {
 			return nil, nil, rmErr
 		}

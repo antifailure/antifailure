@@ -62,6 +62,7 @@ TrafficRate	accessor	Reports the arrival rate the recorded profile holds. run_lo
 VolumeMaxAge	accessor	Reports the manifest's volume profile max age, the same shape as TrafficMaxAge and for the same reason.
 VolumeProfile	accessor	Reports the recorded volume profile already on disk. assess_environment_fidelity is where this surface reports what the copy's volume actually is.
 VolumeProfilePath	accessor	Reports where the volume profile sits on disk, a fact about the checkout rather than about the change.
+Owner	accessor	Names this checkout as the engine writes it on what it makes. It does no work, and af down says whose environment it left alone.
 
 # Exported and reached by no surface. Three of these are called only from inside
 # engine/internal/env, which means the EXPORT is what is wrong rather than the

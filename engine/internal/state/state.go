@@ -271,7 +271,13 @@ func SchemaVersion() int { return migrations[len(migrations)-1].Version }
 // rebuilt rather than refused, because refusing to start leaves the user with
 // resources they cannot tear down. The rebuild is reported through the
 // function WithRebuildNotice put on ctx.
+//
+// A store that came with the repository is refused with AF-RUN-056, before
+// anything in it is read or changed.
 func Open(ctx context.Context, dir string) (*DB, error) {
+	if err := CheckOwn(ctx, dir); err != nil {
+		return nil, err
+	}
 	if err := privatefs.MkdirAll(dir); err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFRUN010, "path", dir, "needed", "the state directory")
 	}

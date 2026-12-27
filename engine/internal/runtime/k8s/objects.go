@@ -88,7 +88,7 @@ func (r *Runtime) networkGate(proxyIP string, resources corev1.ResourceRequireme
 
 // namespaceFor builds the environment's namespace.
 func (r *Runtime) namespaceObject(envID string) *corev1.Namespace {
-	labels := labelsFor(envID, "namespace")
+	labels := r.owner.Mark(labelsFor(envID, "namespace"))
 	if r.ttl > 0 {
 		now := r.clock.Now()
 		labels[dockerutil.LabelExpires] = strconv.FormatInt(now.Add(r.ttl).UTC().Unix(), 10)

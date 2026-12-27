@@ -2,6 +2,7 @@ package env
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -383,6 +384,15 @@ func (o *Orchestrator) guardedDestroy(
 ) error {
 	insp, ok := s.dbProv.(provider.BranchInspector)
 	if !ok {
+		// This provider cannot say whose branch it is. One that checks the owner
+		// on each removal needs no more, and for another the log has to name it.
+		if _, checks := s.dbProv.(ownerChecker); s.unsure != nil && !checks {
+			if mine, err := inOwnLog(ctx, s, branchEnvID, func(rec journal.Record) bool {
+				return rec.Kind == journal.KindDatabaseBranch || rec.Kind == journal.Kind("database")
+			}); err != nil || !mine {
+				return errors.New(unsureReason(s.unsure, removalCommand))
+			}
+		}
 		return destroy(ctx)
 	}
 

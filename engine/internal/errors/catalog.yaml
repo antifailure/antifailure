@@ -829,6 +829,28 @@ errors:
     docs: guides/webhooks
     retryable: false
     exit_code: 8
+  - code: AF-RUN-056
+    area: RUN
+    message: "Antifailure does not use its own state in {path}, because {why}."
+    next_step: "{next}"
+    docs: concepts/journal
+    retryable: false
+    exit_code: 5
+  - code: AF-RUN-057
+    area: RUN
+    message: "{what} belongs to another checkout, {folder}. Antifailure left it alone."
+    next_step: "Run 'af down' in that folder to remove it. To run both at the same time, give this project another name in antifailure.yaml or use another branch."
+    docs: concepts/journal
+    retryable: false
+    exit_code: 5
+  - code: AF-RUN-058
+    area: RUN
+    message: "Antifailure cannot find the checkout that made {what}: {why}. It was left alone. If it is yours, run 'af down --take-over' to remove it."
+    next_step: "Once it is removed, 'af up' starts a new one."
+    docs: concepts/journal
+    retryable: false
+    exit_code: 5
+
   - code: AF-RUN-009
     area: RUN
     message: "No free port was found in the range {range} to publish the app copy on."
@@ -876,7 +898,7 @@ errors:
   - code: AF-RUN-030
     area: RUN
     message: "The app copy was not completely removed. Resources left: {count}."
-    next_step: "Run 'af down' again once the provider is reachable. The cleanup log remembers what is left."
+    next_step: "Fix the reason given for each one, then run 'af down' again."
     docs: concepts/journal
     retryable: true
     exit_code: 10

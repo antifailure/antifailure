@@ -118,6 +118,8 @@ type lifecycleOptions struct {
 	silent bool
 	// fresh forces a fresh database branch even when an existing one could be reused.
 	fresh bool
+	// takeOver lets af down remove what no checkout can be found for.
+	takeOver bool
 	// manifest, when set, is used instead of one read from disk, and root is
 	// the directory it describes. This is how a command that drafted a
 	// manifest in memory runs on it without writing a file nobody committed.
@@ -233,7 +235,7 @@ func orchestratorWithManifest2(env2 *Env, opts lifecycleOptions) (*env.Orchestra
 		Rebuild: rebuild, Redactor: r, Verbose: env2.Out.Verbose, Getenv: env2.Getenv,
 		ControlPlaneURL: cpURL, ControlPlaneToken: cpToken,
 		Progress:      progressEmitter(env2, opts, r),
-		FreshDatabase: fresh,
+		FreshDatabase: fresh, TakeOver: opts.takeOver,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -502,7 +504,11 @@ It ends with a table of how long each phase took.
 					// in one phase still says how long each earlier phase took.
 					renderPhases(e, res.Phases)
 				}
-				reportStanding(cmd.Context(), e, o)
+				// Another checkout's environment is not what this run left behind.
+				var coded *aferrors.Error
+				if !aferrors.As(upErr, &coded) || coded.Code() != aferrors.AFRUN057 && coded.Code() != aferrors.AFRUN058 {
+					reportStanding(cmd.Context(), e, o)
+				}
 				return upErr
 			}
 
@@ -858,6 +864,7 @@ func lastLines(s string, n int) []string {
 // webhook.registration, were deleted.
 func newDownCommand(e *Env) *cobra.Command {
 	var branch string
+	var takeOver bool
 	cmd := &cobra.Command{
 		Use:   "down",
 		Short: "Delete the app copy and everything it created",
@@ -868,10 +875,12 @@ crash. To see what is running first, use 'af status'.
 
 If one thing cannot be deleted, it still tries the rest. It then lists what is
 left and exits 10. Run it again to retry.
-`),
+
+Another checkout with the same project name and branch has the same app copy
+name. This command leaves that checkout's app copy alone.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			o, err := orchestrator(e, branch, false)
+			o, err := orchestratorWithManifest3(e, lifecycleOptions{branch: branch, takeOver: takeOver})
 			if err != nil {
 				return err
 			}
@@ -911,6 +920,8 @@ left and exits 10. Run it again to retry.
 		},
 	}
 	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to delete (default: the current branch)")
+	cmd.Flags().BoolVar(&takeOver, "take-over", false,
+		"Also delete an app copy whose checkout af cannot find, such as one from an older af")
 	return cmd
 }
 

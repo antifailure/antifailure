@@ -163,6 +163,9 @@ type Options struct {
 	// the environment is already up. Set by af ci, af test --ci and af up
 	// --fresh. See guardedBranch.
 	FreshDatabase bool
+	// TakeOver makes Down remove an environment that no checkout on this machine
+	// can be found for. Set by af down --take-over.
+	TakeOver bool
 	// LockWait is how long a session waits for another process to release
 	// the branch lock before refusing with AF-RUN-003.
 	//
@@ -423,7 +426,14 @@ func (o *Orchestrator) AddSink(s events.Sink) {
 // a failure inside open returns before there is a bus, and the alternative to
 // tolerating them here is a nil check repeated at every call site plus a panic
 // the first time one is forgotten.
+//
+// Nothing goes out while nobody can say whose environment this is. Another
+// checkout can have one under the same id, and the control plane would take what
+// is said here for that one: failed, or gone.
 func (o *Orchestrator) emit(s *session, level events.Level, t events.Type, msg string, f ...events.Field) {
+	if s != nil && s.unsure != nil {
+		return
+	}
 	o.emitFor(s, o.envID, level, t, msg, f...)
 }
 
@@ -550,6 +560,12 @@ type session struct {
 	// keep is a run that brings a copy that is up to date and touches nothing else:
 	// its database stays, and production is not read. See BringUpToDate.
 	keep bool
+	// refused is why the project's own store was not used, and temporary the
+	// empty one a removal used in its place.
+	refused   error
+	temporary string
+	// unsure is why nobody could say whose environment this is.
+	unsure error
 }
 
 func (s *session) close() {
@@ -585,6 +601,9 @@ func (s *session) close() {
 	if s.lock != nil {
 		_ = s.lock.Release()
 	}
+	if s.temporary != "" {
+		_ = os.RemoveAll(s.temporary)
+	}
 }
 
 // open acquires the lock and every provider, in the order that lets a failure
@@ -618,6 +637,19 @@ func (o *Orchestrator) openLocking(ctx context.Context, command, lockName string
 
 	s := &session{}
 	stateDir := filepath.Join(o.opts.Root, StateDir)
+	// Before the lock, which is a file in the same directory.
+	if err := state.CheckOwn(ctx, stateDir); err != nil {
+		if command != removalCommand {
+			return nil, err
+		}
+		// What is up still has to come down. Its containers carry this
+		// environment's label, so they are found without the store.
+		s.refused = err
+		if s.temporary, err = os.MkdirTemp("", "af-down-"); err != nil {
+			return nil, aferrors.Wrap(err, aferrors.AFRUN040, "detail", err.Error())
+		}
+		stateDir = s.temporary
+	}
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFRUN040, "detail", err.Error())
 	}
@@ -1332,7 +1364,7 @@ func (o *Orchestrator) openRuntime(
 	case schema.RuntimeLocal:
 		return local.New(local.Options{
 			Clock: o.opts.Clock, Redactor: o.opts.Redactor, TTL: o.ttl(),
-			Getenv: o.opts.Getenv,
+			Getenv: o.opts.Getenv, Owner: o.Owner(),
 		})
 	case schema.RuntimeKubernetes:
 		return o.newKubernetesRuntime(cfg)
@@ -1487,6 +1519,7 @@ func (o *Orchestrator) newKubernetesRuntime(cfg *schema.Runtime) (provider.Runti
 		ResolveProxyImage: o.resolveProxyImage,
 	}
 	opts.TTL = o.ttl()
+	opts.Owner = o.Owner()
 	if cfg != nil {
 		opts.Context = cfg.KubeconfigContext
 		opts.NamespacePrefix = cfg.NamespacePrefix
@@ -1564,6 +1597,7 @@ func (o *Orchestrator) newDatabaseProvider(ctx context.Context) (provider.Databa
 			PreloadLibraries: databasePreloadLibraries(m),
 			StorageBytes:     databaseStorageBytes(m),
 			Project:          dockerutil.ProjectScope(o.opts.Root),
+			Owner:            o.Owner(),
 		})
 		if err != nil {
 			return nil, err
@@ -2065,6 +2099,20 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool) (result *Result, r
 
 	result = &Result{EnvID: o.envID}
 
+	// Before the first event, and before the cleanup log has a line about it:
+	// another checkout's environment under the same id is not this one's to use,
+	// to replace, or to report as failed. A question without an answer stops the
+	// run further down, after the refusals that need no runtime.
+	var refusal error
+	refusal, s.unsure = o.whose(ctx, s, o.envID)
+	if refusal == nil && s.unsure == nil {
+		refusal = o.foreignBranch(ctx)
+	}
+	if refusal != nil {
+		o.auditNotStarted(ctx, refusal)
+		return result, refusal
+	}
+
 	// Said on every af up, before anything is created. An exact Supabase host
 	// allowed beside a database that is not a Supabase branch sends the
 	// application's key for that project to the real service, and the person
@@ -2136,11 +2184,16 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool) (result *Result, r
 		if err := o.checkMigrateTools(); err != nil {
 			return err
 		}
-		return nil
+		return o.recordEnvOwner(ctx)
 	}); err != nil {
 		return result, err
 	}
 	defer func() {
+		if s.unsure != nil {
+			// Nothing was made, so there is nothing to count.
+			o.auditNotStarted(ctx, rerr)
+			return
+		}
 		// Reported whether the environment came up or not, because a failed
 		// creation still consumed capacity and a meter that only counts
 		// successes undercounts exactly the runs that cost the most.
@@ -2182,6 +2235,10 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool) (result *Result, r
 		resolved, serr = o.resolveSecrets(ctx)
 		return serr
 	})
+	if err == nil && s.unsure != nil {
+		// Everything below may replace what is there, so it needs the answer.
+		err = s.unsure
+	}
 	if err != nil {
 		return result, err
 	}
@@ -3884,6 +3941,38 @@ type Teardown struct {
 	Pending []provider.PendingResource
 }
 
+// removalCommand is the one command that goes on without a store it refused.
+const removalCommand = "af down"
+
+// sayWhatTheStoreWasNotAskedFor reports a removal that ran without the cleanup
+// log. What is on the local Docker is found by its label, so with a local
+// database nothing is left and af down exits 0. A database at a hosted provider
+// may only be named in the log, and only the log says who made a branch at a
+// registered datastore provider. With one of those nobody can say that all is gone, and af down exits
+// 10.
+func (o *Orchestrator) sayWhatTheStoreWasNotAskedFor(s *session, td *Teardown) {
+	if s.refused == nil {
+		return
+	}
+	o.progress(s.refused.Error())
+	var coded *aferrors.Error
+	if errors.As(s.refused, &coded) {
+		o.progress(coded.NextStep())
+	}
+	if s.dbProv != nil && s.dbProv.Name() != "docker" {
+		td.Pending = append(td.Pending, provider.PendingResource{Kind: "database", ID: td.EnvID,
+			Reason: "the cleanup log was not used, so look at your database provider for a branch of this environment"})
+	}
+	// A registered provider's branch does not say who made it, so without the log
+	// it stays.
+	for _, ds := range datastoreDeclarations(o.opts.Manifest) {
+		if _, registered := o.extensions().DatastoreProviderNamed(ds.Provider); registered && isGoldenStore(ds) {
+			td.Pending = append(td.Pending, provider.PendingResource{Kind: "datastore/" + ds.Name, ID: td.EnvID,
+				Reason: "the cleanup log was not used, so look in this datastore for a branch of this environment"})
+		}
+	}
+}
+
 // Down removes the environment and everything it created.
 //
 // It never stops at the first failure. A provider that is unreachable must not
@@ -3891,12 +3980,24 @@ type Teardown struct {
 // removed is returned, which is what makes the difference between exit 0 and
 // exit 10 meaningful.
 func (o *Orchestrator) Down(ctx context.Context) (*Teardown, error) {
-	s, err := o.open(ctx, "af down")
+	s, err := o.open(ctx, removalCommand)
 	if err != nil {
 		return nil, err
 	}
 	defer s.close()
 	ctx = s.tel.StartCommand(ctx, "af down")
+	if o.opts.TakeOver {
+		ctx = dockerutil.TakeOver(ctx)
+	}
+	// Before the events, which would tell the control plane that the other
+	// checkout's environment is gone, with its egress log as this one's. Without
+	// an answer no event goes out either. See emit.
+	var refusal error
+	if refusal, s.unsure = o.whose(ctx, s, o.envID); refusal != nil {
+		td := leftAlone(o.envID, refusal)
+		o.sayWhatTheStoreWasNotAskedFor(s, td)
+		return td, nil
+	}
 
 	o.event(s, events.EnvDestroying, "removing "+o.envID)
 
@@ -3906,7 +4007,13 @@ func (o *Orchestrator) Down(ctx context.Context) (*Teardown, error) {
 	// control plane cannot tell a resend from a second report, and the
 	// console's network page counts rows. Sending them from two places would
 	// double every number on it.
-	o.ReportDecisions(ctx, s)
+	//
+	// Not without an answer about the owner, because it may be another checkout's
+	// log. Nothing is lost: teardown leaves the sidecar then, and the next af down
+	// that gets an answer reports it.
+	if s.unsure == nil {
+		o.ReportDecisions(ctx, s)
+	}
 
 	// Build the finish command: "af down" plus --branch if the branch is not empty.
 	branch := o.Branch()
@@ -3915,6 +4022,7 @@ func (o *Orchestrator) Down(ctx context.Context) (*Teardown, error) {
 		finish += " --branch " + shellQuote(branch)
 	}
 	td := o.teardown(ctx, s, o.envID, finish)
+	o.sayWhatTheStoreWasNotAskedFor(s, td)
 
 	// Ordering, and it is load bearing rather than stylistic: the replay inside
 	// teardown can append to td.Pending, and the event below reports
@@ -3929,11 +4037,13 @@ func (o *Orchestrator) Down(ctx context.Context) (*Teardown, error) {
 		append(o.identity(),
 			events.F("removed", td.Removed), events.F("pending", len(td.Pending)))...)
 
-	o.observe(ctx, extension.LifecycleEvent{
-		Repository: o.opts.Manifest.Name,
-		EnvID:      o.envID,
-		Kind:       "environment.torn_down",
-	})
+	if s.unsure == nil {
+		o.observe(ctx, extension.LifecycleEvent{
+			Repository: o.opts.Manifest.Name,
+			EnvID:      o.envID,
+			Kind:       "environment.torn_down",
+		})
+	}
 	// After the teardown rather than before it, and its failures are swallowed
 	// by o.audit rather than returned. Both halves of that are the contract the
 	// AuditSink interface states: a sink observes and cannot alter, and a
@@ -3944,8 +4054,20 @@ func (o *Orchestrator) Down(ctx context.Context) (*Teardown, error) {
 	detail := o.auditDetail()
 	detail["removed"] = td.Removed
 	detail["pending"] = len(td.Pending)
+	// Another action when nobody could say whose environment it is, because a
+	// receiver counts and searches by the action and not by the outcome.
+	action := "environment.torn_down"
+	detail["outcome"] = "removed"
+	switch {
+	case s.unsure != nil:
+		action = "environment.teardown_unconfirmed"
+		detail["outcome"] = "not confirmed"
+		detail["code"] = string(codeOf(s.unsure))
+	case len(td.Pending) > 0:
+		detail["outcome"] = "incomplete"
+	}
 	o.audit(ctx, extension.AuditEntry{
-		Action:     "environment.torn_down",
+		Action:     action,
 		TargetType: "environment",
 		TargetID:   o.envID,
 		Detail:     detail,
@@ -4001,10 +4123,17 @@ func (o *Orchestrator) teardown(ctx context.Context, s *session, envID string, f
 
 	// b. Datastores, each bounded by storeDestroyWait so a local Docker-backed
 	// store cannot hold the rest forever.
-	o.datastoreTeardown(ctx, s, envID, td)
+	o.datastoreTeardown(ctx, s, envID, td, finish)
 
 	// c. Runtime sweep: bounded probe then label sweep.
-	rt, err := s.runtime.Down(ctx, envID)
+	//
+	// Not when it could not say whose environment this is. It may answer again by
+	// now, and would take the egress log away before anybody reported it.
+	var rt provider.Teardown
+	err := s.unsure
+	if err == nil {
+		rt, err = s.runtime.Down(ctx, envID)
+	}
 	td.Removed += rt.Removed
 	td.Pending = append(td.Pending, rt.Pending...)
 	dockerDown := err != nil
@@ -4302,6 +4431,7 @@ func (o *Orchestrator) unreadableService(service string) error {
 // runtime regardless and quietly report on the wrong machine's containers.
 type sidecarObserver interface {
 	Decisions(ctx context.Context, envID string, limit int) ([]local.Decision, error)
+	OwnDecisions(ctx context.Context, envID string, limit int) ([]local.Decision, error)
 	Messages(ctx context.Context, envID string, limit int) ([]local.Message, error)
 	Recordings(ctx context.Context, envID string) ([]local.Recording, error)
 	WaitForMessage(ctx context.Context, envID string, match func(local.Message) bool,

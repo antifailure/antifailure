@@ -256,7 +256,7 @@ func (o *Orchestrator) openOutageGate(ctx context.Context) (*outageDoc, func()) 
 	if err != nil {
 		return nil, nil
 	}
-	inj, err := fault.New(cli, o.envID)
+	inj, err := o.injector(cli)
 	if err == nil {
 		// A database that is not a container of this environment's is one this
 		// must never offer to stop.

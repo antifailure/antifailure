@@ -117,6 +117,9 @@ func (r *Runtime) startProxy(
 		return "", err
 	}
 	if existing, err := r.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{}); err == nil {
+		if err := r.checkExisting(ctx, existing.Container); err != nil {
+			return "", err
+		}
 		if existing.Container.Config == nil || !dockerutil.IsOurs(existing.Container.Config.Labels) || existing.Container.Config.Labels[dockerutil.LabelEnv] != envID {
 			return "", aferrors.Coded(aferrors.AFRUN040, "detail", "the existing proxy does not belong to this environment")
 		}
@@ -487,11 +490,23 @@ type Decision struct {
 // needs a volume, a volume needs cleaning up, and a volume is one more thing
 // that can outlive the environment.
 func (r *Runtime) Decisions(ctx context.Context, envID string, limit int) ([]Decision, error) {
+	return r.decisions(ctx, envID, limit, nil)
+}
+
+// OwnDecisions is Decisions for a reader that sends them somewhere. It refuses
+// the log of another checkout's sidecar, which has the same name as this one's
+// when the two checkouts share a project and a branch.
+func (r *Runtime) OwnDecisions(ctx context.Context, envID string, limit int) ([]Decision, error) {
+	return r.decisions(ctx, envID, limit, r.owner)
+}
+
+func (r *Runtime) decisions(ctx context.Context, envID string, limit int, owner *dockerutil.Owner) ([]Decision, error) {
 	if limit == 0 {
 		limit = 200
 	}
 	id := proxyName(envID)
-	if _, err := r.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{}); err != nil {
+	insp, err := r.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if err != nil {
 		if cerrdefs.IsNotFound(err) {
 			if limit < 0 {
 				return nil, fmt.Errorf("egress sidecar is absent, so its decisions cannot be verified")
@@ -502,6 +517,17 @@ func (r *Runtime) Decisions(ctx context.Context, envID string, limit int) ([]Dec
 			return nil, nil
 		}
 		return nil, aferrors.Wrap(err, aferrors.AFRUN040, "detail", err.Error())
+	}
+	if owner != nil {
+		var labels map[string]string
+		if insp.Container.Config != nil {
+			labels = insp.Container.Config.Labels
+		}
+		if err := owner.Check(ctx, labels, "container "+id); err != nil {
+			return nil, err
+		}
+		// By its id from here on, so that it is the container that was checked.
+		id = insp.Container.ID
 	}
 
 	tail := "all"

@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deal, readPart } from '../scripts/part.mjs';
+import { company, deal, readPart } from '../scripts/part.mjs';
 import { problems } from '../scripts/partscheck.mjs';
 
 test('the longest files are dealt out first, each into the part with least to do', () => {
@@ -132,4 +132,8 @@ test('the times are written by a run, for every file in it', () => {
   assert.deepEqual(Object.keys(seconds), ['test/a.test.mjs', 'test/slow.test.mjs']);
   assert.ok(seconds['test/slow.test.mjs']! >= 1.2 && seconds['test/slow.test.mjs']! < 30, JSON.stringify(seconds));
   assert.ok(seconds['test/a.test.mjs']! < seconds['test/slow.test.mjs']!, JSON.stringify(seconds));
+});
+
+test('on Windows two files run beside each other, and elsewhere as many as Node wants', () => {
+  assert.deepEqual([company('win32'), company('linux'), company('darwin')], [['--test-concurrency=2'], [], []]);
 });

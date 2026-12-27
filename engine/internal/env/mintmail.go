@@ -16,6 +16,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/internal/state"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -84,7 +85,16 @@ func (o *Orchestrator) mintedFile() string {
 	return filepath.Join(o.opts.Root, StateDir, "minted-"+o.envID+".json")
 }
 
+// ownsMintedFile says whether the file is af's own, and not the repository's.
+func (o *Orchestrator) ownsMintedFile() bool {
+	file := o.mintedFile()
+	return state.CheckOwn(context.Background(), filepath.Dir(file), filepath.Base(file)) == nil
+}
+
 func (o *Orchestrator) readMinted() []local.Message {
+	if !o.ownsMintedFile() {
+		return nil
+	}
 	body, err := os.ReadFile(o.mintedFile())
 	if err != nil {
 		return nil
@@ -97,6 +107,9 @@ func (o *Orchestrator) readMinted() []local.Message {
 }
 
 func (o *Orchestrator) writeMinted(msgs []local.Message) {
+	if !o.ownsMintedFile() {
+		return
+	}
 	body, err := json.Marshal(msgs)
 	if err != nil {
 		return

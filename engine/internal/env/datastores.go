@@ -3,8 +3,10 @@ package env
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/datastore/clickhouse"
@@ -76,6 +78,9 @@ type datastoreHandle struct {
 	serverRef string
 	// warning says that other containers can open the server.
 	warning string
+	// kept says that the teardown now running left this store's branch and gave
+	// the reason, so the replay of the log does not try it or name it again.
+	kept bool
 }
 
 // datastoreDeclarations returns the stores a manifest declares other than the
@@ -222,7 +227,7 @@ func (o *Orchestrator) newDatastoreProvider(
 			// The admin of an older server cannot always make users, and
 			// everybody knows its password anyway.
 			OwnUsers: !server.Public,
-			Clock:    o.opts.Clock, Progress: o.progress,
+			Clock:    o.opts.Clock, Progress: o.progress, Owner: o.Owner(),
 		})
 		if err != nil {
 			return nil, err
@@ -247,7 +252,7 @@ func (o *Orchestrator) newDatastoreProvider(
 			// The admin of an older server cannot always make users, and
 			// everybody knows its password anyway.
 			OwnUsers: !server.Public,
-			Clock:    o.opts.Clock, Progress: o.progress,
+			Clock:    o.opts.Clock, Progress: o.progress, Owner: o.Owner(),
 		})
 		if err != nil {
 			return nil, err
@@ -645,7 +650,7 @@ func (o *Orchestrator) datastoreSource(
 // reason the database's does: a service still running against a store that has
 // been taken away produces a page of errors that has nothing to do with why
 // the environment went away.
-func (o *Orchestrator) datastoreTeardown(ctx context.Context, s *session, envID string, td *Teardown) {
+func (o *Orchestrator) datastoreTeardown(ctx context.Context, s *session, envID string, td *Teardown, finish string) {
 	// mustExist, so that a teardown does not START a ClickHouse in order to
 	// drop databases that went away with the container.
 	if err := o.openDatastores(ctx, s, true); err != nil {
@@ -655,20 +660,119 @@ func (o *Orchestrator) datastoreTeardown(ctx context.Context, s *session, envID 
 		return
 	}
 	for _, h := range s.stores {
-		// Bound each store's Destroy so a local Docker-backed store cannot
-		// hold the rest of teardown forever.
-		destroyCtx, cancel := context.WithTimeout(ctx, storeDestroyWait)
-		if err := h.prov.Destroy(destroyCtx, o.datastoreBranchFor(ctx, s, h, envID)); err != nil {
+		pend := func(reason string) {
 			td.Pending = append(td.Pending, provider.PendingResource{
-				Kind: "datastore/" + h.decl.Name, ID: envID, Reason: err.Error(),
+				Kind: "datastore/" + h.decl.Name, ID: envID, Reason: reason,
 			})
-			cancel()
+		}
+		mine, err := inOwnLog(ctx, s, envID, h.recordedBy(envID))
+		if err != nil {
+			pend(err.Error())
 			continue
 		}
+		// Bound each store's calls so a local Docker-backed store cannot hold the
+		// rest of teardown forever.
+		destroyCtx, cancel := context.WithTimeout(ctx, storeDestroyWait)
+		there, why := h.branchHere(destroyCtx, s, envID, mine, finish)
+		h.kept = why != nil
+		if why == nil && there {
+			why = h.prov.Destroy(destroyCtx, o.datastoreBranchFor(ctx, s, h, envID))
+		}
 		cancel()
-		td.Removed++
-		o.progress("removed the " + h.decl.Name + " datastore branch")
+		if why != nil {
+			pend(reasonOf(why))
+			continue
+		}
+		if there {
+			td.Removed++
+			o.progress("removed the " + h.decl.Name + " datastore branch")
+		}
 	}
+}
+
+// branchOwner is a datastore that keeps the owner in the branch's own record.
+type branchOwner interface {
+	CheckBranch(ctx context.Context, envID string) (there bool, err error)
+}
+
+// foreignBranch refuses a start while a built in store holds a branch of this
+// environment that another checkout made, or that nobody can name the owner of.
+//
+// The branch has its rows, and a start would use them as its own. It is asked
+// before anything is made, because a start that stopped halfway would leave a
+// database and a network that keep the branch's own checkout out. A store that
+// does not answer is no refusal here: the start opens it again and says why, and
+// Branch asks for the owner once more.
+func (o *Orchestrator) foreignBranch(ctx context.Context) error {
+	for _, ds := range datastoreDeclarations(o.opts.Manifest) {
+		if _, registered := o.extensions().DatastoreProviderNamed(ds.Provider); registered || !isGoldenStore(ds) {
+			continue
+		}
+		h, err := o.newDatastoreProvider(ctx, ds, true)
+		if err != nil || h == nil {
+			continue
+		}
+		if checker, ok := h.prov.(branchOwner); ok {
+			_, err = checker.CheckBranch(ctx, o.envID)
+		}
+		_ = h.prov.Close()
+		if refusal := asRefusal(err); refusal != nil {
+			return refusal
+		}
+	}
+	return nil
+}
+
+// branchHere reports whether a teardown has a branch to remove in this store,
+// and why it leaves one alone.
+//
+// The branch itself says whose it is, so a later CI job in a new clone can remove
+// what an earlier one made. A registered provider's branch does not say that, and
+// there only this checkout's own log does.
+func (h *datastoreHandle) branchHere(
+	ctx context.Context, s *session, envID string, mine bool, finish string,
+) (bool, error) {
+	checker, knows := h.prov.(branchOwner)
+	there := mine
+	if knows {
+		found, err := checker.CheckBranch(ctx, envID)
+		if err != nil {
+			return true, err
+		}
+		there = there || found
+	}
+	if there && s.unsure != nil && h.server != nil {
+		return true, errors.New(unsureReason(s.unsure, finish))
+	}
+	if knows || mine || s.refused != nil {
+		return there, nil
+	}
+	held, err := h.prov.Inventory(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, r := range held {
+		if r.EnvID == envID {
+			return true, fmt.Errorf("the cleanup log does not say that this checkout made %s, "+
+				"so it was left alone. If it is yours, remove it there", r.ID)
+		}
+	}
+	return false, nil
+}
+
+// recordedBy matches the log's record of a store's branch.
+func (h *datastoreHandle) recordedBy(envID string) func(journal.Record) bool {
+	return func(rec journal.Record) bool {
+		return rec.Kind == journal.KindDatastoreBranch && rec.Provider == h.prov.Name() &&
+			rec.IdemKey == envID+"/"+h.decl.Name
+	}
+}
+
+// inOwnLog reports whether this checkout's own log has a live record that
+// matches. A log that was refused is not in the session, so it names nothing.
+func inOwnLog(ctx context.Context, s *session, envID string, match func(journal.Record) bool) (bool, error) {
+	records, err := s.journal.Pending(ctx, envID)
+	return slices.ContainsFunc(records, match), err
 }
 
 // datastoreDeleters registers the compensating delete for a store's branch.
@@ -678,7 +782,9 @@ func (o *Orchestrator) datastoreTeardown(ctx context.Context, s *session, envID 
 // destroyed it.
 func (o *Orchestrator) datastoreDeleters(reg *journal.Registry, s *session) *journal.Registry {
 	for _, h := range s.stores {
-		h := h
+		if h.kept {
+			continue
+		}
 		reg.Register(h.prov.Name(), journal.KindDatastoreBranch,
 			journal.DeleterFunc(func(ctx context.Context, rec journal.Record) error {
 				return h.prov.Destroy(ctx, provider.Branch{

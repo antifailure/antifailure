@@ -354,6 +354,9 @@ crash. To see what is running first, use 'af status'.
 If one thing cannot be deleted, it still tries the rest. It then lists what is
 left and exits 10. Run it again to retry.
 
+Another checkout with the same project name and branch has the same app copy
+name. This command leaves that checkout's app copy alone.
+
 ```
 af down [flags]
 ```
@@ -366,6 +369,7 @@ af down --branch feature/checkout
 | Flag | Default | What it does |
 | --- | --- | --- |
 | `--branch` | - | Git branch whose app copy to delete (default: the current branch). |
+| `--take-over` | `false` | Also delete an app copy whose checkout af cannot find, such as one from an older af. |
 
 ### `af env`
 

@@ -235,6 +235,9 @@ func (r *Runtime) startInstance(
 	var id string
 	fingerprint := r.serviceFingerprint(spec, s, proxyIP, "")
 	if existing, err := r.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{}); err == nil {
+		if err := r.checkExisting(ctx, existing.Container); err != nil {
+			return "", err
+		}
 		switch {
 		case existing.Container.State != nil && existing.Container.State.Running && r.runsImage(ctx, existing.Container, s.Image) &&
 			existing.Container.Config != nil && existing.Container.Config.Labels[configurationLabel] == fingerprint:
@@ -459,6 +462,9 @@ func (r *Runtime) startIngress(
 		return 0, err
 	}
 	if existing, err := r.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{}); err == nil {
+		if err := r.checkExisting(ctx, existing.Container); err != nil {
+			return 0, err
+		}
 		if p, ok := publishedPort(existing.Container.NetworkSettings.Ports); ok {
 			// A previous up may have corrected the port for that run.
 			if cfg := existing.Container.Config; cfg != nil && cfg.Image == proxyimage.Tag() && dockerutil.IsOurs(cfg.Labels) {
@@ -852,6 +858,11 @@ func (r *Runtime) runOnceAs(
 		var labels map[string]string
 		if existing.Container.Config != nil {
 			labels = existing.Container.Config.Labels
+		}
+		if dockerutil.IsOurs(labels) {
+			if err := r.checkExisting(ctx, existing.Container); err != nil {
+				return err
+			}
 		}
 		if dockerutil.IsOurs(labels) && !leftoverOneShot(labels, spec.EnvID, s.Name, suffix) {
 			return aferrors.Coded(aferrors.AFRUN040, "detail", fmt.Sprintf(

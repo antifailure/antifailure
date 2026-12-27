@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/events"
+	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/state"
 	"github.com/antifailure/antifailure/engine/internal/telemetry"
 )
@@ -216,7 +217,17 @@ func (o *Orchestrator) ReportDecisions(ctx context.Context, s *session) {
 	// answers with an empty list rather than a Docker error when the proxy
 	// container does not exist, so the quiet common case stays quiet and a
 	// real failure to read still gets said out loud.
-	decisions, err := o.Decisions(ctx, MaxReportedDecisions)
+	//
+	// Only this checkout's own sidecar is read, because what is read here leaves
+	// the machine. The commands that show the log here read whichever is up.
+	decisions, err := evenLate(ctx, func(ctx context.Context) ([]local.Decision, error) {
+		rt, err := o.sidecarRuntime(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer rt.close()
+		return rt.OwnDecisions(ctx, o.envID, MaxReportedDecisions)
+	})
 	if err != nil {
 		o.progress("the egress decisions could not be read, so the console will not show " +
 			"what this environment reached for: " + err.Error())

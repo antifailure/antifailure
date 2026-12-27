@@ -904,12 +904,16 @@ func (p *Provider) list(ctx context.Context, prefix string) ([]row, error) {
 	return out, err
 }
 
-func askAgainWhenDropped(ask func() error) error {
+func askAgainWhenDropped(ask func() error) error { return askAgain(droppedWhileListed, ask) }
+
+// askAgain repeats a question when the answer has one of the codes that again
+// names. The third such answer is returned.
+func askAgain(again func(code string) bool, ask func() error) error {
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
 		err := ask()
 		var pgErr *pgconn.PgError
-		if !errors.As(err, &pgErr) || !droppedWhileListed(pgErr.Code) {
+		if !errors.As(err, &pgErr) || !again(pgErr.Code) {
 			return err
 		}
 		lastErr = err
@@ -935,6 +939,23 @@ func askAgainWhenDropped(ask func() error) error {
 // dropping fails all three attempts and is returned, so it is not hidden.
 func droppedWhileListed(code string) bool {
 	return code == "3D000" || code == "58P01" || code == "42704"
+}
+
+// changedMeanwhile reports whether a statement failed because another run
+// changed the same login or database after this one had looked at it. Every
+// step that asks again on it starts with its own look, so what is gone counts
+// as gone, and what now belongs to somebody else is not touched.
+//
+// 42704, undefined_object: the login was removed before the statement.
+//
+// 3D000, undefined_database: the database was.
+//
+// XX000, internal_error: both statements ran at once. Postgres has no code of
+// its own for that and says "tuple concurrently deleted", "tuple concurrently
+// updated" or "could not find tuple for role". An internal error that is
+// something else comes back every time and is returned.
+func changedMeanwhile(code string) bool {
+	return code == "42704" || code == "3D000" || code == "XX000"
 }
 
 // pg_database_size is guarded, because it raises for a database this role
@@ -1131,6 +1152,10 @@ func (p *Provider) removeStage(ctx context.Context, stage string) error {
 // eventually destroy data it had never created, and the person would have no
 // way to find out what had done it.
 func (p *Provider) dropDatabase(ctx context.Context, name string) error {
+	return askAgain(changedMeanwhile, func() error { return p.dropDatabaseOnce(ctx, name) })
+}
+
+func (p *Provider) dropDatabaseOnce(ctx context.Context, name string) error {
 	if err := checkName(name); err != nil {
 		return err
 	}

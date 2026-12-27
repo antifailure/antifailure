@@ -24,13 +24,15 @@ organization that has not.
 
 ## What the engine forwards
 
-Five actions:
+Seven actions:
 
 | Action | When |
 | --- | --- |
 | `environment.refused` | organisation policy refused an environment, before anything was created |
+| `environment.not_started` | `af up` made nothing, because the environment belongs to another checkout, or because Docker or the cluster could not say whose it is |
 | `environment.created` | an environment was brought up, with the outcome when it failed |
-| `environment.torn_down` | an environment was removed, with what was left behind |
+| `environment.torn_down` | an environment was removed. `outcome` is `removed`, or `incomplete` with the number that is left |
+| `environment.teardown_unconfirmed` | `af down` was run, and Docker or the cluster could not say whose environment it is, so it was left |
 | `golden.published` | a masked copy of production was written to a shared store |
 | `golden.pulled` | a published golden was restored onto this machine |
 

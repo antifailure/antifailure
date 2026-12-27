@@ -16,6 +16,7 @@ import (
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/redact"
+	"github.com/antifailure/antifailure/engine/internal/testutil/fakes"
 	"github.com/antifailure/antifailure/engine/pkg/extension"
 )
 
@@ -58,6 +59,13 @@ func (h *refusingHook) Check(_ context.Context, req extension.EnvironmentRequest
 	return h.err
 }
 
+// emptyDaemon is a Docker that answers and holds nothing. A run says nothing
+// about an environment while Docker cannot say whose it is.
+func emptyDaemon(t *testing.T) {
+	t.Helper()
+	t.Setenv("DOCKER_HOST", "tcp"+strings.TrimPrefix(fakes.NewDaemon(t).URL, "http"))
+}
+
 // newOrchestrator builds one over a manifest that declares a variable nothing
 // supplies, so Up stops at secret resolution.
 //
@@ -67,6 +75,7 @@ func (h *refusingHook) Check(_ context.Context, req extension.EnvironmentRequest
 // honest about what they are testing and lets them pass with no daemon at all.
 func newOrchestrator(t *testing.T, registry *extension.Registry) *env.Orchestrator {
 	t.Helper()
+	emptyDaemon(t)
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "antifailure.yaml"),
 		[]byte(strings.TrimSpace(minimalManifest)+"\n"), 0o644))
@@ -225,6 +234,7 @@ func TestUp_IsNotStoppedByALifecycleHookThatFails(t *testing.T) {
 	registry.AddLifecycle(&recordingLifecycle{err: errors.New("the meter is unreachable")})
 
 	var progress []string
+	emptyDaemon(t)
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "antifailure.yaml"),
 		[]byte(strings.TrimSpace(minimalManifest)+"\n"), 0o644))
