@@ -21,16 +21,18 @@ const menu = (ms: number, links = LINKS) => page('<div class="m"><button id="b">
 const counts = new WeakMap<object, Record<string, number>>();
 /** details is what the finding says. */
 const details = new WeakMap<object, string>();
+/** waits is how often the comparison looked again whether a menu had come. */
+const waits = new WeakMap<object, number>();
 async function phones(html: string | ((opened: number, phone: boolean) => string)) {
-  let opened = 0; let looks = 0; const pressed = new Set<string>(); const times: Record<string, number> = {};
+  let opened = 0; let looks = 0; let waited = 0; const pressed = new Set<string>(); const times: Record<string, number> = {};
   const open = async (o: { viewport?: typeof PHONE } = {}) => {
     const phone = o.viewport !== undefined; if (phone) looks++; const v = o.viewport ?? { width: 1280, height: 800, mobile: false };
-    const c = await browser.newContext({ viewport: { width: v.width, height: v.height }, isMobile: v.mobile, hasTouch: v.mobile }); const pw = await c.newPage(); limitCalls(pw);
+    const c = await browser.newContext({ viewport: { width: v.width, height: v.height }, isMobile: v.mobile, hasTouch: v.mobile }); const pw = await c.newPage(); limitCalls(pw); const wait = pw.waitForTimeout.bind(pw); pw.waitForTimeout = (ms) => { if (ms === 250) waited++; return wait(ms); };
     await pw.route('http://app.test/**', (r) => { const { pathname } = new URL(r.request().url()); if (pathname.startsWith('/did/')) { const it = pathname.slice(5); pressed.add(it); times[it] = (times[it] ?? 0) + 1; } return r.fulfill({ contentType: 'text/html', body: `<!doctype html><title>x</title><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,">${typeof html === 'string' ? html : html(opened++, phone)}` }); });
     return { pw, watch: await Watch.attach(c, pw), close: async () => { await answerWithin('closing', 30_000, c.close()).catch(() => undefined); } };
   };
   const r = await onPhones({ open, state: { id: 'x', place: '/', url: 'http://app.test/', title: '', path: [], start: 'http://app.test/' }, seed: 's', phone: PHONE });
-  const all = { looks, found: r.observations.map((x) => `${x.kind} ${x.measured?.missing}`), missing: r.missing, pressed: [...pressed] }; counts.set(all, times); details.set(all, r.observations.map((x) => x.detail).join('\n')); return all;
+  const all = { looks, found: r.observations.map((x) => `${x.kind} ${x.measured?.missing}`), missing: r.missing, pressed: [...pressed] }; counts.set(all, times); waits.set(all, waited); details.set(all, r.observations.map((x) => x.detail).join('\n')); return all;
 }
 const NOTHING = { found: [], missing: [], pressed: [] as string[] };
 const THREE = { ...NOTHING, found: ['gone_on_phone 3'] };
@@ -57,9 +59,35 @@ describe('what a laptop has and a phone does not', { concurrency: 3 }, () => {
     const stays = (id: string, links: string) => `<div role="button" tabindex="0" aria-expanded="false" onclick="this.ariaExpanded='true';${id}.hidden=false">${id} menu</div><p id="${id}" hidden>${links}</p>`;
     const { looks: _, ...r } = await phones(page(`<div class="m">${stays('first', '<a href="/boards">Boards</a>')}${stays('second', '<a href="/links">Links</a>')}${stays('third', '<a href="/pixels">Pixels</a>')}</div>`)); assert.deepEqual(r, NOTHING);
   });
-  // Most phone menus are three lines and no name. Only what is written on them says so.
   const icon = (which: string, more = '') => `<button type="button" onclick="fetch('/did/${which}').then(()=>{d.hidden=false})" ${more}><svg width="20" height="20"><path d="${which}"/></svg></button>`;
   const held = (links = '') => `<div id="d" hidden>${links}</div>`;
+  const plain = (names: readonly string[], does = "fetch('/did/'+this.textContent.slice(-1))") => names.map((n) => `<button type="button" onclick="${does}">${n}</button>`).join('');
+  const LATE = `<button type="button" onclick="setTimeout(()=>{d.hidden=false},3000)">Browse</button>`;
+  test('buttons that do not say that they open anything share one wait', LIMIT, async () => {
+    const r = await phones(page(plain(Array.from({ length: 12 }, (_, i) => `Add ${String.fromCharCode(97 + i)}`)))); assert.deepEqual(r.found, ['gone_on_phone 3']); assert.deepEqual(Object.values(counts.get(r)!), Array(12).fill(1));
+    // Five seconds are looked at every 250 ms. A dozen of them would be 240.
+    assert.ok(waits.get(r)! <= 20, `${waits.get(r)} waits`); assert.match(details.get(r)!, /, even with everything opened: /);
+  });
+  test('a menu that comes late behind one of several such buttons is found', LIMIT, async () => {
+    const all = await Promise.all([LATE + plain(['Add a', 'Add b', 'Add c']), plain(['Add a', 'Add b']) + LATE + plain(['Add c']), plain(['Add a', 'Add b', 'Add c']) + LATE].map((b) => phones(page(`<div class="m">${b}</div>${held(LINKS)}`))));
+    for (const r of all) assert.deepEqual([r.found, r.missing], [[], []]);
+  });
+  test('one that could not be waited for is named beside the finding', LIMIT, async () => {
+    const leaves = plain(['Tour'], "location.href='/tour'"); const [one, two] = await Promise.all([LATE + leaves, LATE + plain(['Add a']) + leaves].map((b) => phones(page(`<div class="m">${b}</div>${held(LINKS)}`))));
+    for (const r of [one!, two!]) { assert.deepEqual([r.found, r.missing], [['gone_on_phone 3'], []]); assert.doesNotMatch(details.get(r)!, /everything opened/); }
+    assert.match(details.get(one!)!, / "Browse" was pressed there and not waited for to the end, because the page had to be opened again, and they may be behind it\.$/);
+    assert.match(details.get(two!)!, / "Browse" and "Add a" were pressed there and not waited for to the end, because the page had to be opened again, and they may be behind one of them\.$/);
+  });
+  test('a menu button without a name that is there at every width is opened when it says that it is one', LIMIT, async () => {
+    const [toggle, expanded, bin, word] = await Promise.all([
+      phones(page(`${icon('M3', 'class="sidebar-toggle"')}${held(LINKS)}`)), phones(page(`${icon('M3', 'id="b" aria-expanded="true"')}${held(LINKS)}`, "if(innerWidth<700)b.ariaExpanded='false'")),
+      phones(page(`${icon('gone', 'class="menu" data-action="delete"')}${held(LINKS)}`)), phones(page(`<button type="button" class="menu" onclick="fetch('/did/gone')"><svg width="20" height="20"><path d="M3"/></svg><span class="n">Delete</span></button>${held(LINKS)}`)),
+    ]);
+    for (const r of [toggle, expanded]) assert.deepEqual([r.found, r.missing, r.pressed], [[], [], ['M3']]);
+    // The word on the laptop's button is missing on the phone as well.
+    assert.deepEqual([bin.found, bin.pressed, word.found, word.pressed], [['gone_on_phone 3'], [], ['gone_on_phone 4'], []]);
+  });
+  // Most phone menus are three lines and no name. Only what is written on them says so.
   test('a menu button without a name that only the phone has is opened', LIMIT, async () => {
     const [all, two] = await Promise.all([LINKS, '<a href="/boards">Boards</a> <a href="/links">Links</a>'].map((l) => phones(page(`<div class="m">${icon('M3 6h18', 'class="menu-toggle"')}</div>${held(l)}`))));
     const { looks: _, ...rest } = all!; assert.deepEqual(rest, { ...NOTHING, pressed: ['M3%206h18'] });
