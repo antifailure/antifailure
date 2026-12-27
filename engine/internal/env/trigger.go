@@ -82,9 +82,9 @@ func builtBranch(getenv func(string) string) string {
 	return getenv("CI_COMMIT_BRANCH")
 }
 
-// checkedOut is the commit in the working tree. A step can have checked out
+// CheckedOut is the commit in the working tree. A step can have checked out
 // something else than the commit the job was started for.
-func checkedOut(root string) string {
+func CheckedOut(root string) string {
 	out, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()
 	if err != nil {
 		return ""

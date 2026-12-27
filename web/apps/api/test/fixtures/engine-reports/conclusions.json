@@ -1171,7 +1171,7 @@
  },
  {
   "name": "fail, flaky beside a pass",
-  "heading": "Ready to merge",
+  "heading": "Could not tell if this is ready to merge",
   "fails": false,
   "report": {
    "Environment": "",
@@ -1213,7 +1213,7 @@
    "InterfaceInspected": false,
    "Notes": null,
    "conclusion": {
-    "answer": "ready",
+    "answer": "could_not_tell",
     "check_failed": "fail",
     "unevaluated": "fail"
    },
@@ -3783,7 +3783,7 @@
  },
  {
   "name": "warn, flaky beside a pass",
-  "heading": "Ready to merge",
+  "heading": "Could not tell if this is ready to merge",
   "fails": false,
   "report": {
    "Environment": "",
@@ -3825,7 +3825,7 @@
    "InterfaceInspected": false,
    "Notes": null,
    "conclusion": {
-    "answer": "ready",
+    "answer": "could_not_tell",
     "check_failed": "warn",
     "unevaluated": "warn"
    },
@@ -6338,7 +6338,7 @@
  },
  {
   "name": "ignore, flaky beside a pass",
-  "heading": "Ready to merge",
+  "heading": "Could not tell if this is ready to merge",
   "fails": false,
   "report": {
    "Environment": "",
@@ -6380,7 +6380,7 @@
    "InterfaceInspected": false,
    "Notes": null,
    "conclusion": {
-    "answer": "ready",
+    "answer": "could_not_tell",
     "check_failed": "ignore",
     "unevaluated": "ignore"
    },

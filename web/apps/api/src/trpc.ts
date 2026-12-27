@@ -23,6 +23,7 @@ import type { Billing } from './billing/index.ts'
 import type { Analytics } from './analytics/record.ts'
 import { CATALOG } from './analytics/catalog.ts'
 import type { Message as MailMessage } from './auth/mail.ts'
+import type { Keyring } from './providers/seal.ts'
 import {
   HOSTED_ACCESS_MESSAGE,
   HOSTED_GATE_EXEMPT,
@@ -80,6 +81,12 @@ export interface Context {
   mailer: { send(message: MailMessage): Promise<void> } | null
   /** What the product calls itself in a message. */
   productName: string
+  /**
+   * What seals the address an alert goes to, or null when this installation has
+   * no sealing key. Then such an address cannot be stored, and the route that
+   * would store one says so.
+   */
+  keyring?: Keyring | null
   /**
    * The analytics recorder. Never null: when no surrogate secret is configured
    * it records nothing and every method still works, so a producer never has to
@@ -156,6 +163,9 @@ export interface Context {
  *  OpenAPI generator without a request having to be made. */
 export interface Meta {
   permission?: Permission
+  /** A second permission, which the procedure itself asks for in the repository it
+   *  is called for. Declared so that the published description names it. */
+  alsoInRepository?: Permission
   /**
    * The PLATFORM permission an operator route declares, kept separate from
    * `permission` rather than sharing the field.
@@ -292,6 +302,12 @@ export function declaredPermissions(): Map<string, Permission> {
     if (permission) out.set(path, permission)
   }
   return out
+}
+
+/** The second permission of a procedure, when it declares one. */
+export function alsoInRepository(path: string): Permission | null {
+  const procedures = (routerRef?._def.procedures ?? {}) as Record<string, { _def: { meta?: Meta } }>
+  return procedures[path]?._def.meta?.alsoInRepository ?? null
 }
 
 /**

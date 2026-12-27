@@ -216,8 +216,8 @@ func (p *Provider) ownPassword(ctx context.Context, id, password string) error {
 		if err == nil && (res.ExitCode == 1 || res.ExitCode == 3) {
 			return fmt.Errorf("%w: %s", errOwnPassword, strings.TrimSpace(res.Output))
 		}
-		if running, rErr := p.running(ctx, id); rErr == nil && !running {
-			return aferrors.Wrap(errPostmasterGone, aferrors.AFDB002, "host", "127.0.0.1")
+		if stopped := p.stopped(ctx, id); stopped != nil {
+			return aferrors.Wrap(stopped, aferrors.AFDB002, "host", "127.0.0.1")
 		}
 		// After the look at the container, because one that stops in the middle
 		// gives all kinds of codes.
@@ -277,18 +277,19 @@ func startedByAnOlderRelease(cfg *container.Config) bool {
 	return cfg != nil && !slices.Contains(cfg.Cmd, hbaSetting)
 }
 
-// BranchWarning is what is wrong with a branch that works, or empty.
-func (p *Provider) BranchWarning(ctx context.Context, b provider.Branch) string {
+// BranchWarning is what is wrong with a branch that works, or empty, and whether
+// that is a database open to other containers.
+func (p *Provider) BranchWarning(ctx context.Context, b provider.Branch) (said string, open bool) {
 	info, err := p.cli.ContainerInspect(ctx, b.ProviderRef, client.ContainerInspectOptions{})
 	if err != nil {
-		return "it could not be checked who can open the database: " + err.Error()
+		return "it could not be checked who can open the database: " + err.Error(), false
 	}
 	if !startedByAnOlderRelease(info.Container.Config) {
-		return ""
+		return "", false
 	}
 	return "the database " + strings.TrimPrefix(info.Container.Name, "/") + " was started by an older af, " +
 		"with a password that is public. Other containers on its Docker networks can open it and change it. " +
-		"To make it new, run 'af down' and then 'af up'. What was written to it since is lost."
+		"To make it new, run 'af down' and then 'af up'. What was written to it since is lost.", true
 }
 
 // execInput runs a script inside a container with something on its input.

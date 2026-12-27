@@ -103,10 +103,36 @@ func TestAdoptPasswordLeavesABranchOfAnOlderReleaseAlone(t *testing.T) {
 	require.Contains(t, strings.Join(fd.Requests(), "\n"), "GET /containers/c1/json")
 
 	// Left alone, and not in silence.
-	said := p.BranchWarning(context.Background(), provider.Branch{ProviderRef: "c1"})
+	said, open := p.BranchWarning(context.Background(), provider.Branch{ProviderRef: "c1"})
+	require.True(t, open)
 	for _, want := range []string{"af-db-env_old", "Other containers on its Docker networks can open it", "'af down' and then 'af up'"} {
 		require.Contains(t, said, want)
 	}
 	cmd = append(cmd, "-c", hbaSetting)
-	require.Empty(t, p.BranchWarning(context.Background(), provider.Branch{ProviderRef: "c1"}))
+	said, open = p.BranchWarning(context.Background(), provider.Branch{ProviderRef: "c1"})
+	require.Empty(t, said)
+	require.False(t, open)
+}
+
+// The container is removed, so the error is all that is left of why it stopped.
+// What the server wrote stays out of it, because that can quote data.
+func TestAServerThatStoppedSaysHow(t *testing.T) {
+	state := map[string]any{}
+	fd := fakes.NewFakeDocker(t, map[string]http.HandlerFunc{
+		"GET /containers/c1/json": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"Id": "c1", "State": state})
+		},
+	}, fakes.BehaviorHang)
+	p, err := New(Options{Version: 17, Clock: clock.New()})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = p.Close() })
+	state["Running"] = true
+	require.NoError(t, p.stopped(context.Background(), "c1"))
+	state["Running"], state["ExitCode"] = false, 3
+	require.ErrorIs(t, p.stopped(context.Background(), "c1"), errPostmasterGone)
+	require.ErrorContains(t, p.stopped(context.Background(), "c1"), "with exit code 3")
+	state["OOMKilled"] = true
+	require.ErrorContains(t, p.stopped(context.Background(), "c1"), "more memory than it may have")
+	require.NotContains(t, strings.Join(fd.Requests(), "\n"), "/logs")
 }

@@ -7,7 +7,7 @@
 
 import { PERMISSIONS, PERMISSION_DESCRIPTIONS, rolesWith } from './permissions.ts'
 import { appRouter } from './routers/index.ts'
-import { declaredPermissions } from './trpc.ts'
+import { alsoInRepository, declaredPermissions } from './trpc.ts'
 import { EVENT_TYPES, MAX_BATCH } from './ingest.ts'
 import { toJSONSchema } from 'zod'
 import { CALLBACK_AUDIENCE } from './github/oidc.ts'
@@ -617,6 +617,7 @@ export function openApiDocument(): Record<string, unknown> {
   const permissions = declaredPermissions()
   for (const { path, type } of listProcedures().filter((p) => isPublishedProcedure(p.path))) {
     const permission = permissions.get(path)
+    const also = alsoInRepository(path)
     const input = procedureInput(path)
     const isQuery = type === 'query'
     paths[`/trpc/${path}`] = {
@@ -624,7 +625,8 @@ export function openApiDocument(): Record<string, unknown> {
         operationId: operationId(path),
         summary: path,
         description: permission
-          ? `Requires the ${permission} permission, held by: ${rolesWith(permission).join(', ')}.`
+          ? `Requires the ${permission} permission, held by: ${rolesWith(permission).join(', ')}.` +
+            (also ? ` It also requires ${also} for the repository, held by: ${rolesWith(also).join(', ')}.` : '')
           : 'Requires no permission.',
         security: permission ? [{ session: [] }] : [],
         ...(isQuery
@@ -691,7 +693,7 @@ export function openApiDocument(): Record<string, unknown> {
           ...(permission
             ? {
                 '401': trpcFailure('No session.'),
-                '403': trpcFailure(`The role does not hold ${permission}.`),
+                '403': trpcFailure(`The role does not hold ${permission}${also ? ` or ${also}` : ''}.`),
               }
             : {}),
           '500': trpcFailure(

@@ -165,6 +165,8 @@ type Result struct {
 	// so beside its own success line, rather than leaving the fact in a plan
 	// nobody re-reads.
 	CopiedUnchanged []string
+	// Left is what was cleaned outside the tables.
+	Left Leftovers
 }
 
 // stageNamePattern is what a schema or table name must look like before it
@@ -216,6 +218,11 @@ func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result
 	if err := refuseHiddenRows(ctx, conn, plan); err != nil {
 		return Result{Refused: true}, err
 	}
+	removed, err := cutOff(ctx, conn)
+	if err != nil {
+		return Result{Refused: true}, interruption(ctx, err, "nothing yet", 0, false)
+	}
+	res.Left.Removed = removed
 	if err := e.prepareForeignKeys(ctx, conn, plan); err != nil {
 		return Result{Refused: true}, err
 	}
@@ -257,7 +264,7 @@ func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result
 		res.Duration = e.clock.Since(started)
 		return res, err
 	}
-	if err := e.refreshMaterializedViews(ctx, conn, plan, res.Rows); err != nil {
+	if err := e.clearLeftovers(ctx, conn, plan, &res); err != nil {
 		res.Duration = e.clock.Since(started)
 		return res, err
 	}

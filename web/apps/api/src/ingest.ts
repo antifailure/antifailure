@@ -476,7 +476,7 @@ async function applyToProjection(
   // from an engine that lost the run used to end it, and destroy the report of
   // the engine that had taken it over.
   if (isWorkloadEvent(event.type)) {
-    return projectWorkloadEvent(db, clock, orgId, engine.tokenId, event)
+    return projectWorkloadEvent(db, clock, engine, event)
   }
 
   switch (event.type) {
@@ -967,6 +967,7 @@ async function applyRun(
   }
 
   const id = runRowFor(orgId, event.envId, runId)
+  const of = await branchOfRun(db, engine, payload)
   const sequence = event.sequence ?? 0
   const kind = text(payload.kind, 200) ?? 'workflows'
   const finished = event.type === 'run.finished'
@@ -978,11 +979,11 @@ async function applyRun(
   const written = await db.execute<{ id: string }>(sql`
     INSERT INTO runs (
       id, org_id, environment_id, kind, state, started_at, finished_at, last_sequence, created_at,
-      began_by)
+      began_by, of_repository, of_branch, of_project)
     VALUES (
       ${id}::uuid, ${orgId}, ${environmentId}::uuid, ${kind}, ${state}::run_state,
       ${startedAt}::timestamptz, ${finishedAt}::timestamptz, ${sequence}, ${now}::timestamptz,
-      ${writerOf(engine)})
+      ${writerOf(engine)}, ${of?.repositoryId ?? null}::uuid, ${of?.branch ?? null}, ${of?.project ?? null})
     ON CONFLICT (id) DO UPDATE SET
       -- Lifecycle only forwards, exactly as the environments projection does
       -- it, and inside the statement rather than as a read and then a
@@ -1053,10 +1054,13 @@ async function applyVerdict(
   // is the ordinary case, not a hypothetical one, and a verdict that waited
   // for a run.started that already came and went would wait forever.
   const runRow = runRowFor(orgId, event.envId, runId)
+  const of = await branchOfRun(db, engine, payload)
   const own = await db.execute<{ id: string }>(sql`
-    INSERT INTO runs (id, org_id, environment_id, kind, state, created_at, began_by)
+    INSERT INTO runs (id, org_id, environment_id, kind, state, created_at, began_by,
+                      of_repository, of_branch, of_project)
     VALUES (${runRow}::uuid, ${orgId}, ${environmentId}::uuid, 'workflows',
-            'running'::run_state, ${event.occurredAt}::timestamptz, ${writerOf(engine)})
+            'running'::run_state, ${event.occurredAt}::timestamptz, ${writerOf(engine)},
+            ${of?.repositoryId ?? null}::uuid, ${of?.branch ?? null}, ${of?.project ?? null})
     -- Its own row again, so that this says who it belongs to and holds it.
     ON CONFLICT (id) DO UPDATE SET began_by = EXCLUDED.began_by
     WHERE ${mayWriteRun(engine)}
@@ -1294,6 +1298,29 @@ function jsonDocument(value: unknown): string | null {
   } catch {
     return null
   }
+}
+
+/**
+ * The repository, the branch and the project a run is an answer about, or null when it is one
+ * of no branch: a pull request, a laptop, or a job that checked another commit than
+ * it was started for, or does not say which. startOf decides it from the signature,
+ * by the rule the history of the checks has. It is written when the row is and
+ * never again.
+ */
+async function branchOfRun(
+  db: Db, engine: AuthenticatedEngine, payload: Record<string, unknown>,
+): Promise<{ repositoryId: string; branch: string; project: string } | null> {
+  const repository = repositoryName(payload.repository)
+  const branch = text(payload.branch, 255)
+  if (engine.workflow === null || repository === null || branch === null) return null
+  const { ofBranch, otherCommit } = startOf(engine, repository, { branch, pullRequest: null, commit: null }, payload)
+  // The name as GitHub writes it, which is the row the settings hang off.
+  return ofBranch && !otherCommit
+    ? {
+        repositoryId: await repositoryIdFor(db, engine.orgId, engine.workflow.repository), branch,
+        project: projectOf(payload),
+      }
+    : null
 }
 
 /**

@@ -89,6 +89,7 @@ func TestAPlainCopyStillSendsExactlyTheFlagsItAlwaysDid(t *testing.T) {
 		"--format=custom",
 		"--no-owner", "--no-privileges", "--no-acl",
 		"--quote-all-identifiers",
+		"--no-subscriptions",
 	}, dumpArgs(CopyOptions{}))
 }
 

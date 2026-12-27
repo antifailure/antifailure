@@ -91,3 +91,43 @@ INSERT INTO %[1]s.people VALUES
 	require.NoError(t, conn.QueryRow(ctx, fmt.Sprintf(originals, schema)).Scan(&after))
 	require.Equal(t, before, after, "nothing in the chunk committed")
 }
+
+// Postgres reports no error for an update that changes nothing, and the row then
+// still holds its real values. Whatever keeps an update from its row, the run
+// stops, and says which table it was without quoting a value.
+func TestWriteChunkStopsForARowItsUpdateDidNotReach(t *testing.T) {
+	pgURL := os.Getenv("AF_MASKING_TEST_PG")
+	if pgURL == "" {
+		t.Skip("skipped: AF_MASKING_TEST_PG is not set, and these tests need a scratch Postgres")
+	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, pgURL)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close(ctx) })
+	tx, err := conn.Begin(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback(ctx) })
+	_, err = tx.Exec(ctx, `CREATE TEMP TABLE swallowed (id integer PRIMARY KEY, word text NOT NULL);
+INSERT INTO swallowed VALUES (1, 'Zanzibar'), (2, 'Zanzibar');
+CREATE RULE keep AS ON UPDATE TO swallowed WHERE OLD.id = 2 DO INSTEAD NOTHING`)
+	require.NoError(t, err)
+
+	key, err := NewKeyFromBytes([]byte("a-test-key-that-is-long-enough-32"))
+	require.NoError(t, err)
+	exec, err := NewExecutor(ExecutorOptions{Key: key})
+	require.NoError(t, err)
+	table := Table{
+		Engine: "postgres", Schema: "pg_temp", Name: "swallowed", PrimaryKey: []string{"id"},
+		Columns: []ColumnInfo{{Name: "id", Type: "integer"}, {Name: "word", Type: "text"}},
+	}
+	tp := TablePlan{
+		Table: table, ChunkSize: 100, OrderBy: []string{"id"},
+		Columns: []Assignment{{Table: table, Column: table.Columns[1], Transform: "free_text"}},
+	}
+	real := "Zanzibar"
+	_, err = exec.writeChunk(ctx, tx, tp, []chunkRow{{key: []string{"1"}, values: []*string{&real}}})
+	require.NoError(t, err, "the control: an update that reaches its row")
+	_, err = exec.writeChunk(ctx, tx, tp, []chunkRow{{key: []string{"2"}, values: []*string{&real}}})
+	require.ErrorContains(t, err, "a row of pg_temp.swallowed was read and its update changed no row")
+	require.NotContains(t, err.Error(), real)
+}

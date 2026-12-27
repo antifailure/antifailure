@@ -244,6 +244,8 @@ type testDocument struct {
 	Started bool   `json:"started"`
 	// Restarted are the services of the copy that was up which got new code.
 	Restarted []string `json:"restarted,omitempty"`
+	// Degraded is what is wrong with the copy and changes no answer.
+	Degraded []string `json:"degraded,omitempty"`
 	// LeftOut are calls in the copy's log that were not judged, and why.
 	LeftOut []skippedPart `json:"left_out,omitempty"`
 }
@@ -413,6 +415,7 @@ func documentOf(rep *env.TestReport, out *checked, clean func(string) string) te
 		},
 		Findings: []findingJSON{}, Skipped: out.Plan.Skipped, NotChecked: []string{},
 		URL: out.Run.URL, Started: out.Started, Restarted: out.Replaced, LeftOut: out.LeftOut,
+		Degraded: out.Degraded,
 	}
 	if doc.Skipped == nil {
 		doc.Skipped = []skippedPart{}
