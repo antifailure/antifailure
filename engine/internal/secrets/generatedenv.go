@@ -24,11 +24,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/clock"
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/lock"
 	"github.com/antifailure/antifailure/engine/internal/privatefs"
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/state"
@@ -38,9 +40,7 @@ import (
 // af explain says generated.env where a value came from.
 const generatedEnvFile = "generated.env"
 
-// generatedLockWait is how long a writer waits for another af process to
-// finish. A lock file left by a crash blocks writers until this passes, and
-// the error names the file to remove.
+// generatedLockWait is how long a writer waits for another af process to finish.
 const generatedLockWait = 10 * time.Second
 
 var generatedNamePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
@@ -79,10 +79,9 @@ func RandomSecret() (string, error) {
 // read back unchanged from the dotenv format is refused, because a value that
 // is silently altered on the way in is a secret the application cannot check.
 //
-// The lock is a lock file created exclusively beside the generated file, not
-// flock. Creating a file that already exists fails on every platform af runs
-// on, so one writer at a time is guaranteed without a platform specific call.
-// Without the lock, two writers reading the file before either renames would
+// One writer at a time, through a lock file beside the generated file. One that a
+// crash left behind is taken over, and so is one without an owner, which is what
+// earlier versions wrote. Without the lock, two writers reading the file before either renames would
 // each write back only their own line and one name would be lost.
 func WriteGenerated(root, name, value string) error {
 	if !generatedNamePattern.MatchString(name) {
@@ -98,7 +97,7 @@ func WriteGenerated(root, name, value string) error {
 	if err := privatefs.MkdirAll(filepath.Dir(path)); err != nil {
 		return err
 	}
-	unlock, err := lockGenerated(path)
+	unlock, err := lockGenerated(path, generatedLockWait)
 	if err != nil {
 		return err
 	}
@@ -176,54 +175,20 @@ func checkGeneratedValue(name, value string) error {
 	return nil
 }
 
-// lockGenerated takes the exclusive lock file and returns the release.
-func lockGenerated(path string) (func(), error) {
-	lock := path + ".lock"
-	deadline := time.Now().Add(generatedLockWait)
-	var refused time.Time // when an unbroken run of refusals began
-	for {
-		f, err := privatefs.CreateExclusive(lock)
-		if err == nil {
-			if err := f.Close(); err != nil {
-				_ = os.Remove(lock)
-				return nil, err
-			}
-			return func() { _ = os.Remove(lock) }, nil
-		}
-		if removing(runtime.GOOS, err) {
-			if refused.IsZero() {
-				refused = time.Now()
-			}
-			if time.Since(refused) < lockRemovalWait {
-				time.Sleep(5 * time.Millisecond)
-				continue
-			}
-		} else {
-			refused = time.Time{}
-		}
-		if !errors.Is(err, fs.ErrExist) {
-			return nil, err
-		}
-		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("%s is locked by another af process; if none is running, remove %s", generatedEnvFile, lock)
-		}
-		time.Sleep(5 * time.Millisecond)
+// lockGenerated takes the lock beside the generated file and returns the release.
+func lockGenerated(path string, wait time.Duration) (func(), error) {
+	file := path + ".lock"
+	held, err := lock.AcquireWithin(context.Background(), file, clock.New(), "af generated secret", wait)
+	if lock.IsHeld(err) {
+		// The catalog's sentence is about the lock of a branch.
+		var coded *aferrors.Error
+		errors.As(err, &coded)
+		return nil, fmt.Errorf("%s is locked by another af process (process %s); if none is running, remove %s", generatedEnvFile, coded.Fields["pid"], file)
 	}
-}
-
-// lockRemovalWait is how long refusals in a row are taken for a removal in
-// progress. In a row, because writers taking turns each remove the lock, and a
-// wait counted from the first of twenty turns ran out before the last. A
-// folder this process may not write to is refused the same way, and that one
-// has to be reported rather than waited on.
-const lockRemovalWait = 2 * time.Second
-
-// removing reports whether err is how Windows answers for a file somebody is
-// deleting at that moment. The name is still taken until the last handle
-// closes, and asking for it says access is denied rather than that it exists.
-// A second af process releasing the lock was enough to fail this one's write.
-func removing(goos string, err error) bool {
-	return goos == "windows" && errors.Is(err, fs.ErrPermission)
+	if err != nil {
+		return nil, err
+	}
+	return func() { _ = held.Release() }, nil
 }
 
 // readGeneratedFile returns the bytes, or nil when the file does not exist.

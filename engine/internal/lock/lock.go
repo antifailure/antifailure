@@ -52,6 +52,12 @@ type Lock struct {
 // exists, the stale file is reclaimed and Reclaimed reports it so that the
 // caller can emit an event rather than reclaim silently.
 func Acquire(path string, c clock.Clock, command string) (*Lock, error) {
+	return acquire(context.Background(), path, c, command, settleWithin)
+}
+
+// acquire is Acquire that looks for as long as within at a lock that is being let
+// go, or until ctx ends.
+func acquire(ctx context.Context, path string, c clock.Clock, command string, within time.Duration) (*Lock, error) {
 	if err := privatefs.MkdirAll(filepath.Dir(path)); err != nil {
 		return nil, fmt.Errorf("lock: create %s: %w", filepath.Dir(path), err)
 	}
@@ -84,13 +90,15 @@ func Acquire(path string, c clock.Clock, command string) (*Lock, error) {
 			// On Windows the same moment can also read as a refusal, while the
 			// holder's remove is still in progress; see transient.
 			if settling == nil {
-				settling = newSettle()
+				settling = settleFor(within)
 			}
-			if settling.wait() {
+			if settling.waitOr(ctx) {
 				continue
 			}
-			return nil, fmt.Errorf("lock: acquire %s: the lock was still being let go after %s and %d looks, the last failing with: %w",
-				path, settleWithin, settling.looks, errors.Join(err, readErr))
+			return nil, fmt.Errorf("lock: acquire %s: the lock was still being let go after %s and %d looks. "+
+				"Another af command is using it, or a program such as a virus scanner has the file open. "+
+				"Run the command again when that is done. The last look failed with: %w",
+				path, settling.waited(), settling.looks, errors.Join(err, readErr))
 		}
 		if readErr == nil && Alive(holder) {
 			return nil, heldBy(holder)
@@ -263,29 +271,59 @@ var atReclaim = func(reclaimStage) {}
 // so the wait is never the long part of anybody's refusal. A name still
 // refusing after that is not a remove in progress, and is reported with what
 // the last look saw.
+//
+// It is the least that AcquireWithin gives, not the most. Many waiters can take
+// and release a lock in turn, and a slow machine then meets it between two holders
+// at every look: four looks in two seconds on a hosted Windows runner. That is a
+// lock somebody else has, so a caller with more time goes on looking.
 const settleWithin = 2 * time.Second
+
+// settleAtMost is the most that a caller with more time gives. Some wait for five
+// minutes, and a file that something keeps blocked has to be reported before that.
+const settleAtMost = 30 * time.Second
+
+// letGoWithin is how long a caller who has this much time left looks at a lock that
+// is being let go.
+func letGoWithin(left time.Duration) time.Duration {
+	return min(max(settleWithin, left), settleAtMost)
+}
 
 // settle paces the looks inside settleWithin: a millisecond first, because
 // the ordinary case is a remove that finishes in microseconds, doubling to
 // fifty, so a long hold costs a few dozen looks rather than thousands.
 type settle struct {
-	until time.Time
-	pause time.Duration
-	looks int
+	began  time.Time
+	within time.Duration
+	pause  time.Duration
+	looks  int
 }
 
-func newSettle() *settle {
-	return &settle{until: time.Now().Add(settleWithin), pause: time.Millisecond}
+func newSettle() *settle { return settleFor(settleWithin) }
+
+func settleFor(within time.Duration) *settle {
+	return &settle{began: time.Now(), within: within, pause: time.Millisecond}
+}
+
+// waited is how long it has looked, in a form for a person.
+func (s *settle) waited() time.Duration {
+	return min(time.Since(s.began), s.within).Round(100 * time.Millisecond)
 }
 
 // wait sleeps before the next look and reports whether there is time for one.
-func (s *settle) wait() bool {
+func (s *settle) wait() bool { return s.waitOr(context.Background()) }
+
+// waitOr is wait that also ends with ctx.
+func (s *settle) waitOr(ctx context.Context) bool {
 	s.looks++
-	left := time.Until(s.until)
+	left := s.within - time.Since(s.began)
 	if left <= 0 {
 		return false
 	}
-	time.Sleep(min(s.pause, left))
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(min(s.pause, left)):
+	}
 	s.pause = min(2*s.pause, 50*time.Millisecond)
 	return true
 }
@@ -320,8 +358,9 @@ func HeldHere(err error) bool {
 // A second MCP server asking a short question while the first is between
 // steps of a short operation should queue behind it rather than refuse, so
 // this retries a refusal caused by a live holder until wait has elapsed or
-// ctx ends. The last refusal is returned unchanged, so the caller still learns
-// who holds the lock. A wait of zero or less is exactly Acquire, which is
+// ctx ends. A lock that is being let go counts as one somebody has, for the same
+// time and settleAtMost at most. The last refusal is returned unchanged, so the caller still learns who
+// holds the lock. A wait of zero or less is exactly Acquire, which is
 // what every command line caller wants: a person at a terminal is told at
 // once and decides for themselves.
 func AcquireWithin(
@@ -329,9 +368,10 @@ func AcquireWithin(
 ) (*Lock, error) {
 	// A wait of zero puts the deadline in the past, which is what makes it
 	// exactly Acquire: the first refusal is returned without a pause.
-	deadline := time.Now().Add(wait)
+	began := time.Now()
+	deadline := began.Add(wait)
 	for {
-		l, err := Acquire(path, c, command)
+		l, err := acquire(ctx, path, c, command, letGoWithin(time.Until(deadline)))
 		if err == nil || !IsHeld(err) {
 			return l, err
 		}
@@ -339,10 +379,7 @@ func AcquireWithin(
 		if remaining <= 0 {
 			return nil, err
 		}
-		pause := acquirePoll
-		if pause > remaining {
-			pause = remaining
-		}
+		pause := min(pollAfter(time.Since(began)), remaining)
 		select {
 		case <-ctx.Done():
 			return nil, err
@@ -351,8 +388,13 @@ func AcquireWithin(
 	}
 }
 
-// acquirePoll is how often AcquireWithin retries.
-const acquirePoll = 250 * time.Millisecond
+// pollAfter is how long AcquireWithin pauses before it asks again, a tenth of the
+// time it has waited. Short work passes the lock on within milliseconds, and twenty
+// writers that each ask four times a second lose most of their time to the pauses.
+// Somebody who has waited for long asks four times a second.
+func pollAfter(waited time.Duration) time.Duration {
+	return max(5*time.Millisecond, min(waited/10, 250*time.Millisecond))
+}
 
 // IsHeld reports whether err is the refusal for a lock a live process holds.
 func IsHeld(err error) bool {
@@ -390,7 +432,7 @@ func publish(path string, me Owner) error {
 		return fmt.Errorf("lock: stage %s: %w", staging, stageError{err})
 	}
 	if err := writeOwner(f, staging, me); err != nil {
-		return err
+		return stageError{err}
 	}
 	defer func() { _ = os.Remove(staging) }()
 	linkErr := os.Link(staging, path)
