@@ -16,7 +16,7 @@
 
 import type { Page as PWPage } from 'playwright';
 import { destructive } from '../explore.ts';
-import { everyControl, find, reach, type Control } from './control.ts';
+import { click, everyControl, find, reach, type Control } from './control.ts';
 import { fnv1a } from '../random.ts';
 import { fillForm, settle } from './conditions.ts';
 import { inBatches, type Watched } from './sweep.ts';
@@ -139,7 +139,7 @@ export async function take(pw: PWPage, a: Action, seed: string, patience = 3_000
   if (a.kind === 'back') { await pw.goBack({ waitUntil: 'load', timeout: 10_000 }); await settle(pw, 6_000, 350); return; }
   if (a.kind === 'submit') await fillForm(pw, seed);
   const loc = await appear(pw, a, patience);
-  await loc.click({ timeout: patience, noWaitAfter: true });
+  await click(loc, patience, { noWaitAfter: true });
   await pw.waitForLoadState('load', { timeout: 10_000 }).catch(() => undefined);
   await settle(pw, 6_000, 350);
 }

@@ -8,7 +8,7 @@
 
 import type { Page as PWPage, Request, Response } from 'playwright';
 import { destructive } from '../explore.ts';
-import { find, judged, pressJudged } from './control.ts';
+import { click, find, judged, patiently, pressJudged, ranOut } from './control.ts';
 import { fillForm, readState, settle, turnedDown } from './conditions.ts';
 import { goTo, look, place, take, template, wayTo, type FlowState } from './map.ts';
 import { listControls, type Watched } from './sweep.ts';
@@ -24,6 +24,8 @@ export interface UseRun {
 }
 
 interface Shown { readonly url: string; readonly title: string; readonly place: string }
+/** AWAY is a page that was not reached again. A check that needed it has not been made. */
+const AWAY = 'the way to it did not lead there again';
 const TEXT = 'input:not([type]), input[type=text], input[type=email], input[type=tel], input[type=search], input[type=url], input[type=password], input[type=number], textarea';
 
 export async function use(o: UseRun): Promise<Reading> {
@@ -35,11 +37,18 @@ export async function use(o: UseRun): Promise<Reading> {
     const p = await o.open(open); await first?.(p);
     // The forms are marked again on every page, so a check acts on the very form
     // whose button was cleared as safe and never on another one beside it.
-    try { if (!await goTo(p.pw, o.state, o.seed)) return undefined; await formsOf(p.pw); return await act(p); } finally { await p.close(); }
+    try { if (!await goTo(p.pw, o.state, o.seed)) throw new Error(AWAY); await formsOf(p.pw); return await act(p); } finally { await p.close(); }
   };
   const attempt = async (what: string, act: () => Promise<unknown>) => { try { await act(); } catch (e) { missing.push(`Could not check ${what} on ${o.state.place}: ${(e instanceof Error ? e.message : String(e)).split('\n')[0]}`); } };
+  /** every makes one try after another. One that failed does not end the others, and is said
+   *  once when they are over. */
+  const every = async (tries: (one: <T>(act: () => Promise<T>) => Promise<T | undefined>) => Promise<void>) => {
+    const failed: unknown[] = [];
+    await tries(async (act) => { try { return await act(); } catch (e) { failed.push(e); return undefined; } });
+    if (failed.length > 0) throw failed[0];
+  };
 
-  const about = await at(async ({ pw }) => ({ forms: await formsOf(pw), controls: await listControls(pw), scrolls: await canScroll(pw) }));
+  const about = await at(async ({ pw }) => ({ forms: await formsOf(pw), controls: await listControls(pw), scrolls: await canScroll(pw) })).catch((e: unknown) => { if (e instanceof Error && e.message === AWAY) return undefined; throw e; });
   if (!about) return { observations, missing: [`${o.state.place} could not be reached again, so it was not used.`] };
   const forms = about.forms.filter((f) => !destructive(f.submit));
 
@@ -97,13 +106,12 @@ export async function use(o: UseRun): Promise<Reading> {
         if (!valid || saysWhatIsMissing(text) || saysItCannot(text, form.submit) || saysASettingIsMissing(text)) return 'waits';
         // A form that opens with what was saved has nothing to send until some of
         // it is different.
-        for (const i of held) if (await form.alter(pw, i).then(() => true, () => false)) { await pw.waitForTimeout(300); if (await form.enabled(pw) !== false) return 'waits'; }
+        for (const i of held) if (await form.alter(pw, i).then(() => true, (e: unknown) => { if (ranOut(e)) throw e; return false; })) { await pw.waitForTimeout(300); if (await form.enabled(pw) !== false) return 'waits'; }
         return 'never';
       });
       let found: 'never' | 'waits' | 'later' | 'gone' | undefined;
       if (form.fields > 0) await attempt(`whether "${form.submit}" is ever enabled`, async () => {
         found = await neverEnabled().catch(neverEnabled);
-        if (!found) throw new Error('the way to the form did not lead there again');
       });
       if (found === 'later') missing.push(`"${form.submit}" on ${o.state.place} was enabled only after a while, so the form was not sent.`);
       if (found === 'gone') missing.push(`"${form.submit}" on ${o.state.place} went away while the form was open, so the form was not sent.`);
@@ -123,26 +131,26 @@ export async function use(o: UseRun): Promise<Reading> {
 
     // One answer is made wrong at a time until the page refuses, with every
     // optional box ticked, and then the rest of the form should still be there.
-    if (form.fields > 1 && !form.code) jobs.push(attempt('one wrong answer among right ones', async () => {
+    if (form.fields > 1 && !form.code) jobs.push(attempt('one wrong answer among right ones', () => every(async (one) => {
       const many = Math.min(await at(async ({ pw }) => form.scope(pw).locator(TEXT).filter({ visible: true }).count()) ?? 0, 4);
       for (let i = 0; i < many; i++) for (const wrong of ['!', 'taken@example']) {
-        const r = await at(async ({ pw }) => {
+        const r = await one(() => at(async ({ pw }) => {
           await fillForm(pw, o.seed);
-          for (const box of await form.scope(pw).locator('input[type=checkbox]').filter({ visible: true }).all()) await box.check({ timeout: 1_500 }).catch(() => undefined);
+          for (const box of await form.scope(pw).locator('input[type=checkbox]').filter({ visible: true }).all()) await patiently(box, (timeout) => box.check({ timeout }), 1_500).catch((e: unknown) => { if (ranOut(e)) throw e; });
           const field = form.scope(pw).locator(TEXT).filter({ visible: true }).nth(i);
           if (/^(?:number|password)$/.test(await field.getAttribute('type') ?? '')) return undefined;
-          await field.fill(wrong, { timeout: 2_000 });
+          await patiently(field, (timeout) => field.fill(wrong, { timeout }), 2_000, { by: 'keyboard' });
           if (!await field.evaluate((e: HTMLInputElement) => e.validity.valid || !!e.form?.noValidate)) return undefined;
           const mine = await field.evaluate((e: HTMLInputElement) => (e.labels?.[0]?.textContent ?? e.getAttribute('aria-label') ?? e.placeholder ?? e.name ?? '').trim());
           const before = await readState(pw); await submit(pw); const after = await readState(pw);
           if (!await turnedDown(pw, newLines(before.text, after.text))) return undefined;
           return { mine, kept: Object.keys(after.fields).length, lost: Object.entries(before.fields).filter(([k, v]) => k !== mine && v !== '' && after.fields[k] === '' && !/password/i.test(k)).map(([k]) => k) };
-        });
+        }));
         if (!r || r.kept === 0) continue;
         if (r.lost.length > 0) add('lost_input', form.submit, `One wrong answer in "${r.mine.slice(0, 40)}" brings the form back without ${r.lost.map((l) => `"${l.slice(0, 60)}"`).join(', ')}, and nothing points that out. The person corrects one thing and sends the others as they never chose them.`, 'Send the form back exactly as it was, with every box and choice, and mark the field that needs changing.', { fields: r.lost.length });
         return;
       }
-    }));
+    })));
 
     jobs.push(attempt('pressing Enter', async () => {
       if (form.code || form.fields === 0 || (said === '' && !ordinary.moved)) return;
@@ -176,11 +184,11 @@ export async function use(o: UseRun): Promise<Reading> {
         return undefined;
       });
       const cut = !blocked && form.length > 0 && form.code ? await at(async ({ pw }) => {
-        const box = form.scope(pw).locator(form.code!).first(); await box.focus({ timeout: 2_000 });
+        const box = form.scope(pw).locator(form.code!).first(); await patiently(box, (timeout) => box.focus({ timeout }), 2_000, { by: 'keyboard' });
         // The way messages print them, in two groups.
         const digits = '48291375'.slice(0, form.length); const half = Math.ceil(digits.length / 2);
         await pw.keyboard.insertText(`${digits.slice(0, half)} ${digits.slice(half)}`);
-        const held = (await box.inputValue({ timeout: 2_000 })).replace(/\D/g, '');
+        const held = (await patiently(box, (timeout) => box.inputValue({ timeout }), 2_000, { by: 'keyboard' })).replace(/\D/g, '');
         return held !== '' && held !== digits ? { digits, held } : undefined;
       }) : undefined;
       if (cut) add('paste_blocked', form.submit, `A code pasted the way messages print it, in two groups with a space, loses its end: ${cut.digits.length} digits go in and ${cut.held.length} are kept, so the right code is refused.`, 'Take the spaces out before cutting it to length, or leave room for them.', { kept: cut.held.length });
@@ -242,33 +250,35 @@ export async function use(o: UseRun): Promise<Reading> {
     }
 
     if (!saysRefused(said) && (said !== '' || ordinary.moved) && !turned) {
-      jobs.push(attempt('real names and addresses', async () => {
+      jobs.push(attempt('real names and addresses', () => every(async (one) => {
         const PEOPLE: readonly { is: RegExp; not?: RegExp; values: readonly string[] }[] = [
           { is: /e-?mail/i, values: ['first.last+tag@mail.example.test'] },
           { is: /name|city|town|street|company/i, not: /user ?name|workspace|domain|file|nick|handle|slug|e-?mail|@/i, values: ["Anne-Marie O'Neill", 'Jos\u00e9 N\u00fa\u00f1ez', '\u674e\u5c0f\u9f99'] },
         ];
         for (const { is, not, values } of PEOPLE) for (const value of values) {
-          const no = await at(async ({ pw }) => {
+          const no = await one(() => at(async ({ pw }) => {
             await fillForm(pw, o.seed);
             const boxes = form.scope(pw).locator(TEXT).filter({ visible: true });
             for (let i = 0, n = await boxes.count(); i < n; i++) {
               const name = await boxes.nth(i).evaluate((e: HTMLInputElement) => `${e.labels?.[0]?.textContent ?? ''} ${e.name} ${e.type} ${e.inputMode} ${e.placeholder}`);
               if (!is.test(name) || not?.test(name)) continue;
-              await boxes.nth(i).fill(value); const before = await pw.evaluate(() => document.body.innerText);
+              await patiently(boxes.nth(i), (timeout) => boxes.nth(i).fill(value, { timeout }), 2_000, { by: 'keyboard' }); const before = await pw.evaluate(() => document.body.innerText);
               await submit(pw);
               const got = newLines(before, await pw.evaluate(() => document.body.innerText));
-              return await turnedDown(pw, got) || !await boxes.nth(i).evaluate((e: HTMLInputElement) => e.validity.valid, undefined, { timeout: 500 }).catch(() => true) ? got || 'the browser refused it' : undefined;
+              // A field that is gone was let in. One that did not answer has said nothing.
+              const valid = async () => await boxes.nth(i).count() === 0 || boxes.nth(i).evaluate((e: HTMLInputElement) => e.validity.valid, undefined, { timeout: 10_000 });
+              return await turnedDown(pw, got) || !await valid().catch(valid) ? got || 'the browser refused it' : undefined;
             }
             return undefined;
-          });
+          }));
           if (no) { add('rejects_real_people', form.submit, `"${value}" is refused with "${no.split('\n')[0]!.slice(0, 80)}", and a plainer value is accepted. There are people it belongs to.`, 'Accept any letters, marks, spaces, apostrophes and hyphens in a name, and leave an address to be proved by a message.', { value }); return; }
         }
-      }));
+      })));
 
       jobs.push(attempt('dates in other places', async () => {
         if (!form.date) return;
         const seen = await Promise.all(['America/Los_Angeles', 'Pacific/Auckland'].map(async (timezone) => at(async ({ pw }) => {
-          await fillForm(pw, o.seed); const entered = await form.scope(pw).locator('input[type=date]').first().inputValue({ timeout: 2_000 });
+          await fillForm(pw, o.seed); const day = form.scope(pw).locator('input[type=date]').first(); const entered = await patiently(day, (timeout) => day.inputValue({ timeout }), 2_000, { by: 'keyboard' });
           const before = await pw.evaluate(() => document.body.innerText); await submit(pw);
           return { timezone, entered, text: newLines(before, await pw.evaluate(() => document.body.innerText)) };
         }, { timezone })));
@@ -312,8 +322,8 @@ export async function use(o: UseRun): Promise<Reading> {
             for (const s of w.__afSaid) if (s.gone === undefined && !lines.includes(s.text)) s.gone = performance.now();
           }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
         }, before);
-        await (await find(pw, { name: c.name, role: c.as })).click({ timeout: 3_000 });
-        await pw.waitForTimeout(2_600);
+        await click(await find(pw, { name: c.name, role: c.as }), 3_000);
+        await pw.waitForTimeout(2_600); await settle(pw, 5_000, 250);
         const brief = pw.url() !== was ? [] : (await pw.evaluate(() => (window as unknown as { __afSaid?: { text: string; at: number; gone?: number }[] }).__afSaid ?? []).catch(() => []))
           .filter((s) => s.gone !== undefined && s.text.split(/\s+/).length >= 4 && !saysLoading(s.text)).map((s) => ({ text: s.text, ms: Math.round(s.gone! - s.at) }));
         // A page that could be scrolled, a dialog opened and closed, and a page
@@ -323,17 +333,21 @@ export async function use(o: UseRun): Promise<Reading> {
       });
       // Every way out of it, because each is its own piece of code.
       const stuck: string[] = [];
-      if (about.scrolls && r?.opens) for (const way of ['its own button', 'Escape', 'a press beside it'] as const) {
+      // One that could not be tried is said, and takes nothing from the others.
+      if (about.scrolls && r?.opens) for (const way of ['its own button', 'Escape', 'a press beside it'] as const) await attempt(`whether the page can be scrolled after what "${c.name}" opens is closed with ${way}`, async () => {
         const held = await at(async ({ pw }) => {
-          await (await find(pw, { name: c.name, role: c.as })).click({ timeout: 3_000 }); await settle(pw, 2_000, 250);
+          await click(await find(pw, { name: c.name, role: c.as }), 3_000); await settle(pw, 2_000, 250);
+          // Turns of the page and not a time, because a busy one opens late.
+          const open = async (is: (now: string) => boolean, turns: number) => { for (let n = 0; ; n++) { if (is((await look(pw)).open)) return true; if (n >= turns) return false; await pw.waitForTimeout(250); } };
+          if (!await open((now) => now !== '' && now !== r.wasOpen, 20)) throw new Error('it did not open again');
           if (way === 'Escape') await pw.keyboard.press('Escape');
           else if (way === 'a press beside it') await pw.mouse.click(4, 4);
-          else { const close = pw.getByRole('button', { name: /^(?:close|cancel|done|dismiss|not now|\u00d7|x)$/i }).filter({ visible: true }).first(); if (await close.count() === 0) return false; await close.click({ timeout: 2_000 }); }
+          else { const close = pw.getByRole('button', { name: /^(?:close|cancel|done|dismiss|not now|\u00d7|x)$/i }).filter({ visible: true }).first(); if (await close.count() === 0) return false; await click(close, 2_000); }
           await settle(pw, 2_000, 250);
-          return (await look(pw)).open === r.wasOpen && pw.url() === url && !await canScroll(pw);
+          return await open((now) => now === r.wasOpen, 6) && pw.url() === url && !await canScroll(pw);
         });
         if (held) stuck.push(way);
-      }
+      });
       // About a fifth of a second a word, and nobody reads anything in under one.
       // Gone within a few frames is a page drawing itself again, and nobody was
       // being told anything.
@@ -501,7 +515,7 @@ async function formsOf(pw: PWPage): Promise<Form[]> {
     return {
       mark: String(f.n), submit: f.submit, fields: f.fields, date: f.date, ...(f.code ? { code: f.code } : {}), length: f.length, fixed: f.fixed,
       scope: inside,
-      press: async (pw) => { await button(pw).click({ timeout: 3_000, noWaitAfter: true }); await pw.waitForLoadState('load', { timeout: 8_000 }).catch(() => undefined); },
+      press: async (pw) => { await click(button(pw), 3_000, { noWaitAfter: true }); await pw.waitForLoadState('load', { timeout: 8_000 }).catch(() => undefined); },
       enabled: async (pw) => {
         try { return await button(pw).isEnabled({ timeout: 10_000 }); } catch (e) { if (await button(pw).count() === 0) return undefined; throw e; }
       },
@@ -509,12 +523,14 @@ async function formsOf(pw: PWPage): Promise<Form[]> {
       holds: (pw) => inside(pw).locator(HELD).evaluateAll((all) => all.flatMap((e, i) => { const f = e as HTMLInputElement; return f.checkVisibility() && !f.disabled && !f.readOnly && (/^(?:checkbox|radio)$/.test(f.type) || f.value !== '') ? [i] : []; }).slice(0, 8)),
       alter: async (pw, i) => {
         const f = inside(pw).locator(HELD).nth(i);
-        const is = await f.evaluate((e: HTMLInputElement) => ({ type: e.type, value: e.value, step: Number(e.step) || 1, max: e.max ?? '', options: e.tagName === 'SELECT' ? [...(e as unknown as HTMLSelectElement).options].filter((x) => !x.disabled).map((x) => x.value) : [] }), undefined, { timeout: 2_000 });
+        // Typing and choosing are the same done twice, and nothing lies in their way.
+        const slowly = <T>(act: (timeout: number) => Promise<T>) => patiently(f, act, 2_000, { by: 'keyboard' });
+        const is = await slowly((timeout) => f.evaluate((e: HTMLInputElement) => ({ type: e.type, value: e.value, step: Number(e.step) || 1, max: e.max ?? '', options: e.tagName === 'SELECT' ? [...(e as unknown as HTMLSelectElement).options].filter((x) => !x.disabled).map((x) => x.value) : [] }), undefined, { timeout }));
         const other = is.options.find((x) => x !== is.value);
-        if (/^(?:checkbox|radio)$/.test(is.type)) await f.click({ timeout: 2_000 });
-        else if (is.type.startsWith('select')) { if (other !== undefined) await f.selectOption(other, { timeout: 2_000 }); }
-        else if (is.type === 'number') await f.fill(String(Number(is.value) + (is.max !== '' && Number(is.value) + is.step > Number(is.max) ? -is.step : is.step)), { timeout: 2_000 });
-        else await f.fill(is.type === 'email' ? `a${is.value}` : `${is.value}2`, { timeout: 2_000 });
+        if (/^(?:checkbox|radio)$/.test(is.type)) await click(f, 2_000);
+        else if (is.type.startsWith('select')) { if (other !== undefined) await slowly((timeout) => f.selectOption(other, { timeout })); }
+        else if (is.type === 'number') await slowly((timeout) => f.fill(String(Number(is.value) + (is.max !== '' && Number(is.value) + is.step > Number(is.max) ? -is.step : is.step)), { timeout }));
+        else await slowly((timeout) => f.fill(is.type === 'email' ? `a${is.value}` : `${is.value}2`, { timeout }));
       },
     };
   });
