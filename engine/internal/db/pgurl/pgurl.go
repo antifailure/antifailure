@@ -49,6 +49,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -123,6 +124,7 @@ type meta struct {
 
 // Provider is the database provider for any reachable Postgres.
 type Provider struct {
+	loginKey func() []byte
 	register func(string) bool
 	progress func(string)
 	// admin is the connection string of the host server, pointing at the
@@ -186,6 +188,7 @@ func New(ctx context.Context, opts Options) (*Provider, error) {
 		register: opts.Register, admin: admin, variable: variable, hostport: hostport,
 		seedSQL: opts.SeedSQL, maxBranches: opts.MaxBranches, clock: opts.Clock,
 	}
+	p.loginKey = sync.OnceValue(p.deriveLoginKey)
 
 	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -896,16 +899,22 @@ type row struct {
 // The query below narrows it as far as SQL can, and what is left of it, a
 // database gone between two catalog reads in one statement, is retried.
 func (p *Provider) list(ctx context.Context, prefix string) ([]row, error) {
+	var out []row
+	err := askAgainWhenDropped(func() (err error) { out, err = p.listOnce(ctx, prefix); return err })
+	return out, err
+}
+
+func askAgainWhenDropped(ask func() error) error {
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
-		out, err := p.listOnce(ctx, prefix)
+		err := ask()
 		var pgErr *pgconn.PgError
 		if !errors.As(err, &pgErr) || !droppedWhileListed(pgErr.Code) {
-			return out, err
+			return err
 		}
 		lastErr = err
 	}
-	return nil, lastErr
+	return lastErr
 }
 
 // droppedWhileListed reports whether a listing failed because a database it
@@ -928,6 +937,27 @@ func droppedWhileListed(code string) bool {
 	return code == "3D000" || code == "58P01" || code == "42704"
 }
 
+// pg_database_size is guarded, because it raises for a database this role
+// cannot connect to. One such database on the server would otherwise turn
+// every listing into an error, and the database causing it need not be
+// ours at all.
+//
+// By oid rather than by name, because the name is looked up again in the
+// current catalog, and a database dropped after this statement's snapshot
+// raised "does not exist" from the middle of the listing; the oid form of
+// has_database_privilege answers NULL instead, which the CASE treats as no.
+// And coalesced, because pg_database_size answers NULL rather than raising
+// for a database whose files are already gone, which is one being dropped
+// right now, and a NULL in an int64 was a Scan error that failed the whole
+// listing.
+const databaseRows = `
+		SELECT d.datname, d.oid, d.datistemplate AND NOT d.datallowconn,
+		       coalesce(CASE WHEN pg_catalog.has_database_privilege(d.oid, 'CONNECT')
+		            THEN pg_catalog.pg_database_size(d.oid) ELSE 0 END, 0),
+		       coalesce(pg_catalog.shobj_description(d.oid, 'pg_database'), '')
+		FROM pg_catalog.pg_database d
+		`
+
 func (p *Provider) listOnce(ctx context.Context, prefix string) ([]row, error) {
 	db, err := p.open()
 	if err != nil {
@@ -935,26 +965,7 @@ func (p *Provider) listOnce(ctx context.Context, prefix string) ([]row, error) {
 	}
 	defer func() { _ = db.Close() }()
 
-	// pg_database_size is guarded, because it raises for a database this role
-	// cannot connect to. One such database on the server would otherwise turn
-	// every listing into an error, and the database causing it need not be
-	// ours at all.
-	//
-	// By oid rather than by name, because the name is looked up again in the
-	// current catalog, and a database dropped after this statement's snapshot
-	// raised "does not exist" from the middle of the listing; the oid form of
-	// has_database_privilege answers NULL instead, which the CASE treats as no.
-	// And coalesced, because pg_database_size answers NULL rather than raising
-	// for a database whose files are already gone, which is one being dropped
-	// right now, and a NULL in an int64 was a Scan error that failed the whole
-	// listing.
-	rows, err := db.QueryContext(ctx, `
-		SELECT d.datname, d.oid, d.datistemplate AND NOT d.datallowconn,
-		       coalesce(CASE WHEN pg_catalog.has_database_privilege(d.oid, 'CONNECT')
-		            THEN pg_catalog.pg_database_size(d.oid) ELSE 0 END, 0),
-		       coalesce(pg_catalog.shobj_description(d.oid, 'pg_database'), '')
-		FROM pg_catalog.pg_database d
-		WHERE d.datname LIKE $1 || '%'`, prefix)
+	rows, err := db.QueryContext(ctx, databaseRows+`WHERE d.datname LIKE $1 || '%'`, prefix)
 	if err != nil {
 		return nil, p.wrap(err, "list the databases")
 	}
@@ -987,6 +998,13 @@ func (p *Provider) listOnce(ctx context.Context, prefix string) ([]row, error) {
 // destructive path rather than be treated as absent, because treating it as
 // absent is how a provider creates a golden over the top of somebody's data.
 func (p *Provider) lookup(ctx context.Context, name string) (row, bool, error) {
+	var r row
+	var found bool
+	err := askAgainWhenDropped(func() (err error) { r, found, err = p.lookupOnce(ctx, name); return err })
+	return r, found, err
+}
+
+func (p *Provider) lookupOnce(ctx context.Context, name string) (row, bool, error) {
 	db, err := p.open()
 	if err != nil {
 		return row{}, false, err
@@ -995,12 +1013,7 @@ func (p *Provider) lookup(ctx context.Context, name string) (row, bool, error) {
 
 	var r row
 	var comment string
-	err = db.QueryRowContext(ctx, `
-		SELECT d.datname, d.oid, d.datistemplate AND NOT d.datallowconn,
-		       CASE WHEN pg_catalog.has_database_privilege(d.datname, 'CONNECT')
-		            THEN pg_catalog.pg_database_size(d.datname) ELSE 0 END,
-		       coalesce(pg_catalog.shobj_description(d.oid, 'pg_database'), '')
-		FROM pg_catalog.pg_database d WHERE d.datname = $1`, name).Scan(&r.name, &r.oid, &r.sealed, &r.size, &comment)
+	err = db.QueryRowContext(ctx, databaseRows+`WHERE d.datname = $1`, name).Scan(&r.name, &r.oid, &r.sealed, &r.size, &comment)
 	if errors.Is(err, sql.ErrNoRows) {
 		return row{}, false, nil
 	}
@@ -1353,7 +1366,9 @@ func (p *Provider) urlFor(name string) secrets.Value {
 // nameOK is what a database name this provider creates may contain. It is
 // checked before the name reaches a statement, because a name is the one part
 // of these statements that cannot be a parameter.
-var nameOK = regexp.MustCompile(`^af_[gbc]_[a-z0-9_]{1,57}$`)
+const namePattern = `^af_[gbc]_[a-z0-9_]{1,57}$`
+
+var nameOK = regexp.MustCompile(namePattern)
 
 func checkName(name string) error {
 	if !nameOK.MatchString(name) {

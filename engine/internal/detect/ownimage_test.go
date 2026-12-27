@@ -371,8 +371,8 @@ func TestCompose_ACommandKeepsItsEnd(t *testing.T) {
 		`"sh -c \"a # b\"" # as in prod`:     `sh -c "a # b"`,
 		`'echo it''s up' # now`:              `echo it's up`,
 		`'echo it''s # up'`:                  `echo it's # up`,
-		`["serve", "a # b"] # as in prod`:    `serve a # b`,
-		`[serve, 'it''s # up']`:              `serve it''s # up`,
+		`["serve", "a # b"] # as in prod`:    `serve "a # b"`,
+		`[serve, 'it''s # up']`:              `serve "it's # up"`,
 		`serve --port 1 # as in prod`:        `serve --port 1`,
 		`serve a#b`:                          `serve a#b`,
 	} {

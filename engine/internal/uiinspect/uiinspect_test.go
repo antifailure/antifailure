@@ -57,6 +57,29 @@ func TestAnInspectionThatDidNotHappenIsNotAPass(t *testing.T) {
 	require.Empty(t, levels(&uiinspect.Report{Verdict: "skipped"}, nil, nil), "an application with no pages owes nobody an interface")
 }
 
+func TestAMissingHomePageIsAWarningWithAReasonAndALimitWithout(t *testing.T) {
+	r := &uiinspect.Report{Verdict: "skipped", HomeMissing: 404}
+	r.HomeUnknown("this change deletes templates/home.html")
+	require.Equal(t, map[string]report.Level{"ui.home_missing /": report.LevelWarn}, levels(r, nil, nil))
+	require.Equal(t, `"/" answers 404, and this change deletes templates/home.html. Nobody could tell whether there was a page before.`, r.Findings[0].Detail)
+	require.Empty(t, r.Missing)
+
+	with := &uiinspect.Report{Verdict: "fail", HomeMissing: 410, Findings: []uiinspect.Finding{finding("text_clipped", "defect", "/admin")}}
+	with.HomeUnknown("the change could not be read")
+	require.Len(t, with.Findings, 2)
+	require.Equal(t, "home_missing", with.Findings[0].Kind)
+
+	quiet := &uiinspect.Report{Verdict: "skipped", HomeMissing: 404}
+	quiet.HomeUnknown("")
+	require.Empty(t, levels(quiet, nil, nil))
+	require.Equal(t, []string{`"/" answers 404, and no page was looked for there.`}, quiet.Missing)
+
+	there := &uiinspect.Report{Verdict: "pass"}
+	there.HomeUnknown("this change deletes templates/home.html")
+	require.Empty(t, there.Findings, "nothing is missing")
+	require.Empty(t, there.Missing)
+}
+
 func TestAnAcceptedFindingIsQuietAndCounted(t *testing.T) {
 	r := &uiinspect.Report{Verdict: "fail", Findings: []uiinspect.Finding{finding("text_clipped", "defect", "/a"), finding("text_clipped", "defect", "/b")}}
 	cfg := &schema.UI{Ignore: []schema.UIIgnore{{Kind: "text_clipped", Path: "/a", Reason: "a marquee"}}}

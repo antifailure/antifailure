@@ -105,8 +105,8 @@ func TestGoldenIDsFromThisHelperDoNotCollideWithinASecond(t *testing.T) {
 	second := provider.NewGoldenVersionID(at, "masking-test")
 	require.Equal(t, first, second,
 		"the collision this test exists for is supposed to be reproducible")
-	require.Equal(t, "gv_20260829012258000000_masking-", first,
-		"the id in the CI failure, with the microseconds this now carries")
+	require.Equal(t, "gv_20260829012258000000_b606fea3", first,
+		"the id in the CI failure, with the microseconds and the hash of the label this now carries")
 
 	// What it does now.
 	seen := map[string]bool{}
