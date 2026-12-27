@@ -184,3 +184,13 @@ func TestCheckResultsOf_CarriesTheCacheNote(t *testing.T) {
 	require.Equal(t, "ignored", got[0].CacheNote)
 	require.Empty(t, got[1].CacheNote)
 }
+
+func TestPgurlAgentCheckRequiresLogin(t *testing.T) {
+	o := orchestrator(t, &schema.Database{Provider: schema.DBPgURL}, map[string]string{})
+	o.opts.Manifest.Checks = []schema.Check{{Name: "permissions", Service: "web", Command: "true"}}
+	results, err := o.RunChecks(t.Context(), nil)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Equal(t, check.VerdictBlocked, results[0].Verdict)
+	require.Contains(t, results[0].Detail, "cannot verify the pgurl login")
+}

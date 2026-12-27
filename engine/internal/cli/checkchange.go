@@ -651,7 +651,14 @@ func runPhases(
 	// run on the host and the report is written with nothing to tear down. Set
 	// before finish, so the teardown it would otherwise run is a no op. A change
 	// that calls for nothing in the application is the same.
-	if m.ChecksOnly() || !plan.copyNeeded() {
+	// A pgurl service check inherits the running container's login. Even a
+	// single named check must go through Up so an older copy is refused
+	// before any project command runs with its old credentials.
+	pgurl := m.Database != nil && m.Database.Provider == schema.DBPgURL
+	serviceCheck := pgurl && slices.ContainsFunc(m.Checks, func(c schema.Check) bool {
+		return c.Service != "" && (plan.Checks == nil || slices.Contains(plan.Checks, c.Name))
+	})
+	if m.ChecksOnly() || (!plan.copyNeeded() && !serviceCheck) {
 		tornDown = true
 		runChecks()
 		finish()
@@ -688,7 +695,7 @@ func runPhases(
 	// which keeps the database and every service whose code is the same, and
 	// replaces the ones that changed. Without it the answer would be about the
 	// code as it was when somebody last ran af up.
-	if !wasUp || whole || opts.fresh {
+	if !wasUp || whole || opts.fresh || pgurl {
 		switch {
 		case opts.throwaway:
 			e.Out.Section("Bringing up " + o.EnvID())
@@ -732,7 +739,7 @@ func runPhases(
 		}
 	}
 	log := copyLog{changeReader: o, o: o}
-	if wasUp && whole {
+	if wasUp && (whole || pgurl) {
 		// Up names the masked copy it would branch today. This database can have been
 		// branched earlier, and the base version has to be given the same one.
 		is, err := o.RunningCopy(ctx)

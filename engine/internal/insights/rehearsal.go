@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 )
@@ -506,6 +507,10 @@ func (a *SQLApplier) applyWatched(
 			}
 			if err != nil {
 				tx.rollback(ctx)
+				var pgErr *pgconn.PgError
+				if url.Source() == "pgurl" && errors.As(err, &pgErr) && pgErr.Code == "42501" && strings.HasPrefix(pgErr.Message, "must be owner of extension ") {
+					return out, i, declined("Not checked: this migration changes an extension, and the login of a copy may not do that")
+				}
 				return out, i, fmt.Errorf("%s statement %d: %w", m.Name, st.Index, err)
 			}
 		}

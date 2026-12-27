@@ -808,6 +808,7 @@ af golden refresh
 | Flag | Default | What it does |
 | --- | --- | --- |
 | `--branch` | - | Git branch to use (default: the current branch). |
+| `--json` | `false` | Print the refresh result as JSON. |
 
 ### `af golden verify`
 
