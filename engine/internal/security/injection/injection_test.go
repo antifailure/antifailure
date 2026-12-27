@@ -131,7 +131,7 @@ func TestProbe_APageTooSlowToJudgeIsNamed(t *testing.T) {
 				require.NoError(t, err)
 				return
 			}
-			require.ErrorContains(t, err, `could not test /slow parameter "q"`)
+			require.ErrorContains(t, err, `could not test GET /slow parameter "q"`)
 		})
 	}
 }
@@ -319,6 +319,7 @@ func newTestFamily() *family {
 		maxBody:      64 << 10,
 		retryUnit:    10 * time.Millisecond,
 		maxRetryWait: 50 * time.Millisecond,
+		lookAgainFor: 10 * time.Second,
 	}
 }
 
@@ -1011,22 +1012,29 @@ func TestProbe_AFirewallThatRefusesEveryAttackIsNamed(t *testing.T) {
 
 // The run has a deadline, and one slow page must not use it up.
 func TestProbe_ASlowPageIsLeftEarlyAndNamed(t *testing.T) {
+	// again is how many more a second look may send.
 	for name, tc := range map[string]struct {
-		wait time.Duration
-		most int
+		wait        time.Duration
+		most, again int
 	}{
-		"a bit slower than a sleep": {70 * time.Millisecond, 27},
-		"much slower":               {200 * time.Millisecond, 3},
+		"a bit slower than a sleep":     {70 * time.Millisecond, 27, 0},
+		"a bit slower, looked at again": {70 * time.Millisecond, 27, 5},
+		"much slower":                   {200 * time.Millisecond, 3, 0},
+		"much slower, looked at again":  {200 * time.Millisecond, 3, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var asked atomic.Int32
-			_, err := probeOnce(t, hastyFamily(), http.MethodGet, allFail(), func(http.ResponseWriter, *http.Request) {
+			f := hastyFamily()
+			if !strings.Contains(name, "again") {
+				f.lookAgainFor = 0
+			}
+			_, err := probeOnce(t, f, http.MethodGet, allFail(), func(http.ResponseWriter, *http.Request) {
 				asked.Add(1)
 				time.Sleep(tc.wait)
 			})
-			require.ErrorContains(t, err, `could not test / parameter "q"`)
+			require.ErrorContains(t, err, `could not test GET / parameter "q"`)
 			t.Logf("%d requests", asked.Load())
-			require.LessOrEqual(t, int(asked.Load()), tc.most)
+			require.LessOrEqual(t, int(asked.Load()), tc.most+tc.again)
 		})
 	}
 	t.Run("no answer in time", func(t *testing.T) {
@@ -1037,7 +1045,7 @@ func TestProbe_ASlowPageIsLeftEarlyAndNamed(t *testing.T) {
 			asked.Add(1)
 			time.Sleep(300 * time.Millisecond)
 		})
-		require.ErrorContains(t, err, `could not test / parameter "q"`)
+		require.ErrorContains(t, err, `could not test GET / parameter "q"`)
 		require.LessOrEqual(t, int(asked.Load()), 3)
 	})
 	t.Run("a page slow three times in all", func(t *testing.T) {

@@ -199,6 +199,12 @@ func found(t *testing.T, base string, routes []security.Route, pol report.Policy
 // foundOrUnjudged also returns the addresses that the prober said it could not test.
 func foundOrUnjudged(t *testing.T, base string, routes []security.Route, pol report.Policy) (map[string]string, map[string]bool) {
 	t.Helper()
+	return foundWithSleep(t, base, routes, pol, newTestFamily().sleep)
+}
+
+// foundWithSleep is foundOrUnjudged with a sleep of its own.
+func foundWithSleep(t *testing.T, base string, routes []security.Route, pol report.Policy, sleep time.Duration) (map[string]string, map[string]bool) {
+	t.Helper()
 	type result struct {
 		path     string
 		findings []report.Finding
@@ -208,12 +214,12 @@ func foundOrUnjudged(t *testing.T, base string, routes []security.Route, pol rep
 	for _, route := range routes {
 		go func() {
 			f := newTestFamily()
-			f.client = &http.Client{Timeout: 30 * time.Second}
+			f.sleep, f.client = sleep, &http.Client{Timeout: 30 * time.Second}
 			findings, err := f.Probe(context.Background(), inputWithRoutes(base, []security.Route{route}, pol))
 			if err != nil {
 				t.Log(err)
 			}
-			results <- result{route.Path, findings, err != nil && strings.Contains(err.Error(), "could not test "+route.Path+" ")}
+			results <- result{route.Path, findings, err != nil && strings.Contains(err.Error(), "could not test "+methodOf(route)+" "+route.Path+" ")}
 		}()
 	}
 	out, unjudged := map[string]string{}, map[string]bool{}
@@ -397,7 +403,7 @@ func TestPostgres_AnUnsafePageThatDeletesKeepsItsRecords(t *testing.T) {
 
 // A page that excludes the value acts on every other record. It is slow in an
 // uneven way, so the first proofs cannot tell and the prober goes on to the rest
-// of its values. None of them may do more than harmless words do.
+// of its values, and then looks at the page a second time. None of them may do more than harmless words do.
 func TestPostgres_AnUnsafePageThatExcludesAValueKeepsItsRecords(t *testing.T) {
 	const slept = `sql: at / parameter "q": an injected sleep moved the response time, so the value ran as SQL`
 	ctx := context.Background()
@@ -459,7 +465,7 @@ func TestPostgres_AnUnsafePageThatExcludesAValueKeepsItsRecords(t *testing.T) {
 					require.Equal(t, records(harmless), records(probed), "after harmless words, and after the prober")
 					require.Equal(t, kept, before == records(probed), "the records are as before")
 					_, last := seen.Load("ctid\",(select 1 from pg_sleep(0.4)),\"ctid")
-					if proof == "" && last {
+					if last {
 						return
 					}
 					require.Less(t, tries, 4, "the last SQL value was never sent")

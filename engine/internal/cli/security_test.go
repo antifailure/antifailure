@@ -809,7 +809,7 @@ func TestSecurityFindings_AnUnjudgedPageIsNeverReadyToMerge(t *testing.T) {
 				return
 			}
 			require.Len(t, run.Notes, 1)
-			require.Contains(t, run.Notes[0], `could not test /search parameter "q"`)
+			require.Contains(t, run.Notes[0], `could not test GET /search parameter "q"`)
 			require.Contains(t, text, "Could not tell if this is ready to merge")
 			require.NotContains(t, text, "Ready to merge")
 		})

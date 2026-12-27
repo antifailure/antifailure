@@ -315,6 +315,8 @@ type family struct {
 	// a test shrinks the unit so honouring a limiter costs milliseconds.
 	retryUnit    time.Duration
 	maxRetryWait time.Duration
+	// lookAgainFor is the time in which second looks may start, all of them together.
+	lookAgainFor time.Duration
 }
 
 // maxRateLimitRetries is how many times one request is retried after the
@@ -344,6 +346,8 @@ func New() security.Family {
 		maxBody:      64 << 10,
 		retryUnit:    time.Second,
 		maxRetryWait: 10 * time.Second,
+		// One proof of an uneven page takes about half a minute.
+		lookAgainFor: 2 * time.Minute,
 	}
 }
 
@@ -401,9 +405,20 @@ func (f *family) Probe(ctx context.Context, in security.Input) ([]report.Finding
 	// reached a query, whatever became of the harmless ones.
 	attacked, answered := false, false
 	plainAnswered := false
-	// unclear holds each address and parameter that was too slow to judge, or gave
-	// no answer, for a class that was not proven there another way.
+	// unclear holds each method, address and parameter that was too slow to judge, or
+	// gave no answer, for a class that was not proven there another way. A flaw proven
+	// for the GET of an address says nothing about its POST.
 	unclear := map[string]bool{}
+	// measured holds the times of the last proof that ended there for that reason.
+	measured := map[string]string{}
+	// secondLooks repeat, once each, the proofs that slow or uneven answers ended. A machine
+	// is often busy for a moment only. They come after everything else, so that one
+	// restless page does not use up the time of the other addresses. A second look can
+	// prove a class and never clear it: a page that slept once and answers from a cache
+	// after that looks quick now, and stays named as not tested.
+	var secondLooks []func()
+	var lookingSince time.Time
+	spent := func() bool { return time.Since(lookingSince) >= f.lookAgainFor }
 
 fuzz:
 	for _, route := range routes {
@@ -436,6 +451,35 @@ fuzz:
 			}
 			shown := map[report.PolicyKey]bool{}
 			unsure := map[report.PolicyKey]bool{}
+			var unjudged []vector // proofs by time that slow or uneven answers ended
+			where := fmt.Sprintf("%s %s parameter %q", methodOf(route), route.Path, param)
+			times := func(err error) {
+				if uneven := (*unevenError)(nil); errors.As(err, &uneven) {
+					measured[where] = uneven.Error()
+				}
+			}
+			record := func(v vector, effect string) {
+				shown[v.class] = true
+				if delete(unsure, v.class); len(unsure) == 0 {
+					delete(unclear, where)
+				}
+				k := key{ref: route.Path, class: v.class}
+				fnd, exists := proven[k]
+				if !exists {
+					fnd = &report.Finding{
+						Rule:   string(v.class),
+						Level:  in.Policy.Level(v.class),
+						Title:  titleFor(v.class),
+						Detail: fmt.Sprintf("at %s parameter %q: %s", route.Path, param, effect),
+						Fix:    fixFor(v.class),
+						Count:  0,
+						Where:  route.Path,
+					}
+					proven[k] = fnd
+					order = append(order, k)
+				}
+				fnd.Count++
+			}
 			for _, v := range catalog {
 				if in.Policy.Level(v.class) == report.LevelIgnore || !v.fits(route.Method) {
 					continue
@@ -465,31 +509,36 @@ fuzz:
 				}
 				if err != nil && !errors.Is(err, errRateLimited) {
 					unsure[v.class] = true
-					unclear[fmt.Sprintf("%s parameter %q", route.Path, param)] = true
+					unclear[where] = true
+					times(err)
+					if v.timed && errors.Is(err, errTooSlow) {
+						unjudged = append(unjudged, v)
+					}
 				}
 				if err != nil || !ok {
 					continue
 				}
-				shown[v.class] = true
-				if delete(unsure, v.class); len(unsure) == 0 {
-					delete(unclear, fmt.Sprintf("%s parameter %q", route.Path, param))
-				}
-				k := key{ref: route.Path, class: v.class}
-				fnd, exists := proven[k]
-				if !exists {
-					fnd = &report.Finding{
-						Rule:   string(v.class),
-						Level:  in.Policy.Level(v.class),
-						Title:  titleFor(v.class),
-						Detail: fmt.Sprintf("at %s parameter %q: %s", route.Path, param, effect),
-						Fix:    fixFor(v.class),
-						Count:  0,
-						Where:  route.Path,
+				record(v, effect)
+			}
+			if len(unjudged) > 0 {
+				secondLooks = append(secondLooks, func() {
+					for _, v := range unjudged {
+						if ctx.Err() != nil || spent() {
+							return
+						}
+						if shown[v.class] {
+							continue
+						}
+						ok, effect, err := v.prove(ask)
+						times(err)
+						if errors.Is(err, errAlwaysSlow) {
+							return
+						}
+						if err == nil && ok {
+							record(v, effect)
+						}
 					}
-					proven[k] = fnd
-					order = append(order, k)
-				}
-				fnd.Count++
+				})
 			}
 			// One more request, only while nothing else shows that a value was dealt
 			// with. An application can act on a number it accepts, so the number goes
@@ -501,6 +550,11 @@ fuzz:
 		}
 	}
 
+	lookingSince = time.Now()
+	for _, look := range secondLooks {
+		look()
+	}
+
 	incomplete := incompleteness(planned, compared, limited, ctx.Err())
 	if len(unclear) > 0 {
 		names := slices.Sorted(maps.Keys(unclear))
@@ -508,8 +562,14 @@ fuzz:
 		if len(names) > 5 {
 			names, more = names[:5], fmt.Sprintf(" and %d more", len(names)-5)
 		}
+		said := ""
+		for _, name := range names {
+			if measured[name] != "" {
+				said += ". At " + name + " " + measured[name]
+			}
+		}
 		slow := fmt.Errorf("the injection prober could not test %s%s: the answers were too slow or too uneven to judge, "+
-			"or did not come, so injection there is not ruled out", strings.Join(names, ", "), more)
+			"or did not come, so injection there is not ruled out%s", strings.Join(names, ", "), more, said)
 		if incomplete != nil {
 			slow = fmt.Errorf("%w; %w", incomplete, slow)
 		}
@@ -560,6 +620,14 @@ func incompleteness(planned, compared, limited int, stopped error) error {
 		compared-limited, planned, strings.Join(parts, ", and "))
 }
 
+// methodOf is the method that a route is asked with.
+func methodOf(route security.Route) string {
+	if route.Method == "" {
+		return http.MethodGet
+	}
+	return route.Method
+}
+
 // send issues one request with the parameter set to a value and returns the
 // bounded response.
 //
@@ -573,10 +641,7 @@ func incompleteness(planned, compared, limited int, stopped error) error {
 // final attempt is timed, so a wait never reaches the latency oracles. The body is read up to maxBody so a large response never
 // sits in memory, and neither the value nor the body ever reaches a finding.
 func (f *family) send(ctx context.Context, route security.Route, base, param, value string) (Response, error) {
-	method := route.Method
-	if method == "" {
-		method = http.MethodGet
-	}
+	method := methodOf(route)
 	target, err := url.Parse(base + route.Path)
 	if err != nil {
 		return Response{}, err
