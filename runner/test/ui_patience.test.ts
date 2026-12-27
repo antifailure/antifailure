@@ -21,6 +21,13 @@ const COVER = '<div style="position:fixed;inset:0;background:#fff"></div>';
  *  listed and before anybody waits for it. */
 const marked = (js: string) => `<script>let once=true;new MutationObserver(()=>{if(once){once=false;setTimeout(()=>{${js}},0)}}).observe(b,{attributes:true,attributeFilter:['data-af-at']})</script>`;
 const busy = (ms: number) => `const t=Date.now();while(Date.now()-t<${ms});`;
+/** heldUp makes a page busy and presses in the same breath. The browser takes the two in
+ *  this order, so the page is busy when the press comes, however slow the machine is. A
+ *  timer in the page could be over by then, and then the press simply worked. */
+function heldUp<T>(pw: Page, ms: number, press: () => Promise<T>): Promise<T> {
+  void pw.evaluate((ms) => { const t = Date.now(); while (Date.now() - t < ms); }, ms).catch(() => undefined);
+  return press();
+}
 const PRESSED = `<script>let n=0;b.onclick=()=>{fetch('/pressed');o.textContent='Saved '+(++n)}</script>`;
 
 /** acts counts how often a control is tried when its first time ran out. */
@@ -71,28 +78,35 @@ test('what Playwright found something in front of is not tried for longer', asyn
 });
 
 // Thirty controls that never stand still took the long time each, which is minutes.
+// They get the product's own time here: in 3.5 s a slow machine may not have looked often
+// enough to see that one moves, and then it rightly says that its time ran out.
 test('after two controls that never stand still the others on that page get the short time', { timeout: 120_000 }, async () => {
   const MOVING = '<style>@keyframes m{from{margin-left:0}to{margin-left:90px}}#b{animation:m .3s infinite alternate linear}</style>';
   const c = await browser.newContext(); const pw = await c.newPage();
-  const tries = async (path: string, body: string, first = '') => {
-    await c.unrouteAll(); await c.route('http://shop.test/**', (r) => r.fulfill({ contentType: 'text/html', body: html(body) })); await pw.goto(`http://shop.test${path}`); await pw.evaluate((js) => { setTimeout(js, 0); }, first);
-    let n = 0; let e: unknown; await patiently(pw.locator('#b'), (timeout) => { n++; return pw.locator('#b').click({ timeout, trial: true }); }, 700, { until: Date.now() + 3_500 }).catch((x: unknown) => { e = x; });
+  const tries = async (path: string, body: string, busyMs = 0) => {
+    await c.unrouteAll(); await c.route('http://shop.test/**', (r) => r.fulfill({ contentType: 'text/html', body: html(body) })); await pw.goto(`http://shop.test${path}`);
+    let n = 0; let e: unknown; const press = (timeout: number) => pw.locator('#b').click({ timeout, trial: true });
+    await patiently(pw.locator('#b'), (timeout) => (++n === 1 && busyMs > 0 ? heldUp(pw, busyMs, () => press(timeout)) : press(timeout)), 700).catch((x: unknown) => { e = x; });
     return [n, e !== undefined, ranOut(e)];
   };
   try {
     const all = []; for (const path of ['/a', '/a?page=2', '/a', '/b']) all.push(await tries(path, MOVING + SAVE));
     assert.deepEqual(all, [[2, true, false], [2, true, false], [1, true, false], [2, true, false]], 'and it is the page that moves, not a machine that is slow');
     // One that is only busy is still given its time where others moved.
-    assert.deepEqual(await tries('/a', SAVE, busy(1_500)), [2, false, false]);
+    assert.deepEqual(await tries('/a', SAVE, 1_500), [2, false, false]);
   } finally { await c.close(); }
 });
 
 test('time that ran out is told from something that is in the way', { timeout: 60_000 }, async () => {
   const pw = await (await browser.newContext()).newPage();
-  const how = async (body: string, ms = 1_500) => { await pw.setContent(html(body)); let e: unknown; await patiently(pw.locator('#b'), (timeout) => pw.locator('#b').click({ timeout, trial: true }), 300, { until: Date.now() + ms }).catch((x: unknown) => { e = x; }); return [e !== undefined, ranOut(e)]; };
+  const how = async (body: string, ms = 1_500, busyMs = 0) => {
+    await pw.setContent(html(body)); let n = 0; let e: unknown; const press = (timeout: number) => pw.locator('#b').click({ timeout, trial: true });
+    await patiently(pw.locator('#b'), (timeout) => (++n === 1 && busyMs > 0 ? heldUp(pw, busyMs, () => press(timeout)) : press(timeout)), 300, { until: Date.now() + ms }).catch((x: unknown) => { e = x; });
+    return [e !== undefined, ranOut(e)];
+  };
   try {
     for (const ms of [1_500, 0]) assert.deepEqual(await how(SAVE + COVER, ms), [true, false], 'covered');
-    assert.deepEqual(await how(`${SAVE}<script>setTimeout(()=>{${busy(4_000)}},0)</script>`), [true, true], 'busy to the end');
+    assert.deepEqual(await how(SAVE, 1_500, 4_000), [true, true], 'busy to the end');
     assert.equal(ranOut(new Error('Input of type "date" cannot be filled')), false);
   } finally { await pw.context().close(); }
 });

@@ -257,3 +257,26 @@ func TestOnlyAProvenIdenticalTreeLetsADefectOff(t *testing.T) {
 	blocked := &uiinspect.Report{Verdict: "blocked", NoChange: true}
 	require.Equal(t, map[string]report.Level{"ui.unverified ": report.LevelFail}, levels(blocked, nil, nil), "nobody looked, which an empty change does not excuse")
 }
+
+// The database that was stopped for the check could not be started again, so the
+// inspection ended there. The text it had seen break before that is still broken.
+func TestAnInspectionThatStoppedKeepsWhatItHadFound(t *testing.T) {
+	larger := uiinspect.Finding{Kind: "text_breaks_when_larger", Severity: "advice", URL: "/orders", Detail: "Two lines overlap."}
+	stopped := &uiinspect.Report{Verdict: "blocked", Detail: "The inspection stopped: no database.", Findings: []uiinspect.Finding{larger}}
+	got := uiinspect.Findings(stopped, nil, report.Configure(nil))
+	require.Len(t, got, 2)
+	require.Equal(t, uiinspect.RuleUnverified, got[0].Rule, "why it stopped comes first")
+	require.Equal(t, report.LevelFail, got[0].Level)
+	require.Equal(t, "The inspection of the interface did not finish", got[0].Title)
+	require.Equal(t, "The inspection stopped: no database.", got[0].Detail)
+	require.Equal(t, "ui.text_breaks_when_larger", got[1].Rule)
+	require.Equal(t, "/orders", got[1].Where)
+	require.Equal(t, report.LevelWarn, got[1].Level)
+
+	accepted := uiinspect.Findings(stopped, &schema.UI{Ignore: []schema.UIIgnore{{Kind: "text_breaks_when_larger"}}}, report.Configure(nil))
+	require.Len(t, accepted, 1, "what the project accepted stays accepted")
+
+	nothing := uiinspect.Findings(&uiinspect.Report{Verdict: "blocked"}, nil, report.Configure(nil))
+	require.Len(t, nothing, 1)
+	require.Equal(t, "The interface was not inspected", nothing[0].Title)
+}

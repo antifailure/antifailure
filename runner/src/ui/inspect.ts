@@ -358,11 +358,14 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     // Last, because an application that does not survive it would fail every
     // check that came after for a reason that is not theirs.
     files.dataEnds();
-    if (doc.outage) { const seen = await duringOutage({ outage: outageOver(doc.outage), open: laptop, states: chosen, seed: doc.seed, readText: (pw) => probe(pw, { touch: false }) }); add(seen, { condition: 'database_down', path: [] }); blocked = seen.unjudged; }
+    let noData = false;
+    if (doc.outage) { const seen = await duringOutage({ outage: outageOver(doc.outage), open: laptop, states: chosen, seed: doc.seed, readText: (pw) => probe(pw, { touch: false }) }); add(seen, { condition: 'database_down', path: [] }); blocked = seen.unjudged; noData = seen.stillGone !== undefined; }
     else missing.push('The real database was not stopped, because this runtime does not offer it. Requests were failed in the browser instead.');
     ahead.delete('what people see while the database is stopped');
     // The very last, because it ends the session.
-    for (const exit of [...new Map((map.exits ?? []).map((e) => [template(e.state.url), e])).values()].slice(0, 3)) add(await signOutHolds({ open: laptop, ...exit, seed: doc.seed }), { viewport: LAPTOP.name, path: steps(exit.state) });
+    const exits = [...new Map((map.exits ?? []).map((e) => [template(e.state.url), e])).values()].slice(0, 3);
+    if (noData && exits.length > 0) missing.push('Did not check signing out, because the database could not be started again.');
+    else for (const exit of exits) add(await signOutHolds({ open: laptop, ...exit, seed: doc.seed }), { viewport: LAPTOP.name, path: steps(exit.state) });
     ahead.delete('signing out');
   };
   // Enforced here and not in any page: whatever a page, a server or the browser

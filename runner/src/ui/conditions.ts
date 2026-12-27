@@ -35,6 +35,12 @@ export interface ActionState {
 
 const MUTATING = /^(?:POST|PUT|PATCH|DELETE)$/;
 
+/** almostEmpty is a page with next to nothing on it, beside what it shows when all is well. */
+const almostEmpty = (now: PageState, healthy: PageState): boolean => {
+  const n = now.text.trim().length;
+  return n < 40 && n * 5 < healthy.text.trim().length;
+};
+
 /** judgeUnderFailure gives one cause one finding: the most specific that holds. */
 export function judgeUnderFailure(healthy: PageState, act: ActionState, what: string): UIObservation[] {
   if (act.failed.length === 0) return [];
@@ -61,10 +67,13 @@ export function judgeUnderFailure(healthy: PageState, act: ActionState, what: st
   // it is by the reading that finds it, and not a second time as silence.
   const told = saysFailure(act.name ? appeared : text) || rawErrorIn(text) !== undefined;
 
+  // A form that was not there before, such as the one to sign in, is a page of its
+  // own, however few words it has.
+  const asks = Object.keys(after.fields).some((name) => !(name in healthy.fields));
   // One word and a mark is a page that is loading, and that is not an empty one.
   // How long it may go on is judged below. "Server Error (500)" is short as well,
   // and it does say what happened.
-  if (!told && text.length < 40 && text.length * 5 < healthy.text.trim().length && !loading) {
+  if (!told && !asks && almostEmpty(after, healthy) && !loading) {
     add('blank_page', `${said} while ${what} left the page almost empty: ${text.length} characters where there are ${healthy.text.trim().length} when it works.`, 'Catch the failure at the page level and say what happened.');
   } else if (act.name && !told && first && MUTATING.test(first.method) && saysSuccess(appeared)) {
     add('false_success', `${said} said "${line(appeared, saysSuccess)}" when ${request} had failed because ${what}. The person leaves believing it worked.`, 'Check the response before saying it worked.');
@@ -259,15 +268,18 @@ export interface ConditionRun {
   readonly readText?: (pw: PWPage) => Promise<Reading>;
 }
 
-/** loaded looks again at a page that only says it is loading, until it says
- *  something else or its time is over. On a slow machine the message about a
- *  failure comes after the word Loading, and that word was once taken for all
- *  the page had to say. */
-async function loaded(pw: PWPage, first: PageState, patienceMs = 9_000): Promise<PageState> {
+/** loaded looks again at a page that only says it is loading, or that has next to
+ *  nothing on it, until it shows something else or its time is over. On a slow
+ *  machine the message about a failure comes after the word Loading, and that word
+ *  was once taken for all the page had to say. A page on its way to another
+ *  address, such as the one to sign in, is empty for a moment in between. */
+export async function loaded(pw: PWPage, first: PageState, healthy: PageState, patienceMs = 9_000): Promise<PageState> {
   let state = first;
-  for (const until = Date.now() + patienceMs; Date.now() < until && (state.busy || saysLoading(state.text) || /^(?:loading|fetching|searching)\b/im.test(state.text));) {
+  for (const until = Date.now() + patienceMs; Date.now() < until && (state.busy || saysLoading(state.text) || /^(?:loading|fetching|searching)\b/im.test(state.text) || almostEmpty(state, healthy));) {
     await pw.waitForTimeout(300); state = await readState(pw);
   }
+  // What came may still be coming, one part after the other.
+  if (state !== first) { await settle(pw, 1_500); state = await readState(pw); }
   return state;
 }
 
@@ -308,7 +320,7 @@ export async function runCondition(o: ConditionRun): Promise<Reading> {
     if (hung) await p.pw.waitForTimeout(10_500);
     let after = await readState(p.pw);
     // Only a page that still looks busy earns the longer wait, and ends it itself.
-    if (!hung) after = await loaded(p.pw, after);
+    if (!hung) after = await loaded(p.pw, after, healthy.state);
     observations.push(...judgeUnderFailure(healthy.state, { before: healthy.state, after, failed: broke.calls, hung }, what));
     if (!hung) await leaks(p.pw);
     await broke.lift();
@@ -341,7 +353,7 @@ export async function runCondition(o: ConditionRun): Promise<Reading> {
       if (broke.calls.length === 0) { missing.push(`Pressing "${c.name}" on ${o.url} made no request to fail, so it was not judged while ${what}.`); return; }
       await p.pw.waitForTimeout(hung ? 11_300 : 800);
       let after = await readState(p.pw);
-      if (!hung) after = await loaded(p.pw, after);
+      if (!hung) after = await loaded(p.pw, after, before);
       observations.push(...judgeUnderFailure(before, { name: c.name, before, after, failed: broke.calls, hung }, what));
       if (!hung) await leaks(p.pw);
     } catch (err) {

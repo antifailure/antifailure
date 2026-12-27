@@ -283,24 +283,32 @@ func reaches(changed []string, f Finding) bool {
 
 // Findings gives every finding its level. A nil report is an inspection that
 // never came back, which is reported and never read as a clean one.
+//
+// An inspection that stopped keeps what it had found by then.
 func Findings(r *Report, cfg *schema.UI, policy report.Policy) []report.Finding {
+	var out []report.Finding
 	if r == nil || r.Verdict == "blocked" {
-		detail := "The runner returned no inspection of the interface."
+		title, detail := "The interface was not inspected", "The runner returned no inspection of the interface."
 		if r != nil {
 			detail = r.Detail
+			if len(r.Findings) > 0 {
+				title = "The inspection of the interface did not finish"
+			}
 		}
-		return keep(report.Finding{
+		out = keep(report.Finding{
 			FromPage: true, Rule: RuleUnverified, Level: policy.Unevaluated,
-			Title: "The interface was not inspected", Detail: detail,
+			Title: title, Detail: detail,
 			Fix: "Run af test --headed to watch where it stops.", Count: 1,
 		})
+		if r == nil {
+			return out
+		}
 	}
 	var rules []schema.UIIgnore
 	if cfg != nil {
 		rules = cfg.Ignore
 	}
 	kept, _ := Ignored(r.Findings, rules)
-	var out []report.Finding
 	for _, f := range kept {
 		level := policy.UI
 		if level == report.LevelFail && (f.Severity != "defect" || r.NoChange || !reaches(r.Changed, f)) {
