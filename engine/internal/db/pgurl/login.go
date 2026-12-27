@@ -87,7 +87,7 @@ func (p *Provider) giveLogin(ctx context.Context, name string) error {
 	if err := p.closeMaintenance(ctx); err != nil {
 		return err
 	}
-	if err := p.makeRole(ctx, name); err != nil {
+	if err := askAgain(changedMeanwhile, func() error { return p.makeRole(ctx, name) }); err != nil {
 		return p.wrap(err, "make a login for "+name)
 	}
 	db, err := p.openAt(p.urlFor(name))
@@ -345,8 +345,13 @@ func texts(ctx context.Context, q querier, query string, args ...any) ([]string,
 }
 
 // dropRole removes a copy's login. It is stopped first, so that it opens
-// nothing while its database goes.
+// nothing while its database goes. Another run may remove it at the same time,
+// and a login that is gone is what this is for.
 func (p *Provider) dropRole(ctx context.Context, name string) error {
+	return askAgain(changedMeanwhile, func() error { return p.dropRoleOnce(ctx, name) })
+}
+
+func (p *Provider) dropRoleOnce(ctx context.Context, name string) error {
 	db, err := p.open()
 	if err != nil {
 		return err
@@ -366,8 +371,13 @@ func (p *Provider) dropRole(ctx context.Context, name string) error {
 	return nil
 }
 
-// stopRole keeps a copy's login from opening new sessions.
+// stopRole keeps a copy's login from opening new sessions. One that another
+// run removed at the same time opens none.
 func (p *Provider) stopRole(ctx context.Context, name string) error {
+	return askAgain(changedMeanwhile, func() error { return p.stopRoleOnce(ctx, name) })
+}
+
+func (p *Provider) stopRoleOnce(ctx context.Context, name string) error {
 	db, err := p.open()
 	if err != nil {
 		return err
@@ -499,14 +509,15 @@ func (p *Provider) closeOlder(ctx context.Context) error {
 		if checkName(name) != nil {
 			continue
 		}
-		r, found, err := p.lookup(ctx, name)
-		if err != nil {
-			return err
-		}
-		if !found || r.meta.Antifailure != marker {
-			continue
-		}
-		if err := p.closeToOthers(ctx, name); err != nil && !strings.Contains(err.Error(), "does not exist") {
+		err := askAgain(changedMeanwhile, func() error {
+			r, found, err := p.lookup(ctx, name)
+			if err != nil || !found || r.meta.Antifailure != marker {
+				return err
+			}
+			return p.closeToOthers(ctx, name)
+		})
+		// No rows: it was closed, and then another run removed it.
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 	}
