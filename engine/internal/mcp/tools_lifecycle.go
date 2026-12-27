@@ -734,7 +734,10 @@ func environmentSummary(res *env.Result, native string) string {
 	if len(res.Phases) > 0 {
 		fmt.Fprintf(&b, "Time: %s. ", slowestPhases(res.Phases, phaseSummaryCount))
 	}
-	if res.Golden != "" {
+	switch {
+	case res.EmptySource:
+		b.WriteString(noProductionData + " ")
+	case res.Golden != "":
 		b.WriteString("The database was made from your safe database copy. ")
 	}
 	for _, d := range res.Degraded {

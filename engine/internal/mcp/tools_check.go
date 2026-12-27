@@ -47,10 +47,12 @@ type changeAnswer struct {
 	Branch    string      `json:"branch,omitempty"`
 	Commit    string      `json:"commit,omitempty"`
 	// CopyLeftRunning says a copy of the application is still up.
-	CopyLeftRunning bool            `json:"copy_left_running"`
-	URL             string          `json:"url,omitempty"`
-	Migration       *migrationTimes `json:"migration,omitempty"`
-	Load            *loadNumbers    `json:"load,omitempty"`
+	CopyLeftRunning bool   `json:"copy_left_running"`
+	URL             string `json:"url,omitempty"`
+	// NoProductionData says the database was built from the migrations alone.
+	NoProductionData bool            `json:"no_production_data,omitempty"`
+	Migration        *migrationTimes `json:"migration,omitempty"`
+	Load             *loadNumbers    `json:"load,omitempty"`
 }
 
 // uncheckedPart is one check with no answer. The reason is held back, because an
@@ -212,6 +214,7 @@ func describeChange(run report.Run, stopped error) (string, *ResultBody) {
 		Branch: matching(branchPattern, run.Branch), Commit: matching(commitPattern, run.Commit),
 		CopyLeftRunning: run.Environment != "" && run.Cleanup == nil,
 		Migration:       migrationNumbers(run.Migration), Load: loadNumbersOf(run.Load),
+		NoProductionData: run.EmptySource,
 	}
 	for i, gap := range said.Gaps {
 		if i == maxGapsReported {
@@ -243,12 +246,20 @@ func describeChange(run report.Run, stopped error) (string, *ResultBody) {
 		answer.Next = []string{"Do not report this as a pass. Run 'af test' in a terminal to read why nothing was checked."}
 	}
 
+	why := answer.Why
+	if answer.NoProductionData {
+		why += " " + noProductionData + " So this says nothing about the rows you have there, and a migration can take longer there."
+	}
 	return native, &ResultBody{
-		Summary: said.Says + ". " + answer.Why + " Next: " + answer.Next[0], Findings: findings, Detail: answer,
+		Summary: said.Says + ". " + why + " Next: " + answer.Next[0], Findings: findings, Detail: answer,
 		Evidence: []Evidence{{URI: "af://test", Kind: "command",
 			Note: "Run af test in a terminal for the full report. It has the text this result leaves out."}},
 	}
 }
+
+// noProductionData is for a database that the migrations built and nothing filled. An
+// agent that is not told says that the change passed on a copy of production.
+const noProductionData = "The database held no production data, because antifailure.yaml names no production database."
 
 // localURL is where the copy answers: a scheme, a host and a port. A path or a
 // query could carry a sentence, and the copy's address has neither.
