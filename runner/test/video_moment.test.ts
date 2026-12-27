@@ -44,9 +44,8 @@ async function named(go: () => ReturnType<typeof run>): Promise<Awaited<ReturnTy
 }
 
 /** coloursAt is the colour of the page in the video at each second, or at its last
- *  picture when the video ends before that. A read past the end can come back without a
- *  picture, and then the one before it, or black, is still there. Past the end by more
- *  than EARLY is a second that was named outside the video. */
+ *  picture when the video ends before that. Past the end by more than EARLY is a second
+ *  that was named outside the video. */
 async function coloursAt(video: string, seconds: number[]): Promise<string[]> {
   const browser = await chromium.launch();
   try {
@@ -57,9 +56,16 @@ async function coloursAt(video: string, seconds: number[]): Promise<string[]> {
       await new Promise((ok) => { v.onseeked = ok; v.currentTime = 1e6; });
       const end = v.currentTime;
       const c = document.createElement('canvas'); c.width = c.height = 1; const x = c.getContext('2d')!; const out: string[] = [];
+      // `seeked` can come while the video still hands out the picture it had before, so
+      // this waits until the one of that second is there.
+      const show = (s: number) => new Promise<void>((ok, no) => {
+        const late = setTimeout(() => no(new Error(`the video showed no picture of second ${s}`)), 10_000);
+        const wait = () => v.requestVideoFrameCallback((_, picture) => { if (Math.abs(picture.mediaTime - s) < 0.1) { clearTimeout(late); ok(); } else wait(); });
+        wait(); v.currentTime = s;
+      });
       for (const s of seconds) {
         if (s > end + early) throw new Error(`second ${s - early} was named, and the video ends at ${end}`);
-        await new Promise((ok) => { v.onseeked = ok; v.currentTime = Math.min(s, end - 0.05); });
+        await show(Math.min(s, end - 0.05));
         x.drawImage(v, v.videoWidth / 2, v.videoHeight / 2, 1, 1, 0, 0, 1, 1);
         // A video keeps colours roughly, so each part counts as on or off.
         out.push([...x.getImageData(0, 0, 1, 1).data].slice(0, 3).map((part) => (part > 128 ? 'f' : '0')).join(''));
