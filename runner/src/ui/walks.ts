@@ -189,6 +189,7 @@ export async function takeWalks(o: WalkRun): Promise<WalkReport> {
       const last = w.steps.at(-1)!;
       p.watch.did(`taking "${last.action.name}" at the end of a walk`);
       const before = p.pw.url(); const stood = await p.pw.evaluate(() => document.body.innerText).catch(() => '');
+      const leads = last.action.kind === 'follow' ? (await controls(p.pw).catch(() => [])).find((c) => c.role === 'link' && c.name === last.action.name && c.nth === last.action.nth)?.href : undefined;
       let failed: string | undefined;
       try { await take(p.pw, last.action, o.seed, patience); } catch (e) { failed = (e instanceof Error ? e.message : String(e)).split('\n')[0]!; }
       const got = await look(p.pw); const now = place(got);
@@ -204,7 +205,11 @@ export async function takeWalks(o: WalkRun): Promise<WalkReport> {
       // answering what was done before. Only one that is there and cannot be used
       // is broken.
       const answered = failed !== undefined && !(await controls(p.pw).catch(() => [])).some((c) => c.name === last.action.name) && !saysFailure(text) && text.trim() !== '';
-      if (earlier.length === 0 && !answered && (failed || (now !== want && last.action.kind !== 'back' && (says || text.trim() === '')))) {
+      // The map can have looked before a slow page had changed, and then it says that a
+      // link leads nowhere. A link that arrives at its own address has worked. One that
+      // the map saw pass on to another page and that stays on its own has not.
+      const arrived = leads !== undefined && want === places.get(last.from) && now !== want && template(got.url) === template(leads) && text.trim() !== '';
+      if (earlier.length === 0 && !answered && !arrived && (failed || (now !== want && last.action.kind !== 'back' && (says || text.trim() === '')))) {
         found.push({
           kind: 'breaks_after', severity: 'defect', url: before, control: last.action.name, confidence: failed ? 'medium' : 'high',
           detail: failed ? `"${last.action.name}" works on its own and could not be used here.` : `"${last.action.name}" leads to ${want} on its own, and here it led to ${now} with a failure on it.`,
