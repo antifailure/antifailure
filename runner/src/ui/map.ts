@@ -251,6 +251,16 @@ export async function goTo(pw: PWPage, state: Reached, seed: string, patience = 
   return place(await look(pw)) === state.place;
 }
 
+/** arrive is goTo for a check that has to stand there. On a busy computer the last page
+ *  of the way can come after the step that leads to it is over, so it is waited for, and
+ *  only for that very place. What stood there instead is said. */
+export async function arrive(pw: PWPage, state: Reached, seed: string, waitMs = 10_000): Promise<void> {
+  await wayTo(pw, state, seed);
+  let here = place(await look(pw));
+  for (const until = Date.now() + waitMs; here !== state.place && Date.now() < until;) { await pw.waitForTimeout(250); here = place(await look(pw)); }
+  if (here !== state.place) throw new Error(`the way to ${state.place} did not lead there again, it ended at ${here}`);
+}
+
 /** resourcesOf listens for what a page asks the server for, by the thing it is
  *  about: /api/orders/17/items and /api/orders are both about orders. */
 export function resourcesOf(pw: PWPage): { readonly reads: Set<string>; readonly writes: Set<string> } {

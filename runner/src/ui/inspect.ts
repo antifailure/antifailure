@@ -15,7 +15,7 @@ import type { InboxSource } from '../inbox.ts';
 import type { Viewport } from '../explore.ts';
 import { reduceURL, hideCut, scrubReported } from '../observe.ts';
 import { runCondition } from './conditions.ts';
-import { goTo, mapFlows, template, type FlowMap, type FlowState } from './map.ts';
+import { arrive, mapFlows, template, type FlowMap, type FlowState } from './map.ts';
 import { population, describeUser, drawUser, type Crowd } from './population.ts';
 import { focusWalk, probe } from './probe.ts';
 import { stress } from './stress.ts';
@@ -250,7 +250,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     const chosen = near.slice(0, cap);
     if (near.length > cap) missing.push(`${near.length - cap} of ${near.length} states were mapped and not inspected, because the limit is ${cap}: ${near.slice(cap, cap + 5).map((s) => s.place).join(', ')}.`);
     const steps = (s: FlowState) => [`Open ${template(s.start)}`, ...s.path.map((a) => `${a.kind === 'follow' ? 'Follow' : 'Press'} "${a.name}"${a.kind === 'submit_empty' ? ' with the form empty' : ''}`)];
-    const enter = (s: FlowState) => async (pw: Watched['pw']) => { if (!await goTo(pw, s, doc.seed)) throw new Error(`the way to ${s.place} did not lead there again`); };
+    const enter = (s: FlowState) => (pw: Watched['pw']) => arrive(pw, s, doc.seed);
     // What to do first when there is not time for everything: tier 0 is how a page
     // looks and works for most people, tier 1 what happens when things go wrong,
     // tier 2 the same again in another size or colour. The pages the change

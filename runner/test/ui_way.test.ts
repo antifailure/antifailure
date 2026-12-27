@@ -4,7 +4,7 @@ import { createServer, type RequestListener } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { chromium, type Browser, type Page } from 'playwright';
 import { inspectUI } from '../src/ui/inspect.ts';
-import { goTo, mapFlows, type FlowMap, type FlowState } from '../src/ui/map.ts';
+import { arrive, goTo, mapFlows, type FlowMap, type FlowState } from '../src/ui/map.ts';
 import { answerWithin, limitCalls, openWindow, shut } from '../src/ui/limit.ts';
 import { Watch } from '../src/ui/watch.ts';
 import { retryNetworkChange } from '../src/navigate.ts';
@@ -132,6 +132,18 @@ test('a control that is really gone is said to be, and never counted as closed',
       now = how; const p = await open()();
       try { await assert.rejects(goTo(p.pw, state, 's'), new RegExp(`"${name}" is not on the page`), how); } finally { await p.close(); }
     }
+  });
+});
+
+// On a busy computer the next page can come after the step that leads to it is over.
+test('a page that comes late is waited for, and another one is never taken for it', { timeout: 120_000 }, async () => {
+  let late = 0; let to = '/runs';
+  await serve((q, r) => html(page('Home', `<p><button onclick="setTimeout(()=>{history.pushState({},'','${to}');document.querySelector('h1').textContent='Runs';this.remove()},${late})">Open</button></p>`))(q, r), async (url) => {
+    const state = { start: url, place: '/runs', path: [{ kind: 'press' as const, name: 'Open', role: 'button' as const, nth: 0 }] };
+    const go = async (act: (pw: Page) => Promise<unknown>) => { const p = await open()(); try { await act(p.pw); } finally { await p.close(); } };
+    late = 3_000; await go(async (pw) => assert.equal(await goTo(pw, state, 's'), false, 'the control: one look comes too early'));
+    await go((pw) => arrive(pw, state, 's'));
+    late = 0; to = '/login'; await go((pw) => assert.rejects(arrive(pw, state, 's', 1_000), /the way to \/runs did not lead there again, it ended at \/login$/));
   });
 });
 
