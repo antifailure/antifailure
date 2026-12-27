@@ -1327,6 +1327,8 @@ function holdTheTail(child: unknown): { close(): void } {
  *  Windows test job is what notices if the shape moves, because a test file
  *  whose pseudo terminals leak never exits. */
 interface WindowsAgent {
+  _innerPid?: number;
+  readonly _exitCode?: number;
   readonly _inSocket?: { destroy(): void };
   readonly _outSocket?: { destroy(): void };
 }
@@ -1344,14 +1346,31 @@ interface WindowsAgent {
  *  terminal workflows therefore never exited and was killed at its timeout,
  *  having passed every test, and a run of many terminal workflows held one
  *  console host per workflow until the runner itself exited. Killing tells
- *  ConPTY to close the console, which is safe after an exit on Windows because
- *  it names the console rather than a pid, and closing the pipes after it lets
- *  go of what node-pty keeps. The pause between them gives the close a moment
- *  to reach ConPTY over the pipe it is about to lose. */
-async function release(child: { kill(): void }, exited: boolean): Promise<void> {
-  if (process.platform !== 'win32') {
+ *  ConPTY to close the console, and closing the pipes after it lets go of what
+ *  node-pty keeps. The pause between them gives the close a moment to reach
+ *  ConPTY over the pipe it is about to lose.
+ *
+ *  node-pty's kill also looks up the program's pid and ends every process in the
+ *  console that pid is in. Windows soon gives the pid of a finished program to
+ *  another: 104 of 600 new processes had one that was free for under 5 s. When
+ *  that is one in the runner's own console, the runner ends its neighbours and
+ *  then itself, as two test files at once showed on 2026-12-27. So node-pty is
+ *  given no pid. A running program still owns its pid, and is ended by it
+ *  here, because one that ignores the closing console would live 5 s more. */
+export async function release(child: { kill(): void }, exited: boolean, platform: string = process.platform): Promise<void> {
+  if (platform !== 'win32') {
     if (!exited) child.kill();
     return;
+  }
+  // An exit that has happened and is not yet told is told first.
+  await new Promise((told) => { setImmediate(told); });
+  const agent = (child as unknown as { _agent?: WindowsAgent })._agent;
+  if (agent) {
+    const pid = agent._innerPid ?? 0;
+    agent._innerPid = 0;
+    if (!exited && agent._exitCode === undefined && pid > 0) {
+      try { process.kill(pid); } catch { /* It has just gone by itself. */ }
+    }
   }
   try {
     child.kill();
@@ -1359,7 +1378,6 @@ async function release(child: { kill(): void }, exited: boolean): Promise<void> 
     // Already closed, which is the state this is trying to reach.
   }
   await sleep(300);
-  const agent = (child as unknown as { _agent?: WindowsAgent })._agent;
   agent?._inSocket?.destroy();
   agent?._outSocket?.destroy();
 }

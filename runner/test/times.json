@@ -60,6 +60,7 @@
     "test/signin_throw.test.ts": 0,
     "test/terminal_flood.test.ts": 1.4,
     "test/terminal_group.test.ts": 4.8,
+    "test/terminal_release.test.ts": 5,
     "test/totp.test.ts": 0,
     "test/ui_baseline.test.ts": 59.1,
     "test/ui_conditions.test.ts": 43,
