@@ -1476,7 +1476,8 @@ func adaptToReferences(a Assignment) Assignment {
 }
 
 // adaptToTriggers refuses, at plan time, a rewrite the run could not carry out
-// because the table's UPDATE triggers cannot be switched off by this role.
+// because the table's UPDATE triggers or rules cannot be switched off by this
+// role.
 //
 // The run disables a table's triggers for the chunk it writes, which needs the
 // owner role, or failing that session_replication_role, which a Supabase branch
@@ -1490,7 +1491,7 @@ func adaptToReferences(a Assignment) Assignment {
 // refused, naming the triggers, the owner and the way out that exists.
 func adaptToTriggers(a Assignment) Assignment {
 	t := a.Table
-	if a.Problem != "" || !a.Rewrites() || len(t.UpdateTriggers) == 0 || t.TriggersControllable {
+	if a.Problem != "" || !a.Rewrites() || len(t.UpdateTriggers)+len(t.UpdateRules) == 0 || t.TriggersControllable {
 		return a
 	}
 	if t.ReplicaAllowed {
@@ -1505,9 +1506,22 @@ func adaptToTriggers(a Assignment) Assignment {
 			return a
 		}
 	}
-	why := fmt.Sprintf("%s has triggers that fire on UPDATE (%s) and belongs to the role %s, which this role cannot act as, "+
-		"so the run cannot switch the triggers off to rewrite it",
-		t.Schema+"."+t.Name, strings.Join(t.UpdateTriggers, ", "), t.Owner)
+	inTheWay := make([]userTrigger, 0, len(t.UpdateTriggers)+len(t.UpdateRules))
+	for _, name := range t.UpdateTriggers {
+		inTheWay = append(inTheWay, userTrigger{name: name})
+	}
+	for _, name := range t.UpdateRules {
+		inTheWay = append(inTheWay, userTrigger{name: name, rule: true})
+	}
+	what := "triggers"
+	if len(t.UpdateTriggers) == 0 {
+		what = "rules"
+	} else if len(t.UpdateRules) > 0 {
+		what = "triggers and rules"
+	}
+	why := fmt.Sprintf("%s has %s and belongs to the role %s, which this role cannot act as, "+
+		"so the run cannot switch the %s off to rewrite it",
+		t.Schema+"."+t.Name, describeLive(inTheWay), t.Owner, what)
 	if keepableSurrogate(a) {
 		return keepAsListed(a, why+". It is a surrogate key and carries no personal data, so it is copied unchanged and listed as such.")
 	}

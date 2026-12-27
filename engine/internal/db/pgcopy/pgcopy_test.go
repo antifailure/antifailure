@@ -3,6 +3,7 @@ package pgcopy
 import (
 	"context"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -172,7 +173,15 @@ func TestCopyingPlatformTablesASourceDoesNotHaveIsNotAnError(t *testing.T) {
 	// production database is. A Supabase provider whose refresh only works when
 	// production is also Supabase would fail on the first run for anybody
 	// moving onto the platform.
-	conn := testDatabaseURL(t)
+	//
+	// A database of its own, because "does not have" is the whole premise. The
+	// shared one has an auth.users in it whenever another suite's Supabase
+	// fixture got there first, and copying that table onto itself is a
+	// duplicate key. The name is a new one on every run, so that a run cut
+	// short before its cleanup, or another checkout testing against the same
+	// server, does not find it taken.
+	conn := scratchDatabase(t, testDatabaseURL(t),
+		"pgcopy_no_platform_tables_"+strconv.FormatInt(time.Now().UnixNano(), 10))
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 

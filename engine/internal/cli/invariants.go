@@ -12,6 +12,7 @@ import (
 
 // InvariantsJSON is the machine readable result of asking the data.
 type InvariantsJSON struct {
+	Skipped    string                `json:"skipped,omitempty"`
 	Held       bool                  `json:"held"`
 	Violated   int                   `json:"violated"`
 	Blocked    int                   `json:"blocked"`
@@ -32,8 +33,9 @@ them under invariants in antifailure.yaml.
 them on their own. Each query runs in a read-only transaction with its own time
 limit, so it cannot change data.
 
-If a query returns rows, the rows are printed and the command exits 8. If a
-query could not run, policy.unevaluated decides whether the command fails.`),
+If a query returns rows, the command exits 8. It prints the rows locally
+and gives the rule name and count in CI. If a query could not run,
+policy.unevaluated decides whether the command fails.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, m, err := orchestratorWithManifest(e, branch)
@@ -47,7 +49,7 @@ query could not run, policy.unevaluated decides whether the command fails.`),
 			}
 			if len(results) == 0 {
 				if e.Out.Format == FormatJSON {
-					return e.Out.JSON(InvariantsJSON{Held: true})
+					return e.Out.JSON(InvariantsJSON{Skipped: "This manifest declares no invariants."})
 				}
 				e.Out.Println("")
 				// No full stop after the address. A reader's terminal and this
@@ -61,6 +63,9 @@ query could not run, policy.unevaluated decides whether the command fails.`),
 				return nil
 			}
 
+			if sharedLog(e) {
+				results = env.SharedInvariants(results)
+			}
 			rep := &env.TestReport{Invariants: results}
 			violated, blocked := rep.InvariantsViolated(), rep.InvariantsBlocked()
 			// The exit status is decided once, for both outputs, so a script that

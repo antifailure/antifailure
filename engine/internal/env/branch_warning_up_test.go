@@ -1,0 +1,61 @@
+package env
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/redact"
+	"github.com/antifailure/antifailure/engine/pkg/extension"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
+)
+
+type warningDB struct {
+	*fakeDB
+	says string
+}
+
+func (d *warningDB) BranchWarning(context.Context, provider.Branch) string { return d.says }
+
+// A database that works and is open to its neighbours is said on every af up,
+// in the progress lines and in the list every front end prints.
+func TestUpSaysWhatIsWrongWithADatabaseThatWorks(t *testing.T) {
+	const warning = "the database was started by an older af"
+	for name, says := range map[string]string{"a warning": warning, "nothing": ""} {
+		t.Run(name, func(t *testing.T) {
+			reg := extension.NewRegistry()
+			reg.AddDatabaseProvider(trustRegistration{&warningDB{newFakeDB("acmedb"), says}})
+			reg.AddRuntimeProvider(&fakeRTProvider{name: "acmert", rt: &fakeRT{name: "acmert"}})
+			path := filepath.Join(t.TempDir(), "antifailure.yaml")
+			require.NoError(t, os.WriteFile(path, []byte(registeredManifest), 0o644))
+			m, err := manifest.Load(path)
+			require.NoError(t, err)
+			var lines []string
+			o, err := New(Options{
+				Root: filepath.Dir(path), Manifest: m, Branch: "feature/sockets",
+				Clock: clock.New(), Redactor: redact.New(),
+				Progress:   func(line string) { lines = append(lines, line) },
+				Extensions: reg,
+				Getenv:     func(string) string { return "" },
+			})
+			require.NoError(t, err)
+			for range 2 {
+				lines = nil
+				res, err := o.Up(context.Background())
+				t.Logf("up: %v", err)
+				require.NotNil(t, res)
+				if says == "" {
+					require.Empty(t, res.Degraded)
+					continue
+				}
+				require.Contains(t, lines, warning)
+				require.Contains(t, res.Degraded, warning)
+			}
+		})
+	}
+}

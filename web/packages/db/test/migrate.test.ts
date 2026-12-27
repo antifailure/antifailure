@@ -22,12 +22,17 @@
 
 import { test, describe, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
-import { mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdtemp, writeFile, rm, readdir, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import postgres from 'postgres'
-import { migrate, LOCK_TIMEOUT_MS, MIGRATION_STATEMENT_TIMEOUT_MS } from '../src/migrate.ts'
+import {
+  migrate,
+  migrationsDir,
+  LOCK_TIMEOUT_MS,
+  MIGRATION_STATEMENT_TIMEOUT_MS,
+} from '../src/migrate.ts'
 import { adminUrl } from './harness.ts'
 
 // A DATABASE OF ITS OWN, and this is the whole reason the setup is longer than
@@ -418,5 +423,369 @@ describe('a migration that cannot get its lock', {
       LOCK_TIMEOUT_MS < MIGRATION_STATEMENT_TIMEOUT_MS,
       'the lock wait budget is not smaller than the work budget',
     )
+  })
+})
+
+// A migration and the row that says it ran.
+//
+// The runner used to send the file, whose own COMMIT made its work permanent,
+// and then write its row in schema_migrations as a second statement. Anything
+// that ended the session between the two left the work applied and the file
+// unrecorded: the bootstrap job killed at its timeout, a dropped connection,
+// the INSERT cancelled by statement_timeout. The next deploy then applied the
+// file again. A CREATE failed on what already existed and refused every deploy
+// after it, and an UPDATE ran a second time.
+//
+// The fault here is a trigger on schema_migrations that refuses the row. Seen
+// from the database it is the same moment as the connection dropping: the
+// file's work has been done and the record has not been written.
+describe('a migration and its record', {
+  skip: hasDatabase ? false : 'no Postgres at AF_TEST_DATABASE_URL',
+}, () => {
+  const recordScratch = `af_record_test_${randomUUID().replace(/-/g, '').slice(0, 12)}`
+  let sql: postgres.Sql
+  let server: postgres.Sql
+
+  before(async () => {
+    server = postgres(adminUrl, { max: 1, onnotice: () => {} })
+    await server.unsafe(`CREATE DATABASE ${recordScratch}`)
+    const u = new URL(adminUrl)
+    u.pathname = `/${recordScratch}`
+    sql = postgres(u.toString(), { max: 2, onnotice: () => {} })
+    // The ledger exists before the runner's CREATE TABLE IF NOT EXISTS, with
+    // the same columns, so the trigger can be on it from the first file.
+    await sql.unsafe(`
+      CREATE TABLE schema_migrations (
+        name        text PRIMARY KEY,
+        digest      text NOT NULL,
+        applied_at  timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE TABLE refused_records (name text PRIMARY KEY);
+      CREATE FUNCTION refuse_record() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        -- By schema, because one file here moves search_path and the
+        -- trigger fires inside its transaction.
+        IF EXISTS (SELECT 1 FROM public.refused_records r WHERE r.name = NEW.name) THEN
+          RAISE EXCEPTION 'the ledger refused the record of %', NEW.name;
+        END IF;
+        RETURN NEW;
+      END
+      $$;
+      CREATE TRIGGER refuse_record BEFORE INSERT ON schema_migrations
+        FOR EACH ROW EXECUTE FUNCTION refuse_record();
+      CREATE TABLE balances (account text PRIMARY KEY, amount int NOT NULL);
+      INSERT INTO balances VALUES ('ddl', 0), ('data', 0), ('bare', 0), ('quoted', 0);
+    `).simple()
+  })
+
+  after(async () => {
+    await sql.end({ timeout: 5 })
+    await server.unsafe(`DROP DATABASE IF EXISTS ${recordScratch} WITH (FORCE)`)
+    await server.end({ timeout: 5 })
+  })
+
+  async function present(relation: string): Promise<boolean> {
+    const [row] = await sql<{ present: boolean }[]>`
+      SELECT to_regclass(${relation}) IS NOT NULL AS present`
+    return row!.present
+  }
+
+  async function amount(account: string): Promise<number> {
+    const [row] = await sql<{ amount: number }[]>`
+      SELECT amount FROM balances WHERE account = ${account}`
+    return row!.amount
+  }
+
+  async function recorded(name: string): Promise<string[]> {
+    const rows = await sql<{ digest: string }[]>`
+      SELECT digest FROM schema_migrations WHERE name = ${name}`
+    return rows.map((r) => r.digest)
+  }
+
+  /** Runs migrate() over a directory and keeps what it did, an error or a result. */
+  async function once(dir: string): Promise<{ applied: string[] } | Error> {
+    return migrate(sql, { dir, log: () => {} }).then(
+      (r) => r,
+      (e: unknown) => (e instanceof Error ? e : new Error(String(e))),
+    )
+  }
+
+  function said(outcome: { applied: string[] } | Error): string {
+    return outcome instanceof Error ? `failed: ${outcome.message}` : `applied ${outcome.applied.join(', ') || 'nothing'}`
+  }
+
+  async function withFile<T>(file: string, body: string, fn: (dir: string) => Promise<T>): Promise<T> {
+    const dir = await mkdtemp(path.join(tmpdir(), 'af-record-'))
+    try {
+      await writeFile(path.join(dir, file), body)
+      return await fn(dir)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+
+  const shapes: {
+    title: string
+    file: string
+    body: string
+    /** The file's work, seen from outside. */
+    work: () => Promise<unknown>
+    none: unknown
+    once: unknown
+  }[] = [
+    {
+      title: 'a file that opens with BEGIN and closes with COMMIT',
+      file: '0001_creates_a_table.sql',
+      body: `BEGIN;\nCREATE TABLE created_once (id int);\nUPDATE balances SET amount = amount + 10 WHERE account = 'ddl';\nCOMMIT;\n`,
+      work: async () => ({ table: await present('created_once'), amount: await amount('ddl') }),
+      none: { table: false, amount: 0 },
+      once: { table: true, amount: 10 },
+    },
+    {
+      title: 'a data migration',
+      file: '0001_moves_money.sql',
+      body: `BEGIN;\nUPDATE balances SET amount = amount + 10 WHERE account = 'data';\nCOMMIT;\n`,
+      work: () => amount('data'),
+      none: 0,
+      once: 10,
+    },
+    {
+      // What the runner does with these three files is the one thing here
+      // that is not the file's own transaction: it sends the record as the
+      // file's last statement, in the same simple query, and Postgres runs a
+      // simple query that holds no transaction control as one transaction.
+      title: 'a file with no BEGIN or COMMIT, the shape of 0015, 0016 and 0046',
+      file: '0001_no_transaction_control.sql',
+      body: `CREATE TABLE created_without_begin (id int);\nUPDATE balances SET amount = amount + 10 WHERE account = 'bare';\n`,
+      work: async () => ({ table: await present('created_without_begin'), amount: await amount('bare') }),
+      none: { table: false, amount: 0 },
+      once: { table: true, amount: 10 },
+    },
+    {
+      // The runner finds the file's final COMMIT by reading its statements, so
+      // this one hides COMMIT, BEGIN and semicolons everywhere the reader must
+      // not look: comments, nested comments, strings, escaped strings, quoted
+      // names, dollar quotes, a function body and a rule's parenthesised
+      // actions. If the record landed anywhere but before the last line, the
+      // refused record below would not take the work with it, or the function
+      // body would not read back as written.
+      title: 'a file that says COMMIT in its comments, strings and function bodies',
+      file: '0001_says_commit_everywhere.sql',
+      body: [
+        '-- COMMIT; in a comment before anything, and BEGIN; too',
+        '/* a block comment /* nested */ that says COMMIT; */',
+        'BEGIN;',
+        'CREATE TABLE "commit;" (note text);',
+        `INSERT INTO "commit;" VALUES ('COMMIT;'), ('it''s COMMIT;'), (E'it\\'s COMMIT;'), (E'it''s \\'; COMMIT;'), ($q$BEGIN; COMMIT;$q$);`,
+        'CREATE FUNCTION says_commit() RETURNS text LANGUAGE plpgsql AS $$',
+        'BEGIN',
+        '  -- COMMIT;',
+        `  RETURN 'COMMIT;';`,
+        'END',
+        '$$;',
+        `CREATE RULE commit_twice AS ON UPDATE TO "commit;" DO ALSO (NOTIFY commit_one; NOTIFY commit_two);`,
+        `UPDATE balances SET amount = amount + 10 WHERE account = 'quoted';`,
+        'COMMIT;',
+        '-- COMMIT; after the end',
+        '',
+      ].join('\n'),
+      work: async () => {
+        const table = await present('"commit;"')
+        const notes = table
+          ? (await sql<{ note: string }[]>`SELECT note FROM "commit;" ORDER BY note`).map((r) => r.note)
+          : []
+        const [fn] = await sql<{ src: string | null }[]>`
+          SELECT (SELECT prosrc FROM pg_proc WHERE proname = 'says_commit') AS src`
+        return { table, notes, body: fn!.src, amount: await amount('quoted') }
+      },
+      none: { table: false, notes: [], body: null, amount: 0 },
+      once: {
+        table: true,
+        notes: ['BEGIN; COMMIT;', 'COMMIT;', "it's '; COMMIT;", "it's COMMIT;", "it's COMMIT;"],
+        body: `\nBEGIN\n  -- COMMIT;\n  RETURN 'COMMIT;';\nEND\n`,
+        amount: 10,
+      },
+    },
+  ]
+
+  for (const shape of shapes) {
+    test(`${shape.title}: a record that fails takes the work with it, and the next run applies it once`, async () => {
+      await withFile(shape.file, shape.body, async (dir) => {
+        await sql`INSERT INTO refused_records (name) VALUES (${shape.file})`
+        const first = await once(dir)
+        const afterRefusal = { work: await shape.work(), recorded: await recorded(shape.file) }
+
+        await sql`DELETE FROM refused_records WHERE name = ${shape.file}`
+        const second = await once(dir)
+        const afterRetry = await shape.work()
+
+        assert.ok(first instanceof Error, 'migrate resolved although the ledger refused the record')
+        assert.match(first.message, /the ledger refused the record/, first.message)
+        assert.deepEqual(
+          afterRefusal,
+          { work: shape.none, recorded: [] },
+          `the file's work committed without its record, so the next deploy applied it again: ` +
+            `that deploy ${said(second)}, and left ${JSON.stringify(afterRetry)}`,
+        )
+
+        assert.ok(!(second instanceof Error), `the next deploy could not apply the file: ${said(second)}`)
+        assert.deepEqual(second.applied, [shape.file])
+        assert.deepEqual(afterRetry, shape.once, 'the file did not apply exactly once')
+        // The digest is of the file's bytes, not of what was sent with the
+        // record inside it, or every database that applied a file before this
+        // change would refuse it as edited.
+        assert.deepEqual(await recorded(shape.file), [
+          createHash('sha256').update(Buffer.from(shape.body)).digest('hex'),
+        ])
+
+        const third = await once(dir)
+        assert.ok(!(third instanceof Error), said(third))
+        assert.deepEqual(third.applied, [])
+        assert.deepEqual(await shape.work(), shape.once, 'a recorded file ran again')
+      })
+    })
+  }
+
+  // Files the runner cannot record inside one transaction, refused before any
+  // of their text is sent. On the old runner each of these applied work it
+  // then failed to account for: the first two committed a statement outside
+  // any transaction that held the record, and the third reported itself
+  // applied while the ROLLBACK on the way out undid both the file and its row.
+  const unrecordable: { title: string; file: string; body: string; tables: string[] }[] = [
+    {
+      title: 'a second transaction after the first',
+      file: '0001_two_transactions.sql',
+      body: 'BEGIN;\nCREATE TABLE first_half (id int);\nCOMMIT;\nBEGIN;\nCREATE TABLE second_half (id int);\nCOMMIT;\n',
+      tables: ['first_half', 'second_half'],
+    },
+    {
+      title: 'a statement after COMMIT',
+      file: '0001_work_after_commit.sql',
+      body: 'BEGIN;\nCREATE TABLE before_the_commit (id int);\nCOMMIT;\nCREATE TABLE after_the_commit (id int);\n',
+      tables: ['before_the_commit', 'after_the_commit'],
+    },
+    {
+      title: 'a BEGIN that is never committed',
+      file: '0001_never_committed.sql',
+      body: 'BEGIN;\nCREATE TABLE never_committed (id int);\n',
+      tables: ['never_committed'],
+    },
+  ]
+
+  for (const bad of unrecordable) {
+    test(`refuses ${bad.title}, and applies and records none of it`, async () => {
+      await withFile(bad.file, bad.body, async (dir) => {
+        const outcome = await once(dir)
+        const left = { tables: await Promise.all(bad.tables.map(present)), recorded: await recorded(bad.file) }
+
+        assert.ok(outcome instanceof Error, `migrate ${said(outcome)}, and left ${JSON.stringify(left)}`)
+        assert.match(outcome.message, new RegExp(bad.file.replace('.', '\\.')), outcome.message)
+        assert.match(outcome.message, /one transaction/, outcome.message)
+        assert.deepEqual(left, { tables: bad.tables.map(() => false), recorded: [] })
+      })
+    })
+  }
+
+  test('refuses such a file before applying the files in front of it', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'af-record-'))
+    try {
+      await writeFile(path.join(dir, '0001_in_front.sql'), 'BEGIN;\nCREATE TABLE in_front (id int);\nCOMMIT;\n')
+      await writeFile(path.join(dir, '0002_behind.sql'), 'BEGIN;\nSELECT 1;\nCOMMIT;\nSELECT 2;\n')
+      const outcome = await once(dir)
+      const left = {
+        table: await present('in_front'),
+        recorded: [...(await recorded('0001_in_front.sql')), ...(await recorded('0002_behind.sql'))],
+      }
+      assert.ok(outcome instanceof Error, `migrate ${said(outcome)}, and left ${JSON.stringify(left)}`)
+      assert.match(outcome.message, /0002_behind\.sql/, outcome.message)
+      assert.deepEqual(
+        left,
+        { table: false, recorded: [] },
+        'the file in front applied before the one behind it was refused, so the deploy stopped halfway',
+      )
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('refuses a statement that cannot run inside a transaction, by name', async () => {
+    // CREATE INDEX CONCURRENTLY, VACUUM and their kind refuse to run in a
+    // transaction, and a file and its record are always one now. On the old
+    // runner a file holding only this applied, outside any transaction, and
+    // its record followed separately: the window this change closes.
+    const file = '0001_builds_concurrently.sql'
+    await withFile(file, 'CREATE INDEX CONCURRENTLY balances_amount_idx ON balances (amount);\n', async (dir) => {
+      const outcome = await once(dir)
+      const left = { index: await present('balances_amount_idx'), recorded: await recorded(file) }
+      assert.ok(outcome instanceof Error, `migrate ${said(outcome)}, and left ${JSON.stringify(left)}`)
+      assert.equal((outcome as Error & { cause?: { code?: string } }).cause?.code, '25001', outcome.message)
+      assert.match(outcome.message, /0001_builds_concurrently\.sql/, outcome.message)
+      assert.deepEqual(left, { index: false, recorded: [] })
+    })
+  })
+
+  test('records into the runner\'s ledger when the file moves search_path', async () => {
+    // The record now runs inside the file's transaction, so a SET LOCAL in the
+    // file is in force when it does. Named by schema, it still reaches the
+    // table the runner read its ledger from.
+    const file = '0001_moves_search_path.sql'
+    const body = 'BEGIN;\nSET LOCAL search_path = pg_catalog;\nCREATE TABLE public.made_on_another_path (id int);\nCOMMIT;\n'
+    await withFile(file, body, async (dir) => {
+      const outcome = await once(dir)
+      assert.ok(!(outcome instanceof Error), said(outcome))
+      assert.deepEqual(outcome.applied, [file])
+      assert.equal(await present('made_on_another_path'), true)
+      assert.equal((await recorded(file)).length, 1)
+    })
+  })
+})
+
+// The files that ship, from an empty database, under the runner that ships.
+//
+// Every database that applied 0001 onwards before the record moved inside the
+// file's transaction holds a digest for each file, and the runner refuses a file
+// whose digest has changed. So the digest has to stay the sha256 of the file's
+// bytes as committed, and not of what is sent, which now has the record in it.
+describe('the migrations that ship', {
+  skip: hasDatabase ? false : 'no Postgres at AF_TEST_DATABASE_URL',
+}, () => {
+  const shippedScratch = `af_shipped_test_${randomUUID().replace(/-/g, '').slice(0, 12)}`
+  let sql: postgres.Sql
+  let server: postgres.Sql
+
+  before(async () => {
+    server = postgres(adminUrl, { max: 1, onnotice: () => {} })
+    await server.unsafe(`CREATE DATABASE ${shippedScratch}`)
+    const u = new URL(adminUrl)
+    u.pathname = `/${shippedScratch}`
+    sql = postgres(u.toString(), { max: 2, onnotice: () => {} })
+  })
+
+  after(async () => {
+    await sql.end({ timeout: 5 })
+    await server.unsafe(`DROP DATABASE IF EXISTS ${shippedScratch} WITH (FORCE)`)
+    await server.end({ timeout: 5 })
+  })
+
+  test('apply in order from empty, each recorded with the digest of its bytes', async () => {
+    const files = (await readdir(migrationsDir)).filter((f) => f.endsWith('.sql')).sort()
+    assert.ok(files.length > 0, `no migrations in ${migrationsDir}`)
+
+    const result = await migrate(sql, { log: () => {} })
+    assert.deepEqual(result.applied, files)
+
+    const rows = await sql<{ name: string; digest: string }[]>`
+      SELECT name, digest FROM schema_migrations ORDER BY name`
+    const expected = await Promise.all(
+      files.map(async (name) => ({
+        name,
+        digest: createHash('sha256').update(await readFile(path.join(migrationsDir, name))).digest('hex'),
+      })),
+    )
+    assert.deepEqual(rows.map((r) => ({ name: r.name, digest: r.digest })), expected)
+
+    const again = await migrate(sql, { log: () => {} })
+    assert.deepEqual(again.applied, [])
+    assert.deepEqual(again.alreadyApplied, files)
   })
 })

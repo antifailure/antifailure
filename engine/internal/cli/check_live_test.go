@@ -1,10 +1,11 @@
 package cli_test
 
 import (
-	"bytes"
+	"archive/zip"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/cli"
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
+	"github.com/antifailure/antifailure/engine/internal/env"
 )
 
 // af test and af ci on a real Postgres, through the command line. The project is
@@ -154,7 +156,8 @@ func (s *shop) af(ctx context.Context, args ...string) (int, string, string) {
 	s.t.Helper()
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
 	defer cancel()
-	var out, errs bytes.Buffer
+	// af ci starts the environment of the base beside its phases, and both write.
+	var out, errs syncBuffer
 	code := cli.Execute(ctx, args, cli.Options{
 		Stdout: &out, Stderr: &errs, Stdin: strings.NewReader(""),
 		Getenv: func(k string) string {
@@ -438,4 +441,90 @@ func TestLive_AnInterruptLeavesNothingAfDownCannotFind(t *testing.T) {
 			require.True(t, again.Started)
 		})
 	}
+}
+
+func TestLive_InvariantPrivacy(t *testing.T) {
+	// Return an empty value so InCI visits every marker without stopping.
+	env.InCI(func(key string) string {
+		t.Setenv(key, "")
+		return ""
+	})
+	s := newShop(t)
+	src, err := os.ReadFile(filepath.Join(s.dir, "antifailure.yaml"))
+	require.NoError(t, err)
+	before, after, _ := strings.Cut(string(src), "invariants:")
+	_, policy, _ := strings.Cut(after, "policy:")
+	s.write("antifailure.yaml", before+"policy:"+policy)
+	t.Run("empty", func(t *testing.T) {
+		code, out, _ := s.af(t.Context(), "invariants", "-o", "json")
+		require.Zero(t, code)
+		var result map[string]any
+		require.NoError(t, json.Unmarshal([]byte(out), &result))
+		require.Equal(t, false, result["held"])
+		require.NotEmpty(t, result["skipped"])
+	})
+	s.write("antifailure.yaml", strings.NewReplacer("SELECT id FROM orders WHERE total_cents IS NULL", "SELECT 'privatecell' AS privatecolumn", "An order without a total was never paid for.", "privatedescription").Replace(string(src)))
+	code, _, _ := s.af(t.Context(), "up")
+	require.Zero(t, code)
+	for _, v := range []string{"1", "build", "false", "0", ""} {
+		t.Run(v, func(t *testing.T) {
+			t.Setenv("CI", v)
+			for _, args := range [][]string{{"invariants"}, {"invariants", "-o", "json"}} {
+				code, out, errs := s.af(t.Context(), args...)
+				require.NotZero(t, code)
+				require.Contains(t, out, "every-order-has-a-total")
+				if v == "1" || v == "build" {
+					require.NotContains(t, out+errs, "private")
+					require.Contains(t, out, "1 row")
+				} else {
+					require.Contains(t, out, "privatecell")
+				}
+			}
+		})
+	}
+}
+
+func TestLive_SharedConfiguration(t *testing.T) {
+	s := newShop(t)
+	data, err := os.ReadFile(filepath.Join(s.dir, "antifailure.yaml"))
+	require.NoError(t, err)
+	s.write("antifailure.yaml", strings.NewReplacer(
+		"An order without a total was never paid for.", "privatewords",
+		"SELECT id FROM orders WHERE total_cents IS NULL", "SELECT 'privatequery'\n  - name: plain\n    sql: SELECT 1").Replace(string(data)))
+	t.Setenv("CI", "1")
+	for _, args := range [][]string{{"explain"}, {"explain", "-o", "json"}} {
+		code, out, _ := s.af(t.Context(), args...)
+		require.Zero(t, code)
+		require.Contains(t, out, "every-order-has-a-total")
+		require.Contains(t, out, "hidden here")
+		if len(args) == 1 {
+			require.Contains(t, out, "no description")
+		}
+		require.NotContains(t, out, "privatewords")
+		require.NotContains(t, out, "privatequery")
+	}
+	path := filepath.Join(t.TempDir(), "support.zip")
+	code, _, _ := s.af(t.Context(), "support", "bundle", "--archive", path)
+	require.Zero(t, code)
+	z, err := zip.OpenReader(path)
+	require.NoError(t, err)
+	defer z.Close()
+	for _, name := range []string{"manifest.json", "explain.txt"} {
+		data, err := fs.ReadFile(&z.Reader, name)
+		require.NoError(t, err)
+		require.Contains(t, string(data), "every-order-has-a-total")
+		require.Contains(t, string(data), "hidden here")
+		require.NotContains(t, string(data), "privatewords")
+		require.NotContains(t, string(data), "privatequery")
+	}
+}
+
+func TestLive_NoChaos(t *testing.T) {
+	s := newShop(t)
+	code, out, _ := s.af(t.Context(), "chaos", "-o", "json")
+	require.Zero(t, code)
+	var result cli.ChaosJSON
+	require.NoError(t, json.Unmarshal([]byte(out), &result))
+	require.NotEmpty(t, result.Skipped)
+	require.False(t, result.Held || result.Verified)
 }

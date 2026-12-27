@@ -1331,11 +1331,8 @@
      "Description": "",
      "Held": false,
      "Columns": null,
-     "Rows": [
-      [
-       "1"
-      ]
-     ],
+     "Rows": null,
+     "WithheldRows": 1,
      "More": false,
      "Error": "",
      "Attempts": 0,
@@ -1461,7 +1458,7 @@
      "Columns": null,
      "Rows": null,
      "More": false,
-     "Error": "no such table",
+     "Error": "Run af ci locally on this commit to see the database message.",
      "Attempts": 0,
      "Waited": 0,
      "TimedOut": false,
@@ -1482,7 +1479,7 @@
      "Rule": "unevaluated",
      "Level": "fail",
      "Title": "Something could not be checked, so the change is not proven.",
-     "Detail": "1 invariant could not be evaluated and 0 checks could not run. The first reason given: no such table.",
+     "Detail": "Run af ci locally on this commit to see the database message.",
      "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
      "Count": 1,
      "Where": "paid"
@@ -1539,11 +1536,8 @@
      "Description": "",
      "Held": false,
      "Columns": null,
-     "Rows": [
-      [
-       "1"
-      ]
-     ],
+     "Rows": null,
+     "WithheldRows": 1,
      "More": false,
      "Error": "",
      "Attempts": 0,
@@ -1667,7 +1661,7 @@
      "Columns": null,
      "Rows": null,
      "More": false,
-     "Error": "no such table",
+     "Error": "Run af ci locally on this commit to see the database message.",
      "Attempts": 0,
      "Waited": 0,
      "TimedOut": false,
@@ -1679,7 +1673,7 @@
      "Rule": "unevaluated",
      "Level": "fail",
      "Title": "Something could not be checked, so the change is not proven.",
-     "Detail": "1 invariant could not be evaluated and 0 checks could not run. The first reason given: no such table.",
+     "Detail": "Run af ci locally on this commit to see the database message.",
      "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
      "Count": 1,
      "Where": "paid"
@@ -3949,11 +3943,8 @@
      "Description": "",
      "Held": false,
      "Columns": null,
-     "Rows": [
-      [
-       "1"
-      ]
-     ],
+     "Rows": null,
+     "WithheldRows": 1,
      "More": false,
      "Error": "",
      "Attempts": 0,
@@ -4079,7 +4070,7 @@
      "Columns": null,
      "Rows": null,
      "More": false,
-     "Error": "no such table",
+     "Error": "Run af ci locally on this commit to see the database message.",
      "Attempts": 0,
      "Waited": 0,
      "TimedOut": false,
@@ -4100,7 +4091,7 @@
      "Rule": "unevaluated",
      "Level": "warn",
      "Title": "Something could not be checked, so the change is not proven.",
-     "Detail": "1 invariant could not be evaluated and 0 checks could not run. The first reason given: no such table.",
+     "Detail": "Run af ci locally on this commit to see the database message.",
      "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
      "Count": 1,
      "Where": "paid"
@@ -4157,11 +4148,8 @@
      "Description": "",
      "Held": false,
      "Columns": null,
-     "Rows": [
-      [
-       "1"
-      ]
-     ],
+     "Rows": null,
+     "WithheldRows": 1,
      "More": false,
      "Error": "",
      "Attempts": 0,
@@ -4285,7 +4273,7 @@
      "Columns": null,
      "Rows": null,
      "More": false,
-     "Error": "no such table",
+     "Error": "Run af ci locally on this commit to see the database message.",
      "Attempts": 0,
      "Waited": 0,
      "TimedOut": false,
@@ -4297,7 +4285,7 @@
      "Rule": "unevaluated",
      "Level": "warn",
      "Title": "Something could not be checked, so the change is not proven.",
-     "Detail": "1 invariant could not be evaluated and 0 checks could not run. The first reason given: no such table.",
+     "Detail": "Run af ci locally on this commit to see the database message.",
      "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
      "Count": 1,
      "Where": "paid"
@@ -6510,11 +6498,8 @@
      "Description": "",
      "Held": false,
      "Columns": null,
-     "Rows": [
-      [
-       "1"
-      ]
-     ],
+     "Rows": null,
+     "WithheldRows": 1,
      "More": false,
      "Error": "",
      "Attempts": 0,
@@ -6640,7 +6625,7 @@
      "Columns": null,
      "Rows": null,
      "More": false,
-     "Error": "no such table",
+     "Error": "Run af ci locally on this commit to see the database message.",
      "Attempts": 0,
      "Waited": 0,
      "TimedOut": false,
@@ -6709,11 +6694,8 @@
      "Description": "",
      "Held": false,
      "Columns": null,
-     "Rows": [
-      [
-       "1"
-      ]
-     ],
+     "Rows": null,
+     "WithheldRows": 1,
      "More": false,
      "Error": "",
      "Attempts": 0,
@@ -6837,7 +6819,7 @@
      "Columns": null,
      "Rows": null,
      "More": false,
-     "Error": "no such table",
+     "Error": "Run af ci locally on this commit to see the database message.",
      "Attempts": 0,
      "Waited": 0,
      "TimedOut": false,
