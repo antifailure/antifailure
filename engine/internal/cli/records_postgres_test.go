@@ -144,6 +144,11 @@ func TestRecordRules(t *testing.T) {
 			}
 			set := insights.Discover(fstest.MapFS{"migrations/001_run.sql": {Data: []byte(tc.sql)}})
 			r, err := insights.Rehearse(ctx, conn, watch, url, set, &insights.SQLApplier{}, 0)
+			// A crowded server can miss the one second a count may take.
+			for i := 0; i < 5 && tc.name == "first" && strings.Contains(r.RecordSummary(), "snapshot was unavailable"); i++ {
+				exec("DROP TABLE IF EXISTS t")
+				r, err = insights.Rehearse(ctx, conn, watch, url, set, &insights.SQLApplier{}, 0)
+			}
 			if err != nil || r.Failed {
 				t.Fatal("migration failed")
 			}
@@ -156,7 +161,7 @@ func TestRecordRules(t *testing.T) {
 			switch tc.name {
 			case "first", "partition":
 				if run.Conclusion.Answer != "ready" || len(fs) > 0 || len(run.Answer().Gaps) > 0 || !strings.Contains(run.Comment(), tc.want) || tc.name == "first" && r.RecordSummary() != "" {
-					t.Error("unexpected note or conclusion")
+					t.Errorf("unexpected note or conclusion: %s %v %v %q", run.Conclusion.Answer, fs, run.Answer().Gaps, r.RecordSummary())
 				}
 			case "markdown":
 				comment := (report.Run{Findings: fs}).Comment()

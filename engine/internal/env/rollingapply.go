@@ -2,6 +2,7 @@ package env
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/insights"
+	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/airgap"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -125,10 +127,7 @@ func (o *Orchestrator) applyPending(
 	if applier == nil {
 		return nil, fmt.Errorf("the migrations could not be applied: %s", why)
 	}
-	failed := func(err error) error {
-		return fmt.Errorf("the migrations did not apply to this branch, so there is no "+
-			"migrated schema to run the previous release against: %w", err)
-	}
+	failed := func(err error) error { return notAppliedHere(err, InCI(o.getenv)) }
 	if !set.SQLAvailable() {
 		o.progress(fmt.Sprintf("running the %s migrate command on %s", toolName(set.Tool), branch.EnvID))
 		if _, err := applier.Apply(ctx, url, nil); err != nil {
@@ -159,6 +158,16 @@ func (o *Orchestrator) applyPending(
 		return nil, failed(err)
 	}
 	return pending, nil
+}
+
+// notAppliedHere goes into the report and the pull request comment. Outside this
+// computer it leaves out database words that can quote a row.
+func notAppliedHere(err error, shared bool) error {
+	said := err.Error()
+	if shared {
+		said = report.SharedMigrationError(said)
+	}
+	return errors.New(report.NotApplied + said)
 }
 
 // recorded is what the project's tool says is on the previous release's branch.
