@@ -14,6 +14,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/journal"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -433,7 +434,7 @@ func (o *Orchestrator) bringUpPreviousRelease(
 	if err != nil {
 		return nil, release, err
 	}
-	env, err := s.runtime.Up(ctx, spec)
+	env, err := o.shareStart(s.runtime.Up(ctx, spec))
 	if err != nil {
 		return nil, release, err
 	}
@@ -647,7 +648,7 @@ func (o *Orchestrator) serviceOutput(
 	}
 	out := make([]string, 0, len(read))
 	for _, l := range read {
-		out = append(out, l.Text)
+		out = append(out, redact.Log(l.Text))
 	}
 	return out, ""
 }

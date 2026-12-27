@@ -3,6 +3,7 @@ package env
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
@@ -14,6 +15,7 @@ import (
 type ServiceWatch struct {
 	*servicehealth.Watcher
 	clean    func(string) string
+	share    func(string) string
 	withheld func() string
 	close    func()
 }
@@ -38,7 +40,7 @@ func (o *Orchestrator) WatchServices(ctx context.Context) *ServiceWatch {
 func (o *Orchestrator) watchThrough(ctx context.Context, src provider.ServiceWatcher, closeRuntime func()) *ServiceWatch {
 	o.learnSecrets(ctx, nil)
 	w := &ServiceWatch{
-		Watcher: servicehealth.Watch(src, o.envID, time.Now, o.hide), clean: o.hide, withheld: o.withheld, close: closeRuntime,
+		Watcher: servicehealth.Watch(src, o.envID, time.Now, o.hide), clean: o.hide, share: o.shareLog, withheld: o.withheld, close: closeRuntime,
 	}
 	w.Look(ctx, servicehealth.Repeated)
 	return w
@@ -57,6 +59,9 @@ func (w *ServiceWatch) Reading() servicehealth.Reading {
 		}
 		for j, line := range r.Events[i].Lines {
 			r.Events[i].Lines[j] = w.clean(line)
+		}
+		if lines := r.Events[i].Lines; len(lines) > 0 {
+			r.Events[i].Lines = strings.Split(w.share(strings.Join(lines, "\n")), "\n")
 		}
 	}
 	for i := range r.Unread {

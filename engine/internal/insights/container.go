@@ -15,6 +15,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 )
 
@@ -55,6 +56,9 @@ type ContainerApplier struct {
 	Owner *dockerutil.Owner
 	// Progress receives lines already safe to print.
 	Progress func(string)
+	// Share gives the part of what the command printed that may go into a report. Nil
+	// is redact.Log, which knows no secrets.
+	Share func(string) string
 }
 
 // Attachable is a database provider whose branches are local containers.
@@ -227,8 +231,11 @@ func (a *ContainerApplier) Apply(
 		// its failure far better than an exit code does, and discarding
 		// that in favour of "exit 1" would make the report useless in
 		// exactly the case it exists for.
-		return nil, fmt.Errorf("the migration command exited %d: %s",
-			code, lastLines(ctx, cli, created.ID))
+		share := a.Share
+		if share == nil {
+			share = redact.Log
+		}
+		return nil, fmt.Errorf("the migration command exited %d: %s", code, share(lastLines(ctx, cli, created.ID)))
 	}
 	// The applier does not know what it ran; the server does.
 	return nil, nil

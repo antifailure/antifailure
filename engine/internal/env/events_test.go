@@ -164,3 +164,18 @@ func TestEmptyFieldsAreLeftOffRatherThanSentEmpty(t *testing.T) {
 	// run.
 	require.Len(t, env.NonEmptyForTest("service", "web", "kind"), 1)
 }
+
+// An event goes to a service that other people run.
+func TestAddSink_TheFailureDoesNotQuoteARow(t *testing.T) {
+	registry := extension.NewRegistry()
+	registry.AddPolicy(&refusingHook{err: errors.New("violates \"one_each\"\nDETAIL:  Key (email)=(zed) already exists.")})
+	o := newOrchestrator(t, registry)
+	sink := events.NewMemorySink(64)
+	o.AddSink(sink)
+	_, err := o.Up(context.Background())
+	require.Error(t, err)
+	failed := sink.OfType(events.EnvFailed)
+	require.Len(t, failed, 1)
+	require.Contains(t, failed[0].Msg, "one_each")
+	require.NotContains(t, failed[0].Msg, "zed")
+}

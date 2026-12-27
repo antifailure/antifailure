@@ -538,6 +538,7 @@ func (o *Orchestrator) applierFor(
 		EnvID:    o.envID,
 		Owner:    o.Owner(),
 		Progress: o.progress,
+		Share:    o.shareLog,
 	}
 	// A provider whose branches are local containers has to put this one on a
 	// network with the migration, because its connection string points at the
