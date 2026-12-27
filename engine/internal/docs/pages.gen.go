@@ -3181,7 +3181,7 @@ masking takes care of them without a rule:
 
 | Place | What happens in the copy |
 | --- | --- |
-| Materialized views | Refreshed from the masked tables. One that was never filled stays empty. |
+| Materialized views | Emptied, then filled from the masked tables. One that was never filled stays empty. |
 | Large objects | Emptied. Their numbers stay, so a column that points at one still works. |
 | Statistics of the planner | Removed, then taken again from the masked rows. |
 | Foreign servers, with their user mappings and foreign tables | Removed, with every view on top of them. |
@@ -3197,6 +3197,15 @@ that reads another server through a function. Another is a role that is not a
 superuser: it cannot remove the old statistics of an empty table, or of a column
 whose statistics target is 0. The message names the table and the column and says what
 to change.
+
+Two materialized views that read each other through functions stop the refresh too,
+because neither can be filled first.
+
+A role that is not a superuser cannot remove the old statistics of a materialized
+view either. If there are any, a view that can read them stops the refresh before
+anything is masked. That is a view over ` + "`" + `pg_stats` + "`" + `, and one that runs a query nobody
+can know beforehand, for example through ` + "`" + `EXECUTE` + "`" + ` in a function. The message names
+the view and the function.
 
 **Masking does not change your schema.** A default, a comment, a function or an
 enum label keeps its text. ` + "`" + `af mask plan` + "`" + ` names each one that holds what looks like

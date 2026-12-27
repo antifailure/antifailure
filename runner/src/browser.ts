@@ -341,8 +341,9 @@ export interface Elsewhere {
   readonly windows: number;
 }
 
-/** How long the start of a video may be uncertain and still be named. */
-const FILM_START_MS = 1_000;
+/** How long the start of a video may be uncertain and still be named. A named second
+ *  is early by at most this much, and whoever opens a video there begins before it. */
+export const FILM_START_MS = 1_000;
 
 /** How long an interrupted session waits for its last screenshot. */
 const INTERRUPTED_SCREENSHOT_MS = 1_000;

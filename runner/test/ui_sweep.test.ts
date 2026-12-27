@@ -70,23 +70,29 @@ test('what counts as sending it twice', () => {
 // of any speed sees the same: the first answer ends, or begins, when the second request came.
 test('a request sent after the answer is a new one, and one sent before it is not', { timeout: 60_000 }, async () => {
   for (const [waits, want, why] of [[true, undefined, 'the page had its answer before it sent again'], [false, 2, 'the page sent again without an answer']] as const) {
-    let second = () => {}; let saves = 0; const came = new Promise<void>((ok) => { second = ok; });
+    let second = () => {}; let heard = () => false; let saves = 0; const came = new Promise<void>((ok) => { second = ok; });
     const shop = createServer((q, r) => { void (async () => {
       if (q.url !== '/api/save') { r.writeHead(200, { 'content-type': 'text/html' }); r.end(`<!doctype html><title>x</title><link rel="icon" href="data:,"><button>Save</button>`); return; }
       if (++saves === 2) second();
       const first = saves === 1; if (first && !waits) await came;
-      // A moment after it, because both in one millisecond are not one during the other.
-      r.writeHead(200, { 'content-type': 'text/plain' }); r.write('o'); if (first) { await came; await new Promise((ok) => setTimeout(ok, 50)); } r.end('k');
+      // It ends after we have heard of the second, because both heard in one millisecond
+      // are not one during the other, and a busy browser tells of the second late.
+      r.writeHead(200, { 'content-type': 'text/plain' }); r.write('o'); if (first) { await came; while (!heard()) await new Promise((ok) => setTimeout(ok, 5)); } r.end('k');
     })(); });
     await new Promise<void>((ok) => shop.listen(0, '127.0.0.1', ok));
     const p = await open();
     try {
       await p.pw.goto(`http://127.0.0.1:${(shop.address() as { port: number }).port}/`);
       const posts = await trackPosts(p.pw);
+      heard = () => posts.sent.length === 2 && Date.now() > posts.sent[1]!.began;
       await p.pw.evaluate(async (waits) => { const save = () => fetch('/api/save', { method: 'POST', body: 'x' }); const one = save(); if (waits) await one; await Promise.all([one, save()].map(async (r) => (await r).text())); }, waits);
       while (posts.sent.some((s) => s.ended === undefined)) await p.pw.waitForTimeout(20);
       assert.equal(repeated(posts.sent)?.times, 2, 'the control: by the times we heard of them they overlap');
       assert.equal((await sentTwice(posts, 'button'))?.times, want, why);
+      // A busy browser tells of all of it in one millisecond. Its own clock still knows.
+      for (const s of posts.sent) Object.assign(s, { began: 1, ended: 1 });
+      assert.equal(repeated(posts.sent), undefined, 'the control: by these times nothing overlaps');
+      assert.equal((await sentTwice(posts, 'button'))?.times, want, `${why}, and we heard of both at once`);
     } finally { await p.close(); shop.closeAllConnections(); shop.close(); }
   }
 });

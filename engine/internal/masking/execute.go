@@ -218,6 +218,9 @@ func (e *Executor) Apply(ctx context.Context, conn *pgx.Conn, plan Plan) (Result
 	if err := refuseHiddenRows(ctx, conn, plan); err != nil {
 		return Result{Refused: true}, err
 	}
+	if err := refuseStoredStatistics(ctx, conn, plan); err != nil {
+		return Result{Refused: true}, interruption(ctx, err, "nothing yet", 0, false)
+	}
 	removed, err := cutOff(ctx, conn)
 	if err != nil {
 		return Result{Refused: true}, interruption(ctx, err, "nothing yet", 0, false)
