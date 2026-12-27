@@ -159,10 +159,15 @@ func TestALoginOpensItsOwnCopyAndNothingElse(t *testing.T) {
 	mineSecret, _ := mineURL.User.Password()
 	require.NotContains(t, mineSecret, adminPassword)
 
+	// Other packages create and drop databases and roles on this server while this
+	// runs, so only what this test made or tries to make is compared.
+	names := strings.Join([]string{mine.ProviderRef, other.ProviderRef, golden, candidate, "postgres", "template0", "template1",
+		"af_g_gv_9999", "x15_copy", secret.User.Username(), "x15_new", "x15_strong", "x15_climber"}, ",")
 	server := func() (s string) {
 		queryAdmin(t, admin, `SELECT string_agg(concat_ws(' ', d.datname, d.datdba, d.datistemplate, d.datallowconn, d.datacl,
-			shobj_description(d.oid, 'pg_database')), ';' ORDER BY d.datname) || (SELECT string_agg(rolname, ',' ORDER BY rolname) FROM pg_roles)
-			FROM pg_database d WHERE $1 <> ''`, "x", &s)
+			shobj_description(d.oid, 'pg_database')), ';' ORDER BY d.datname) || (SELECT string_agg(rolname, ',' ORDER BY rolname)
+			FROM pg_roles WHERE rolname = ANY(string_to_array($1, ',')))
+			FROM pg_database d WHERE d.datname = ANY(string_to_array($1, ','))`, names, &s)
 		return s
 	}
 	before := server()
