@@ -115,10 +115,23 @@ func (o *Orchestrator) notYet(ctx context.Context, running []provider.RunningSer
 		}
 	}
 	err = local.Ask(ctx, health, number)
-	if errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) {
+	if hungUp(err) {
 		return want + " does not answer"
 	}
 	return ""
+}
+
+// hungUp reports whether nothing listens, or what listens ended the connection.
+// Windows has its own numbers for a reset and a refusal, and the names in package
+// syscall do not match them.
+func hungUp(err error) bool {
+	const windowsReset, windowsRefused = syscall.Errno(10054), syscall.Errno(10061)
+	for _, one := range []error{io.EOF, syscall.ECONNRESET, syscall.ECONNREFUSED, windowsReset, windowsRefused} {
+		if errors.Is(err, one) {
+			return true
+		}
+	}
+	return false
 }
 
 // errFound ends an Up because somebody else was faster.

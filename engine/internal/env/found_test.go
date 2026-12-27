@@ -3,12 +3,16 @@ package env
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -136,6 +140,30 @@ func TestFind_AsksTheServiceThatARunOpens(t *testing.T) {
 				want.Stopped = "web does not answer"
 			}
 			require.Equal(t, want, got)
+		})
+	}
+}
+
+// The numbers are the ones Windows gives, so this holds on every system.
+func TestHungUp(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"reset":              {syscall.ECONNRESET, true},
+		"refused":            {syscall.ECONNREFUSED, true},
+		"reset on Windows":   {syscall.Errno(10054), true},
+		"refused on Windows": {syscall.Errno(10061), true},
+		"closed":             {io.EOF, true},
+		"slow":               {context.DeadlineExceeded, false},
+		"it answers":         {nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := tc.err
+			if err != nil {
+				err = &net.OpError{Op: "dial", Err: os.NewSyscallError("connectex", err)}
+			}
+			require.Equal(t, tc.want, hungUp(err))
 		})
 	}
 }
