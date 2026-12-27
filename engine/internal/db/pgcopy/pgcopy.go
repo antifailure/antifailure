@@ -431,7 +431,7 @@ func copyThroughPipe(ctx context.Context, source, target secrets.Value, opts Cop
 	}
 
 	dump := toolCommand(ctx, dumpPath, source, dumpArgs(opts)...)
-	restore := toolCommand(ctx, restorePath, target, restoreArgs()...)
+	restore := restoreCommand(ctx, restorePath, target)
 
 	// runPipeline waits for both sides of the pipe and reports whichever
 	// fails first. Waiting for the dump first hangs when pg_restore exits
@@ -474,20 +474,6 @@ func dumpArgs(opts CopyOptions) []string {
 		args = append(args, "--exclude-schema="+schema)
 	}
 	return args
-}
-
-// restoreArgs builds pg_restore's flags.
-func restoreArgs() []string {
-	return []string{
-		"--no-owner", "--no-privileges",
-		// A restore that stops at the first error leaves a half loaded
-		// database that looks complete. Exiting on error is what makes a
-		// failed refresh fail rather than publish something partial. It is not
-		// a nicety: a foreign key that could not be validated is reported and
-		// skipped by default, so without this a copy can land the rows and
-		// silently omit the constraint.
-		"--exit-on-error",
-	}
 }
 
 // numCPU is the machine's CPU count, a variable rather than a direct call so a
@@ -628,17 +614,14 @@ func RestoreArchive(ctx context.Context, source, target secrets.Value, a *Archiv
 			return fmt.Errorf("pgcopy: write the filtered table of contents: %w", err)
 		}
 
-		restore := toolCommand(ctx, a.restorePath, target,
-			append(restoreArgs(),
-				"--jobs="+strconv.Itoa(restoreJobs()),
-				"--use-list="+toc)...)
+		restore := restoreCommand(ctx, a.restorePath, target,
+			"--jobs="+strconv.Itoa(restoreJobs()),
+			"--use-list="+toc)
 		// The archive is the one argument that is not an option, so it stays
 		// last, after the database.
 		restore.Args = append(restore.Args, a.Path)
-		var restoreErr strings.Builder
-		restore.Stderr = &restoreErr
-		if err := restore.Run(); err != nil {
-			return transcriptError(ctx, source, "pg_restore", scrub(restoreErr.String()))
+		if text, err := restoreResult(restore, restore.Run()); err != nil {
+			return transcriptError(ctx, source, "pg_restore", scrub(text))
 		}
 		return nil
 	})
@@ -723,7 +706,7 @@ func CopyTableData(ctx context.Context, source, target secrets.Value, tables []s
 		args = append(args, "--table="+t)
 	}
 	dump := toolCommand(ctx, dumpPath, source, args...)
-	restore := toolCommand(ctx, restorePath, target, append(restoreArgs(), "--data-only")...)
+	restore := restoreCommand(ctx, restorePath, target, "--data-only")
 
 	// runPipeline waits for both sides of the pipe and reports whichever
 	// fails first. Waiting for the dump first hangs when pg_restore exits
@@ -801,8 +784,8 @@ func DumpTo(ctx context.Context, source secrets.Value, w io.Writer) error {
 
 // RestoreFrom loads a dump from a reader into a database.
 //
-// --exit-on-error for the reason Copy has it: a restore that stops at the
-// first error leaves a half loaded database that looks complete, and a golden
+// It stops at the first error for the reason Copy does: a restore that goes on
+// leaves a half loaded database that looks complete, and a golden
 // pulled from a store and silently half restored is the worst kind, because
 // everything downstream treats it as verified.
 func RestoreFrom(ctx context.Context, target secrets.Value, r io.Reader) error {
@@ -810,15 +793,10 @@ func RestoreFrom(ctx context.Context, target secrets.Value, r io.Reader) error {
 	if err != nil {
 		return err
 	}
-	cmd := toolCommand(ctx, restorePath, target,
-		"--no-owner", "--no-privileges",
-		"--exit-on-error",
-	)
+	cmd := restoreCommand(ctx, restorePath, target)
 	cmd.Stdin = r
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return transcriptError(ctx, secrets.Value{}, "pg_restore", scrub(stderr.String()))
+	if text, err := restoreResult(cmd, cmd.Run()); err != nil {
+		return transcriptError(ctx, secrets.Value{}, "pg_restore", scrub(text))
 	}
 	return nil
 }
