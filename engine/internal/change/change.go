@@ -31,6 +31,7 @@
 package change
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -47,8 +48,8 @@ const (
 	// MaxFiles is how many changed files are classified. Above it the profile
 	// is truncated, which selects every check.
 	MaxFiles = 2000
-	// MaxAddedLines is how many added lines are read per file for the content
-	// rules. A generated lockfile is fifty thousand lines and none of them
+	// MaxAddedLines is how many added lines of a file the content rules read.
+	// Whoever reads a file for itself gets all of them. A generated lockfile is fifty thousand lines and none of them
 	// need reading twice.
 	MaxAddedLines = 4000
 	// MaxHostsPerFile bounds how many distinct outbound hosts one file
@@ -84,14 +85,54 @@ type File struct {
 	// diff was produced without hunks, which the content rules treat as "not
 	// read" rather than as "nothing found".
 	AddedLines []AddedLine
-	// LinesTruncated reports that AddedLines was cut at MaxAddedLines.
+	// LinesTruncated reports that AddedLines is not all of them.
 	LinesTruncated bool
+	// TooLarge reports that the contents were too many to keep.
+	TooLarge bool
+	// Kind is what the file is, and empty when that is not known.
+	Kind Kind
+
+	// For is who reads a file like this one. NotRead is why nobody has read
+	// this one, in words, and empty when they have. Hides reports that somebody
+	// should have, so that the change cannot be called ready. All three come
+	// from assignReaders.
+	For     []Reader
+	NotRead string
+	Hides   bool
+
+	// LeftOut is source that no check reads, a test by its name. Accepted is a
+	// submodule that the base's manifest takes as it comes. Aside is a file read
+	// for what it is, in a folder that no rule calls code.
+	LeftOut, Accepted, Aside bool
+	// MayWait reports a file whose folder or name says test or document. When the
+	// review has no room for one, the application's own code was still read. The
+	// build, the pipeline and a script without an ending are Aside and not this.
+	MayWait bool
+
+	// LinksTo is the file that a link leads to, when the checks read that file in
+	// its place. It is empty for a link that somebody has to look at.
+	LinksTo string
+
 	// Opaque reports that the path does not say what this is and the diff does not
 	// show it. A submodule is one: it can hold code of any kind, also under docs.
 	Opaque bool
-	// sections is how many parts of a patch are about this file, for a file read
-	// from the raw list.
-	sections int
+
+	// blob is git's name for the contents, oldBlob for those before the change,
+	// and unseen a file that git lists and the diff did not show. script and
+	// wasScript report a first line that starts with #!.
+	blob, oldBlob             string
+	unseen, script, wasScript bool
+	// link is git's name for where a link leads.
+	link string
+	// edited reports a submodule with edits in it that are in no commit.
+	edited bool
+	// was are the readers of a renamed file under the name it had.
+	was []Reader
+}
+
+// forRules are the added lines that the content rules read.
+func (f File) forRules() []AddedLine {
+	return f.AddedLines[:min(len(f.AddedLines), MaxAddedLines)]
 }
 
 // Surface is the category a path falls into. It is a fact about the file, not
@@ -318,7 +359,8 @@ type Profile struct {
 	OwnChecks []string `json:"own_checks,omitempty"`
 	// Blind is what this analysis cannot see, stated rather than implied.
 	Blind []string `json:"blind"`
-	// Truncated reports that the diff was larger than MaxFiles.
+	// Truncated reports that the diff had more than MaxFiles files, or one that
+	// was too large to read.
 	Truncated bool `json:"truncated"`
 	// Everything reports that the plan holds every check because
 	// classification was incomplete, rather than because the diff selected
@@ -332,6 +374,8 @@ type Profile struct {
 	// is correct: the personas are a fact about the manifest that produced the
 	// analysis, not about the analysis document.
 	mani *schema.Manifest
+	// readers are the checks this change has a file for.
+	readers []Reader
 }
 
 // Options are the inputs to one analysis.
@@ -363,6 +407,18 @@ func Analyze(opts Options) *Profile {
 	if len(files) > MaxFiles {
 		files = files[:MaxFiles]
 		p.Truncated = true
+	}
+	// Over all of them, since the checks are given all of them. Only what is
+	// classified and printed stops at MaxFiles.
+	for _, f := range WithRemoved(opts.Files) {
+		if f.Hides {
+			p.Truncated = true
+		}
+		for _, r := range f.For {
+			if !slices.Contains(p.readers, r) {
+				p.readers = append(p.readers, r)
+			}
+		}
 	}
 	p.Files = len(files)
 
@@ -412,6 +468,10 @@ func Analyze(opts Options) *Profile {
 	}
 	return p
 }
+
+// Reads reports that the change has a file for r. A check is started by this and
+// not by the facts, which follow one rule per file.
+func (p *Profile) Reads(r Reader) bool { return p != nil && slices.Contains(p.readers, r) }
 
 // runEverything is the fail safe, and it is one function on purpose.
 //
@@ -690,7 +750,7 @@ func everythingReason(p *Profile) string {
 	case p.Files == 0:
 		return "the diff is empty, which is either a change with no files or the wrong base ref, and this cannot tell them apart"
 	case p.Truncated:
-		return "the diff is larger than the " + strconv.Itoa(MaxFiles) + " file limit, so part of it was never classified"
+		return "the diff has more than " + strconv.Itoa(MaxFiles) + " files or a file too large to read, so part of it was never classified"
 	default:
 		return "at least one path matched no rule, so classification is incomplete"
 	}
@@ -783,7 +843,7 @@ func blindSpots(p *Profile, files []File, m *schema.Manifest) []string {
 		if f.Binary {
 			binary++
 		}
-		if f.LinesTruncated {
+		if f.LinesTruncated || len(f.AddedLines) > MaxAddedLines {
 			cut++
 		}
 	}

@@ -133,7 +133,7 @@ func endedEarly(ctx context.Context, e *Env, opts CheckOptions, run report.Run, 
 	clean := cleanerFor(e)
 	out := &checked{clean: clean, Plan: checkPlan{Only: opts.Only}, UpErr: cleanError(cause, clean)}
 	if len(opts.Only) == 0 {
-		out.files = filesWithoutPolicy(ctx, e, &run, opts.Branch)
+		out.files = filesWithoutPolicy(ctx, e, &run)
 		run.Findings = out.files
 	}
 	out.Run = redactedReport(e, run)
@@ -160,7 +160,7 @@ func proseOnly(ctx context.Context, e *Env, why string) (*checked, *schema.Manif
 		Environment: env.EnvID(m.Name, branch),
 		Branch:      branchName(e, ""), Commit: commitSHA(e), NothingToCheck: why,
 	}}
-	out.files = fileFindings(ctx, e, report.Configure(m.Policy), &out.Run, "")
+	out.files = fileFindings(ctx, e, report.Configure(m.Policy), &out.Run)
 	out.Run.Findings = out.files
 	out.Run = redactedReport(e, out.Run)
 	code, _ := change.Fingerprint(ctx, projectRoot(e))

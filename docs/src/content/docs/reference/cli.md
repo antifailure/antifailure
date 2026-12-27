@@ -208,7 +208,7 @@ af ci --report report.md --report-json report.json --keep
 | Flag | Default | What it does |
 | --- | --- | --- |
 | `--baseline` | - | Compare queries and plans against a report saved on the base branch. |
-| `--branch` | - | Branch to check, defaulting to the checked out one. |
+| `--branch` | - | Name of the branch, defaulting to the checked out one. The files checked are always the ones checked out. |
 | `--docs` | - | Where documentation links point. |
 | `--keep` | `false` | Leave the app copy up, for debugging a failure. |
 | `--load` | `false` | Generate load even when the manifest's load block is off. |

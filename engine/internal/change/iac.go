@@ -236,7 +236,7 @@ func iacFacts(f File, m *schema.Manifest) []Fact {
 	// slot left and taking two is what add refuses. A mutation aimed at the cap
 	// survives against this guard and reds against that one, which is the
 	// difference worth knowing before deleting either.
-	for _, added := range f.AddedLines {
+	for _, added := range f.forRules() {
 		if len(out) >= MaxIaCSubjectsPerFile {
 			break
 		}

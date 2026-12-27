@@ -211,7 +211,7 @@ func TestFromGit_ReadsTheMergeBaseDiffOfARealRepository(t *testing.T) {
 
 	base, err := change.ResolveBase(context.Background(), dir, func(string) string { return "" })
 	require.NoError(t, err)
-	assert.Equal(t, "main", base, "with no remote and no GITHUB_BASE_REF, main is the base")
+	assert.Equal(t, "refs/heads/main", base, "with no remote and no GITHUB_BASE_REF, main is the base")
 
 	files, truncated, err := change.FromGit(context.Background(),
 		change.GitOptions{Dir: dir, Base: base, Head: "feature"})
@@ -234,7 +234,7 @@ func TestResolveBase_PrefersTheRefTheJobNames(t *testing.T) {
 			return ""
 		})
 	require.NoError(t, err)
-	assert.Equal(t, "release", base)
+	assert.Equal(t, "refs/heads/release", base)
 }
 
 // A checkout cloned one commit deep has no base branch, and the error has to
@@ -563,4 +563,34 @@ func run(t *testing.T, dir, name string, args ...string) {
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	require.NoErrorf(t, err, "%s %s: %s", name, strings.Join(args, " "), out)
+}
+
+// Git takes a tag before a branch of the same name, and whoever opens a pull
+// request may push a tag. One called like the base, on the changed commit, made
+// the diff empty.
+func TestATagCannotStandInForTheBase(t *testing.T) {
+	for name, tc := range map[string]struct {
+		env     map[string]string
+		tag     string
+		prepare func(dir string)
+	}{
+		"a local main":                      {tag: "main"},
+		"the remote's main":                 {tag: "origin/main", prepare: func(dir string) { run(t, dir, "git", "update-ref", "refs/remotes/origin/main", "main") }},
+		"the named target":                  {tag: "release", env: map[string]string{"GITHUB_BASE_REF": "release"}},
+		"only the tag is so":                {tag: "origin/main"},
+		"a named target that is only a tag": {tag: "origin/later", env: map[string]string{"GITHUB_BASE_REF": "later"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := scratchRepo(t)
+			run(t, dir, "git", "checkout", "-q", "feature")
+			if tc.prepare != nil {
+				tc.prepare(dir)
+			}
+			run(t, dir, "git", "tag", tc.tag, "feature")
+			files, base, _, _, err := change.Read(context.Background(), change.Source{Root: dir, Getenv: func(k string) string { return tc.env[k] }})
+			require.NoError(t, err)
+			assert.NotEmpty(t, files, "measured against %s", base)
+			assert.NotContains(t, base, "refs/", "people are shown the short name")
+		})
+	}
 }

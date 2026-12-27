@@ -15,7 +15,7 @@ func TestReading_APlantedRepositoryNeitherRunsNorAnswers(t *testing.T) {
 	r := plantedrepo.New(t, map[string]string{"antifailure.yaml": "name: shop\n"})
 	base, err := change.ResolveBase(ctx, r.App, nil)
 	require.NoError(t, err)
-	require.Equal(t, "origin/HEAD", base)
+	require.Equal(t, "refs/remotes/origin/HEAD", base)
 	// None of the usual names, so the error lists the branches of the clone.
 	plantedrepo.Git(t, r.Top, "branch", "develop", "HEAD^")
 	plantedrepo.Git(t, r.Top, "branch", "-m", "main", "feature")

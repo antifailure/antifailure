@@ -141,7 +141,9 @@ type copyTarget interface {
 	MarkEphemeral(time.Duration)
 	MarkNoCache()
 	MarkFreshDatabase()
-	ReadChange(ctx context.Context, onDisk bool)
+	CommitOf(ctx context.Context, name string) string
+	ReadChange(ctx context.Context, head string, onDisk bool) []env.UnreadFile
+	LeftOutNotes() []string
 	Status(context.Context) (*env.Result, error)
 	Up(context.Context) (*env.Result, error)
 	Down(context.Context) (*env.Teardown, error)
@@ -408,8 +410,20 @@ func runPhases(
 	if opts.fresh {
 		o.MarkFreshDatabase()
 	}
+	// head is the commit that everything below reads, and empty when that is the
+	// files on disk. The copy of af ci is made from what is checked out, and there
+	// the branch is only a name.
+	head := ""
+	switch onDisk := opts.command == "af test" && opts.branch == ""; {
+	case onDisk:
+	case opts.command == "af ci":
+		head = o.CommitOf(ctx, "")
+	default:
+		head = o.CommitOf(ctx, opts.branch)
+	}
 	if whole {
-		o.ReadChange(ctx, opts.command == "af test" && opts.branch == "")
+		run.Unfinished = append(run.Unfinished, env.Unfinished(e.Redactor.String, o.ReadChange(ctx, head, head == ""))...)
+		run.Notes = append(run.Notes, o.LeftOutNotes()...)
 	}
 
 	var migration []report.Finding
@@ -436,7 +450,7 @@ func runPhases(
 	// the registry above, which would report each key twice.
 	if whole {
 		_ = rec.Run("leaked-keys", func() error {
-			out.files = leakedKeyFindings(ctx, e, gate, run, opts.branch)
+			out.files = leakedKeyFindings(ctx, e, gate, run)
 			return nil
 		})
 		_ = rec.Run("vulnerable-packages", func() error {
@@ -454,7 +468,7 @@ func runPhases(
 	// security results. A nil client means no model key resolved, which the
 	// collector records as an honest skip note when there is code to review.
 	if whole {
-		reviewResults = reviewFindings(ctx, e, o, reviewClient(ctx, e), gate, run, opts.branch)
+		reviewResults = reviewFindings(ctx, e, o, reviewClient(ctx, e), gate, run, head)
 	}
 
 	// Teardown runs at most once and it runs BEFORE the report is written, which
@@ -765,7 +779,7 @@ func runPhases(
 	// second.
 	free := availableCPUs()
 	if plan.App && whole && !opts.oneAtATime && canOverlapBaseline(free, concurrentLoad) {
-		early = startBaseline(baseCtx, o, reg, env.ChangeOptions{Head: opts.branch, Getenv: e.Getenv},
+		early = startBaseline(baseCtx, o, reg, env.ChangeOptions{Head: head, Getenv: e.Getenv},
 			baselineOptions(run, opts.runner, ttl),
 			func(fn func() error) error { return rec.Run("base-twin", fn) })
 	}
@@ -952,7 +966,7 @@ func runPhases(
 			// the active families drive it and the readers read what the run captured
 			// above. Their findings are folded into the verdict by the one append line in
 			// finish. Empty registry, empty result.
-			securityResults = securityFindings(baseCtx, e, held, reg, gate, run, m, decisions, opts.branch,
+			securityResults = securityFindings(baseCtx, e, held, reg, gate, run, m, decisions, head,
 				opts.runner, ttl)
 			return nil
 		})

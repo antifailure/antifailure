@@ -45,6 +45,9 @@ func TestRepoReader_BothSidesOfAChange(t *testing.T) {
 	git("checkout", "-q", "main")
 	write("api/requirements.txt", "main moved on\n")
 	git("commit", "-qam", "c")
+	// A tag with the name of a branch is not the branch.
+	git("tag", "topic", "refs/heads/main")
+	git("tag", "main", "refs/heads/topic")
 
 	read, err := change.RepoReader(t.Context(), change.Source{Root: filepath.Join(root, "api"), Base: "main", Head: "topic"})
 	require.NoError(t, err)

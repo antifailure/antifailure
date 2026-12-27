@@ -92,7 +92,7 @@ func (o *Orchestrator) leftBase(ctx context.Context) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	from, err := o.askGit(ctx, "merge-base", fullName(base), "HEAD")
+	from, err := o.askGit(ctx, "merge-base", base, "HEAD")
 	return from, err == nil && from != ""
 }
 
@@ -234,16 +234,50 @@ func namesRoot(line string) bool {
 // lostRoute is the file a diff takes a route for "/" out of. A line that is put
 // back the same, there or in another file, was moved and is not lost. fresh is
 // the text of the files that are too new to be in the diff.
+//
+// Only the lines that code loses are tried against the ways to write a route. The
+// lines that come in are compared with what was lost, because a change can add
+// millions of them, such as tables of figures.
 func lostRoute(diff, fresh string, mine func(file string) bool) string {
 	type gone struct{ file, line string }
 	var lost []gone
+	code := func(file string) bool { return holdsCode(file) && mine(file) }
+	eachLine(diff, code, func(file, line string) {
+		if text := strings.TrimSpace(line); namesRoot(text) {
+			lost = append(lost, gone{file, text})
+		}
+	}, nil)
+	if len(lost) == 0 {
+		return ""
+	}
 	back := map[string]int{}
-	for _, l := range strings.Split(fresh, "\n") {
-		if text := strings.TrimSpace(l); namesRoot(text) {
-			back[text]++
+	for _, g := range lost {
+		back[g.line] = 0
+	}
+	count := func(line string) {
+		text := strings.TrimSpace(line)
+		if n, wanted := back[text]; wanted {
+			back[text] = n + 1
 		}
 	}
-	file, code, kept := "", false, false
+	for l := range strings.SplitSeq(fresh, "\n") {
+		count(l)
+	}
+	eachLine(diff, mine, nil, func(_, line string) { count(line) })
+	for _, g := range lost {
+		if back[g.line] > 0 {
+			back[g.line]--
+			continue
+		}
+		return g.file
+	}
+	return ""
+}
+
+// eachLine hands on the lines that a diff takes out of the files that are mine, and
+// the ones that it adds to them. Either may be nil.
+func eachLine(diff string, mine func(file string) bool, out, in func(file, line string)) {
+	from, to, had, has := "", "", false, false
 	// its is the file of a line that begins with --- or +++, and whether it is mine.
 	// Git names no file there when the change adds or deletes one.
 	its := func(l, side string) (name string, ok bool) {
@@ -260,35 +294,26 @@ func lostRoute(diff, fresh string, mine func(file string) bool) string {
 	// How much of a hunk is still to come. Without it a removed line that begins
 	// with two hyphens would read as the name of a file.
 	minus, plus := 0, 0
-	for _, l := range strings.Split(diff, "\n") {
+	for l := range strings.SplitSeq(diff, "\n") {
 		switch {
 		case minus > 0 && strings.HasPrefix(l, "-"):
 			minus--
-			if text := strings.TrimSpace(l[1:]); code && namesRoot(text) {
-				lost = append(lost, gone{file, text})
+			if had && out != nil {
+				out(from, l[1:])
 			}
 		case plus > 0 && strings.HasPrefix(l, "+"):
 			plus--
-			if text := strings.TrimSpace(l[1:]); kept && namesRoot(text) {
-				back[text]++
+			if has && in != nil {
+				in(to, l[1:])
 			}
 		case strings.HasPrefix(l, "@@ "):
 			minus, plus = hunk(l)
 		case strings.HasPrefix(l, "--- "):
-			file, code = its(l, "a/")
-			code = code && holdsCode(file)
+			from, had = its(l, "a/")
 		case strings.HasPrefix(l, "+++ "):
-			_, kept = its(l, "b/")
+			to, has = its(l, "b/")
 		}
 	}
-	for _, g := range lost {
-		if back[g.line] > 0 {
-			back[g.line]--
-			continue
-		}
-		return g.file
-	}
-	return ""
 }
 
 var hunkHead = regexp.MustCompile(`^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@`)

@@ -184,14 +184,20 @@ func TestWorkingTree_ALinkIsNamedAndNeverFollowed(t *testing.T) {
 	}
 }
 
-func TestWorkingTree_ALongNewFileSaysItWasCut(t *testing.T) {
+func TestWorkingTree_ALongNewFileIsReadWholeOrSaysItWasCut(t *testing.T) {
 	r := newTree(t)
 	r.write("app/long.go", strings.Repeat("x\n", change.MaxAddedLines+5))
-	files, _, err := change.FromWorkingTree(context.Background(), r.dir, "main")
+	files, truncated, err := change.FromWorkingTree(context.Background(), r.dir, "main")
 	require.NoError(t, err)
-	require.True(t, files[0].LinesTruncated)
-	require.Len(t, files[0].AddedLines, change.MaxAddedLines)
+	require.False(t, truncated || files[0].LinesTruncated)
+	require.Len(t, files[0].AddedLines, change.MaxAddedLines+5)
 	require.Equal(t, change.MaxAddedLines+5, files[0].Added)
+
+	r.write("app/long.go", strings.Repeat("x\n", change.MaxFileBytes/2+1))
+	files, truncated, err = change.FromWorkingTree(context.Background(), r.dir, "main")
+	require.NoError(t, err)
+	require.True(t, truncated && files[0].LinesTruncated && files[0].TooLarge)
+	require.Equal(t, "app/long.go", files[0].Path)
 }
 
 // A head somebody named is what they asked about, whatever is on disk.

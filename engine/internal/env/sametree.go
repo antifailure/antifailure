@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
 )
+
+// UnreadFile is a changed file that no check has read, and why.
+type UnreadFile struct{ Path, Why string }
 
 // extent is what is known of a change before the interface is inspected.
 type extent struct {
@@ -29,36 +33,65 @@ type extent struct {
 	// takesHome is why the change could have taken the page at "/" away from each
 	// web service, and empty for one where it could not have.
 	takesHome map[string]string
+	// unreadFiles are the changed files whose contents nobody read.
+	unreadFiles []UnreadFile
+	// leftOut is source that no check reads on purpose, and accepted the
+	// submodules that the base takes as they come.
+	leftOut, accepted []string
+	// links are those that lead to a file the checks read, with it.
+	links []string
 }
 
 // ReadChange reads the change once, before anything else runs. A package
 // manager that rewrites its lock file, or what the project's own checks leave
 // behind, would otherwise make an unchanged checkout look like a change.
 //
-// onDisk counts the files that are not committed yet as a part of the change.
-func (o *Orchestrator) ReadChange(ctx context.Context, onDisk bool) {
-	e := o.readChange(ctx, onDisk)
+// It returns the changed files that could not be read, which every check that
+// reads a change has missed. head is the commit those checks are handed too.
+// onDisk reads the files as they are on disk instead, committed or not.
+func (o *Orchestrator) ReadChange(ctx context.Context, head string, onDisk bool) []UnreadFile {
+	e := o.readChange(ctx, head, onDisk)
 	o.change = &e
+	return e.unreadFiles
 }
 
 func (o *Orchestrator) extentOfChange(ctx context.Context) extent {
 	if o.change != nil {
 		return *o.change
 	}
-	return o.readChange(ctx, false)
+	return o.readChange(ctx, "", false)
 }
 
-func (o *Orchestrator) readChange(ctx context.Context, onDisk bool) extent {
-	changed, err := o.CodeFiles(ctx, ChangeOptions{Getenv: o.getenv, WorkingTree: onDisk})
+func (o *Orchestrator) readChange(ctx context.Context, head string, onDisk bool) extent {
+	head = o.CommitOf(ctx, head)
+	opts := ChangeOptions{Head: head, Getenv: o.getenv}
+	if onDisk {
+		opts = ChangeOptions{WorkingTree: true, Getenv: o.getenv}
+	}
+	changed, _, _, _, err := change.Read(ctx, o.changeSource(opts))
 	if err != nil {
 		return extent{unread: o.whyUnread(ctx)}
 	}
 	var e extent
-	for _, f := range changed {
-		e.files = append(e.files, f.Path)
+	for _, f := range change.WithRemoved(changed) {
+		if f.LeftOut {
+			e.leftOut = append(e.leftOut, f.Path)
+		}
+		if f.LinksTo != "" {
+			e.links = append(e.links, f.Path+" to "+f.LinksTo)
+		}
+		if f.Accepted {
+			e.accepted = append(e.accepted, f.Path)
+		}
+		if f.Hides {
+			e.unreadFiles = append(e.unreadFiles, UnreadFile{Path: f.Path, Why: f.NotRead})
+		}
+		if slices.Contains(f.For, change.CodeReview) {
+			e.files = append(e.files, f.Path)
+		}
 	}
-	if len(e.files) == 0 {
-		e.same, e.loose = o.noDifference(ctx)
+	if len(changed) == 0 {
+		e.same, e.loose = o.noDifference(ctx, head)
 	}
 	if !e.same {
 		e.removed, e.takesHome = o.removesFiles(ctx), o.homesTaken(ctx)
@@ -93,23 +126,22 @@ func (o *Orchestrator) whyUnread(ctx context.Context) string {
 // because the application is built from the files as they lie here. A file that
 // git ignores is not part of any change and is not looked at. loose is the first
 // file in the way when only files that are not committed are.
-func (o *Orchestrator) noDifference(ctx context.Context) (same bool, loose string) {
+func (o *Orchestrator) noDifference(ctx context.Context, head string) (same bool, loose string) {
 	base, err := change.ResolveBase(ctx, o.opts.Root, o.getenv)
 	if err != nil || !o.isTheTarget(base) {
 		return false, ""
 	}
-	branch := fullName(base)
 	// One merge base. With several, being equal to one of them says nothing about
 	// what the merge brings in from the others.
-	from, err := o.askGit(ctx, "merge-base", "--all", "HEAD", branch)
-	if err != nil || from == "" || strings.Contains(from, "\n") || o.onTheBase(ctx, branch, from) {
+	from, err := o.askGit(ctx, "merge-base", "--all", head, base)
+	if err != nil || from == "" || strings.Contains(from, "\n") || o.onTheBase(ctx, base, from) {
 		return false, ""
 	}
 	was, err := o.askGit(ctx, "rev-parse", "--verify", from+"^{tree}")
 	if err != nil || was == "" {
 		return false, ""
 	}
-	is, err := o.askGit(ctx, "rev-parse", "--verify", "HEAD^{tree}")
+	is, err := o.askGit(ctx, "rev-parse", "--verify", head+"^{tree}")
 	if err != nil || is != was {
 		return false, ""
 	}
@@ -135,17 +167,8 @@ func (o *Orchestrator) noDifference(ctx context.Context) (same bool, loose strin
 			return false, ""
 		}
 	}
-	return true, ""
-}
-
-// fullName is the full name of a base branch. By the short one, a tag called
-// origin/main would be taken before the branch, and whoever opens a pull request
-// may push a tag.
-func fullName(base string) string {
-	if strings.HasPrefix(base, "origin/") {
-		return "refs/remotes/" + base
-	}
-	return "refs/heads/" + base
+	// What lies here was compared with the commit checked out now.
+	return o.headCommit(ctx) == head, ""
 }
 
 // isTheTarget reports that base is where this change is going. ResolveBase takes
@@ -154,7 +177,7 @@ func fullName(base string) string {
 // does not name the target leaves only a guess, which is no proof.
 func (o *Orchestrator) isTheTarget(base string) bool {
 	if target := o.getenv("GITHUB_BASE_REF"); target != "" {
-		return base == target || base == "origin/"+target
+		return base == change.FullBranch(target) || base == change.FullBranch("origin/"+target)
 	}
 	return !InCI(o.getenv)
 }

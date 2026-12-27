@@ -65,7 +65,7 @@ func nothingToCheck(ctx context.Context, e *Env) string {
 	if !ok {
 		return ""
 	}
-	if mayBeRead(ctx, e, root, files) {
+	if mayBeRead(ctx, e, root, files) || hasReader(ctx, change.Source{Root: projectFolder(e, root), Base: pr.BaseSHA, Getenv: e.Getenv}) {
 		return ""
 	}
 	return nothingButProse
@@ -90,10 +90,33 @@ func nothingToCheckOnDisk(ctx context.Context, e *Env) string {
 		return ""
 	}
 	files, ok := changedProse(ctx, root, strings.TrimSpace(string(base)), true)
-	if !ok || mayBeRead(ctx, e, root, files) {
+	if !ok || mayBeRead(ctx, e, root, files) ||
+		hasReader(ctx, change.Source{Root: projectFolder(e, root), WorkingTree: true, Getenv: e.Getenv}) {
 		return ""
 	}
 	return nothingButProse
+}
+
+// hasReader reports whether one of the checks that read the change itself wants a
+// file of it, or whether that cannot be established. The names said prose, and a
+// name is not the last word: docs/run.md can begin with #!/bin/sh, and a rule of
+// the project can call a folder of prompts code. The code review reads both, so
+// "no check reads it" would be false, and it asks here what the review asks.
+func hasReader(ctx context.Context, of change.Source) bool {
+	files, _, _, truncated, err := change.Read(ctx, of)
+	return err != nil || truncated || slices.ContainsFunc(files, func(f change.File) bool {
+		return len(f.For) > 0 || f.Hides || f.LeftOut
+	})
+}
+
+// projectFolder is where the manifest is, which is where the rules of the project
+// are looked for on the base. It can be a folder of the repository. The change is
+// read as a whole from there too.
+func projectFolder(e *Env, root string) string {
+	if file, err := manifest.Find(e.WorkDir); err == nil {
+		return filepath.Dir(file)
+	}
+	return root
 }
 
 // changedProse lists what the pull request changes when all of it is prose, and

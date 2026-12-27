@@ -21,7 +21,7 @@ func TestOrchestrator_APlantedRepositoryNeitherRunsNorAnswers(t *testing.T) {
 	o := c.orchestrator()
 	require.True(t, c.extent().same, "it is level with main")
 	plantedrepo.Write(t, filepath.Join(r.Top, "tool.py"), "new\n")
-	o.ReadChange(context.Background(), true)
+	o.ReadChange(context.Background(), "", true)
 	require.Equal(t, []string{"tool.py"}, o.change.files)
 
 	paths, read := o.changedPaths(context.Background(), true)

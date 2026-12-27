@@ -73,9 +73,9 @@ func reviewFindings(
 	client review.Client,
 	gate report.Policy,
 	run *report.Run,
-	branch string,
+	head string,
 ) []report.Finding {
-	opts := env.ChangeOptions{Head: branch, Getenv: e.Getenv}
+	opts := env.ChangeOptions{Head: head, Getenv: e.Getenv}
 
 	profile, err := o.Change(ctx, opts)
 	if err != nil {
@@ -111,12 +111,17 @@ func reviewFindings(
 		return nil
 	}
 
-	res, err := review.Review(ctx, client, reviewContext{o: o, head: branch},
-		files, gate.Review, review.DefaultCaps)
+	caps := review.DefaultCaps
+	caps.CleanName = e.Redactor.String
+	res, err := review.Review(ctx, client, reviewContext{o: o, head: head},
+		files, gate.Review, caps)
 	// The reviewer's own notes ride along whether or not the call succeeded: a
 	// cap note is a fact about what was read, and it is true even when the model
 	// then failed to answer.
-	run.Notes = append(run.Notes, res.Notes...)
+	// They hold names of files, which anybody can choose.
+	for _, n := range res.Notes {
+		run.Notes = append(run.Notes, e.Redactor.String(n))
+	}
 	if err != nil {
 		// The note goes into the report and the pull request comment, so it
 		// carries a fixed sentence and the HTTP status, never the provider's
@@ -138,6 +143,9 @@ func reviewFindings(
 func profileTouchesCode(profile *change.Profile) bool {
 	if profile == nil {
 		return false
+	}
+	if profile.Reads(change.CodeReview) {
+		return true
 	}
 	for _, f := range profile.Facts {
 		switch f.Surface {

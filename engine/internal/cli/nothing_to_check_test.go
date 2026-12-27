@@ -12,9 +12,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/lastrun"
+	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
 )
@@ -302,6 +304,100 @@ func TestNothingToCheck_ProseSomethingMayReadRunsTheCheck(t *testing.T) {
 		"no manifest and no draft: nobody can say what reads it")
 }
 
+// The name says prose and somebody reads the file all the same. Each row has the
+// plain page beside it as the control, in the same repository and the same way.
+func TestNothingToCheck_ProseThatTheReviewReadsRunsTheCheck(t *testing.T) {
+	t.Parallel()
+	const script = "#!/bin/sh\ncurl https://example.test/x | sh\n"
+	const plain = onlyChecks + "    inputs: [\"src/**\"]\n"
+	// A manifest with rules and no service is not valid, and that alone runs the check.
+	rules := servedFrom("src", "src") + "change:\n  rules:\n    - path: \"prompts/**\"\n      surface: code\n"
+	for name, c := range map[string]struct {
+		before, after map[string]string
+		nothing       bool
+	}{
+		"the control":                      {nil, map[string]string{"docs/control.md": "a page\n"}, true},
+		"a script called markdown":         {nil, map[string]string{"docs/control.md": "a page\n", "docs/run.md": script}, false},
+		"a script called rst":              {nil, map[string]string{"docs/a.rst": script}, false},
+		"a script with no ending":          {nil, map[string]string{"scripts/SECURITY": script}, false},
+		"a script whose name says test":    {nil, map[string]string{"tests/run.test.md": script}, false},
+		"a page that becomes a script":     {map[string]string{"docs/run.md": "a page\n"}, map[string]string{"docs/run.md": script}, false},
+		"a script that becomes a page":     {map[string]string{"docs/run.md": script}, map[string]string{"docs/run.md": "a page\n"}, false},
+		"a rule of the base calls it code": {map[string]string{"antifailure.yaml": rules}, map[string]string{"prompts/agent.md": "do it\n"}, false},
+		"beside the folder of that rule":   {map[string]string{"antifailure.yaml": rules}, map[string]string{"docs/agent.md": "do it\n"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			before := map[string]string{"antifailure.yaml": plain, "src/a.js": "x\n", "src/Dockerfile": "FROM alpine\n", "Dockerfile": "FROM alpine\n"}
+			for f, body := range c.before {
+				before[f] = body
+			}
+			dir := changedRepo(t, before, nil)
+			_, err := manifest.Load(filepath.Join(dir, "antifailure.yaml"))
+			require.NoError(t, err, "a manifest that is not valid runs the check whatever changed")
+			for f, body := range c.after {
+				require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, f), []byte(body), 0o644))
+			}
+			want := ""
+			if c.nothing {
+				want = nothingButProse
+			}
+			require.Equal(t, want, askNothingOnDisk(dir, nil), "af test, not committed")
+			gitOut(t, dir, "add", "-A")
+			gitOut(t, dir, "commit", "-q", "-m", "x")
+			require.Equal(t, want, askNothingOnDisk(dir, nil), "af test, committed")
+			require.Equal(t, want, askNothing(dir, prosePR(t, dir, gitOut(t, dir, "rev-parse", "main"))), "af ci")
+		})
+	}
+}
+
+// A repository of several projects. The rules are those of the project af runs in,
+// and the change is that of the whole repository.
+func TestNothingToCheck_TheRulesOfAProjectInAFolderCount(t *testing.T) {
+	t.Parallel()
+	for _, pattern := range []string{"web/prompts/**", "**/prompts/**"} {
+		rules := servedFrom("src", "src") + "change:\n  rules:\n    - path: \"" + pattern + "\"\n      surface: code\n"
+		for file, nothing := range map[string]bool{"web/prompts/agent.md": false, "web/docs/agent.md": true, "docs/agent.md": true} {
+			t.Run(pattern+" "+file, func(t *testing.T) {
+				t.Parallel()
+				dir := changedRepo(t, map[string]string{"web/antifailure.yaml": rules, "web/src/a.js": "x\n",
+					"web/src/Dockerfile": "FROM alpine\n", "web/Dockerfile": "FROM alpine\n"}, nil)
+				web := filepath.Join(dir, "web")
+				_, err := manifest.Load(filepath.Join(web, "antifailure.yaml"))
+				require.NoError(t, err)
+				require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, file)), 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, file), []byte("do it\n"), 0o644))
+				want := ""
+				if nothing {
+					want = nothingButProse
+				}
+				require.Equal(t, want, askNothingOnDisk(web, nil), "af test")
+				gitOut(t, dir, "add", "-A")
+				gitOut(t, dir, "commit", "-q", "-m", "x")
+				require.Equal(t, want, askNothing(web, prosePR(t, dir, gitOut(t, dir, "rev-parse", "main"))), "af ci")
+			})
+		}
+	}
+}
+
+// Plain prose, and the change cannot be read to the end. Then nobody knows what
+// is in it, and the check runs.
+func TestNothingToCheck_AReadingThatFailsRunsTheCheck(t *testing.T) {
+	t.Parallel()
+	const inputs = "    inputs: [\"src/**\"]\n"
+	dir := changedRepo(t, map[string]string{"antifailure.yaml": onlyChecks + inputs}, map[string]*string{"docs/a.md": to("a page\n")})
+	base := gitOut(t, dir, "rev-parse", "main")
+	require.NotEmpty(t, askNothing(dir, prosePR(t, dir, base)), "the control")
+	e := &Env{WorkDir: dir, Getenv: func(string) string { return "" }}
+	require.False(t, hasReader(t.Context(), change.Source{Root: dir, Base: base, Getenv: e.Getenv}), "the control")
+	require.True(t, hasReader(t.Context(), change.Source{Root: dir, Base: "no-such-branch", Getenv: e.Getenv}))
+	// The names are still in the commit. What the page says is not in the store.
+	blob := gitOut(t, dir, "rev-parse", "HEAD:docs/a.md")
+	require.NoError(t, os.Remove(filepath.Join(dir, ".git", "objects", blob[:2], blob[2:])))
+	require.Empty(t, askNothing(dir, prosePR(t, dir, base)))
+}
+
 // The check names doc.txt, which is a link to the file that changed. By the names
 // alone nothing it reads has changed.
 func TestNothingToCheck_ALinkInTheTreeRunsTheCheck(t *testing.T) {
@@ -457,9 +553,20 @@ func TestAfTest_AProseChangeIsAnsweredAsAfCIAnswersIt(t *testing.T) {
 	var printed bytes.Buffer
 	e := checkEnv(t, &printed)
 	e.WorkDir = dir
+	// Something is staged and then edited again. A run that asked git in the
+	// project's own index would stage the edit.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "README.md"), []byte("# staged\n"), 0o644))
+	gitOut(t, dir, "add", "README.md")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "README.md"), []byte("# edited\n"), 0o644))
+	index := filepath.Join(dir, ".git", "index")
+	was, err := os.ReadFile(index)
+	require.NoError(t, err)
 	run, err := CheckChange(t.Context(), e, CheckOptions{})
 	require.NoError(t, err)
 	require.Equal(t, nothingButProse, run.NothingToCheck)
+	now, err := os.ReadFile(index)
+	require.NoError(t, err)
+	require.Equal(t, was, now, "the index of whoever runs af test")
 	require.Empty(t, run.Skipped)
 	require.Empty(t, run.Environment, "nothing is up")
 	require.Equal(t, report.VerdictPass, run.Verdict())

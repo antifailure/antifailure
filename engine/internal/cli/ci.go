@@ -114,12 +114,12 @@ and exits zero, so a gap in the app copy does not read as a broken change.
 			// without sending package names or running code from the fork.
 			if fork := forkGate(e); fork.Refused {
 				announceComment(e)
-				return refusedRun(ctx, e, forkRun(e, branch, docsBase, fork), branch, output, jsonOutput)
+				return refusedRun(ctx, e, forkRun(e, branch, docsBase, fork), output, jsonOutput)
 			}
 			if why := nothingToCheck(ctx, e); why != "" {
 				announceComment(e)
 				run := report.Run{Branch: branchName(e, branch), Commit: commitSHA(e), DocsBase: docsBase, NothingToCheck: why}
-				return nothingCheckedRun(ctx, e, run, branch, output, jsonOutput)
+				return nothingCheckedRun(ctx, e, run, output, jsonOutput)
 			}
 
 			o, m, err := orchestratorWithManifest(e, branch)
@@ -134,7 +134,7 @@ and exits zero, so a gap in the app copy does not read as a broken change.
 				drafted, err = draftManifest(ctx, e, gitRoot(e.WorkDir))
 				if err != nil {
 					announceComment(e)
-					return refusedRun(ctx, e, undraftableRun(e, branch, docsBase, err), branch, output, jsonOutput)
+					return refusedRun(ctx, e, undraftableRun(e, branch, docsBase, err), output, jsonOutput)
 				}
 				o, m, err = orchestratorWithManifest2(e, lifecycleOptions{
 					branch: branch, manifest: drafted.Manifest, root: drafted.Root,
@@ -189,7 +189,7 @@ and exits zero, so a gap in the app copy does not read as a broken change.
 	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Minute, "Give up after this long")
 	cmd.Flags().StringVar(&docsBase, "docs", "", "Where documentation links point")
 	cmd.Flags().StringVar(&runner, "runner", "", "Path to the runner's entry point")
-	cmd.Flags().StringVar(&branch, "branch", "", "Branch to check, defaulting to the checked out one")
+	cmd.Flags().StringVar(&branch, "branch", "", "Name of the branch, defaulting to the checked out one. The files checked are always the ones checked out")
 	cmd.Flags().StringVar(&baseline, "baseline", "",
 		"Compare queries and plans against a report saved on the base branch")
 	cmd.Flags().StringVar(&saveBaseline, "save-baseline", "",

@@ -13,8 +13,8 @@ import (
 // repoFile is how the supply chain check opens a dependency file whole. When
 // nothing can be opened the reason is a note, and the check then says for each
 // file that it could not read it.
-func repoFile(ctx context.Context, o changeReader, e *Env, branch string, run *report.Run) security.RepoFile {
-	read, err := o.RepoReader(ctx, env.ChangeOptions{Head: branch, Getenv: e.Getenv})
+func repoFile(ctx context.Context, o changeReader, e *Env, head string, run *report.Run) security.RepoFile {
+	read, err := o.RepoReader(ctx, env.ChangeOptions{Head: head, Getenv: e.Getenv})
 	if err != nil {
 		run.Notes = append(run.Notes, "the supply chain check could not open the files of this change: "+err.Error())
 		return nil

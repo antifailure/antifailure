@@ -3,6 +3,7 @@ package env
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -151,7 +152,7 @@ func TestFilesThatCannotBeReadAreNotAnAnswer(t *testing.T) {
 	c.git("rm", "-q", "app/page.tsx")
 	c.commit()
 	o := c.orchestrator()
-	o.ReadChange(context.Background(), false)
+	o.ReadChange(context.Background(), "", false)
 	c.git("update-ref", "-d", "refs/remotes/origin/pages")
 	c.env["GITHUB_BASE_REF"] = ""
 	for _, ref := range []string{"refs/remotes/origin/main", "refs/heads/main"} {
@@ -424,6 +425,24 @@ func TestTheRootAddressIsKnownInARoute(t *testing.T) {
 func TestARemovedCommentIsNotTheNameOfAFile(t *testing.T) {
 	diff := "diff --git a/urls.py b/urls.py\n--- a/urls.py\n+++ b/urls.py\n@@ -1,2 +0,0 @@\n--- a/README.md\n-path(\"\", views.home),"
 	require.Equal(t, "urls.py", lostRoute(diff, "", every))
+}
+
+// A route is lost where the application's code loses it, once for each time it was
+// there, and what another file takes in is not lost.
+func TestOnlyCodeLosesARouteAndEachOneIsCounted(t *testing.T) {
+	const route = "path(\"\", views.home),"
+	takes := func(file string, n int) string {
+		return fmt.Sprintf("diff --git a/%[1]s b/%[1]s\n--- a/%[1]s\n+++ b/%[1]s\n@@ -1,%[2]d +0,0 @@\n%[3]s", file, n, strings.Repeat("-"+route+"\n", n))
+	}
+	gives := func(file string, n int) string {
+		return fmt.Sprintf("diff --git a/%[1]s b/%[1]s\n--- a/%[1]s\n+++ b/%[1]s\n@@ -0,0 +1,%[2]d @@\n%[3]s", file, n, strings.Repeat("+    "+route+"\n", n))
+	}
+	require.Equal(t, "urls.py", lostRoute(takes("urls.py", 1), "", every), "the control")
+	require.Empty(t, lostRoute(takes("docs/routes.md", 1), "", every), "a document serves no page")
+	require.Empty(t, lostRoute(takes("urls.py", 1)+gives("shop/urls.py", 1), "", every), "moved, and indented there")
+	require.Empty(t, lostRoute(gives("shop/urls.py", 1)+takes("urls.py", 1), "", every), "the same the other way round")
+	require.Equal(t, "urls.py", lostRoute(takes("urls.py", 2)+gives("shop/urls.py", 1), "", every), "one of two came back")
+	require.Empty(t, lostRoute(takes("urls.py", 2)+gives("shop/urls.py", 1), "\t"+route+"\n", every), "the other is in a new file")
 }
 
 // Whoever opens a pull request chooses the names of its files. Both ways to the

@@ -2,10 +2,14 @@ package env
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
+	"testing/fstest"
 
 	"github.com/stretchr/testify/require"
 
@@ -25,6 +29,13 @@ func (c checkout) git(args ...string) {
 	cmd := exec.Command("git", append([]string{"-C", c.root, "-c", "protocol.file.allow=always", "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.test"}, args...)...)
 	out, err := cmd.CombinedOutput()
 	require.NoErrorf(c.t, err, "git %v: %s", args, out)
+}
+
+func (c checkout) gitOut(args ...string) string {
+	c.t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", c.root}, args...)...).Output()
+	require.NoErrorf(c.t, err, "git %v", args)
+	return strings.TrimSpace(string(out))
 }
 
 func (c checkout) write(name, body string) {
@@ -49,19 +60,71 @@ func (c checkout) orchestrator() *Orchestrator {
 
 func (c checkout) extent() extent { return c.orchestrator().extentOfChange(context.Background()) }
 
+// ready is a repository with two commits and a clone of it, made once. Most cases
+// here begin with them, and each gets a copy of its own.
+var ready = sync.OnceValues(func() (fstest.MapFS, error) {
+	dir, err := os.MkdirTemp("", "af-ready-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	origin := filepath.Join(dir, "origin")
+	if err := os.MkdirAll(filepath.Join(origin, "server"), 0o755); err != nil {
+		return nil, err
+	}
+	git := func(args ...string) error {
+		out, err := exec.Command("git", append([]string{"-C", origin, "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.test"}, args...)...).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("git %v: %w: %s", args, err, out)
+		}
+		return nil
+	}
+	steps := []func() error{
+		func() error { return git("init", "-q", "-b", "main") },
+		func() error { return os.WriteFile(filepath.Join(origin, ".gitignore"), []byte("local.env\n"), 0o600) },
+	}
+	for _, body := range []string{"one\n", "two\n"} {
+		steps = append(steps,
+			func() error { return os.WriteFile(filepath.Join(origin, "server", "app.py"), []byte(body), 0o600) },
+			func() error { return git("add", "-A") },
+			func() error { return git("commit", "-qm", "x") })
+	}
+	steps = append(steps, func() error { return git("clone", "-q", origin, filepath.Join(dir, "clone")) })
+	for _, step := range steps {
+		if err := step(); err != nil {
+			return nil, err
+		}
+	}
+	all := fstest.MapFS{}
+	return all, filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || p == dir {
+			return err
+		}
+		name, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		file := &fstest.MapFile{Mode: os.ModeDir | 0o755}
+		if !d.IsDir() {
+			if file.Data, err = os.ReadFile(p); err != nil {
+				return err
+			}
+			file.Mode = 0o644
+		}
+		all[filepath.ToSlash(name)] = file
+		return nil
+	})
+})
+
 // pullRequest is a clone of a repository, on a branch that is level with main.
 func pullRequest(t *testing.T) checkout {
 	t.Helper()
-	origin := checkout{t: t, root: t.TempDir()}
-	origin.git("init", "-q", "-b", "main")
-	origin.write("server/app.py", "one\n")
-	origin.write(".gitignore", "local.env\n")
-	origin.commit()
-	origin.write("server/app.py", "two\n")
-	origin.commit()
-	c := checkout{t: t, root: filepath.Join(t.TempDir(), "clone"), env: map[string]string{}}
-	out, err := exec.Command("git", "clone", "-q", origin.root, c.root).CombinedOutput()
-	require.NoErrorf(t, err, "%s", out)
+	files, err := ready()
+	require.NoError(t, err)
+	dir := t.TempDir()
+	require.NoError(t, os.CopyFS(dir, files))
+	c := checkout{t: t, root: filepath.Join(dir, "clone"), env: map[string]string{}}
+	c.git("remote", "set-url", "origin", filepath.Join(dir, "origin"))
 	c.git("checkout", "-qb", "work")
 	return c
 }
@@ -101,6 +164,7 @@ func TestAnIdenticalTreeIsProvenAndNothingElseIs(t *testing.T) {
 		}, false, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			c := pullRequest(t)
 			tc.do(c)
 			got := c.extent()
@@ -233,7 +297,8 @@ func TestATagLikeTheBaseBranchDoesNotTurnAnUnchangedPullRequestRed(t *testing.T)
 	c.commit("--allow-empty")
 	c.git("tag", "origin/main", "HEAD~2")
 	c.env["CI"], c.env["GITHUB_BASE_REF"] = "true", "main"
-	same, _ := c.orchestrator().noDifference(context.Background())
+	o := c.orchestrator()
+	same, _ := o.noDifference(context.Background(), o.headCommit(context.Background()))
 	require.True(t, same)
 }
 
@@ -266,7 +331,7 @@ func TestAHiddenEditAboveTheProjectIsADifference(t *testing.T) {
 func TestTheChangeIsReadBeforeTheRunLeavesFilesBehind(t *testing.T) {
 	c := pullRequest(t)
 	o := c.orchestrator()
-	o.ReadChange(context.Background(), false)
+	o.ReadChange(context.Background(), "", false)
 	side, err := o.interfaceOrchestrator("golden")
 	require.NoError(t, err)
 	c.write("package-lock.json", "{}")
@@ -306,7 +371,7 @@ func TestBothWaysOfInspectingGoByWhatWasReadAtTheStart(t *testing.T) {
 	t.Run("a file written during the run", func(t *testing.T) {
 		c := pullRequest(t)
 		o := c.orchestrator()
-		o.ReadChange(context.Background(), false)
+		o.ReadChange(context.Background(), "", false)
 		c.write("package-lock.json", "{}")
 		for name, way := range ways(o) {
 			require.True(t, inspected(t, way).NoChange, name)
@@ -316,7 +381,7 @@ func TestBothWaysOfInspectingGoByWhatWasReadAtTheStart(t *testing.T) {
 		c := pullRequest(t)
 		c.write("server/app.py", "three\n")
 		o := c.orchestrator()
-		o.ReadChange(context.Background(), false)
+		o.ReadChange(context.Background(), "", false)
 		c.git("checkout", "-q", "--", ".")
 		for name, way := range ways(o) {
 			rep := inspected(t, way)

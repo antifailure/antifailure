@@ -39,6 +39,8 @@ func RepoReader(ctx context.Context, s Source) (func(path string, base bool) (st
 			return nil, err
 		}
 	}
+	// A tag can bear the name of either branch.
+	base, head = ResolveCommit(ctx, s.Root, base), ResolveCommit(ctx, s.Root, head)
 	shared, err := gitOutput(ctx, s.Root, "merge-base", base, head)
 	if err != nil {
 		return nil, fmt.Errorf("git could not find where the change starts: %w", err)

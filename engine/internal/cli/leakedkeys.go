@@ -22,10 +22,13 @@ import (
 // running environment or a change to read. This one needs only the files, and
 // run with the others it would say nothing on every run whose environment did
 // not start. In both places it would report each key twice.
-func leakedKeyFindings(ctx context.Context, e *Env, gate report.Policy, run *report.Run, branch string) []report.Finding {
+//
+// It searches the files as they are checked out, so the change it asks about ends
+// at HEAD. What --branch says is only a name, and a tag may bear it too.
+func leakedKeyFindings(ctx context.Context, e *Env, gate report.Policy, run *report.Run) []report.Finding {
 	fam := credentials.New(e.WorkDir, credentials.Options{
 		Note:        func(note string) { run.Notes = append(run.Notes, note) },
-		Touched:     func(ctx context.Context) (credentials.Touched, error) { return touchedFiles(ctx, e, branch) },
+		Touched:     func(ctx context.Context) (credentials.Touched, error) { return touchedFiles(ctx, e, "HEAD") },
 		SinceTarget: func(ctx context.Context) (credentials.Touched, error) { return touchedSinceTarget(ctx, e) },
 	})
 	reg := security.NewRegistry()
@@ -38,8 +41,8 @@ func leakedKeyFindings(ctx context.Context, e *Env, gate report.Policy, run *rep
 }
 
 // refusedRun reports what the file checks found before anything started.
-func refusedRun(ctx context.Context, e *Env, run report.Run, branch, output, jsonOutput string) error {
-	run.Findings = filesWithoutPolicy(ctx, e, &run, branch)
+func refusedRun(ctx context.Context, e *Env, run report.Run, output, jsonOutput string) error {
+	run.Findings = filesWithoutPolicy(ctx, e, &run)
 	if err := skippedRun(e, run, output, jsonOutput); err != nil {
 		return err
 	}
@@ -51,7 +54,7 @@ func refusedRun(ctx context.Context, e *Env, run report.Run, branch, output, jso
 // The levels are the project's own. A project that raised one has asked for it on
 // every change, and nothingToCheck has already refused a manifest that does not
 // load, so without one there is none and the defaults hold.
-func nothingCheckedRun(ctx context.Context, e *Env, run report.Run, branch, output, jsonOutput string) error {
+func nothingCheckedRun(ctx context.Context, e *Env, run report.Run, output, jsonOutput string) error {
 	gate := report.Configure(nil)
 	if path, err := manifest.Find(e.WorkDir); err == nil {
 		m, err := manifest.Load(path)
@@ -60,7 +63,7 @@ func nothingCheckedRun(ctx context.Context, e *Env, run report.Run, branch, outp
 		}
 		gate = report.Configure(m.Policy)
 	}
-	run.Findings = fileFindings(ctx, e, gate, &run, branch)
+	run.Findings = fileFindings(ctx, e, gate, &run)
 	writeReport(e, run, output, jsonOutput)
 	return ciExit(run)
 }
@@ -74,14 +77,14 @@ func unusableManifest(
 		Branch: branchName(e, branch), Commit: commitSHA(e), DocsBase: docsBase,
 		Skipped: "It could not be set up from antifailure.yaml: " + e.Redactor.String(validationDetail(cause)),
 	}
-	run.Findings = filesWithoutPolicy(ctx, e, &run, branch)
+	run.Findings = filesWithoutPolicy(ctx, e, &run)
 	writeReport(e, run, output, jsonOutput)
 	return stoppedExit(e, cause, run.Findings)
 }
 
 // fileFindings runs both file checks when there is no phase recorder.
-func fileFindings(ctx context.Context, e *Env, gate report.Policy, run *report.Run, branch string) []report.Finding {
-	keys := leakedKeyFindings(ctx, e, gate, run, branch)
+func fileFindings(ctx context.Context, e *Env, gate report.Policy, run *report.Run) []report.Finding {
+	keys := leakedKeyFindings(ctx, e, gate, run)
 	return append(keys, vulnerablePackageFindings(ctx, e, gate, run)...)
 }
 
@@ -91,9 +94,9 @@ func fileFindings(ctx context.Context, e *Env, gate report.Policy, run *report.R
 //
 // Keep the key scanner's warnings as notes. Advisory findings carry their
 // own indication of what could not be checked.
-func filesWithoutPolicy(ctx context.Context, e *Env, run *report.Run, branch string) []report.Finding {
+func filesWithoutPolicy(ctx context.Context, e *Env, run *report.Run) []report.Finding {
 	var keys []report.Finding
-	for _, f := range leakedKeyFindings(ctx, e, report.Configure(nil), run, branch) {
+	for _, f := range leakedKeyFindings(ctx, e, report.Configure(nil), run) {
 		if f.Level == report.LevelFail {
 			keys = append(keys, f)
 		} else {
@@ -117,19 +120,16 @@ func filesWithoutPolicy(ctx context.Context, e *Env, run *report.Run, branch str
 //
 // A submodule that moved can hold any file, and only its commit is in this list,
 // so then every file counts as touched.
-func touchedFiles(ctx context.Context, e *Env, branch string) (credentials.Touched, error) {
+func touchedFiles(ctx context.Context, e *Env, head string) (credentials.Touched, error) {
 	root := gitRoot(e.WorkDir)
 	base, err := change.ResolveBase(ctx, root, e.Getenv)
 	if err != nil {
 		return nil, err
 	}
-	if branch == "" {
-		branch = "HEAD"
-	}
 	out, err := projectgit.Output(ctx, root, "diff", "--raw", "-z", "--no-renames",
-		"--ignore-submodules=none", base+"..."+branch, "--")
+		"--ignore-submodules=none", base+"..."+head, "--")
 	if err != nil {
-		return nil, fmt.Errorf("git could not compare %s with %s", branch, base)
+		return nil, fmt.Errorf("git could not compare %s with %s", head, change.ShortBranch(base))
 	}
 	return readTouched(string(out)), nil
 }

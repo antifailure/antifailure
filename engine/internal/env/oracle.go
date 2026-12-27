@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/change"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/oracle"
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
@@ -338,8 +339,9 @@ func resolveBaseline(root string, source schema.BaselineSource, ref string) (rev
 		// two names almost everybody uses, remote before local because a local
 		// main can be behind.
 		for _, candidate := range []string{"origin/HEAD", "origin/main", "origin/master", "main", "master"} {
-			if gitOutput(root, "rev-parse", "--verify", "--quiet", candidate+"^{commit}") != "" {
-				ref = candidate
+			// By the full name, or a pushed tag called origin/main is the base.
+			if full := change.FullBranch(candidate); gitOutput(root, "rev-parse", "--verify", "--quiet", full+"^{commit}") != "" {
+				ref = full
 				break
 			}
 		}
@@ -354,18 +356,18 @@ func resolveBaseline(root string, source schema.BaselineSource, ref string) (rev
 		rev = gitOutput(root, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
 		if rev == "" {
 			return "", "", aferrors.Coded(aferrors.AFORC003, "detail",
-				ref+" is not a revision this checkout can resolve")
+				change.ShortBranch(ref)+" is not a revision this checkout can resolve")
 		}
-		return rev, "the ref " + ref, nil
+		return rev, "the ref " + change.ShortBranch(ref), nil
 	}
 
 	rev = gitOutput(root, "merge-base", "HEAD", ref)
 	if rev == "" {
 		return "", "", aferrors.Coded(aferrors.AFORC003, "detail",
-			"HEAD and "+ref+" have no merge base in this checkout, which usually "+
+			"HEAD and "+change.ShortBranch(ref)+" have no merge base in this checkout, which usually "+
 				"means the clone is shallow")
 	}
-	return rev, "the merge base with " + ref, nil
+	return rev, "the merge base with " + change.ShortBranch(ref), nil
 }
 
 // repoLayout reports the repository's top level and where the manifest's

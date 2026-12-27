@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -418,17 +419,26 @@ func (f *orchestratorFactory) reviewChange(
 	if err != nil {
 		return review.Result{}, reviewMeta{}, err
 	}
-	opts := env.ChangeOptions{Head: branch, Getenv: f.cfg.Getenv}
+	// One commit for every reading below.
+	head := o.CommitOf(ctx, branch)
+	opts := env.ChangeOptions{Head: head, Getenv: f.cfg.Getenv}
 
 	profile, err := o.Change(ctx, opts)
 	if err != nil {
 		return review.Result{}, reviewMeta{}, err
 	}
-	if !profileTouchesCode(profile) {
+	// What the report of af ci says was not read is said here too, whatever comes
+	// of the review.
+	meta := reviewMeta{TouchedCode: profileTouchesCode(profile)}
+	if meta.Unread, err = o.NotReadNotes(ctx, head); err != nil {
+		return review.Result{}, reviewMeta{}, err
+	}
+	meta.Held = slices.ContainsFunc(meta.Unread, report.HoldsBack)
+	if !meta.TouchedCode {
 		// A docs-only or configuration-only change routes no reviewer and pays
 		// nothing: no code files read, no model call. Reported as touched-no-code,
 		// not as a clean review.
-		return review.Result{}, reviewMeta{TouchedCode: false}, nil
+		return review.Result{}, meta, nil
 	}
 
 	// The model client, resolved through the one chain the CLI and af up use. A
@@ -436,17 +446,16 @@ func (f *orchestratorFactory) reviewChange(
 	// is the same: it cannot call a model, and it says so rather than pretending
 	// it ran.
 	var client review.Client
-	hadKey := false
 	chain, err := f.modelChain()
 	if err != nil {
 		return review.Result{}, reviewMeta{}, err
 	}
 	if cfg, rerr := model.Resolve(ctx, chain); rerr == nil && cfg != nil {
 		client = review.NewProviderClient(*cfg)
-		hadKey = true
+		meta.HadKey = true
 	}
-	if !hadKey {
-		return review.Result{}, reviewMeta{TouchedCode: true, HadKey: false}, nil
+	if !meta.HadKey {
+		return review.Result{}, meta, nil
 	}
 
 	files, err := o.CodeFiles(ctx, opts)
@@ -454,9 +463,12 @@ func (f *orchestratorFactory) reviewChange(
 		return review.Result{}, reviewMeta{}, err
 	}
 
-	res, err := review.Review(ctx, client, mcpReviewReader{o: o, head: branch},
-		files, f.project.Gate.Review, review.DefaultCaps)
-	meta := reviewMeta{TouchedCode: true, HadKey: true, FilesReviewed: len(files)}
+	caps := review.DefaultCaps
+	caps.CleanName = resultRedactor.String
+	res, err := review.Review(ctx, client, mcpReviewReader{o: o, head: head},
+		files, f.project.Gate.Review, caps)
+	meta.FilesReviewed = len(files)
+	meta.Held = meta.Held || slices.ContainsFunc(res.Notes, report.HoldsBack)
 	if err != nil {
 		return foldReviewFailure(res, err, f.cfg.Log), meta, nil
 	}
@@ -495,6 +507,9 @@ func reviewFailureNote(err error) string { return review.FailureNote(err) }
 func profileTouchesCode(profile *change.Profile) bool {
 	if profile == nil {
 		return false
+	}
+	if profile.Reads(change.CodeReview) {
+		return true
 	}
 	for _, fact := range profile.Facts {
 		switch fact.Surface {

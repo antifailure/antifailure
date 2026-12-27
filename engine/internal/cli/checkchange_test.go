@@ -83,6 +83,12 @@ type fakeCopy struct {
 	// reads are the questions that change nothing, kept apart from calls because
 	// they are asked more than once.
 	reads []string
+	// unread is what ReadChange could not read, and heads what every reader of the
+	// change was handed.
+	unread []env.UnreadFile
+	heads  []string
+	// leftOut are the lines on what no check read on purpose.
+	leftOut []string
 	// changeRead is how the change was read and how many steps came before.
 	changeRead []string
 	// containers names what each service runs as, before and after Up.
@@ -157,7 +163,19 @@ func (f *fakeCopy) EnvID() string                   { return "shop-1" }
 func (f *fakeCopy) MarkEphemeral(ttl time.Duration) { f.ephemeral = ttl }
 func (f *fakeCopy) MarkNoCache()                    {}
 func (f *fakeCopy) MarkFreshDatabase()              { f.fresh = true }
-func (f *fakeCopy) ReadChange(_ context.Context, onDisk bool) {
+
+// CommitOf names the commit after the branch, so that a test can tell the two
+// apart.
+func (f *fakeCopy) CommitOf(_ context.Context, name string) string { return "the commit of " + name }
+
+func (f *fakeCopy) took(head string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.heads = append(f.heads, head)
+}
+
+func (f *fakeCopy) ReadChange(_ context.Context, head string, onDisk bool) []env.UnreadFile {
+	f.took(head)
 	what := "committed"
 	if onDisk {
 		what = "on disk"
@@ -165,12 +183,14 @@ func (f *fakeCopy) ReadChange(_ context.Context, onDisk bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.changeRead = append(f.changeRead, fmt.Sprintf("%s, after %d steps", what, len(f.calls)))
+	return f.unread
 }
 
 func (f *fakeCopy) CheckPages(context.Context, env.PageCheck) (env.PageSample, error) {
 	return env.PageSample{Skipped: "no safe read-only page was available"}, nil
 }
 
+func (f *fakeCopy) LeftOutNotes() []string                     { return f.leftOut }
 func (f *fakeCopy) Thresholds() (float64, float64)             { return 0, 0 }
 func (f *fakeCopy) MaskedByDefaultNote(context.Context) string { return f.maskedNote }
 func (f *fakeCopy) OldRunnerNote(override string) string {
@@ -318,18 +338,21 @@ func (f *fakeCopy) ReportPhases(_ context.Context, _ string, ts []phasetime.Timi
 	}
 }
 
-func (f *fakeCopy) Change(context.Context, env.ChangeOptions) (*change.Profile, error) {
+func (f *fakeCopy) Change(_ context.Context, opts env.ChangeOptions) (*change.Profile, error) {
+	f.took(opts.Head)
 	if f.changeErr != nil {
 		return nil, f.changeErr
 	}
 	return change.Analyze(change.Options{Manifest: f.m, Base: "main", Files: f.files}), nil
 }
 
-func (f *fakeCopy) CodeFiles(context.Context, env.ChangeOptions) ([]change.File, error) {
+func (f *fakeCopy) CodeFiles(_ context.Context, opts env.ChangeOptions) ([]change.File, error) {
+	f.took(opts.Head)
 	return nil, nil
 }
 
-func (f *fakeCopy) DependencyFiles(context.Context, env.ChangeOptions) ([]change.File, error) {
+func (f *fakeCopy) DependencyFiles(_ context.Context, opts env.ChangeOptions) ([]change.File, error) {
+	f.took(opts.Head)
 	return nil, nil
 }
 
