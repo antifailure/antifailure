@@ -173,18 +173,19 @@ jobs:
         run: go run ./tools/wintest .
 
   runner-tests:
-    name: runner tests on Windows ${{ matrix.part }}/2
+    name: runner tests on Windows ${{ matrix.part }}/3
     needs: changes
     if: needs.changes.outputs.answer == 'everything'
     runs-on: windows-latest
     # The Linux job takes about ten minutes. The terminal tests that wait out a
     # whole budget are the long pole, and they wait just as long here.
     timeout-minutes: 30
-    # In two parts like on Linux. One job ran into its 30 minutes with tests left.
+    # In three parts. Fewer files run beside each other here than on Linux
+    # (runner/scripts/part.mjs), so two parts would take half as long again.
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -216,4 +217,4 @@ jobs:
         run: npm test
         working-directory: runner
         env:
-          AF_RUNNER_PART: ${{ matrix.part }}/2
+          AF_RUNNER_PART: ${{ matrix.part }}/3
