@@ -165,6 +165,9 @@ const step: Step = async (what, asked) => {
   const ms = opening;
   try { return await answerWithin(what, ms, asked); } catch (e) { throw e instanceof PageSilent ? new NotOpened(what, ms) : e; }
 };
+/** ofTheBrowser is one thing asked of the browser itself while a page is looked at: a
+ *  direct line to it, or that requests are held. The client waits for these without end. */
+export const ofTheBrowser: Step = step;
 type Closes = { close(): Promise<unknown> };
 
 /** shut closes a window and does not wait for it for ever. One that never closes has

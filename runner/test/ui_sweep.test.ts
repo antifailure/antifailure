@@ -1,18 +1,39 @@
-import { after, before, describe, test } from 'node:test';
+import { after, before, describe, test as run } from 'node:test';
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { chromium, type Browser } from 'playwright';
 import { startDefectApp, DEFECTS, type DefectApp } from './fixtures/uidefects/server.ts';
-import { limitCalls } from '../src/ui/limit.ts';
+import { limitCalls, openWindow, setOpening, shut } from '../src/ui/limit.ts';
 import { Watch } from '../src/ui/watch.ts';
 import { repeated, sentTwice, sweep, trackPosts } from '../src/ui/sweep.ts';
 import { rate, wilson } from '../src/ui/stats.ts';
 
 let browser: Browser; let broken: DefectApp; let healthy: DefectApp;
+// One that stands still ends, and says at which step. The longest good one takes a little
+// over a minute on a slow machine.
+const STILL = 180_000; const steps = new AsyncLocalStorage<string[]>();
+function test(name: string, act: () => unknown): void {
+  run(name, { timeout: STILL + 30_000 }, () => { const done: string[] = []; return steps.run(done, async () => {
+    let timer: NodeJS.Timeout | undefined;
+    const still = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error(`"${name}" was not over after ${STILL / 1_000} seconds. Its last steps: ${done.slice(-12).join(', ')}`)), STILL); });
+    try { await Promise.race([act(), still]); } finally { clearTimeout(timer); }
+  }); });
+}
 before(async () => { [browser, broken, healthy] = await Promise.all([chromium.launch(), startDefectApp(), startDefectApp([])]); });
 after(async () => { await Promise.all([browser.close(), broken.close(), healthy.close()]); });
-const open = async () => { const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() }; };
+let windows = 0;
+// Opened and closed as the inspection does it, with its limits.
+const open = async () => {
+  const done = steps.getStore() ?? []; const n = ++windows; const from = Date.now(); const at = (what: string) => { done.push(`window ${n} ${what} (${Date.now() - from} ms)`); };
+  at('is opened');
+  const w = await openWindow(() => browser.newContext(), async (c, step) => { const pw = await step('opening a tab', c.newPage()); limitCalls(pw); return { c, pw, watch: await step('listening to a tab', Watch.attach(c, pw)) }; });
+  at('is open');
+  for (const name of ['goto', 'route'] as const) { const does = w.pw[name].bind(w.pw) as (...a: unknown[]) => Promise<unknown>; Object.assign(w.pw, { [name]: async (...a: unknown[]) => { at(name); const r = await does(...a); at(`${name} done`); return r; } }); }
+  const line = w.c.newCDPSession.bind(w.c); w.c.newCDPSession = async (p) => { at('asks for a line'); const r = await line(p); at('has a line'); return r; };
+  return { pw: w.pw, watch: w.watch, close: async () => { at('is closed'); await shut(w.c); at('is gone'); } };
+};
 const kinds = (r: { observations: readonly { kind: string }[] }) => r.observations.map((o) => o.kind);
 
 describe('pressing everything in a hurry', { concurrency: 3 }, () => {
@@ -22,7 +43,7 @@ describe('pressing everything in a hurry', { concurrency: 3 }, () => {
   for (const page of DEFECTS) test(`healthy /${page} reports nothing`, async () => assert.deepEqual((await sweep({ open, url: `${healthy.url}/${page}`, seed: 's' })).observations, []));
   // Whichever window does not open, the page is either judged or said not to be, and one
   // that is not said counts as looked at.
-  test('a window that does not open is never kept quiet', { timeout: 180_000 }, async () => {
+  test('a window that does not open is never kept quiet', async () => {
     const page = '<!doctype html><title>x</title><link rel="icon" href="data:,"><h1>Lists</h1><button onclick="go(1)">First</button><button onclick="go(2)">Second</button><p id="o"></p><script>const go=(n)=>fetch("/list/"+n).then((r)=>r.text()).then((t)=>{o.textContent=t})</script>';
     const run = async (lost: number) => {
       let n = 0;
@@ -85,7 +106,7 @@ test('what counts as sending it twice', () => {
 // The page has its answer, takes the next press for a new one, and only then does the answer
 // end. The end was taken for the answer. The server holds the order here, so that a machine
 // of any speed sees the same: the first answer ends, or begins, when the second request came.
-test('a request sent after the answer is a new one, and one sent before it is not', { timeout: 60_000 }, async () => {
+test('a request sent after the answer is a new one, and one sent before it is not', async () => {
   for (const [waits, want, why] of [[true, undefined, 'the page had its answer before it sent again'], [false, 2, 'the page sent again without an answer']] as const) {
     let second = () => {}; let heard = () => false; let saves = 0; const came = new Promise<void>((ok) => { second = ok; });
     const shop = createServer((q, r) => { void (async () => {
@@ -125,39 +146,110 @@ test('rates carry their doubt', () => {
 // Two presses that ask the same question are not two orders. The same request
 // from a button that may make something still is.
 describe('what is asked twice and what is sent twice', { concurrency: 4 }, () => {
-  const press = async (control: string, body: string, answers: 'the same' | 'a new id' | 'created' = 'the same') => { let made = 0; return kinds(await sweep({ seed: 's', url: 'http://app.test/', open: async () => {
+  const press = async (control: string, body: string, answers: 'the same' | 'a new id' | 'created' = 'the same') => { let made = 0; let sent = 0; const r = await sweep({ seed: 's', url: 'http://app.test/', open: async () => {
     const p = await open();
-    await p.pw.route('http://app.test/**', (r) => (r.request().method() === 'POST' ? r.fulfill({ status: answers === 'created' ? 201 : 200, contentType: 'application/json', body: JSON.stringify(answers === 'a new id' ? { draft: { id: ++made } } : { invoices: [{ id: 7 }, { id: 8 }] }) })
+    await p.pw.route('http://app.test/**', (r) => (r.request().method() === 'POST' && ++sent ? r.fulfill({ status: answers === 'created' ? 201 : 200, contentType: 'application/json', body: JSON.stringify(answers === 'a new id' ? { draft: { id: ++made } } : { invoices: [{ id: 7 }, { id: 8 }] }) })
       : r.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><body>${control}<p id="o">Nothing yet.</p><script>let n=0;document.querySelector('button').onclick=async()=>{await fetch('/api/x',{method:'POST',body:${JSON.stringify(body)}});o.textContent='Here it is, '+(++n)}</script></body></html>` })));
     return p;
-  } })); };
+  } }); return { sent, r }; };
   const button = '<button>Invoices</button>'; const tab = '<div role="tablist"><button role="tab" aria-selected="false">Invoices</button></div>';
   for (const [name, control, body, want, answers] of [
     ['a tab that only asks', tab, '{"tab":"invoices"}', [], 'the same'], ['a tab that makes a draft each time', tab, '{"tab":"new"}', ['double_submit'], 'a new id'], ['a tab whose answer says created', tab, '{"tab":"new"}', ['double_submit'], 'created'],
     ['a button that sends the same', button, '{"tab":"invoices"}', ['double_submit'], 'the same'],
     ['a button that asks by GraphQL', button, '{"query":"{ invoices { id } }"}', [], 'the same'], ['a button that changes by GraphQL', button, '{"query":"mutation { pay }"}', ['double_submit'], 'the same'],
-  ] as const) test(name, async () => assert.deepEqual(await press(control, body, answers), want));
+  ] as const) test(name, async () => {
+    const { sent, r } = await press(control, body, answers); assert.deepEqual({ found: kinds(r), missing: r.missing }, { found: want, missing: [] });
+    // Once by itself, twice in a hurry, and once to see what it asks for. Without this, one
+    // that was never pressed would pass.
+    assert.equal(sent, 4);
+  });
+});
+
+// On a slow machine the second press comes late, or what a press sends does. Then the page
+// is judged all the same, or it is said that it was not.
+describe('two presses on a slow machine', { concurrency: 4 }, () => {
+  /** slowly sweeps one page. html is told which opening of it this is: the first lists what
+   *  is there, the second presses the first control once, and the third presses it twice. */
+  const slowly = async (html: string | ((opened: number) => string), late: { readonly press?: number; readonly choice?: number } = {}) => {
+    let opened = 0;
+    const r = await sweep({ seed: 's', url: 'http://app.test/', open: async () => {
+      const p = await open(); const n = ++opened; const { mouse } = p.pw; const click = mouse.click.bind(mouse); const wait = p.pw.waitForTimeout.bind(p.pw); let presses = 0;
+      if (late.press) mouse.click = async (...a) => { if (++presses === 2) await wait(late.press!); await click(...a); };
+      // The pause between two quick choices, which nothing else is as long as.
+      if (late.choice) p.pw.waitForTimeout = (ms) => wait(ms === 120 ? late.choice! : ms);
+      await p.pw.route('http://app.test/**', (x) => { const { pathname } = new URL(x.request().url()); return x.fulfill(pathname === '/' ? { contentType: 'text/html', body: `<!doctype html><title>x</title><link rel="icon" href="data:,"><h1>Shop</h1>${typeof html === 'string' ? html : html(n)}` } : { body: `List ${pathname.slice(6)}` }); });
+      return p;
+    } });
+    return { found: kinds(r), missing: r.missing.join('\n') };
+  };
+  const pay = (then: string) => `<button id="b">Pay</button><p id="o"></p><script>const pay=()=>fetch('/pay',{method:'POST',body:'x'});b.onclick=()=>{${then}}</script>`;
+  const lists = (then: string, shows = 't') => `<button onclick="go(1)">First</button><button onclick="go(2)">Second</button><p id="o"></p><script>const get=(n)=>fetch('/list/'+n).then((r)=>r.text()).then((t)=>{o.textContent=${shows}});const go=(n)=>{${then}}</script>`;
+  const found = (kind: string) => ({ found: [kind], missing: '' });
+  for (const [what, html, late, want] of [
+    ['a second press that comes late still counts', pay('pay()'), { press: 1_500 }, found('double_submit')],
+    ['a button that sends once is healthy, also when the second press comes late', pay('b.disabled=true;pay()'), { press: 1_500 }, { found: [], missing: '' }],
+    ['what a press sends may leave late', pay('setTimeout(pay,1400)'), {}, found('double_submit')],
+    ['what a press sends may leave later still while the page says that it works', pay("o.textContent='Saving...';setTimeout(pay,3000)"), {}, found('double_submit')],
+    ['a choice may ask late', lists('setTimeout(()=>get(n),400)'), {}, found('stale_response')],
+  ] as const) test(what, async () => assert.deepEqual(await slowly(html, late), want));
+  for (const [what, html, late, says] of [
+    ['a second press after the answer', pay('pay()'), { press: 12_000 }, /Could not compare two quick presses of "Pay" on http:\/\/app\.test\/: the first had been answered before the second came/],
+    ['nothing sent, though one press sent something', (n: number) => pay(n === 3 ? 'setTimeout(pay,15000)' : 'pay()'), {}, /Could not compare two quick presses of "Pay" .*what a press sends did not come within 10 seconds/],
+    ['nothing sent, though the page says that it works', (n: number) => pay(n === 3 ? "o.textContent='Saving...';setTimeout(pay,15000)" : "o.textContent='Saving...'"), {}, /Could not compare two quick presses of "Pay" .*what a press sends did not come within 10 seconds/],
+    ['a page that shows something else each time', lists('get(n)', 't+Math.random()'), {}, /shows something different each time "First" and then "Second" are pressed on http:\/\/app\.test\//],
+    ['a second choice after the answer', lists('get(n)'), { choice: 9_000 }, /Could not compare "First" and then "Second" .*the first had been answered before the second came/],
+    ['a choice that asks for nothing in time', (n: number) => lists(n > 5 ? 'setTimeout(()=>get(n),15000)' : 'get(n)'), {}, /Could not press "First" before another choice on .*: what a press sends did not come within 10 seconds/],
+  ] as const) test(`${what} is said`, async () => { const r = await slowly(html, late); assert.deepEqual(r.found, [], r.missing); assert.match(r.missing, says); });
 });
 
 // A link can ask for its page before it is pressed, and a press before the answer
 // does nothing that shows. A control that does nothing afterwards either is dead.
-describe('a press while the page waits for an answer', { concurrency: 3 }, () => {
+describe('a press while the page waits for an answer', { concurrency: 4 }, () => {
   const LINK = '<a href="/next">Environments</a>'; const DEAD = '<button>Environments</button>';
-  const swept = async (control: string, asks: '/slow' | '/stream') => {
+  /** at is when /slow is answered: after a time, or the moment the control is pressed, which
+   *  is where a slow machine puts it. */
+  const swept = async (control: string, asks: '/slow' | '/stream', at: { readonly ms?: number; readonly press?: boolean } = { ms: 12_000 }) => {
+    let pressed: () => void = () => undefined;
     const s = createServer((q, r) => {
       // Longer than a page is given to settle and be pressed twice.
-      if (q.url === '/slow') setTimeout(() => r.end('The environments'), 12_000);
+      if (q.url === '/slow') { const say = () => r.end('The environments'); if (at.ms) setTimeout(say, at.ms); if (at.press) { const was = pressed; pressed = () => { was(); say(); }; } }
       else if (q.url === '/stream') r.writeHead(200, { 'content-type': 'text/plain' }).write('first');
       else r.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><html lang="en"><title>Shop</title><body><nav>${control}</nav><main id="m">Network</main><script>
+        addEventListener('pointerdown', () => window.pressed?.());
         const page = fetch('${asks}').then((r) => r.text()); const link = document.querySelector('a');
         if (link) link.onclick = async (e) => { e.preventDefault(); m.textContent = await page; history.pushState({}, '', '/next'); };
         else page.then((t) => { m.textContent = t; });</script></body></html>`);
     });
     await new Promise<void>((ok) => { s.listen(0, '127.0.0.1', ok); });
-    try { return kinds(await sweep({ open, url: `http://127.0.0.1:${(s.address() as AddressInfo).port}/`, seed: 's' })); }
+    const told = async () => { const p = await open(); if (at.press) await p.pw.exposeFunction('pressed', () => pressed()); return p; };
+    try { const r = await sweep({ open: told, url: `http://127.0.0.1:${(s.address() as AddressInfo).port}/`, seed: 's' }); return { found: kinds(r), missing: r.missing.join('\n') }; }
     finally { s.closeAllConnections(); s.close(); }
   };
-  test('a link that waits for its page is not dead', async () => assert.deepEqual(await swept(LINK, '/slow'), []));
-  test('a dead button on a page that waits is found', async () => assert.deepEqual(await swept(DEAD, '/slow'), ['dead_control']));
-  test('a dead button beside a stream that never ends is found', async () => assert.deepEqual(await swept(DEAD, '/stream'), ['dead_control']));
+  test('a link that waits for its page is not dead', async () => assert.deepEqual(await swept(LINK, '/slow'), { found: [], missing: '' }));
+  test('a dead button on a page that waits is found', async () => assert.deepEqual(await swept(DEAD, '/slow'), { found: ['dead_control'], missing: '' }));
+  test('a dead button beside a stream that never ends is found', async () => assert.deepEqual(await swept(DEAD, '/stream'), { found: ['dead_control'], missing: '' }));
+  test('a dead button is found when the answer comes just as it is pressed', async () => assert.deepEqual(await swept(DEAD, '/slow', { ms: 8_000, press: true }), { found: ['dead_control'], missing: '' }));
+  test('a button that works is not dead when the answer comes just as it is pressed', async () => assert.deepEqual(await swept(`<button onclick="document.title='Open'">Environments</button>`, '/slow', { ms: 8_000, press: true }), { found: [], missing: '' }));
+  test('a button that nobody can judge, because the answer comes only when it is pressed, is said', async () => {
+    const r = await swept(DEAD, '/slow', { press: true }); assert.deepEqual(r.found, [], r.missing); assert.match(r.missing, /Could not press "Environments" on .*nobody can say what the press did/);
+  });
+});
+
+// Now and then the browser never answers one question. Nobody waits for it without end.
+test('a browser that leaves something unanswered does not hold the check', async () => {
+  const never = () => new Promise<never>(() => undefined);
+  const one = async (button: string, lose: (p: Awaited<ReturnType<typeof open>>) => void) => {
+    const r = await sweep({ seed: 's', url: 'http://app.test/', open: async () => { const p = await open(); await p.pw.route('http://app.test/**', (x) => x.fulfill({ contentType: 'text/html', body: `<!doctype html><title>x</title><link rel="icon" href="data:,">${button}` })); lose(p); return p; } });
+    return { found: kinds(r), missing: r.missing.join('\n') };
+  };
+  const line = (of: () => Promise<unknown>) => (p: Awaited<ReturnType<typeof open>>) => { p.pw.context().newCDPSession = of as never; };
+  const PAY = `<button onclick="fetch('/pay',{method:'POST',body:'x'})">Pay</button>`; const DEAD = '<button>Pay</button>';
+  setOpening(3_000);
+  try {
+    const silent = line(async () => ({ on: () => undefined, send: never, detach: never }));
+    const [pay, dead, payUnheard, deadUnheard, held] = await Promise.all([one(PAY, line(never)), one(DEAD, line(never)), one(PAY, silent), one(DEAD, silent), one(PAY, (p) => { p.pw.route = never; })]);
+    for (const r of [pay, payUnheard]) assert.deepEqual(r, { found: ['double_submit'], missing: '' });
+    for (const r of [dead, deadUnheard]) assert.deepEqual(r, { found: ['dead_control'], missing: '' });
+    assert.deepEqual(held.found, []); assert.match(held.missing, /Could not compare two quick presses of "Pay" .*did not finish holding requests within 3 seconds/);
+  } finally { setOpening(); }
 });
