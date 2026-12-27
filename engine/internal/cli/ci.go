@@ -64,13 +64,15 @@ reported.
 Reports written to a file leave out private rows returned by data checks.
 Run 'af ci -o json' on your own computer to see those rows.
 
-Load runs when antifailure.yaml turns it on. If there is no traffic source, the
-test sends only read requests, to the exact pages listed under load.safe_routes,
-or to the home page if none are listed. This does not measure production traffic.
+Web services get a short traffic test after all other checks. It uses the pages
+that tasks opened in this run. Set load.enabled to false to skip it, or to true
+for the full load run. If there is no traffic source, the full load run sends
+only read requests, to the exact pages listed under load.safe_routes, or to the
+home page if none are listed. This does not measure production traffic.
 
-With load.during_agents or --load-during-agents, the load phase runs at the same
-time as the agents, so speed is measured under agent traffic and the agents run
-under load. The database insights then include the queries the load run made.
+The short test always runs last and needs 90 seconds left. Only the full load run
+can run at the same time as the agents, with load.during_agents or
+--load-during-agents. The database insights then include the queries it made.
 
 A change to code is compared with the commit it is based on, in a second app
 copy driven the same way. With eight processors free the two run side by side,
@@ -182,7 +184,7 @@ and exits zero, so a gap in the app copy does not read as a broken change.
 	cmd.Flags().BoolVar(&withLoad, "load", false,
 		"Generate load even when the manifest's load block is off")
 	cmd.Flags().BoolVar(&withLoadDuringAgents, "load-during-agents", false,
-		"Run the load phase at the same time as the agents, so each is measured under the other's traffic. Applies when load runs")
+		"Overlap only the full load run with the agents. The short test runs last")
 	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Minute, "Give up after this long")
 	cmd.Flags().StringVar(&docsBase, "docs", "", "Where documentation links point")
 	cmd.Flags().StringVar(&runner, "runner", "", "Path to the runner's entry point")
@@ -404,7 +406,7 @@ const accessSkipped = "Skipped "
 // shouldRunLoad honors the manifest and permits an explicit upward override.
 // The flag cannot silently disable a check the manifest requires.
 func shouldRunLoad(m *schema.Manifest, forced bool) bool {
-	return forced || (m != nil && m.Load != nil && m.Load.Enabled)
+	return forced || m.AutomaticLoad() || (m != nil && m.Load != nil && m.Load.Enabled)
 }
 
 // ciExit turns the verdict into an exit status.
@@ -839,14 +841,18 @@ func loadReport(
 	res *load.Result, refused []load.Route, p95Increase, errorRate float64, run *report.Run,
 ) *report.Load {
 	l := &report.Load{
-		Sent: res.Sent, Rate: res.Rate,
+		Sent: res.Sent, Rate: res.Rate, Clients: res.Clients,
 		ErrorRate: res.ErrorRate, P95Ms: res.Overall.P95Ms,
-		Refused: refusedRoutes(refused),
-		Source:  res.Source,
+
+		Source: res.Source,
 	}
+	l.Refused = refusedRoutes(refused)
 	for _, route := range res.Routes {
 		l.Routes = append(l.Routes, report.LoadRoute{
-			Route: route.Route, Sent: route.Sent, Errors: route.Errors, Compared: route.HasBaseline,
+			Route: route.Route, Sent: route.Sent, Errors: route.Errors, P95Ms: route.Latency.P95Ms,
+			MiddleMs: route.Latency.P50Ms, SlowestMs: route.Latency.MaxMs,
+			BeforeMs: route.BaselineP95Ms, Production: route.HasBaseline, Compared: route.HasBaseline,
+			Slower: route.HasBaseline && p95Increase > 0 && route.P95Increase > p95Increase,
 		})
 	}
 	if res.Sent == 0 {

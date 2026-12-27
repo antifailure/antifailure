@@ -64,6 +64,9 @@ type Progress struct {
 
 // Result is what a run measured.
 type Result struct {
+	// Clients limits simultaneous requests.
+	Clients int `json:"-"`
+
 	// Source says where the traffic mix came from, so a reader can tell
 	// production's shape from the default. Shape.Source has claimed since it
 	// was written that it exists "so a report can say whether it is real
@@ -191,17 +194,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 	rate := opts.Shape.RequestsPerSecond * opts.Scale
 
-	transport := airgap.Transport(airgap.SiteLoadTest)
-	transport.MaxIdleConnsPerHost = opts.Concurrency
-	// Compression off, so the numbers measure the application rather than the
-	// transport's ability to compress its output.
-	transport.DisableCompression = true
-	client := &http.Client{
-		Timeout: 30 * time.Second,
-		// A response cannot authorize traffic outside the selected safe route.
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
-		Transport:     transport,
-	}
+	client := loadClient(opts.Concurrency)
 
 	// A finished run does not keep its sockets. Both transports here are
 	// private to the run, so every keep alive connection the run opened stays
@@ -358,6 +351,20 @@ func send(
 	m.record(route.String(), elapsed, reason)
 }
 
+func loadClient(concurrency int) *http.Client {
+	transport := airgap.Transport(airgap.SiteLoadTest)
+	transport.MaxIdleConnsPerHost = concurrency
+	// Compression off, so the numbers measure the application rather than the
+	// transport's ability to compress its output.
+	transport.DisableCompression = true
+	return &http.Client{
+		Timeout: 30 * time.Second,
+		// A response cannot authorize traffic outside the selected safe route.
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
+		Transport:     transport,
+	}
+}
+
 // sendOnce performs one request and reports what came back.
 //
 // Shared with the scenario executor, which needs the status code rather than
@@ -373,6 +380,7 @@ func sendOnce(
 	}
 	// Marked, so an application that wants to behave differently under
 	// generated load can, and so an access log can tell the two apart.
+
 	req.Header.Set("X-Antifailure-Load", "1")
 
 	at := c.Now()
@@ -457,6 +465,7 @@ func finish(m *meter, opts Options, started time.Time) *Result {
 	elapsed := opts.Clock.Since(started)
 	res := &Result{
 		Source:     opts.Shape.Source,
+		Clients:    opts.Concurrency,
 		Baselines:  opts.Baselines,
 		TargetRate: opts.Shape.RequestsPerSecond * opts.Scale,
 		Sent:       m.sent, Duration: elapsed,
@@ -559,7 +568,7 @@ func Merge(parts ...*Result) (*Result, error) {
 	}
 	first := parts[0]
 	out := &Result{
-		Source: first.Source, Baselines: first.Baselines, TargetRate: first.TargetRate,
+		Clients: first.Clients, Source: first.Source, Baselines: first.Baselines, TargetRate: first.TargetRate,
 		Errors: map[string]int{},
 	}
 	raw := &rawSamples{byRoute: map[string][]float64{}, baseline: map[string]float64{}}
@@ -707,4 +716,76 @@ func (r *Result) Breaches(p95Increase, errorRate float64) []Breach {
 		}
 	}
 	return out
+}
+
+// PageClients is also the number of requests per page in one paired sample.
+const PageClients = 2
+
+// SamplePage sends one burst. A refusal is a reason to stop, never
+// a measurement of the page behind it.
+func SamplePage(ctx context.Context, base string, route Route, headers http.Header, pause time.Duration) (*Result, string) {
+	client := loadClient(PageClients)
+	defer client.CloseIdleConnections()
+	c := clock.New()
+	started := c.Now()
+	m := &meter{samples: map[string][]float64{}, errors: map[string]int{}, counts: map[string]int{}, errsBy: map[string]int{}}
+	var stopped [PageClients]string
+	var group sync.WaitGroup
+	for i := range PageClients {
+		group.Go(func() {
+			status, ms, err := readPage(ctx, client, strings.TrimSuffix(base, "/")+route.Path, headers)
+			reason := ""
+			switch {
+			case ctx.Err() != nil && err != nil:
+				stopped[i] = "the time ran out"
+			case status >= 300 && status < 400:
+				stopped[i] = "the page sent us elsewhere"
+			case status == 401 || status == 403:
+				stopped[i] = "the page refused access"
+			case status == 429:
+				stopped[i] = "the app set a rate limit"
+			case err != nil:
+				reason = classify(err)
+			case status >= 400:
+				reason = strconv.Itoa(status)
+			}
+			if reason != "" {
+				ms = 0
+			}
+			m.record(route.String(), ms, reason)
+		})
+	}
+	group.Wait()
+	for _, why := range stopped {
+		if why != "" {
+			return nil, why
+		}
+	}
+	if pause > 0 {
+		select {
+		case <-ctx.Done():
+		case <-time.After(pause):
+		}
+	}
+	return finish(m, Options{Clock: c, Shape: Shape{Source: "workflow pages"}, Concurrency: PageClients}, started), ""
+}
+
+// Only the short test replays a workflow session. Always use GET.
+func readPage(ctx context.Context, client *http.Client, address string, h http.Header) (int, float64, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return 0, 0, errMalformedRequest
+	}
+	if h != nil {
+		req.Header = h.Clone()
+	}
+	req.Header.Set("X-Antifailure-Load", "1")
+	start := time.Now()
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, float64(time.Since(start).Microseconds()) / 1000, err
+	}
+	_, err = io.Copy(io.Discard, resp.Body)
+	err = errors.Join(err, resp.Body.Close())
+	return resp.StatusCode, float64(time.Since(start).Microseconds()) / 1000, err
 }

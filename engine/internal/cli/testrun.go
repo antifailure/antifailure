@@ -228,6 +228,7 @@ func printPlan(e *Env, p *change.Profile, err error, plan checkPlan) {
 // testDocument is the JSON of af test: every field TestJSON always had, and what
 // it checks now.
 type testDocument struct {
+	Load *report.Load `json:"load,omitempty"`
 	TestJSON
 	// Answer is ready to merge, not ready to merge, or could not tell. Empty for a
 	// run of named workflows.
@@ -401,6 +402,7 @@ func redactedTest(e *Env, rep *env.TestReport, out *checked) (*env.TestReport, *
 
 func documentOf(rep *env.TestReport, out *checked, clean func(string) string) testDocument {
 	doc := testDocument{
+		Load: out.Run.Load,
 		TestJSON: TestJSON{
 			Passed: rep.Passed, Failed: rep.Failed, Flaky: rep.Flaky,
 			Blocked: rep.Blocked, Unverified: rep.Unverified,
@@ -446,6 +448,9 @@ func printTest(e *Env, rep *env.TestReport, out *checked, warning string, stoppe
 
 	printInvariants(e, rep)
 	printInterface(e, rep)
+	if out.Run.Load != nil {
+		e.Out.Println(out.Run.LoadSection())
+	}
 	printFindings(e, ownFindings(out.Run))
 
 	// What the run noticed that belongs to no single workflow. A note nobody prints

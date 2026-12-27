@@ -287,10 +287,14 @@ func (i Invariant) Violated() bool { return i.Error == "" && !i.Held }
 
 // Load is a traffic result.
 type Load struct {
+	TotalSent int `json:",omitempty"`
+	LeftOut   int `json:",omitempty"`
+
 	// Unavailable distinguishes an incomplete experiment from a healthy one.
 	Unavailable string
 	Source      string
 	Routes      []LoadRoute
+	Clients     int `json:",omitempty"`
 	Sent        int
 	Rate        float64
 	ErrorRate   float64
@@ -310,11 +314,26 @@ type Load struct {
 	DuringAgents bool `json:"during_agents,omitempty"`
 }
 
-// LoadRoute is the observed request count for one endpoint.
+// LoadRoute holds the measurements for one endpoint.
 type LoadRoute struct {
-	Route  string
-	Sent   int
-	Errors int
+	FailedPairs       int     `json:",omitempty"`
+	MiddleMs          float64 `json:",omitempty"`
+	SlowestMs         float64 `json:",omitempty"`
+	BeforeSlowestMs   float64 `json:",omitempty"`
+	BeforeErrors      int     `json:",omitempty"`
+	BeforeSent        int     `json:",omitempty"`
+	Stopped           string  `json:",omitempty"`
+	Unjudged          bool    `json:",omitempty"`
+	NotMeasured       string  `json:",omitempty"`
+	P95Ms             float64 `json:",omitempty"`
+	BeforeMs          float64 `json:",omitempty"`
+	Production        bool    `json:",omitempty"`
+	PairedBeforeP95Ms float64 `json:",omitempty"`
+	PairedAfterP95Ms  float64 `json:",omitempty"`
+	Slower            bool    `json:",omitempty"`
+	Route             string
+	Sent              int
+	Errors            int
 	// Compared is whether there was a baseline to hold its speed against.
 	Compared bool `json:"compared,omitempty"`
 }

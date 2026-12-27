@@ -188,7 +188,7 @@ func (r Run) restSection(docs string) string {
 	b.WriteString(r.migrationSection())
 	b.WriteString(r.chaosSection())
 	b.WriteString(r.environmentSection())
-	b.WriteString(r.loadSection())
+	b.WriteString(r.LoadSection())
 	b.WriteString(r.Exploration.markdown())
 	if r.Coverage != nil {
 		if section := strings.TrimSpace(r.Coverage.Markdown(15)); section != "" {
@@ -680,23 +680,47 @@ func (e *Egress) markdown() string {
 	return b.String() + "\n"
 }
 
-func (r Run) loadSection() string {
+func loadTime(ms float64) string {
+	if ms > 0 && ms < 1 {
+		return fmt.Sprintf("%.3f", ms)
+	}
+	return fmt.Sprintf("%.0f", ms)
+}
+
+// LoadSection is shared by the pull request and the local test output.
+func (r Run) LoadSection() string {
 	l := r.Load
 	if l == nil {
 		return ""
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Load: %d requests at %.0f a second, p95 %.0fms, %.1f%% failed.\n",
-		l.Sent, l.Rate, l.P95Ms, l.ErrorRate*100)
+	if l.Clients == 2 {
+		fmt.Fprintf(&b, "Load: %d requests in all.\n", max(l.TotalSent, l.Sent))
+	} else {
+		fmt.Fprintf(&b, "Load: %d requests at %.0f a second, p95 %sms, %.1f%% failed.\n",
+			l.Sent, l.Rate, loadTime(l.P95Ms), l.ErrorRate*100)
+	}
 	if l.DuringAgents {
 		b.WriteString("Measured while the agents ran.\n")
 	}
 	if l.Source != "" {
 		fmt.Fprintf(&b, "Traffic source: %s.\n", cell(l.Source))
 	}
-	if len(l.Regressed) > 0 {
-		fmt.Fprintf(&b, "Slower than production: %s\n", AsText(strings.Join(l.Regressed, ", ")))
+	if l.Clients == 2 {
+		b.WriteString("Sent two requests at the same time.\n")
+	} else if l.Clients > 0 {
+		fmt.Fprintf(&b, "Up to %d requests at the same time.\n", l.Clients)
 	}
+	for _, breach := range l.Regressed {
+		if strings.HasPrefix(breach, "error rate") {
+			b.WriteString("Too many requests failed.\n")
+			break
+		}
+	}
+	if l.LeftOut > 0 {
+		fmt.Fprintf(&b, "Pages left out: %d.\n", l.LeftOut)
+	}
+
 	if len(l.Refused) > 0 {
 		// The verb travels with the noun, because the singular case rendered
 		// "1 route were not sent".
@@ -705,7 +729,52 @@ func (r Run) loadSection() string {
 	}
 	b.WriteString("\n")
 	for _, route := range l.Routes {
-		fmt.Fprintf(&b, "- %s: %d requests, %d errors.\n", cell(route.Route), route.Sent, route.Errors)
+		if l.Clients == 2 {
+			fmt.Fprintf(&b, "- %s: %d measured requests on the change, %d errors.", cell(route.Route), route.Sent, route.Errors)
+		} else {
+			fmt.Fprintf(&b, "- %s: %d requests, %d errors.", cell(route.Route), route.Sent, route.Errors)
+		}
+		switch {
+		case route.NotMeasured != "":
+			fmt.Fprintf(&b, " Page not measured, %s.", cell(route.NotMeasured))
+		case !route.Production && route.MiddleMs > 0:
+			if route.BeforeMs > 0 {
+				fmt.Fprintf(&b, " The middle %sms before, %sms after. The slowest %sms before, %sms after.", loadTime(route.BeforeMs), loadTime(route.MiddleMs), loadTime(route.BeforeSlowestMs), loadTime(route.SlowestMs))
+				if route.Slower {
+					fmt.Fprintf(&b, " Paired p95 %sms before, %sms after. Slower.", loadTime(route.PairedBeforeP95Ms), loadTime(route.PairedAfterP95Ms))
+				}
+			} else {
+				fmt.Fprintf(&b, " The middle %sms, slowest %sms, not compared.", loadTime(route.MiddleMs), loadTime(route.SlowestMs))
+			}
+		case route.P95Ms <= 0:
+			if route.Errors > 0 {
+				b.WriteString(" No time available, not compared.")
+			}
+		case route.BeforeMs <= 0:
+			fmt.Fprintf(&b, " %sms, not compared.", loadTime(route.P95Ms))
+		default:
+			before := "before"
+			if route.Production {
+				before = "in production"
+			}
+			fmt.Fprintf(&b, " %sms %s, %sms after.", loadTime(route.BeforeMs), before, loadTime(route.P95Ms))
+			if route.Slower {
+				b.WriteString(" Slower.")
+			}
+		}
+		if route.Unjudged {
+			b.WriteString(" Too few clean readings to say if it got slower.")
+		}
+		if route.Stopped != "" {
+			fmt.Fprintf(&b, " Stopped because %s.", cell(route.Stopped))
+		}
+		if route.FailedPairs > 0 {
+			fmt.Fprintf(&b, " Timing excludes %s with failed requests.", plural(route.FailedPairs, "pair", "pairs"))
+		}
+		if route.BeforeSent > 0 {
+			fmt.Fprintf(&b, " Before the change, %d of %d measured requests failed.", route.BeforeErrors, route.BeforeSent)
+		}
+		b.WriteByte('\n')
 	}
 	if len(l.Routes) > 0 {
 		b.WriteString("\n")

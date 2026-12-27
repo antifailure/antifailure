@@ -156,6 +156,10 @@ func (f *fakeCopy) ReadChange(_ context.Context, onDisk bool) {
 	f.changeRead = append(f.changeRead, fmt.Sprintf("%s, after %d steps", what, len(f.calls)))
 }
 
+func (f *fakeCopy) CheckPages(context.Context, env.PageCheck) (env.PageSample, error) {
+	return env.PageSample{Skipped: "no safe read-only page was available"}, nil
+}
+
 func (f *fakeCopy) Thresholds() (float64, float64)             { return 0, 0 }
 func (f *fakeCopy) MaskedByDefaultNote(context.Context) string { return f.maskedNote }
 func (f *fakeCopy) BrowserNotes() []string                     { return f.browserNotes }

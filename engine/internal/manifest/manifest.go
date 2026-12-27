@@ -295,7 +295,11 @@ func Parse(data []byte, displayPath, root string) (*schema.Manifest, error) {
 	m.Version = version
 	// Recorded before normalize, which fills defaults in: ChecksOnly reads the
 	// keys the author wrote, not the sections normalization gave values to.
-	m.SetDeclaredKeys(topLevelKeys(&doc))
+	keys := topLevelKeys(&doc)
+	if declaredAt(&doc, "load.enabled") {
+		keys = append(keys, "load.enabled")
+	}
+	m.SetDeclaredKeys(keys)
 	for i, s := range m.Services {
 		if n := nodeAt(&doc, fmt.Sprintf("services[%d].port", i)); n != nil && s.Port > 0 {
 			m.Services[i].PortGuessed = n.LineComment == portNote(s.Port)

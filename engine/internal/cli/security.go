@@ -247,7 +247,7 @@ func baselineArtifact(
 		out.baseDidLess = append(out.baseDidLess, "the base could not be measured: "+err.Error())
 		return out
 	}
-	if twin != nil && !twin.TornDown {
+	if twin != nil && !twin.TornDown && !twin.HeldForPages {
 		// The base env came up and was not removed, which is the leak this
 		// product exists to prevent. Named with the exact command, because the
 		// base env carries a branch suffix a reader would not otherwise guess.

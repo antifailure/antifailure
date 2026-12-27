@@ -90,7 +90,8 @@ type BaselineTwin struct {
 	Finish string
 	// TornDown reports the base environment was removed. False with no error is a
 	// leak the collector names, with the exact command to finish it by hand.
-	TornDown bool
+	TornDown     bool
+	HeldForPages bool
 }
 
 // baselineDefaultLimit is the decision and message window read back from the
@@ -141,7 +142,11 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 	if err != nil {
 		return nil, err
 	}
-	defer cleanTree()
+	defer func() {
+		if result == nil || !result.HeldForPages {
+			cleanTree()
+		}
+	}()
 
 	baseline, err := o.baselineOrchestrator(tree, opts.Golden, securityBaselineSuffix)
 	if err != nil {
@@ -160,14 +165,20 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 	// environment that outlives its comparison is the leak this product exists to
 	// prevent. Registered before upErr is checked, because a failed Up leaves
 	// resources behind and those are the ones to remove.
-	defer func() {
+	remove := func() []string {
 		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 		defer cancel()
-		td, downErr := baseline.Down(c)
-		if len(leftBehind(td, downErr)) == 0 {
+		td, err := baseline.Down(c)
+		left := leftBehind(td, err)
+		if len(left) == 0 {
 			result.TornDown = true
-			o.progress("the side-effect base twin is torn down, " +
-				plural(td.Removed, "resource", "resources") + " removed")
+			o.progress("the side-effect base twin is torn down, " + plural(td.Removed, "resource", "resources") + " removed")
+		}
+		return left
+	}
+	defer func() {
+		if !result.HeldForPages {
+			remove()
 		}
 	}()
 	if upErr != nil {
@@ -197,6 +208,13 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 	}
 	result.Decisions, result.Messages, result.Workflows = decisions, messages, workflows
 	result.Services = services.Reading()
+	// The short comparison can borrow this copy only after the side-effect
+	// counts are final. The check that supplied the visits owns cleanup.
+	if v, ok := ctx.Value(visitsKey{}).(*PageVisits); ok && len(workflows) > 0 && baseEnv.Golden == opts.Golden {
+		v.base, v.workflows = baseEnv.URL, workflows
+		v.release = func() []string { defer cleanTree(); return remove() }
+		result.HeldForPages = true
+	}
 	return result, nil
 }
 

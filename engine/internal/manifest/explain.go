@@ -504,7 +504,9 @@ func Explain(m *schema.Manifest, width int) string {
 		}
 	}
 
-	if m.Load.Enabled {
+	if m.AutomaticLoad() {
+		b.WriteString("\nLoad\n  Short traffic test after the database checks.\n")
+	} else if m.Load.Enabled {
 		b.WriteString("\nLoad\n")
 		fmt.Fprintf(&b, "  source       %s at %.0f%% of production rate for %s\n",
 			m.Load.Source, m.Load.Scale*100, m.Load.Duration)

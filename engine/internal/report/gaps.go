@@ -137,6 +137,7 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^The pages of \S+ were not opened: no page of it could be listed, and its address answers with data\.$`), "the service is an API, as its own answer says"},
 	{regexp.MustCompile(`^The pages of \S+ were not opened: no page of it was found in the code\.$`), "the service is an API, as far as its code says"},
 	{regexp.MustCompile(`^personalities: \d+ built in used`), "it describes how the workflows were driven"},
+	{regexp.MustCompile(`^Pages not measured, because (too little time was left \([0-9]+ seconds, [0-9]+ needed\)|this run includes faults, which only hit the new copy|no safe read-only page was available|the page sent us elsewhere|this system cannot capture workflow sessions|the page refused access|the time ran out|the app set a rate limit|no complete readings were available)(?:\. Requests sent: [0-9]+)?(?:\. Pages left out: [0-9]+)?\.$`), "the optional sample needs a page, a session and time"},
 	{regexp.MustCompile(`^load ran at the same time as the agents, `), "both were measured, and this says how they affect each other"},
 	{regexp.MustCompile(`^a model invented \d+ responses outside any workflow's run`), "no answer in this report depends on them"},
 	{regexp.MustCompile(`^the run's recordings stayed on this machine`), "a recording is not a check"},

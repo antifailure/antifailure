@@ -1130,6 +1130,20 @@ func (m *Manifest) SetDeclaredKeys(keys []string) {
 	}
 }
 
+// AutomaticLoad distinguishes an omitted switch from an explicit opt-out.
+// A manifest built in code can omit Load to get the web default.
+func (m *Manifest) AutomaticLoad() bool {
+	if m == nil || m.declared["load.enabled"] || (m.Load != nil && (m.Load.Enabled || m.declared == nil)) {
+		return false
+	}
+	for _, s := range m.Services {
+		if s.Kind == ServiceWeb {
+			return true
+		}
+	}
+	return false
+}
+
 // ChecksOnly reports whether the manifest declares checks and nothing that
 // needs an environment to be brought up.
 //

@@ -451,13 +451,14 @@ func (o *Orchestrator) runRunner(
 	// written, because the document carries what is known.
 	o.learnSecrets(ctx, job.Personas)
 
+	cmd := exec.CommandContext(ctx, "node", "--experimental-strip-types", runner)
+	defer pagePipe(ctx, cmd, job)()
 	body, err := o.runnerDocument(job)
 	if err != nil {
 		return nil, err
 	}
 
 	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "node", "--experimental-strip-types", runner)
 	endWithItsBrowser(cmd)
 	cmd.Stdin = bytes.NewReader(body)
 	cmd.Stdout = &stdout

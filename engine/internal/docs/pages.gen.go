@@ -2626,6 +2626,34 @@ af load sql       # queries sent straight to the database
 Load only goes to an environment that Antifailure created. You cannot point it at
 another address.
 
+## The short test
+
+On web projects, ` + "`" + `af ci` + "`" + ` and a full ` + "`" + `af test` + "`" + ` try up to four pages after all
+other checks. The test sends two requests at the same time. It uses only
+GET and cookies from the last attempt of a workflow. It skips sign-in pages,
+links with a query and common actions such as signing out. Put any other
+GET that changes data in ` + "`" + `unsafe_routes` + "`" + `.
+
+If the workflow ran on both copies, each gets the same requests. The first
+four rounds measure normal variation. Of the next ten rounds, a page needs
+six that finished on both copies. The total includes calibration. Only successful
+requests contribute to the times. Without a base reading it says "not compared".
+
+The test compares p95 times from at least six pairs with no failed requests.
+The report lists how many pairs it left out. A slowdown must hold in
+every such pair and clear twice the variation, 10 milliseconds and 25 percent.
+An error finding needs two failures and a rise of five percentage points
+in the failure rate. Higher limits still apply.
+
+A redirect, rate limit or access refusal stops that page. Six good pairs
+still count if a later request fails. The test needs 90 seconds left and
+uses at most 45. A run that injects faults skips it, because they hit only the
+new copy. Windows skips it because it cannot capture the session.
+
+Set ` + "`" + `load.enabled: false` + "`" + ` to turn it off. Set ` + "`" + `load.enabled: true` + "`" + ` to use
+the full test described below instead. Only the full test can run alongside
+the agents.
+
 ## Settings
 
 ` + "`" + "`" + "`" + `yaml
@@ -2645,7 +2673,7 @@ load:
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `enabled` + "`" + ` | ` + "`" + `false` + "`" + ` | Run load in ` + "`" + `af ci` + "`" + `. ` + "`" + `af ci --load` + "`" + ` also turns it on. |
+| ` + "`" + `enabled` + "`" + ` | short test on web projects | Choose the full test with ` + "`" + `true` + "`" + ` or skip both with ` + "`" + `false` + "`" + `. ` + "`" + `af ci --load` + "`" + ` forces the full test. |
 | ` + "`" + `source` + "`" + ` | ` + "`" + `none` + "`" + ` | Where the mix of requests comes from. |
 | ` + "`" + `scale` + "`" + ` | ` + "`" + `0.05` + "`" + ` | The fraction of production's request rate to send, from 0.001 to 1. |
 | ` + "`" + `duration` + "`" + ` | ` + "`" + `2m` + "`" + ` | How long to run, up to 15 minutes. |
@@ -20557,13 +20585,15 @@ reported.
 Reports written to a file leave out private rows returned by data checks.
 Run 'af ci -o json' on your own computer to see those rows.
 
-Load runs when antifailure.yaml turns it on. If there is no traffic source, the
-test sends only read requests, to the exact pages listed under load.safe_routes,
-or to the home page if none are listed. This does not measure production traffic.
+Web services get a short traffic test after all other checks. It uses the pages
+that tasks opened in this run. Set load.enabled to false to skip it, or to true
+for the full load run. If there is no traffic source, the full load run sends
+only read requests, to the exact pages listed under load.safe_routes, or to the
+home page if none are listed. This does not measure production traffic.
 
-With load.during_agents or --load-during-agents, the load phase runs at the same
-time as the agents, so speed is measured under agent traffic and the agents run
-under load. The database insights then include the queries the load run made.
+The short test always runs last and needs 90 seconds left. Only the full load run
+can run at the same time as the agents, with load.during_agents or
+--load-during-agents. The database insights then include the queries it made.
 
 A change to code is compared with the commit it is based on, in a second app
 copy driven the same way. With eight processors free the two run side by side,
@@ -20604,7 +20634,7 @@ af ci --report report.md --report-json report.json --keep
 | ` + "`" + `--docs` + "`" + ` | - | Where documentation links point. |
 | ` + "`" + `--keep` + "`" + ` | ` + "`" + `false` + "`" + ` | Leave the app copy up, for debugging a failure. |
 | ` + "`" + `--load` + "`" + ` | ` + "`" + `false` + "`" + ` | Generate load even when the manifest's load block is off. |
-| ` + "`" + `--load-during-agents` + "`" + ` | ` + "`" + `false` + "`" + ` | Run the load phase at the same time as the agents, so each is measured under the other's traffic. Applies when load runs. |
+| ` + "`" + `--load-during-agents` + "`" + ` | ` + "`" + `false` + "`" + ` | Overlap only the full load run with the agents. The short test runs last. |
 | ` + "`" + `--no-cache` + "`" + ` | ` + "`" + `false` + "`" + ` | Run every check again, even when nothing it reads has changed since its last run. |
 | ` + "`" + `--report` + "`" + ` | - | Write the report here as well as to the terminal. |
 | ` + "`" + `--report-json` + "`" + ` | - | Write the same report here as JSON, for a program to read. |
@@ -22858,9 +22888,10 @@ It checks:
   calls to internal addresses
 
 The change decides which of these run. A change to your app runs your tasks, your
-data rules, the screens and the security checks. A migration is also
-applied to a second copy of your data. Load and declared faults run only when
-antifailure.yaml turns them on and the change calls for them. One line names what
+data rules, the screens and the security checks. A migration is also applied to
+a second copy of your data. Web services get a short traffic test unless
+load.enabled is false. With load.enabled set to true the full load run follows
+the change, as do faults you turned on. One line names what
 was left out and why. A change to your tests, or to a file it cannot classify,
 runs everything. A change to nothing but documentation that no check reads starts
 nothing.

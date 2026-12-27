@@ -275,6 +275,7 @@ export async function signIn(
   options: {
     readonly baseURL: string;
     readonly signInPath?: string;
+    readonly onForm?: (address: string) => void;
     readonly inbox?: InboxSource;
     readonly timeoutMs?: number;
     readonly after?: number;
@@ -365,6 +366,8 @@ export async function signIn(
     };
   }
 
+  options.onForm?.(join(options.baseURL, found.path));
+  options.onForm?.(page.url());
   switch (persona.login) {
     case 'password':
       return signInWithPassword(page, persona, timeoutMs);

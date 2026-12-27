@@ -155,6 +155,7 @@ type copyTarget interface {
 	BrowserUnwatched() []string
 	MaskedByDefaultNote(context.Context) string
 	Thresholds() (float64, float64)
+	CheckPages(context.Context, env.PageCheck) (env.PageSample, error)
 	ReportPhases(context.Context, string, []phasetime.Timing)
 }
 
@@ -485,6 +486,8 @@ func runPhases(
 	defer pending.join(e, run)
 	// The base twin, once started. Stopped and torn down on any path that leaves
 	// before the security phase reads it.
+	var visits env.PageVisits
+	defer visits.Release()
 	var early *earlyBaseline
 	defer func() { early.stop() }()
 	// The inspection of the interface, once started, on the same terms.
@@ -509,6 +512,7 @@ func runPhases(
 		pending.join(e, run)
 		tearDown()
 		addLeftover(e, run, inspected.leftover)
+		addLeftover(e, run, visits.Release())
 		switch {
 		case opts.throwaway:
 			attachCoverage(e, m, run, started, gate)
@@ -735,7 +739,15 @@ func runPhases(
 
 	// Decided once, here, so the paths below cannot disagree about whether load
 	// runs and where it runs.
-	concurrentLoad := plan.Load && loadDuringAgents(m, opts.loadWithAgents)
+	browserCtx := ctx
+	if plan.AutomaticLoad {
+		browserCtx = visits.Record(ctx)
+	}
+	baseCtx := browserCtx
+	if cfg := loadComparisonConfig(m); cfg != nil && ((cfg.Enabled != nil && !*cfg.Enabled) || cfg.BaseRef != "" || cfg.Baseline == schema.BaselineRef) {
+		baseCtx = ctx
+	}
+	concurrentLoad := plan.Load && !plan.AutomaticLoad && loadDuringAgents(m, opts.loadWithAgents)
 
 	// The environment the security phase compares this one with, brought up and
 	// driven while this one is.
@@ -743,7 +755,7 @@ func runPhases(
 	// second.
 	free := availableCPUs()
 	if plan.App && whole && !opts.oneAtATime && canOverlapBaseline(free, concurrentLoad) {
-		early = startBaseline(ctx, o, reg, env.ChangeOptions{Head: opts.branch, Getenv: e.Getenv},
+		early = startBaseline(baseCtx, o, reg, env.ChangeOptions{Head: opts.branch, Getenv: e.Getenv},
 			baselineOptions(run, opts.runner, ttl),
 			func(fn func() error) error { return rec.Run("base-twin", fn) })
 	}
@@ -816,7 +828,7 @@ func runPhases(
 	if plan.App {
 		_ = rec.Run("agents", func() error {
 			offset := rec.Elapsed()
-			out.Test, out.TestErr = o.Test(ctx, env.TestOptions{
+			out.Test, out.TestErr = o.Test(browserCtx, env.TestOptions{
 				Only: plan.Only, Attempts: opts.attempts, Concurrency: opts.concurrency,
 				Headed: opts.headed, RunnerPath: opts.runner, LoadOverlap: concurrentLoad,
 				InterfaceLater: true,
@@ -878,7 +890,7 @@ func runPhases(
 		})
 	}
 
-	if plan.Load && !concurrentLoad {
+	if plan.Load && !plan.AutomaticLoad && !concurrentLoad {
 		_ = rec.Run("load", func() error {
 			e.Out.Section("Generating load")
 			p95, errorRate := o.Thresholds()
@@ -916,7 +928,7 @@ func runPhases(
 			// the active families drive it and the readers read what the run captured
 			// above. Their findings are folded into the verdict by the one append line in
 			// finish. Empty registry, empty result.
-			securityResults = securityFindings(ctx, e, held, reg, gate, run, m, decisions, opts.branch,
+			securityResults = securityFindings(baseCtx, e, held, reg, gate, run, m, decisions, opts.branch,
 				opts.runner, ttl)
 			return nil
 		})
@@ -940,15 +952,13 @@ func runPhases(
 		})
 	}
 
-	// The faults run LAST, after everything else has been measured, and that
-	// ordering is the whole of their safety. Every check above ran against an
-	// environment nothing had broken on purpose; a fault injected earlier would
-	// leave every one of them describing a system this command had damaged, and a
-	// workflow that failed because the database was killed under it would be
-	// reported as a workflow the change broke.
+	// Run faults only after the checks that need an undisturbed copy.
+	faults := false
 	if plan.Faults {
 		_ = rec.Run("chaos", func() error {
-			if chaos, cErr := o.RunChaos(ctx, gate); cErr != nil {
+			chaos, cErr := o.RunChaos(ctx, gate)
+			faults = cErr != nil || chaos != nil && chaos.Report.Skipped == ""
+			if cErr != nil {
 				cErr = errors.New(clean(cErr.Error()))
 				e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), cErr.Error())
 				run.Notes = append(run.Notes, "the faults were not injected: "+cErr.Error())
@@ -960,9 +970,22 @@ func runPhases(
 			return nil
 		})
 	}
-	// Active security checks and faults may also generate outbound decisions. The
-	// final summary must cover them before teardown. What the interface asked of the
-	// network from its own environment is part of the same account.
+	// Use only time left after all configured checks. Faults hit this copy
+	// and not the one it is compared with, so after them its times say nothing.
+	if plan.AutomaticLoad && faults {
+		skipPages(out, "this run includes faults, which only hit the new copy")
+	} else if plan.AutomaticLoad {
+		_ = rec.Run("load", func() error {
+			in := env.PageCheck{URL: run.URL, Visits: &visits}
+			if out.Test != nil {
+				in.Workflows = out.Test.Results
+			}
+			checkPages(ctx, o, m, out, in)
+			return nil
+		})
+	}
+
+	// Include outbound calls from the last checks and the interface copy.
 	if plan.App && whole {
 		ds, _, dErr := log.decisions(ctx)
 		ds = append(ds, inspected.decisions...)

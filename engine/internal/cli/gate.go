@@ -347,6 +347,20 @@ func loadFinding(l *report.Load, p report.Policy) *report.Finding {
 	if l == nil || len(l.Regressed) == 0 || p.LoadRegression == report.LevelIgnore {
 		return nil
 	}
+	var slower []string
+	for _, r := range l.Routes {
+		if r.Slower && !r.Production {
+			slower = append(slower, fmt.Sprintf("%s p95 was %.2fms before and %.2fms after.", r.Route, r.PairedBeforeP95Ms, r.PairedAfterP95Ms))
+		}
+	}
+	if len(slower) > 0 {
+		return &report.Finding{Rule: ruleLoadRegression, Level: p.LoadRegression, Count: len(l.Regressed),
+			Where: strings.Join(l.Regressed, ", "), Title: "Pages took longer under the same traffic.",
+			Detail: strings.Join(slower, " "), Fix: "Check the affected pages and their queries."}
+	}
+	if l.Clients == 2 && len(l.Regressed) > 0 && strings.HasPrefix(l.Regressed[len(l.Regressed)-1], "error rate on ") {
+		return &report.Finding{Rule: ruleLoadRegression, Level: p.LoadRegression, Count: len(l.Regressed), Where: strings.Join(l.Regressed, ", "), Title: "More requests failed after the change.", Detail: "At least two requests failed on a page and its failure rate rose by at least five percentage points.", Fix: "Check the page errors in the traffic results."}
+	}
 	return &report.Finding{
 		Rule: ruleLoadRegression, Level: p.LoadRegression,
 		Count: len(l.Regressed), Where: strings.Join(l.Regressed, ", "),

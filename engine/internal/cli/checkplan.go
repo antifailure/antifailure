@@ -23,11 +23,12 @@ type checkPlan struct {
 	// the access probes, the invariants, the interface and the security families.
 	// They go together. A change that can reach the application can break any of
 	// them, and which one is not something a list of paths can say.
-	App       bool
-	Masking   bool
-	Migration bool
-	Load      bool
-	Faults    bool
+	App           bool
+	Masking       bool
+	Migration     bool
+	Load          bool
+	AutomaticLoad bool
+	Faults        bool
 	// NewDatabase asks for a new branch of the masked copy, because the change can
 	// be to how that copy is made. A copy whose database is proven to be made the
 	// way the project says now keeps it.
@@ -50,7 +51,7 @@ func (p checkPlan) copyNeeded() bool {
 // everything is the plan of af ci.
 func everything(m *schema.Manifest, withLoad bool) checkPlan {
 	return checkPlan{App: true, Masking: true, Migration: true, Faults: true, NewDatabase: true,
-		Load: shouldRunLoad(m, withLoad)}
+		AutomaticLoad: !withLoad && m.AutomaticLoad(), Load: shouldRunLoad(m, withLoad)}
 }
 
 // planOnly is the quick path of af test: the workflows and checks somebody
@@ -136,7 +137,8 @@ func planForChange(m *schema.Manifest, root fs.FS, profile *change.Profile) chec
 	}
 	p.NewDatabase = all || touched[change.SurfaceMasking]
 
-	p.Load = shouldRunLoad(m, false) && calls(change.CheckLoad)
+	p.AutomaticLoad = m.AutomaticLoad()
+	p.Load = p.AutomaticLoad || (shouldRunLoad(m, false) && calls(change.CheckLoad))
 	if !p.Load {
 		skip("load", shouldRunLoad(m, false), "this change does not touch code or the database")
 	}
