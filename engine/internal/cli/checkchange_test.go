@@ -31,6 +31,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/security/sideeffect"
+	"github.com/antifailure/antifailure/engine/internal/servicehealth"
 	"github.com/antifailure/antifailure/engine/internal/uiinspect"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -91,7 +92,33 @@ type fakeCopy struct {
 	maskedNote string
 	// openDatabase is the warning about a database that others can open.
 	openDatabase string
+	// services and baseServices are what became of the services here and on the
+	// base. looks are the parts they were looked at after, each with the last step
+	// before it.
+	services, baseServices servicehealth.Reading
+	looks                  []string
+	watching               bool
 }
+
+// fakeWatch is the services of a fakeCopy.
+type fakeWatch struct{ f *fakeCopy }
+
+func (f *fakeCopy) watchServices(context.Context) serviceWatch {
+	f.watching = true
+	f.looks = append(f.looks, "begin after "+f.calls[len(f.calls)-1])
+	return fakeWatch{f}
+}
+
+func (w fakeWatch) Look(_ context.Context, part servicehealth.Part) {
+	name := map[servicehealth.Part]string{
+		servicehealth.Repeated: "as on the base", servicehealth.Loaded: "with load", servicehealth.Alone: "only here",
+	}[part]
+	w.f.looks = append(w.f.looks, name+" after "+w.f.calls[len(w.f.calls)-1])
+}
+
+func (w fakeWatch) Reading() servicehealth.Reading { return w.f.services }
+
+func (w fakeWatch) Close() { w.f.watching = false }
 
 // fails is an error that quotes a secret, or nil when the copy keeps none.
 func (f *fakeCopy) fails(what string) error {
@@ -274,7 +301,7 @@ func (f *fakeCopy) FileContent(context.Context, string, string) (string, bool, e
 
 func (f *fakeCopy) BaselineTwin(_ context.Context, opts env.BaselineTwinOptions) (*env.BaselineTwin, error) {
 	f.seenGolden = opts.Golden
-	return &env.BaselineTwin{TornDown: true, Workflows: f.results,
+	return &env.BaselineTwin{TornDown: true, Workflows: f.results, Services: f.baseServices,
 		Decisions: []local.Decision{}, Messages: []local.Message{}}, nil
 }
 
@@ -643,6 +670,61 @@ func TestBothCommandsNameTheColumnsReplacedByDefaultWhenTheApplicationDoesNotSta
 	require.Contains(t, out.Run.Notes, note)
 	ci, _ := afCI(t, context.Background(), forCI)
 	require.Contains(t, ci.Run.Notes, note)
+}
+
+func TestAWorkerThatDiedFailsBothCommandsWithTheSameFinding(t *testing.T) {
+	died := servicehealth.Reading{Watched: time.Minute, Events: []servicehealth.Event{{
+		Service: "worker", Kind: "worker", Rule: servicehealth.RuleCrashed, ExitCode: 1, Count: 1, Signature: "crash",
+	}}}
+	quiet := servicehealth.Reading{Watched: time.Minute}
+	for name, c := range map[string]struct {
+		base  servicehealth.Reading
+		level report.Level
+		exit  aferrors.ExitCode
+	}{
+		"the change brings it": {quiet, report.LevelFail, aferrors.ExitCodeOf(aferrors.Coded(aferrors.AFAGT026))},
+		"the base does it too": {died, report.LevelWarn, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			find := func(out *checked) report.Finding {
+				for _, f := range out.Run.Findings {
+					if f.Rule == servicehealth.RuleCrashed {
+						return f
+					}
+				}
+				return report.Finding{}
+			}
+			f := newFakeCopy("app/main.go")
+			f.services, f.baseServices = died, c.base
+			printed, tested, testErr := afTest(t, context.Background(), f, CheckOptions{})
+			require.False(t, f.watching, "the runtime it is read through is released")
+			require.Contains(t, printed, "The worker service crashed with exit code 1")
+			ci := newFakeCopy("app/main.go")
+			ci.services, ci.baseServices = died, c.base
+			checked, ciErr := afCI(t, context.Background(), ci)
+			require.Equal(t, c.level, find(tested).Level)
+			require.Equal(t, find(checked), find(tested))
+			require.Equal(t, c.exit, exitOf(testErr))
+			require.Equal(t, c.exit, exitOf(ciErr))
+		})
+	}
+}
+
+// What a look is told decides whether a crash is blamed on the change, so each
+// has to come right after the part of the run that it names.
+func TestTheServicesAreLookedAtAfterEachPartOfTheRun(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	f.m.Checks = []schema.Check{{Name: "lint"}}
+	_, err := afCI(t, context.Background(), f)
+	require.NoError(t, err)
+	require.Equal(t, []string{
+		"begin after up", "as on the base after masking", "as on the base after workflows", "only here after migrations",
+	}, f.looks, "and never after the interface or a fault, which stop services on purpose")
+
+	named := newFakeCopy("app/main.go")
+	_, _, err = afTest(t, context.Background(), named, CheckOptions{Only: []string{"pay"}})
+	require.NoError(t, err)
+	require.Empty(t, named.looks, "a run of named workflows does not answer for the change")
 }
 
 func TestAfCI_LooksAtEverythingWhateverTheChangeIs(t *testing.T) {

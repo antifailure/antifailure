@@ -69,6 +69,7 @@ var sources = []string{
 	"internal/redact/match.go",
 	"internal/redact/blob.go",
 	"internal/redact/copy.go",
+	"internal/redact/lines.go",
 	"internal/modelcall/send.go",
 	"internal/modelcall/words.go",
 	"internal/modelcall/marks.go",

@@ -218,7 +218,10 @@ type Orchestrator struct {
 	// short are secrets the redactor refuses, and unhidden is what was said
 	// about those that nothing can recognise.
 	short, unhidden []string
-	learning        sync.Mutex
+	// unreadSecrets are the declared names whose value could not be read, so
+	// nothing can recognise it in what a service wrote.
+	unreadSecrets []string
+	learning      sync.Mutex
 
 	opts     Options
 	envID    string

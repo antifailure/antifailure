@@ -23,6 +23,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/security/injection"
 	"github.com/antifailure/antifailure/engine/internal/security/sideeffect"
 	"github.com/antifailure/antifailure/engine/internal/security/ssrf"
+	"github.com/antifailure/antifailure/engine/internal/servicehealth"
 	"github.com/antifailure/antifailure/engine/internal/supply"
 	"github.com/antifailure/antifailure/engine/internal/uiinspect"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -125,6 +126,7 @@ type checkSteps interface {
 	verifyMasking(context.Context, *Env, report.Policy, *report.Run) *report.Verification
 	readDatabase(context.Context, *Env, report.Policy, insights.Config, *report.Run, string, string) []report.Finding
 	runLoad(ctx context.Context, p95Increase, errorRate float64) loadOutcome
+	watchServices(context.Context) serviceWatch
 }
 
 // copyTarget is what is asked of the copy itself. The orchestrator answers all of
@@ -222,6 +224,10 @@ func (l liveTarget) readDatabase(
 
 func (l liveTarget) runLoad(ctx context.Context, p95Increase, errorRate float64) loadOutcome {
 	return runLoad(ctx, l.Orchestrator, p95Increase, errorRate)
+}
+
+func (l liveTarget) watchServices(ctx context.Context) serviceWatch {
+	return l.WatchServices(ctx)
 }
 
 // securityFamilies are the families every check runs.
@@ -409,6 +415,8 @@ func runPhases(
 	// What the inspection of the interface found, with its levels.
 	var uiResults []report.Finding
 	var egressResults []report.Finding
+	// The services that crashed, or logged a crash, while in use.
+	var serviceResults []report.Finding
 	// The security families' findings, run against the twin while it is up and
 	// appended in finish in one line, exactly as migration is.
 	var securityResults []report.Finding
@@ -552,6 +560,7 @@ func runPhases(
 		// commit rides Verdict, the exit code and the pull request comment.
 		run.Findings = append(run.Findings, chaosResults...)
 		run.Findings = append(run.Findings, uiResults...)
+		run.Findings = append(run.Findings, serviceResults...)
 		run.Findings = append(run.Findings, checkFindings(*run, gate)...)
 		// Before anybody reads it: the report, the terminal, the record and an agent.
 		*run = redactedReport(e, *run)
@@ -716,6 +725,15 @@ func runPhases(
 		}
 	}
 
+	// What becomes of the services from here on. Each look is told what the base
+	// twin gets of the part of the run before it. A run of named workflows has no
+	// base and does not answer for the change, so nothing follows them there.
+	var services serviceWatch
+	if plan.App && whole {
+		services = steps.watchServices(ctx)
+		defer services.Close()
+	}
+
 	// Decided once, here, so the paths below cannot disagree about whether load
 	// runs and where it runs.
 	concurrentLoad := plan.Load && loadDuringAgents(m, opts.loadWithAgents)
@@ -772,6 +790,11 @@ func runPhases(
 		})
 	}
 
+	if services != nil {
+		// The base is explored and probed as well, but gets no load.
+		services.Look(ctx, servicehealth.Repeated)
+	}
+
 	if plan.App {
 		e.Out.Section("Running workflows")
 	}
@@ -817,6 +840,9 @@ func runPhases(
 		run.Notes = append(run.Notes, out.Test.Notes...)
 		run.Invariants = append(run.Invariants, reportInvariants(out.Test.Invariants)...)
 	}
+	if services != nil {
+		services.Look(ctx, partOfAgents(concurrentLoad))
+	}
 	runChecks()
 
 	// Joined here, after the agents have returned and before anything else reads or
@@ -855,6 +881,10 @@ func runPhases(
 	// running. A bounded or early snapshot can report a clean run despite outbound
 	// behavior that occurred under load.
 	if plan.App && whole {
+		held := &heldBaseline{changeReader: log}
+		if early != nil {
+			held.changeReader = early
+		}
 		_ = rec.Run("security", func() error {
 			var decisions []local.Decision
 			if ds, left, dErr := log.decisions(ctx); dErr != nil {
@@ -877,14 +907,15 @@ func runPhases(
 			// the active families drive it and the readers read what the run captured
 			// above. Their findings are folded into the verdict by the one append line in
 			// finish. Empty registry, empty result.
-			var reader changeReader = log
-			if early != nil {
-				reader = early
-			}
-			securityResults = securityFindings(ctx, e, reader, reg, gate, run, m, decisions, opts.branch,
+			securityResults = securityFindings(ctx, e, held, reg, gate, run, m, decisions, opts.branch,
 				opts.runner, ttl)
 			return nil
 		})
+
+		// The last look, before anything stops a service on purpose. Nothing watches
+		// the services after it.
+		services.Look(ctx, servicehealth.Alone)
+		serviceResults = held.serviceFindings(e, run, services.Reading(), gate)
 
 		// The interface, unless it was inspected in an environment of its own. Here it
 		// comes after everything that measures an environment nothing broke and before
