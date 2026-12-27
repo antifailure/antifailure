@@ -391,7 +391,8 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   const steady = new Set([...moves.judged].map(template)); const unsure = [...new Set([...moves.held].map(template))].filter((u) => !steady.has(u));
   if (unsure.length > 0) missing.push(`How far ${unsure.length === 1 ? 'a page moves' : `${unsure.length} pages move`} while loading was not judged, because the application refused requests for coming too fast (HTTP 429) every time and their answers came later than a person would get them: ${unsure.join(', ')}.`);
   if (tooFast > 0) missing.push(`The application refused ${tooFast} ${tooFast === 1 ? 'request' : 'requests'} for coming too fast (HTTP 429). They were this inspection's, which is many people from one address, so each was asked again after a wait.${stillTooFast > 0 ? ` ${stillTooFast} ${stillTooFast === 1 ? 'was' : 'were'} refused to the end, and what the page does with ${stillTooFast === 1 ? 'it' : 'them'} was not judged.` : ''} A higher limit where changes are tested leaves more time for checks.`);
-  const unkept = [...new Set(kept.unkept().map(template))];
+  // By its whole path, because the name of a built file looks like the number of a record.
+  const unkept = [...new Set(kept.unkept().map((url) => new URL(url).pathname))];
   if (unkept.length > 0) missing.push(`${unkept.length === 1 ? 'A file' : `${unkept.length} files`} that the application says may be kept could not be kept, so the windows of this inspection fetched ${unkept.length === 1 ? 'it' : 'them'} again and again: ${unkept.slice(0, 3).join(', ')}${unkept.length > 3 ? ' and more' : ''}. That took time from the checks.`);
   return report();
 

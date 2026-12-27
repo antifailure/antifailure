@@ -88,6 +88,37 @@ test('files that could not be kept are named once, and nothing is blamed on the 
 // The first windows of an inspection close as soon as they have their answer. What was
 // asked for through them ended with them, or was never sent and waited out its ten seconds
 // while nobody else might ask, and then every window fetched every file.
+/** unkeptOf is what is said about scripts that every window gets and the inspection does not. */
+async function unkeptOf(scripts: readonly string[], password?: string): Promise<string[]> {
+  const app = createServer((q, r) => {
+    const at = q.url ?? '';
+    if (scripts.includes(at)) { const own = q.headers['sec-fetch-dest'] === undefined; r.writeHead(own ? 503 : 200, { 'content-type': 'text/javascript', 'cache-control': FOREVER }); r.end('1'); return; }
+    if (q.method === 'POST') { q.resume(); r.writeHead(303, { location: '/', 'set-cookie': 'in=1; Path=/' }); r.end(); return; }
+    const form = password !== undefined && !q.headers.cookie?.includes('in=1');
+    r.writeHead(200, { 'content-type': 'text/html' });
+    r.end(`<!doctype html><html lang="en"><head><title>Shop</title><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"></head><body>${form ? '<h1>Sign in</h1><form method="post" action="/in"><label>Email <input type="email" name="email"></label><label>Password <input type="password" name="password"></label><button>Sign in</button></form>' : `<h1>Shop</h1><p>Welcome back.</p>${scripts.map((f) => `<script src="${f}"></script>`).join('')}`}</body></html>`);
+  });
+  await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok));
+  try {
+    const personas = password === undefined ? [] : [{ name: 'owner', email: 'owner@example.test', password, login: 'password' as const }];
+    const r = await inspectUI({ baseURL: `http://127.0.0.1:${(app.address() as { port: number }).port}`, artifacts: '/tmp', personas, doc: { seed: 's', maxMs: 40_000 } });
+    return r.missing.filter((m) => m.includes('could not be kept'));
+  } finally { app.closeAllConnections(); app.close(); }
+}
+
+test('two built files in one folder are two files, each by its own name and without its query', { timeout: 90_000 }, async () => {
+  const said = await unkeptOf(['/static/js/main.8f3b2c1d.js?sig=first', '/static/js/vendor.1a2b3c4d.js?sig=second']);
+  assert.equal(said.length, 1, said.join()); assert.match(said[0]!, /^2 files /);
+  for (const name of ['/static/js/main.8f3b2c1d.js', '/static/js/vendor.1a2b3c4d.js']) assert.ok(said[0]!.includes(name), said[0]);
+  assert.doesNotMatch(said[0]!, /\?|sig|first|second/);
+});
+
+// The word looks like no key and no number, so nothing but knowing it can hide it.
+test('a password in the path of a file that could not be kept is not said', { timeout: 90_000 }, async () => {
+  const said = await unkeptOf(['/files/blue-otter-coat/theme.js'], 'blue-otter-coat');
+  assert.equal(said.length, 1, said.join()); assert.match(said[0]!, /^A file .*\/files\/[^ ]*(?:redacted|:token)/); assert.doesNotMatch(said[0]!, /otter/);
+});
+
 test('a file is kept although the window that asked for it has closed', { timeout: 60_000 }, async () => {
   let asked = 0; let ask = () => {}; const second = new Promise<void>((ok) => { ask = ok; }); let answer = () => {}; const closed = new Promise<void>((ok) => { answer = ok; });
   const app = createServer((q, r) => { void (async () => {
