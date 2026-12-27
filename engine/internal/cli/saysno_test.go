@@ -867,3 +867,14 @@ func saysNoHeadlineAndFindings(run report.Run) string {
 	}
 	return strings.TrimSpace(body)
 }
+
+// What a scan never looks at is said in its own report. It is no note of the run, so it
+// cannot turn a clean answer into one that could not tell.
+func TestVerificationOf_APlaceNobodyLookedAtIsNoGap(t *testing.T) {
+	v, note := verificationOf(verify.Report{NotLooked: verify.NeverLooked})
+	require.Contains(t, strings.Join(verify.NeverLooked, " "), "the statistics of the planner")
+	require.True(t, v.Clean)
+	require.Empty(t, note)
+	_, note = verificationOf(verify.Report{Skipped: []string{"public.a.b: refused"}})
+	require.NotEmpty(t, note, "the control: a column nobody could read is a note")
+}

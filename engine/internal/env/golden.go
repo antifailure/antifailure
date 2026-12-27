@@ -964,17 +964,19 @@ func (o *Orchestrator) maskDatabase(
 		events.F("rows", res.Rows), events.F("tables", res.Tables),
 		events.F("percent", 100))
 
-	// Analysed again, because masking just rewrote most of the columns the copy
-	// had statistics for. A golden published without this is one every branch
-	// inherits a blind planner from, and `af insights` then compares two
-	// sequential scans and reports no regression however bad the change was.
-	if err := pgcopy.Analyze(ctx, url); err != nil {
-		// Not fatal. A golden with stale statistics is worse than one with
-		// fresh ones and far better than no golden, and the failure is worth
-		// saying out loud rather than stopping a refresh for.
-		o.progress("could not refresh planner statistics: " + err.Error())
-	}
+	o.tellLeftovers(res.Left)
 	return res.Rows, res.Tables, nil
+}
+
+// tellLeftovers says what was cleaned outside the tables, because a file that
+// is empty or a table that is gone is something a person will look for.
+func (o *Orchestrator) tellLeftovers(left masking.Leftovers) {
+	if left.LargeObjects > 0 {
+		o.progress(fmt.Sprintf("emptied %d large objects, because no rule can say what is in them", left.LargeObjects))
+	}
+	if len(left.Removed) > 0 {
+		o.progress("removed, because the copy could reach another server through it: " + strings.Join(left.Removed, ", "))
+	}
 }
 
 // verifyDatabase reads a database back and signs what it found.
@@ -1122,6 +1124,9 @@ type PlanResult struct {
 	// print. A plan is about a schema, and which schema is not obvious when
 	// there are two it could have been.
 	Source string
+	// Definitions names the parts of the schema that hold what looks like real
+	// data. Masking changes rows and leaves them as they are.
+	Definitions []string
 }
 
 // MaskPlan reads a database and reports what masking would do to it.
@@ -1158,7 +1163,14 @@ func (o *Orchestrator) MaskPlan(ctx context.Context) (*PlanResult, error) {
 	if err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
 	}
+	// Not a reason to withhold a plan, and never passed over: a list that could not
+	// be made says so.
+	definitions, err := verify.Definitions(ctx, conn)
+	if err != nil {
+		definitions = []string{"the definitions could not be read, so nothing looked for real data in them"}
+	}
 	return &PlanResult{
+		Definitions: definitions,
 		// Deferred keys on: the plan the person reads is the plan MaskApply runs.
 		Plan:      masking.BuildPlan(tables, rules.WithDeferredKeys().Probing(masking.NewPostgresProber(conn)).Assign(tables), hash),
 		RulesHash: hash,
@@ -1360,6 +1372,9 @@ func (o *Orchestrator) MaskApply(ctx context.Context) (masking.Result, error) {
 	var masked *masking.AfterRewriteError
 	if aferrors.As(err, &interrupted) || aferrors.As(err, &masked) {
 		return res, applyFailure(err)
+	}
+	if err == nil {
+		o.tellLeftovers(res.Left)
 	}
 	return res, err
 }

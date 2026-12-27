@@ -1,0 +1,375 @@
+package masking
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// What production leaves outside the rows of a table.
+//
+// Masking rewrites the rows of tables. A copy of a database holds production's
+// values in more places than that: the rows of a materialized view, large
+// objects, and the statistics the planner keeps about a column. It also holds
+// ways back to production, such as a foreign server with its password. A copy with
+// one could read production with production's own password, and was published as
+// verified.
+//
+// Each is emptied, built again or removed here, by the same call that masks the
+// tables. What cannot be cleaned stops the run and is named.
+
+// Leftovers is what was cleaned outside the rows of the tables.
+type Leftovers struct {
+	// Removed are the ways to another server, and everything that was defined on
+	// top of one, by name.
+	Removed []string
+	// LargeObjects is how many large objects were emptied.
+	LargeObjects int
+}
+
+// waysOut lists every way this database reaches another server, and the statement
+// that removes it.
+//
+// A foreign server or a subscription is reached from the database's own process,
+// which no egress rule of an environment watches. A copy with one could read
+// production, and write to it, with production's own password. dblink takes a
+// connection string as an argument, so the extension is the way. A subscription
+// is disabled and separated from its slot first: dropping it otherwise connects to
+// the server it follows and drops the slot there. Postgres does the same for each
+// table whose first copy is not finished, slot or no slot, so those are forgotten too.
+const waysOut = `
+SELECT 1, 'the subscription ' || s.subname,
+       format('ALTER SUBSCRIPTION %1$I DISABLE; ALTER SUBSCRIPTION %1$I SET (slot_name = NONE); DO $do$ BEGIN
+         IF EXISTS (SELECT 1 FROM pg_catalog.pg_subscription_rel WHERE srsubid = %2$s AND srsubstate <> ''r'') THEN
+           DELETE FROM pg_catalog.pg_subscription_rel WHERE srsubid = %2$s;
+         END IF;
+       END $do$; DROP SUBSCRIPTION %1$I', s.subname, s.oid)
+FROM pg_subscription s WHERE s.subdbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+UNION ALL
+SELECT 2, 'the foreign server ' || s.srvname, format('DROP SERVER %I CASCADE', s.srvname) FROM pg_foreign_server s
+UNION ALL
+SELECT 3, 'the extension ' || e.extname, format('DROP EXTENSION %I CASCADE', e.extname) FROM pg_extension e WHERE e.extname = 'dblink'
+UNION ALL
+SELECT 4, 'the option ' || o.option_name || ' of the wrapper ' || w.fdwname,
+       format('ALTER FOREIGN DATA WRAPPER %I OPTIONS (DROP %I)', w.fdwname, o.option_name)
+FROM pg_foreign_data_wrapper w, pg_options_to_table(w.fdwoptions) o
+ORDER BY 1, 2`
+
+// definedObjects lists what a removal can take along: relations and functions.
+const definedObjects = `
+SELECT CASE c.relkind WHEN 'r' THEN 'table' WHEN 'p' THEN 'table' WHEN 'f' THEN 'foreign table'
+                      WHEN 'm' THEN 'materialized view' ELSE 'view' END || ' ' || n.nspname || '.' || c.relname
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind IN ('r', 'p', 'f', 'm', 'v') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+UNION
+SELECT 'function ' || n.nspname || '.' || p.proname
+FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+  AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')`
+
+// cutOff removes every way to another server, before anything is masked: a
+// partition can stand on one, and masking its table would write there.
+func cutOff(ctx context.Context, conn *pgx.Conn) ([]string, error) {
+	type way struct{ name, remove string }
+	rows, err := conn.Query(ctx, waysOut)
+	if err != nil {
+		return nil, fmt.Errorf("masking: looking for ways to another server: %s", sqlState(err))
+	}
+	ways, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (way, error) {
+		var w way
+		var order int
+		err := row.Scan(&order, &w.name, &w.remove)
+		return w, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("masking: looking for ways to another server: %s", sqlState(err))
+	}
+	if len(ways) == 0 {
+		return nil, nil
+	}
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("masking: removing the ways to another server: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	before, err := nameSet(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	var removed []string
+	for _, w := range ways {
+		for _, statement := range strings.Split(w.remove, "; ") {
+			if _, err := tx.Exec(ctx, statement); err != nil {
+				return nil, fmt.Errorf("masking: %s can reach another server from the copy, and it could not be removed (%s); nothing was written",
+					w.name, sqlState(err))
+			}
+		}
+		removed = append(removed, w.name)
+	}
+	after, err := nameSet(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	var along []string
+	for name := range before {
+		if after[name] {
+			continue
+		}
+		if strings.HasPrefix(name, "table ") {
+			return nil, fmt.Errorf("masking: %s stands on a foreign server, and removing the server would drop it; nothing was written", name)
+		}
+		along = append(along, name)
+	}
+	sort.Strings(along)
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("masking: removing the ways to another server: %w", err)
+	}
+	return append(removed, along...), nil
+}
+
+func nameSet(ctx context.Context, tx pgx.Tx) (map[string]bool, error) {
+	rows, err := tx.Query(ctx, definedObjects)
+	if err != nil {
+		return nil, fmt.Errorf("masking: listing what is defined: %s", sqlState(err))
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("masking: listing what is defined: %s", sqlState(err))
+	}
+	set := make(map[string]bool, len(names))
+	for _, n := range names {
+		set[n] = true
+	}
+	return set, nil
+}
+
+// clearLeftovers cleans every place outside the tables, once they are masked.
+//
+// Large objects go before the materialized views are refreshed, because a view can
+// read one. The statistics go last, because a refresh leaves those of the view.
+func (e *Executor) clearLeftovers(ctx context.Context, conn *pgx.Conn, plan Plan, res *Result) error {
+	failed := func(err error, at string) error {
+		if err := interruption(ctx, err, at, res.Rows, false); ctx.Err() != nil {
+			return err
+		}
+		return &AfterRewriteError{Cause: err}
+	}
+	var err error
+	if res.Left.LargeObjects, err = emptyLargeObjects(ctx, conn); err != nil {
+		return failed(err, "the large objects")
+	}
+	if err := e.refreshMaterializedViews(ctx, conn, plan, res); err != nil {
+		var masked *AfterRewriteError
+		if len(res.Left.Removed) > 0 && errors.As(err, &masked) {
+			return &AfterRewriteError{Cause: fmt.Errorf("%w. This run removed %s, and a view that reads through it by a function cannot be "+
+				"filled in a copy: drop that view on the source, or leave it without rows there (REFRESH MATERIALIZED VIEW ... WITH NO DATA)",
+				masked.Cause, strings.Join(res.Left.Removed, ", "))}
+		}
+		return err
+	}
+	forgotten, err := forgetStatistics(ctx, conn)
+	if err == nil {
+		err = analyzeAgain(ctx, conn, forgotten)
+	}
+	if err != nil {
+		return failed(err, "the statistics")
+	}
+	return nil
+}
+
+// emptyLargeObjects cuts every large object to nothing and keeps its number, so
+// that a column that points at one still points at something. No rule can say
+// what is in one: it has no table, no column and no type.
+func emptyLargeObjects(ctx context.Context, conn *pgx.Conn) (int, error) {
+	var n int
+	if err := conn.QueryRow(ctx, "SELECT count(*) FROM pg_largeobject_metadata").Scan(&n); err != nil {
+		return 0, fmt.Errorf("masking: counting the large objects: %s", sqlState(err))
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	if _, err := conn.Exec(ctx, `DO $$
+DECLARE o record; fd int;
+BEGIN
+  FOR o IN SELECT oid FROM pg_catalog.pg_largeobject_metadata LOOP
+    fd := pg_catalog.lo_open(o.oid, 131072);
+    PERFORM pg_catalog.lo_truncate64(fd, 0);
+    PERFORM pg_catalog.lo_close(fd);
+  END LOOP;
+END $$`); err != nil {
+		return 0, fmt.Errorf("masking: %d large objects still hold production's content, because they could not be emptied (%s)", n, sqlState(err))
+	}
+	return n, nil
+}
+
+// forgetStatistics removes everything the planner noted about production's rows:
+// pg_stats shows the most common values of a column as they are. ANALYZE alone is
+// not enough, because it says nothing about a table without rows and leaves what
+// stood there.
+//
+// Only a superuser may do it. The answer is false for any other role, and
+// analyzeAgain then looks at what is left.
+func forgetStatistics(ctx context.Context, conn *pgx.Conn) (bool, error) {
+	// The row of extended statistics stays and is emptied: before Postgres 15 every
+	// later ANALYZE of the table fails without it. Its columns differ by version.
+	var empty string
+	if err := conn.QueryRow(ctx, `SELECT string_agg(attname || ' = NULL', ', ') FROM pg_attribute
+WHERE attrelid = 'pg_catalog.pg_statistic_ext_data'::regclass AND attname IN ('stxdndistinct', 'stxddependencies', 'stxdmcv', 'stxdexpr')`).Scan(&empty); err != nil {
+		return false, fmt.Errorf("masking: reading which statistics there are: %s", sqlState(err))
+	}
+	_, err := conn.Exec(ctx, "WITH more AS (UPDATE pg_statistic_ext_data SET "+empty+") DELETE FROM pg_statistic")
+	var refused *pgconn.PgError
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.As(err, &refused) && refused.Code == "42501":
+		return false, nil
+	}
+	return false, fmt.Errorf("masking: the statistics still hold values from production, because they could not be removed (%s)", sqlState(err))
+}
+
+// keptStatistics lists the statistics that ANALYZE, as this role, did not take again:
+// the table, the part of it, and why. No value is read, only whether an entry
+// exists. It asks for every table and not only for those this run wrote, because the
+// rows of any of them can have been deleted long ago. An entry that this role is not
+// shown counts as there, unless its table was never analyzed: $1 are the others.
+// The columns matter to an owner as well: a cluster made before 14.12, 15.7 or 16.3
+// keeps the view that hides extended statistics over a column its reader may not see.
+//
+// ANALYZE replaces an entry when it may read the table, finds a row for it, and its
+// target is not 0. An entry over a tree of tables needs a table below and a row in
+// one of them. Everything else stays as production left it.
+const keptStatistics = `WITH RECURSIVE tables AS (
+  SELECT c.oid, n.nspname, c.relname, c.relkind,
+         c.relkind <> 'p' AND c.relispopulated AND c.reltuples > 0 AS rows, ` + mayAnalyze + ` AS may, pg_has_role(c.relowner, 'USAGE') AS owns, row_security_active(c.oid) AS filtered
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE c.relkind IN ('r', 'p', 'm') AND c.relpersistence <> 't' AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_toast'
+), below AS (
+  SELECT inhparent AS top, inhrelid AS member FROM pg_inherits
+  UNION
+  SELECT below.top, i.inhrelid FROM below JOIN pg_inherits i ON i.inhparent = below.member
+), renewed AS (
+  SELECT t.*, t.rows AS alone, EXISTS (SELECT 1 FROM below JOIN tables m ON m.oid IN (below.member, t.oid) WHERE below.top = t.oid AND m.rows AND m.may) AS together
+  FROM tables t
+), extended AS (
+  SELECT e.oid, e.stxrelid, n.nspname, e.stxname,
+         coalesce(to_jsonb(e) ->> 'stxstattarget', '-1') = '0'
+         OR EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = e.stxrelid AND a.attnum = ANY (e.stxkeys::int2[]) AND a.attstattarget = 0) AS off
+  FROM pg_statistic_ext e JOIN pg_namespace n ON n.oid = e.stxnamespace
+), entries AS (
+  SELECT t.oid, a.attname::text AS part, a.attstattarget = 0 AS off, s.inherited, true AS found
+  FROM renewed t JOIN pg_stats s ON s.schemaname = t.nspname AND s.tablename = t.relname
+  JOIN pg_attribute a ON a.attrelid = t.oid AND a.attname = s.attname
+  UNION
+  SELECT t.oid, 'the index ' || x.relname, a.attstattarget = 0, false, x.reltuples > 0
+  FROM renewed t JOIN pg_index i ON i.indrelid = t.oid JOIN pg_class x ON x.oid = i.indexrelid JOIN pg_namespace n ON n.oid = x.relnamespace
+  JOIN pg_stats s ON s.schemaname = n.nspname AND s.tablename = x.relname
+  JOIN pg_attribute a ON a.attrelid = x.oid AND a.attname = s.attname
+  UNION
+  SELECT t.oid, 'the statistics ' || e.stxname, e.off, coalesce((to_jsonb(s) ->> 'inherited')::boolean, t.relkind = 'p'), true
+  FROM renewed t JOIN extended e ON e.stxrelid = t.oid
+  JOIN %s s ON s.statistics_schemaname = e.nspname AND s.statistics_name = e.stxname AND s.held
+  UNION
+  SELECT t.oid, hidden.part, hidden.off, t.relkind = 'p', true
+  FROM renewed t, LATERAL (
+    SELECT a.attname::text AS part, a.attstattarget = 0 AS off FROM pg_attribute a
+    WHERE a.attrelid = t.oid AND a.attnum > 0 AND NOT a.attisdropped AND (t.filtered OR NOT has_column_privilege(t.oid, a.attnum, 'SELECT'))
+    UNION ALL
+    SELECT 'the index ' || x.relname, a.attstattarget = 0 FROM pg_index i JOIN pg_class x ON x.oid = i.indexrelid JOIN pg_attribute a ON a.attrelid = x.oid
+    WHERE i.indrelid = t.oid AND i.indexprs IS NOT NULL AND NOT has_column_privilege(x.oid, a.attnum, 'SELECT')
+    UNION ALL
+    SELECT 'the statistics ' || e.stxname, e.off FROM extended e
+    WHERE e.stxrelid = t.oid AND (NOT t.owns OR t.filtered OR EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = t.oid AND a.attnum > 0 AND NOT a.attisdropped AND NOT has_column_privilege(t.oid, a.attnum, 'SELECT')))
+      AND NOT EXISTS (SELECT 1 FROM pg_stats_ext s WHERE s.statistics_schemaname = e.nspname AND s.statistics_name = e.stxname)) hidden
+  WHERE t.oid = ANY ($1)
+), judged AS (
+  SELECT t.nspname || '.' || t.relname AS name, e.part,
+         CASE WHEN NOT t.may THEN 'role' WHEN e.off THEN 'target'
+              WHEN NOT (e.found AND CASE WHEN e.inherited THEN t.together ELSE t.alone END) THEN 'rows' END AS why
+  FROM entries e JOIN renewed t USING (oid)
+)
+SELECT name, string_agg(DISTINCT part, ', ' ORDER BY part), why FROM judged WHERE why IS NOT NULL GROUP BY name, why ORDER BY why, name`
+
+// mayAnalyze says whether ANALYZE does anything for this role on the table c: it
+// passes over any other with a warning.
+const mayAnalyze = `(pg_has_role(c.relowner, 'USAGE') OR (SELECT pg_has_role(datdba, 'USAGE') FROM pg_database WHERE datname = current_database())
+  OR CASE WHEN current_setting('server_version_num')::int >= 170000 THEN has_table_privilege(c.oid, 'MAINTAIN') ELSE false END)`
+
+// extendedStatistics are both views of extended statistics, with whether an entry
+// holds anything. The one for expressions came with Postgres 14.
+const extendedStatistics = `(SELECT statistics_schemaname, statistics_name, %s most_common_vals IS NOT NULL AS held FROM pg_stats_ext%s)`
+
+// keptAdvice says for each reason why an entry stayed and what to do about it.
+var keptAdvice = map[string]string{
+	"role":   "because this role may not run ANALYZE there; run masking as the owner of the table or as a superuser",
+	"target": "because ANALYZE passes over a statistics target of 0; raise it on the source (ALTER TABLE, INDEX or STATISTICS ... SET STATISTICS 100), or run masking as a superuser",
+	"rows": "because ANALYZE keeps the old ones where it finds no row; on the source, set each column they are about to the type it already has " +
+		"(ALTER TABLE ... ALTER COLUMN ... TYPE ...), which drops them, or create the table anew if it is empty, or run masking as a superuser",
+}
+
+// analyzeAgain takes the statistics from the masked rows. Where the old ones could
+// not be removed first, it stops for each that ANALYZE did not take again.
+func analyzeAgain(ctx context.Context, conn *pgx.Conn, forgotten bool) error {
+	// Asked first, because ANALYZE itself leaves this trace. The count of rows is -1
+	// until the first ANALYZE, and again after a TRUNCATE, which gives the table
+	// another file. Before Postgres 14 it is 0 from the start, and every table counts.
+	perhaps := []uint32{}
+	if !forgotten {
+		if err := conn.QueryRow(ctx, `SELECT coalesce(array_agg(oid), '{}') FROM pg_class
+		WHERE relkind IN ('r', 'p', 'm') AND NOT (reltuples = -1 AND relfilenode IN (0, oid))`).Scan(&perhaps); err != nil {
+			return fmt.Errorf("masking: reading which tables have statistics: %s", sqlState(err))
+		}
+	}
+	if _, err := conn.Exec(ctx, "ANALYZE"); err != nil {
+		if forgotten && ctx.Err() == nil {
+			return nil // No statistics are left, and a slower plan leaks nothing.
+		}
+		return fmt.Errorf("masking: the statistics still hold values from production, because ANALYZE did not finish (%s)", sqlState(err))
+	}
+	if forgotten {
+		return nil
+	}
+	var perSide, expressions bool
+	if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'pg_catalog.pg_stats_ext'::regclass AND attname = 'inherited'),
+		to_regclass('pg_catalog.pg_stats_ext_exprs') IS NOT NULL`).Scan(&perSide, &expressions); err != nil {
+		return fmt.Errorf("masking: reading the statistics back: %s", sqlState(err))
+	}
+	inherited, more := "", ""
+	if perSide {
+		inherited = "inherited,"
+	}
+	if expressions {
+		more = " UNION ALL SELECT statistics_schemaname, statistics_name, " + inherited + " null_frac IS NOT NULL FROM pg_stats_ext_exprs"
+	}
+	rows, err := conn.Query(ctx, fmt.Sprintf(keptStatistics, fmt.Sprintf(extendedStatistics, inherited, more)), perhaps)
+	if err != nil {
+		return fmt.Errorf("masking: reading the statistics back: %s", sqlState(err))
+	}
+	defer rows.Close()
+	kept := map[string][]string{}
+	for rows.Next() {
+		var table, parts, why string
+		if err := rows.Scan(&table, &parts, &why); err != nil {
+			return fmt.Errorf("masking: reading the statistics back: %w", err)
+		}
+		kept[why] = append(kept[why], table+" ("+parts+")")
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("masking: reading the statistics back: %s", sqlState(err))
+	}
+	var says []string
+	for _, why := range []string{"role", "target", "rows"} {
+		if len(kept[why]) > 0 {
+			says = append(says, "the statistics of "+strings.Join(kept[why], ", ")+" can still hold values from production, "+keptAdvice[why])
+		}
+	}
+	if len(says) > 0 {
+		return fmt.Errorf("masking: %s", strings.Join(says, "; and "))
+	}
+	return nil
+}
