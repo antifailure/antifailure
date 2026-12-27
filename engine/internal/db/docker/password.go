@@ -196,7 +196,9 @@ func (p *Provider) ownPassword(ctx context.Context, id, password string) error {
 		return err
 	}
 	deadline := p.clock.Now().Add(readyTimeout)
-	for {
+	// Most servers answer within the first tenths of a second, so the first waits are
+	// short. One fixed wait made a server that was a moment late cost all of it.
+	for wait := 20 * time.Millisecond; ; wait = min(2*wait, 250*time.Millisecond) {
 		// On the input, never in an argument: arguments stand in the process
 		// list and in the daemon's record of the exec.
 		res, err := p.execInput(ctx, id, readyThenPSQL, fmt.Sprintf(ownPasswordSQL, verifier))
@@ -234,7 +236,7 @@ func (p *Provider) ownPassword(ctx context.Context, id, password string) error {
 			}
 			return aferrors.Wrap(err, aferrors.AFDB002, "host", "127.0.0.1")
 		}
-		if err := p.clock.Sleep(ctx, 250*time.Millisecond); err != nil {
+		if err := p.clock.Sleep(ctx, wait); err != nil {
 			return err
 		}
 	}

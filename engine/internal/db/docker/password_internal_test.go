@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/stretchr/testify/require"
@@ -135,4 +136,42 @@ func TestAServerThatStoppedSaysHow(t *testing.T) {
 	state["OOMKilled"] = true
 	require.ErrorContains(t, p.stopped(context.Background(), "c1"), "more memory than it may have")
 	require.NotContains(t, strings.Join(fd.Requests(), "\n"), "/logs")
+}
+
+// sleeper is a clock that passes the time at once and remembers every wait.
+type sleeper struct {
+	clock.Real
+	now   time.Time
+	slept []time.Duration
+}
+
+func (s *sleeper) Now() time.Time { return s.now }
+func (s *sleeper) Sleep(ctx context.Context, d time.Duration) error {
+	s.now, s.slept = s.now.Add(d), append(s.slept, d)
+	return ctx.Err()
+}
+
+// A server that is a moment late costs a moment, and one that needs long still gets
+// the whole time.
+func TestAServerIsAskedAgainSoonAndForTheWholeTime(t *testing.T) {
+	fakes.NewFakeDocker(t, map[string]http.HandlerFunc{
+		"GET /containers/c1/json": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"Id": "c1", "State": map[string]any{"Running": true}})
+		},
+		"POST /containers/c1/exec": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		},
+	}, fakes.BehaviorAnswer)
+	c := &sleeper{now: time.Unix(0, 0)}
+	p, err := New(Options{Version: 17, Clock: c})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = p.Close() })
+	require.Error(t, p.ownPassword(context.Background(), "c1", "x"))
+	const ms = time.Millisecond
+	require.Greater(t, len(c.slept), 6)
+	require.Equal(t, []time.Duration{20 * ms, 40 * ms, 80 * ms, 160 * ms, 250 * ms, 250 * ms}, c.slept[:6])
+	waited := c.now.Sub(time.Unix(0, 0))
+	require.GreaterOrEqual(t, waited, readyTimeout)
+	require.Less(t, waited, readyTimeout+250*ms)
 }

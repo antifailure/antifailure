@@ -158,6 +158,7 @@ func TestSynth_TheModelSeesTheFormOfARequestAndNoneOfItsValues(t *testing.T) {
 		return marked == n
 	}, 5*time.Second, 10*time.Millisecond, "each way in says that the answer was made up")
 	for _, r := range s.decisions() {
+		r.At, r.Duration = "", "" // a clock can show any digits, 4111 too
 		line, _ := json.Marshal(r)
 		require.NotContains(t, string(line), "4111")
 	}
