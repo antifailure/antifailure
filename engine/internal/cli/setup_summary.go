@@ -70,6 +70,7 @@ func (r *setupRun) summaryAssumed(m *schema.Manifest, s *setupSummary) {
 		for _, id := range SortedKeys(r.initOut.Assumed) {
 			s.Assumed = append(s.Assumed, id+": "+r.initOut.Assumed[id])
 		}
+		s.Assumed = append(s.Assumed, r.initOut.Report.DeploymentNotes...)
 		if r.initOut.Res != nil {
 			for _, line := range imageSources(r.initOut.Res) {
 				s.Assumed = append(s.Assumed, line.text)

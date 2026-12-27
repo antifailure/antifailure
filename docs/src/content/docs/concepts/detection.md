@@ -48,6 +48,28 @@ stated anywhere in a repository. A file name is not a fact, and this is the one
 section of the manifest that describes production rather than the copy, so
 nothing downstream could catch a wrong answer.
 
+## Cloud deployments
+
+`af init` reads AWS ECS task JSON, Google Cloud Run and Azure Container
+Apps YAML, and literal Terraform resources for those platforms.
+It keeps the local draft and questions. It can add one process for an
+unused Dockerfile when the image name matches the folder and the final
+stage has its own `CMD` or `ENTRYPOINT`.
+
+The copy uses the image command. In all three examples, move startup
+from the cloud file into the Dockerfile. The port comes from `EXPOSE`
+or the container's declared port. Azure ingress counts only for a single
+container. A Cloud Run service without a port gets 8080, and any other
+process without one is a worker. When the files allow
+more than one port or build folder, the app is not added. A project
+with checks and no web service stays as it is.
+
+An app that has its own command in the cloud file is added only when the
+project has no other service and the app has a port.
+
+The summary lists setting names without values and points out command
+overrides. No cloud command is copied.
+
 ## What it says it is unsure about
 
 ```
