@@ -276,14 +276,16 @@ function inPage(o: { readonly touch: boolean; readonly geometryOnly: boolean }):
   // A dialog that does not say it is one: a layer over the whole window, with a
   // control of its own that can be pressed. What it lies on waits until it is closed.
   // A menu that slides in is there a moment before its controls can be pressed.
-  // A layer with nothing on it is one that was left behind, and is a finding.
+  // A layer with nothing on it is one that was left behind, and is a finding. The entries
+  // of an open picker can be pressed as well, and only the keyboard's own one says so.
+  const PRESSED = `${CONTROLS}, [role=option], [role=menuitemradio], [role=menuitemcheckbox], [role=treeitem]`;
   const layers = new Map<Element, boolean>();
   const isDialog = (cover: Element, e: Element): boolean => {
     for (let c: Element | null = cover; c && c !== document.body && !c.contains(e); c = c.parentElement) {
       if (!layers.has(c)) {
         const whole = [c, ...c.children].some((x) => { const b = x.getBoundingClientRect(); return css(x).position === 'fixed' && b.left <= 0 && b.top <= 0 && b.right >= innerWidth && b.bottom >= innerHeight; });
         const layer = c;
-        layers.set(c, whole && [...c.querySelectorAll<HTMLElement>(CONTROLS)].some((x) => {
+        layers.set(c, whole && [...c.querySelectorAll<HTMLElement>(PRESSED)].some((x) => {
           if (x.checkVisibility() && !off(x) && arriving.some((t) => t && layer.contains(t) && t.contains(x))) return true;
           const b = x.getBoundingClientRect(); const hit = shown(x) && !off(x) ? document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) : null;
           return !!hit && x.contains(hit);
