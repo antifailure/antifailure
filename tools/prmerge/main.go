@@ -38,6 +38,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -333,11 +334,43 @@ func pullArgs(repo string, number int) []string {
 }
 
 func checkRunArgs(repo, sha string) []string {
-	return []string{"api", fmt.Sprintf("repos/%s/commits/%s/check-runs?per_page=100", repo, sha)}
+	return []string{"api", "--paginate", fmt.Sprintf("repos/%s/commits/%s/check-runs?per_page=100", repo, sha)}
 }
 
 func statusArgs(repo, sha string) []string {
-	return []string{"api", fmt.Sprintf("repos/%s/commits/%s/status?per_page=100", repo, sha)}
+	return []string{"api", "--paginate", fmt.Sprintf("repos/%s/commits/%s/status?per_page=100", repo, sha)}
+}
+
+// everyPage is the list under key from all pages of an answer. gh prints the pages one
+// after the other, each an object of its own with the count of the whole list. Fewer than
+// that count is refused: a check that was not read may be the red one.
+func everyPage[T any](raw []byte, key string) ([]T, error) {
+	var all []T
+	total := 0
+	for d := json.NewDecoder(bytes.NewReader(raw)); ; {
+		var page map[string]json.RawMessage
+		if err := d.Decode(&page); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			return nil, err
+		}
+		var some []T
+		if list, ok := page[key]; ok {
+			if err := json.Unmarshal(list, &some); err != nil {
+				return nil, err
+			}
+		}
+		if count, ok := page["total_count"]; ok {
+			if err := json.Unmarshal(count, &total); err != nil {
+				return nil, err
+			}
+		}
+		all = append(all, some...)
+	}
+	if len(all) < total {
+		return nil, fmt.Errorf("GitHub counts %d and only %d were read, so ask again", total, len(all))
+	}
+	return all, nil
 }
 
 func protectionArgs(repo, branch string) []string {
@@ -391,20 +424,19 @@ func (h hub) checks(sha string) ([]check, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading the check runs on %s: %w", sha, err)
 	}
-	var runs struct {
-		CheckRuns []struct {
-			ID         int64     `json:"id"`
-			Name       string    `json:"name"`
-			Status     string    `json:"status"`
-			Conclusion string    `json:"conclusion"`
-			StartedAt  time.Time `json:"started_at"`
-		} `json:"check_runs"`
+	type run struct {
+		ID         int64     `json:"id"`
+		Name       string    `json:"name"`
+		Status     string    `json:"status"`
+		Conclusion string    `json:"conclusion"`
+		StartedAt  time.Time `json:"started_at"`
 	}
-	if err := json.Unmarshal(out, &runs); err != nil {
+	runs, err := everyPage[run](out, "check_runs")
+	if err != nil {
 		return nil, fmt.Errorf("reading the check runs on %s: %w", sha, err)
 	}
 	var all []check
-	for _, r := range runs.CheckRuns {
+	for _, r := range runs {
 		all = append(all, check{Name: r.Name, Status: r.Status, Conclusion: r.Conclusion, At: r.StartedAt, ID: r.ID})
 	}
 
@@ -412,18 +444,17 @@ func (h hub) checks(sha string) ([]check, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading the commit statuses on %s: %w", sha, err)
 	}
-	var statuses struct {
-		Statuses []struct {
-			ID        int64     `json:"id"`
-			Context   string    `json:"context"`
-			State     string    `json:"state"`
-			CreatedAt time.Time `json:"created_at"`
-		} `json:"statuses"`
+	type status struct {
+		ID        int64     `json:"id"`
+		Context   string    `json:"context"`
+		State     string    `json:"state"`
+		CreatedAt time.Time `json:"created_at"`
 	}
-	if err := json.Unmarshal(out, &statuses); err != nil {
+	statuses, err := everyPage[status](out, "statuses")
+	if err != nil {
 		return nil, fmt.Errorf("reading the commit statuses on %s: %w", sha, err)
 	}
-	for _, s := range statuses.Statuses {
+	for _, s := range statuses {
 		// A status has one field where a check run has two. `pending` is the
 		// only one of its states that means no verdict yet, so it becomes a
 		// status rather than a conclusion, and every other value becomes a
@@ -751,7 +782,7 @@ func fieldDrift(asked, read []string) []string {
 // bytes were not an object at all.
 func keysOf(raw []byte) (map[string]bool, error) {
 	var object map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &object); err != nil {
+	if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&object); err != nil {
 		return nil, fmt.Errorf("the response was not a JSON object: %w", err)
 	}
 	keys := map[string]bool{}
@@ -917,19 +948,17 @@ func checkFields(h hub, number int, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("reading the check runs on %s: %w", p.HeadRefOid, err)
 	}
-	var runs struct {
-		CheckRuns []map[string]json.RawMessage `json:"check_runs"`
-	}
-	if err := json.Unmarshal(raw, &runs); err != nil {
+	runs, err := everyPage[map[string]json.RawMessage](raw, "check_runs")
+	if err != nil {
 		return fmt.Errorf("reading the check runs on %s: %w", p.HeadRefOid, err)
 	}
 	switch {
-	case len(runs.CheckRuns) == 0:
+	case len(runs) == 0:
 		unchecked = append(unchecked, fmt.Sprintf(
 			"the shape of a check run, because %s carries none", p.HeadRefOid))
 	default:
 		absent := map[string]bool{}
-		for _, r := range runs.CheckRuns {
+		for _, r := range runs {
 			for _, f := range []string{"id", "name", "status", "conclusion", "started_at"} {
 				if _, ok := r[f]; !ok {
 					absent[f] = true
@@ -940,7 +969,7 @@ func checkFields(h hub, number int, out io.Writer) error {
 			problems = append(problems, fmt.Sprintf(
 				"a check run carries none of %v, and this command reads them", sortedKeys(absent)))
 		} else {
-			_, _ = fmt.Fprintf(out, "ok  %-44s %d runs\n", "a check run carries the five fields read", len(runs.CheckRuns))
+			_, _ = fmt.Fprintf(out, "ok  %-44s %d runs\n", "a check run carries the five fields read", len(runs))
 		}
 	}
 
@@ -948,23 +977,21 @@ func checkFields(h hub, number int, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("reading the commit statuses on %s: %w", p.HeadRefOid, err)
 	}
-	var statuses struct {
-		Statuses []map[string]json.RawMessage `json:"statuses"`
-	}
-	if err := json.Unmarshal(raw, &statuses); err != nil {
+	statuses, err := everyPage[map[string]json.RawMessage](raw, "statuses")
+	if err != nil {
 		return fmt.Errorf("reading the commit statuses on %s: %w", p.HeadRefOid, err)
 	}
 	if keys, err := keysOf(raw); err == nil && !keys["statuses"] {
 		problems = append(problems, "the commit status response carries no `statuses` key, and "+
 			"this command reads one. A required context reported as a status would be invisible")
-	} else if len(statuses.Statuses) == 0 {
+	} else if len(statuses) == 0 {
 		unchecked = append(unchecked, fmt.Sprintf(
 			"the shape of a commit status, because %s carries none. Every required context "+
 				"on this repository is a check run", p.HeadRefOid))
 		_, _ = fmt.Fprintf(out, "ok  %-44s\n", "the commit status response has its list")
 	} else {
 		absent := map[string]bool{}
-		for _, st := range statuses.Statuses {
+		for _, st := range statuses {
 			for _, f := range []string{"id", "context", "state", "created_at"} {
 				if _, ok := st[f]; !ok {
 					absent[f] = true
@@ -975,7 +1002,7 @@ func checkFields(h hub, number int, out io.Writer) error {
 			problems = append(problems, fmt.Sprintf(
 				"a commit status carries none of %v, and this command reads them", sortedKeys(absent)))
 		} else {
-			_, _ = fmt.Fprintf(out, "ok  %-44s %d statuses\n", "a commit status carries the four fields read", len(statuses.Statuses))
+			_, _ = fmt.Fprintf(out, "ok  %-44s %d statuses\n", "a commit status carries the four fields read", len(statuses))
 		}
 	}
 
