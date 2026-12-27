@@ -9,7 +9,7 @@ import { destructive } from '../explore.ts';
 import { answered, asking, controls, find, type Control } from './control.ts';
 import { fillForm, settle } from './conditions.ts';
 import type { OpenedPage, Reading, UIObservation } from './types.ts';
-import type { Watch } from './watch.ts';
+import { holding, type Watch } from './watch.ts';
 
 export type Watched = OpenedPage & { readonly watch: Watch };
 
@@ -168,8 +168,12 @@ async function effectOf(pw: PWPage, press: () => Promise<void>): Promise<boolean
       window.print = yes; if ('share' in navigator) Object.defineProperty(navigator, 'share', { configurable: true, value: async () => { yes(); } });
     });
     await press();
+    // An answer this inspection still holds is what the page may be waiting for.
+    const last = Date.now() + 40_000;
     for (let i = 0; i < 15 && !happened; i++) {
       await pw.waitForTimeout(100);
+      if (holding(pw)) i = -1;
+      if (Date.now() > last) throw new Error('the application refused requests for coming too fast (HTTP 429) the whole time');
       if (await pw.evaluate(() => (window as unknown as { __afEffect: boolean }).__afEffect).catch(() => true)) return true;
     }
     return happened;

@@ -15,15 +15,31 @@ const HYDRATION = /hydrat(?:ion|ing|ed)[^\n]{0,80}(?:fail|mismatch|error|did ?n[
  *  changed all the same, so nobody using it is missing anything. */
 const UNANIMATED = /^(?:Uncaught (?:\(in promise\) )?)?(?:(?:AbortError|InvalidStateError): )?Transition was (?:skipped|aborted because of invalid state)\b/;
 
-/** MACHINE is a file the browser dropped because the network of the machine it
+/** MACHINE is a file or an answer the browser dropped because the network of the machine it
  *  runs on changed, as it does whenever another job starts or stops a container.
- *  The application did nothing, and its next visitor gets the file. */
+ *  The application did nothing, and its next visitor gets it. */
 const MACHINE = /ERR_(?:NETWORK_CHANGED|INTERNET_DISCONNECTED)/;
 /** CUT is a connection that the other side closed. The browser asks again by itself when
  *  it had only kept an old connection for too long, so one that is heard of here was new. */
 const CUT = /ERR_(?:EMPTY_RESPONSE|CONNECTION_(?:RESET|CLOSED))/;
 /** BROKEN_BY_IT are the findings that a page without its file brings about. */
 const BROKEN_BY_IT: ReadonlySet<string> = new Set(['uncaught_error', 'hydration_mismatch', 'script_failed']);
+
+const watches = new WeakMap<PWPage, Watch>();
+/** heldBack says that this inspection let a page wait for an answer longer than the
+ *  application would have. How the page moves when it comes is not the page's own. */
+export const heldBack = async <T>(pw: PWPage, until: () => Promise<T>): Promise<T> => {
+  watches.get(pw)?.waited(); holds.set(pw, (holds.get(pw) ?? 0) + 1);
+  try { return await until(); } finally { holds.set(pw, holds.get(pw)! - 1); }
+};
+const holds = new WeakMap<PWPage, number>();
+/** holding says that the page waits for such an answer now, so that nothing happens
+ *  after a press may be this inspection's doing. */
+export const holding = (pw: PWPage): boolean => (holds.get(pw) ?? 0) > 0;
+
+/** Moves is on which pages an inspection could judge how far the page moves, and on
+ *  which it saw it move and could not say whose doing that was. */
+export interface Moves { readonly judged: Set<string>; readonly held: Set<string> }
 
 export class Watch {
   readonly #pw: PWPage;
@@ -47,8 +63,12 @@ export class Watch {
   readonly #loadOf = new WeakMap<UIObservation, number>();
   readonly #dropped = new Set<number>();
   readonly #unsaid: string[] = [];
+  #waited = -1;
+  readonly #moves: Moves | undefined;
 
-  private constructor(pw: PWPage) { this.#pw = pw; }
+  private constructor(pw: PWPage, moves?: Moves) { this.#pw = pw; this.#moves = moves; watches.set(pw, this); }
+
+  waited(): void { this.#waited = this.#load; }
 
   /** While true, failures are the inspection's own and are not reported. A
    *  request is judged by when it STARTED: one that began while we were
@@ -61,8 +81,8 @@ export class Watch {
   /** owns marks a request whose failure this inspection caused. */
   owns(request: Request): void { this.#ours.add(request); }
 
-  static async attach(context: BrowserContext, pw: PWPage): Promise<Watch> {
-    const w = new Watch(pw);
+  static async attach(context: BrowserContext, pw: PWPage, moves?: Moves): Promise<Watch> {
+    const w = new Watch(pw, moves);
     await equip(context); follow(pw);
     await context.addInitScript(() => {
       const s = window as unknown as { __afShift: number; __afShifted: string };
@@ -115,9 +135,11 @@ export class Watch {
           fix: 'Read af logs for the request. Something closes the connection before an answer is written.', measured: { cut: 1, action: w.#action, at: Date.now() },
         });
       }
-      if (type !== 'script' && type !== 'stylesheet') return;
-      if (MACHINE.test(how)) {
-        w.#dropped.add(w.#load); w.#unsaid.push(`${path(w.#where(q))} lost its ${type} ${path(q.url())}`);
+      const machine = MACHINE.test(how);
+      if (type !== 'script' && type !== 'stylesheet' && !(machine && /^(?:fetch|xhr)$/.test(type))) return;
+      if (machine) {
+        const what = `${path(w.#where(q))} lost its ${type === 'xhr' || type === 'fetch' ? 'request' : type} ${path(q.url())}`;
+        w.#dropped.add(w.#load); if (!w.#unsaid.includes(what)) w.#unsaid.push(what);
         return;
       }
       w.#asset(q, how);
@@ -144,7 +166,12 @@ export class Watch {
     const whole = !this.#dropped.has(this.#load);
     for (const n of this.#dropped) if (n !== this.#load) this.#dropped.delete(n);
     this.#found = [];
-    if (shift && shift.value > 0.1 && !this.#injecting && whole) {
+    // Only this load. The next one of the same page is judged again.
+    const held = this.#waited === this.#load;
+    const judges = shift !== undefined && !this.#injecting && whole;
+    if (judges && !held) this.#moves?.judged.add(this.#pw.url());
+    if (judges && shift.value > 0.1 && held) this.#moves?.held.add(this.#pw.url());
+    if (judges && shift.value > 0.1 && !held) {
       out.push({
         kind: 'layout_shift', severity: shift.value > 0.25 ? 'defect' : 'advice', url: this.#pw.url(), confidence: 'high',
         ...(shift.what ? { control: shift.what } : {}),
