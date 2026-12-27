@@ -299,16 +299,17 @@ describe('dispatching a workflow against GitHub', () => {
     assert.match(said, /workflow_dispatch/)
   })
 
-  it('inputs the workflow does not declare name the four this console sends', async () => {
+  it('inputs the workflow does not declare name every one this console sends', async () => {
     const said = await refusalFor(
       world({
         dispatch: {
           status: 422,
-          body: '{"message":"Unexpected inputs provided: [\\"command\\"]"}',
+          body: '{"message":"Unexpected inputs provided: [\\"run_id\\"]"}',
         },
       }),
     )
-    assert.match(said, /command, workflows, duration and scale/)
+    // The file of a repository that joined before the timer has all but the last.
+    assert.match(said, /command, workflows, duration, scale, seed, concurrency and run_id\./)
     assert.match(said, /examples\/github-workflow\.yml/)
   })
 

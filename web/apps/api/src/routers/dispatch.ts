@@ -43,6 +43,7 @@ import {
 import { environmentHoursSince } from '../costs.ts'
 import {
   GitHubError, GitHubUnavailable, blockerFor, type DispatchCause,
+  type DispatchInputs,
 } from '../auth/github.ts'
 import { GitHubAppError } from '../github/app.ts'
 import { engagedReason } from '../admin/controls.ts'
@@ -84,11 +85,10 @@ const seedValue = z.number().int().min(0).max(2_147_483_647)
  * them keeps every existing repository working while the new controls reach the
  * ones whose workflow carries the inputs.
  */
-function optionalInputs(fields: Record<string, number | undefined>): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const [key, value] of Object.entries(fields)) {
-    if (value !== undefined) out[key] = String(value)
-  }
+function optionalInputs(fields: { seed?: number; concurrency?: number }): DispatchInputs {
+  const out: DispatchInputs = {}
+  if (fields.seed !== undefined) out.seed = String(fields.seed)
+  if (fields.concurrency !== undefined) out.concurrency = String(fields.concurrency)
   return out
 }
 
@@ -239,7 +239,7 @@ export async function dispatch(
   repository: string,
   workflow: string,
   ref: string,
-  inputs: Record<string, string>,
+  inputs: DispatchInputs,
 ): Promise<void> {
   try {
     await c.github.dispatchWorkflow(

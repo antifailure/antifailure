@@ -17,7 +17,7 @@ func tree(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{actionFile, reusableFile, exampleFile} {
+	for _, f := range []string{actionFile, reusableFile, exampleFile, ownFile, sentFile} {
 		b, err := os.ReadFile(filepath.Join(repo, f))
 		if err != nil {
 			t.Fatal(err)
@@ -136,6 +136,40 @@ func TestTheDispatchInputsAreTheOnesTheControlPlaneSends(t *testing.T) {
 	root := tree(t)
 	edit(t, root, exampleFile, "run_id: {", "run: {")
 	expect(t, root, "workflow_dispatch inputs are [")
+}
+
+func TestANewInputHasToReachEveryWorkflowFile(t *testing.T) {
+	root := tree(t)
+	edit(t, root, sentFile, "'run_id',", "'run_id', 'region',")
+	expect(t, root, exampleFile+": workflow_dispatch inputs are [")
+	expect(t, root, ownFile+": workflow_dispatch inputs are [")
+	expect(t, root, "dispatchInputs is [")
+}
+
+func TestOurOwnWorkflowDeclaresWhatTheControlPlaneSends(t *testing.T) {
+	root := tree(t)
+	edit(t, root, ownFile, "      run_id:\n", "      run:\n")
+	expect(t, root, ownFile+": workflow_dispatch inputs are [")
+}
+
+func TestOurOwnWorkflowReadsEachInput(t *testing.T) {
+	root := tree(t)
+	edit(t, root, ownFile, "${{ inputs.run_id }}", "''")
+	expect(t, root, `declares input "run_id" and never reads it`)
+}
+
+func TestOurOwnWorkflowMayReport(t *testing.T) {
+	root := tree(t)
+	edit(t, root, ownFile, "      id-token: write\n", "")
+	expect(t, root, "lacks `id-token: write`")
+}
+
+func TestAListThatCannotBeFoundIsAnError(t *testing.T) {
+	root := tree(t)
+	edit(t, root, sentFile, "export const DISPATCH_INPUTS", "const INPUTS")
+	if _, err := check(root); err == nil || !strings.Contains(err.Error(), "no DISPATCH_INPUTS list") {
+		t.Fatalf("want an error that names the list, got %v", err)
+	}
 }
 
 func TestTheTwoRefsMoveTogether(t *testing.T) {

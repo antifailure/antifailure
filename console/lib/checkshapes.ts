@@ -96,7 +96,7 @@ export interface Changes {
   unanswered: number;
 }
 
-export type CheckFilter = "all" | "failed" | "changed";
+export type CheckFilter = "all" | "failed" | "warned" | "changed";
 
 export function isBad(mark: Mark): boolean {
   return mark === "fail" || mark === "warn" || mark === "flaky";
@@ -104,7 +104,8 @@ export function isBad(mark: Mark): boolean {
 
 export function filterChecks(rows: readonly CheckRow[], filter: CheckFilter): CheckRow[] {
   // One that was renamed or taken out is not known to fail, nor to be repaired.
-  if (filter === "failed") return rows.filter((r) => isBad(r.current) && !r.absent);
+  if (filter === "failed") return rows.filter((r) => r.current === "fail" && !r.absent);
+  if (filter === "warned") return rows.filter((r) => (r.current === "warn" || r.current === "flaky") && !r.absent);
   if (filter === "changed") return rows.filter((r) => r.changed);
   return [...rows];
 }

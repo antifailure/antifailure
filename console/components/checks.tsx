@@ -211,8 +211,8 @@ export function Checks() {
               <div
                 className={`grid gap-3 border-b border-rule px-4 py-4 lg:items-end ${
                   page.projects.length > 1
-                    ? "sm:grid-cols-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
-                    : "sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
+                    ? "sm:grid-cols-3 2xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
+                    : "sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
                 }`}
               >
                 <Field label="Repository">
@@ -259,7 +259,7 @@ export function Checks() {
                 </Field>
                 <div
                   className={
-                    page.projects.length > 1 ? "sm:col-span-3 xl:col-span-1" : "sm:col-span-2 lg:col-span-1"
+                    page.projects.length > 1 ? "sm:col-span-3 2xl:col-span-1" : "sm:col-span-2 xl:col-span-1"
                   }
                 >
                   <Choices<CheckFilter>
@@ -269,6 +269,7 @@ export function Checks() {
                     options={[
                       { key: "all", label: <>All <span className="tnum ml-1.5">{count("all")}</span></> },
                       { key: "failed", label: <>Failed <span className="tnum ml-1.5">{count("failed")}</span></> },
+                      { key: "warned", label: <>Warning or flaky <span className="tnum ml-1.5">{count("warned")}</span></> },
                       { key: "changed", label: <>Changed <span className="tnum ml-1.5">{count("changed")}</span></> },
                     ]}
                   />
@@ -326,7 +327,8 @@ export function Checks() {
 
 const NOTHING: Record<CheckFilter, { title: string; text: string }> = {
   all: { title: "No checks yet", text: "None of these runs got as far as a check." },
-  failed: { title: "Nothing is failing", text: "Every check with an answer passed the last time it ran." },
+  failed: { title: "Nothing is failing", text: "No check with an answer failed the last time it ran." },
+  warned: { title: "No warnings", text: "No check gave a warning or came and went the last time it ran." },
   changed: {
     title: "Nothing changed",
     text: "No check has a different answer from the time before. A run that did not check something does not count.",

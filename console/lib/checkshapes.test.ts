@@ -32,11 +32,12 @@ test("a gap says why there is no answer", () => {
   assert.match(cellTitle("fail", run({ pullRequest: 12 })), /pull request #12: failed$/);
 });
 
-test("the filters keep what they say, and a flaky check is a problem", () => {
-  const rows = [row(["fail"]), row(["flaky"]), row(["pass"]), row(["gap"]), row(["fail", "pass"], { changed: true })];
-  assert.deepEqual(filterChecks(rows, "failed").map((r) => r.current), ["fail", "flaky"]);
+test("the filters keep what they say, and a warning is not a failure", () => {
+  const rows = [row(["fail"]), row(["flaky"]), row(["warn"]), row(["pass"]), row(["gap"]), row(["fail", "pass"], { changed: true })];
+  assert.deepEqual(filterChecks(rows, "failed").map((r) => r.current), ["fail"]);
+  assert.deepEqual(filterChecks(rows, "warned").map((r) => r.current), ["flaky", "warn"]);
   assert.deepEqual(filterChecks(rows, "changed").map((r) => r.strip), [["fail", "pass"]]);
-  assert.equal(filterChecks(rows, "all").length, 5);
+  assert.equal(filterChecks(rows, "all").length, 6);
 });
 
 test("each mark in a strip belongs to its own run", () => {
@@ -111,6 +112,7 @@ test("a comparison names what it was made with, and says when there is nothing",
 test("a check that was renamed is neither failing nor repaired", () => {
   const gone = row(["fail", "gap"], { absent: true, failingSince: { run: "r1", orEarlier: false, mark: "fail" } });
   assert.deepEqual(filterChecks([gone], "failed"), []);
+  assert.deepEqual(filterChecks([{ ...gone, current: "warn" }], "warned"), []);
   assert.equal(filterChecks([gone], "all").length, 1);
   assert.deepEqual(sinceLine(gone, [run()]), { text: "Not in the last run. Failed", run: run() });
   assert.equal(sinceLine(row(["pass", "gap"], { absent: true }), [run()]).text, "Not in the last run");

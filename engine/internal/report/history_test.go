@@ -85,6 +85,35 @@ func TestHistory_EachHostIsAProblemOfItsOwn(t *testing.T) {
 	require.Contains(t, byKey(h), "finding|egress_surprise|b.example")
 }
 
+func TestHistory_AProblemWithSeveralHostsNamesTheOneItIsAbout(t *testing.T) {
+	const where = "a.example, b.example"
+	for _, c := range []struct {
+		name    string
+		finding report.Finding
+		title   string
+	}{
+		{"the browser", report.Finding{Rule: "egress_surprise", Setup: true},
+			"A page asked the test browser for a.example, which nothing in the manifest mentions."},
+		{"the environment", report.Finding{Rule: "egress_surprise"},
+			"The environment tried to reach a.example, which nothing in the manifest mentions."},
+		{"a credential", report.Finding{Rule: "egress_unsubstituted_credential"},
+			"A request to a.example left under a sandbox rule without the credential being replaced."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := c.finding
+			f.Level, f.Where, f.Count, f.Title = report.LevelWarn, where, 2, "2 hosts."
+			h := report.Run{Findings: []report.Finding{f}}.History(report.HistoryOptions{Policy: allOn})
+			require.Len(t, h.Checks, 2)
+			// The control plane finds a check again by its key, in runs of every
+			// version of the engine, so the words of a title are not in it.
+			require.Equal(t, []string{"finding|" + f.Rule + "|a.example", "finding|" + f.Rule + "|b.example"},
+				[]string{h.Checks[0].Key, h.Checks[1].Key})
+			require.Equal(t, c.title, h.Checks[0].Title)
+			require.Equal(t, strings.ReplaceAll(c.title, "a.example", "b.example"), h.Checks[1].Title)
+		})
+	}
+}
+
 func TestHistory_WhatOnlySaysThatNobodyLookedIsNotAProblem(t *testing.T) {
 	h := report.Run{Findings: []report.Finding{
 		{Rule: "unevaluated", Level: report.LevelFail},

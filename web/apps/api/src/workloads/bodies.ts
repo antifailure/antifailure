@@ -30,6 +30,7 @@
 
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
+import type { DispatchInputs } from '../auth/github.ts'
 
 /** Every kind, in the order the enum declares them. */
 export const WORKLOAD_KINDS = [
@@ -238,7 +239,7 @@ function canonical(value: unknown): string {
  * one process along.
  */
 export interface Dispatchable {
-  inputs: Record<string, string>
+  inputs: DispatchInputs
   /** Whether a repository still carrying the four-input workflow this product
    *  shipped before Studio can take this dispatch. False means the customer has
    *  to copy the current examples/github-workflow.yml first, and the refusal
