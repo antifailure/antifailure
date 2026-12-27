@@ -105,7 +105,7 @@ type fakeWatch struct{ f *fakeCopy }
 
 func (f *fakeCopy) watchServices(context.Context) serviceWatch {
 	f.watching = true
-	f.looks = append(f.looks, "begin after "+f.calls[len(f.calls)-1])
+	f.looks = append(f.looks, "begin after "+f.lastStep())
 	return fakeWatch{f}
 }
 
@@ -113,7 +113,7 @@ func (w fakeWatch) Look(_ context.Context, part servicehealth.Part) {
 	name := map[servicehealth.Part]string{
 		servicehealth.Repeated: "as on the base", servicehealth.Loaded: "with load", servicehealth.Alone: "only here",
 	}[part]
-	w.f.looks = append(w.f.looks, name+" after "+w.f.calls[len(w.f.calls)-1])
+	w.f.looks = append(w.f.looks, name+" after "+w.f.lastStep())
 }
 
 func (w fakeWatch) Reading() servicehealth.Reading { return w.f.services }
@@ -135,6 +135,12 @@ func (f *fakeCopy) did(what string) {
 	f.calls = append(f.calls, what)
 }
 
+func (f *fakeCopy) lastStep() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls[len(f.calls)-1]
+}
+
 func (f *fakeCopy) EnvID() string                   { return "shop-1" }
 func (f *fakeCopy) MarkEphemeral(ttl time.Duration) { f.ephemeral = ttl }
 func (f *fakeCopy) MarkNoCache()                    {}
@@ -144,6 +150,8 @@ func (f *fakeCopy) ReadChange(_ context.Context, onDisk bool) {
 	if onDisk {
 		what = "on disk"
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.changeRead = append(f.changeRead, fmt.Sprintf("%s, after %d steps", what, len(f.calls)))
 }
 

@@ -61,9 +61,18 @@ export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewpor
         return out;
       });
       const tour = async () => { for (let step = 0; step < 400 && await pw.evaluate((n) => { const y = n * innerHeight * 0.8; scrollTo(0, y); return y <= document.documentElement.scrollHeight; }, step); step++) await pw.waitForTimeout(120); await pw.evaluate(() => scrollTo(0, 0)); await pw.waitForTimeout(1_200); };
-      await tour(); const usual = new Set(await seen());
-      await pw.emulateMedia({ reducedMotion: 'reduce' }); await goTo(pw, o.state, o.seed); await tour();
-      const now = new Set(await seen()); return [...usual].filter((t) => !now.has(t));
+      const visit = async (reducedMotion: 'reduce' | 'no-preference') => {
+        await pw.emulateMedia({ reducedMotion });
+        if (!await goTo(pw, o.state, o.seed)) throw new Error('the way to the page did not lead there again');
+        await tour(); return new Set(await seen());
+      };
+      await tour(); const usual = await seen(); const less = await visit('reduce');
+      const gone = usual.filter((t) => !less.has(t));
+      if (gone.length === 0) return gone;
+      // A page also changes on its own between two visits, and a slow one is late. The
+      // setting is the reason when the words come back without it and go again with it.
+      const back = await visit('no-preference'); const again = await visit('reduce');
+      return [...new Set(gone)].filter((t) => back.has(t) && !again.has(t));
     });
     if (gone && gone.length > 0) add('lost_under_setting', gone[0]!.slice(0, 60), `With the system set to reduce motion, ${gone.length} ${gone.length === 1 ? 'piece' : 'pieces'} of the page never ${gone.length === 1 ? 'appears' : 'appear'}, starting with "${gone[0]!.slice(0, 60)}". What waits for an animation to be shown has to be shown without it.`, 'Start from the finished state when motion is reduced.', { missing: gone.length, setting: 'reduced motion' });
   });

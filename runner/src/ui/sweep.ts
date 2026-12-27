@@ -91,11 +91,14 @@ function idIn(body: unknown): string | undefined {
 
 /** sentTwice is what one control sent twice, for every check that presses twice.
  *  A tab may ask the same question again and nothing has happened, so for a tab
- *  it counts only when the answers show that something was made. */
+ *  it counts only when the answers show that something was made. The browser's clock
+ *  decides whenever the same thing was sent again: a busy browser tells of everything
+ *  at once, and by the times we heard of it nothing was sent during the other. */
 export async function sentTwice(posts: Posts, as: Control['role']): Promise<ReturnType<typeof repeated>> {
-  const hit = repeated(posts.sent) && repeated(await posts.asThePageSawIt());
+  const again = posts.sent.some((p, i) => posts.sent.some((o, j) => j > i && alike(o, p)));
+  const hit = again ? repeated(await posts.asThePageSawIt()) : undefined;
   if (!hit || as !== 'tab') return hit;
-  const same = posts.sent.filter((p) => p.method === hit.request.method && p.path === hit.request.path && meant(p.body) === meant(hit.request.body));
+  const same = posts.sent.filter((p) => alike(p, hit.request));
   // A slow server answers the second one late, and what it says decides.
   for (const until = Date.now() + 8_000; same.some((p) => p.ended === undefined) && Date.now() < until;) await new Promise((r) => setTimeout(r, 50));
   await Promise.race([Promise.all(posts.reading), new Promise((r) => setTimeout(r, 1_000))]);
@@ -104,6 +107,8 @@ export async function sentTwice(posts: Posts, as: Control['role']): Promise<Retu
 const KEYED = /"(?:idempotency[_-]?key|request[_-]?id|client[_-]?(?:request|mutation)?[_-]?id|nonce|key)"\s*:\s*"[\w-]{8,}"/i;
 /** meant is a body without what is made up afresh each time it is sent. */
 const meant = (body: string) => body.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, 'id').replace(/\b1[6-9]\d{8}(?:\d{3})?\b/g, 'time');
+/** alike says whether two requests ask for the same thing. */
+const alike = (a: Posted, b: Posted) => a.method === b.method && a.path === b.path && meant(a.body) === meant(b.body);
 /** repeated is the request that was sent again while it was still being
  *  answered, if one was. A request
  *  carrying the same idempotency key twice is one the server can fold. */
@@ -115,7 +120,7 @@ export function repeated(all: readonly Posted[]): { readonly request: Posted; re
       const folded = all.some((o) => o !== request && o.path === request.path && o.key === request.key && o.body === request.body);
       if (folded || (request.key && !all.some((o) => o !== request && o.key && o.key !== request.key))) continue;
     }
-    const again = all.filter((o) => o !== request && o.began >= request.began && o.began < (request.ended ?? Infinity) && o.method === request.method && o.path === request.path && meant(o.body) === meant(request.body)).length;
+    const again = all.filter((o) => o !== request && o.began >= request.began && o.began < (request.ended ?? Infinity) && alike(o, request)).length;
     if (again > 0) return { request, times: again + 1 };
   }
   return undefined;
