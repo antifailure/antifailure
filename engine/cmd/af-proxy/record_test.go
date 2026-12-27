@@ -236,7 +236,7 @@ func TestRecord_TheCopiesThatWaitHaveABound(t *testing.T) {
 	clean := make(chan struct{})
 	release := sync.OnceFunc(func() { close(clean) })
 	defer release()
-	s.proxy.records.later(func() { <-clean })
+	s.records.later(func() { <-clean })
 	ask := func(path string) {
 		req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
 		require.NoError(t, err)
@@ -245,7 +245,7 @@ func TestRecord_TheCopiesThatWaitHaveABound(t *testing.T) {
 	}
 
 	// Room for two, so the test does not have to send a hundred and thirty.
-	require.True(t, s.proxy.records.hold(recordWaitingLimit-2*recordBodyLimit))
+	require.True(t, s.records.hold(recordWaitingLimit-2*recordBodyLimit))
 	ask("/v1/one")
 	ask("/v1/two")
 	ask("/v1/three")
@@ -319,7 +319,7 @@ func TestRecord_TheApplicationDoesNotWaitForTheCopyToBeCleaned(t *testing.T) {
 			clean := make(chan struct{})
 			release := sync.OnceFunc(func() { close(clean) })
 			defer release()
-			s.proxy.records.later(func() { <-clean })
+			s.records.later(func() { <-clean })
 
 			for _, path := range []string{"/v1/first", "/v1/second", "/v1/third"} {
 				req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
