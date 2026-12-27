@@ -129,6 +129,19 @@ func routeRow(t *testing.T, c *workload.Comparison, name string) workload.RouteD
 	return workload.RouteDifference{}
 }
 
+// stoodStill says whether a route that nothing changed kept its time between the two
+// runs. One that doubled, or halved, was moved by the machine.
+func stoodStill(ratio float64) bool {
+	limit := 1 + proofThresholds().P95Increase
+	return 1+ratio <= limit && 1+ratio >= 1/limit
+}
+
+func TestAStallInEitherRunIsMeasuredAgain(t *testing.T) {
+	for ratio, want := range map[float64]bool{0: true, 0.9: true, -0.4: true, 1.1: false, 8.3: false, -0.6: false, -0.9: false} {
+		require.Equal(t, want, stoodStill(ratio), "the route beside it moved by %+.0f%%", ratio*100)
+	}
+}
+
 func TestARealBuildThatGotSlowerFailsTheBaseBranchLatencyThreshold(t *testing.T) {
 	// A real sleep on one route of a real server, which is the regression a
 	// person would introduce by adding a query inside a loop.
@@ -160,14 +173,15 @@ func TestARealBuildThatGotSlowerFailsTheBaseBranchLatencyThreshold(t *testing.T)
 	// /health once went from 6.0ms to 55.8ms beside an /orders that went from
 	// 7.2ms to 132.8ms, though its own sleep was the same on both sides. That
 	// pair says nothing about attribution, so it is measured again, three times
-	// at most. A comparison that blames the wrong route does so in every pair,
-	// and still fails here.
+	// at most. A stall in the first run makes the slower build look better, so a
+	// /health that fell by as much counts too. A comparison that blames the wrong
+	// route does so in every pair, and still fails here.
 	var c *workload.Comparison
 	var orders, health workload.RouteDifference
 	for attempt := 1; attempt <= 3; attempt++ {
 		c = compareSides(t, sendMix(t, base.URL, 50), sendMix(t, cand.URL, 50))
 		orders, health = routeRow(t, c, "GET /orders"), routeRow(t, c, "GET /health")
-		if health.P95Ratio != nil && *health.P95Ratio <= proofThresholds().P95Increase {
+		if health.P95Ratio != nil && stoodStill(*health.P95Ratio) {
 			break
 		}
 		t.Logf("pair %d: /health moved too, and nothing changed it", attempt)
