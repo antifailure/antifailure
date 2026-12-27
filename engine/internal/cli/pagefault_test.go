@@ -140,7 +140,10 @@ func TestMatchedTraffic(t *testing.T) {
 						return
 					}
 					if mode == "early" && i == 0 && n > 8 || mode == "five" && n > 18 || mode == "six" && n > 20 {
+						// An answer sent now could still arrive before the end does, and the
+						// pair would count. So none is sent.
 						cancel()
+						<-r.Context().Done()
 						return
 					}
 					if i == 1 && ((mode == "calibration" || mode == "early") && n <= 2 || mode == "five" || mode == "six") {
@@ -253,7 +256,7 @@ func TestSlowWithErrors(t *testing.T) {
 		}
 		run := pageResult(t, sample)
 		require.Equal(t, good >= 6, run.Load.Routes[0].Slower)
-		require.Equal(t, good < 6, strings.Contains(run.Comment(), "Too few clean readings to say if it got slower."))
+		require.Equal(t, good < 6, strings.Contains(run.Comment(), "These readings cannot tell if it got slower."))
 		if good == 8 {
 			require.Contains(t, run.Comment(), "2 pairs with failed requests")
 		}
@@ -275,5 +278,48 @@ func TestTimesWithoutANormalAreNotJudged(t *testing.T) {
 	}
 	run := pageResult(t, sample)
 	require.False(t, run.Load.Routes[0].Slower)
-	require.Contains(t, run.Comment(), "Too few clean readings to say if it got slower.")
+	require.Contains(t, run.Comment(), "These readings cannot tell if it got slower.")
+}
+
+// The first read of a slow page is a cold one. Its extra time was taken for the
+// noise of the machine, so a page a hundred times slower was not called slower,
+// and the report said nothing about it. A copy that is still settling after its
+// database started again is slow in every pair too, and must not be blamed.
+func TestAPageSlowerInHalfItsPairsIsNeverMetWithSilence(t *testing.T) {
+	const unsure = "These readings cannot tell if it got slower."
+	ten := func(ms float64, first ...float64) []float64 {
+		for len(first) < 10 {
+			first = append(first, ms)
+		}
+		return first
+	}
+	for name, tc := range map[string]struct {
+		before         float64
+		tuning         [4]float64 // of the copy with the change
+		after          []float64
+		slower, unsure bool
+	}{
+		"a cold first read does not hide it":      {before: 1, tuning: [4]float64{230, 106, 106, 106}, after: ten(106), slower: true},
+		"the copy is still settling":              {before: 20, tuning: [4]float64{900, 300, 260, 210}, after: []float64{180, 160, 140, 130, 120, 110, 100, 90, 80, 70}, unsure: true},
+		"slower, but inside the noise":            {before: 60, tuning: [4]float64{100, 100, 130, 100}, after: ten(100), unsure: true},
+		"slower, but not in every pair":           {before: 20, tuning: [4]float64{100, 100, 100, 100}, after: ten(100, 21), unsure: true},
+		"slower in half the pairs":                {before: 20, tuning: [4]float64{20, 20, 20, 20}, after: ten(200, 20, 20, 20, 20, 20), unsure: true},
+		"slower in fewer than half":               {before: 20, tuning: [4]float64{20, 20, 20, 20}, after: ten(20, 200, 200, 200, 200)},
+		"the same time":                           {before: 20, tuning: [4]float64{20, 20, 20, 20}, after: ten(20)},
+		"three times a time that nobody can feel": {before: 1, tuning: [4]float64{3, 3, 3, 3}, after: ten(3)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sample := env.PageSample{Builds: env.LoadCompareResult{Baseline: pageReading(tc.before), Candidate: pageReading(tc.after[9])}}
+			for _, after := range tc.after {
+				sample.Builds.BaselineRounds = append(sample.Builds.BaselineRounds, pageReading(tc.before))
+				sample.Builds.CandidateRounds = append(sample.Builds.CandidateRounds, pageReading(after))
+			}
+			old := pageReading(tc.before)
+			sample.Control.BaselineRounds = []*load.Result{old, pageReading(tc.tuning[0]), old, pageReading(tc.tuning[2])}
+			sample.Control.CandidateRounds = []*load.Result{old, pageReading(tc.tuning[1]), old, pageReading(tc.tuning[3])}
+			run := pageResult(t, sample)
+			require.Equal(t, tc.slower, run.Load.Routes[0].Slower, run.Comment())
+			require.Equal(t, tc.unsure, strings.Contains(run.Comment(), unsure), run.Comment())
+		})
+	}
 }
