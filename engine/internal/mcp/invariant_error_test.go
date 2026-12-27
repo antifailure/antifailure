@@ -37,3 +37,14 @@ func TestInvariantErrors_NeverReachTheAgent(t *testing.T) {
 		Checks: []report.Check{{Name: "test", Verdict: report.VerdictBlocked, Detail: quoted}},
 	}, report.Policy{Unevaluated: report.LevelFail})), "okafor", "run_browser_workflows")
 }
+
+func TestFaultFindingKeepsSides(t *testing.T) {
+	f := report.Finding{Rule: pgcrash.RuleInvariantUnevaluated, Level: report.LevelWarn, Detail: "private", Invariant: &pgcrash.InvariantOutcome{Name: "no-orphans", BeforeUnasked: true}}
+	in := []report.Finding{f}
+	for _, detail := range []string{chaosFindings(in)[0].Detail, changeFindings(report.Run{Findings: in}).Items[0].Detail} {
+		require.Contains(t, detail, "no-orphans")
+		require.Contains(t, detail, "before the fault not asked")
+		require.Contains(t, detail, "after the recovery violated")
+		require.NotContains(t, detail, "private")
+	}
+}

@@ -208,6 +208,7 @@ runner/artifacts/
 /varcheck
 /vulncheck
 /walkthrough
+/websiteonly
 /wintest
 /wirecheck
 /worktreegc

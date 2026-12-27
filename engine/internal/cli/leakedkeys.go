@@ -37,18 +37,16 @@ func leakedKeyFindings(ctx context.Context, e *Env, gate report.Policy, run *rep
 	return found
 }
 
-// refusedRun is a run that ends before anything starts, with the keys the files
-// hold in its report. Without a key it exits as any skipped run does.
+// refusedRun reports what the file checks found before anything started.
 func refusedRun(ctx context.Context, e *Env, run report.Run, branch, output, jsonOutput string) error {
-	run.Findings = keysWithoutPolicy(ctx, e, &run, branch)
+	run.Findings = filesWithoutPolicy(ctx, e, &run, branch)
 	if err := skippedRun(e, run, output, jsonOutput); err != nil {
 		return err
 	}
 	return ciExit(run)
 }
 
-// nothingCheckedRun is a change that no check reads, which is searched for keys
-// all the same: in the prose it changes, and in every file it does not.
+// nothingCheckedRun still runs both checks over the tracked files.
 //
 // The levels are the project's own. A project that raised one has asked for it on
 // every change, and nothingToCheck has already refused a manifest that does not
@@ -62,13 +60,13 @@ func nothingCheckedRun(ctx context.Context, e *Env, run report.Run, branch, outp
 		}
 		gate = report.Configure(m.Policy)
 	}
-	run.Findings = leakedKeyFindings(ctx, e, gate, &run, branch)
+	run.Findings = fileFindings(ctx, e, gate, &run, branch)
 	writeReport(e, run, output, jsonOutput)
 	return ciExit(run)
 }
 
 // unusableManifest is a run whose manifest cannot be used. It exits with what is
-// wrong with the manifest, or with the key when there is one.
+// wrong with the manifest, or with a failure found in the files.
 func unusableManifest(
 	ctx context.Context, e *Env, cause error, branch, docsBase, output, jsonOutput string,
 ) error {
@@ -76,18 +74,24 @@ func unusableManifest(
 		Branch: branchName(e, branch), Commit: commitSHA(e), DocsBase: docsBase,
 		Skipped: "It could not be set up from antifailure.yaml: " + e.Redactor.String(validationDetail(cause)),
 	}
-	run.Findings = keysWithoutPolicy(ctx, e, &run, branch)
+	run.Findings = filesWithoutPolicy(ctx, e, &run, branch)
 	writeReport(e, run, output, jsonOutput)
 	return stoppedExit(e, cause, run.Findings)
 }
 
-// keysWithoutPolicy looks for keys on a run that has no policy to go by. The
+// fileFindings runs both file checks when there is no phase recorder.
+func fileFindings(ctx context.Context, e *Env, gate report.Policy, run *report.Run, branch string) []report.Finding {
+	keys := leakedKeyFindings(ctx, e, gate, run, branch)
+	return append(keys, vulnerablePackageFindings(ctx, e, gate, run)...)
+}
+
+// filesWithoutPolicy checks a run that has no policy to go by. The
 // only one there is sits in the files being checked, and on a fork those are a
 // stranger's, so the levels are the defaults.
 //
-// Only a key is a finding here. Anything less is a note, because a warning would
-// give the run a result, and it has none: nothing ran.
-func keysWithoutPolicy(ctx context.Context, e *Env, run *report.Run, branch string) []report.Finding {
+// Keep the key scanner's warnings as notes. Advisory findings carry their
+// own indication of what could not be checked.
+func filesWithoutPolicy(ctx context.Context, e *Env, run *report.Run, branch string) []report.Finding {
 	var keys []report.Finding
 	for _, f := range leakedKeyFindings(ctx, e, report.Configure(nil), run, branch) {
 		if f.Level == report.LevelFail {
@@ -95,6 +99,15 @@ func keysWithoutPolicy(ctx context.Context, e *Env, run *report.Run, branch stri
 		} else {
 			run.Notes = append(run.Notes, f.Title+" "+f.Detail)
 		}
+	}
+	// Without a commit there is no change to judge. Keep a refused run
+	// blocked and say why the packages could not be checked.
+	for _, f := range vulnerablePackageFindings(ctx, e, report.Configure(nil), run) {
+		if run.Commit == "" && f.NotChecked {
+			run.Notes = append(run.Notes, f.Title+" "+f.Detail)
+			continue
+		}
+		keys = append(keys, f)
 	}
 	return keys
 }
@@ -175,12 +188,11 @@ func touchedSinceTarget(ctx context.Context, e *Env) (credentials.Touched, error
 
 // stoppedExit is what af ci exits with when the environment did not start.
 //
-// That exits with the reason it did not start, unless a leaked key was found.
-// A script reads the environment's code as a problem to retry, and a retry does
-// not take a key out of a repository, so the key decides. The reason is still
+// A failure found in the files takes precedence because retrying startup
+// cannot fix a leaked key or vulnerable dependency. The reason is still
 // printed, the way the command line prints any error.
-func stoppedExit(e *Env, upErr error, keys []report.Finding) error {
-	for _, f := range keys {
+func stoppedExit(e *Env, upErr error, files []report.Finding) error {
+	for _, f := range files {
 		if f.Level != report.LevelFail {
 			continue
 		}

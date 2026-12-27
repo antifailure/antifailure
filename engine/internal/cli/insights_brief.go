@@ -29,6 +29,9 @@ func briefInsights(o *Output, full insights.Full) string {
 	case r != nil && r.Failed:
 		fmt.Fprintf(&b, "  %s\n    %s\n\n", o.S(StyleWarn, "The migrations were not checked"), r.Error)
 	}
+	for _, gap := range full.Skipped {
+		fmt.Fprintln(&b, o.S(StyleWarn, gap.String()))
+	}
 	if r != nil && (len(r.Pending) > 0 || r.Failed) {
 		fmt.Fprintf(&b, "  %s rehearsed in %s\n\n",
 			count(len(r.Pending), "migration"), o.S(StyleBold, briefDuration(r.TotalMS)))
