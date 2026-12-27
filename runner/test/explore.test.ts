@@ -1080,8 +1080,11 @@ test('a steered run replays with the same steering', () => {
 
 test('an exploration does not reach a different order count', async () => {
   const clock = new FakeClock();
-  const { explorer } = await pursue(goal({ goal: 'Show 3 orders' }), new Site({
-    '/': { title: 'Home', text: 'Show 2 orders' },
-  }, clock), clock);
-  assert.ok(kinds(explorer.findings).includes('goal_unreached'));
+  const shows = async (text: string) => (await pursue(goal({ goal: 'Show 3 orders' }), new Site({ '/': { title: 'Home', text } }, clock), clock)).explorer;
+  const other = await shows('Show 2 orders');
+  assert.equal(other.reached, false);
+  // Other words do not prove that the goal cannot be reached, so the run says which one is missing.
+  const [note, ...more] = goalNote(other.missing);
+  assert.match(note ?? '', /\b3\b/); assert.deepEqual(more, []);
+  assert.equal((await shows('Show 3 orders')).reached, true);
 });
