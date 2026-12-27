@@ -4,9 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"net/url"
-	"os"
-	"os/exec"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -106,38 +103,10 @@ func openAs(t *testing.T, p *Provider, b provider.Branch) *pgx.Conn {
 	return c
 }
 
-// The before and after snapshots cover the entire server. Other packages
-// create databases on AF_TEST_DATABASE_URL while this test runs. When that
-// server is shared, use a private instance of the same Postgres major if
-// available. An explicit provider server still runs all the same assertions.
-func inventoryServer(t *testing.T) string {
-	t.Helper()
-	admin := requirePostgres(t)
-	if os.Getenv("AF_PGURL_ADMIN_URL") != "" || os.Getenv("AF_SKIP_DOCKER") != "" {
-		return admin
-	}
-	image := "postgres:" + strconv.Itoa(pgcopy.ServerMajor(t.Context(), secrets.New(admin)))
-	if exec.CommandContext(t.Context(), "docker", "image", "inspect", image).Run() != nil {
-		return admin
-	}
-	password := rand.Text()
-	run := exec.CommandContext(t.Context(), "docker", "run", "--rm", "-d", "-p", "127.0.0.1::5432", "-e", "POSTGRES_PASSWORD", image)
-	run.Env = append(os.Environ(), "POSTGRES_PASSWORD="+password)
-	out, err := run.Output()
-	require.NoError(t, err)
-	id := strings.TrimSpace(string(out))
-	t.Cleanup(func() { require.NoError(t, exec.Command("docker", "rm", "-fv", id).Run()) })
-	port, err := exec.CommandContext(t.Context(), "docker", "port", id, "5432/tcp").Output()
-	require.NoError(t, err)
-	u := url.URL{Scheme: "postgres", User: url.UserPassword("postgres", password), Host: strings.TrimSpace(string(port)), Path: "/postgres", RawQuery: "sslmode=disable"}
-	require.NoError(t, pgcopy.WaitReady(t.Context(), secrets.New(u.String()), time.Minute, time.Now, clock.New().Sleep))
-	return u.String()
-}
-
 // The application, a migration and a check all use this one address. Each line
 // worked before, with the admin login in it.
 func TestALoginOpensItsOwnCopyAndNothingElse(t *testing.T) {
-	admin := inventoryServer(t)
+	admin := requirePostgres(t)
 	p, bind := ownedProvider(t, admin)
 	g := refresh(t, p, t.Context())
 	mine, other := branchOf(t, p, g.ID, testRole()), branchOf(t, p, g.ID, testRole())
@@ -159,15 +128,32 @@ func TestALoginOpensItsOwnCopyAndNothingElse(t *testing.T) {
 	mineSecret, _ := mineURL.User.Password()
 	require.NotContains(t, mineSecret, adminPassword)
 
-	server := func() (s string) {
+	// Other packages make databases and roles on this server at the same time, so
+	// only what this test made, and what every server has, is compared.
+	q := quoteIdent
+	databases := []string{mine.ProviderRef, other.ProviderRef, golden, candidate, "postgres", "template1"}
+	roles := []string{mine.ProviderRef, other.ProviderRef, secret.User.Username(), bind("x15_strong"), bind("x15_climber")}
+	server := func() string {
+		var d, r string
 		queryAdmin(t, admin, `SELECT string_agg(concat_ws(' ', d.datname, d.datdba, d.datistemplate, d.datallowconn, d.datacl,
-			shobj_description(d.oid, 'pg_database')), ';' ORDER BY d.datname) || (SELECT string_agg(rolname, ',' ORDER BY rolname) FROM pg_roles)
-			FROM pg_database d WHERE $1 <> ''`, "x", &s)
-		return s
+			shobj_description(d.oid, 'pg_database')), ';' ORDER BY d.datname) FROM pg_database d WHERE d.datname = ANY($1)`, databases, &d)
+		queryAdmin(t, admin, `SELECT string_agg(concat_ws(' ', rolname, rolsuper, rolcreatedb, rolcreaterole, rolcanlogin), ';' ORDER BY rolname)
+			FROM pg_roles WHERE rolname = ANY($1)`, roles, &r)
+		return d + "\n" + r
+	}
+	// What the login tries to make, and any database it owns under another name.
+	made := func() string {
+		var names, owned string
+		queryAdmin(t, admin, `SELECT coalesce(string_agg(n, ','), '') FROM (SELECT datname::text n FROM pg_database
+			UNION ALL SELECT rolname::text FROM pg_roles) x WHERE n = ANY($1)`, []string{"af_g_gv_9999", bind("x15_copy"), bind("x15_new")}, &names)
+		queryAdmin(t, admin, `SELECT coalesce(string_agg(datname, ','), '') FROM pg_database
+			WHERE datdba = (SELECT oid FROM pg_roles WHERE rolname = $1)`, mine.ProviderRef, &owned)
+		return names + owned
 	}
 	before := server()
+	require.Empty(t, made())
 
-	for _, name := range []string{other.ProviderRef, golden, candidate, "postgres", "template1"} {
+	for _, name := range databases[1:] {
 		u := *mineURL
 		u.Path = "/" + name
 		_, err := pgx.Connect(t.Context(), u.String())
@@ -185,7 +171,6 @@ func TestALoginOpensItsOwnCopyAndNothingElse(t *testing.T) {
 	require.NoError(t, c.QueryRow(t.Context(), `SELECT rolsuper, rolcreatedb, rolcreaterole, rolbypassrls, rolreplication
 		FROM pg_roles WHERE rolname = current_user`).Scan(&super, &createdb, &createrole, &bypass, &replication))
 	require.Equal(t, [5]bool{}, [5]bool{super, createdb, createrole, bypass, replication})
-	q := quoteIdent
 	for _, sql := range []string{
 		"DROP DATABASE " + q(other.ProviderRef) + " WITH (FORCE)",
 		"ALTER DATABASE " + q(golden) + " IS_TEMPLATE false", "ALTER DATABASE " + q(golden) + " ALLOW_CONNECTIONS true",
@@ -207,6 +192,7 @@ func TestALoginOpensItsOwnCopyAndNothingElse(t *testing.T) {
 		require.NotContains(t, err.Error(), "syntax error", sql)
 	}
 	require.Equal(t, before, server())
+	require.Empty(t, made())
 	// Its neighbour still works, with its row.
 	var note string
 	require.NoError(t, openAs(t, p, other).QueryRow(t.Context(), `SELECT note FROM "Shop".orders`).Scan(&note))
