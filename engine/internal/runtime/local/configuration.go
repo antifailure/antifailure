@@ -32,6 +32,8 @@ func (r *Runtime) serviceFingerprint(spec provider.EnvSpec, service provider.Ser
 		strconv.Itoa(service.Port), strconv.FormatInt(service.CPUMillis, 10), strconv.FormatInt(service.MemoryBytes, 10),
 		proxyIP, proxyimage.Tag(), spec.CACertPEM, spec.DatabaseCACertPEM, spec.MigrationDatabaseURL.Reveal(),
 	}
+	parts = append(parts, strconv.Itoa(len(service.Args)))
+	parts = append(parts, service.Args...)
 	environment := r.envList(spec, service)
 	parts = append(parts, strconv.Itoa(len(environment)))
 	parts = append(parts, environment...)

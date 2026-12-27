@@ -48,44 +48,66 @@ export async function use(o: UseRun): Promise<Reading> {
     const submit = async (pw: PWPage) => { await form.press(pw); await settle(pw, 4_000, 350); };
 
     // What an ordinary, filled in form does. Everything after compares with it.
-    const ordinary = await at(async ({ pw }) => {
+    // It is looked at a second time when the first look broke off, and never sent twice.
+    // A press that did not get through is not called sent.
+    let sent = false; let pressed = false;
+    const late = (forms: string[]) => forms.some((f) => f === form.mark || f === 'unknown');
+    const once = (last = false) => at(async ({ pw }) => {
       const refused: { method: string; path: string; status: number }[] = [];
       pw.on('response', (r: Response) => { if (r.status() >= 400 && r.status() < 500 && /^(?:fetch|xhr)$/.test(r.request().resourceType())) refused.push({ method: r.request().method(), path: new URL(r.url()).pathname, status: r.status() }); });
-      await fillForm(pw, o.seed); await pw.keyboard.press('Tab');
-      await pw.waitForTimeout(150);
+      // A field may never take a value, so the second time the form is sent as it is.
+      if (late(await fillForm(pw, o.seed))) {
+        if (!last) throw new Error('a field could not be filled in in time');
+        missing.push(`A field of the form with "${form.submit}" on ${o.state.place} could not be filled in in time, so the form was tried without it.`);
+      }
+      await pw.keyboard.press('Tab'); await pw.waitForTimeout(150);
+      let enabled = await form.enabled(pw);
+      // Some forms take a moment to enable it, and a slow computer makes it longer.
+      for (let n = 0; n < 8 && enabled === false; n++) { await pw.waitForTimeout(250); enabled = await form.enabled(pw); }
       const before = await readState(pw);
-      const enabled = await form.enabled(pw);
       // A button that is not there to be looked at is not a disabled one.
       if (enabled === undefined) return undefined;
       if (!enabled) return { enabled, before, after: before, refused, marked: false, moved: false };
       const from = place(await look(pw));
-      await submit(pw);
+      sent = true; await form.press(pw); pressed = true; await settle(pw, 4_000, 350);
       const after = await readState(pw);
       // A page already showing what is wrong says it again by leaving it there.
       const marked = await turnedDown(pw, '') || (after.text === before.text && o.state.path.length > 0 && saysRefused(before.text));
       return { enabled, before, after, refused, marked, moved: place(await look(pw)) !== from };
-    }).catch(() => undefined);
-    if (!ordinary) { missing.push(`The form with "${form.submit}" on ${o.state.place} could not be sent, so it was not tried in other ways.`); continue; }
+    });
+    const ordinary = await once().catch(() => (sent ? undefined : once(true))).catch(() => undefined);
+    if (!ordinary) { missing.push(`The form with "${form.submit}" on ${o.state.place} ${pressed ? 'was sent, and what became of it was not seen' : 'could not be sent'}, so it was not tried in other ways.`); continue; }
     const said = newLines(ordinary.before.text, ordinary.after.text);
 
     if (!ordinary.enabled) {
       const neverEnabled = async () => await at(async ({ pw }) => {
         const held = await form.holds(pw);
-        await fillForm(pw, o.seed);
+        const slow = late(await fillForm(pw, o.seed));
         // Some forms ask the server about a name first, and enable it after the answer.
         // Twenty looks and not five seconds: on a busy computer one look can take
         // all of them, and the page had no turn to enable anything.
-        for (let n = 0; n < 20; n++) { if (await form.enabled(pw) !== false) return false; await pw.waitForTimeout(250); }
+        for (let n = 0; n < 20; n++) {
+          const is = await form.enabled(pw);
+          if (is !== false) return is ? 'later' : 'gone';
+          await pw.waitForTimeout(250);
+        }
         const { text } = await readState(pw);
-        if (!await form.valid(pw) || saysWhatIsMissing(text) || saysItCannot(text, form.submit) || saysASettingIsMissing(text)) return false;
+        const valid = await form.valid(pw);
+        if (!valid && slow) throw new Error('a field could not be filled in in time');
+        if (!valid || saysWhatIsMissing(text) || saysItCannot(text, form.submit) || saysASettingIsMissing(text)) return 'waits';
         // A form that opens with what was saved has nothing to send until some of
         // it is different.
-        for (const i of held) if (await form.alter(pw, i).then(() => true, () => false)) { await pw.waitForTimeout(300); if (await form.enabled(pw) !== false) return false; }
-        return true;
+        for (const i of held) if (await form.alter(pw, i).then(() => true, () => false)) { await pw.waitForTimeout(300); if (await form.enabled(pw) !== false) return 'waits'; }
+        return 'never';
       });
-      let never: boolean | undefined = false;
-      if (form.fields > 0) await attempt(`whether "${form.submit}" is ever enabled`, async () => { never = await neverEnabled().catch(neverEnabled); });
-      if (never) {
+      let found: 'never' | 'waits' | 'later' | 'gone' | undefined;
+      if (form.fields > 0) await attempt(`whether "${form.submit}" is ever enabled`, async () => {
+        found = await neverEnabled().catch(neverEnabled);
+        if (!found) throw new Error('the way to the form did not lead there again');
+      });
+      if (found === 'later') missing.push(`"${form.submit}" on ${o.state.place} was enabled only after a while, so the form was not sent.`);
+      if (found === 'gone') missing.push(`"${form.submit}" on ${o.state.place} went away while the form was open, so the form was not sent.`);
+      if (found === 'never') {
         add('never_enabled', form.submit, `Every field in the form is filled in and valid, and "${form.submit}" is still disabled, with nothing saying what is missing.`, 'Enable it when the form can be sent, and say what is missing until then.', { fields: form.fields }, 'medium');
       }
       continue;
@@ -411,18 +433,24 @@ export async function onPhones(o: UseRun & { readonly phone: OpenOptions['viewpo
 
 async function canScroll(pw: PWPage): Promise<boolean> {
   if (!await pw.evaluate(() => document.documentElement.scrollHeight > innerHeight + 40)) return false;
-  await pw.mouse.move(5, 200); await pw.mouse.wheel(0, 160); await pw.waitForTimeout(200);
-  const moved = await pw.evaluate(() => { const y = scrollY; scrollTo(0, 0); return y > 0; });
+  await pw.mouse.move(5, 200); await pw.mouse.wheel(0, 160);
+  // Turns of the page and not a time, because a busy computer scrolls late.
+  let moved = false;
+  for (let n = 0; n < 15 && !moved; n++) { await pw.waitForTimeout(200); moved = await pw.evaluate(() => scrollY > 0); }
+  await pw.evaluate(() => { scrollTo(0, 0); });
   return moved;
 }
 
 interface Form {
+  /** mark tells this form from the others on the page. */
+  readonly mark: string;
   readonly submit: string; readonly fields: number; readonly date: boolean;
   /** code is where a one time code goes, and length how many digits it takes. */
   readonly code?: string; readonly length: number; readonly fixed: boolean;
   scope(pw: PWPage): ReturnType<PWPage['locator']>;
   press(pw: PWPage): Promise<void>;
-  /** enabled is undefined when the button could not be looked at. */
+  /** enabled is undefined when the button is gone. A look that failed is an error, and
+   *  never an answer. */
   enabled(pw: PWPage): Promise<boolean | undefined>;
   /** valid is every field filled in, with nothing the browser or the page has marked as wrong. */
   valid(pw: PWPage): Promise<boolean>;
@@ -471,10 +499,12 @@ async function formsOf(pw: PWPage): Promise<Form[]> {
     const inside = (pw: PWPage) => pw.locator(`[data-af-form="${f.n}"]`);
     const button = (pw: PWPage) => inside(pw).getByRole('button', { name: f.submit, exact: true }).filter({ visible: true }).first();
     return {
-      submit: f.submit, fields: f.fields, date: f.date, ...(f.code ? { code: f.code } : {}), length: f.length, fixed: f.fixed,
+      mark: String(f.n), submit: f.submit, fields: f.fields, date: f.date, ...(f.code ? { code: f.code } : {}), length: f.length, fixed: f.fixed,
       scope: inside,
       press: async (pw) => { await button(pw).click({ timeout: 3_000, noWaitAfter: true }); await pw.waitForLoadState('load', { timeout: 8_000 }).catch(() => undefined); },
-      enabled: (pw) => button(pw).isEnabled({ timeout: 10_000 }).catch(() => undefined),
+      enabled: async (pw) => {
+        try { return await button(pw).isEnabled({ timeout: 10_000 }); } catch (e) { if (await button(pw).count() === 0) return undefined; throw e; }
+      },
       valid: (pw) => inside(pw).evaluate((g) => [...g.querySelectorAll<HTMLInputElement>('input, select, textarea')].filter((e) => e.checkVisibility() && !/^(?:checkbox|radio)$/.test(e.type)).every((e) => e.validity.valid && e.value !== '' && e.getAttribute('aria-invalid') !== 'true')),
       holds: (pw) => inside(pw).locator(HELD).evaluateAll((all) => all.flatMap((e, i) => { const f = e as HTMLInputElement; return f.checkVisibility() && !f.disabled && !f.readOnly && (/^(?:checkbox|radio)$/.test(f.type) || f.value !== '') ? [i] : []; }).slice(0, 8)),
       alter: async (pw, i) => {

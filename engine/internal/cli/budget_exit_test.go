@@ -51,6 +51,6 @@ func TestTest_AFailedWorkflowSaysItFailedAndNothingAboutABudget(t *testing.T) {
 
 	code, message := codeOfError(t, failure(report))
 	require.Equal(t, aferrors.AFAGT002, code)
-	require.Contains(t, message, "Workflow checkout failed")
+	require.Contains(t, message, "Task checkout failed")
 	require.NotContains(t, message, "budget")
 }

@@ -18,13 +18,10 @@ package main
 // service starts. So the forwarder is this binary with two flags, and the
 // first af up reaches no package mirror at all.
 //
-// WHAT IT DOES NOT DO, on purpose. It applies no policy and reads no
-// configuration: it sits on the edge network publishing a service the host
-// already asked to reach, which is inbound traffic, and the egress policy is
-// about the other direction. It dials exactly one address, the one it was
-// started with, and it dials it per connection, so a name that resolves to
-// several instances spreads connections across them the way socat's fork did,
-// and a service that restarted on a new address is found again.
+// The forwarder takes traffic from the host. It looks up the service
+// on each call, so it can find a new address after a restart and spread
+// requests across several instances. The egress policy is for calls in
+// the other direction.
 
 import (
 	"context"
@@ -34,6 +31,8 @@ import (
 	"log"
 	"net"
 	"net/netip"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -164,6 +163,13 @@ func (f *forwarder) dialTarget() (net.Conn, error) {
 	host, port, err := net.SplitHostPort(f.target)
 	if err != nil {
 		return nil, err
+	}
+	// The engine can correct the port without giving up the host socket.
+	// Only the number can change. The name and subnet stay fixed.
+	if b, err := os.ReadFile("/af-forward-port"); err == nil {
+		if n, err := strconv.ParseUint(string(b), 10, 16); err == nil && n > 0 {
+			port = string(b)
+		}
 	}
 	var addrs []netip.Addr
 	if a, perr := netip.ParseAddr(host); perr == nil {

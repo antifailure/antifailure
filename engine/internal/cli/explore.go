@@ -64,18 +64,19 @@ func newExploreCommand(e *Env) *cobra.Command {
 		Use:   "explore",
 		Short: "Send an AI agent to use your app and note what is confusing",
 		Long: strings.TrimSpace(`
-You give a goal, such as "upgrade to a paid plan", with no steps. An agent
-works toward it in a real browser and writes down each place your app made
-that hard. Goals are listed under explore in antifailure.yaml.
+You give a goal, such as "upgrade to a paid plan", with no steps. An agent works
+toward it in a real browser and writes down each place your app made that hard.
+Goals are listed under explore in antifailure.yaml.
 
-Findings are observations and never fail the command. A run that could not
-start is reported as blocked. Each finding comes with the command that repeats
-it, because the same seed makes the same choices.
+Findings are notes and never fail the command. A run that could not start is
+reported as blocked. Each finding comes with the command that repeats it, because
+the same seed makes the same choices.
 
 Flags change the goal for one run and write nothing. --viewport takes phone
 (390x844 with touch), tablet (768x1024), desktop (1440x900), or a size such as
-1024x600, from 320 to 3840 a side. --budget takes a number of steps such as 8,
-or a time such as 5m. --persona takes a test user from antifailure.yaml.`),
+1024x600, from 320 to 3840 a side. --budget takes a number of steps such as 8, or
+a time such as 5m. --persona takes a test user from antifailure.yaml.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			steering, err := steer.options()
@@ -117,9 +118,9 @@ or a time such as 5m. --persona takes a test user from antifailure.yaml.`),
 		"Repeat a run with this seed, overriding the one in antifailure.yaml")
 	cmd.Flags().BoolVar(&headed, "headed", false, "Show the browser window")
 	cmd.Flags().BoolVar(&emit, "emit-workflow", false,
-		"Print a workflow that repeats what was explored, in place of the report")
+		"Print a task that repeats what was explored, in place of the report")
 	cmd.Flags().StringVar(&runner, "runner", "", "Path to the runner's entry point")
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to use (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to use (default: the current branch)")
 	cmd.Flags().StringVar(&steer.persona, "persona", "",
 		"Explore as this test user from antifailure.yaml")
 	cmd.Flags().StringVar(&steer.start, "start", "",

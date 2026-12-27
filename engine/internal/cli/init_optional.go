@@ -10,9 +10,10 @@ import (
 
 const noTestKey = "No test key was supplied for "
 
-// Only drafted sandbox variables are made optional. A required variable
-// anywhere in the application still requires a key.
+// Set the optional services after the last answer. Only sandbox variables
+// can go without a test key.
 func optionalTests(res *detect.Result) {
+	res.MarkOptional()
 	declared := map[string]bool{}
 	for _, svc := range res.Draft.Services {
 		for i, v := range svc.Env {

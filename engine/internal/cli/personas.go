@@ -50,7 +50,7 @@ shared log. The text output shows no values.`),
 		},
 	}
 	cmd.Flags().DurationVar(&timeout, "timeout", 90*time.Second, "How long to wait for the session")
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to use (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to use (default: the current branch)")
 	return cmd
 }
 

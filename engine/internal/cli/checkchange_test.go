@@ -40,8 +40,9 @@ import (
 // fakeCopy is a copy of an application that keeps no containers. It writes down
 // what was asked of it, in order, and answers for one change.
 type fakeCopy struct {
-	m     *schema.Manifest
-	files []change.File
+	extraServices []provider.RunningService
+	m             *schema.Manifest
+	files         []change.File
 	// up is whether a copy is running, as Up and Down leave it.
 	up    bool
 	mu    sync.Mutex
@@ -165,7 +166,7 @@ func (f *fakeCopy) result() *env.Result {
 		return &env.Result{EnvID: "shop-1"}
 	}
 	return &env.Result{EnvID: "shop-1", URL: "http://127.0.0.1:1", Golden: "gv_newest",
-		Services: []provider.RunningService{{Name: "web", Ready: true, ContainerID: f.before}}}
+		Services: append([]provider.RunningService{{Name: "web", Ready: true, ContainerID: f.before}}, f.extraServices...)}
 }
 
 func (f *fakeCopy) Status(context.Context) (*env.Result, error) {
@@ -1403,4 +1404,23 @@ func TestAfTest_OnlySaysWhenTheCopyIsOlderThanTheCode(t *testing.T) {
 	printed, out, _ = run(nil, nil)
 	require.NotContains(t, printed, "on disk")
 	require.Empty(t, out.Run.Notes)
+}
+
+func TestOptionalPartInBothChecks(t *testing.T) {
+	const note = "library did not start: missing file"
+	first, second := newFakeCopy("app.js"), newFakeCopy("app.js")
+	for _, f := range []*fakeCopy{first, second} {
+		f.extraServices = []provider.RunningService{{Name: "library", State: provider.NotStarted, Detail: "missing file"}}
+	}
+	printed, out, err := afTest(t, t.Context(), first, CheckOptions{})
+	require.NoError(t, err)
+	require.Contains(t, printed, note)
+	ci, err := afCI(t, t.Context(), second)
+	require.NoError(t, err)
+	for _, run := range []report.Run{out.Run, ci.Run} {
+		require.Contains(t, run.Notes, note)
+		_, gaps, ok := strings.Cut(run.Markdown(), "Could not be checked")
+		require.True(t, ok)
+		require.Contains(t, gaps, note)
+	}
 }

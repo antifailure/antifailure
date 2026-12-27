@@ -144,31 +144,30 @@ func newLoadCompareCommand(e *Env) *cobra.Command {
 		Use:   "compare",
 		Short: "Compare your change's speed with the base branch",
 		Long: strings.TrimSpace(`
-Starts a second environment from your base branch, sends both the same requests
-and reports what got slower. Both start from the same masked data. Use this to
-learn whether your change made a route slower. 'af load run' compares with
-production instead.
+Starts a second app copy from your base branch, sends both the same requests and
+reports what got slower. Both start from the same database copy with personal
+details replaced. Use this to learn whether your change made a route slower.
+'af load run' compares with production instead.
 
 Each side gets a short warm-up that is not counted, then the two take turns in
-rounds. Each route's result comes with a margin of error at 90 percent
-confidence across all routes. If your limit falls inside that margin, the result
-is "too close to say". More rounds or a longer --duration makes the margin
-smaller.
+rounds. Each route's result comes with a margin of error at 90 percent confidence
+across all routes. If your limit falls inside that margin, the result is "too
+close to say". More rounds or a longer --duration makes the margin smaller.
 
-A difference fails the command only when load.comparison.thresholds sets a
-limit for it. It then exits 8. It exits 3 when none of your limits could be
-measured.
+A difference fails the command only when load.comparison.thresholds sets a limit
+for it. It then exits 8. It exits 3 when none of your limits could be measured.
 
-With --sql it compares transactions sent straight to each database. This needs
-a load.sql block. It reports p50, p95 and p99 for each transaction and
-statement, and committed transactions a second.
+With --sql it compares transactions sent straight to each database. This needs a
+load.sql block. It reports p50, p95 and p99 for each transaction and statement,
+and committed transactions a second.
 
 With --image and --baseline-image it compares two database images under the same
-app. Each defaults to database.image. Both use one masked copy, so an image that
-cannot open data written by the other is reported as a finding.
+app. Each defaults to database.image. Both use one safe database copy, so an
+image that cannot open data written by the other is reported as a finding.
 
-The base environment is deleted at the end unless you add --keep. Your own
-environment keeps running.`),
+The base app copy is deleted at the end unless you add --keep. Your own app copy
+keeps running.
+`),
 		Example: strings.TrimSpace(`
 af load compare
 af load compare --baseline origin/main --duration 60s
@@ -387,7 +386,7 @@ af load compare --seed 7 --keep`),
 	cmd.Flags().DurationVar(&thinkTime, "think-time", 0,
 		"How long a client waits between transactions, overriding load.sql.think_time. Needs --sql")
 	cmd.Flags().BoolVar(&keep, "keep", false,
-		"Keep the base environment running, so you can look into a difference")
+		"Keep the base app copy running, so you can look into a difference")
 	// --report rather than --output, for the reason af oracle and af ci both
 	// give: --output and -o are the root's own "text or json" flag, a local
 	// flag silently wins, and the result was a command writing its report to a

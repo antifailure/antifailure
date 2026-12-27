@@ -85,7 +85,7 @@ tool needs nothing.
 
 ```
 AF-BLD-001 The build for service web failed after 34s.
-  Next: Read the build log above; the first error line names the step that
+  Next: Read the build log above. The first error line names the step that
   failed.
 ```
 

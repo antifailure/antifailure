@@ -51,39 +51,40 @@ Checks your change and gives one answer: ready to merge, not ready to merge, or
 could not tell.
 
 It reads what you changed since your branch left main, committed or not. It uses
-the environment that is up and restarts the services whose code changed. If none
-is up, it starts one. The environment stays up. Run af down to remove it.
+the app copy that is up and restarts the services whose code changed. If none is
+up, it starts one. The app copy stays up. Run af down to remove it.
 
 It checks:
 
 ` + checkedList() + `
 
-The change decides which of these run. A change to your app runs your workflows,
-your invariants, the screens and the security checks. A migration is also applied
-to a second copy of your data. Load and declared faults run only when
+The change decides which of these run. A change to your app runs your tasks, your
+data rules, the screens and the security checks. A migration is also
+applied to a second copy of your data. Load and declared faults run only when
 antifailure.yaml turns them on and the change calls for them. One line names what
 was left out and why. A change to your tests, or to a file it cannot classify,
 runs everything. A change to nothing but documentation that no check reads starts
 nothing.
 
 Your checks run as well. A check is a command that passes or fails by its exit
-code. A project that has only checks needs no environment.
+code. A project that has only checks needs no app copy.
 
---only is the quick path. It runs the workflows and checks you name on the
-environment as it is, and it does not say if the change is ready to merge. If
-that environment is older than the code on disk, one line says so.
+--only is the quick path. It runs the tasks and checks you name on the app copy
+as it is, and it does not say if the change is ready to merge. If that copy is
+older than the code on disk, one line says so.
 
-af ci makes the same checks on an environment of its own, runs all of them, and
-removes the environment.
+af ci makes the same checks on an app copy of its own, runs all of them, and
+removes the app copy.
 
-A workflow is blocked when it could not be tested, for example because the
-browser crashed. Blocked does not count as a failure of your app, and it is
-never a pass. The command exits 8 when a workflow or an invariant fails, and 9
-when nothing could be tested. Any other problem exits as it does in af ci.
+A task is blocked when it could not be tested, for example because the browser
+crashed. Blocked does not count as a failure of your app, and it is never a pass.
+The command exits 8 when a task or a data rule fails, and 9 when nothing could be
+tested. Any other problem exits as it does in af ci.
 
-If you use a control plane and your organization turned on artifact storage,
-videos, traces and screenshots are uploaded to it. Set AF_ARTIFACTS=local to
-keep them on this machine.`),
+If you use a control plane and your organization turned on Artifact storage,
+videos, traces and screenshots are uploaded to it. Set AF_ARTIFACTS=local to keep
+them on this machine.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runTest(cmd.Context(), e, CheckOptions{
@@ -93,16 +94,16 @@ keep them on this machine.`),
 		},
 	}
 	cmd.Flags().StringArrayVar(&only, "only", nil,
-		"Run only these workflows, by name")
-	cmd.Flags().IntVar(&attempts, "attempts", defaultAttempts, "How many times to try a workflow before deciding its result")
+		"Run only these tasks, by name")
+	cmd.Flags().IntVar(&attempts, "attempts", defaultAttempts, "How many times to try a task before deciding its result")
 	cmd.Flags().IntVar(&concurrency, "concurrency", 0,
-		"The most workflows marked independent to run at once. 0 uses AF_CONCURRENCY when it is set, or else the smaller of 4 and your CPU count")
+		"The most tasks marked independent to run at once. 0 uses AF_CONCURRENCY when it is set, or else the smaller of 4 and your CPU count")
 	cmd.Flags().BoolVar(&headed, "headed", false, "Show the browser window")
 	cmd.Flags().BoolVar(&noCache, "no-cache", false,
 		"Run every check again, even when nothing it reads has changed")
 	cmd.Flags().BoolVar(&ci, "ci", false, "Run in CI mode, which always uses a new database")
 	cmd.Flags().StringVar(&runner, "runner", "", "Path to the runner's entry point")
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to test (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to test (default: the current branch)")
 	return cmd
 }
 
@@ -316,5 +317,5 @@ func firstFailing(report *env.TestReport) string {
 			return r.Workflow
 		}
 	}
-	return "a workflow"
+	return "(name unknown)"
 }

@@ -24,17 +24,19 @@ func newInsightsCommand(e *Env) *cobra.Command {
 		Use:   "insights",
 		Short: "Check your migrations and queries against production-like data",
 		Long: strings.TrimSpace(`
-Runs your migrations on a temporary copy of the masked database and times each
-statement, so you see a slow migration before you deploy. It also compares query
-plans before and after, and compares this environment's queries with a report
-you saved from your base branch.
+Runs your migrations on a temporary database made from your safe database copy
+and times each statement, so you see a slow migration before you deploy. It also compares query
+plans before and after, and compares this app copy's queries with a report you
+saved from your base branch.
 
 If a migration removes something, it also runs your previous release against the
 migrated database. During a rolling deploy, both releases use that database.
 
-Exits 5 when a migration fails. Exits 8 when the previous release breaks or
-record loss fails the project policy. Exits 7 when your migrations could not
-be tested. Checks you turned off are listed by name.`),
+Exits 5 when a migration fails. Exits 8 when the previous release breaks, or when
+a migration loses records, unless policy.migration_failed in antifailure.yaml is
+set to warn or ignore. Exits 7 when your migrations could not be tested. Checks
+you turned off are listed by name.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, manifest, err := orchestratorWithManifest(e, branch)
@@ -89,7 +91,7 @@ be tested. Checks you turned off are listed by name.`),
 	cmd.Flags().IntVar(&limit, "limit", 20, "How many queries to show")
 	cmd.Flags().StringVar(&baseline, "baseline", "", "Compare with a report you saved earlier")
 	cmd.Flags().StringVar(&save, "save", "", "Save this report to compare with later")
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to read (default: the current branch)")
 	cmd.Flags().BoolVar(&skipRehearsal, "no-rehearsal", false,
 		"Skip running the migrations. No temporary database is made")
 	cmd.Flags().StringVar(&against, "against", "",

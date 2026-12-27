@@ -1,6 +1,7 @@
-import { after, before, test } from 'node:test';
+import { after, before, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { chromium, type Browser } from 'playwright';
+import { chromium, errors, type Browser, type Locator } from 'playwright';
+import { fillForm } from '../src/ui/conditions.ts';
 import { answerWithin, limitCalls } from '../src/ui/limit.ts';
 import { onPhones, use } from '../src/ui/use.ts';
 import { mapFlows } from '../src/ui/map.ts';
@@ -59,11 +60,11 @@ const CHOICES = (more: string) => `<style>.h{position:absolute;width:1px;height:
   <h1>Where will you use it?</h1><form onsubmit="event.preventDefault();did('sent');b.disabled=true;o.textContent='Saved.'"><label><input class="h" type="checkbox" name="u"> In CI</label><label><input class="h" type="checkbox" name="u"> On my machine</label><button id="b" disabled>Continue</button></form>${more}<p id="o"></p>`;
 test('a form waiting for a choice is given one', LIMIT, async () => {
   const r = await on(CHOICES('<script>document.querySelectorAll("input").forEach((e)=>e.onchange=()=>{b.disabled=!document.querySelector("input:checked")})</script>'));
-  assert.ok(!r.kinds.includes('never_enabled'), r.kinds.join()); assert.deepEqual(r.touched, ['sent']);
+  assert.ok(!r.kinds.includes('never_enabled'), r.kinds.join()); assert.deepEqual(r.touched, ['sent'], r.missing);
 });
 test('a button nothing enables is found, unless the page says what it waits for', LIMIT, async () => {
   const [silent, says] = await Promise.all([on(CHOICES('')), on(CHOICES('<p>Tick at least three to continue.</p>'))]);
-  assert.ok(silent.kinds.includes('never_enabled'), silent.kinds.join()); assert.ok(!says.kinds.includes('never_enabled'), says.kinds.join());
+  assert.ok(silent.kinds.includes('never_enabled'), `${silent.kinds.join()} ${silent.missing}`); assert.ok(!says.kinds.includes('never_enabled'), says.kinds.join());
 });
 test('a button that is gone, or enabled a moment later, is not one that stays disabled', LIMIT, async () => {
   const form = (rest: string) => `<h1>Runtimes</h1><form onsubmit="event.preventDefault();did('sent')"><label>Name <input id="n" required></label>${rest}</form>`;
@@ -72,7 +73,7 @@ test('a button that is gone, or enabled a moment later, is not one that stays di
     on(form('<button id="b" disabled>Register</button><script>n.oninput=()=>setTimeout(()=>{b.disabled=false},1500)</script>')),
   ]);
   assert.ok(!gone.kinds.includes('never_enabled'), gone.kinds.join()); assert.match(gone.missing, /The form with "Register" on \/ could not be sent/);
-  assert.ok(!late.kinds.includes('never_enabled'), late.kinds.join());
+  assert.ok(!late.kinds.includes('never_enabled'), late.kinds.join()); assert.deepEqual(late.touched, ['sent'], late.missing);
 });
 
 // On a busy computer the clock runs on while the page has no turn.
@@ -89,10 +90,84 @@ test('a look that broke off is made again, and named when it breaks off twice', 
   assert.ok(!twice.kinds.includes('never_enabled')); assert.match(twice.missing, /Could not check whether "Register" is ever enabled on \/: the browser did not answer/);
 });
 
+/** late makes some of the calls of one kind run out of time, as they do on a slow computer. */
+async function late(t: TestContext, name: 'isEnabled' | 'fill', which: (n: number) => boolean) {
+  const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw);
+  const proto = Object.getPrototypeOf(pw.locator('x')) as Locator; await closed(c.close()); let n = 0;
+  const does = proto[name] as (...a: unknown[]) => Promise<unknown>;
+  t.mock.method(proto, name, function (this: Locator, ...a: unknown[]) { return which(++n) ? Promise.reject(new errors.TimeoutError(`${name}: Timeout exceeded.`)) : does.apply(this, a); });
+}
+const STAYS = '<h1>Runtimes</h1><form onsubmit="event.preventDefault()"><label>Name <input required></label><button disabled>Register</button></form>';
+const SENDS = '<h1>Runtimes</h1><form onsubmit="event.preventDefault();did(n.value?\'sent\':\'empty\');o.textContent=\'Registered.\'"><label>Name <input id="n"></label><button>Register</button></form><p id="o"></p>';
+// Nine looks belong to the form as it is sent, and the tenth asks whether it is ever enabled.
+for (const [what, name, which] of [
+  ['the first look', 'isEnabled', (n: number) => n === 1], ['a later look', 'isEnabled', (n: number) => n === 12],
+  ['the first field', 'fill', (n: number) => n === 1], ['a later field', 'fill', (n: number) => n === 2],
+] as const) test(`${what} that runs out of time is made again, and the button is still found`, LIMIT, async (t) => {
+  await late(t, name, which); const r = await on(STAYS);
+  assert.ok(r.kinds.includes('never_enabled'), r.missing);
+});
+for (const [name, from] of [['isEnabled', 10], ['fill', 2]] as const) test(`a button is not called enabled when every ${name} runs out of time`, LIMIT, async (t) => {
+  await late(t, name, (n) => n >= from); const r = await on(STAYS);
+  assert.ok(!r.kinds.includes('never_enabled')); assert.match(r.missing, /Could not check whether "Register" is ever enabled on \//);
+});
+test('a form whose field was not filled in in time is not sent empty', LIMIT, async (t) => {
+  await late(t, 'fill', (n) => n === 1); const r = await on(SENDS);
+  // A later check sends it empty on purpose, so the first time is the one that counts.
+  assert.equal(r.touched[0], 'sent', r.missing);
+});
+// fill() waits for a field in a closed drawer until its time is over.
+for (const [where, drawer] of [
+  ['a closed drawer', '<div inert><input placeholder="Search"></div>'],
+  ['a component in a closed drawer', '<div inert><x-find></x-find></div><script>customElements.define("x-find",class extends HTMLElement{connectedCallback(){this.attachShadow({mode:"open"}).innerHTML="<input placeholder=Search>"}})</script>'],
+] as const) test(`a field in ${where} keeps no form from being checked`, LIMIT, async () => {
+  const r = await on(`<h1>People</h1>${drawer}<form onsubmit="event.preventDefault();did('sent');o.textContent=/['-]/.test(n.value)?'That name is not valid.':'Added.'"><label>Full name <input id="n"></label><button>Add</button></form><p id="o"></p>`);
+  assert.ok(r.kinds.includes('rejects_real_people'), `${r.kinds.join()} ${r.missing}`); assert.equal(r.missing, '');
+  const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw);
+  await pw.setContent(`${drawer}<label>Full name <input id="n"></label>`);
+  assert.deepEqual(await fillForm(pw, 's'), [], 'the field in the drawer was waited for'); assert.notEqual(await pw.locator('#n').inputValue(), '');
+  await closed(c.close());
+});
+test('a slow field of another form, or one that never takes its value, does not stop a form from being sent', LIMIT, async (t) => {
+  await late(t, 'fill', (n) => n % 2 === 1);
+  const r = await on(`<h1>People</h1><p><input aria-label="Search"></p>${SENDS}`);
+  assert.equal(r.touched[0], 'sent', r.missing); t.mock.restoreAll();
+  await late(t, 'fill', () => true); const never = await on(SENDS);
+  assert.deepEqual(never.touched, ['empty']); assert.match(never.missing, /A field of the form with "Register" on \/ could not be filled in in time, so the form was tried without it/);
+});
+test('a slow field of another form says nothing about a form that waits for a better answer', LIMIT, async (t) => {
+  await late(t, 'fill', (n) => n % 2 === 1);
+  const r = await on(`<h1>Runtimes</h1><p><input aria-label="Search"></p>${STAYS.replace('<input required>', '<input required pattern="[0-9]{9}x">')}`);
+  assert.deepEqual([r.kinds.includes('never_enabled'), r.missing], [false, '']);
+});
+test('a button that is enabled long after is sent, or it is said that it was not', LIMIT, async () => {
+  const r = await on('<h1>Runtimes</h1><form onsubmit="event.preventDefault();did(\'sent\')"><label>Name <input id="n" required></label><button id="b" disabled>Register</button></form><script>n.oninput=()=>setTimeout(()=>{b.disabled=false},4000)</script>');
+  assert.ok(!r.kinds.includes('never_enabled'), r.kinds.join());
+  assert.ok(r.touched.includes('sent') || /"Register" on \/ was enabled only after a while/.test(r.missing), r.missing);
+});
+test('a button that goes away is not called enabled', LIMIT, async () => {
+  const r = await on('<h1>Runtimes</h1><form onsubmit="event.preventDefault()"><label>Name <input id="n" required></label><button id="b" disabled>Register</button></form><script>n.oninput=()=>setTimeout(()=>b.remove(),3500)</script>');
+  assert.deepEqual(r.kinds, []); assert.equal(r.missing, '"Register" on / went away while the form was open, so the form was not sent.');
+});
+test('a form whose answer was not seen is not called unsent', LIMIT, async () => {
+  const r = await on(SENDS.replace("o.textContent='Registered.'", "Element.prototype.checkVisibility=()=>{throw new Error('gone')}"));
+  assert.equal(r.touched[0], 'sent'); assert.match(r.missing, /The form with "Register" on \/ was sent, and what became of it was not seen/);
+});
+test('a form whose button is covered is not called sent', LIMIT, async () => {
+  const r = await on(`${SENDS}<div style="position:fixed;inset:0">We use cookies.</div>`);
+  assert.deepEqual(r.touched, []); assert.match(r.missing, /The form with "Register" on \/ could not be sent/); assert.doesNotMatch(r.missing, /was sent/);
+});
+test('a page that scrolls late is a page that scrolls', LIMIT, async () => {
+  const page = (close: string) => on(`<h1>Gallery</h1><button id="g">Preview</button><div id="d" role="dialog" aria-modal="true" aria-label="Preview" hidden><button id="c">Close</button></div><div style="height:1800px">Pictures.</div>
+    <script>addEventListener('wheel',(e)=>{e.preventDefault();if(document.body.style.overflow!=='hidden')setTimeout(()=>scrollBy(0,160),900)},{passive:false});const shut=()=>{d.hidden=true;${close}};g.onclick=()=>{d.hidden=false;document.body.style.overflow='hidden'};c.onclick=shut;onkeydown=(e)=>{if(e.key==='Escape')shut()}</script>`);
+  const [stuck, fine] = await Promise.all([page(''), page("document.body.style.overflow=''")]);
+  assert.deepEqual([stuck, fine].map((r) => r.kinds.includes('scroll_stuck')), [true, false], `${stuck.missing} ${fine.missing}`);
+});
+
 test('a form that opens with what was saved waits for something to change', LIMIT, async () => {
   const form = (script: string) => `<h1>Settings</h1><form onsubmit="event.preventDefault()"><label>Name <input id="n" value="Acme"></label><label><input id="k" type="checkbox" checked> Keep recordings</label><label>Days <input id="d" type="number" value="30" max="30"></label><button id="b" disabled>Save</button></form><script>${script}</script>`;
   const [name, tick, days, never] = await Promise.all([on(form('n.oninput=()=>{b.disabled=n.value==="Acme"}')), on(form('k.onchange=()=>{b.disabled=k.checked}')), on(form('d.oninput=()=>{b.disabled=d.value==="30"||!d.validity.valid}')), on(form(''))]);
-  assert.deepEqual([name, tick, days, never].map((r) => r.kinds.includes('never_enabled')), [false, false, false, true]);
+  assert.deepEqual([name, tick, days, never].map((r) => r.kinds.includes('never_enabled')), [false, false, false, true], never.missing);
 });
 test('a page that says why a button is disabled is believed, and one that says something else is not', LIMIT, async () => {
   const form = (said: string, more = '') => on(`<h1>Keys</h1><p>${said}</p><form onsubmit="event.preventDefault()"><label>Store a key <input type="password" ${more}></label><button disabled>Store</button></form>`);
@@ -105,8 +180,8 @@ test('a page that says why a button is disabled is believed, and one that says s
 test('a field that shows a short name is given one', LIMIT, async () => {
   const form = (shows: string) => on(`<h1>New</h1><form onsubmit="event.preventDefault();did('sent');o.textContent='Created.'"><label>Short name <input id="n" placeholder="${shows}"></label><button id="b" disabled>Create it</button></form><p id="o"></p><script>n.oninput=()=>{b.disabled=!/^[a-z0-9][a-z0-9-]*$/.test(n.value)}</script>`);
   const [shown, date] = await Promise.all([form('checkout-friday'), form('yyyy-mm-dd')]);
-  assert.deepEqual([shown.touched, shown.kinds.includes('never_enabled')], [['sent'], false]);
-  assert.deepEqual([date.touched, date.kinds.includes('never_enabled')], [[], true]);
+  assert.deepEqual([shown.touched, shown.kinds.includes('never_enabled')], [['sent'], false], shown.missing);
+  assert.deepEqual([date.touched, date.kinds.includes('never_enabled')], [[], true], date.missing);
 });
 test('the name of a person is not typed where an address goes', LIMIT, async () => {
   const form = (field: string) => on(`<h1>Invoices</h1><form id="f" novalidate onsubmit="event.preventDefault();const bad=!n.validity.valid;n.setAttribute('aria-invalid',bad);o.textContent=bad?'That is not valid.':'Saved.'"><label>${field}</label><button>Save</button></form><p id="o" role="status"></p>`);

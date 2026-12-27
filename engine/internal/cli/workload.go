@@ -198,13 +198,13 @@ sent. For example, observed_load does not accept a concurrency.`),
 	cmd.Flags().StringVar(&runID, "run-id", "",
 		"Report to this hosted run. Without it, the next waiting run is used")
 	cmd.Flags().StringVar(&branch, "branch", "",
-		"Git branch whose environment to use (default: the current branch)")
+		"Git branch whose app copy to use (default: the current branch)")
 	cmd.Flags().StringVar(&result, "result", "",
 		"Also write the result to this file")
 	cmd.Flags().DurationVar(&timeout, "timeout", 0,
 		"Stop after this long and report a timeout")
 	cmd.Flags().BoolVar(&teardown, "teardown", false,
-		"Delete the environment at the end, whatever the result")
+		"Delete the app copy at the end, whatever the result")
 	return cmd
 }
 
@@ -427,7 +427,7 @@ func newWorkloadTeardownCommand(e *Env) *cobra.Command {
 	var branch, result string
 	cmd := &cobra.Command{
 		Use:   "teardown",
-		Short: "Delete the environment and report what was removed",
+		Short: "Delete the app copy and report what was removed",
 		Long: strings.TrimSpace(`
 Does the same as 'af down' and writes the result in a form a program can read.
 It says how many things were removed and lists anything left, with the reason.
@@ -471,7 +471,7 @@ Exits 10 when something is left.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to delete (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to delete (default: the current branch)")
 	cmd.Flags().StringVar(&result, "result", "", "Also write the result to this file")
 	return cmd
 }
@@ -484,13 +484,15 @@ func newWorkloadPromoteCommand(e *Env) *cobra.Command {
 	var name, persona, seed, against string
 	cmd := &cobra.Command{
 		Use:   "promote [report.json]",
-		Short: "Turn an exploration into a workflow you can run again",
+		Short: "Turn an exploration into a task you can run again",
 		Long: strings.TrimSpace(`
-Reads a report from 'af explore -o json' and turns one exploration into a
-workflow. An exploration that did not reach its goal is refused.
+Reads a report from 'af explore -o json' and turns one exploration into a task
+(workflows in antifailure.yaml). An exploration that did not reach its goal is
+refused.
 
-The workflow checks for the goal and does not repeat the exact steps, so it can
-take a different path. The output lists what could not be carried over.`),
+The task checks for the goal and does not repeat the exact steps, so it can take a
+different path. The output lists what could not be carried over.
+`),
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			report, err := readExplorationReport(e, args)
@@ -518,11 +520,11 @@ take a different path. The output lists what could not be carried over.`),
 	cmd.Flags().StringVar(&name, "only", "",
 		"Which exploration to use, when the report has more than one")
 	cmd.Flags().StringVar(&persona, "persona", "",
-		"Test user the workflow runs as")
+		"Test user the task runs as")
 	cmd.Flags().StringVar(&seed, "seed", "",
 		"Seed for the command that repeats it (default: the exploration's own)")
 	cmd.Flags().StringVar(&against, "against", "",
-		"An earlier output of this command. Reports whether the path has changed since, and writes no new workflow")
+		"An earlier output of this command. Reports whether the path has changed since, and writes no new task")
 	return cmd
 }
 
@@ -635,9 +637,10 @@ func newWorkloadCompareCommand(e *Env) *cobra.Command {
 Reads two result files and shows what changed: the totals, each route, and each
 limit whose result changed.
 
-The two runs used different environments, so some differences may not come from
+The two runs used different app copies, so some differences may not come from
 your change. For a stricter comparison, use 'af oracle'. It runs both versions
-on the same data.`),
+on the same data.
+`),
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			baseline, err := readWorkloadResult(args[0])

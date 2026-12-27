@@ -28,6 +28,8 @@ func TestInitComposeLogins(t *testing.T) {
 		"proxy":            "command: curl --proxy-user guest:canarytext",
 		"proxy short":      "command: curl -Uguest:canarytext",
 		"entrypoint":       "entrypoint: [redis-cli, -a, canarytext]",
+		"split login":      "entrypoint: [redis-cli, -a]\n    command: [canarytext]",
+		"block login":      "command:\n      - redis-cli\n      - -a\n      - canarytext",
 		"address":          "command: serve https://guest:canarytext@host",
 		"address spaces":   "command: serve 'https://guest:canarytext more@host'",
 		"address query":    "command: serve https://host/?password=canarytext",
@@ -90,5 +92,101 @@ func TestLastListLogin(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, strings.Contains(string(b)+got.stdout+got.stderr, "canarytext"))
 		require.Contains(t, got.stdout, "omitted")
+	}
+}
+
+func TestComposeStartLogin(t *testing.T) {
+	fields := []string{
+		"entrypoint: [curl, --user, 'alice:fictional-login']",
+		"entrypoint: curl -u\n    command: alice:fictional-login",
+		"command: [curl, --pass=fictional-login]",
+		"command: [sh, -c, 'curl --user=alice:fictional-login']",
+	}
+	for _, flag := range []string{"--user", "-u"} {
+		fields = append(fields, "command: [serve, "+flag+", alice:fictional-login]", "command: serve "+flag+"=alice:fictional-login")
+	}
+	for _, flag := range []string{"--password", "--pass", "--token", "--secret", "--api-key"} {
+		fields = append(fields, "command: [serve, "+flag+", fictional-login]", "command: serve "+flag+"=fictional-login")
+	}
+	for _, field := range fields {
+		dir := repoWith(t, map[string]string{
+			"Dockerfile":   "FROM node:22\nCOPY . .\nEXPOSE 8000\n",
+			"package.json": `{"name":"web","scripts":{"start":"node app.js"}}`,
+			"compose.yaml": "services:\n  web:\n    build: .\n    " + field + "\n",
+		})
+		got := runCLI(t, dir, nil, "init", "--non-interactive")
+		require.Zero(t, got.code, got.stderr)
+		body, err := os.ReadFile(filepath.Join(dir, "antifailure.yaml"))
+		require.NoError(t, err)
+		shown := runCLI(t, dir, nil, "explain", "-o", "json")
+		require.Zero(t, shown.code, shown.stderr)
+		require.NotContains(t, string(body)+got.stdout+got.stderr+shown.stdout+shown.stderr, "fictional-login")
+		require.NotContains(t, string(body), "command:")
+		require.NotContains(t, string(body), "args:")
+		require.Contains(t, got.stdout, "login")
+	}
+}
+
+func TestComposeReadNotes(t *testing.T) {
+	for _, tc := range []struct{ body, note string }{
+		{"services:\n  web:\n    image: [private-canary\n", "compose.yaml could not be read, so its services are missing: line"},
+		{"services:\n  bad:\n    image: [private-canary]\n  good:\n    image: example/tool:1\n    command: serve\n", "bad"},
+	} {
+		files := map[string]string{"compose.yaml": tc.body}
+		if tc.note != "bad" {
+			files["Dockerfile"] = "FROM nginx\nEXPOSE 80\n"
+		}
+		dir := repoWith(t, files)
+		got := runCLI(t, dir, nil, "init", "--non-interactive")
+		require.Zero(t, got.code, got.stderr)
+		out := strings.Join(strings.Fields(got.stdout), " ")
+		require.NotContains(t, out+got.stderr, "private-canary")
+		require.Equal(t, 1, strings.Count(out, tc.note), out)
+		if tc.note == "bad" {
+			require.Contains(t, out, "good")
+		} else {
+			require.Regexp(t, `line [0-9]+`, out)
+		}
+	}
+}
+
+func TestStartLoginGaps(t *testing.T) {
+	for _, tc := range []struct{ name, compose, proc, value string }{
+		{"curl", "curl -u KEY", "", "KEY"},
+		{"curl-empty", `"curl -u KEY:"`, "", "KEY:"},
+		{"curl-spaces", "curl -u 'a b:pw'", "", "a b:pw"},
+		{"quoted-tail", `[sh, -c, 'serve --password "$$X"rest']`, "", "rest"},
+		{"variable-tail", `[sh, -c, 'serve --password $$X-rest']`, "", "$X-rest"},
+		{"default", "serve ${DB_PASSWORD:-hunter2}", "", "hunter2"},
+		{"mysql", "\n      - mysql\n      - -uroot\n      - -pcanarytext", "", "canarytext"},
+		{"mysql-line", "mysqldump -h db -pcanarytext shop", "", "canarytext"},
+		{"mysql-quoted", `[sh, -c, 'mysql -e "select 1;" "-pcanarytext"']`, "", "canarytext"},
+		{"mysql-value", `[sh, -c, "mysql -uroot -p'canarytext'"]`, "", "canarytext"},
+		{"curl-next-line", "|\n      curl \\\n        -u KEY", "", "KEY"},
+		{"curl-joined", "|\n      curl \\\n        -uuser:pass", "", "user:pass"},
+		{"proc", "", "web: serve --password fictional-login", "fictional-login"},
+		{"proc-quoted", "", `web: sh -c "serve \"--token\" \"fictional-login\""`, "fictional-login"},
+		{"proc-value", "", `web: mysql -p"fictional-login" shop`, "fictional-login"},
+		{"release", "", "release: migrate --token fictional-login", "fictional-login"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string]string{"Dockerfile": "FROM alpine\nEXPOSE 8000\n"}
+			if tc.proc != "" {
+				files["Procfile"] = tc.proc + "\n"
+			} else {
+				files["compose.yaml"] = "services:\n  web:\n    build: .\n    ports: [8000]\n    command: " + tc.compose + "\n"
+			}
+			dir := repoWith(t, files)
+			got := runCLI(t, dir, nil, "init", "--non-interactive")
+			require.Zero(t, got.code, got.stderr)
+			body, err := os.ReadFile(filepath.Join(dir, "antifailure.yaml"))
+			require.NoError(t, err)
+			require.NotContains(t, string(body)+got.stdout+got.stderr, tc.value)
+			require.Contains(t, got.stdout, "omitted")
+			require.Contains(t, got.stdout, "login")
+			require.NotContains(t, string(body), "migrate:")
+			require.NotContains(t, string(body), "command:")
+			require.NotContains(t, string(body), "args:")
+		})
 	}
 }

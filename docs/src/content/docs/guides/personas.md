@@ -146,7 +146,7 @@ refuses to create users:
 
 ```
 AF-DB-020 Test users cannot be created, because clerk only creates users
-through its own API and no sandbox tenant is configured.
+through its own API and no sandbox tenant is set.
 ```
 
 `af init` never sets it for you.

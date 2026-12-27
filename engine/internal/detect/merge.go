@@ -2,6 +2,7 @@ package detect
 
 import (
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"sort"
@@ -25,10 +26,33 @@ import (
 // disagreement becomes a question, because a conflict is exactly the case
 // where a silent choice is most likely to be wrong.
 func Merge(findings []Finding, root string) (*schema.Manifest, []Question, Proposals) {
-	return merge(findings, root, nil)
+	return merge(findings, root, draftFiles{})
 }
 
-func merge(findings []Finding, root string, ignore *build.Ignore) (*schema.Manifest, []Question, Proposals) {
+// Let the build choose the language. A package under a Go module can
+// otherwise get an npm command in an image that holds only a Go program.
+type draftFiles struct {
+	repo   *Repo
+	ignore *build.Ignore
+}
+
+func (f draftFiles) Has(name string) bool {
+	if f.ignore != nil {
+		if drop, _ := f.ignore.Excluded(name, false); drop {
+			return false
+		}
+	}
+	return f.repo.Exists(name)
+}
+
+func (f draftFiles) Read(name string) ([]byte, bool) {
+	if !f.Has(name) {
+		return nil, false
+	}
+	return f.repo.Read(name)
+}
+
+func merge(findings []Finding, root string, files draftFiles) (*schema.Manifest, []Question, Proposals) {
 	m := &schema.Manifest{
 		Version: schema.ManifestVersion,
 		Name:    sanitizeServiceName(rootName(root)),
@@ -39,7 +63,8 @@ func merge(findings []Finding, root string, ignore *build.Ignore) (*schema.Manif
 	// The services are drafted from the application's own findings. Everything
 	// else still reads all of them: a host an example calls is worth a rule.
 	own, aside := setAsideExamples(findings)
-	services, published, silent, unapplied := mergeServices(own, &questions, ignore)
+	byName := map[string]*candidate{}
+	services, published, silent, unapplied := mergeServices(own, &questions, files, byName)
 	m.Services = services
 	proposals.Published = published
 	proposals.LeftOut = append(aside, silent...)
@@ -76,16 +101,31 @@ func merge(findings []Finding, root string, ignore *build.Ignore) (*schema.Manif
 	}
 
 	// Sorted so that two runs over the same tree produce byte identical YAML.
-	sort.SliceStable(m.Services, func(i, j int) bool {
+	sort.SliceStable(services, func(i, j int) bool {
 		// Web services first, since they are what a reader looks for.
-		if (m.Services[i].Kind == schema.ServiceWeb) != (m.Services[j].Kind == schema.ServiceWeb) {
-			return m.Services[i].Kind == schema.ServiceWeb
+		if (services[i].Kind == schema.ServiceWeb) != (services[j].Kind == schema.ServiceWeb) {
+			return services[i].Kind == schema.ServiceWeb
 		}
-		if a, b := developmentService(m.Services[i]), developmentService(m.Services[j]); a != b {
+		if services[i].Kind == schema.ServiceWeb {
+			if a, b := rootDockerfile(services[i]), rootDockerfile(services[j]); a != b {
+				return a
+			}
+			if a, b := byName[services[i].Name].publishedPort, byName[services[j].Name].publishedPort; a != b {
+				return a
+			}
+		}
+		if a, b := developmentService(services[i]), developmentService(services[j]); a != b {
 			return !a
 		}
-		return m.Services[i].Name < m.Services[j].Name
+		return services[i].Name < services[j].Name
 	})
+	proposals.hosts = map[string][]string{}
+	for name, c := range byName {
+		if len(c.hosts) > 0 {
+			proposals.hosts[name] = c.hosts
+		}
+	}
+	markOptional(services, proposals.hosts)
 	sort.SliceStable(questions, func(i, j int) bool { return questions[i].ID < questions[j].ID })
 	// The env block belongs to the first web service, and only once personas and
 	// egress are settled: the admin address and the sandbox credentials come from
@@ -94,6 +134,68 @@ func merge(findings []Finding, root string, ignore *build.Ignore) (*schema.Manif
 		m.Services[i].Env, proposals.Env = draftEnv(findings, m)
 	}
 	return m, questions, proposals
+}
+
+func rootDockerfile(s schema.Service) bool {
+	return s.Build != nil && s.Build.Strategy == schema.BuildDockerfile && serviceBuild(s).Dockerfile == "Dockerfile"
+}
+
+// A worker can use the Dockerfile in its directory without naming it.
+func serviceBuild(s schema.Service) schema.Build {
+	var b schema.Build
+	if s.Build != nil {
+		b = *s.Build
+	}
+	if b.Dockerfile == "" {
+		b.Dockerfile = path.Join(s.Path, "Dockerfile")
+	}
+	b.Dockerfile = path.Clean(b.Dockerfile)
+	return b
+}
+
+func sameBuild(a, b schema.Service) bool {
+	if b.IsHTTPCron() {
+		return false
+	}
+	x, y := serviceBuild(a), serviceBuild(b)
+	if x.Image != "" || y.Image != "" {
+		return x.Image == y.Image
+	}
+	return x.Dockerfile == y.Dockerfile && x.Target == y.Target &&
+		normalizeDir(x.Context) == normalizeDir(y.Context) && maps.Equal(x.Args, y.Args)
+}
+
+// MarkOptional checks the final list after answers can change the
+// first web service, a build, or the services it needs.
+func (r *Result) MarkOptional() { markOptional(r.Draft.Services, r.hosts) }
+
+// A worker that shares the app's build can need services of its own.
+func markOptional(services []schema.Service, hosts map[string][]string) {
+	i := firstWebService(services)
+	if i < 0 {
+		return
+	}
+	main := services[i]
+	needed := map[string]bool{}
+	todo := append([]string{main.Name}, hosts[main.Name]...)
+	deps := map[string][]string{}
+	for _, s := range services {
+		deps[s.Name] = s.DependsOn
+		if (s.Kind == schema.ServiceWorker || s.Kind == schema.ServiceCron) && sameBuild(main, s) {
+			todo = append(todo, s.Name)
+		}
+	}
+	for len(todo) > 0 {
+		name := todo[0]
+		todo = todo[1:]
+		if !needed[name] {
+			needed[name] = true
+			todo = append(todo, deps[name]...)
+		}
+	}
+	for j := range services {
+		services[j].Optional = !needed[services[j].Name]
+	}
 }
 
 // firstWebService returns the index of the first web service, or -1.
@@ -116,6 +218,7 @@ func firstWebService(services []schema.Service) int {
 // floor by Merge, which is why a compose file running ClickHouse and
 // LocalStack produced a manifest that mentioned neither.
 type Proposals struct {
+	hosts map[string][]string
 	// Datastores are the stores found beside the primary database, both the
 	// ones written into the draft and the ones this build cannot bring up.
 	Datastores []ProposedDatastore
@@ -266,19 +369,20 @@ func primaryServiceName(findings []Finding, services []schema.Service) string {
 
 // candidate accumulates every finding about one service before it becomes one.
 type candidate struct {
-	name      string
-	kind      schema.ServiceKind
-	dir       string
-	framework string
-	port      int
-	portConf  Confidence
-	portWhy   string
-	command   string
-	cmdConf   Confidence
-	// cmdEvidence is the file the command came from. It breaks a tie between
-	// two commands of equal confidence in favour of the one the image runs.
+	name            string
+	kind            schema.ServiceKind
+	dir             string
+	framework       string
+	port            int
+	portConf        Confidence
+	command         string
+	cmdConf         Confidence
 	cmdEvidence     string
-	nativeCommand   bool
+	compose         *Finding
+	buildSource     string
+	nodeStart       bool
+	imageStart      bool
+	omitStart       bool
 	publishedTarget string
 	migrate         string
 	// sqlDir is the folder a guessed psql command was made from, and sqlFiles
@@ -286,17 +390,19 @@ type candidate struct {
 	sqlDir   string
 	sqlFiles string
 	// silent is a Go program in which nothing waits for requests.
-	silent     bool
-	build      *schema.Build
-	schedule   string
-	cronPath   string
-	cronMethod string
-	cronDir    string
-	dependsOn  []string
-	evidence   []string
-	// portConflicts records ports other analyzers proposed, which is what
-	// turns a disagreement into a question rather than a silent choice.
-	portConflicts map[int]string
+	silent        bool
+	build         *schema.Build
+	schedule      string
+	cronPath      string
+	cronMethod    string
+	cronDir       string
+	dependsOn     []string
+	hosts         []string
+	publishedPort bool
+	evidence      []string
+	ports         []Finding
+	portOptions   []string
+	portReasons   []string
 	// declaredBy is the set of analyzers that declared this candidate a
 	// service. It is what tells one source describing two services apart from
 	// two sources describing one, which coalesce turns on.
@@ -320,10 +426,9 @@ type candidate struct {
 	publishedAsk bool
 }
 
-func mergeServices(findings []Finding, questions *[]Question, ignore *build.Ignore) (
+func mergeServices(findings []Finding, questions *[]Question, files draftFiles, byName map[string]*candidate) (
 	[]schema.Service, []PublishedImage, []LeftOutService, []string,
 ) {
-	byName := map[string]*candidate{}
 	order := []string{}
 
 	get := func(name string) *candidate {
@@ -331,10 +436,9 @@ func mergeServices(findings []Finding, questions *[]Question, ignore *build.Igno
 			return c
 		}
 		c := &candidate{
-			name:          name,
-			kind:          schema.ServiceWeb,
-			portConflicts: map[int]string{},
-			declaredBy:    map[string]bool{},
+			name:       name,
+			kind:       schema.ServiceWeb,
+			declaredBy: map[string]bool{},
 		}
 		byName[name] = c
 		order = append(order, name)
@@ -408,17 +512,14 @@ func mergeServices(findings []Finding, questions *[]Question, ignore *build.Igno
 
 		case KindPort:
 			c := get(f.Subject)
-			n, err := strconv.Atoi(f.Value)
-			if err != nil || n <= 0 || n >= 65536 {
-				continue
-			}
-			c.absorbPort(n, f.Confidence, f.Detail)
+			c.ports = append(c.ports, f)
 
 		case KindCommand:
 			c := get(f.Subject)
-			if c.command == "" || f.Confidence > c.cmdConf || c.build != nil && c.build.Dockerfile == f.Evidence {
+			if f.Analyzer == "compose" {
+				c.compose = &f
+			} else if c.command == "" || f.Confidence > c.cmdConf {
 				c.command, c.cmdConf, c.cmdEvidence = f.Value, f.Confidence, f.Evidence
-				c.nativeCommand = f.Extra["native"] != ""
 			}
 
 		case KindMigration:
@@ -459,6 +560,9 @@ func mergeServices(findings []Finding, questions *[]Question, ignore *build.Igno
 					continue
 				}
 				c.build = b
+				c.buildSource = f.Evidence
+				c.imageStart = f.Extra["image_start"] != ""
+				c.nodeStart = f.Extra["node_start"] != ""
 				c.contextWhy = f.Extra["context_why"]
 				c.contextAmbiguous = f.Extra["context_ambiguous"]
 				c.contextDefault = f.Extra["context_default"]
@@ -467,6 +571,7 @@ func mergeServices(findings []Finding, questions *[]Question, ignore *build.Igno
 				if c.build != nil && c.build.Strategy == schema.BuildDockerfile {
 					c.sameNameImage(image)
 				} else {
+					c.buildSource = f.Evidence
 					c.build = &schema.Build{Strategy: schema.BuildImage, Image: image}
 				}
 			}
@@ -475,6 +580,16 @@ func mergeServices(findings []Finding, questions *[]Question, ignore *build.Igno
 			}
 
 		case KindNote:
+			if name, ok := strings.CutSuffix(f.Subject, ".withheld"); ok && f.Analyzer == "compose" {
+				get(name).omitStart = true
+			}
+			if name, ok := strings.CutSuffix(f.Subject, ".published_port"); ok {
+				get(name).publishedPort = true
+			}
+			if name, ok := strings.CutSuffix(f.Subject, ".host"); ok {
+				c := get(name)
+				c.hosts = appendUnique(c.hosts, f.Value)
+			}
 			if strings.HasSuffix(f.Subject, ".depends_on") && f.Value != "" {
 				name := strings.TrimSuffix(f.Subject, ".depends_on")
 				c := get(name)
@@ -488,7 +603,7 @@ func mergeServices(findings []Finding, questions *[]Question, ignore *build.Igno
 	order, silent := leaveOutSilent(byName, order)
 	// A separate context is built from its own directory. A published
 	// image does not need any files in the root context.
-	if ignore != nil {
+	if ignore := files.ignore; ignore != nil {
 		kept := order[:0]
 		gone := map[string]bool{}
 		for _, name := range order {
@@ -521,8 +636,9 @@ func mergeServices(findings []Finding, questions *[]Question, ignore *build.Igno
 		if len(c.declaredBy) == 0 {
 			continue
 		}
+		c.choosePort()
 		// A candidate with nothing but a migration command is not a service.
-		if c.kind == schema.ServiceWeb && c.port == 0 && c.command == "" && c.build == nil && c.framework == "" {
+		if c.kind == schema.ServiceWeb && c.port == 0 && c.compose == nil && c.command == "" && c.build == nil && c.framework == "" {
 			continue
 		}
 		s := schema.Service{
@@ -530,20 +646,37 @@ func mergeServices(findings []Finding, questions *[]Question, ignore *build.Igno
 			Path:      c.dir,
 			Kind:      c.kind,
 			Command:   c.command,
+			Build:     c.build,
 			Migrate:   c.migrate,
 			DependsOn: c.dependsOn,
 		}
-		if c.build != nil {
-			s.Build = c.build
+		if s.Build != nil {
 			if c.publishedTarget != "" {
 				s.Build.Target = c.publishedTarget
+			}
+			// Only a Node image with no start of its own can use a package script.
+			context := s.Build.Context
+			if c.contextAmbiguous != "" {
+				context = c.contextDefault
+			}
+			wrongPackage := path.Base(c.cmdEvidence) == "package.json" && (!c.nodeStart || c.cmdEvidence != path.Join(context, "package.json"))
+			if c.imageStart || c.publishedTarget != "" || s.Build.Strategy == schema.BuildImage || wrongPackage {
+				s.Command = ""
+			}
+		} else if files.repo != nil && path.Base(c.cmdEvidence) == "package.json" {
+			bp, ok := build.DetectBuildpack(files, s.Path, "", c.port)
+			if !ok || bp.Name != "node" || c.cmdEvidence != path.Join(s.Path, "package.json") {
 				s.Command = ""
 			}
 		}
-		// A shell CMD after an exec entrypoint is an argument to Docker,
-		// not shell text that can be appended to the entrypoint.
-		if c.build != nil && c.cmdEvidence == c.build.Dockerfile && c.nativeCommand {
+		if f := c.compose; c.omitStart {
 			s.Command = ""
+		} else if f != nil && (s.Build == nil || f.Evidence == c.buildSource ||
+			(f.Extra["dockerfile"] != "" && f.Extra["dockerfile"] == s.Build.Dockerfile)) {
+			s.Command = f.Value
+			if f.args != nil {
+				s.Command, s.Args = "", f.args
+			}
 		}
 		if c.kind == schema.ServiceWeb {
 			s.Port = c.port
@@ -578,33 +711,30 @@ func mergeServices(findings []Finding, questions *[]Question, ignore *build.Igno
 				// answers; a check that never ran is found by nobody.
 				port, why := defaultPort(c)
 				*questions = append(*questions, Question{
-					ID:      "service." + c.name + ".port",
-					Prompt:  fmt.Sprintf("Which port does %s listen on?", c.name),
-					Options: []string{strconv.Itoa(port)},
-					Default: strconv.Itoa(port),
-					Why:     "No port was found in the code, a Dockerfile, or a compose file. " + why,
+					ID:          "service." + c.name + ".port",
+					GuessedPort: c.portConf < High,
+					Prompt:      fmt.Sprintf("Which port does %s listen on?", c.name),
+					Options:     []string{strconv.Itoa(port)},
+					Default:     strconv.Itoa(port),
+					Why:         "No port was found in the code, a Dockerfile, or a compose file. " + why,
 				})
-			case len(c.portConflicts) > 0:
-				options := []string{strconv.Itoa(c.port)}
-				for p := range c.portConflicts {
-					options = append(options, strconv.Itoa(p))
-				}
-				sort.Strings(options[1:])
+			case len(c.portOptions) > 1:
 				*questions = append(*questions, Question{
-					ID:      "service." + c.name + ".port",
-					Prompt:  fmt.Sprintf("Which port does %s listen on?", c.name),
-					Options: options,
-					Default: strconv.Itoa(c.port),
-					Why: fmt.Sprintf("Sources disagree. %s %s",
-						c.portWhy, strings.Join(sortedValues(c.portConflicts), " ")),
+					ID:          "service." + c.name + ".port",
+					GuessedPort: c.portConf < High,
+					Prompt:      fmt.Sprintf("Which port does %s listen on?", c.name),
+					Options:     c.portOptions,
+					Default:     strconv.Itoa(c.port),
+					Why:         "Sources disagree. " + strings.Join(c.portReasons, " "),
 				})
 			case c.portConf < High:
 				*questions = append(*questions, Question{
-					ID:      "service." + c.name + ".port",
-					Prompt:  fmt.Sprintf("Does %s listen on port %d?", c.name, c.port),
-					Options: []string{strconv.Itoa(c.port)},
-					Default: strconv.Itoa(c.port),
-					Why:     c.portWhy,
+					ID:          "service." + c.name + ".port",
+					GuessedPort: c.portConf < High,
+					Prompt:      fmt.Sprintf("Does %s listen on port %d?", c.name, c.port),
+					Options:     []string{strconv.Itoa(c.port)},
+					Default:     strconv.Itoa(c.port),
+					Why:         c.portReasons[0],
 				})
 			}
 		}
@@ -624,7 +754,7 @@ func mergeServices(findings []Finding, questions *[]Question, ignore *build.Igno
 					c.contextAmbiguous, c.contextAmbiguous),
 			})
 		}
-		if c.command == "" && c.build == nil && c.kind != schema.ServiceCron {
+		if c.compose == nil && c.command == "" && c.build == nil && c.kind != schema.ServiceCron {
 			q := Question{
 				ID:     "service." + c.name + ".command",
 				Prompt: fmt.Sprintf("What command starts %s?", c.name),
@@ -754,22 +884,37 @@ func defaultCommand(c *candidate) (string, string) {
 	return "", ""
 }
 
-// absorbPort records a port proposal, keeping the best evidence and turning a
-// disagreement into a conflict the caller can ask about.
-func (c *candidate) absorbPort(n int, conf Confidence, why string) {
-	if n <= 0 || n >= 65536 {
-		return
-	}
-	if c.port == 0 || conf > c.portConf {
-		if c.port != 0 && c.port != n {
-			c.portConflicts[c.port] = c.portWhy
+// Choose after the names have been joined. Only then do we know which
+// Dockerfile and stage this service builds and which port Compose uses.
+func (c *candidate) choosePort() {
+	rank := func(f Finding) int {
+		if f.Extra["dockerfile"] != "" {
+			return int(High) + 1
 		}
-		c.port, c.portConf, c.portWhy = n, conf, why
-		delete(c.portConflicts, n)
-		return
+		if f.Analyzer == "compose" {
+			return int(High) + 2
+		}
+		return int(f.Confidence)
 	}
-	if n != c.port {
-		c.portConflicts[n] = why
+	sort.SliceStable(c.ports, func(i, j int) bool { return rank(c.ports[i]) > rank(c.ports[j]) })
+	for _, f := range c.ports {
+		if file := f.Extra["dockerfile"]; file != "" {
+			if c.build == nil || file != c.build.Dockerfile {
+				continue
+			}
+			if c.publishedTarget != "" && c.publishedTarget != f.Extra["target"] {
+				continue
+			}
+		}
+		n, err := strconv.Atoi(f.Value)
+		if err != nil || n < 1 || n > 65535 || slices.Contains(c.portOptions, f.Value) {
+			continue
+		}
+		if c.port == 0 {
+			c.port, c.portConf = n, f.Confidence
+		}
+		c.portOptions = append(c.portOptions, f.Value)
+		c.portReasons = append(c.portReasons, f.Detail)
 	}
 }
 
@@ -868,6 +1013,11 @@ func coalesceServices(byName map[string]*candidate, order []string) []string {
 	// follow it, or the manifest names a service that is not declared and the
 	// validator rejects the file af init just wrote.
 	for _, c := range byName {
+		for i, host := range c.hosts {
+			if to, ok := renamed[host]; ok {
+				c.hosts[i] = to
+			}
+		}
 		var deps []string
 		for _, d := range c.dependsOn {
 			if to, ok := renamed[d]; ok {
@@ -921,16 +1071,10 @@ func pickName(byName map[string]*candidate, members []string) string {
 // wins field by field, which is the same rule the finding loop applies, so a
 // Dockerfile's EXPOSE still outranks a framework's default port after folding.
 func (c *candidate) absorb(o *candidate) {
-	if o.port != 0 {
-		c.absorbPort(o.port, o.portConf, o.portWhy)
-	}
-	for p, why := range o.portConflicts {
-		if p != c.port {
-			c.portConflicts[p] = why
-		}
-	}
+	c.ports = append(c.ports, o.ports...)
 	if c.build == nil {
-		c.build = o.build
+		c.build, c.buildSource, c.nodeStart = o.build, o.buildSource, o.nodeStart
+		c.imageStart = o.imageStart
 	}
 	// These describe the Dockerfile, and only one candidate in a group has
 	// one, so they follow it. Leaving them behind was silent rather than
@@ -948,14 +1092,12 @@ func (c *candidate) absorb(o *candidate) {
 		c.contextAmbiguous = o.contextAmbiguous
 		c.contextDefault = o.contextDefault
 	}
-	// The command the image runs beats a package script of equal confidence.
-	// A Dockerfile that ships a standalone server declares CMD ["node",
-	// "server.js"], and "npm run start" would run the framework's dev server
-	// against a toolchain the final stage does not contain.
-	fromImage := c.build != nil && c.build.Dockerfile != "" && o.cmdEvidence == c.build.Dockerfile
-	if o.command != "" && (c.command == "" || o.cmdConf > c.cmdConf || (o.cmdConf == c.cmdConf && fromImage)) {
+	c.omitStart = c.omitStart || o.omitStart
+	if c.compose == nil {
+		c.compose = o.compose
+	}
+	if o.command != "" && (c.command == "" || o.cmdConf > c.cmdConf) {
 		c.command, c.cmdConf, c.cmdEvidence = o.command, o.cmdConf, o.cmdEvidence
-		c.nativeCommand = o.nativeCommand
 	}
 	if c.framework == "" {
 		c.framework = o.framework
@@ -978,6 +1120,8 @@ func (c *candidate) absorb(o *candidate) {
 	if c.cronDir == "" {
 		c.cronDir = o.cronDir
 	}
+	c.hosts = append(c.hosts, o.hosts...)
+	c.publishedPort = c.publishedPort || o.publishedPort
 	for _, d := range o.dependsOn {
 		c.dependsOn = appendUnique(c.dependsOn, d)
 	}
@@ -1042,7 +1186,7 @@ func reassignRepoWideMigration(byName map[string]*candidate, order []string, que
 		}
 		switch {
 		case len(owners) == 0 && len(parents) == 1:
-			parents[0].migrate = orphan.migrate
+			parents[0].migrate = "alembic -c " + shellWord(path.Join(path.Base(orphan.dir), "alembic.ini")) + " upgrade head"
 		case len(owners) == 1:
 			owners[0].migrate = orphan.migrate
 		case len(owners) == 0 && orphan.sqlDir != "" && normalizeDir(orphan.dir) != "":
@@ -1100,21 +1244,6 @@ func firstWebWithoutMigrate(byName map[string]*candidate, order []string) *candi
 		}
 	}
 	return nil
-}
-
-func sortedValues(m map[int]string) []string {
-	keys := make([]int, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Ints(keys)
-	out := make([]string, 0, len(keys))
-	for _, k := range keys {
-		if m[k] != "" {
-			out = append(out, m[k])
-		}
-	}
-	return out
 }
 
 func mergeDatabase(findings []Finding, services []schema.Service, questions *[]Question) *schema.Database {

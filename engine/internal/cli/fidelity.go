@@ -25,9 +25,9 @@ func newFidelityCommand(e *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "fidelity",
-		Short: "Show how closely this environment matches production",
+		Short: "Show how closely this app copy matches production",
 		Long: strings.TrimSpace(`
-Lists each part of the environment and says whether it is the real thing, a
+Lists each part of the app copy and says whether it is the real thing, a
 stand-in, blocked or missing. The parts include your services, the data, the
 test users and the outside APIs.
 
@@ -84,7 +84,7 @@ could not be measured.`),
 		},
 	}
 	cmd.Flags().StringVar(&branch, "branch", "",
-		"Git branch whose environment to check (default: the current branch)")
+		"Git branch whose app copy to check (default: the current branch)")
 	return cmd
 }
 

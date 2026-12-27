@@ -33,18 +33,19 @@ func newWatchCommand(e *Env) *cobra.Command {
 		Use:   "watch",
 		Short: "Watch the agents test your app live in the terminal",
 		Long: strings.TrimSpace(`
-Runs your workflows and shows every agent on one screen. Each pane shows the
-agent's workflow, its test user, its current step and a picture of its browser,
-updated about once a second. It prints the result at the end. It does not run
-the extra checks of your pages that 'af test' runs.
+Runs your tasks (workflows in antifailure.yaml) and shows every agent on one
+screen. Each pane shows the agent's task, its test user, its current step and a
+picture of its browser, updated about once a second. It prints the result at the
+end. It does not run the extra checks of your pages that 'af test' runs.
 
 Move between panes with the number keys, the arrows or tab. Press f to make one
 fill the screen and q to quit.
 
 Pictures need a terminal that can draw them, such as iTerm2, kitty or one with
-sixel graphics. Other terminals show text. If detection fails, for example
-inside tmux, set AF_IMAGES to iterm2, kitty, sixel or off. The pictures are not
-sent to the control plane.`),
+sixel graphics. Other terminals show text. If detection fails, for example inside
+tmux, set AF_IMAGES to iterm2, kitty, sixel or off. The pictures are not sent to
+the control plane.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if fork := forkGate(e); fork.Refused {
@@ -59,9 +60,9 @@ sent to the control plane.`),
 			})
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to test (default: the current branch)")
-	cmd.Flags().StringSliceVar(&only, "only", nil, "Run only these workflows, by name")
-	cmd.Flags().IntVar(&attempts, "attempts", 0, "How many times to try a workflow")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to test (default: the current branch)")
+	cmd.Flags().StringSliceVar(&only, "only", nil, "Run only these tasks, by name")
+	cmd.Flags().IntVar(&attempts, "attempts", 0, "How many times to try a task")
 	cmd.Flags().BoolVar(&headed, "headed", false, "Show the browser window as well")
 	cmd.Flags().StringVar(&runner, "runner", "", "Path to the runner's entry point")
 	cmd.Flags().BoolVar(&noImages, "no-images", false,

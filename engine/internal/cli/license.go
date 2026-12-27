@@ -31,14 +31,15 @@ func newLicenseCommand(e *Env) *cobra.Command {
 		Use:   "license",
 		Short: "Show the license status of this installation",
 		Long: strings.TrimSpace(`
-The community edition has no license and needs none. It includes masked
-environments, blocked outside calls, captured email, agents, load tests,
-insights and cleanup. None of it expires.
+The community edition has no license and needs none. It includes app copies with
+personal details replaced, blocked outside calls, captured email, agents, load
+tests, insights and cleanup. None of it expires.
 
-The enterprise edition is a separate program, built from the ee directory of
-the same repository. It adds single sign on, SCIM, custom roles, SIEM streaming,
+The enterprise edition is a separate program, built from the ee folder of the
+same repository. It adds single sign on, SCIM, custom roles, SIEM streaming,
 organization wide policy, customer owned runtime clusters, enterprise secret
-managers and billing.`),
+managers and billing.
+`),
 	}
 	cmd.AddCommand(newLicenseStatusCommand(e))
 	cmd.AddCommand(newLicenseInstallCommand(e))

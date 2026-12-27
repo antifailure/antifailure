@@ -176,9 +176,9 @@ query somebody can run again by hand.
 ## They must be read only
 
 ```
-AF-AGT-011 Invariant no-orphan-orders is not read only.
-  Next: Rewrite it as a single SELECT; invariants run inside a read only
-        transaction.
+AF-AGT-011 Data rule no-orphan-orders is not read only.
+  Next: Look under invariants in antifailure.yaml for the rule. Rewrite it as
+        a single SELECT; data rules run inside a read only transaction.
 ```
 
 Enforced rather than trusted. Every statement runs inside a transaction opened
@@ -195,7 +195,7 @@ and a run whose result depends on check order is not a result.
 ## Timeouts
 
 ```
-AF-AGT-010 Invariant no-orphan-orders did not finish within 30s.
+AF-AGT-010 Data rule no-orphan-orders did not finish within 30s.
 ```
 
 Usually a sequential scan on a table that is large even after subsetting. Add

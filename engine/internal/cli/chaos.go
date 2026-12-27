@@ -24,22 +24,23 @@ func newChaosCommand(e *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "chaos",
-		Short: "Break the environment on purpose and check that it recovers",
+		Short: "Break the app copy on purpose and check that it recovers",
 		Long: strings.TrimSpace(`
 Causes the failures listed under chaos in antifailure.yaml, one at a time, and
-reports how the environment recovered. Examples are killing a process, stopping
-or freezing a container, and cutting a container off from the network.
+reports how the app copy recovered. Examples are killing a process, stopping or
+freezing a container, and cutting a container off from the network.
 
-The failures are real, but they only reach containers this environment created.
+The failures are real, but they only reach containers this app copy created.
 The network proxy that blocks outside calls is never a target.
 
-When a failure hits the database, writers keep committing rows during it.
-Afterwards the command checks that every confirmed commit is still there and
-that no unknown row appeared.
+When a failure hits the database, writers keep saving rows during it.
+Afterwards the command checks that every confirmed save is still there and that
+no unknown row appeared.
 
-Anything it could not check is reported as unverified. A failure that changed
+Anything it could not check is reported as not checked. A failure that changed
 nothing is refused. The command exits non-zero when a finding is set to fail
-under policy in antifailure.yaml.`),
+under policy in antifailure.yaml.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, m, err := orchestratorWithManifest(e, branch)
@@ -98,7 +99,7 @@ under policy in antifailure.yaml.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to break (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to break (default: the current branch)")
 	return cmd
 }
 

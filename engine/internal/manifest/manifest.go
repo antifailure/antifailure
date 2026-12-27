@@ -296,6 +296,11 @@ func Parse(data []byte, displayPath, root string) (*schema.Manifest, error) {
 	// Recorded before normalize, which fills defaults in: ChecksOnly reads the
 	// keys the author wrote, not the sections normalization gave values to.
 	m.SetDeclaredKeys(topLevelKeys(&doc))
+	for i, s := range m.Services {
+		if n := nodeAt(&doc, fmt.Sprintf("services[%d].port", i)); n != nil && s.Port > 0 {
+			m.Services[i].PortGuessed = n.LineComment == portNote(s.Port)
+		}
+	}
 
 	normalize(&m, root)
 	if problems := validate(&m, &doc, root); len(problems) > 0 {
@@ -582,7 +587,7 @@ var knownKeys = []string{
 	"version", "name", "services", "database", "datastores", "egress", "personas", "auth", "workflows",
 	"invariants", "insights", "change", "explore", "fidelity",
 	"load", "policy", "runtime", "github", "infrastructure", "stacks", "workspace", "var_files",
-	"path", "kind", "build", "command", "port", "health_path", "health_timeout",
+	"path", "kind", "build", "command", "port", "health_path", "health_timeout", "optional",
 	"env", "replicas", "resources", "schedule", "method", "migrate", "depends_on",
 	"strategy", "dockerfile", "target", "context", "image", "external", "args", "allow_hosts",
 	"required", "sandbox", "value", "from", "scope", "cpu", "memory",
@@ -816,4 +821,18 @@ func topLevelKeys(doc *yaml.Node) []string {
 		keys = append(keys, root.Content[i].Value)
 	}
 	return keys
+}
+
+// Include the number so that editing just the value clears the guess.
+func portNote(port int) string {
+	return fmt.Sprintf("# Starting point. af init guessed port %d.", port)
+}
+
+// MarkPortGuesses puts the note beside the value it describes.
+func MarkPortGuesses(doc *yaml.Node, services []schema.Service) {
+	for i, s := range services {
+		if s.PortGuessed && s.Port > 0 {
+			nodeAt(doc, fmt.Sprintf("services[%d].port", i)).LineComment = portNote(s.Port)
+		}
+	}
 }

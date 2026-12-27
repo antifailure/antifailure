@@ -27,6 +27,15 @@ const notBuiltCause = "not-built-from-the-change"
 func (o *Orchestrator) markNotBuilt(report *TestReport, running []provider.RunningService) {
 	services := o.opts.Manifest.Services
 	images := map[string]string{}
+	missing := map[string]bool{}
+	for _, svc := range running {
+		if svc.State == provider.NotStarted {
+			missing[svc.Name] = true
+		}
+	}
+	if len(missing) > 0 {
+		services = slices.DeleteFunc(slices.Clone(services), func(s schema.Service) bool { return missing[s.Name] })
+	}
 	for _, s := range services {
 		if image, ok := o.publishedImage(s); ok {
 			images[s.Name] = image

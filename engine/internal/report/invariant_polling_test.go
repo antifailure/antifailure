@@ -60,7 +60,7 @@ func TestMarkdown_ANeverHeldInvariantSaysItWasGivenTheTimeoutAndHowOftenItWasRea
 // made, and keeps the statement of which policy key decides whether it counts.
 func TestMarkdown_AnErrorDuringPollingSaysHowManyChecksWereMade(t *testing.T) {
 	md := runWithInvariants(report.Invariant{
-		Name: "jobs-finish", Error: "AF-AGT-010 Invariant jobs-finish did not finish.", Attempts: 4,
+		Name: "jobs-finish", Error: "AF-AGT-010 Data rule jobs-finish did not finish.", Attempts: 4,
 	}).Markdown()
 	require.Contains(t, md, "Invariant `jobs-finish` could not be checked (after 4 checks): AF-AGT-010")
 	require.Contains(t, md, "The policy.unevaluated setting in antifailure.yaml decides whether this fails the check.")

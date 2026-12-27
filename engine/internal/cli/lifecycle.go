@@ -416,17 +416,19 @@ func newUpCommand(e *Env) *cobra.Command {
 	var only []string
 	cmd := &cobra.Command{
 		Use:   "up",
-		Short: "Start an environment for the current branch",
+		Short: "Start an app copy for the current branch",
 		Long: strings.TrimSpace(`
 Starts a temporary copy of your app. It builds your services, makes a database
-from the masked copy (the 'af golden' commands manage it), closes the network
-and starts everything. If it is interrupted, 'af down' cleans up what it made.
+from the safe database copy (the 'af golden' commands manage it), closes the
+network and starts everything. If it is interrupted, 'af down' cleans up what it
+made.
 
-An environment can start with a problem, such as a test user that could not be
+An app copy can start with a problem, such as a test user that could not be
 created. The command still exits 0. The text output prints a Degraded line for
 each problem and the JSON output lists them under degraded, so check there too.
 
-It ends with a table of how long each phase took.`),
+It ends with a table of how long each phase took.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if live && e.Out.Format == FormatJSON {
@@ -494,7 +496,7 @@ It ends with a table of how long each phase took.`),
 				// there panicked and printed a Go stack trace over the error
 				// that had just been diagnosed correctly.
 				if res != nil {
-					renderServices(e, res.Services)
+					renderUpServices(e, res.Services, false)
 					upErr = withDegraded(e, res.Degraded, upErr)
 					// The time is most useful exactly here: a run that failed
 					// in one phase still says how long each earlier phase took.
@@ -518,7 +520,7 @@ It ends with a table of how long each phase took.`),
 			}
 
 			e.Out.Println("")
-			renderServices(e, res.Services)
+			renderUpServices(e, res.Services, true)
 			for _, note := range untestedProviders(m) {
 				e.Out.Note(StyleWarn, note)
 			}
@@ -538,9 +540,9 @@ It ends with a table of how long each phase took.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch to start an environment for (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch to start an app copy for (default: the current branch)")
 	cmd.Flags().BoolVar(&rebuild, "rebuild", false, "Build every image again, even when an identical one exists")
-	cmd.Flags().BoolVar(&fresh, "fresh", false, "Start with a new database and delete this environment's existing one")
+	cmd.Flags().BoolVar(&fresh, "fresh", false, "Start with a new database and delete the one this app copy has now")
 	cmd.Flags().BoolVar(&live, "hud", false,
 		"Show a live dashboard, or one line per event when there is no terminal")
 	cmd.Flags().StringSliceVar(&only, "only", nil,
@@ -700,7 +702,7 @@ func servicesJSON(services []provider.RunningService) []ServiceJSON {
 	out := make([]ServiceJSON, 0, len(services))
 	for _, s := range services {
 		instances := s.Instances
-		if instances < 1 {
+		if instances < 1 && s.State != provider.NotStarted {
 			// A runtime that predates instance counts reports none, and none
 			// is not what it is running.
 			instances = 1
@@ -740,12 +742,34 @@ func appliedSize(s provider.RunningService) string {
 	return ""
 }
 
+// Show the app first, even when a side service failed earlier.
+func renderUpServices(e *Env, services []provider.RunningService, started bool) {
+	for _, svc := range services {
+		if svc.State != provider.NotStarted {
+			renderServices(e, []provider.RunningService{svc})
+		}
+	}
+	for _, svc := range services {
+		if svc.State != provider.NotStarted {
+			continue
+		}
+		if started {
+			e.Out.Printf("  Started without %s: %s\n", svc.Name, svc.Detail)
+		} else {
+			renderServices(e, []provider.RunningService{svc})
+		}
+	}
+}
+
 func renderServices(e *Env, services []provider.RunningService) {
 	if e.Out.Format == FormatJSON || len(services) == 0 {
 		return
 	}
 	for _, s := range services {
 		symbol := SymbolFail
+		if s.State == provider.NotStarted {
+			symbol = SymbolSkip
+		}
 		if s.Ready {
 			symbol = SymbolOK
 		}
@@ -836,14 +860,15 @@ func newDownCommand(e *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "down",
-		Short: "Delete the environment and everything it created",
+		Short: "Delete the app copy and everything it created",
 		Long: strings.TrimSpace(`
-Deletes the containers, networks and database this environment created. Each
-one was written to a cleanup log before it was made, so nothing is missed after
-a crash. To see what is running first, use 'af status'.
+Deletes the containers, networks and database this app copy created. Each one
+was written to a cleanup log before it was made, so nothing is missed after a
+crash. To see what is running first, use 'af status'.
 
 If one thing cannot be deleted, it still tries the rest. It then lists what is
-left and exits 10. Run it again to retry.`),
+left and exits 10. Run it again to retry.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(e, branch, false)
@@ -885,7 +910,7 @@ left and exits 10. Run it again to retry.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to delete (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to delete (default: the current branch)")
 	return cmd
 }
 
@@ -951,7 +976,7 @@ func newStatusCommand(e *Env) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to show (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to show (default: the current branch)")
 	return cmd
 }
 

@@ -291,7 +291,7 @@ func TestAnInvariantThatCouldNotBeCheckedIsNotHeldAgainstTheChange(t *testing.T)
 	run := report.Run{
 		Workflows: []report.Workflow{{Name: "checkout", Verdict: "pass"}},
 		Invariants: []report.Invariant{
-			{Name: "no-orphan-orders", Error: "AF-AGT-010 Invariant no-orphan-orders did not finish within 30s."},
+			{Name: "no-orphan-orders", Error: "AF-AGT-010 Data rule no-orphan-orders did not finish within 30s."},
 		},
 	}
 	require.Equal(t, "blocked", run.Verdict(), "an invariant that could not be checked blocks the run; it never reads as a pass")

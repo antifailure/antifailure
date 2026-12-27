@@ -17,14 +17,14 @@ wants to open one, scheduling across a queue, quotas, and history.
 ```
 AF-CP-001 The Antifailure control plane at https://cp.example.com could not
 be reached.
-  Next: To work without it, run af logout or unset AF_CONTROL_PLANE_URL.
+  Next: To work without it, run 'af logout' or unset AF_CONTROL_PLANE_URL.
   Antifailure still runs locally.
 ```
 
 ```
 AF-CPL-003 The Antifailure control plane could not be reached: dial tcp: i/o
 timeout
-  Next: Check AF_CONTROL_PLANE_URL and your network. Environments keep working.
+  Next: Check AF_CONTROL_PLANE_URL and your network. App copies keep working.
   Events are held and sent when the control plane returns.
 ```
 
@@ -262,7 +262,7 @@ the question it is usually asked is whether the token that stopped working is
 the one you revoked.
 
 ```
-AF-CPL-001 No token for the Antifailure control plane is configured.
+AF-CPL-001 No token for the Antifailure control plane is set.
   Next: Run 'af login' then 'af token create ci', and set
   AF_CONTROL_PLANE_TOKEN to what it prints. Everything except this command
   works without one.
@@ -278,7 +278,7 @@ AF-CP-002 The Antifailure control plane rejected this machine's token.
 ## Reading an environment
 
 ```
-AF-CPL-002 The Antifailure control plane has no environment called
+AF-CPL-002 The Antifailure control plane has no app copy called
 env-pr-41.
   Next: Check the name with 'af env list'. If it is right, check that the
   machine that created it was sending events to this control plane.

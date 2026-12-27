@@ -147,8 +147,16 @@ func (r *Runtime) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, 
 		}
 	}
 
+	missing := map[string]bool{}
 	for _, s := range order {
-		running, err := r.startService(ctx, spec, s, namespace, proxyIP, journal, progress)
+		for _, dep := range s.DependsOn {
+			if missing[dep] {
+				s.SkipReason = "needs " + dep + ", which did not start"
+				break
+			}
+		}
+		running, err := r.startOrSkip(ctx, spec, s, namespace, proxyIP, journal, progress)
+		missing[s.Name] = running.State == provider.NotStarted
 		env.Services = append(env.Services, running)
 		if err != nil {
 			// Returned with what came up so far, not with nothing. What
@@ -435,6 +443,27 @@ func (r *Runtime) createOrReplaceSecret(ctx context.Context, namespace string, s
 		return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", r.rest.Host)
 	}
 	return nil
+}
+
+// A failed deployment would keep restarting its pods. Only remove a
+// deployment we own, even when its name matches a failed build.
+func (r *Runtime) startOrSkip(ctx context.Context, spec provider.EnvSpec, s provider.ServiceSpec, namespace, proxyIP string, journal func(string, string) error, progress func(string)) (provider.RunningService, error) {
+	if s.SkipReason == "" {
+		running, err := r.startService(ctx, spec, s, namespace, proxyIP, journal, progress)
+		if err == nil || !s.Optional || ctx.Err() != nil {
+			return running, err
+		}
+		s.SkipReason = err.Error()
+	}
+	deployments := r.cli.AppsV1().Deployments(namespace)
+	d, err := deployments.Get(ctx, s.Name, metav1.GetOptions{})
+	if err == nil && ownedConfiguration(d.Labels, spec.EnvID) && d.Labels[LabelService] == s.Name {
+		err = deployments.Delete(ctx, s.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &d.UID}})
+	}
+	if err != nil && !apierrors.IsNotFound(err) {
+		return provider.RunningService{}, err
+	}
+	return s.Skipped(s.SkipReason), nil
 }
 
 // startService runs a service's migration, then the service.
