@@ -1,10 +1,13 @@
 package modelcall
 
 import (
+	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -28,13 +31,67 @@ var others = map[string]string{
 // asksAModel finds what each call to a provider needs, in the texts of the code.
 var asksAModel = regexp.MustCompile(`(?i)x-api-key|/v1/messages|chat/completions|anthropic-version|^max_tokens$|api\.anthropic\.com|api\.openai\.com`)
 
+// editioncheck is the name under which tools/editioncheck keeps ee while it runs
+// the community build. Nothing else makes that folder.
+const editioncheck = ".ee-hidden-by-editioncheck"
+
+// trees are the folders with code that ships. The community build has no ee, and
+// only editioncheck makes one here. An ee that is gone for any other reason would
+// pass as clean without having been read, so that is an error.
+func trees(root string) ([]string, error) {
+	info, err := os.Stat(filepath.Join(root, "ee"))
+	if err == nil {
+		if !info.IsDir() {
+			return nil, fmt.Errorf("%s is not a folder", filepath.Join(root, "ee"))
+		}
+		return []string{"engine", "ee"}, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	if away, awayErr := os.Stat(filepath.Join(root, editioncheck)); awayErr != nil || !away.IsDir() {
+		return nil, fmt.Errorf("ee is missing and tools/editioncheck did not take it away, so its code would not be read: %w", err)
+	}
+	return []string{"engine"}, nil
+}
+
+func TestAMissingEnterpriseFolderIsOnlyFineInTheCommunityBuild(t *testing.T) {
+	t.Parallel()
+	folder := func(names ...string) string {
+		root := t.TempDir()
+		for _, n := range names {
+			require.NoError(t, os.Mkdir(filepath.Join(root, n), 0o755))
+		}
+		return root
+	}
+	got, err := trees(folder("engine", "ee"))
+	require.NoError(t, err)
+	require.Equal(t, []string{"engine", "ee"}, got)
+
+	got, err = trees(folder("engine", editioncheck))
+	require.NoError(t, err)
+	require.Equal(t, []string{"engine"}, got)
+
+	_, err = trees(folder("engine"))
+	require.ErrorContains(t, err, "ee is missing")
+	_, err = trees(folder("engine", "enterprise"))
+	require.ErrorContains(t, err, "ee is missing")
+
+	root := folder("engine")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "ee"), nil, 0o600))
+	_, err = trees(root)
+	require.ErrorContains(t, err, "is not a folder")
+}
+
 // A second client would be a second way out, past every guard here. So a new one
 // has to be named above, with a reason somebody reads.
 func TestNothingElseCallsAModel(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join("..", "..", "..")
-	used, read := map[string]bool{}, 0
-	for _, top := range []string{"engine", "ee"} {
+	used, read := map[string]bool{}, map[string]int{}
+	tops, err := trees(root)
+	require.NoError(t, err)
+	for _, top := range tops {
 		require.NoError(t, filepath.WalkDir(filepath.Join(root, top), func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -53,7 +110,7 @@ func TestNothingElseCallsAModel(t *testing.T) {
 			}
 			file, err := parser.ParseFile(token.NewFileSet(), p, nil, 0)
 			require.NoError(t, err)
-			read++
+			read[top]++
 			ast.Inspect(file, func(n ast.Node) bool {
 				lit, ok := n.(*ast.BasicLit)
 				if !ok || lit.Kind != token.STRING || !asksAModel.MatchString(strings.Trim(lit.Value, "\"`")) {
@@ -68,7 +125,12 @@ func TestNothingElseCallsAModel(t *testing.T) {
 			return nil
 		}))
 	}
-	require.Greater(t, read, 500, "the code was not found, so nothing was checked")
+	require.Greater(t, read["engine"], 500, "the code was not found, so nothing was checked")
+	if len(tops) == 1 {
+		t.Log("the community build has no ee, so only engine was read")
+	} else {
+		require.Greater(t, read["ee"], 20, "the code in ee was not found, so it was not checked")
+	}
 	for f := range others {
 		require.True(t, used[f], "%s no longer asks a model, so take it off the list", f)
 	}
