@@ -96,7 +96,7 @@ func (b *DockerBuilder) attemptBuildx(
 		return log, buildErr, err
 	}
 	if req.Progress != nil {
-		req.Progress(cacheNotUsedNotice)
+		req.notice(cacheNotUsedNotice)
 	}
 	// The builder is kept: only the cache is dropped, so the retry still runs
 	// on the builder the operator chose.

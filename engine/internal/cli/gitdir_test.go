@@ -18,6 +18,7 @@ import (
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/projectgit/plantedrepo"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
 
 // countedDocker is a Docker that fails every request and counts them.
@@ -106,6 +107,12 @@ func TestGitDir_StartNamesItAsTheNextThingToFix(t *testing.T) {
 	m, _, _ := manifestState(e)
 	probe := startProbe{environments: func(context.Context, *Env) ([]environment, error) {
 		return []environment{{ID: env.EnvID("shop", "default"), Running: 1}}, nil
+	}, status: func(context.Context, *Env) (*env.Result, error) {
+		res := &env.Result{}
+		for _, s := range m.Services {
+			res.Services = append(res.Services, provider.RunningService{Name: s.Name, State: "running"})
+		}
+		return res, nil
 	}}
 	require.Equal(t, StageDone, environmentState(t.Context(), e, m, probe).state, "without GIT_DIR, as before")
 

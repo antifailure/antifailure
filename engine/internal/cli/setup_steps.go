@@ -76,8 +76,10 @@ type setupDeps struct {
 	maskPlan func(ctx context.Context) ([]maskingUndecided, error)
 	golden   func(ctx context.Context) (*goldenSummary, error)
 	up       func(ctx context.Context) (*upSummary, error)
-	test     func(ctx context.Context) (*env.TestReport, error)
-	down     func(ctx context.Context) error
+	// status is what af status answers about the branch being set up.
+	status func(ctx context.Context) (*env.Result, error)
+	test   func(ctx context.Context) (*env.TestReport, error)
+	down   func(ctx context.Context) error
 	// prompt reads one visible line; promptHidden reads one line without echo.
 	prompt       func(label string) (string, error)
 	promptHidden func(label string) (string, error)
@@ -206,6 +208,13 @@ func realSetupDeps(e *Env, branch string) setupDeps {
 				return nil, err
 			}
 			return &upSummary{Untested: untestedProviders(m), EnvID: res.EnvID, URL: res.URL, Services: len(res.Services), Personas: res.Personas}, nil
+		},
+		status: func(ctx context.Context) (*env.Result, error) {
+			o, err := orch()
+			if err != nil {
+				return nil, err
+			}
+			return o.Status(ctx)
 		},
 		test: func(ctx context.Context) (*env.TestReport, error) {
 			o, err := orch()
@@ -833,10 +842,20 @@ func (r *setupRun) golden(ctx context.Context) (setupOutcome, error) {
 		g.Version, g.Rows, g.Tables, g.Duration.Round(time.Second))}, nil
 }
 
-// environment brings the environment up unless it is already running.
+// environment brings the environment up unless every service already runs.
+//
+// It asks what af status asks, about the branch being set up. The observation
+// made before the first step is about the checked out branch and is minutes old
+// by now. When there is no answer it brings the environment up, which is safe to
+// repeat.
 func (r *setupRun) environment(ctx context.Context) (setupOutcome, error) {
-	if s := r.stage("an environment"); s.state == StageDone {
-		return setupOutcome{state: stepDone, detail: s.detail}, nil
+	if m := r.loadManifest(); m != nil {
+		if res, err := r.deps.status(ctx); err == nil {
+			if detail, up := servicesUp(m, res); up {
+				r.alreadyUp = detail
+				return setupOutcome{state: stepDone, detail: detail}, nil
+			}
+		}
 	}
 	up, err := r.deps.up(ctx)
 	if err != nil {

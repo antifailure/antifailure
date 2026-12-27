@@ -74,7 +74,10 @@ type fakeProber struct {
 	stat         func(string) (os.FileInfo, error)
 	hostShellErr error
 	privateErr   error
+	buildxErr    error
 }
+
+func (f fakeProber) DockerBuildx(context.Context) error { return f.buildxErr }
 
 func (f fakeProber) LookPath(name string) (string, error) {
 	if p, ok := f.lookPath[name]; ok {
@@ -153,6 +156,7 @@ func startProbeFor(t *testing.T, home string) startProbe {
 			dockerVersion: "28.5.1", dockerOS: "linux", dockerAPI: "1.51",
 		},
 		environments: func(context.Context, *Env) ([]environment, error) { return nil, nil },
+		status:       func(context.Context, *Env) (*env.Result, error) { return &env.Result{}, nil },
 		home:         func() (string, error) { return home, nil },
 		// A daemon that answers and holds no goldens, so the rung is answered
 		// rather than declined. The tests about the pool hand this their own

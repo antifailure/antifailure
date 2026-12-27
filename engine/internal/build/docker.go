@@ -65,6 +65,21 @@ type Request struct {
 	EnvID string
 	// Progress receives build output a line at a time, already redacted.
 	Progress func(line string)
+	// Notice receives what the builder decided, such as a fall back to another
+	// builder. It is separate from Progress because the terminal hides build
+	// output unless verbose was asked for, and a fall back that only verbose
+	// shows is a silent one. Nil sends it to Progress.
+	Notice func(line string)
+}
+
+// notice says what the builder decided to whoever is listening.
+func (r Request) notice(line string) {
+	switch {
+	case r.Notice != nil:
+		r.Notice(line)
+	case r.Progress != nil:
+		r.Progress(line)
+	}
 }
 
 // Result is what a build produced.
@@ -295,9 +310,7 @@ func (b *DockerBuilder) Build(ctx context.Context, req Request) (Result, error) 
 		if ctx.Err() != nil {
 			return res, b.startFailure(ctx.Err(), req)
 		}
-		if req.Progress != nil {
-			req.Progress(cacheNotUsedNotice)
-		}
+		req.notice(cacheNotUsedNotice)
 	}
 
 	log, buildErr, err := b.attempt(ctx, req, opts, extra, b.buildKit)
@@ -323,9 +336,7 @@ func (b *DockerBuilder) Build(ctx context.Context, req Request) (Result, error) 
 		if ctx.Err() != nil {
 			return res, b.startFailure(ctx.Err(), req)
 		}
-		if req.Progress != nil {
-			req.Progress(sessionFallbackNotice)
-		}
+		req.notice(sessionFallbackNotice)
 		log, buildErr, err = b.attempt(ctx, req, opts, extra, false)
 	}
 	if err != nil {
@@ -529,6 +540,8 @@ func (b *DockerBuilder) attempt(
 	opts.Version = dockerbuild.BuilderV1
 	if buildKit {
 		opts.Version = dockerbuild.BuilderBuildKit
+	} else {
+		opts.BuildArgs = b.platformArgs(ctx, opts.BuildArgs)
 	}
 
 	resp, err := b.cli.ImageBuild(ctx, req.Context.tarWith(extra), opts)
@@ -548,8 +561,36 @@ func (b *DockerBuilder) attempt(
 	return log, buildErr, nil
 }
 
-const sessionFallbackNotice = "this daemon will not run BuildKit for a client with no session, " +
-	"so the build is being repeated on the legacy builder"
+const sessionFallbackNotice = "Docker Buildx is not installed or did not work, so this build uses " +
+	"Docker's old builder. It is slower and cannot run some Dockerfiles. Install the Docker Buildx plugin to fix it"
+
+// platformArgs adds the platform arguments that BuildKit sets by itself and the
+// old builder leaves empty.
+//
+// A Dockerfile that downloads supercronic-linux-$TARGETARCH asked for
+// supercronic-linux- on a machine with no Buildx, and failed on an address with
+// a missing part. An argument the project set wins. A daemon that will not say
+// what it runs on leaves the arguments as they were.
+func (b *DockerBuilder) platformArgs(ctx context.Context, set map[string]*string) map[string]*string {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	v, err := b.cli.ServerVersion(ctx, client.ServerVersionOptions{})
+	if err != nil || v.Os == "" || v.Arch == "" {
+		return set
+	}
+	out := map[string]*string{}
+	for _, side := range []string{"TARGET", "BUILD"} {
+		for name, value := range map[string]string{
+			"OS": v.Os, "ARCH": v.Arch, "PLATFORM": v.Os + "/" + v.Arch,
+		} {
+			out[side+name] = &value
+		}
+	}
+	for name, value := range set {
+		out[name] = value
+	}
+	return out
+}
 
 // needsSession reports whether a build failed because BuildKit wanted a
 // session that this client never opened.

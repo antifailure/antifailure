@@ -178,6 +178,8 @@ type startProbe struct {
 	// is not injectable, so a test can hand this any images it likes and the
 	// rung still has to refuse the ones af up would refuse.
 	goldens func(context.Context, *Env, *schema.Manifest) ([]provider.GoldenVersion, error)
+	// status asks what af status asks about this branch.
+	status func(context.Context, *Env) (*env.Result, error)
 }
 
 func systemStartProbe(e *Env) startProbe {
@@ -186,6 +188,13 @@ func systemStartProbe(e *Env) startProbe {
 		environments: listEnvironments,
 		home:         os.UserHomeDir,
 		goldens:      dockerGoldens,
+		status: func(ctx context.Context, e *Env) (*env.Result, error) {
+			o, err := orchestrator(e, "", false)
+			if err != nil {
+				return nil, err
+			}
+			return o.Status(ctx)
+		},
 	}
 }
 
@@ -920,6 +929,35 @@ func goldenState(e *Env, m *schema.Manifest, root string, g goldenFinding) stage
 	return s
 }
 
+// servicesUp says how many of the project's services are up, and whether nothing
+// is missing. res is the answer af status prints.
+//
+// It asks env.StartedServices, so a service that af up starts nothing for is not
+// waited for. Two more are in order without running: one on a schedule, which has
+// ended between two runs, and an optional one that did not start. Counting any of
+// them as missing would ask for af up again after every af up.
+func servicesUp(m *schema.Manifest, res *env.Result) (string, bool) {
+	found := map[string]provider.RunningService{}
+	for _, s := range res.Services {
+		found[s.Name] = s
+	}
+	up, wanted := 0, 0
+	for _, s := range env.StartedServices(m) {
+		is, there := found[s.Name]
+		if s.Optional && is.State == provider.NotStarted {
+			continue
+		}
+		wanted++
+		if there && (s.Kind == schema.ServiceCron || strings.EqualFold(is.State, "running")) {
+			up++
+		}
+	}
+	if up == wanted {
+		return fmt.Sprintf("%s, %s running", res.EnvID, plural(up, "service", "services")), true
+	}
+	return fmt.Sprintf("%s, %d of %s running", res.EnvID, up, plural(wanted, "service", "services")), false
+}
+
 // environmentState asks the runtime what is standing, which needs no lock.
 func environmentState(ctx context.Context, e *Env, m *schema.Manifest, p startProbe) stage {
 	if m == nil {
@@ -944,11 +982,25 @@ func environmentState(ctx context.Context, e *Env, m *schema.Manifest, p startPr
 		if found.ID != want {
 			continue
 		}
+		// The inventory counts every container of the environment, and the
+		// network proxy is one. An af up that stopped before its first service
+		// leaves the proxy running, and this said "1 service running" while af
+		// status said that none was. So it asks what af status asks.
 		if found.Running > 0 {
-			s.state = StageDone
-			s.detail = fmt.Sprintf("%s, %s running", found.ID,
-				plural(found.Running, "service", "services"))
-			s.command = ""
+			res, statusErr := p.status(ctx, e)
+			if statusErr != nil {
+				s.state, s.why = StageUnchecked, "the runtime did not answer: "+statusErr.Error()
+				s.detail, s.command = "not checked", ""
+				return s
+			}
+			detail, up := servicesUp(m, res)
+			s.detail = detail
+			if up {
+				s.state, s.command = StageDone, ""
+				return s
+			}
+			s.state = StagePending
+			s.prose = "Part of this app copy is not running. af up starts what is missing."
 			return s
 		}
 		// Held and not running is its own state, and the two have different

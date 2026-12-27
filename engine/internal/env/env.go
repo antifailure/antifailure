@@ -3416,6 +3416,49 @@ func (o *Orchestrator) say(lines ...string) {
 	}
 }
 
+// notStartedWhy says why af up starts nothing for a service. Empty means that it
+// starts one.
+type notStartedWhy string
+
+const (
+	// scheduledRoute is a platform cron. It is a route of a web service and has no
+	// process of its own. It used to be built and started as a second copy of that
+	// service which nothing ever called, so the environment reported the scheduled
+	// part of the pipeline ready while it was untested.
+	scheduledRoute notStartedWhy = "a scheduled route"
+	// providedStore is a service the environment provides as a datastore. That is
+	// how the store used to be declared, before a datastore could be, and the two
+	// mean the same thing: an image of ClickHouse with nothing in it, versus a
+	// masked copy of production's events. Building it as well would spend a pull and
+	// a container to start the empty one beside the full one, under the same name.
+	providedStore notStartedWhy = "a datastore"
+)
+
+// notStarted is the one place that decides which services af up leaves out.
+// provided holds the names of the datastores the environment provides.
+func notStarted(svc schema.Service, provided []string) notStartedWhy {
+	switch {
+	case svc.IsHTTPCron():
+		return scheduledRoute
+	case slices.Contains(provided, svc.Name):
+		return providedStore
+	}
+	return ""
+}
+
+// StartedServices lists the services af up starts a container for, so that nobody
+// waits for one that is never made.
+func StartedServices(m *schema.Manifest) []schema.Service {
+	provided := goldenDatastoreNames(m)
+	var out []schema.Service
+	for _, svc := range m.Services {
+		if notStarted(svc, provided) == "" {
+			out = append(out, svc)
+		}
+	}
+	return out
+}
+
 // buildServices builds an image for every service in the manifest.
 //
 // The skip decisions come first, one service at a time in manifest order, so
@@ -3438,30 +3481,14 @@ func (o *Orchestrator) buildServices(
 		return nil, 0, 0, err
 	}
 
-	// A service the environment provides as a datastore is not built and not
-	// started, and the line says so on every run. It is how the store used to
-	// be declared, before a datastore could be, and the two mean the same
-	// thing: an image of ClickHouse with nothing in it, versus a masked copy
-	// of production's events. Building it as well would spend a pull and a
-	// container to start the empty one beside the full one, under the same
-	// name.
-	byDatastore := map[string]bool{}
-	for _, name := range provided {
-		byDatastore[name] = true
-	}
-
 	var todo []schema.Service
 	for _, svc := range o.opts.Manifest.Services {
-		if svc.IsHTTPCron() {
-			// A platform cron is a route of a web service and has no process of
-			// its own. It used to be built and started as a second copy of that
-			// service which nothing ever called, so the environment reported
-			// the scheduled part of the pipeline ready while it was untested.
+		switch notStarted(svc, provided) {
+		case scheduledRoute:
 			o.progress(fmt.Sprintf("%s is a scheduled route, not a process, so nothing is started for it: "+
 				"fire it with af cron run %s", svc.Name, svc.Name))
 			continue
-		}
-		if byDatastore[svc.Name] {
+		case providedStore:
 			o.progress(fmt.Sprintf(
 				"the app copy provides %s as a datastore, holding a masked copy of "+
 					"production, so the service declaring it is not started and %s still "+
@@ -3858,6 +3885,7 @@ func (o *Orchestrator) buildOneFrom(
 			o.say(svc.Name + ": " + line)
 		}
 	}
+	req.Notice = func(line string) { o.say(svc.Name + ": " + line) }
 	if svc.Build != nil {
 		req.Target = svc.Build.Target
 		req.Args = svc.Build.Args

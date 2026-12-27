@@ -151,9 +151,11 @@ type setupRun struct {
 	maskWritten *maskingWritten
 	goldenInfo  *goldenSummary
 	upInfo      *upSummary
-	report      *env.TestReport
-	downed      bool
-	exit        aferrors.ExitCode
+	// alreadyUp describes an environment this run found whole and left alone.
+	alreadyUp string
+	report    *env.TestReport
+	downed    bool
+	exit      aferrors.ExitCode
 }
 
 // setupStepRecord is one finished step, for the summary and the JSON document.
@@ -371,7 +373,10 @@ func (r *setupRun) nextCommand(code aferrors.ExitCode, err error) (string, strin
 	switch {
 	case r.downed:
 		return "The app copy is removed. Start it again with", "af up"
-	case err != nil || len(r.needs) > 0:
+	case err != nil && len(r.needs) == 0:
+		// The error is printed under this screen, with what to do about it.
+		return "Fix the error below, then run this again. It continues where it stopped", "af setup"
+	case len(r.needs) > 0:
 		return "Fix the item above, then run this again. It continues where it stopped", "af setup"
 	case code == aferrors.ExitTestFailure:
 		return "To see the failed task's trace and the steps to repeat it, run", "af test"

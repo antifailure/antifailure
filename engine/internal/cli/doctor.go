@@ -82,6 +82,8 @@ type Prober interface {
 	// DockerContextHost returns the endpoint the docker command's current
 	// context names, or an error when it could not be read.
 	DockerContextHost(ctx context.Context) (string, error)
+	// DockerBuildx is nil when the docker command has the Buildx plugin.
+	DockerBuildx(ctx context.Context) error
 	// DialTimeout attempts a TCP connection.
 	DialTimeout(network, address string, timeout time.Duration) error
 	// LookupHost resolves a name.
@@ -159,6 +161,13 @@ func (p systemProber) DockerEnginePing(ctx context.Context) (string, error) {
 	}
 	defer func() { _ = cli.Close() }()
 	return cli.DaemonHost(), dockerutil.Alive(ctx, cli, 10*time.Second)
+}
+
+// DockerBuildx asks the command that a build runs.
+func (p systemProber) DockerBuildx(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "docker", "buildx", "version").Run()
 }
 
 func (p systemProber) DockerContextHost(ctx context.Context) (string, error) {
@@ -370,6 +379,7 @@ var doctorChecks = []doctorCheck{
 	checkProjectManifest,
 	checkDatabaseSource,
 	checkDocker,
+	checkDockerBuilder,
 	checkDockerPlatform,
 	checkDiskSpace,
 	checkStateDirectory,
@@ -585,6 +595,30 @@ func checkDocker(ctx context.Context, _ *Env, p Prober) CheckResult {
 	r.Status = CheckPass
 	r.Detail = fmt.Sprintf("version %s, %s containers", version, osType)
 	r.Remediation = dockerStartHint()
+	return r
+}
+
+// checkDockerBuilder says when builds will use Docker's old builder.
+//
+// Ubuntu's docker.io package comes without the Buildx plugin. On a plain Linux
+// daemon a build then falls back to the old builder, and nothing on the machine
+// said so before the build failed.
+func checkDockerBuilder(ctx context.Context, _ *Env, p Prober) CheckResult {
+	r := CheckResult{Name: "Docker builder"}
+	if _, err := p.LookPath("docker"); err != nil {
+		r.Status = CheckSkip
+		r.Detail = "not checked, because the docker command is not on the path"
+		return r
+	}
+	if err := p.DockerBuildx(ctx); err != nil {
+		r.Status = CheckWarn
+		r.Detail = "the Docker Buildx plugin is not installed, so a build can end up on Docker's old builder, which is slower and cannot run some Dockerfiles"
+		r.Remediation = "Install the Docker Buildx plugin. On Ubuntu with the docker.io package, run 'sudo apt-get install docker-buildx'."
+		return r
+	}
+	r.Status = CheckPass
+	r.Detail = "Docker Buildx is installed"
+	r.Remediation = "No action needed."
 	return r
 }
 
