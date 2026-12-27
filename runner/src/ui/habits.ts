@@ -264,7 +264,7 @@ export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewpor
   for (const f of about.forms.slice(0, 3)) {
     // Saved means it is there tomorrow.
     if (f.keeps && !f.secret) attempt('that what was saved stays saved', async () => {
-      const lost = await at(async ({ pw }) => {
+      const once = () => at(async ({ pw }) => {
         const form = pw.locator('form').nth(f.i); const boxes = form.locator('input[type=checkbox], select, input[type=text], input[type=tel], input[type=email], input[type=url], input[type=number], input:not([type]), textarea, input[type=radio]').filter({ visible: true });
         const read = () => boxes.evaluateAll((all) => all.map((e) => { const x = e as HTMLInputElement; return { name: (x.labels?.[0]?.textContent ?? x.name).replace(/\s+/g, ' ').trim().slice(0, 60), v: /^(?:checkbox|radio)$/.test(x.type) ? String(x.checked) : x.value, type: x.type }; }));
         const was = await read(); if (was.length === 0 || was.length > 30) return undefined;
@@ -276,6 +276,9 @@ export async function habits(o: UseRun & { readonly phone?: OpenOptions['viewpor
         await pw.goto(url, { waitUntil: 'load' }); await settle(pw); const now = await read(); if (now.length !== sent.length) return undefined;
         const back = now.filter((n, i) => n.v !== sent[i]!.v && n.v === was[i]!.v && sent[i]!.v !== was[i]!.v); return back.length > 0 ? { names: back.map((b) => b.name), said: said.split('\n').find(saysSuccess) ?? said } : undefined;
       });
+      // Another check with the same account may save the old values in between. That does
+      // not happen every time, and a form that loses what it was given does.
+      let lost = await once(); for (let more = 2; lost && more > 0; more--) lost = await once();
       if (lost) add('not_kept', lost.names[0]!, `The page says "${lost.said.slice(0, 60)}", and when it is opened again ${lost.names.slice(0, 3).map((n) => `"${n}"`).join(', ')} ${lost.names.length === 1 ? 'is' : 'are'} back as before.`, 'Save what was sent. A box that is not ticked is left out of a form, and missing has to mean no.', { fields: lost.names.length });
     });
 

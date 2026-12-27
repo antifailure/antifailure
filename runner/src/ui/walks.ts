@@ -204,7 +204,7 @@ export async function takeWalks(o: WalkRun): Promise<WalkReport> {
       // A control that is gone, or that the page has switched off, is the page
       // answering what was done before. Only one that is there and cannot be used
       // is broken.
-      const answered = failed !== undefined && !(await controls(p.pw).catch(() => [])).some((c) => c.name === last.action.name) && !saysFailure(text) && text.trim() !== '';
+      const answered = failed !== undefined && !(await controls(p.pw).catch(() => [])).some((c) => c.name === last.action.name) && !says && text.trim() !== '';
       // The map can have looked before a slow page had changed, and then it says that a
       // link leads nowhere. A link that arrives at its own address has worked. One that
       // the map saw pass on to another page and that stays on its own has not.

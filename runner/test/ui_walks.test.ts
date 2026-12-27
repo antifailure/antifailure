@@ -69,6 +69,30 @@ before(async () => {
 });
 after(async () => { await answerWithin('closing the browser', 60_000, browser.close()); server.closeAllConnections(); server.close(); });
 
+// Everybody walks with the same account. Once one of them has turned the timer on, the
+// button is gone for the rest, on a page that also lists a run that failed last week.
+test('a button that did its work earlier is not broken because the page lists an old failure', LONG, async () => {
+  const run = async (breaks: boolean) => {
+    let on = false;
+    const app = createServer((q, r) => {
+      if (q.url === '/api/on') { on = true; r.end('{}'); return; }
+      const late = `<script>setTimeout(()=>{o.textContent='Something went wrong.'},700)</script>`;
+      r.writeHead(200, { 'content-type': 'text/html' });
+      r.end(`<!doctype html><html lang="en"><body>${q.url === '/alerts' ? `<h1>Alerts</h1><p>Monday: the run failed.</p><p id="o"></p>${on ? `<button>Turn off</button>${breaks ? late : ''}` : `<button onclick="fetch('/api/on').then(()=>location.reload())">Turn on</button>`}` : '<h1>Home</h1><a href="/alerts">Alerts</a>'}</body></html>`);
+    });
+    await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok));
+    try {
+      const map = await mapFlows({ open, starts: [`http://127.0.0.1:${(app.address() as { port: number }).port}/`], seed: 's' });
+      const t = map.transitions.find((x) => x.action.name === 'Turn on')!; assert.ok(on && t?.to, 'the control: the map turned it on');
+      const r = await takeWalks({ open, map: { ...map, transitions: [t] }, changed: ['/alerts'], seed: 's', known: new Set(), maxMs: 60_000, maxWalks: 1 });
+      assert.equal(r.walks, 1, 'the control: the walk was taken');
+      return r.observations.map((f) => `${f.kind} ${f.control ?? ''}`);
+    } finally { app.closeAllConnections(); app.close(); }
+  };
+  assert.deepEqual(await run(false), []);
+  assert.deepEqual(await run(true), ['breaks_after Turn on'], 'a failure that is new is still one');
+});
+
 test('a change that works and breaks something three steps away', LONG, async () => {
   const run = async (base: string) => {
     const map = await mapFlows({ open, starts: [`${url}${base}/`], seed: 's' });

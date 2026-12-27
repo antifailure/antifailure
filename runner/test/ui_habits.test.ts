@@ -50,5 +50,9 @@ describe('each is found, and its healthy neighbour is not', { concurrency: 4 }, 
     const page = '<h1>Settings</h1><form id="f"><label>Phone <input type="tel" name="p" id="p"></label><button>Save</button></form><p id="o"></p><script>fetch("/api/get").then(r=>r.json()).then(r=>{p.value=r.p;p.defaultValue=r.p});f.onsubmit=e=>{e.preventDefault();fetch("/api/save",{method:"POST",body:p.value}).then(()=>o.textContent="Changes saved.")}</script>';
     const kept = (path: string, _: string, said: string) => JSON.stringify(path === '/api/get' ? { p: /555 014\d/.exec(said)?.[0] ?? '555 0142' } : {});
     assert.deepEqual([await on(habits, page, () => '{"p":"555 0142"}'), await on(habits, page, kept)], [['not_kept'], []]);
+    // Ten checks share an account, and one of them saved the old number right after this one.
+    let first = true; let disturbed = 0;
+    const shared = (path: string, method: string, said: string) => { const saved = JSON.parse(kept(path, method, said)) as { p?: string }; if (first && saved.p && saved.p !== '555 0142') { first = false; disturbed++; return '{"p":"555 0142"}'; } return JSON.stringify(saved); };
+    assert.deepEqual(await on(habits, page, shared), []); assert.equal(disturbed, 1, 'the control: the old number came back once');
   });
 });
