@@ -20,8 +20,8 @@ const workflow = (expect: string) => [{ name: 'w', description: 'Press continue.
 const job = (baseURL: string, expect: string) =>
   ({ baseURL, artifacts: mkdtempSync(join(tmpdir(), 'af-moment-')), workflows: workflow(expect), personas: [], attempts: 1 });
 
-// The video began somewhere inside the call that opened the page, so a named second is
-// early by up to that long. On a busy machine it is, and the press comes just after it.
+// The video began somewhere inside the call that opened the page, so a named second can
+// be early by up to that long.
 const EARLY = FILM_START_MS / 1_000;
 
 /** lateHost is a browser whose pages are handed over some time after their video began. */
@@ -43,23 +43,29 @@ async function named(go: () => ReturnType<typeof run>): Promise<Awaited<ReturnTy
   return assert.fail('no second was named in three runs');
 }
 
-/** coloursAt is the colour of the page in the video at each second. */
+/** coloursAt is the colour of the page in the video at each second, or at its last
+ *  picture when the video ends before that. A read past the end can come back without a
+ *  picture, and then the one before it, or black, is still there. Past the end by more
+ *  than EARLY is a second that was named outside the video. */
 async function coloursAt(video: string, seconds: number[]): Promise<string[]> {
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
-    return await page.evaluate(async ({ src, seconds }) => {
+    return await page.evaluate(async ({ src, seconds, early }) => {
       const v = document.createElement('video'); v.muted = true; v.src = src;
       await new Promise((ok, no) => { v.onloadeddata = ok; v.onerror = no; });
+      await new Promise((ok) => { v.onseeked = ok; v.currentTime = 1e6; });
+      const end = v.currentTime;
       const c = document.createElement('canvas'); c.width = c.height = 1; const x = c.getContext('2d')!; const out: string[] = [];
       for (const s of seconds) {
-        await new Promise((ok) => { v.onseeked = ok; v.currentTime = s; });
+        if (s > end + early) throw new Error(`second ${s - early} was named, and the video ends at ${end}`);
+        await new Promise((ok) => { v.onseeked = ok; v.currentTime = Math.min(s, end - 0.05); });
         x.drawImage(v, v.videoWidth / 2, v.videoHeight / 2, 1, 1, 0, 0, 1, 1);
         // A video keeps colours roughly, so each part counts as on or off.
         out.push([...x.getImageData(0, 0, 1, 1).data].slice(0, 3).map((part) => (part > 128 ? 'f' : '0')).join(''));
       }
       return out;
-    }, { src: `data:video/webm;base64,${readFileSync(video).toString('base64')}`, seconds });
+    }, { src: `data:video/webm;base64,${readFileSync(video).toString('base64')}`, seconds, early: EARLY });
   } finally { await browser.close(); }
 }
 
