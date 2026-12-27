@@ -1227,6 +1227,14 @@ func TestCheckedParts_EveryLineOfTheHelpIsAStepThatRuns(t *testing.T) {
 		require.Contains(t, checkedList(), "- "+p.says)
 		require.False(t, p.ran(nil, nil), "%q has to be able to say no", p.says)
 	}
+	// The other direction. Six of the seven security checks once ran without a line,
+	// so a reader who asked about injection was told that nothing checks it.
+	for _, name := range families {
+		others := slices.DeleteFunc(slices.Clone(families), func(f string) bool { return f == name })
+		require.True(t, slices.ContainsFunc(checkedParts, func(p checkedPart) bool {
+			return p.ran(steps, families) && !p.ran(steps, others)
+		}), "the check runs %s and no line of the help says so", name)
+	}
 }
 
 func TestSavedInvariantEvidence(t *testing.T) {

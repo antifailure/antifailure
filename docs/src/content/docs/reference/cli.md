@@ -137,14 +137,22 @@ Bring an environment up, run everything, write a report, tear it down.
 
 The whole check in one command, for a pull request. It checks:
 
-- migrations: if they apply to your data, what they lock, and if the release that
-  is still running can work with them
+- migrations: if they apply to your data, what they lock, if a query of your app
+  now reads the whole table, and if the release that is still running can work
+  with them
+- access rules in migrations: a table left open to every tenant or every role
 - user flows: your workflows, in a real browser
 - screens: the pages your change can reach, on a phone and a laptop
 - data: your invariants, and personal data left in the copy
 - customers: if one can read what belongs to another, for the objects you list
   under security.access
-- outside calls: addresses your app called that antifailure.yaml does not name
+- injection: if a value in an address runs as SQL, as a command or as a template
+- dependencies: a new package that runs a script when it is installed, or that comes
+  from a new place
+- leaks: keys and personal data that a page shows
+- side effects: more charges, emails or deletions than before your change
+- outside calls: addresses your app called that antifailure.yaml does not name, and
+  calls to internal addresses
 
 The agents drive the workflows, the invariants are asked of the data, the
 migrations are rehearsed against a throwaway branch of the golden, and what the
@@ -2434,14 +2442,22 @@ is up, it starts one. The environment stays up. Run af down to remove it.
 
 It checks:
 
-- migrations: if they apply to your data, what they lock, and if the release that
-  is still running can work with them
+- migrations: if they apply to your data, what they lock, if a query of your app
+  now reads the whole table, and if the release that is still running can work
+  with them
+- access rules in migrations: a table left open to every tenant or every role
 - user flows: your workflows, in a real browser
 - screens: the pages your change can reach, on a phone and a laptop
 - data: your invariants, and personal data left in the copy
 - customers: if one can read what belongs to another, for the objects you list
   under security.access
-- outside calls: addresses your app called that antifailure.yaml does not name
+- injection: if a value in an address runs as SQL, as a command or as a template
+- dependencies: a new package that runs a script when it is installed, or that comes
+  from a new place
+- leaks: keys and personal data that a page shows
+- side effects: more charges, emails or deletions than before your change
+- outside calls: addresses your app called that antifailure.yaml does not name, and
+  calls to internal addresses
 
 The change decides which of these run. A change to your app runs your workflows,
 your invariants, the screens and the security checks. A migration is also applied

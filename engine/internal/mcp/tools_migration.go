@@ -29,7 +29,8 @@ func newRehearseMigrationTool(p *Project, eng *Engine, run rehearseMigrations) *
 		Description: "Run this branch's pending migrations on a temporary copy of masked " +
 			"production data and report what they would do. Call it when your change " +
 			"adds or edits a migration. It returns which statements were slow, which " +
-			"tables Postgres rewrote, and which locks were held and for how long. It " +
+			"tables Postgres rewrote, which locks were held and for how long, and which " +
+			"queries of the application got a slower plan, such as one that no longer uses an index. It " +
 			"also returns lint warnings based on production's table sizes. If a " +
 			"migration removes or narrows something, it runs your previous release on " +
 			"the migrated database and reports the workflows that break. It never " +
