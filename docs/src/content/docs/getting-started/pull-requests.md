@@ -212,6 +212,29 @@ what they locked and for how long, what Postgres rewrote, and what the
 fails the check by default; a rewrite warns. The
 [policy block](/docs/concepts/verdicts) is where you change that.
 
+When the run reports to a control plane, each problem also says if the branch you
+merge into has it: new, already there, or back again. What the change fixed is
+listed too. A problem is called fixed only when the run looked at the same place
+and did not find it, and it failed there every time before. One that comes and
+goes is named as that. The branch's last finished run is used. When it has none,
+the last pull request merged into it is used, and the comment names it. The Runs
+page in the console shows every check with its last 30 runs.
+
+A run counts as a run of the branch only when GitHub says so: a GitHub Actions
+workflow with `id-token: write` that a push, a schedule or a person started on
+that branch. A run in GitLab, CircleCI, Buildkite or any other CI system, a run
+with a pasted `AF_CONTROL_PLANE_TOKEN`, and a run on a laptop never count, so
+nothing is called new or fixed because of them. They are kept, and the Runs page
+shows them under **All branches** with what started them.
+
+When a repository has more than one `antifailure.yaml`, each project has a history
+of its own, kept under the `name` in that file. A new name starts a new history.
+
+A check is known by its name. If you keep the name and make the check easier,
+such as with a weaker `expect` or a lower load rate, it can pass and be called
+fixed though the problem is still there. Read a changed check as you read
+changed code.
+
 It edits that comment in place on the next push rather than adding another.
 
 ## Pull requests from forks

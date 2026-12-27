@@ -221,6 +221,24 @@ func TestLogStart_IsNotBelieved(t *testing.T) {
 	require.Zero(t, LogStart(root, "shop-a", ids, from), "damaged")
 }
 
+// af status and an agent read the record, and it says as much as the run did about
+// what is new and what it was compared with.
+func TestLoad_KeepsWhatAProblemIsComparedBy(t *testing.T) {
+	root := project(t)
+	want := record("shop-a")
+	want.Run.Since = map[string]string{"workflow|pay": "New: `main` does not have it."}
+	want.Run.Load = &report.Load{Routes: []report.LoadRoute{{Route: "GET /", Sent: 5, Compared: true}, {Route: "GET /new", Sent: 5}}}
+	want.Run.Verification = &report.Verification{Open: []string{"public.users.email"}, Unread: []string{"public.users.phone"}}
+	want.Run.Cleanup = &report.Cleanup{Pending: []string{"container x"}, Kinds: []string{"container"}}
+	require.NoError(t, Save(root, want))
+	got, err := Load(root, "shop-a")
+	require.NoError(t, err)
+	require.Equal(t, want.Run.Since, got.Run.Since)
+	require.Equal(t, want.Run.Load, got.Run.Load)
+	require.Equal(t, want.Run.Verification, got.Run.Verification)
+	require.Equal(t, want.Run.Cleanup, got.Run.Cleanup)
+}
+
 // A mark the report leaves out of its JSON has to be carried beside it, as
 // FromPage is. This finds the next one.
 func TestRecord_CarriesEveryFieldTheReportHidesFromJSON(t *testing.T) {

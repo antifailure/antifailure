@@ -100,6 +100,10 @@ const (
 	// the organization turned artifact storage on.
 	ArtifactStored Type = "artifact.stored"
 
+	// One af ci, from the outside: that it began, and what every check in it said.
+	ChecksStarted  Type = "checks.started"
+	ChecksFinished Type = "checks.finished"
+
 	// Insights and load
 	InsightFinding Type = "insight.finding"
 	LoadSample     Type = "load.sample"
@@ -191,6 +195,9 @@ var typeDocs = map[Type]string{
 	AgentFinished:    "An agent run finished. The data carries the verdict counts.",
 	ArtifactStored: "A run's video, trace or screenshot was uploaded to the control plane. " +
 		"The data carries the artifact's identifier, its kind, its workflow, its size and its digest.",
+	ChecksStarted: "An af ci began. The data carries its run identifier, what started it, its commit and the branch it would merge into.",
+	ChecksFinished: "An af ci ended. The data carries what each check said and which places were looked at, " +
+		"so that the next run can be compared with it.",
 	InsightFinding: "A database insight was found: a lock, a regression, or a plan change.",
 	LoadSample:     "A load test metric sample.",
 	LoadFinished:   "A load run finished. The data carries the comparison against main.",

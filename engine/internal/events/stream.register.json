@@ -59,6 +59,8 @@
     "build.log",
     "build.started",
     "capture.message",
+    "checks.finished",
+    "checks.started",
     "cron.fired",
     "db.branched",
     "db.branching",

@@ -307,6 +307,7 @@ var typeIdentifiers = []struct {
 	{"AgentStarted", "agent.started"}, {"AgentStep", "agent.step"},
 	{"AgentVerdict", "agent.verdict"}, {"AgentFinished", "agent.finished"},
 	{"ArtifactStored", "artifact.stored"},
+	{"ChecksStarted", "checks.started"}, {"ChecksFinished", "checks.finished"},
 	{"InsightFinding", "insight.finding"},
 	{"LoadSample", "load.sample"}, {"LoadFinished", "load.finished"},
 	{"PhaseStarted", "phase.started"}, {"PhaseFinished", "phase.finished"},

@@ -77,6 +77,12 @@ const run = (i) => ({
   proved: "4",
 });
 
+const checkRun = (i) => ({
+  id: `check-run-${i}`, listed: `run-${i}`, branch: "main", commit: "9f2c41aa07be66d1", pullRequest: null,
+  trigger: "push", ofBranch: true, state: "complete", reason: null, startedAt: at(i, 1),
+});
+const problem = (i) => ({ key: `workflow|flow-${i}`, kind: "workflow", name: `flow-${i}`, place: "", title: "" });
+
 const plan = (name, environments, current) => {
   const verdict = { allowed: true, current: 2, limit: environments, reason: "" };
   return { name, current, quota: { environments, goldens: environments, artifactGigabytes: environments * 5 }, environments: verdict, goldens: verdict };
@@ -131,6 +137,25 @@ const busy = {
   "runs.get": { ...detail["runs.get"], id: "run-0" },
   "runs.verdicts": detail["runs.verdicts"],
   "runs.artifacts": [],
+  "runs.checks": {
+    repositories: ["acme/storefront", "acme/warehouse"], repository, projects: ["storefront", "storefront-admin"], project: "storefront", branches: ["main", "fix/checkout-0"], branch: "main",
+    defaultBranch: "main", leftOut: [{ trigger: "local", runs: 3 }],
+    runs: times(30, checkRun),
+    checks: times(14, (i) => ({
+      key: `workflow|flow-${i}`, kind: "workflow", name: `flow-${i}`, place: "", title: "",
+      current: i < 3 ? "fail" : "pass", strip: times(30, (n) => (n === 7 ? "gap" : i < 3 && n > 20 ? "fail" : "pass")),
+      failingSince: i < 3 ? { run: "check-run-8", orEarlier: false, mark: "fail" } : null,
+      firstFailed: i < 3 ? { run: "check-run-8", orEarlier: false, mark: "fail" } : null, changed: false, absent: false,
+    })),
+  },
+  "runs.changes": {
+    run: checkRun(0), branch: "main", unanswered: 1,
+    base: { branch: "main", source: "branch", commit: "9f2c41aa07be66d1", pull_request: null, finished_at: at(1) },
+    problems: times(5, (i) => ({ ...problem(i), result: "fail", relation: i < 2 ? "new" : "known" })),
+    fixed: times(3, (i) => problem(i + 5)),
+    quiet: [problem(8)],
+    decided: { "workflow|flow-3": { commit: "51aa07be66d19f2c", pull_request: null } },
+  },
   "members.list": {
     members: times(9, (i) => ({ github_login: `person-${i}`, name: i % 2 ? null : `Person ${i}`, avatar_url: null, role: i === 0 ? "owner" : "member", source: "github", created_at: at(60 - i) })),
     nextCursor: null,
@@ -188,6 +213,8 @@ const fresh = {
   "runtimes.list": [],
   "runs.recent": { runs: [], nextCursor: null },
   "runs.verdicts": [],
+  "runs.checks": { repositories: [], repository: null, projects: [], project: null, branches: [], branch: null, defaultBranch: null, leftOut: [], runs: [], checks: [] },
+  "runs.changes": null,
   "members.list": { members: busy["members.list"].members.slice(0, 1), nextCursor: null },
   "invitations.list": [],
   "audit.list": busy["audit.list"].slice(0, 2),

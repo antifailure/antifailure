@@ -119,6 +119,11 @@ type Run struct {
 	// the order they started. The JSON report carries it; Comment and
 	// Markdown leave it out so the pull request comment does not change.
 	Phases []phasetime.Timing `json:"phases,omitempty"`
+	// Compared is what the control plane says about this run beside the branch it
+	// would merge into. Nil when nobody was asked, or nobody could say.
+	Compared *Comparison `json:"compared,omitempty"`
+	// Since is the sentence each problem gets from it. See history.go.
+	Since map[string]string `json:"since,omitempty"`
 	// DocsBase is where links point, so a self hosted instance can point at
 	// its own copy rather than at ours.
 	DocsBase string
@@ -306,6 +311,8 @@ type LoadRoute struct {
 	Route  string
 	Sent   int
 	Errors int
+	// Compared is whether there was a baseline to hold its speed against.
+	Compared bool `json:"compared,omitempty"`
 }
 
 // Egress summarises outbound traffic.
@@ -374,6 +381,10 @@ type Verification struct {
 	Columns     int
 	RowsSampled int64
 	Findings    []string
+	// Columns that are open, and those nobody could read, as schema.table.column.
+	// They name a problem in its history, where the sentence above has numbers.
+	Open   []string `json:"open,omitempty"`
+	Unread []string `json:"unread,omitempty"`
 	// Unavailable says why the branch could not be read back, when it could
 	// not. A verification that did not happen is not a verification that
 	// passed, and the report says which it was.
@@ -464,6 +475,9 @@ type Cleanup struct {
 	// Pending is what is still recorded, one line each. The journal remembers
 	// them, so af down can finish the job.
 	Pending []string
+	// Kinds is what sort of thing each of them is. The rest of the line names
+	// one environment, and the next run has another.
+	Kinds []string `json:"kinds,omitempty"`
 	// Error is the teardown's own failure, when it had one.
 	Error string
 }

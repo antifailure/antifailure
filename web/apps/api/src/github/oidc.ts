@@ -97,6 +97,9 @@ export interface Jwk {
 export interface WorkflowIdentity {
   /** owner/name of the repository the job is running in. */
   repository: string
+  /** GitHub's own number for the repository, which a new name does not change.
+   *  Empty when the token does not say. */
+  repositoryId: string
   /** The run this job belongs to, which is what teardown cancels. */
   runId: number
   /** Which attempt, so a report says which re-run produced it. */
@@ -105,6 +108,11 @@ export interface WorkflowIdentity {
    *  is what makes a recorded report attributable to a workflow rather than to
    *  a repository. */
   jobWorkflowRef: string
+  /** What started the workflow, the ref it runs on and that ref's commit. Empty
+   *  when the token does not say. */
+  event: string
+  ref: string
+  sha: string
 }
 
 export interface VerifyOptions {
@@ -254,9 +262,13 @@ export function verifyWorkflowIdentity(token: string, options: VerifyOptions): W
 
   return {
     repository,
+    repositoryId: typeof claims.repository_id === 'string' ? claims.repository_id : '',
     runId,
     runAttempt: Number(claims.run_attempt) || 1,
     jobWorkflowRef: typeof claims.job_workflow_ref === 'string' ? claims.job_workflow_ref : '',
+    event: typeof claims.event_name === 'string' ? claims.event_name : '',
+    ref: typeof claims.ref === 'string' ? claims.ref : '',
+    sha: typeof claims.sha === 'string' ? claims.sha : '',
   }
 }
 
