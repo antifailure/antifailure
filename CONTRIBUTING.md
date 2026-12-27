@@ -236,6 +236,23 @@ what landed. `just merge` checks first and reads back afterwards:
   accepted and never landed is not reported as done. `-confirm-only` runs that
   one check on its own against any merged pull request.
 
+The list of required checks is in two places: in GitHub's branch protection and
+in `tools/prmerge/main.go`. When they differ, `just merge` refuses every merge.
+So a new required check goes in with a pull request that changes the list, and
+protection is changed in the minute before that pull request is merged, from its
+own worktree.
+
+When a required check stops everybody and cannot be repaired soon, take it out
+of protection, and out of the list with the next pull request:
+
+```
+gh api repos/antifailure/antifailure/branches/main/protection/required_status_checks > before.json
+jq --arg name "<the check>" '{strict, checks: [.checks[] | select(.context != $name)]}' before.json > after.json
+gh api -X PATCH repos/antifailure/antifailure/branches/main/protection/required_status_checks --input after.json
+```
+
+Until that pull request is merged, `just merge` runs from its worktree.
+
 The first version of this command asked `gh pr view` for a field called
 `merged`. There is no such field, and all 25 of its tests passed anyway,
 because every one of them answered from a fixture the suite itself had written.
