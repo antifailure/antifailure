@@ -152,8 +152,14 @@ func nameSet(ctx context.Context, tx pgx.Tx) (map[string]bool, error) {
 
 // clearLeftovers cleans every place outside the tables, once they are masked.
 //
-// Large objects go before the materialized views are refreshed, because a view can
-// read one. The statistics go last, because a refresh leaves those of the view.
+// Large objects go first, because a view can read one. The old statistics go while
+// the materialized views are empty: a view can read them too, and autovacuum could
+// take those of a view that still has its rows again.
+//
+// A refresh runs the view's whole query, so on a large view it is where a control C
+// lands once the tables are done. That is an InterruptedError, as it is inside a
+// table: reported as a view that could not be refreshed, it would tell the person to
+// change roles or rules when all they did was stop the run.
 func (e *Executor) clearLeftovers(ctx context.Context, conn *pgx.Conn, plan Plan, res *Result) error {
 	failed := func(err error, at string) error {
 		if err := interruption(ctx, err, at, res.Rows, false); ctx.Err() != nil {
@@ -165,20 +171,37 @@ func (e *Executor) clearLeftovers(ctx context.Context, conn *pgx.Conn, plan Plan
 	if res.Left.LargeObjects, err = emptyLargeObjects(ctx, conn); err != nil {
 		return failed(err, "the large objects")
 	}
-	if err := e.refreshMaterializedViews(ctx, conn, plan, res); err != nil {
-		var masked *AfterRewriteError
-		if len(res.Left.Removed) > 0 && errors.As(err, &masked) {
-			return &AfterRewriteError{Cause: fmt.Errorf("%w. This run removed %s, and a view that reads through it by a function cannot be "+
-				"filled in a copy: drop that view on the source, or leave it without rows there (REFRESH MATERIALIZED VIEW ... WITH NO DATA)",
-				masked.Cause, strings.Join(res.Left.Removed, ", "))}
+	var old oldStatistics
+	// A view can also show a large object, or what stood behind a way to another server.
+	if len(rewrittenColumns(plan)) == 0 && res.Left.LargeObjects == 0 && len(res.Left.Removed) == 0 {
+		if old, err = forgetStatistics(ctx, conn); err != nil {
+			return failed(err, "the statistics")
 		}
-		return err
+	} else {
+		fromViews := func(err error, at string) error {
+			if len(res.Left.Removed) > 0 {
+				err = fmt.Errorf("%w. This run removed %s, and a view that reads through it by a function cannot be "+
+					"filled in a copy: drop that view on the source, or leave it without rows there (REFRESH MATERIALIZED VIEW ... WITH NO DATA)",
+					err, strings.Join(res.Left.Removed, ", "))
+			}
+			return failed(err, at)
+		}
+		if err := refreshMaterializedViews(ctx, conn, func(views []matView) (err error) {
+			if old, err = forgetStatistics(ctx, conn); err == nil && !old.forgotten && len(views) > 0 {
+				// Asked again, because autovacuum may have analyzed a view since the start.
+				if err = refuseViewsOfOldStatistics(ctx, conn, views); err == nil {
+					err = analyzeAgain(ctx, conn, old, false)
+				}
+			}
+			if err != nil {
+				return failed(err, "the statistics")
+			}
+			return nil
+		}, fromViews); err != nil {
+			return err
+		}
 	}
-	forgotten, err := forgetStatistics(ctx, conn)
-	if err == nil {
-		err = analyzeAgain(ctx, conn, forgotten)
-	}
-	if err != nil {
+	if err := analyzeAgain(ctx, conn, old, true); err != nil {
 		return failed(err, "the statistics")
 	}
 	return nil
@@ -214,25 +237,62 @@ END $$`); err != nil {
 // not enough, because it says nothing about a table without rows and leaves what
 // stood there.
 //
-// Only a superuser may do it. The answer is false for any other role, and
-// analyzeAgain then looks at what is left.
-func forgetStatistics(ctx context.Context, conn *pgx.Conn) (bool, error) {
+// Only a superuser may do it. For any other role analyzeAgain looks at what is left.
+func forgetStatistics(ctx context.Context, conn *pgx.Conn) (oldStatistics, error) {
 	// The row of extended statistics stays and is emptied: before Postgres 15 every
 	// later ANALYZE of the table fails without it. Its columns differ by version.
 	var empty string
 	if err := conn.QueryRow(ctx, `SELECT string_agg(attname || ' = NULL', ', ') FROM pg_attribute
 WHERE attrelid = 'pg_catalog.pg_statistic_ext_data'::regclass AND attname IN ('stxdndistinct', 'stxddependencies', 'stxdmcv', 'stxdexpr')`).Scan(&empty); err != nil {
-		return false, fmt.Errorf("masking: reading which statistics there are: %s", sqlState(err))
+		return oldStatistics{}, fmt.Errorf("masking: reading which statistics there are: %s", sqlState(err))
 	}
-	_, err := conn.Exec(ctx, "WITH more AS (UPDATE pg_statistic_ext_data SET "+empty+") DELETE FROM pg_statistic")
+	may, err := mayForgetStatistics(ctx, conn)
+	if err != nil {
+		return oldStatistics{}, err
+	}
+	if may {
+		// An ANALYZE that began before the rows were masked would write its values
+		// after this, and a view could store them. Each table is locked against it, and
+		// let go before the next one, so that nobody can wait for this run in a circle.
+		// The views need none, because emptying them has waited already.
+		if _, err := conn.Exec(ctx, `DO $$
+DECLARE t regclass;
+BEGIN
+  FOR t IN SELECT c.oid FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relkind IN ('r', 'p') AND c.relpersistence <> 't' AND n.nspname NOT IN ('pg_catalog', 'information_schema') LOOP
+    EXECUTE pg_catalog.format('LOCK TABLE ONLY %s IN SHARE UPDATE EXCLUSIVE MODE', t);
+    COMMIT;
+  END LOOP;
+END $$`); err != nil {
+			return oldStatistics{}, fmt.Errorf("masking: a running ANALYZE can still write values from production into the statistics, "+
+				"because waiting for it failed (%s)", sqlState(err))
+		}
+	}
+	_, err = conn.Exec(ctx, "WITH more AS (UPDATE pg_statistic_ext_data SET "+empty+") DELETE FROM pg_statistic")
 	var refused *pgconn.PgError
 	switch {
 	case err == nil:
-		return true, nil
-	case errors.As(err, &refused) && refused.Code == "42501":
-		return false, nil
+		return oldStatistics{forgotten: true}, nil
+	case !errors.As(err, &refused) || refused.Code != "42501":
+		return oldStatistics{}, fmt.Errorf("masking: the statistics still hold values from production, because they could not be removed (%s)", sqlState(err))
 	}
-	return false, fmt.Errorf("masking: the statistics still hold values from production, because they could not be removed (%s)", sqlState(err))
+	// Asked before any ANALYZE, because that leaves this trace itself. The count of
+	// rows is -1 until the first ANALYZE, and again after a TRUNCATE, which gives the
+	// table another file. Before Postgres 14 it is 0 from the start, and every table counts.
+	old := oldStatistics{perhaps: []uint32{}}
+	if err := conn.QueryRow(ctx, `SELECT coalesce(array_agg(oid), '{}') FROM pg_class
+		WHERE relkind IN ('r', 'p', 'm') AND NOT (reltuples = -1 AND relfilenode IN (0, oid))`).Scan(&old.perhaps); err != nil {
+		return oldStatistics{}, fmt.Errorf("masking: reading which tables have statistics: %s", sqlState(err))
+	}
+	return old, nil
+}
+
+// oldStatistics is what became of the statistics taken from production's rows.
+type oldStatistics struct {
+	// forgotten says that they are removed.
+	forgotten bool
+	// perhaps are the tables that may have some, when they are not.
+	perhaps []uint32
 }
 
 // keptStatistics lists the statistics that ANALYZE, as this role, did not take again:
@@ -240,6 +300,7 @@ WHERE attrelid = 'pg_catalog.pg_statistic_ext_data'::regclass AND attname IN ('s
 // exists. It asks for every table and not only for those this run wrote, because the
 // rows of any of them can have been deleted long ago. An entry that this role is not
 // shown counts as there, unless its table was never analyzed: $1 are the others.
+// Materialized views are left out unless $2, because they are asked about once filled.
 // The columns matter to an owner as well: a cluster made before 14.12, 15.7 or 16.3
 // keeps the view that hides extended statistics over a column its reader may not see.
 //
@@ -292,8 +353,8 @@ const keptStatistics = `WITH RECURSIVE tables AS (
 ), judged AS (
   SELECT t.nspname || '.' || t.relname AS name, e.part,
          CASE WHEN NOT t.may THEN 'role' WHEN e.off THEN 'target'
-              WHEN NOT (e.found AND CASE WHEN e.inherited THEN t.together ELSE t.alone END) THEN 'rows' END AS why
-  FROM entries e JOIN renewed t USING (oid)
+              WHEN NOT (e.found AND CASE WHEN e.inherited THEN t.together ELSE t.alone END) THEN CASE WHEN t.relkind = 'm' THEN 'view' ELSE 'rows' END END AS why
+  FROM entries e JOIN renewed t USING (oid) WHERE $2 OR t.relkind <> 'm'
 )
 SELECT name, string_agg(DISTINCT part, ', ' ORDER BY part), why FROM judged WHERE why IS NOT NULL GROUP BY name, why ORDER BY why, name`
 
@@ -312,28 +373,21 @@ var keptAdvice = map[string]string{
 	"target": "because ANALYZE passes over a statistics target of 0; raise it on the source (ALTER TABLE, INDEX or STATISTICS ... SET STATISTICS 100), or run masking as a superuser",
 	"rows": "because ANALYZE keeps the old ones where it finds no row; on the source, set each column they are about to the type it already has " +
 		"(ALTER TABLE ... ALTER COLUMN ... TYPE ...), which drops them, or create the table anew if it is empty, or run masking as a superuser",
+	"view": "because ANALYZE keeps the old ones where it finds no row; run masking as a superuser, or, in a database that you can change, " +
+		"drop the materialized view and create it again from the masked tables, which drops them",
 }
 
 // analyzeAgain takes the statistics from the masked rows. Where the old ones could
-// not be removed first, it stops for each that ANALYZE did not take again.
-func analyzeAgain(ctx context.Context, conn *pgx.Conn, forgotten bool) error {
-	// Asked first, because ANALYZE itself leaves this trace. The count of rows is -1
-	// until the first ANALYZE, and again after a TRUNCATE, which gives the table
-	// another file. Before Postgres 14 it is 0 from the start, and every table counts.
-	perhaps := []uint32{}
-	if !forgotten {
-		if err := conn.QueryRow(ctx, `SELECT coalesce(array_agg(oid), '{}') FROM pg_class
-		WHERE relkind IN ('r', 'p', 'm') AND NOT (reltuples = -1 AND relfilenode IN (0, oid))`).Scan(&perhaps); err != nil {
-			return fmt.Errorf("masking: reading which tables have statistics: %s", sqlState(err))
-		}
-	}
+// not be removed first, it stops for each that ANALYZE did not take again. views says
+// whether the materialized views are filled and count as well.
+func analyzeAgain(ctx context.Context, conn *pgx.Conn, old oldStatistics, views bool) error {
 	if _, err := conn.Exec(ctx, "ANALYZE"); err != nil {
-		if forgotten && ctx.Err() == nil {
+		if old.forgotten && ctx.Err() == nil {
 			return nil // No statistics are left, and a slower plan leaks nothing.
 		}
 		return fmt.Errorf("masking: the statistics still hold values from production, because ANALYZE did not finish (%s)", sqlState(err))
 	}
-	if forgotten {
+	if old.forgotten {
 		return nil
 	}
 	var perSide, expressions bool
@@ -348,7 +402,7 @@ func analyzeAgain(ctx context.Context, conn *pgx.Conn, forgotten bool) error {
 	if expressions {
 		more = " UNION ALL SELECT statistics_schemaname, statistics_name, " + inherited + " null_frac IS NOT NULL FROM pg_stats_ext_exprs"
 	}
-	rows, err := conn.Query(ctx, fmt.Sprintf(keptStatistics, fmt.Sprintf(extendedStatistics, inherited, more)), perhaps)
+	rows, err := conn.Query(ctx, fmt.Sprintf(keptStatistics, fmt.Sprintf(extendedStatistics, inherited, more)), old.perhaps, views)
 	if err != nil {
 		return fmt.Errorf("masking: reading the statistics back: %s", sqlState(err))
 	}
@@ -365,7 +419,7 @@ func analyzeAgain(ctx context.Context, conn *pgx.Conn, forgotten bool) error {
 		return fmt.Errorf("masking: reading the statistics back: %s", sqlState(err))
 	}
 	var says []string
-	for _, why := range []string{"role", "target", "rows"} {
+	for _, why := range []string{"role", "target", "rows", "view"} {
 		if len(kept[why]) > 0 {
 			says = append(says, "the statistics of "+strings.Join(kept[why], ", ")+" can still hold values from production, "+keptAdvice[why])
 		}
