@@ -14,6 +14,7 @@ import (
 	"github.com/moby/moby/api/types/network"
 	dockerclient "github.com/moby/moby/client"
 
+	"github.com/antifailure/antifailure/engine/internal/datastore"
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/airgap"
@@ -35,11 +36,8 @@ const LocalServerImage = "mysql:8.4"
 // finds the first one's server.
 const LocalServerName = "af-mysql"
 
-// localServerPassword is root's password on a server that listens on loopback
-// only and holds masked copies. It is a constant for the reason the ClickHouse
-// one is: a password generated per machine would have to be stored somewhere,
-// and the container's own environment is that somewhere already.
-const localServerPassword = "antifailure-local-only"
+// passwordVariable holds the admin password in the container's settings.
+const passwordVariable = "MYSQL_ROOT_PASSWORD"
 
 // localServerPort is the port MySQL listens on inside the container.
 const localServerPort = 3306
@@ -52,10 +50,17 @@ type LocalServer struct {
 	ContainerRef string
 	// Started reports that this call started it.
 	Started bool
+	// Public reports a server that an older af made. Everybody knows its admin
+	// password, and Warning says so.
+	Public  bool
+	Warning string
 }
 
 // LocalServerOptions configure EnsureLocalServer.
 type LocalServerOptions struct {
+	// Name is the container. Empty uses LocalServerName, and only a test that
+	// needs a server of its own sets it.
+	Name string
 	// PortFrom is the first host port tried. Zero reads AF_PORT_RANGE.
 	PortFrom int
 	// Getenv reads the environment, and may be nil.
@@ -84,6 +89,9 @@ func EnsureLocalServer(ctx context.Context, opts LocalServerOptions) (LocalServe
 	if progress == nil {
 		progress = func(string) {}
 	}
+	if opts.Name == "" {
+		opts.Name = LocalServerName
+	}
 	if opts.Ready <= 0 {
 		opts.Ready = DefaultReadyTimeout
 	}
@@ -93,42 +101,26 @@ func EnsureLocalServer(ctx context.Context, opts LocalServerOptions) (LocalServe
 	}
 	defer func() { _ = cli.Close() }()
 
-	started := false
-	insp, err := cli.ContainerInspect(ctx, LocalServerName, dockerclient.ContainerInspectOptions{})
-	switch {
-	case err == nil:
-		// A container of that name that this did not make is somebody's own
-		// MySQL, and dropping databases on it is not this provider's to do.
-		if insp.Container.Config == nil || !dockerutil.IsOurs(insp.Container.Config.Labels) {
-			return LocalServer{}, fmt.Errorf(
-				"datastore.mysql: a container called %s exists and Antifailure did not create "+
-					"it, so this will not use it; rename it or remove it", LocalServerName)
+	started, err := findOrCreate(ctx, cli, opts, progress)
+	// Another af makes it at the same moment. Until Docker has copied the image
+	// for it, which takes long on a busy disk, the name is taken and nothing has
+	// it. Or that af took it away again, to try another port.
+	for end := time.Now().Add(opts.Ready); errors.Is(err, errOther) && time.Now().Before(end); {
+		select {
+		case <-ctx.Done():
+			return LocalServer{}, ctx.Err()
+		case <-time.After(time.Second):
 		}
-		if insp.Container.State == nil || !insp.Container.State.Running {
-			if _, err := cli.ContainerStart(ctx, insp.Container.ID, dockerclient.ContainerStartOptions{}); err != nil {
-				return LocalServer{}, fmt.Errorf(
-					"datastore.mysql: starting the existing %s container: %w", LocalServerName, err)
-			}
-			started = true
-		}
-	case cerrdefs.IsNotFound(err):
-		if opts.OnlyIfPresent {
-			return LocalServer{}, ErrNoLocalServer
-		}
-		progress("starting a local MySQL for the datastores that hold one")
-		if err := createLocalServer(ctx, cli, opts); err != nil {
-			return LocalServer{}, err
-		}
-		started = true
-	default:
-		return LocalServer{}, fmt.Errorf(
-			"datastore.mysql: inspecting the %s container: %w", LocalServerName, err)
+		started, err = findOrCreate(ctx, cli, opts, progress)
+	}
+	if err != nil {
+		return LocalServer{}, err
 	}
 
-	fresh, err := cli.ContainerInspect(ctx, LocalServerName, dockerclient.ContainerInspectOptions{})
+	fresh, err := cli.ContainerInspect(ctx, opts.Name, dockerclient.ContainerInspectOptions{})
 	if err != nil {
 		return LocalServer{}, fmt.Errorf(
-			"datastore.mysql: inspecting the %s container: %w", LocalServerName, err)
+			"datastore.mysql: inspecting the %s container: %w", opts.Name, err)
 	}
 	var ports network.PortMap
 	if fresh.Container.NetworkSettings != nil {
@@ -138,7 +130,15 @@ func EnsureLocalServer(ctx context.Context, opts LocalServerOptions) (LocalServe
 	if err != nil {
 		return LocalServer{}, err
 	}
-	url := secrets.New(fmt.Sprintf("mysql://root:%s@127.0.0.1:%d/", localServerPassword, port))
+	var settings []string
+	if fresh.Container.Config != nil {
+		settings = fresh.Container.Config.Env
+	}
+	password, public, err := datastore.Password(settings, passwordVariable)
+	if err != nil {
+		return LocalServer{}, err
+	}
+	url := secrets.New(fmt.Sprintf("mysql://root:%s@127.0.0.1:%d/", password, port))
 
 	if started {
 		progress("waiting for the local MySQL to accept connections")
@@ -146,7 +146,59 @@ func EnsureLocalServer(ctx context.Context, opts LocalServerOptions) (LocalServe
 	if err := waitReady(ctx, url, opts.Ready); err != nil {
 		return LocalServer{}, err
 	}
-	return LocalServer{URL: url, ContainerRef: fresh.Container.ID, Started: started}, nil
+	server := LocalServer{URL: url, ContainerRef: fresh.Container.ID, Started: started, Public: public}
+	if public {
+		server.Warning = datastore.PublicWarning("MySQL", opts.Name)
+	}
+	return server, nil
+}
+
+// errOther says that another af is making the container, or took it away. An image
+// that cannot be found is not that, and waiting would not bring it.
+var errOther = errors.New("another af has it")
+
+// findOrCreate makes sure that the container runs, and reports whether it had to
+// be started.
+func findOrCreate(
+	ctx context.Context, cli *dockerclient.Client, opts LocalServerOptions, progress func(string),
+) (started bool, err error) {
+	insp, err := cli.ContainerInspect(ctx, opts.Name, dockerclient.ContainerInspectOptions{})
+	switch {
+	case err == nil:
+		// A container of that name that this did not make is somebody's own
+		// MySQL, and dropping databases on it is not this provider's to do.
+		if insp.Container.Config == nil || !dockerutil.IsOurs(insp.Container.Config.Labels) {
+			return false, fmt.Errorf(
+				"datastore.mysql: a container called %s exists and Antifailure did not create "+
+					"it, so this will not use it; rename it or remove it", opts.Name)
+		}
+		if insp.Container.State == nil || !insp.Container.State.Running {
+			if _, err := cli.ContainerStart(ctx, insp.Container.ID, dockerclient.ContainerStartOptions{}); err != nil {
+				if cerrdefs.IsNotFound(err) || cerrdefs.IsConflict(err) {
+					err = errors.Join(errOther, err)
+				}
+				return false, fmt.Errorf(
+					"datastore.mysql: starting the existing %s container: %w", opts.Name, err)
+			}
+			return true, nil
+		}
+	case cerrdefs.IsNotFound(err):
+		if opts.OnlyIfPresent {
+			return false, ErrNoLocalServer
+		}
+		progress("starting a local MySQL for the datastores that hold one")
+		if err := createLocalServer(ctx, cli, opts); err != nil {
+			if cerrdefs.IsConflict(err) {
+				err = errors.Join(errOther, err)
+			}
+			return false, err
+		}
+		return true, nil
+	default:
+		return false, fmt.Errorf(
+			"datastore.mysql: inspecting the %s container: %w", opts.Name, err)
+	}
+	return false, nil
 }
 
 func createLocalServer(ctx context.Context, cli *dockerclient.Client, opts LocalServerOptions) error {
@@ -167,7 +219,7 @@ func createLocalServer(ctx context.Context, cli *dockerclient.Client, opts Local
 		if err != nil {
 			return err
 		}
-		err = startLocalServerOn(ctx, cli, port)
+		err = startLocalServerOn(ctx, cli, opts.Name, port)
 		if err == nil {
 			return nil
 		}
@@ -177,13 +229,17 @@ func createLocalServer(ctx context.Context, cli *dockerclient.Client, opts Local
 	}
 }
 
-func startLocalServerOn(ctx context.Context, cli *dockerclient.Client, port int) error {
+func startLocalServerOn(ctx context.Context, cli *dockerclient.Client, name string, port int) error {
+	password, err := datastore.NewPassword()
+	if err != nil {
+		return err
+	}
 	sqlPort := network.MustParsePort(strconv.Itoa(localServerPort) + "/tcp")
 	resp, err := cli.ContainerCreate(ctx, dockerclient.ContainerCreateOptions{
 		Config: &container.Config{
 			Image:  LocalServerImage,
 			Labels: dockerutil.Managed("mysql-server", "", time.Now()),
-			Env:    []string{"MYSQL_ROOT_PASSWORD=" + localServerPassword},
+			Env:    []string{"MYSQL_ROOT_PASSWORD=" + password},
 			// The server's own defaults, written down so that a later image
 			// whose defaults moved does not change what a golden is: utf8mb4
 			// for a database that does not name a character set, and table
@@ -194,24 +250,27 @@ func startLocalServerOn(ctx context.Context, cli *dockerclient.Client, port int)
 				"--collation-server=utf8mb4_0900_ai_ci",
 				"--lower-case-table-names=0",
 				"--skip-name-resolve",
+				// An environment's user is no superuser, and without this the
+				// server refuses it every trigger and function of a migration.
+				"--log-bin-trust-function-creators=1",
 			},
 			ExposedPorts: network.PortSet{sqlPort: struct{}{}},
 		},
 		HostConfig: &container.HostConfig{
-			// Loopback only. The server holds masked copies and a known root
-			// password, and neither is anything to offer the network.
+			// Loopback only, which keeps other machines out. It does not keep
+			// other containers out: the password does.
 			PortBindings: network.PortMap{sqlPort: []network.PortBinding{{
 				HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: strconv.Itoa(port),
 			}}},
 			RestartPolicy: container.RestartPolicy{Name: "unless-stopped"},
 		},
-		Name: LocalServerName,
+		Name: name,
 	})
 	if err != nil {
-		return fmt.Errorf("datastore.mysql: creating the %s container: %w", LocalServerName, err)
+		return fmt.Errorf("datastore.mysql: creating the %s container: %w", name, err)
 	}
 	if _, err := cli.ContainerStart(ctx, resp.ID, dockerclient.ContainerStartOptions{}); err != nil {
-		startErr := fmt.Errorf("datastore.mysql: starting the %s container: %w", LocalServerName, err)
+		startErr := fmt.Errorf("datastore.mysql: starting the %s container: %w", name, err)
 		// Without cancellation so that a container created but not started is
 		// removed even when the context was cancelled. The wait is bounded so
 		// that a dead daemon does not make an interrupt wait forever.
@@ -222,7 +281,7 @@ func startLocalServerOn(ctx context.Context, cli *dockerclient.Client, port int)
 		if rmErr != nil && !cerrdefs.IsNotFound(rmErr) {
 			return errors.Join(startErr, fmt.Errorf(
 				"datastore.mysql: removing the %s container that did not start, so its name is "+
-					"still taken: %w", LocalServerName, rmErr))
+					"still taken: %w", name, rmErr))
 		}
 		return startErr
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/moby/moby/api/types/network"
 	dockerclient "github.com/moby/moby/client"
 
+	"github.com/antifailure/antifailure/engine/internal/datastore"
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/airgap"
@@ -45,14 +47,13 @@ const LocalServerImage = "clickhouse/clickhouse-server:25.3-alpine"
 // the first one's server rather than starting a second.
 const LocalServerName = "af-clickhouse"
 
-// localServerPassword is what the managed server uses.
-//
-// A constant, and that is safe for the same specific reason the Postgres
-// provider's is: the container publishes only on the loopback interface, holds
-// nothing but masked data, and is reachable from nowhere else. Generating one
-// per machine would imply the password is the boundary. It is not; the
-// loopback binding is.
-const localServerPassword = "antifailure-local-only"
+// passwordVariable holds the admin password in the container's settings.
+const passwordVariable = "CLICKHOUSE_PASSWORD"
+
+// enginesNeedAGrant makes the server ask for a right before it makes a table of
+// some engine. The rights to a database alone do not keep every kind of table
+// inside it.
+const enginesNeedAGrant = "--access_control_improvements.table_engines_require_grant=true"
 
 // localServerPort is the HTTP port inside the container.
 const localServerPort = 8123
@@ -68,10 +69,19 @@ type LocalServer struct {
 	// a progress line says out loud: the first refresh on a machine waits for
 	// a server to come up and every one after it does not.
 	Started bool
+	// Public reports a server that an older af made. Everybody knows its admin
+	// password.
+	Public bool
+	// Warning says how a server that an older af made can be misused, and is
+	// empty for any other.
+	Warning string
 }
 
 // LocalServerOptions configure EnsureLocalServer.
 type LocalServerOptions struct {
+	// Name is the container. Empty uses LocalServerName, and only a test that
+	// needs a server of its own sets it.
+	Name string
 	// PortFrom is where to start allocating the published port. Zero resolves
 	// AF_PORT_RANGE_START and the default under it.
 	PortFrom int
@@ -119,6 +129,9 @@ func EnsureLocalServer(ctx context.Context, opts LocalServerOptions) (LocalServe
 	if progress == nil {
 		progress = func(string) {}
 	}
+	if opts.Name == "" {
+		opts.Name = LocalServerName
+	}
 	if opts.Ready <= 0 {
 		opts.Ready = DefaultReadyTimeout
 	}
@@ -128,50 +141,43 @@ func EnsureLocalServer(ctx context.Context, opts LocalServerOptions) (LocalServe
 	}
 	defer func() { _ = cli.Close() }()
 
-	started := false
-	insp, err := cli.ContainerInspect(ctx, LocalServerName, dockerclient.ContainerInspectOptions{})
-	switch {
-	case err == nil:
-		if insp.Container.Config == nil || !dockerutil.IsOurs(insp.Container.Config.Labels) {
-			return LocalServer{}, fmt.Errorf(
-				"datastore.clickhouse: a container called %s exists and Antifailure did not "+
-					"create it, so this will not use it; rename it or remove it",
-				LocalServerName)
+	started, err := findOrCreate(ctx, cli, opts, progress)
+	// Another af makes it at the same moment. Until Docker has copied the image
+	// for it, which takes long on a busy disk, the name is taken and nothing has
+	// it. Or that af took it away again, to try another port.
+	for end := time.Now().Add(opts.Ready); errors.Is(err, errOther) && time.Now().Before(end); {
+		select {
+		case <-ctx.Done():
+			return LocalServer{}, ctx.Err()
+		case <-time.After(time.Second):
 		}
-		if insp.Container.State == nil || !insp.Container.State.Running {
-			if _, err := cli.ContainerStart(ctx, insp.Container.ID, dockerclient.ContainerStartOptions{}); err != nil {
-				return LocalServer{}, fmt.Errorf(
-					"datastore.clickhouse: starting the existing %s container: %w",
-					LocalServerName, err)
-			}
-			started = true
-		}
-	case cerrdefs.IsNotFound(err):
-		if opts.OnlyIfPresent {
-			return LocalServer{}, ErrNoLocalServer
-		}
-		if err := createLocalServer(ctx, cli, opts); err != nil {
-			return LocalServer{}, err
-		}
-		started = true
-	default:
-		return LocalServer{}, fmt.Errorf(
-			"datastore.clickhouse: inspecting the %s container: %w", LocalServerName, err)
+		started, err = findOrCreate(ctx, cli, opts, progress)
+	}
+	if err != nil {
+		return LocalServer{}, err
 	}
 
 	// Read back rather than remembered, because a container that already
 	// existed was published on a port this process did not choose.
-	fresh, err := cli.ContainerInspect(ctx, LocalServerName, dockerclient.ContainerInspectOptions{})
+	fresh, err := cli.ContainerInspect(ctx, opts.Name, dockerclient.ContainerInspectOptions{})
 	if err != nil {
 		return LocalServer{}, fmt.Errorf(
-			"datastore.clickhouse: inspecting the %s container: %w", LocalServerName, err)
+			"datastore.clickhouse: inspecting the %s container: %w", opts.Name, err)
 	}
 	port, err := publishedPort(fresh.Container.NetworkSettings.Ports)
 	if err != nil {
 		return LocalServer{}, err
 	}
+	var settings, command []string
+	if fresh.Container.Config != nil {
+		settings, command = fresh.Container.Config.Env, fresh.Container.Config.Cmd
+	}
+	password, public, err := datastore.Password(settings, passwordVariable)
+	if err != nil {
+		return LocalServer{}, err
+	}
 	url := secrets.New(fmt.Sprintf("http://default:%s@127.0.0.1:%d/default",
-		localServerPassword, port))
+		password, port))
 
 	if started {
 		progress("waiting for the local ClickHouse to accept queries")
@@ -179,7 +185,61 @@ func EnsureLocalServer(ctx context.Context, opts LocalServerOptions) (LocalServe
 	if err := waitReady(ctx, url, opts.Ready); err != nil {
 		return LocalServer{}, err
 	}
-	return LocalServer{URL: url, ContainerRef: fresh.Container.ID, Started: started}, nil
+	server := LocalServer{URL: url, ContainerRef: fresh.Container.ID, Started: started, Public: public}
+	switch {
+	case public:
+		server.Warning = datastore.PublicWarning("ClickHouse", opts.Name)
+	case !slices.Contains(command, enginesNeedAGrant):
+		server.Warning = datastore.EngineWarning(opts.Name)
+	}
+	return server, nil
+}
+
+// errOther says that another af is making the container, or took it away. An image
+// that cannot be found is not that, and waiting would not bring it.
+var errOther = errors.New("another af has it")
+
+// findOrCreate makes sure that the container runs, and reports whether it had to
+// be started.
+func findOrCreate(
+	ctx context.Context, cli *dockerclient.Client, opts LocalServerOptions, progress func(string),
+) (started bool, err error) {
+	insp, err := cli.ContainerInspect(ctx, opts.Name, dockerclient.ContainerInspectOptions{})
+	switch {
+	case err == nil:
+		if insp.Container.Config == nil || !dockerutil.IsOurs(insp.Container.Config.Labels) {
+			return false, fmt.Errorf(
+				"datastore.clickhouse: a container called %s exists and Antifailure did not "+
+					"create it, so this will not use it; rename it or remove it",
+				opts.Name)
+		}
+		if insp.Container.State == nil || !insp.Container.State.Running {
+			if _, err := cli.ContainerStart(ctx, insp.Container.ID, dockerclient.ContainerStartOptions{}); err != nil {
+				if cerrdefs.IsNotFound(err) || cerrdefs.IsConflict(err) {
+					err = errors.Join(errOther, err)
+				}
+				return false, fmt.Errorf(
+					"datastore.clickhouse: starting the existing %s container: %w",
+					opts.Name, err)
+			}
+			return true, nil
+		}
+	case cerrdefs.IsNotFound(err):
+		if opts.OnlyIfPresent {
+			return false, ErrNoLocalServer
+		}
+		if err := createLocalServer(ctx, cli, opts); err != nil {
+			if cerrdefs.IsConflict(err) {
+				err = errors.Join(errOther, err)
+			}
+			return false, err
+		}
+		return true, nil
+	default:
+		return false, fmt.Errorf(
+			"datastore.clickhouse: inspecting the %s container: %w", opts.Name, err)
+	}
+	return false, nil
 }
 
 func createLocalServer(
@@ -217,7 +277,7 @@ func createLocalServer(
 		if err != nil {
 			return err
 		}
-		err = startLocalServerOn(ctx, cli, port)
+		err = startLocalServerOn(ctx, cli, opts.Name, port)
 		if err == nil {
 			return nil
 		}
@@ -237,7 +297,11 @@ func createLocalServer(
 // server, and failed on the same dead port. One lost race failed all ten live
 // tests in the package, and a retry alone would not have helped, because the
 // next create collides with the name the failed one is still holding.
-func startLocalServerOn(ctx context.Context, cli *dockerclient.Client, port int) error {
+func startLocalServerOn(ctx context.Context, cli *dockerclient.Client, name string, port int) error {
+	password, err := datastore.NewPassword()
+	if err != nil {
+		return err
+	}
 	httpPort := network.MustParsePort(strconv.Itoa(localServerPort) + "/tcp")
 	resp, err := cli.ContainerCreate(ctx, dockerclient.ContainerCreateOptions{
 		Config: &container.Config{
@@ -247,29 +311,31 @@ func startLocalServerOn(ctx context.Context, cli *dockerclient.Client, port int)
 			// unlabelled one is created, used, and then left running forever.
 			Labels: dockerutil.Managed("clickhouse-server", "", time.Now()),
 			Env: []string{
-				"CLICKHOUSE_PASSWORD=" + localServerPassword,
+				"CLICKHOUSE_PASSWORD=" + password,
 				"CLICKHOUSE_DB=default",
+				// Lets the admin make a user for each environment.
+				"CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1",
 			},
+			Cmd:          []string{"--", enginesNeedAGrant},
 			ExposedPorts: network.PortSet{httpPort: struct{}{}},
 		},
 		HostConfig: &container.HostConfig{
 			PortBindings: network.PortMap{httpPort: []network.PortBinding{{
-				// Loopback only, which is what makes the fixed password
-				// acceptable: the server is unreachable from anywhere but
-				// this machine.
+				// Loopback only, which keeps other machines out. It does not
+				// keep other containers out: the password does.
 				HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: strconv.Itoa(port),
 			}}},
 			RestartPolicy: container.RestartPolicy{Name: "unless-stopped"},
 		},
-		Name: LocalServerName,
+		Name: name,
 	})
 	if err != nil {
 		return fmt.Errorf(
-			"datastore.clickhouse: creating the %s container: %w", LocalServerName, err)
+			"datastore.clickhouse: creating the %s container: %w", name, err)
 	}
 	if _, err := cli.ContainerStart(ctx, resp.ID, dockerclient.ContainerStartOptions{}); err != nil {
 		startErr := fmt.Errorf(
-			"datastore.clickhouse: starting the %s container: %w", LocalServerName, err)
+			"datastore.clickhouse: starting the %s container: %w", name, err)
 		// Without cancellation, because the most common reason a start fails
 		// is a caller's deadline, and that is exactly when the container must
 		// still go. Volumes with it: the image declares one for its data
@@ -283,7 +349,7 @@ func startLocalServerOn(ctx context.Context, cli *dockerclient.Client, port int)
 		if rmErr != nil && !cerrdefs.IsNotFound(rmErr) {
 			return errors.Join(startErr, fmt.Errorf(
 				"datastore.clickhouse: removing the %s container that did not start, "+
-					"so its name is still taken: %w", LocalServerName, rmErr))
+					"so its name is still taken: %w", name, rmErr))
 		}
 		return startErr
 	}

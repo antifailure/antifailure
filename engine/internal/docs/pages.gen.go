@@ -17182,6 +17182,36 @@ destination on different volumes, ClickHouse copies the parts instead and
 branch time becomes proportional to size. So the capability is declared false
 and the fast case is a bonus rather than a promise.
 
+### Who can open a store
+
+All environments of a machine share one server for each engine. Its admin
+password is random and stays with ` + "`" + `af` + "`" + `. Each environment gets a user of its own,
+and that user is in the address your services receive. It can do everything
+inside its own database: tables, views, triggers, routines and events, and in
+ClickHouse dictionaries and materialized views too. It cannot read or change
+the rows of another environment or of a golden, make further databases or
+users, or change settings of the server.
+
+It can learn a little about the others. MySQL shows every user the names of the
+databases and tables on the server. ClickHouse tells a user who knows the names
+of another database and table what columns it has and how many rows.
+
+In ClickHouse two more things differ from a server of your own:
+
+- The user cannot drop its own database. An application that starts over by
+  dropping its database has to drop the tables instead.
+- The user can make tables of the MergeTree family, ` + "`" + `Memory` + "`" + `, ` + "`" + `Log` + "`" + `, ` + "`" + `TinyLog` + "`" + `,
+  ` + "`" + `StripeLog` + "`" + `, ` + "`" + `Null` + "`" + `, ` + "`" + `Set` + "`" + ` and ` + "`" + `Join` + "`" + `, and views of both kinds. Every other
+  engine is refused, among them ` + "`" + `Buffer` + "`" + `, ` + "`" + `Merge` + "`" + ` and ` + "`" + `Distributed` + "`" + `. A golden
+  does not hold such tables either, and ` + "`" + `af golden refresh` + "`" + ` names each one it
+  left out.
+
+A server that an older ` + "`" + `af` + "`" + ` started keeps its old password, which is public, and
+other containers can open it until you replace it. The limit on the engines is
+missing there as well. ` + "`" + `af up` + "`" + ` names such a server and gives the commands. They
+remove every store and every golden on that server, for every project on the
+machine.
+
 ### MySQL
 
 ` + "`" + "`" + "`" + `yaml

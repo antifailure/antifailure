@@ -158,6 +158,9 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"Keys marked as made up for a test: 2, at a.ts:1", "../credentials/credentials.go", "Keys marked as made up for a test: "},
 		{"Git LFS pointers read: 3. The files", "../credentials/credentials.go", "Git LFS pointers read: "},
 		{"the database af-db-shop was started by an older af, with a password that is public. Other", "../db/docker/password.go", " was started by an older af, "},
+		{"the MySQL server af-mysql was started by an older af, with a password that is public. Other", "../datastore/access.go", "the %s server %s was started by an older af, "},
+		{"the ClickHouse server af-clickhouse was started by an older af, with a password that is public. Other", "../datastore/access.go", "the %s server %s was started by an older af, "},
+		{"the ClickHouse server af-clickhouse was started by an older af, without a limit on the kinds of table. An", "../datastore/access.go", "the ClickHouse server %s was started by an older af, without a limit on the kinds of table. "},
 		{"the side-effect base environment is still up; run", "../cli/security.go", "the side-effect base environment is still up"},
 	}
 	used := map[int]bool{}

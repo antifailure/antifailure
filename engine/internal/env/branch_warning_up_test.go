@@ -58,8 +58,20 @@ func TestUpSaysWhatIsWrongWithADatabaseThatWorks(t *testing.T) {
 				}
 				require.Contains(t, lines, warning)
 				require.Contains(t, res.Degraded, warning)
-				require.Equal(t, name == "open", res.OpenDatabase == warning)
+				require.Equal(t, name == "open", len(res.OpenDatabases) == 1)
 			}
 		})
 	}
+}
+
+// Two stores on one open server are one sentence.
+func TestUpNamesAnOpenServerOnce(t *testing.T) {
+	var lines []string
+	o := &Orchestrator{opts: Options{Redactor: redact.New()}, progress: func(l string) { lines = append(lines, l) }}
+	s := &session{stores: []*datastoreHandle{{warning: "open"}, {}, {warning: "open"}, {warning: "open too"}}}
+	res := &Result{Degraded: []string{"other"}}
+	o.recordStoreWarnings(s, res)
+	require.Equal(t, []string{"open", "open too"}, res.OpenDatabases)
+	require.Equal(t, []string{"other", "open", "open too"}, res.Degraded)
+	require.Equal(t, res.OpenDatabases, lines)
 }
