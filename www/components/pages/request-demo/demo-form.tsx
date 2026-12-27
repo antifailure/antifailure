@@ -168,8 +168,8 @@ const DemoForm = () => {
         </h2>
         <p className="mt-4 text-base leading-normal tracking-tight text-gray-new-30">
           {state.notified
-            ? "We will get in touch to arrange a walkthrough for your team."
-            : "We will review your request and get in touch to arrange a walkthrough."}
+            ? "We will get in touch to plan a demo for your team."
+            : "We will review your request and get in touch to plan a demo."}
         </p>
         <p className="mt-4 text-base leading-normal tracking-tight text-gray-new-30">
           In a hurry?{" "}
@@ -183,7 +183,7 @@ const DemoForm = () => {
           <a className={inlineLinkClassName} href="/docs/getting-started/quickstart">
             quickstart
           </a>{" "}
-          to run Antifailure locally. No account required.
+          to run Antifailure on your own computer. No account needed.
         </p>
       </div>
     );

@@ -160,7 +160,7 @@ export const VERTICALS = [
     section: {
       id: 'checks',
       title: 'What you find out before your users do.',
-      lead: 'You get numbers, not a feeling: what slowed down, and by how much.',
+      lead: 'You see what slowed down, and by how much.',
       cells: [
         { title: 'Changes that block everyone.', text: 'You see what was blocked, for how long, and which line of the change did it.', shot: 'devRoad' },
         { title: 'Pages that got slower.', text: 'We compare before and after, and point at the part that slowed down.', shot: 'devBars' },

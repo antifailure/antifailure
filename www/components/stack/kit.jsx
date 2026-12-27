@@ -57,10 +57,10 @@ export const Section = ({ id, title, lead = /** @type {import('react').ReactNode
 
 export const Board = ({ children }) => <div className="pane board">{children}</div>;
 
-/** One cell of a board. An article, because a drawing looks there for the bar it moves. */
-export const Cell = ({ mode = '', good = false, title = '', text = '', children = /** @type {import('react').ReactNode} */ (null), ...props }) => (
+/** One cell of a board. An article, because a drawing looks there for the bar it moves. `tone` colors the bar: with, stop or open. */
+export const Cell = ({ mode = '', tone = '', title = '', text = '', children = /** @type {import('react').ReactNode} */ (null), ...props }) => (
   <article className="cell" {...props}>
-    {mode && <p className={good ? 'mode with' : 'mode'}>{mode}</p>}
+    {mode && <p className={tone ? `mode ${tone}` : 'mode'}>{mode}</p>}
     {title && <h3>{title}</h3>}
     {text && <p className="cell-text">{text}</p>}
     {children}

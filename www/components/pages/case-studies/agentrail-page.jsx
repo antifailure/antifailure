@@ -88,22 +88,27 @@ const AgentrailPage = () => (
       <Told items={WHY_IT_WORKED} shot="caseFound" alt="An agent takes one bad block out of a wall of good ones." />
     </Section>
     <Section
-      className="ask-us"
       id="how-the-rollout-went"
       title="How it went"
+      lead="From first pilot to paying customer in 54 days."
     >
-      <div>
-        <p className="part-lead">From first pilot to paying customer in 54 days.</p>
-        <ol className="story-steps">
-          {ROLLOUT.map((step) => (
-            <li key={step}>
-              <span>{step}</span>
-            </li>
-          ))}
-        </ol>
-        <p className="part-note">Agentrail said the first setup took longer than it should.</p>
-        <Shot name="caseRoad" alt="A path with a flag at each step, ending at a check mark." sizes="(max-width: 860px) 88vw, 900px" />
-      </div>
+      <Board>
+        <div className="two told">
+          <Cell>
+            <ol className="story-steps">
+              {ROLLOUT.map((step) => (
+                <li key={step}>
+                  <span>{step}</span>
+                </li>
+              ))}
+            </ol>
+            <p className="cell-text">Agentrail said the first setup took longer than it should.</p>
+          </Cell>
+          <Cell>
+            <Shot name="caseRoad" alt="A path with a flag at each step, ending at a check mark." sizes="(max-width: 860px) 88vw, 700px" />
+          </Cell>
+        </div>
+      </Board>
     </Section>
     <Section
       tint

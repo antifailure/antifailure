@@ -228,16 +228,18 @@ export function Parts() {
 export function OneTool() {
   return (
     <div className="hm">
-      <section className="sec tools-one" id="tools">
-        <h2>
-          All those tools to test your app. <span>Or just one.</span>
-        </h2>
-        <p>
-          Your engineers stop buying, connecting and hosting a separate tool for every kind of test. Antifailure tests
-          every code change and gives you one answer: safe to ship, or not yet.
-        </p>
+      <Section
+        className="tools-one"
+        id="tools"
+        title={
+          <>
+            All those tools to test your app. <span>Or just one.</span>
+          </>
+        }
+        lead="Your engineers stop buying, connecting and hosting a separate tool for every kind of test. Antifailure tests every code change and gives you one answer: safe to ship, or not yet."
+      >
         <Tools />
-      </section>
+      </Section>
     </div>
   );
 }
@@ -319,8 +321,8 @@ export function TryIt() {
           <div>
             <h2>Changing your database?</h2>
             <p>
-              Some changes shut the door while they run, and every customer in line has to wait. Paste yours to see if it
-              is one of them. It stays in your browser.
+              Some database changes make every customer wait until they are done. Paste yours to see if it is one of them.
+              It stays in your browser.
             </p>
           </div>
           <Shot
@@ -354,7 +356,7 @@ const FITS: { name: string; text: string; shot: ShotName; alt: string; with: [st
   },
   {
     name: "Your database",
-    text: "Your real data goes in. A safe copy with made-up names comes out.",
+    text: "Your real data goes in. A safe database copy with made-up names comes out.",
     shot: "database",
     alt: "Data moving from one database into a copy of it, changing color on the way.",
     with: [["Postgres", "postgresql"], ["ClickHouse", "clickhouse"], ["MySQL", "mysql"], ["Supabase", "supabase"], ["Prisma", "prisma"], ["Drizzle", "drizzle"], ["Rails", "rubyonrails"], ["Django", "django"]],
@@ -408,7 +410,7 @@ export function WorksWith() {
  * edition.
  */
 const PAID: { name: string; text: string; icon: string }[] = [
-  { name: "We host the dashboard", text: "Every result from every repository, in one place.", icon: "M4 13.5a4 4 0 0 1 .6-7.9 5.5 5.5 0 0 1 10.6 1.2 3.4 3.4 0 0 1-.5 6.7z" },
+  { name: "We host the dashboard", text: "The results from all your projects, in one place.", icon: "M4 13.5a4 4 0 0 1 .6-7.9 5.5 5.5 0 0 1 10.6 1.2 3.4 3.4 0 0 1-.5 6.7z" },
   { name: "Your company sign-in", text: "Okta, Microsoft or your own. People who leave are signed out at once.", icon: "M7 13a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM10.5 10.5L18 10.5M15 10.5v3.5" },
   { name: "Works with your cloud", text: "Apps on AWS ECS, Google Cloud Run or Azure Container Apps.", icon: "M3 3h14v5H3zM3 12h14v5H3zM6 5.5h.01M6 14.5h.01" },
   { name: "Works with your data", text: "Aurora, RDS, Cloud SQL, Azure Postgres, ClickHouse and MySQL.", icon: "M4 5c0-1.4 2.7-2.5 6-2.5s6 1.1 6 2.5-2.7 2.5-6 2.5S4 6.4 4 5zM4 5v10c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5V5M4 10c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5" },
@@ -464,7 +466,7 @@ export function Cost() {
               ))}
             </ul>
             <p className="terms">
-              Also your own roles, and an audit log sent to your security tools. Some of this is in the edition you run
+              You can also set who may do what, and send a record of it to your security tools. Some of this is in the edition you run
               yourself. <a href="/docs/enterprise/licensing">See what is included</a>
             </p>
           </div>

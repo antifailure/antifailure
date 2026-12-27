@@ -94,7 +94,7 @@ export function titleName(title: string): string {
  * page the name is the thing being introduced rather than the thing being told
  * apart from other things with the same name.
  */
-export const SITE_TITLE = "Antifailure: know what happens before you deploy";
+export const SITE_TITLE = "Antifailure: find bugs before your customers do";
 
 /**
  * The canonical one-line description. 152 characters, so it survives intact in
@@ -121,10 +121,10 @@ export const SITE_DESCRIPTION =
  * JSON-LD and llms.txt, so it is the one place a loose word travels furthest.
  */
 export const SITE_DESCRIPTION_LONG =
-  "Antifailure builds a temporary copy of your app for every pull request. The copy has your Postgres data with personal details masked. Antifailure builds your services, then runs them in a sandbox that can only reach the hosts you allow. Agents use your app in a real browser, the way a person does. Your migrations run on the copy first, and Antifailure reports the locks, table rewrites and slower query plans it finds. The copy is deleted when the run ends.";
+  "Antifailure builds a temporary copy of your app for every pull request. The copy has your Postgres data with personal details masked. The copy is closed off. It can only call the outside services you allow. Agents use your app in a real browser, the way a person does. Your database changes run on the copy first, and Antifailure shows you which ones make people wait and which ones slow your app down. The copy is deleted when the run ends.";
 
 /** The category, stated outright rather than implied, so an engine can place it. */
-export const SITE_CATEGORY = "Pre-production testing and release safety for teams that deploy to Postgres";
+export const SITE_CATEGORY = "Testing code changes on a copy of your app before customers see them";
 
 export const REPO_URL = "https://github.com/antifailure/antifailure";
 export const REPO_SLUG = "antifailure/antifailure";
