@@ -147,6 +147,9 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^the remaining recordings were not uploaded: `), "a recording is not a check"},
 	{regexp.MustCompile(`^the run's recordings were not uploaded: `), "a recording is not a check"},
 	{regexp.MustCompile(`^the names in .* were hidden from the model that made up answers, `), "it says what a made up answer was made without, and that answer proves nothing anyway"},
+	{regexp.MustCompile(`^Not looked at, which policy\.unevaluated accepts\. `), "the project has said that it accepts this"},
+	{regexp.MustCompile(`^Nothing watched the services for crashes after the security checks`), "what comes next stops services on purpose"},
+	{regexp.MustCompile(`^The \S+ service ended with exit code 0 after `), "it was looked at, and it may be what the service is for"},
 	{regexp.MustCompile(`^the drafted manifest assumed `), "it says what the draft chose"},
 	{regexp.MustCompile(`^drafted checks, no environment will be brought up`), "the project has checks and no services"},
 	{regexp.MustCompile(`^Known vulnerabilities: `), "the search finished, and this says what was accepted and which lockfiles it never reads"},
@@ -154,9 +157,6 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^Keys marked as made up for a test: \d+, at `), "the files were searched, and these keys were already marked"},
 	{regexp.MustCompile(`^Git LFS pointers read: \d+\. `), "the files they stand for are not in git"},
 	{regexp.MustCompile(`^the database \S+ was started by an older af, with a password that is public\. `), "every check ran, and this says how to close the database"},
-	{regexp.MustCompile(`^Not looked at, which policy\.unevaluated accepts\. `), "the project has said that it accepts this"},
-	{regexp.MustCompile(`^Nothing watched the services for crashes after the security checks`), "what comes next stops services on purpose"},
-	{regexp.MustCompile(`^The \S+ service ended with exit code 0 after `), "it was looked at, and it may be what the service is for"},
 	{regexp.MustCompile(`^the side-effect base environment is still up`), "the comparison ran, and something was left behind"},
 }
 
