@@ -504,7 +504,7 @@ func short(err error) string {
 	if i := strings.Index(text, "\n"); i > 0 {
 		text = text[:i]
 	}
-	const max = 120
+	const max = 300
 	if len(text) > max {
 		text = text[:max] + "…"
 	}

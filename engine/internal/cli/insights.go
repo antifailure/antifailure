@@ -83,22 +83,7 @@ be tested. Checks you turned off are listed by name.`),
 				}
 			}
 
-			if e.Out.Format != FormatJSON {
-				e.Out.Section("Database insights")
-				if brief {
-					e.Out.Raw(briefInsights(e.Out, full))
-				} else {
-					e.Out.Raw(full.Explain())
-				}
-			}
-
-			if e.Out.Format != FormatJSON && opts.Baseline == nil && !brief {
-				e.Out.Println(e.Out.Wrap(
-					"No baseline, so query counts are not compared. Save one on main with "+
-						"--save and pass it here with --baseline: a query running 412 times "+
-						"means nothing without knowing it ran 4 times before.", 0))
-			}
-			return insightsResult(e, full)
+			return showInsights(e, full, brief, opts.Baseline != nil)
 		},
 	}
 	cmd.Flags().IntVar(&limit, "limit", 20, "How many queries to show")
@@ -111,6 +96,32 @@ be tested. Checks you turned off are listed by name.`),
 		"Commit of the previous release, overriding antifailure.yaml")
 	cmd.Flags().StringVar(&runner, "runner", "", "Path to the runner's entry point")
 	return cmd
+}
+
+// showInsights prints the run. Everybody who can read a build log can read it
+// there, so a database error that can quote a row is replaced first.
+func showInsights(e *Env, full insights.Full, brief, compared bool) error {
+	if sharedLog(e) && full.Rehearsal.Broke() {
+		r := *full.Rehearsal
+		r.Error = report.SharedMigrationError(r.Error)
+		full.Rehearsal = &r
+	}
+	if e.Out.Format != FormatJSON {
+		e.Out.Section("Database insights")
+		if brief {
+			e.Out.Raw(briefInsights(e.Out, full))
+		} else {
+			e.Out.Raw(full.Explain())
+		}
+	}
+
+	if e.Out.Format != FormatJSON && !compared && !brief {
+		e.Out.Println(e.Out.Wrap(
+			"No baseline, so query counts are not compared. Save one on main with "+
+				"--save and pass it here with --baseline: a query running 412 times "+
+				"means nothing without knowing it ran 4 times before.", 0))
+	}
+	return insightsResult(e, full)
 }
 
 // insightsResult renders the run in whichever format was asked for and

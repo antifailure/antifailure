@@ -6,7 +6,7 @@
 
 import type { Locator, Page as PWPage, Request } from 'playwright';
 import { destructive } from '../explore.ts';
-import { controls, find, type Control } from './control.ts';
+import { answered, asking, controls, find, type Control } from './control.ts';
 import { fillForm, settle } from './conditions.ts';
 import type { OpenedPage, Reading, UIObservation } from './types.ts';
 import { holding, type Watch } from './watch.ts';
@@ -184,6 +184,10 @@ async function answers(pw: PWPage, it: Locator): Promise<boolean> {
   } finally { await cdp.detach().catch(() => undefined); }
 }
 
+/** ANSWER is how long a page is given for its answers before a control on it is called
+ *  dead. A question refused for coming too fast is held for up to 25 seconds. */
+const ANSWER = 30_000;
+
 export interface SweepRun { readonly open: () => Promise<Watched>; readonly url: string; readonly seed: string; readonly maxControls?: number; readonly enter?: (pw: PWPage) => Promise<void> }
 
 export async function sweep(o: SweepRun): Promise<Reading> {
@@ -205,6 +209,7 @@ export async function sweep(o: SweepRun): Promise<Reading> {
   const chosen = safe.filter((c) => !c.away).slice(0, cap);
   if (safe.length > cap) missing.push(`Only the first ${cap} of ${safe.length} controls on ${o.url} were pressed.`);
 
+  const endless = new Set<string>();
   await inBatches(chosen, 4, async (c) => {
     const at = (pw: PWPage) => find(pw, { name: c.name, role: c.as });
     // Once and once more, for a control that does nothing. The form is left
@@ -212,14 +217,22 @@ export async function sweep(o: SweepRun): Promise<Reading> {
     if (!c.state) {
       try {
         let wired = false;
-        const dead = await visit(async ({ pw }) => {
+        const press = (patient: boolean) => visit(async ({ pw }) => {
+          if (patient) { await answered(pw, ANSWER, endless); await settle(pw); }
           // Found before the watching begins, because finding it leaves a mark.
           const it = await at(pw);
-          for (let i = 0; i < 2; i++) if (await effectOf(pw, () => it.click({ timeout: 3_000, noWaitAfter: true }))) return false;
+          const early = asking(pw, endless).length > 0;
+          for (let i = 0; i < 2; i++) if (await effectOf(pw, () => it.click({ timeout: 3_000, noWaitAfter: true }))) return 'alive';
           wired = await answers(pw, it).catch(() => false);
-          return true;
+          return early ? 'early' : 'dead';
         });
-        if (dead) {
+        // A link may have asked for its page before anybody pressed it. Until the
+        // answer is there, a press asks nothing more and changes nothing. So it is
+        // pressed again on a page that has its answers, and that press decides. A
+        // new page, because on this one the first press may still open the other.
+        let came = await press(false);
+        if (came === 'early') came = await press(true);
+        if (came !== 'alive') {
           observations.push({
             kind: 'dead_control', severity: 'defect', url: o.url, control: c.name, confidence: 'high',
             detail: `Pressing "${c.name}" twice did nothing at all: no change on the page, no request, no navigation, no message.`,

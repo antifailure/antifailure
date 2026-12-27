@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
@@ -130,11 +131,15 @@ func TestMigrateUnder_RunsTheProjectsCommandUnderTheRunningRelease(t *testing.T)
 			require.Contains(t, got.Reason, "the new "+c.name+" migrations were not applied")
 			require.Contains(t, got.Reason, "did not record")
 
-			// One that fails is not one either, and its own words are kept.
+			// One that fails is not one either. Its own words stay on this computer.
 			svc.Migrate = "echo no such revision >&2; exit 3"
-			got = r.env.o.migrateUnder(t.Context(), r.s, r.up, in)
-			require.Equal(t, insights.RollingBlocked, got.Verdict)
-			require.Contains(t, got.Reason, "no such revision")
+			for _, ci := range []string{"", "1"} {
+				r.env.o.opts.Getenv = func(k string) string { return map[string]string{"CI": ci}[k] }
+				got = r.env.o.migrateUnder(t.Context(), r.s, r.up, in)
+				require.Equal(t, insights.RollingBlocked, got.Verdict)
+				require.Equal(t, ci == "", strings.Contains(got.Reason, "no such revision"), got.Reason)
+				require.Contains(t, got.Reason, "migration command exited 3")
+			}
 
 			svc.Migrate = `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "ALTER TABLE shop DROP COLUMN note" -c "` + c.next + `"`
 			r.opened.Store(0)

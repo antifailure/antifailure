@@ -241,14 +241,21 @@ func family(name string) func([]string, []string) bool {
 }
 
 var checkedParts = []checkedPart{
-	{"migrations: if they apply to your data, what they lock, and if the release that\n  is still running can work with them", step("migrations")},
+	{"migrations: if they apply to your data, what they lock, if a query of your app\n  now reads the whole table, and if the release that is still running can work\n  with them", step("migrations")},
+	{"access rules in migrations: a table left open to every tenant or every role", family("db_security")},
 	{"user flows: your workflows, in a real browser", step("workflows")},
 	{"screens: the pages your change can reach, on a phone and a laptop", step("interface")},
 	{"data: your invariants, and personal data left in the copy", step("masking")},
 	{"customers: if one can read what belongs to another, for the objects you list\n  under security.access", func(s, f []string) bool {
 		return step("access")(s, f) && family("authz")(s, f)
 	}},
-	{"outside calls: addresses your app called that antifailure.yaml does not name", step("network log")},
+	{"injection: if a value in an address runs as SQL, as a command or as a template", family("injection")},
+	{"dependencies: a new package that runs a script when it is installed, or that comes\n  from a new place", family("supply_chain")},
+	{"leaks: keys and personal data that a page shows", family("canary_leak")},
+	{"side effects: more charges, emails or deletions than before your change", family("side_effect")},
+	{"outside calls: addresses your app called that antifailure.yaml does not name, and\n  calls to internal addresses", func(s, f []string) bool {
+		return step("network log")(s, f) && family("ssrf")(s, f)
+	}},
 }
 
 // checkedList is that list as the help prints it.

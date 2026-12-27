@@ -1,5 +1,7 @@
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { chromium, type Browser } from 'playwright';
 import { startDefectApp, DEFECTS, type DefectApp } from './fixtures/uidefects/server.ts';
 import { limitCalls } from '../src/ui/limit.ts';
@@ -73,4 +75,27 @@ describe('what is asked twice and what is sent twice', { concurrency: 4 }, () =>
     ['a button that sends the same', button, '{"tab":"invoices"}', ['double_submit'], 'the same'],
     ['a button that asks by GraphQL', button, '{"query":"{ invoices { id } }"}', [], 'the same'], ['a button that changes by GraphQL', button, '{"query":"mutation { pay }"}', ['double_submit'], 'the same'],
   ] as const) test(name, async () => assert.deepEqual(await press(control, body, answers), want));
+});
+
+// A link can ask for its page before it is pressed, and a press before the answer
+// does nothing that shows. A control that does nothing afterwards either is dead.
+describe('a press while the page waits for an answer', { concurrency: 3 }, () => {
+  const LINK = '<a href="/next">Environments</a>'; const DEAD = '<button>Environments</button>';
+  const swept = async (control: string, asks: '/slow' | '/stream') => {
+    const s = createServer((q, r) => {
+      // Longer than a page is given to settle and be pressed twice.
+      if (q.url === '/slow') setTimeout(() => r.end('The environments'), 12_000);
+      else if (q.url === '/stream') r.writeHead(200, { 'content-type': 'text/plain' }).write('first');
+      else r.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><html lang="en"><title>Shop</title><body><nav>${control}</nav><main id="m">Network</main><script>
+        const page = fetch('${asks}').then((r) => r.text()); const link = document.querySelector('a');
+        if (link) link.onclick = async (e) => { e.preventDefault(); m.textContent = await page; history.pushState({}, '', '/next'); };
+        else page.then((t) => { m.textContent = t; });</script></body></html>`);
+    });
+    await new Promise<void>((ok) => { s.listen(0, '127.0.0.1', ok); });
+    try { return kinds(await sweep({ open, url: `http://127.0.0.1:${(s.address() as AddressInfo).port}/`, seed: 's' })); }
+    finally { s.closeAllConnections(); s.close(); }
+  };
+  test('a link that waits for its page is not dead', async () => assert.deepEqual(await swept(LINK, '/slow'), []));
+  test('a dead button on a page that waits is found', async () => assert.deepEqual(await swept(DEAD, '/slow'), ['dead_control']));
+  test('a dead button beside a stream that never ends is found', async () => assert.deepEqual(await swept(DEAD, '/stream'), ['dead_control']));
 });

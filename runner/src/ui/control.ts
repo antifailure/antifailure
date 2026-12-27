@@ -134,6 +134,22 @@ export function waiting(pw: PWPage, patienceMs = 4_000): boolean {
   const now = Date.now();
   return [...open.values()].some((t) => now - t < patienceMs);
 }
+/** asking is every question a page still has out, however long ago it was asked,
+ *  except those known to have no end. */
+export function asking(pw: PWPage, endless: ReadonlySet<string>): string[] {
+  return [...(pending.get(pw)?.keys() ?? [])].map((r) => `${r.method()} ${r.url().split('?')[0]}`).filter((q) => !endless.has(q));
+}
+/** answered waits until a page has had its answers, for a moment and not just between
+ *  two questions. What is still out at the limit is a stream or a poll, and is added
+ *  to endless, so that nobody waits for it again. */
+export async function answered(pw: PWPage, limitMs: number, endless: Set<string>): Promise<void> {
+  const end = Date.now() + limitMs;
+  for (let since = Date.now(); Date.now() < end;) {
+    if (asking(pw, endless).length > 0) since = Date.now(); else if (Date.now() - since >= 400) return;
+    await pw.waitForTimeout(100);
+  }
+  for (const q of asking(pw, endless)) endless.add(q);
+}
 
 /** help puts the helper above on a page that was opened without it. */
 export const help = (pw: PWPage): Promise<void> => pw.evaluate(helper, HARM);
