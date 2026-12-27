@@ -52,6 +52,9 @@ var ownCommand = regexp.MustCompile(`^af( [a-z][a-z0-9-]{0,20}){1,3}$`)
 // detail and not the error underneath. A caller polling a run refused by the
 // lock reads this detail and nothing else.
 func describeHolder(coded *aferrors.Error) string {
+	if lock.HeldHere(coded) {
+		return "This call was refused and says nothing about the change. " + explainCause(coded)
+	}
 	var b strings.Builder
 	b.WriteString("Another process is using this app copy, so this call was refused. It says " +
 		"nothing about the change.")

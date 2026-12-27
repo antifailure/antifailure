@@ -118,6 +118,8 @@ type Run struct {
 	// ErrorCode and ErrorDetail describe why a failed run failed.
 	ErrorCode   string
 	ErrorDetail string
+	// ErrorRetryable says that asking again can work.
+	ErrorRetryable bool
 	// CancelRequested is set by cancel_rehearsal_run and read by the running
 	// experiment. Durable rather than a channel, because the process that
 	// serves the cancel may not be the process that started the run.
@@ -432,18 +434,27 @@ WHERE id = ?`,
 // words; a raw one still goes no further than the server log.
 func (s *Store) Fail(ctx context.Context, id string, f *Fault) error {
 	detail := f.document().Detail
+	// In the column of the result, which a failed run does not have. A column of its own
+	// would make every older af refuse this folder.
+	result := ""
+	if f.Retryable {
+		result = failedRetryable
+	}
 	now := s.clock.Now().UnixMilli()
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `
 UPDATE mcp_runs SET status = ?, phase = ?, verdict = ?, error_code = ?,
-                    error_detail = ?, updated_at = ?
+                    error_detail = ?, result = ?, updated_at = ?
 WHERE id = ? AND status NOT IN (?, ?)`,
 			string(StatusFailed), phaseComplete, string(VerdictInconclusive),
-			string(f.Code), detail, now,
+			string(f.Code), detail, result, now,
 			id, string(StatusFinished), string(StatusCancelled))
 		return err
 	})
 }
+
+// failedRetryable is the result column of a failed run that can be asked again.
+const failedRetryable = `{"retryable":true}`
 
 // RequestCancel marks a run for cancellation and reports its state.
 //
@@ -635,6 +646,9 @@ func scanOne(row *sql.Row) (Run, bool, error) {
 	r.Status, r.Phase = Status(status), phase
 	r.Verdict, r.NativeVerdict = Verdict(verdict), native
 	r.ErrorCode, r.ErrorDetail = code, detail
+	if r.Status == StatusFailed {
+		r.ErrorRetryable, result = result == failedRetryable, ""
+	}
 	if result != "" {
 		r.Result = []byte(result)
 	}

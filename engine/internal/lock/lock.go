@@ -300,7 +300,19 @@ func heldBy(holder Owner) error {
 	return aferrors.Coded(aferrors.AFRUN003,
 		"pid", fmt.Sprint(holder.PID),
 		"command", holder.Command,
+		"host", holder.Host,
 		"since", holder.AcquiredAt.Format(time.RFC3339))
+}
+
+// HeldHere reports whether err is the refusal for a lock that this very process holds.
+// The host counts too: in two containers that share a folder both can be process 1.
+func HeldHere(err error) bool {
+	var coded *aferrors.Error
+	if !IsHeld(err) || !errors.As(err, &coded) {
+		return false
+	}
+	host, _ := os.Hostname()
+	return coded.Fields["pid"] == fmt.Sprint(os.Getpid()) && coded.Fields["host"] == host
 }
 
 // AcquireWithin is Acquire with a bounded wait for a live holder to finish.

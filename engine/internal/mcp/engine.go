@@ -285,6 +285,7 @@ func view(run Run, cursor string) (*Result, *Fault) {
 	if run.Status == StatusFailed && run.ErrorCode != "" {
 		out.Error = &faultDocument{
 			Kind: "error", Code: run.ErrorCode, Detail: run.ErrorDetail,
+			Retryable: run.ErrorRetryable,
 		}
 	}
 

@@ -2,7 +2,10 @@ package mcp
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +15,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/lock"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/state"
 )
@@ -172,6 +176,69 @@ func TestTwoServers_AReadRefusedByTheBranchLockNamesTheHolderOnce(t *testing.T) 
 	cause := got["cause"].(map[string]any)
 	require.Equal(t, "AF-RUN-003", cause["code"])
 	require.Contains(t, cause["next"], "af down")
+}
+
+// Two tools of one server collide too. To stop the holder would be to stop the server
+// that the caller talks to.
+func TestLockedByThisServer_SaysToAskAgainAndNeverToStopIt(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "branch.lock")
+	held, err := lock.Acquire(path, clock.New(), "af up")
+	require.NoError(t, err)
+	defer func() { _ = held.Release() }()
+	_, ours := lock.Acquire(path, clock.New(), "af up")
+	require.True(t, lock.HeldHere(ours))
+
+	got := ranOn(t, &fakeRunningCopy{bringErr: ours}, report.VerdictPass, no)
+	require.Equal(t, VerdictInconclusive, got.Verdict)
+	require.Equal(t, string(FaultBranchLocked), got.Error.Code)
+	require.True(t, got.Error.Retryable)
+	atOnce := refineLockFault(&Fault{Code: FaultSafetyUnavailable, Retryable: true, wrapped: ours}).document()
+	for _, said := range []string{got.Error.Detail, atOnce.Detail, atOnce.Cause.Message + " " + atOnce.Cause.Next} {
+		require.Contains(t, said, "Another tool of this server is using the app copy")
+		require.Contains(t, said, "ask again")
+		require.NotContains(t, said, "stop it")
+		require.NotContains(t, said, "af down")
+		require.NotContains(t, said, "process")
+	}
+	require.Contains(t, got.Error.Detail, "says nothing about the change")
+
+	// The same number on another host is another process.
+	other := aferrors.Coded(aferrors.AFRUN003, "pid", fmt.Sprint(os.Getpid()), "command", "af up",
+		"host", "another-host", "since", "2026-09-06T05:38:35Z")
+	require.False(t, lock.HeldHere(other))
+	require.Contains(t, describeHolder(other), "Another process is using this app copy")
+	require.Contains(t, describeHolder(other), "or stop it and run 'af down'")
+}
+
+// A caller that polls reads whether asking again can work, as the refusal said it.
+func TestStoredRun_KeepsWhetherAskingAgainCanWork(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	b := newSecurityBench(t)
+	read := func(f *Fault, change string) *Result {
+		run, _, fault := b.store.Submit(ctx, "cli", "p", "run_load_test", "", map[string]any{})
+		require.Nil(t, fault)
+		require.NoError(t, b.store.Fail(ctx, run.ID, f))
+		if change != "" {
+			require.NoError(t, b.store.db.Tx(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, change, run.ID)
+				return err
+			}))
+		}
+		run, fault = b.store.Get(ctx, "cli", "p", run.ID)
+		require.Nil(t, fault)
+		got, fault := view(run, "")
+		require.Nil(t, fault)
+		require.Contains(t, got.Summary, "could not be completed")
+		require.NotNil(t, got.Findings.Items)
+		return got
+	}
+	locked := &Fault{Code: FaultBranchLocked, Detail: "d", Retryable: true}
+	require.True(t, read(locked, "").Error.Retryable)
+	require.False(t, read(&Fault{Code: FaultSafetyUnavailable, Detail: "d"}, "").Error.Retryable)
+	require.False(t, read(locked, `UPDATE mcp_runs SET result = '' WHERE id = ?`).Error.Retryable,
+		"a run that an older af stored")
 }
 
 // A fault that is not about the lock is left exactly as it was.
