@@ -973,10 +973,10 @@ jobs:
       - name: Our own test suites
         id: check
         continue-on-error: ${{ inputs.plant != '' }}
-        # Without the event, because `af ci` skips a pull request that changes only
-        # prose, and the gates and the website have tests that read prose.
+        # A pull request that changes only prose runs them too, because a check that
+        # names no inputs is taken to read everything. The website has tests of prose.
         run: |
-          env -u GITHUB_EVENT_PATH bin/af -C tools/dogfood/suites ci --timeout 55m \
+          bin/af -C tools/dogfood/suites ci --timeout 55m \
             --report "$GITHUB_WORKSPACE/dogfood-report.md" \
             --report-json "$GITHUB_WORKSPACE/dogfood-report.json"
 
