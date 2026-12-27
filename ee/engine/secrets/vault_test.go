@@ -27,6 +27,8 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -134,6 +136,10 @@ func tryStartVault() (*liveVault, error) {
 	}
 	token := fmt.Sprintf("af-test-%x", raw)
 
+	if err := fetchImage(vaultImage, []time.Duration{5 * time.Second, 15 * time.Second, 30 * time.Second}); err != nil {
+		return nil, err
+	}
+
 	// The command is given explicitly, and this is the part that is easy to get
 	// wrong and silent when you do. Running the image with no arguments starts
 	// a container that publishes a port, writes nothing to its log, and answers
@@ -224,6 +230,25 @@ func tryStartVault() (*liveVault, error) {
 	}
 }
 
+// fetchImage makes sure the image is on this machine, and asks the registry again
+// after each pause. One download that broke off failed seven tests of a commit on
+// main that had nothing to do with Vault, and held back the build made from it.
+func fetchImage(image string, pauses []time.Duration) error {
+	if exec.Command("docker", "image", "inspect", image).Run() == nil {
+		return nil
+	}
+	for try := 0; ; try++ {
+		out, err := exec.Command("docker", "pull", "--quiet", image).CombinedOutput()
+		if err == nil {
+			return nil
+		}
+		if try == len(pauses) {
+			return fmt.Errorf("%s could not be fetched in %d tries: %s", image, try+1, strings.TrimSpace(string(out)))
+		}
+		time.Sleep(pauses[try])
+	}
+}
+
 // containerLog reads what the container said before it stopped.
 //
 // Read while the container still exists, which is the whole reason startVault
@@ -276,6 +301,46 @@ func (v liveVault) writeKV(t *testing.T, path string, data map[string]any) {
 }
 
 // ---------------------------------------------------------------------------
+
+// A stand-in for docker counts what it is asked, so a registry that breaks off
+// can be played without one.
+func TestTheVaultImageIsFetchedAgainWhenADownloadBreaksOff(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("skipped: the stand-in for docker is a shell script")
+	}
+	for name, c := range map[string]struct {
+		present  bool
+		failures int
+		pulls    int
+		says     string
+	}{
+		"already here":           {present: true},
+		"the first one works":    {pulls: 1},
+		"two break off":          {failures: 2, pulls: 3},
+		"every one of them does": {failures: 9, pulls: 3, says: "some/image:1 could not be fetched in 3 tries: the registry broke off"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			script := fmt.Sprintf(`#!/bin/sh
+if [ "$1" = image ]; then exit %d; fi
+[ "$*" = "pull --quiet some/image:1" ] || exit 9
+echo x >> "%s/pulls"
+[ "$(wc -l < "%s/pulls")" -gt %d ] || { echo "the registry broke off" >&2; exit 1; }
+`, map[bool]int{true: 0, false: 1}[c.present], dir, dir, c.failures)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o755)) //nolint:gosec // a test's own script
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+			err := fetchImage("some/image:1", []time.Duration{time.Millisecond, time.Millisecond})
+			if c.says == "" {
+				require.NoError(t, err)
+			} else {
+				require.EqualError(t, err, c.says)
+			}
+			asked, _ := os.ReadFile(filepath.Join(dir, "pulls"))
+			require.Equal(t, c.pulls, strings.Count(string(asked), "x"))
+		})
+	}
+}
 
 func TestVaultConformance(t *testing.T) {
 	live := vault(t)
