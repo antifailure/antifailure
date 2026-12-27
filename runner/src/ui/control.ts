@@ -122,6 +122,17 @@ function helper(harm: readonly { readonly source: string; readonly flags: string
 }
 
 const pending = new WeakMap<PWPage, Map<Request, number>>();
+/** Had is what a page was told: when the last answer came, and which questions it had
+ *  answered before it asked them again. */
+interface Had { last: number; readonly answered: Set<string>; readonly again: Set<string> }
+const had = new WeakMap<PWPage, Had>();
+const question = (r: Request) => `${r.method()} ${r.url().split('?')[0]}`;
+/** whole is all that is asked. Two different questions may go to one address. A long number
+ *  is most often the time, which many pages put into a question they ask again. Every long
+ *  number is left out only here. What is sent twice is told by alike in sweep.ts, which
+ *  keeps a long number that does not look like a time: two orders may differ in nothing
+ *  else. */
+const whole = (r: Request) => `${r.method()} ${r.url()} ${r.postData() ?? ''}`.replace(/\d{10,}/g, '');
 
 /** equip prepares a context before its first page: the helper above, and a count
  *  of the requests each page is still waiting for. */
@@ -131,8 +142,9 @@ export async function equip(context: BrowserContext): Promise<void> {
 export function follow(pw: PWPage): void {
   if (pending.has(pw)) return;
   const open = new Map<Request, number>(); pending.set(pw, open);
-  pw.on('request', (r) => { if (/^(?:fetch|xhr)$/.test(r.resourceType())) open.set(r, Date.now()); });
-  const over = (r: Request) => { open.delete(r); };
+  const h: Had = { last: 0, answered: new Set(), again: new Set() }; had.set(pw, h);
+  pw.on('request', (r) => { if (!/^(?:fetch|xhr)$/.test(r.resourceType())) return; open.set(r, Date.now()); if (h.answered.has(whole(r))) h.again.add(whole(r)); });
+  const over = (r: Request) => { if (!open.delete(r)) return; h.answered.add(whole(r)); if (!repeats(pw, r)) h.last = Date.now(); };
   pw.on('requestfinished', over); pw.on('requestfailed', over);
 }
 /** waiting is whether a page still has a question out. One that has been out for
@@ -143,10 +155,15 @@ export function waiting(pw: PWPage, patienceMs = 4_000): boolean {
   const now = Date.now();
   return [...open.values()].some((t) => now - t < patienceMs);
 }
+/** repeats is whether the page asks this again and again, as one does that keeps itself
+ *  up to date. There is no end to its answers. */
+export const repeats = (pw: PWPage, r: Request): boolean => had.get(pw)?.again.has(whole(r)) ?? false;
+/** toldWithin is whether a page had an answer within a time that has just gone by. */
+export const toldWithin = (pw: PWPage, ms: number): boolean => Date.now() - (had.get(pw)?.last ?? 0) < ms;
 /** asking is every question a page still has out, however long ago it was asked,
  *  except those known to have no end. */
 export function asking(pw: PWPage, endless: ReadonlySet<string>): string[] {
-  return [...(pending.get(pw)?.keys() ?? [])].map((r) => `${r.method()} ${r.url().split('?')[0]}`).filter((q) => !endless.has(q));
+  return [...(pending.get(pw)?.keys() ?? [])].map(question).filter((q) => !endless.has(q));
 }
 /** answered waits until a page has had its answers, for a moment and not just between
  *  two questions. What is still out at the limit is a stream or a poll, and is added
