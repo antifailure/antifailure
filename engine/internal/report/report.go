@@ -9,6 +9,7 @@
 package report
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -423,10 +424,11 @@ type Migration struct {
 	// Skipped counts all files the migration check missed, including Edited.
 	Skipped int `json:",omitempty"`
 	// Edited counts migrations changed after the database recorded them.
-	Edited int `json:"edited,omitempty"`
+	Edited      int      `json:"edited,omitempty"`
+	RecordNotes []string `json:",omitempty"`
 	// Tool is the migration tool that was recognised.
 	Tool string
-	// Pending is how many migrations had not been applied to the branch.
+	// Pending is the measured file count, or -1 when there was no file list.
 	Pending int
 	// TotalMS is how long they took against production's row counts.
 	TotalMS float64
@@ -436,6 +438,22 @@ type Migration struct {
 	Locks []Lock
 	// Notes say what could not be measured, and why.
 	Notes []string
+}
+
+// PendingCount preserves a measured zero and omits an unknown count.
+func (m Migration) PendingCount() *int {
+	if m.Pending < 0 {
+		return nil
+	}
+	return &m.Pending
+}
+
+func (m Migration) MarshalJSON() ([]byte, error) {
+	type plain Migration
+	return json.Marshal(struct {
+		plain
+		Pending *int `json:",omitempty"`
+	}{plain(m), m.PendingCount()})
 }
 
 // Statement is one migration statement and what it cost.
@@ -950,7 +968,7 @@ func longestBacktickRun(s string) int {
 // side when s starts or ends with a backtick, because a bare run at the edge
 // would merge with the delimiter.
 func codeSpan(s string) string {
-	s = strings.NewReplacer("\r", " ", "\n", " ").Replace(s)
+	s = strings.NewReplacer("\r", " ", "\n", " ").Replace(strings.Map(visible, s))
 	delim := strings.Repeat("`", longestBacktickRun(s)+1)
 	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
 		return delim + " " + s + " " + delim

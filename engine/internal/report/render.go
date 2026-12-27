@@ -463,10 +463,13 @@ func (r Run) migrationSection() string {
 		return ""
 	}
 	var b strings.Builder
-	if m.Pending == 0 {
+	for _, note := range m.RecordNotes {
+		fmt.Fprintf(&b, "%s\n\n", prose(note))
+	}
+	if m.Pending <= 0 {
 		// With notes, the notes say what happened, and it may be that nobody
 		// could look for one.
-		if len(m.Notes) == 0 {
+		if m.Pending == 0 && len(m.Notes) == 0 {
 			b.WriteString("Migrations: nothing pending on this branch.\n\n")
 		}
 		return b.String()

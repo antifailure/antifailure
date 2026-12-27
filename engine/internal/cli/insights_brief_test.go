@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 
@@ -110,4 +111,20 @@ func TestSeparateBrief(t *testing.T) {
 	require.Contains(t, got, "billing/migrations/001.sql")
 	full.Rehearsal = nil
 	require.Contains(t, briefInsights(NewOutput(&buf, &buf), full), "billing/migrations/001.sql")
+}
+
+// A command such as rails db:migrate does not say how many files it had. What
+// it was slow at before it failed is still known, and it is often the reason.
+func TestInsights_AFailureShowsItsSlowStatementWithoutAFileCount(t *testing.T) {
+	full := insights.Full{Rehearsal: &insights.Rehearsal{Failed: true, External: true, Error: "it stopped",
+		Statements: []insights.StatementTiming{{SQL: "ALTER TABLE orders ADD slow_part int", MS: 900}}}}
+	for name, got := range map[string]string{"short": briefInsights(NewOutput(io.Discard, io.Discard), full), "long": full.Explain()} {
+		require.Contains(t, got, "ALTER TABLE orders ADD slow_part int", name)
+		require.Contains(t, got, "The number of pending files was unknown.", name)
+		require.NotContains(t, got, "0 migration", name)
+		require.NotContains(t, got, "0 pending", name)
+	}
+	full.Rehearsal.Failed = false
+	require.NotContains(t, briefInsights(NewOutput(io.Discard, io.Discard), full), "slow_part")
+	require.NotContains(t, full.Explain(), "slow_part")
 }

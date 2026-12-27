@@ -80,12 +80,28 @@ A migrate command of your own commits when it wants, so a lock it holds only bri
 missed. When no sample saw a lock, the report says the locks were not observed. That does
 not mean that none was taken.
 
+### Records before and after the migration
+
+The rehearsal counts every row in each ordinary table. If the row count stays
+the same, it also counts filled values in columns that still exist. Fewer rows
+or fewer filled values fail the default `migration_failed` policy. Removing a
+table that held rows counts as a loss when the rehearsal finishes. The report
+names tables it could not check, including partitions and tables that took
+too long to count. A value is filled unless it is SQL null, so empty text
+counts as filled. The comparison skips generated columns.
+A table that is rebuilt, or swapped for another one with the same name, does not
+count as a loss when it has as many rows as before.
+
+For an intentional cleanup, put `-- antifailure: removes records from archive.orders because the retention period ended` on its own line in a pending SQL migration.
+The named table gets a warning instead of a failure, and you can omit the schema only if exactly one table has that name.
+
 ### Exit codes
 
 | Outcome | Code | Exit |
 | --- | --- | --- |
 | The migrations ran | none | `0` |
 | A migration failed | `AF-DB-030` | `5` |
+| A record loss failed the project policy | `AF-DB-031` | `8` |
 | The previous release broke on the new schema | `AF-DB-032` | `8` |
 | The migrations could not be run, or no migration tool was found | `AF-DB-033` | `7` |
 
