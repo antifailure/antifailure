@@ -28872,11 +28872,12 @@ treat it differently:
 | --- | --- | --- |
 | Claude Code | Reads the list again at once. | Tested with 2.1.356. [Documented](https://code.claude.com/docs/en/mcp#dynamic-tool-updates). |
 | Codex | Does not read the list again, unless you turn on its ` + "`" + `mcp_tool_list_changed` + "`" + ` feature. The server therefore gives Codex every tool at first. | Tested with 0.169.0. |
-| Cursor | Its command line tool does not read the list again. Start the server with ` + "`" + `--tools all` + "`" + `. | Tested with Cursor CLI 2026.11.05. The app was not tested. |
+| Cursor CLI | Does not read the list again. The server therefore gives it every tool at first. | Tested with 2026.12.23. |
+| Cursor app | Reads the list again. | Read in the code of 3.33.23, not tested. |
 
-Codex shows more tools than other clients because it would never see the ones
-that ` + "`" + `find_tools` + "`" + ` opens. It loads tool definitions on demand, so the full list does
-not fill its context.
+Codex and the Cursor CLI show more tools than other clients because they would
+never see the ones that ` + "`" + `find_tools` + "`" + ` opens. Codex loads tool definitions on demand,
+so the full list does not fill its context.
 
 If your client never shows an opened tool, start the server with every tool in
 the list:

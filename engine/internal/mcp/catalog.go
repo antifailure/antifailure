@@ -46,12 +46,14 @@ var worksWithoutProject = map[string]bool{
 // the first list. Codex loads tool definitions on demand itself, so the full
 // list does not fill its context.
 //
-// Decided by the project's owner on 2026-12-22: Codex is the only one. Codex 0.169.0 reads the
-// list again only with its mcp_tool_list_changed feature, which is off by
-// default. Cursor CLI 2026.11.05 does not read it again either, and needs
-// af mcp --tools all.
+// Decided by the project's owner: Codex on 2026-12-22, Cursor on 2026-12-27.
+// Codex 0.169.0 reads the list again only with its mcp_tool_list_changed
+// feature, which is off by default. "Cursor" is Cursor's command line tool, and
+// 2026.12.23 does not read it again. The Cursor app is not here: it calls itself
+// "cursor-vscode", and 3.33.23 reads the list again.
 var listChangedIgnoredBy = map[string]bool{
 	"codex-mcp-client": true,
+	"Cursor":           true,
 }
 
 // maxToolsOpened bounds what one question opens, so that a vague question does
