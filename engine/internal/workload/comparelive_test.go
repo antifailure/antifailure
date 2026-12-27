@@ -175,17 +175,22 @@ func TestARealBuildThatGotSlowerFailsTheBaseBranchLatencyThreshold(t *testing.T)
 	// pair says nothing about attribution, so it is measured again, three times
 	// at most. A stall in the first run makes the slower build look better, so a
 	// /health that fell by as much counts too. A comparison that blames the wrong
-	// route does so in every pair, and still fails here.
+	// route does so in every pair, and still fails here. So does a machine that
+	// was uneven in all three: the last pair says no more than the first one.
 	var c *workload.Comparison
 	var orders, health workload.RouteDifference
-	for attempt := 1; attempt <= 3; attempt++ {
+	even := false
+	for attempt := 1; attempt <= 3 && !even; attempt++ {
 		c = compareSides(t, sendMix(t, base.URL, 50), sendMix(t, cand.URL, 50))
 		orders, health = routeRow(t, c, "GET /orders"), routeRow(t, c, "GET /health")
-		if health.P95Ratio != nil && stoodStill(*health.P95Ratio) {
-			break
+		require.NotNil(t, health.P95Ratio)
+		if even = stoodStill(*health.P95Ratio); !even {
+			t.Logf("pair %d: /health went from %.1fms to %.1fms, and nothing changed it",
+				attempt, *health.P95Baseline, *health.P95Candidate)
 		}
-		t.Logf("pair %d: /health moved too, and nothing changed it", attempt)
 	}
+	require.True(t, even, "the machine was too uneven to measure on, or the comparison blames "+
+		"the wrong route: /health moved in all three pairs, and nothing changed it")
 
 	// The regression is attributed to the route that actually slowed down, and
 	// the route beside it is not dragged along with it.
@@ -236,6 +241,36 @@ func TestARealBuildThatGotSlowerFailsTheBaseBranchLatencyThreshold(t *testing.T)
 	require.Equal(t, "GET /orders", breaches[0].Scope)
 	require.Contains(t, breaches[0].Detail, "slower against a limit")
 
+}
+
+func TestTwoEquallySlowBuildsPassTheBaseBranchLatencyThreshold(t *testing.T) {
+	// The other answer, from the same kind of servers under the same limit:
+	// nothing got slower, so the verdict is a pass. The test above alone would
+	// also be green for a judgement that ignores the limit.
+	//
+	// Both routes take eight hundred milliseconds on both sides. A stall that
+	// moves a route of 5ms tenfold is a fraction of that, so this run can place
+	// the limit, which two builds that answer at once often cannot. With four
+	// hundred, a stall of half a second in the candidate was enough to turn
+	// this red, and the worst reading from windows-latest takes about half of
+	// that. Three hundred in flight, because the mix keeps about a hundred and
+	// sixty there.
+	slow := map[string]time.Duration{"/orders": 800 * time.Millisecond, "/health": 800 * time.Millisecond}
+	base, cand := buildServer(t, slow), buildServer(t, slow)
+	c := compareSides(t, sendMix(t, base.URL, 300), sendMix(t, cand.URL, 300))
+	for _, r := range c.Routes {
+		require.NotNil(t, r.P95Ratio)
+		t.Logf("%s: base p95 %.1fms, candidate p95 %.1fms, ratio %+.1f%%",
+			r.Route, *r.P95Baseline, *r.P95Candidate, *r.P95Ratio*100)
+	}
+	rows := workload.Judge(c, workload.ComparisonThresholds{
+		P95Increase: proofThresholds().P95Increase,
+	})
+	require.Len(t, rows, 2, "both routes were judged")
+	for _, row := range rows {
+		require.Equal(t, workload.VerdictPass, row.Value, "%s: %s", row.Scope, row.Detail)
+	}
+	require.Equal(t, workload.VerdictPass, workload.ComparisonOutcome(rows))
 }
 
 func TestARealBuildThatGotSlowerFailsTheThroughputThreshold(t *testing.T) {
