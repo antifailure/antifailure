@@ -30,6 +30,7 @@ func TestInit_GoOnlyModuleWritesAChecksBlockThatParses(t *testing.T) {
 	require.Contains(t, got.stdout, "Checks")
 	require.Contains(t, got.stdout, "go test ./...")
 	require.Contains(t, got.stdout, "af test")
+	require.Contains(t, got.stdout, "No app to start was found")
 	require.NotContains(t, got.stdout, "af up", "a checks-only draft has nothing to bring up")
 	require.NotContains(t, got.stdout, "database", "a checks-only draft has no database to be missing")
 
@@ -50,4 +51,32 @@ func TestInit_GoOnlyModuleWritesAChecksBlockThatParses(t *testing.T) {
 
 	explained := runCLI(t, dir, nil, "explain")
 	require.Zero(t, explained.code, explained.stderr)
+}
+
+func TestLastSide(t *testing.T) {
+	dir := repoWith(t, map[string]string{"apps/a/package.json": `{"name":"a","dependencies":{"next":"16"}}`, "apps/b/package.json": `{"name":"b","dependencies":{"next":"16"}}`, "migrations/alembic.ini": "[alembic]"})
+	got := runCLI(t, dir, nil, "init", "--non-interactive")
+	require.Zero(t, got.code, got.stderr)
+	require.Contains(t, got.stdout, "alembic upgrade head")
+	require.FileExists(t, filepath.Join(dir, manifest.FileName))
+}
+
+func TestLastReference(t *testing.T) {
+	dir := repoWith(t, map[string]string{"compose.yaml": "services:\n  api:\n    build: .\n    ports: [8080]\n    command: serve\n    depends_on:\n      - absent\n"})
+	got := runCLI(t, dir, nil, "init", "--non-interactive")
+	require.Zero(t, got.code, got.stderr)
+	require.Contains(t, got.stdout, "absent")
+	m, err := manifest.Load(filepath.Join(dir, manifest.FileName))
+	require.NoError(t, err)
+	require.Empty(t, m.Services[0].DependsOn)
+}
+func TestLastCommand(t *testing.T) {
+	dir := repoWith(t, map[string]string{"compose.yaml": "services:\n  api:\n    build: .\n    ports: [8080]\n    command: serve\n  side:\n    build: ./side\n    ports: [8081]\n", "side/README.md": "worker"})
+	got := runCLI(t, dir, nil, "init", "--non-interactive")
+	require.Zero(t, got.code, got.stderr)
+	require.Contains(t, got.stdout, "Add side")
+	m, err := manifest.Load(filepath.Join(dir, manifest.FileName))
+	require.NoError(t, err)
+	require.Len(t, m.Services, 1)
+	require.Equal(t, "api", m.Services[0].Name)
 }

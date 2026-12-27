@@ -79,7 +79,8 @@ checks:
 				args = append(args, "--json")
 			}
 			cmd.SetArgs(args)
-			require.NoError(t, cmd.ExecuteContext(ctx))
+			err := cmd.ExecuteContext(ctx)
+			require.NoError(t, err, out.String())
 			if mode == "text" {
 				require.Contains(t, prose(out.String()), "could not be published")
 				return

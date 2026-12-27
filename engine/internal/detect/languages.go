@@ -242,6 +242,10 @@ func (a *GoAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) {
 			if name == "" || name == path.Base(dir) {
 				name = sanitizeServiceName(path.Base(modulePath))
 			}
+			binary := path.Base(mainDir)
+			if mainDir == "" {
+				binary = path.Base(modulePath)
+			}
 			listens, port := src.server(mainDir)
 			service := map[string]string{"dir": mainDir, "framework": "go"}
 			if !listens {
@@ -255,7 +259,7 @@ func (a *GoAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) {
 				Finding{Kind: KindService, Subject: name, Value: "web",
 					Confidence: Medium, Evidence: mod, Extra: service},
 				Finding{Kind: KindCommand, Subject: name,
-					Value:      "./" + path.Base(mainDir),
+					Value:      "./" + binary,
 					Confidence: Medium, Evidence: mod,
 					Extra: map[string]string{"dir": mainDir}},
 			)

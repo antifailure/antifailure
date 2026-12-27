@@ -1476,9 +1476,11 @@ test('a queued parse respects the budget and preserves finished output', async (
   // ceiling at all, and a program that exited having written more than the
   // budget could pay to parse held the driver for the whole parse. Here that is
   // six thousand lines, about 72 KB written in ONE write and then an exit,
-  // parsed at 100 ms a kilobyte: seven seconds of parsing behind a 1500 ms
+  // parsed at 200 ms a kilobyte: fourteen seconds of parsing behind a 4000 ms
   // budget, where a bounded drain returns after the budget plus the one batch
-  // already in the emulator, at most MAX_BATCH or 1.6 s at this rate.
+  // already in the emulator, at most MAX_BATCH or 3.2 s at this rate. The budget
+  // was 1500 ms, and a busy Windows machine needed longer than that to start the
+  // program and see it exit.
   //
   // It was three hundred lines on a one millisecond timer, and that was two
   // assumptions about the host. Windows ticks its timer every 15.6 ms, so the
@@ -1492,7 +1494,7 @@ test('a queued parse respects the budget and preserves finished output', async (
   const triggers = ['startup', 'keys-pending', 'after-key', 'quiet', 'exited', 'exited-over-budget'] as const;
   for (const trigger of triggers) {
     await t.test(trigger, { timeout: 15_000 }, async (t) => {
-      const budgetMs = trigger === 'exited' ? 4_000 : 1_500;
+      const budgetMs = trigger === 'exited' || trigger === 'exited-over-budget' ? 4_000 : 1_500;
       // These controls need a pending parse even if the pty coalesces all the
       // finite output into one chunk. `quiet` holds that first parse across
       // the deadline. `exited` holds it for longer than a settle's own ceiling
@@ -1509,7 +1511,7 @@ test('a queued parse respects the budget and preserves finished output', async (
       // that on a pull request that touched no runner code.
       const slow = slowParse(t, trigger === 'quiet' || trigger === 'keys-pending' ? budgetMs + 500
         : trigger === 'exited' ? 3_200 : undefined,
-        trigger === 'exited-over-budget' ? 100 : PARSE_MS_PER_KB);
+        trigger === 'exited-over-budget' ? 200 : PARSE_MS_PER_KB);
       const writer = 'setInterval(() => process.stdout.write("still going\\n"), 1);';
       const finite = 'process.stdout.write("still going\\n".repeat(100) + "the burst ended\\n");';
       const longExit = 'process.stdout.write("still going\\n".repeat(6000) + "the burst ended\\n");';
@@ -1531,7 +1533,7 @@ test('a queued parse respects the budget and preserves finished output', async (
       });
       let raced;
       try {
-        raced = await withinReach(work, trigger === 'exited' ? 10_000 : 5_000);
+        raced = await withinReach(work, budgetMs === 4_000 ? 10_000 : 5_000);
       } finally {
         // Even a broken drain must release its real child after the assertion
         // timer wins. Removing the delay lets that finite captured tail finish.
@@ -1552,7 +1554,7 @@ test('a queued parse respects the budget and preserves finished output', async (
       assert.equal(outcome.cause, 'budget-exhausted', outcome.detail);
       assert.match(outcome.detail, trigger === 'keys-pending' ? /keys still to send/
         : trigger === 'quiet' ? /screen finished drawing/
-        : trigger === 'exited-over-budget' ? /exited with code 0, but the budget of 1500 ms ran out before the 10 by 40 screen finished drawing/
+        : trigger === 'exited-over-budget' ? /exited with code 0, but the budget of 4000 ms ran out before the 10 by 40 screen finished drawing/
         : /program still writing/);
     });
   }

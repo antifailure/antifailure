@@ -74,6 +74,7 @@ Postgres refuses to copy a template while a session is connected to it.
 Your services, migrations and checks open a copy with a login made for that copy. It owns
 the tables, functions and types in it. It cannot open another copy or a golden, and it cannot
 create or drop a database. The login in `PGURL_ADMIN_URL` stays with `af`.
+The copy starts without groups that have rights in your other databases on the server.
 
 | Permission missing from the admin login | Result |
 | --- | --- |
