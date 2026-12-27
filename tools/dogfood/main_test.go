@@ -948,7 +948,7 @@ func fakeAF(t *testing.T, codes map[string]int) (binary, calls string) {
 // carries every row its workflows wrote.
 func TestTheScenariosAndTheOracleRunAfterCIAndDecideTheVerdict(t *testing.T) {
 	withOracle := []string{
-		"doctor", "ci --no-color",
+		"doctor", "ci --no-color --timeout 38m0s",
 		"oracle --no-color --baseline abc123 --report REPORT",
 		"up --no-color", "load scenario --no-color", "down --no-color",
 	}
@@ -971,15 +971,15 @@ func TestTheScenariosAndTheOracleRunAfterCIAndDecideTheVerdict(t *testing.T) {
 		// The bug planted as migration-loses-data was missed in runs in
 		// which a finding about a page kept the oracle from looking at the rows.
 		{"af ci found something", "abc123", map[string]int{"ci": 8}, false, withOracle, ""},
-		{"af ci crashed", "abc123", map[string]int{"ci": 1}, false, []string{"doctor", "ci --no-color"},
+		{"af ci crashed", "abc123", map[string]int{"ci": 1}, false, []string{"doctor", "ci --no-color --timeout 38m0s"},
 			"because af ci broke before it could judge"},
-		{"af ci could not judge", "abc123", map[string]int{"ci": 3}, false, []string{"doctor", "ci --no-color"},
+		{"af ci could not judge", "abc123", map[string]int{"ci": 3}, false, []string{"doctor", "ci --no-color --timeout 38m0s"},
 			"because af ci broke before it could judge"},
 		{"scenarios with no oracle bring their own environment up", "", nil, true, []string{
-			"doctor", "ci --no-color", "up --no-color", "load scenario --no-color", "down --no-color",
+			"doctor", "ci --no-color --timeout 38m0s", "up --no-color", "load scenario --no-color", "down --no-color",
 		}, ""},
 		{"their environment would not come up", "abc123", map[string]int{"up": 1}, false, []string{
-			"doctor", "ci --no-color", "oracle --no-color --baseline abc123 --report REPORT",
+			"doctor", "ci --no-color --timeout 38m0s", "oracle --no-color --baseline abc123 --report REPORT",
 			"up --no-color", "down --no-color",
 		}, "because af up did not bring their environment up"},
 	} {
@@ -1174,5 +1174,39 @@ func TestAChangeThatNeedsNoCheckIsNotAskedForLoad(t *testing.T) {
 				t.Errorf("load was sent for a change that needs no check:\n%s", body)
 			}
 		})
+	}
+}
+
+// The page checks had 24 minutes and af ci stopped itself after 30. On #1310 a
+// migration that loses data was not caught, because the run was cut off before
+// the comparison that catches it.
+func TestTheWholeRunHasRoomForThePageChecks(t *testing.T) {
+	src, err := os.ReadFile("../../antifailure.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := regexp.MustCompile(`(?m)^ui:\n  duration: (\S+)$`).FindSubmatch(src)
+	if found == nil {
+		t.Fatal("antifailure.yaml names no time for the page checks")
+	}
+	pages, err := time.ParseDuration(string(found[1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &runner{scale: 1}
+	// Everything else took nine minutes on the slowest machine measured.
+	if room := r.ciTimeout() - pages; room < 12*time.Minute {
+		t.Errorf("af ci stops after %s and the page checks may take %s, which leaves %s for the rest", r.ciTimeout(), pages, room)
+	}
+
+	binary, calls := fakeAF(t, map[string]int{"ci": 1})
+	run := &runner{root: t.TempDir(), af: binary, mode: "pr", scale: 1}
+	run.do()
+	got, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "--timeout "+r.ciTimeout().String()) {
+		t.Errorf("af ci was not told when to stop: %s", got)
 	}
 }
