@@ -2,14 +2,17 @@ package insights_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
 
@@ -611,18 +614,139 @@ func TestRehearse_AMigrationThatLocksTheCatalogueStillEnds(t *testing.T) {
 	}
 }
 
+// refusedReads watches the connection the lock sampler reads on, and brings about the
+// one moment the test is about, by what it sees and not by the clock. The migration
+// waits at a gate until a read has started that the locked catalogue will refuse. When
+// that read ends, the sampler is held until the migration is done and waits for it.
+type refusedReads struct {
+	side *pgx.Conn
+	db   uint32 // The database, as the server numbers it.
+
+	mu     sync.Mutex
+	opened bool
+	after  int // Reads refused once the gate was open.
+	err    error
+	// The sampler's settings are its first query and the migrations' clock starts
+	// right after them. It goes on once the migration has waited for waitedFor.
+	settled, goesOn time.Time
+}
+
+// Advisory locks, because taking one reads nothing that REINDEX of pg_class locks.
+const (
+	catalogueLocked = 1 // The migration takes it once it has the catalogue.
+	gate            = 2 // The test holds it, and the migration's last statement wants it.
+)
+
+// waitedFor is how long the migration is left waiting. Its commit has to take less, or
+// its own time could not be told from the wait.
+const waitedFor = 2 * time.Second
+
+func (w *refusedReads) TraceQueryStart(
+	ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData,
+) context.Context {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.opened || w.err != nil || !strings.Contains(q.SQL, "pg_locks") {
+		return ctx
+	}
+	var free bool
+	if w.err = w.side.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", catalogueLocked).Scan(&free); w.err != nil {
+		return ctx
+	}
+	open := gate
+	if free {
+		open = catalogueLocked
+	}
+	_, w.err = w.side.Exec(ctx, "SELECT pg_advisory_unlock($1)", open)
+	w.opened = !free
+	return ctx
+}
+
+func (w *refusedReads) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryEndData) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.settled.IsZero() {
+		w.settled = time.Now()
+	}
+	var pg *pgconn.PgError
+	if !w.opened || !errors.As(q.Err, &pg) || pg.Code != "55P03" {
+		return
+	}
+	if w.after++; w.after > 1 {
+		return
+	}
+	for done := false; !done && w.err == nil; {
+		done, w.err = w.migrationIsDone(ctx)
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(waitedFor)
+	w.goesOn = time.Now()
+}
+
+// migrationIsDone reports whether the last statement was answered and the transaction
+// is still open. It asks the function under pg_stat_activity, because the view reads
+// more of the catalogue.
+func (w *refusedReads) migrationIsDone(ctx context.Context) (done bool, err error) {
+	err = w.side.QueryRow(ctx, `SELECT count(*) > 0 FROM pg_stat_get_activity(NULL)
+		WHERE datid = $1 AND state = 'idle in transaction' AND query = $2`,
+		w.db, lastStatement()).Scan(&done)
+	return done, err
+}
+
+func lastStatement() string { return fmt.Sprintf("SELECT pg_advisory_lock(%d)", gate) }
+
 // The read that is refused costs the migration a second at most, however many
 // reads fall due meanwhile, and none of it counts as the migration's own time.
+//
+// The reads are counted and not timed. The length of the whole rehearsal is also
+// connecting and planning, and on a slow machine those alone took longer than the
+// read that the limit was there to catch. The server ends each read after its
+// lock_timeout, so one read of a second is a second at most.
 func TestRehearse_AReadThatIsRefusedDoesNotHoldTheMigrationUp(t *testing.T) {
 	db, done := requireDatabase(t, "insightsrefused")
 	defer done()
-	began := time.Now()
-	r := rehearse(t, db, map[string]string{"001_reindex.sql": "REINDEX TABLE pg_catalog.pg_class;\n" +
-		"SELECT pg_sleep(0.6);\nALTER TABLE orders ADD COLUMN q text;\n"})
-	took := time.Since(began)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	side, err := pgx.Connect(ctx, db.url.Reveal())
+	require.NoError(t, err)
+	defer func() { _ = side.Close(context.Background()) }()
+	_, err = side.Exec(ctx, "SELECT pg_advisory_lock($1)", gate)
+	require.NoError(t, err)
+
+	reads := &refusedReads{side: side}
+	require.NoError(t, side.QueryRow(ctx,
+		"SELECT oid FROM pg_database WHERE datname = current_database()").Scan(&reads.db))
+	// Asked once now, so that nothing about the question is looked up under the lock.
+	early, err := reads.migrationIsDone(ctx)
+	require.NoError(t, err)
+	require.False(t, early)
+	cfg, err := pgx.ParseConfig(db.url.Reveal())
+	require.NoError(t, err)
+	cfg.Tracer = reads
+	watch, err := pgx.ConnectConfig(ctx, cfg)
+	require.NoError(t, err)
+	defer func() { _ = watch.Close(context.Background()) }()
+
+	set := insights.Discover(migrationsFS(map[string]string{"001_reindex.sql": fmt.Sprintf(
+		"REINDEX TABLE pg_catalog.pg_class;\nALTER TABLE orders ADD COLUMN q text;\n"+
+			"SELECT pg_advisory_lock(%d);\n%s;\n", catalogueLocked, lastStatement())}))
+	r, err := insights.Rehearse(ctx, db.conn, watch, db.url, set,
+		&insights.SQLApplier{}, insights.LargeTableRows)
+	require.NoError(t, reads.err)
+	require.NoError(t, err)
 	require.False(t, r.Failed, r.Error)
-	require.Less(t, took, 2600*time.Millisecond)
-	require.Less(t, r.TotalMS, 1200.0, "the wait for the read is not the migration's")
+	require.True(t, reads.opened, "no read started while the catalogue was locked")
+
+	require.Equal(t, 1, reads.after,
+		"the migration was done and waited for more than the one read under way")
+	var limit string
+	require.NoError(t, watch.QueryRow(ctx, "SHOW lock_timeout").Scan(&limit))
+	require.Equal(t, "1s", limit, "how long the server lets one read wait")
+	// The migration commits after the sampler went on. Its own time would reach that far
+	// if the wait were counted, and stops waitedFor short of it otherwise.
+	require.Less(t, r.TotalMS, float64(reads.goesOn.Sub(reads.settled).Milliseconds()-100),
+		"the wait for the read is not the migration's")
 	require.Contains(t, strings.Join(r.Missing, "\n"), "pg_locks could not be read")
 }
 
