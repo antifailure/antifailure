@@ -128,7 +128,10 @@ interface Had { last: number; readonly answered: Set<string>; readonly again: Se
 const had = new WeakMap<PWPage, Had>();
 const question = (r: Request) => `${r.method()} ${r.url().split('?')[0]}`;
 /** whole is all that is asked. Two different questions may go to one address. A long number
- *  is most often the time, which many pages put into a question they ask again. */
+ *  is most often the time, which many pages put into a question they ask again. Every long
+ *  number is left out only here. What is sent twice is told by alike in sweep.ts, which
+ *  keeps a long number that does not look like a time: two orders may differ in nothing
+ *  else. */
 const whole = (r: Request) => `${r.method()} ${r.url()} ${r.postData() ?? ''}`.replace(/\d{10,}/g, '');
 
 /** equip prepares a context before its first page: the helper above, and a count

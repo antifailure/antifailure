@@ -188,6 +188,7 @@ describe('two presses on a slow machine', { concurrency: 4 }, () => {
   for (const [what, html, late, want] of [
     ['a second press that comes late still counts', pay('pay()'), { press: 1_500 }, found('double_submit')],
     ['a button that sends once is healthy, also when the second press comes late', pay('b.disabled=true;pay()'), { press: 1_500 }, { found: [], missing: '' }],
+    ['two orders that differ only in a long number are two orders', pay("fetch('/pay',{method:'POST',body:'order '+(window.n=(window.n??9000000000)+1)})"), {}, { found: [], missing: '' }],
     ['what a press sends may leave late', pay('setTimeout(pay,1400)'), {}, found('double_submit')],
     ['what a press sends may leave later still while the page says that it works', pay("o.textContent='Saving...';setTimeout(pay,3000)"), {}, found('double_submit')],
     ['a choice may ask late', lists('setTimeout(()=>get(n),400)'), {}, found('stale_response')],
