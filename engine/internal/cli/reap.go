@@ -68,7 +68,7 @@ For those, use 'af env prune --older-than'. To keep an app copy longer, use
 `),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			o, err := orchestrator(e, "", false)
+			o, err := orchestratorWithManifest3(e, lifecycleOptions{anyBranch: true})
 			if err != nil {
 				return err
 			}
@@ -217,7 +217,7 @@ ask for more, you get the maximum and the command tells you.
 `),
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			o, err := orchestrator(e, "", false)
+			o, err := orchestratorWithManifest3(e, lifecycleOptions{anyBranch: true})
 			if err != nil {
 				return err
 			}

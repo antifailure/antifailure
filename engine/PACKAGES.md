@@ -83,6 +83,8 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/policy` decides what happens to every outbound request.
 - `engine/internal/privatefs/privatefstest` gives tests a folder that every user can read, which is the folder a private file has to be private in.
 - `engine/internal/privatefs` creates files and directories that only the current user can read, and checks whether an existing one is still like that.
+- `engine/internal/projectgit/plantedrepo` makes the repository that git must not be led by, for the tests of everything that asks git something.
+- `engine/internal/projectgit` asks git about the project af checks.
 - `engine/internal/proxyimage` names and builds the egress sidecar's container image.
 - `engine/internal/reaper` decides which environments have outlived their stated lifetime, and removes them.
 - `engine/internal/recordpack` keeps what the egress sidecar recorded and turns it into a fixture pack inside the repository.

@@ -2,10 +2,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 
@@ -17,6 +17,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/hud"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/extension"
@@ -120,6 +121,9 @@ type lifecycleOptions struct {
 	fresh bool
 	// takeOver lets af down remove what no checkout can be found for.
 	takeOver bool
+	// anyBranch is for a command about every environment on this machine. It does
+	// not use its own, so it goes on when the branch cannot be told.
+	anyBranch bool
 	// manifest, when set, is used instead of one read from disk, and root is
 	// the directory it describes. This is how a command that drafted a
 	// manifest in memory runs on it without writing a file nobody committed.
@@ -200,7 +204,14 @@ func orchestratorWithManifest2(env2 *Env, opts lifecycleOptions) (*env.Orchestra
 		root = repoRoot(path)
 	}
 	if branch == "" {
-		branch = currentBranch(root)
+		var err error
+		branch, err = currentBranch(root)
+		if err != nil && !opts.anyBranch {
+			return nil, nil, err
+		}
+		if err != nil {
+			branch = "default"
+		}
 	}
 
 	// The command's own redactor, not one more. The orchestrator registers every
@@ -251,22 +262,14 @@ func repoRoot(manifestPath string) string {
 	return "."
 }
 
-// currentBranch asks git what branch is checked out.
-//
-// A repository is the normal case and not a requirement: somebody trying the
-// tool in a directory that is not one gets an environment called default
-// rather than an error about git.
-func currentBranch(root string) string {
-	cmd := exec.Command("git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD")
-	out, err := cmd.Output()
-	if err != nil {
-		return "default"
+// currentBranch is the branch that is checked out, or default without one. The
+// error is a *projectgit.BranchError and says what to do about it.
+func currentBranch(root string) (string, error) {
+	branch, err := projectgit.Branch(root)
+	if unknown := (*projectgit.BranchError)(nil); errors.As(err, &unknown) {
+		return "", fmt.Errorf("%w. Name the branch with --branch if the command takes it. To need no flag: %s", err, unknown.Do)
 	}
-	branch := strings.TrimSpace(string(out))
-	if branch == "" || branch == "HEAD" {
-		return "default"
-	}
-	return branch
+	return branch, err
 }
 
 // currentRepository is owner/name for whatever this checkout is.
@@ -284,7 +287,7 @@ func currentRepository(e *Env, root string) string {
 	if r := strings.TrimSpace(e.Getenv("GITHUB_REPOSITORY")); r != "" {
 		return r
 	}
-	out, err := exec.Command("git", "-C", root, "remote", "get-url", "origin").Output()
+	out, err := projectgit.Output(context.Background(), root, "remote", "get-url", "origin")
 	if err != nil {
 		return ""
 	}

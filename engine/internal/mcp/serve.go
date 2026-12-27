@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -16,6 +15,7 @@ import (
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/model"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/review"
@@ -314,11 +314,15 @@ func (f *orchestratorFactory) refused() error {
 // it impossible for a call to point an experiment at a different repository,
 // a different database or a weaker policy.
 func (f *orchestratorFactory) build() (*env.Orchestrator, error) {
+	branch, err := currentBranch(f.project.Root)
+	if err != nil {
+		return nil, err
+	}
 	r := redact.New()
 	return f.open(env.Options{
 		Root:       f.project.Root,
 		Manifest:   f.project.Manifest,
-		Branch:     currentBranch(f.project.Root),
+		Branch:     branch,
 		Repository: strings.TrimSpace(f.cfg.Getenv("GITHUB_REPOSITORY")),
 		Clock:      f.cfg.Clock,
 		Getenv:     f.cfg.Getenv,
@@ -520,14 +524,6 @@ func (r mcpReviewReader) FullFile(ctx context.Context, path string) (string, boo
 // A fixed executable and an argument array, never a shell. The only variable
 // is the repository root, which this server was started against and which no
 // tool argument can influence, so there is nothing here a caller can steer.
-func currentBranch(root string) string {
-	out, err := exec.Command("git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD").Output()
-	if err != nil {
-		return "default"
-	}
-	branch := strings.TrimSpace(string(out))
-	if branch == "" || branch == "HEAD" {
-		return "default"
-	}
-	return branch
+func currentBranch(root string) (string, error) {
+	return projectgit.Branch(root)
 }

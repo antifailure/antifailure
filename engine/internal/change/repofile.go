@@ -6,8 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
+
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 )
 
 // maxRepoFile bounds one file read whole. A lockfile of a large project is a
@@ -73,7 +74,10 @@ func RepoReader(ctx context.Context, s Source) (func(path string, base bool) (st
 }
 
 func gitOutput(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_NO_REPLACE_OBJECTS=1")
+	cmd, err := projectgit.Command(ctx, dir, args...)
+	if err != nil {
+		return nil, err
+	}
+	cmd.Env = append(cmd.Env, "GIT_NO_REPLACE_OBJECTS=1")
 	return cmd.Output()
 }

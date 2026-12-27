@@ -666,7 +666,7 @@ func contains(items []string, want string) bool {
 // namespaces on a cluster and there is nothing on the local daemon to find. A
 // manifest is what says which, so it is read when there is one.
 func inventoryRuntime(ctx context.Context, e *Env) (provider.Runtime, error) {
-	if o, _, err := orchestratorWithManifest(e, ""); err == nil {
+	if o, _, err := orchestratorWithManifest2(e, lifecycleOptions{anyBranch: true}); err == nil {
 		return o.Runtime(ctx)
 	}
 	// Outside a repository there is no manifest to ask, and the only runtime

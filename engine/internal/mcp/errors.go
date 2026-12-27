@@ -8,6 +8,7 @@ import (
 	"time"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 )
 
 // Fault is a tool level failure, addressed to a model rather than a person.
@@ -302,6 +303,9 @@ func withCause(detail string, err error) string {
 	}))
 	if err == nil {
 		return detail
+	}
+	if unknown := (*projectgit.BranchError)(nil); errors.As(err, &unknown) {
+		return detail + " " + branchUnknown(unknown)
 	}
 	reason := explainCause(err)
 	if reason != "" && strings.Contains(detail, reason) {

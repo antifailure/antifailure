@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/credentials"
 	"github.com/antifailure/antifailure/engine/internal/ghevent"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/security"
 )
@@ -126,8 +126,8 @@ func touchedFiles(ctx context.Context, e *Env, branch string) (credentials.Touch
 	if branch == "" {
 		branch = "HEAD"
 	}
-	out, err := exec.CommandContext(ctx, "git", "-C", root, "diff", "--raw", "-z", "--no-renames",
-		"--ignore-submodules=none", base+"..."+branch, "--").Output()
+	out, err := projectgit.Output(ctx, root, "diff", "--raw", "-z", "--no-renames",
+		"--ignore-submodules=none", base+"..."+branch, "--")
 	if err != nil {
 		return nil, fmt.Errorf("git could not compare %s with %s", branch, base)
 	}
@@ -166,7 +166,7 @@ func touchedSinceTarget(ctx context.Context, e *Env) (credentials.Touched, error
 		return nil, errors.New("this is not a pull request into the default branch")
 	}
 	git := func(args ...string) (string, error) {
-		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", gitRoot(e.WorkDir)}, args...)...).Output()
+		out, err := projectgit.Output(ctx, gitRoot(e.WorkDir), args...)
 		return string(out), err
 	}
 	own, err := git("rev-list", "--count", pr.BaseSHA+"..HEAD", "--")

@@ -5,12 +5,12 @@ import (
 	"context"
 	"errors"
 	"io"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 )
 
 // MaxDiffBytes bounds how much of a diff is read. Above it the profile is
@@ -283,8 +283,7 @@ func FileAtRef(ctx context.Context, dir, ref, path string) (string, bool, error)
 	if ref == "" {
 		ref = "HEAD"
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", dir, "show", ref+":"+path)
-	out, err := cmd.Output()
+	out, err := projectgit.Output(ctx, dir, "show", ref+":"+path)
 	if err != nil {
 		// git exits non zero when the path is absent at that ref, which is an
 		// ordinary absence for a deleted or renamed file, not a failure of the
@@ -332,9 +331,11 @@ func ResolveBase(ctx context.Context, dir string, getenv func(string) string) (s
 // git's own words, which for a repository owned by another user name the
 // setting that opens it, rather than as a ref the checkout does not have.
 func requireRepository(ctx context.Context, dir, base, head string) error {
-	cmd := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--git-dir")
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	_, err := cmd.Output()
+	cmd, err := projectgit.Command(ctx, dir, "rev-parse", "--git-dir")
+	if err == nil {
+		cmd.Env = append(cmd.Env, "LC_ALL=C")
+		_, err = cmd.Output()
+	}
 	if err == nil {
 		return nil
 	}
@@ -354,9 +355,8 @@ const maxBranchesNamed = 5
 // what makes that obvious. The branch checked out is left out, since a change
 // cannot be measured against itself.
 func branchesSuffix(ctx context.Context, dir string) string {
-	cmd := exec.CommandContext(ctx, "git", "-C", dir, "for-each-ref",
+	out, err := projectgit.Output(ctx, dir, "for-each-ref",
 		"--format=%(HEAD) %(objectname) %(refname)", "refs/heads", "refs/remotes")
-	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
@@ -365,7 +365,7 @@ func branchesSuffix(ctx context.Context, dir string) string {
 	// branch to match by name, so a ref that points at the commit checked out
 	// is taken for the change itself.
 	headCommit := ""
-	if rev, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--verify", "--quiet", "HEAD").Output(); err == nil {
+	if rev, err := projectgit.Output(ctx, dir, "rev-parse", "--verify", "--quiet", "HEAD"); err == nil {
 		headCommit = strings.TrimSpace(string(rev))
 	}
 	// The branch checked out is the change itself, and so is its copy on a
@@ -455,8 +455,8 @@ func plainBranchName(name string) bool {
 }
 
 func refExists(ctx context.Context, dir, ref string) bool {
-	cmd := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
-	return cmd.Run() == nil
+	_, err := projectgit.Output(ctx, dir, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	return err == nil
 }
 
 // gitError returns what git wrote to stderr, which is the only part of an

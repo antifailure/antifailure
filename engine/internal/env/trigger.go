@@ -1,8 +1,10 @@
 package env
 
 import (
-	"os/exec"
+	"context"
 	"strings"
+
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 )
 
 // What started a run, in a word for whoever reads the history of its checks.
@@ -85,7 +87,7 @@ func builtBranch(getenv func(string) string) string {
 // CheckedOut is the commit in the working tree. A step can have checked out
 // something else than the commit the job was started for.
 func CheckedOut(root string) string {
-	out, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()
+	out, err := projectgit.Output(context.Background(), root, "rev-parse", "HEAD")
 	if err != nil {
 		return ""
 	}

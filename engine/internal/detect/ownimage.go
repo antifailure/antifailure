@@ -19,6 +19,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/pkg/livekey"
 )
 
@@ -486,7 +487,7 @@ func askGitForRemotes(root string) (addresses []string, known bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "git", "-C", root, "config", "--local", "--get-regexp", `^remote\..*\.url$`).Output()
+	out, err := projectgit.Output(ctx, root, "config", "--local", "--get-regexp", `^remote\..*\.url$`)
 	var exit *exec.ExitError
 	if err != nil {
 		// Exit 1 is git's own "there are none".

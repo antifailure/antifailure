@@ -2,8 +2,8 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
-	"os/exec"
 	"sort"
 	"strings"
 
@@ -11,6 +11,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/env"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -138,6 +139,9 @@ func changeProfile(
 			p, cErr := o.Change(ctx, opts)
 			return p, m, true, cErr
 		}
+		if unknown := (*projectgit.BranchError)(nil); errors.As(oErr, &unknown) {
+			return nil, nil, false, oErr
+		}
 	}
 	p, err := change.ForRepo(ctx, nil, change.Source{
 		Root:     root,
@@ -154,8 +158,7 @@ func changeProfile(
 // working directory, which is right for a diff handed in with --diff and
 // wrong in a way that shows up immediately for one read out of git.
 func gitRoot(dir string) string {
-	cmd := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel")
-	out, err := cmd.Output()
+	out, err := projectgit.Output(context.Background(), dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return dir
 	}

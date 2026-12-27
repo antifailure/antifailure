@@ -221,6 +221,31 @@ func TestRunChecks_UnreadableBaseManifestBlobBlocksInAPullRequest(t *testing.T) 
 	require.True(t, os.IsNotExist(statErr), "an env check must not start when the base cannot be read")
 }
 
+// The same for a project in a subfolder, where git has to be asked for the
+// folder from the top of the tree.
+func TestRunChecks_UnreadableBaseManifestInASubfolderBlocksInAPullRequest(t *testing.T) {
+	skipWithoutSh(t)
+	t.Setenv("FOO_BAR_BAZ", "base-secret-value-0004")
+	dir := baseRepo(t, "main", "")
+	root := filepath.Join(dir, "services", "shop")
+	require.NoError(t, os.MkdirAll(root, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(root, manifest.FileName), []byte(baseWithSecret), 0o600))
+	gitIn(t, dir, "add", "-A")
+	gitIn(t, dir, "commit", "-qm", "project")
+	blob := baseGitOutput(t, dir, "rev-parse", "main:services/shop/"+manifest.FileName)
+	require.NoError(t, os.Remove(filepath.Join(dir, ".git", "objects", blob[:2], blob[2:])))
+
+	marker := filepath.Join(t.TempDir(), "ran")
+	o := newBaseOrchestrator(t, root, envCheckManifest(marker), map[string]string{"GITHUB_BASE_REF": "main"})
+	results, err := o.RunChecks(context.Background(), nil)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Equal(t, check.VerdictBlocked, results[0].Verdict, results[0].Detail)
+	require.Contains(t, results[0].Detail, "could not be read")
+	_, statErr := os.Stat(marker)
+	require.True(t, os.IsNotExist(statErr), "an env check must not start when the base cannot be read")
+}
+
 // The same unreadable blob is not an error outside a pull request: a local run
 // has no pull request to defend against, so the check runs with no reason.
 func TestRunChecks_UnreadableBaseManifestBlobIsNotABlockOutsideAPullRequest(t *testing.T) {

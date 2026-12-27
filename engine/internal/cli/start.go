@@ -909,13 +909,20 @@ func environmentState(ctx context.Context, e *Env, m *schema.Manifest, p startPr
 		return waitingOnManifest("an environment")
 	}
 	s := stage{name: "an environment", command: "af up"}
+	branch, err := currentBranch(e.WorkDir)
+	if err != nil {
+		s.state, s.command = StageBlocked, "af up --branch <name>"
+		s.detail = "af cannot tell which branch this is"
+		s.prose = err.Error() + ", as af up does."
+		return s
+	}
 	envs, err := p.environments(ctx, e)
 	if err != nil {
 		s.state, s.why = StageUnchecked, "the runtime did not answer: "+err.Error()
 		s.detail, s.command = "not checked", ""
 		return s
 	}
-	want := env.EnvID(m.Name, currentBranch(e.WorkDir))
+	want := env.EnvID(m.Name, branch)
 	for _, found := range envs {
 		if found.ID != want {
 			continue
@@ -939,7 +946,7 @@ func environmentState(ctx context.Context, e *Env, m *schema.Manifest, p startPr
 		return s
 	}
 	s.state = StagePending
-	s.detail = "none for branch " + currentBranch(e.WorkDir)
+	s.detail = "none for branch " + branch
 	s.prose = "Builds the app copy for this branch: its own database made from the database " +
 		"copy, your services built and started, and a closed network. The first one " +
 		"takes a few minutes because the images are built."

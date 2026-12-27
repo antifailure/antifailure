@@ -43,6 +43,7 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/security"
 	"github.com/antifailure/antifailure/engine/pkg/airgap"
@@ -631,11 +632,11 @@ func oneLine(s string) string {
 }
 
 func git(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).Output() //nolint:gosec // Fixed git commands.
+	out, err := projectgit.Output(ctx, dir, args...)
 	if err == nil {
 		return out, nil
 	}
-	said := err.Error()
+	said, _, _ := strings.Cut(err.Error(), "\n")
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && len(exit.Stderr) > 0 {
 		said, _, _ = strings.Cut(strings.TrimSpace(string(exit.Stderr)), "\n")

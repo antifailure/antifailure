@@ -13,13 +13,14 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 )
 
 // cacheFormat tags the key. It is the first thing hashed, so a change to what
@@ -561,8 +562,7 @@ func forgetEntry(dir, name string) {
 func gitHead(root string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "HEAD")
-	out, err := cmd.Output()
+	out, err := projectgit.Output(ctx, root, "rev-parse", "HEAD")
 	if err != nil {
 		return ""
 	}

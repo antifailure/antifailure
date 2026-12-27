@@ -2,8 +2,10 @@ package change
 
 import (
 	"context"
-	"os/exec"
+	"slices"
 	"strings"
+
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 )
 
 // diffArgs fix the form of the diff. A person can configure git to print one that
@@ -30,8 +32,7 @@ type reading struct {
 // cannot make one vanish.
 func readGit(ctx context.Context, dir string, refs ...string) (reading, error) {
 	git := func(form ...string) (string, error) {
-		args := append([]string{"-C", dir}, diffArgs...)
-		out, err := exec.CommandContext(ctx, "git", append(append(append(args, form...), refs...), "--")...).Output()
+		out, err := projectgit.Output(ctx, dir, append(slices.Concat(diffArgs, form, refs), "--")...)
 		return string(out), err
 	}
 	var r reading

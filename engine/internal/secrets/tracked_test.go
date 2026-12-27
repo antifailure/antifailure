@@ -1,6 +1,7 @@
 package secrets_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/projectgit/plantedrepo"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 )
 
@@ -95,4 +97,84 @@ func TestWriteGenerated_AsksGitFirst(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The repository that holds the project says what is tracked, and not a folder of
+// the clone that git takes for a repository of its own. The file is gone from the
+// disk, because one that is there is refused before git is asked this.
+func TestWriteGenerated_APlantedRepositoryDoesNotAnswer(t *testing.T) {
+	r := plantedrepo.New(t, map[string]string{".antifailure/generated.env": "OLD_SECRET=x\n"})
+	require.NoError(t, os.RemoveAll(filepath.Join(r.App, ".antifailure")))
+	require.ErrorContains(t, secrets.WriteGenerated(r.App, "APP_SECRET", "made-up-value"), "git tracks")
+	require.NoFileExists(t, filepath.Join(r.App, ".antifailure", "generated.env"))
+
+	free := plantedrepo.New(t, map[string]string{"antifailure.yaml": "name: shop\n"})
+	require.NoError(t, secrets.WriteGenerated(free.App, "APP_SECRET", "made-up-value"))
+	r.NothingRan()
+	free.NothingRan()
+}
+
+// The project is a folder further down in its repository, or is reached through a
+// link. The file is found there as well, whichever way it is named.
+func TestWriteGenerated_FindsATrackedFileWhereverTheProjectLies(t *testing.T) {
+	for _, tracked := range []bool{true, false} {
+		for name, reach := range map[string]func(t *testing.T, app string) string{
+			"in a subfolder": func(_ *testing.T, app string) string { return app },
+			"through a link": func(t *testing.T, app string) string {
+				t.Helper()
+				link := filepath.Join(t.TempDir(), "link")
+				if err := os.Symlink(app, link); err != nil {
+					t.Skipf("no link can be made here: %v", err)
+				}
+				return link
+			},
+			"relative to where af runs": func(t *testing.T, app string) string {
+				t.Helper()
+				t.Chdir(filepath.Dir(app))
+				return filepath.Base(app)
+			},
+		} {
+			t.Run(fmt.Sprintf("%s, tracked %v", name, tracked), func(t *testing.T) {
+				top := t.TempDir()
+				app := filepath.Join(top, "services", "app")
+				file := filepath.Join(app, ".antifailure", "generated.env")
+				plantedrepo.Git(t, top, "init", "-q")
+				plantedrepo.Write(t, filepath.Join(app, "antifailure.yaml"), "name: shop\n")
+				if tracked {
+					plantedrepo.Write(t, file, "OLD_SECRET=x\n")
+				}
+				plantedrepo.Git(t, top, "add", "-A", "-f")
+				require.NoError(t, os.RemoveAll(filepath.Dir(file)))
+				err := secrets.WriteGenerated(reach(t, app), "APP_SECRET", "made-up-value")
+				if tracked {
+					require.ErrorContains(t, err, "git tracks")
+					require.NoFileExists(t, file)
+					return
+				}
+				require.NoError(t, err)
+				body, err := os.ReadFile(file)
+				require.NoError(t, err)
+				require.Contains(t, string(body), "APP_SECRET=made-up-value")
+			})
+		}
+	}
+}
+
+// GIT_DIR can name a repository that tracks the file, and af does not follow it.
+// So nothing is written, and the message says what to change, since git status
+// works there and shows nothing wrong.
+func TestWriteGenerated_ARepositoryOnlyInGitDirIsNamedAsTheReason(t *testing.T) {
+	app := t.TempDir()
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere.git")
+	plantedrepo.Git(t, app, "init", "-q", "--bare", elsewhere)
+	t.Setenv("GIT_DIR", elsewhere)
+	t.Setenv("GIT_WORK_TREE", app)
+	err := secrets.WriteGenerated(app, "APP_SECRET", "made-up-value")
+	require.ErrorContains(t, err, "unset GIT_DIR for this command")
+	require.NotContains(t, err.Error(), "git status")
+	require.NotContains(t, err.Error(), "made-up-value")
+	require.NoFileExists(t, filepath.Join(app, ".antifailure", "generated.env"))
+
+	t.Setenv("GIT_DIR", "")
+	require.NoError(t, secrets.WriteGenerated(app, "APP_SECRET", "made-up-value"), "as the message says")
 }

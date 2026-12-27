@@ -8,12 +8,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 )
 
 // WorkingTree is the head a report names when it read files as they are on disk.
@@ -39,7 +39,7 @@ func FromWorkingTree(ctx context.Context, dir, base string) ([]File, bool, error
 		return aferrors.Coded(aferrors.AFDET010, "base", base, "head", WorkingTree, "detail", gitError(err))
 	}
 	git := func(args ...string) (string, error) {
-		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).Output()
+		out, err := projectgit.Output(ctx, dir, args...)
 		return string(out), err
 	}
 	top, state, err := layout(ctx, dir)
@@ -77,7 +77,7 @@ func FromWorkingTree(ctx context.Context, dir, base string) ([]File, bool, error
 // state, as git prints that path. Only new files are ever left out for being
 // there. A file somebody committed there is part of their change.
 func layout(ctx context.Context, dir string) (top, state string, err error) {
-	out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel", "--show-prefix").Output()
+	out, err := projectgit.Output(ctx, dir, "rev-parse", "--show-toplevel", "--show-prefix")
 	if err != nil {
 		return "", "", err
 	}
@@ -166,7 +166,7 @@ func FileOnDisk(ctx context.Context, dir, path string) (string, bool, error) {
 // about what is there now.
 func Fingerprint(ctx context.Context, dir string) (string, error) {
 	git := func(args ...string) ([]byte, error) {
-		return exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).Output()
+		return projectgit.Output(ctx, dir, args...)
 	}
 	dir, state, err := layout(ctx, dir)
 	if err != nil {

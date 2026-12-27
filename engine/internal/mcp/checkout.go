@@ -3,11 +3,11 @@ package mcp
 import (
 	"context"
 	"maps"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/state"
 )
 
@@ -34,7 +34,7 @@ var fullCommitPattern = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 // untracked files in the folder where this project's state is kept.
 func checkedOut(ctx context.Context, root string) codeState {
 	at := codeState{Edited: true}
-	head, err := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--verify", "HEAD^{commit}").Output()
+	head, err := projectgit.Output(ctx, root, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
 		return at
 	}
@@ -42,12 +42,12 @@ func checkedOut(ctx context.Context, root string) codeState {
 		at.Commit = commit
 	}
 	// Where root is in the repository, because git names files from the top.
-	prefix, err := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--show-prefix").Output()
+	prefix, err := projectgit.Output(ctx, root, "rev-parse", "--show-prefix")
 	if err != nil {
 		return at
 	}
-	changed, err := exec.CommandContext(ctx, "git", "-C", root, "status", "--porcelain", "-z",
-		"--untracked-files=normal", "--ignore-submodules=none", "--", ":/").Output()
+	changed, err := projectgit.Output(ctx, root, "status", "--porcelain", "-z",
+		"--untracked-files=normal", "--ignore-submodules=none", "--", ":/")
 	if err != nil {
 		return at
 	}
@@ -99,7 +99,7 @@ func (s codeState) through(end codeState) codeState {
 func (s codeState) readFrom(ctx context.Context, root string, files map[string]string) codeState {
 	s.Files = slices.Clone(s.Files)
 	for _, path := range slices.Sorted(maps.Keys(files)) {
-		held, err := exec.CommandContext(ctx, "git", "-C", root, "cat-file", "blob", s.Commit+":./"+path).Output()
+		held, err := projectgit.Output(ctx, root, "cat-file", "blob", s.Commit+":./"+path)
 		if err != nil || withLF(string(held)) != withLF(files[path]) {
 			s.differs(s.prefix + path)
 		}

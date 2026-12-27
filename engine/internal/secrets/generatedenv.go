@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/privatefs"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/state"
 )
 
@@ -341,24 +342,33 @@ func refuseTracked(root, file string) error {
 	if !inRepository(root) {
 		return nil
 	}
-	cmd := exec.Command("git", "-C", root, "-c", "core.fsmonitor=false", "--literal-pathspecs", "ls-files", "--error-unmatch", "--", file) //nolint:gosec // fixed arguments and af's own path
-	err := cmd.Run()
+	name, err := filepath.Rel(root, file)
+	if err == nil {
+		_, err = projectgit.Output(context.Background(), root, "--literal-pathspecs", "ls-files", "--error-unmatch", "--", name)
+	}
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
 		return fmt.Errorf("git tracks %s, so a secret made there would be committed: run git rm --cached on it, commit that, and run this again", file)
 	case errors.As(err, &exit) && exit.ExitCode() == 1:
 		return nil
+	case errors.Is(err, projectgit.ErrNoRepository) && os.Getenv("GIT_DIR") != "":
+		// git status works there, so it would not show what is wrong.
+		return fmt.Errorf("GIT_DIR is set, and af does not follow it: there is no .git in %s or above it, so af cannot tell whether %s is tracked, and no secret was written there. If the repository in GIT_DIR does not track that file, unset GIT_DIR for this command", root, file)
 	}
 	return fmt.Errorf("git could not say whether it tracks %s, so no secret was written there: run git status in %s and fix what it says (%w)", file, root, err)
 }
 
 // inRepository reports whether the folder or one above it holds a repository.
+// The way up is the one git goes, which is not the way through a link.
 func inRepository(dir string) bool {
 	if os.Getenv("GIT_DIR") != "" {
 		return true
 	}
 	dir, err := filepath.Abs(dir)
+	if err == nil {
+		dir, err = filepath.EvalSymlinks(dir)
+	}
 	if err != nil {
 		return true
 	}
