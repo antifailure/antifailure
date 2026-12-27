@@ -133,8 +133,8 @@ func newRunLoadTestTool(p *Project, eng *Engine, send sendLoad) *Tool {
 					Type: "string", MinLength: 1, MaxLength: 16,
 					Enum: []string{profileSmoke, profileMix, profileScenarios, profileCompare},
 					Description: "Which traffic to send. Default \"smoke\": a 10 second burst " +
-						"at a tenth of production's rate, to check that the app answers. " +
-						"\"mix\": the full mix of routes at production's rate, for real " +
+						"with few requests, to check that the app answers. " +
+						"\"mix\": the full mix of routes at the rate that scale sets, for real " +
 						"response times. It takes a minute by default. \"scenarios\": the " +
 						"ordered requests declared in antifailure.yaml. Only this one " +
 						"checks the responses. \"compare\": the mix, sent to this branch " +
@@ -151,9 +151,10 @@ func newRunLoadTestTool(p *Project, eng *Engine, send sendLoad) *Tool {
 				"scale": {
 					Type: "number", HasMin: true, Minimum: 0.01, HasMax: true, Maximum: maxLoadScale,
 					Description: "Optional. Multiplier on production's request rate, for smoke, mix and compare. " +
-						"1.0 is production's rate, and more than 1.0 is an overload. Without it, " +
-						"load.scale in antifailure.yaml decides, or else 0.1 for smoke and 1.0 " +
-						"for mix.",
+						"1.0 is production's rate, and more than 1.0 is an overload. If " +
+						"antifailure.yaml names no traffic data, 1.0 is 5 requests a second. Without " +
+						"scale, load.scale in antifailure.yaml decides. It is 0.05 unless somebody " +
+						"set it, so set scale here to see many visitors.",
 				},
 				"scenarios": {
 					Type: "array", MaxItems: maxNamedScenarios,
@@ -387,7 +388,7 @@ func loadFindings(out loadOutcome, p report.Policy) []report.Finding {
 		Where: strings.Join(where, ", "),
 		Title: fmt.Sprintf("Load crossed %s that antifailure.yaml sets.",
 			plural(len(breaches), "a limit", "thresholds")),
-		Detail: fmt.Sprintf("%d requests at %.0f a second, p95 %.0fms, %.1f%% failed.",
+		Detail: fmt.Sprintf("%d requests at %.2f a second, p95 %.0fms, %.1f%% failed.",
 			out.Mix.Sent, out.Mix.Rate, out.Mix.Overall.P95Ms, out.Mix.ErrorRate*100),
 		Fix: "Fix what made it slower or less reliable, or raise the limit in load.thresholds.",
 	}}
@@ -448,6 +449,10 @@ func loadVerdict(req loadRequest, out loadOutcome, findings []report.Finding) st
 	switch {
 	case fail > 0:
 		return report.VerdictFail
+	case req.Profile == profileMix && out.Mix.Source == "default":
+		// Only the start page was opened, because no page is listed. A smoke
+		// promises no more than an answer, and a mix is asked about load.
+		return report.VerdictUnverified
 	case warn > 0:
 		return report.VerdictWarn
 	default:
@@ -789,11 +794,17 @@ func loadSummary(
 			"performs. ")
 	default:
 		fmt.Fprintf(&b,
-			"Sent %d requests at %.0f a second against a target of %.0f, p95 %.0fms, "+
+			"Sent %d requests at %.2f a second against a target of %.2f, p95 %.0fms, "+
 				"p99 %.0fms, %.1f%% failed. ",
 			out.Mix.Sent, out.Mix.Rate, out.Mix.TargetRate,
 			out.Mix.Overall.P95Ms, out.Mix.Overall.P99Ms, out.Mix.ErrorRate*100)
-		if out.Mix.Source != "" {
+		switch out.Mix.Source {
+		case "":
+		case "default":
+			b.WriteString("Only the start page, GET /, was opened, because antifailure.yaml lists no " +
+				"pages. So this says nothing about any other page. To test them, list them under " +
+				"load.safe_routes, such as \"GET /orders\", and ask again. ")
+		default:
 			fmt.Fprintf(&b, "The mix of requests came from %s. ", neutralize(out.Mix.Source, 120))
 		}
 	}
