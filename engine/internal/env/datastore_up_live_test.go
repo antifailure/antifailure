@@ -317,6 +317,10 @@ func TestUpLive_AnEnvironmentHoldsAMaskedPostgresAndAMaskedClickHouse(t *testing
 	// This is the number: it was zero, because the events live in ClickHouse
 	// and ClickHouse came up empty.
 	eventsURL := datastoreConnString(t, ctx, o)
+	if !chServer.Public {
+		require.NotEqual(t, "default", chQuery(t, eventsURL, "SELECT currentUser()"),
+			"the application is the admin of the server that holds every project's stores")
+	}
 	require.Equal(t, "3", chQuery(t, eventsURL, "SELECT count() FROM events"),
 		"the twin's ClickHouse holds no events, which is the state this lane exists to end")
 	require.Equal(t, "0", chQuery(t, eventsURL,

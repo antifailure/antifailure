@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/datastore/clickhouse"
@@ -73,6 +74,8 @@ type datastoreHandle struct {
 	// environment's network so a service can reach the store by name.
 	server    local.Attachable
 	serverRef string
+	// warning says that other containers can open the server.
+	warning string
 }
 
 // datastoreDeclarations returns the stores a manifest declares other than the
@@ -213,14 +216,19 @@ func (o *Orchestrator) newDatastoreProvider(
 			}
 			return nil, err
 		}
+		o.hideAddress(server.URL)
 		p, err := clickhouse.New(clickhouse.Options{
 			ServerURL: server.URL, Name: ds.Name,
-			Clock: o.opts.Clock, Progress: o.progress,
+			// The admin of an older server cannot always make users, and
+			// everybody knows its password anyway.
+			OwnUsers: !server.Public,
+			Clock:    o.opts.Clock, Progress: o.progress,
 		})
 		if err != nil {
 			return nil, err
 		}
-		return &datastoreHandle{decl: ds, prov: p, server: &server, serverRef: server.ContainerRef}, nil
+		return &datastoreHandle{decl: ds, prov: p, server: &server,
+			serverRef: server.ContainerRef, warning: server.Warning}, nil
 	case "mysql":
 		server, err := mysql.EnsureLocalServer(ctx, mysql.LocalServerOptions{
 			Getenv:        o.opts.Getenv,
@@ -233,14 +241,19 @@ func (o *Orchestrator) newDatastoreProvider(
 			}
 			return nil, err
 		}
+		o.hideAddress(server.URL)
 		p, err := mysql.New(mysql.Options{
 			ServerURL: server.URL, Name: ds.Name,
-			Clock: o.opts.Clock, Progress: o.progress,
+			// The admin of an older server cannot always make users, and
+			// everybody knows its password anyway.
+			OwnUsers: !server.Public,
+			Clock:    o.opts.Clock, Progress: o.progress,
 		})
 		if err != nil {
 			return nil, err
 		}
-		return &datastoreHandle{decl: ds, prov: p, server: &server, serverRef: server.ContainerRef}, nil
+		return &datastoreHandle{decl: ds, prov: p, server: &server,
+			serverRef: server.ContainerRef, warning: server.Warning}, nil
 	default:
 		// Named and not built here, and saying so beats every alternative. A
 		// silent skip would leave the store empty in an environment whose
@@ -254,6 +267,16 @@ func (o *Orchestrator) newDatastoreProvider(
 					"register a provider for %q and name it in the datastore's provider key",
 				ds.Name, ds.Engine,
 				strings.Join(provider.BuiltInDatastoreEngines(), ", "), ds.Engine))
+	}
+}
+
+// hideAddress keeps an address, and the password in it alone, out of everything that is printed.
+func (o *Orchestrator) hideAddress(address secrets.Value) {
+	o.opts.Redactor.Register(address.Reveal())
+	if u, err := url.Parse(address.Reveal()); err == nil {
+		if password, ok := u.User.Password(); ok {
+			o.opts.Redactor.Register(password)
+		}
 	}
 }
 
@@ -364,7 +387,7 @@ func (o *Orchestrator) datastoreGolden(
 	if err != nil {
 		return secrets.Value{}, err
 	}
-	o.opts.Redactor.Register(url.Reveal())
+	o.hideAddress(url)
 	o.event(s, events.Progress,
 		fmt.Sprintf("the datastore %s is branched from %s", h.decl.Name, version))
 	return url, nil

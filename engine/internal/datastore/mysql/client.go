@@ -339,6 +339,12 @@ func quoteIdent(name string) string {
 	return "`" + strings.ReplaceAll(name, "`", "``") + "`"
 }
 
+// quoteString quotes a value for the statements about users, which take no
+// parameters.
+func quoteString(s string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, "'", "''").Replace(s) + "'"
+}
+
 // shortHash names a database this provider makes. Twelve hex characters, so a
 // prefixed name stays far inside MySQL's sixty four.
 func shortHash(s string) string {
