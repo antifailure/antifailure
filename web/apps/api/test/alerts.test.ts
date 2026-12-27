@@ -249,6 +249,31 @@ describe('the timer and the alerts', {
     assert.deepEqual(namesIn(bodies()[1].good_again), ['pay'])
   })
 
+  it('ORDER an older engine, then one that words a title differently: nothing is told again', async () => {
+    await webhook()
+    const run = async (title: (host: string) => string, pay: string): Promise<void> => {
+      const id = `run_${randomUUID()}`
+      const base = { repository: org.repository, branch: 'main', run_id: id, checked_out: SHA, project: 'shop' }
+      await send([
+        { type: 'checks.started', payload: base },
+        { type: 'checks.finished', payload: {
+          ...base, state: 'complete', looked: ['egress'],
+          checks: ['a.example', 'b.example'].flatMap((host) => [['egress_surprise', 'fail'], ['egress_other', 'pass']].map(
+            ([name, result]) => ({ key: `finding|${name}|${host}`, kind: 'finding', name, place: host, title: title(host), result }))),
+        } },
+      ])
+      await result({ pay, 'sign-up': 'pass' }, { runId: id })
+      await pass()
+      h.clock.advance(HOUR)
+    }
+    await run(() => '2 hosts.', 'fail')
+    await run((host) => `${host}.`, 'fail')
+    assert.equal(receiver.received.length, 1)
+    assert.deepEqual(namesIn(bodies()[0].started_failing), ['pay'], 'a finding is not in a message at all')
+    await run((host) => `${host}.`, 'pass')
+    assert.deepEqual([namesIn(bodies()[1].started_failing), namesIn(bodies()[1].good_again)], [[], ['pay']])
+  })
+
   it('a channel hears about its own branch and no other', async () => {
     await webhook('release')
     await result({ pay: 'fail' })

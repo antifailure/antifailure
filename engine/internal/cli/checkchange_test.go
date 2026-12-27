@@ -180,7 +180,7 @@ func (f *fakeCopy) Up(ctx context.Context) (*env.Result, error) {
 	res := f.result()
 	res.Services[0].ContainerID = f.after
 	if f.openDatabase != "" {
-		res.OpenDatabase = f.openDatabase
+		res.OpenDatabases = []string{f.openDatabase}
 		res.Degraded = []string{f.openDatabase, "the personas could not be created"}
 	}
 	return res, nil

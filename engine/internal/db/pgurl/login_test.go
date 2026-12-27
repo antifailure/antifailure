@@ -451,6 +451,62 @@ func TestAnAdminLoginThatIsNoSuperuser(t *testing.T) {
 	}
 }
 
+// A superuser's session stands in for the server's automatic cleanup, which no test
+// can start on a server it shares. Postgres refuses to close either of them.
+func TestACopyIsDroppedWhileASessionMayNotBeClosed(t *testing.T) {
+	admin := requirePostgres(t)
+	root := loginProvider(t, admin, "")
+	role := testRole()
+	require.NoError(t, root.exec(t.Context(), "CREATE ROLE "+role+" LOGIN CREATEDB CREATEROLE PASSWORD "+testVerifier(t, "pw")))
+	t.Cleanup(func() { require.NoError(t, root.exec(context.Background(), "DROP ROLE "+role)) })
+	low, err := url.Parse(admin)
+	require.NoError(t, err)
+	low.User = url.UserPassword(role, "pw")
+	if low.Path == "/postgres" || low.Path == "" {
+		low.Path = "/template1"
+	}
+	p := loginProvider(t, low.String(), "")
+
+	held := func(t *testing.T) (string, *pgx.Conn) {
+		name := candidatePrefix + testRole()
+		require.NoError(t, p.createDatabase(t.Context(), name, ""))
+		t.Cleanup(func() {
+			require.NoError(t, root.exec(context.Background(), "DROP DATABASE IF EXISTS "+quoteIdent(name)+" WITH (FORCE)"))
+		})
+		require.NoError(t, p.comment(t.Context(), name, meta{Antifailure: marker, Kind: "candidate", CreatedAt: p.clock.Now()}))
+		inside, err := url.Parse(admin)
+		require.NoError(t, err)
+		inside.Path = "/" + name
+		c, err := pgx.Connect(t.Context(), inside.String())
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = c.Close(context.Background()) })
+		require.True(t, notAllowed(p.exec(t.Context(), "DROP DATABASE "+quoteIdent(name)+" WITH (FORCE)")))
+		return name, c
+	}
+
+	t.Run("it leaves", func(t *testing.T) {
+		name, c := held(t)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			time.Sleep(time.Second)
+			_ = c.Close(context.Background())
+		}()
+		require.NoError(t, p.dropDatabase(t.Context(), name))
+		<-done
+		_, found, err := p.lookup(t.Context(), name)
+		require.NoError(t, err)
+		require.False(t, found)
+	})
+	t.Run("it stays", func(t *testing.T) {
+		name, c := held(t)
+		err := p.dropDatabase(t.Context(), name)
+		require.ErrorContains(t, err, "drop the database "+name)
+		require.ErrorContains(t, err, "Still connected, and not ours to close: "+c.Config().User)
+		require.NoError(t, c.Ping(t.Context()))
+	})
+}
+
 func TestPgurlReadBack(t *testing.T) {
 	p, ctx := newProvider(t)
 	g := refresh(t, p, ctx)

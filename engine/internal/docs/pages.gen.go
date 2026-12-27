@@ -14813,6 +14813,14 @@ read. The engine sends the file's size and SHA-256 with it, and the control
 plane refuses a body that matches neither, or one whose first bytes are not
 the type it claims.
 
+The files of workflows that did not pass are sent first, the video of a failed
+one before anything else and the traces after the pictures. The files of
+workflows that passed come last. When there is no room for a file, smaller ones
+after it are still tried.
+
+A run for a pull request from a fork sends nothing, because the fork's code
+decides what its pages show.
+
 The run's report says what happened:
 
 ` + "`" + "`" + "`" + `text
@@ -14833,6 +14841,17 @@ AF_ARTIFACTS=local af test
 
 Use it on a machine whose recordings must never leave it. The run's report says
 the recordings stayed there and why.
+
+## From the pull request
+
+Under each failed workflow the comment has a link, **Watch it happen**. It opens
+the page of the run in the console with the video three seconds before the last
+step. It opens at its start when the step came sooner than that, or when its
+second is not known. Somebody who is not signed in signs in first and then lands
+on the same second. Only a member who can see the environment can open it.
+
+There is a link only when the video was stored. A failed upload leaves the
+comment without one and changes nothing about the result.
 
 ## Opening one
 
@@ -14863,9 +14882,11 @@ and leaves the files that are already kept until they expire.
 
 ## Limits
 
-An organization keeps at most 256 MiB of recordings. An upload that would pass
-that is refused, and the report says how much the organization holds. Space
-comes back as kept files expire. The check and the write happen under one lock
+An organization keeps at most 256 MiB of recordings. Recordings of workflows
+that passed may take half of that, so that there is room for the ones that fail.
+An upload that would go past either is refused, and the report says how much is
+held and how many files stayed on the machine. Nothing is deleted to make room.
+Space comes back as kept files expire. The check and the write happen under one lock
 per organization, so uploads from several runs at once cannot together keep
 more than the quota. A self-hosted installation can change the quota with
 ` + "`" + `AF_ARTIFACT_ORG_QUOTA_MIB` + "`" + `; see the
@@ -17348,6 +17369,36 @@ server's storage policy: with a multi disk policy, or a source and a
 destination on different volumes, ClickHouse copies the parts instead and
 branch time becomes proportional to size. So the capability is declared false
 and the fast case is a bonus rather than a promise.
+
+### Who can open a store
+
+All environments of a machine share one server for each engine. Its admin
+password is random and stays with ` + "`" + `af` + "`" + `. Each environment gets a user of its own,
+and that user is in the address your services receive. It can do everything
+inside its own database: tables, views, triggers, routines and events, and in
+ClickHouse dictionaries and materialized views too. It cannot read or change
+the rows of another environment or of a golden, make further databases or
+users, or change settings of the server.
+
+It can learn a little about the others. MySQL shows every user the names of the
+databases and tables on the server. ClickHouse tells a user who knows the names
+of another database and table what columns it has and how many rows.
+
+In ClickHouse two more things differ from a server of your own:
+
+- The user cannot drop its own database. An application that starts over by
+  dropping its database has to drop the tables instead.
+- The user can make tables of the MergeTree family, ` + "`" + `Memory` + "`" + `, ` + "`" + `Log` + "`" + `, ` + "`" + `TinyLog` + "`" + `,
+  ` + "`" + `StripeLog` + "`" + `, ` + "`" + `Null` + "`" + `, ` + "`" + `Set` + "`" + ` and ` + "`" + `Join` + "`" + `, and views of both kinds. Every other
+  engine is refused, among them ` + "`" + `Buffer` + "`" + `, ` + "`" + `Merge` + "`" + ` and ` + "`" + `Distributed` + "`" + `. A golden
+  does not hold such tables either, and ` + "`" + `af golden refresh` + "`" + ` names each one it
+  left out.
+
+A server that an older ` + "`" + `af` + "`" + ` started keeps its old password, which is public, and
+other containers can open it until you replace it. The limit on the engines is
+missing there as well. ` + "`" + `af up` + "`" + ` names such a server and gives the commands. They
+remove every store and every golden on that server, for every project on the
+machine.
 
 ### MySQL
 
@@ -23338,6 +23389,7 @@ has the order for the four features whose credential Terraform must not hold.
 | ` + "`" + `AF_STRIPE_API_BASE` + "`" + ` | ` + "`" + `https://api.stripe.com` + "`" + ` | Where the Stripe API lives. For tests, which point it at the engine's own Stripe mock pack, and for nothing else. |
 | ` + "`" + `AF_HOSTED_REQUIRED_PLAN` + "`" + ` | unset | Set to ` + "`" + `enterprise` + "`" + ` on a hosted control plane that is sold only to enterprise organizations. Authentication, sign-out and the exits remain reachable; browser procedures, CLI provider operations, model proxy requests and engine ingestion are refused until Stripe grants the enterprise plan. The exits are billing, exporting the organization's data, deleting the organization, closing an account, and listing and revoking sessions: a plan gate may restrict what the product does for a customer and may never restrict their ability to leave, to retrieve what is theirs, or to secure their account. Any other value stops the process. Setting this while billing is off also stops the process, because otherwise no customer could satisfy the gate, and so does setting it to a plan that has no Stripe price, which is the same contradiction reached the other way: billing can be on while the gated plan itself is not sold self-serve. Leave it unset when self-hosting. |
 | ` + "`" + `AF_OPERATOR_SETS_PLAN` + "`" + ` | unset | Set to ` + "`" + `1` + "`" + ` on an installation where whoever runs the control plane also decides each organization's plan. Unset, ` + "`" + `billing.set` + "`" + ` is refused and the plan can only come from a signed Stripe delivery, which is the right answer anywhere the people signing in are not the operator: the first person into an organization becomes its owner, an owner holds ` + "`" + `billing.manage` + "`" + `, and on a plane that takes no payment that would be a signed-in stranger granting themselves the largest plan. It is off by default rather than on because the dangerous configuration is the one where nothing has been configured yet, and a flag that has to be remembered would be forgotten by exactly that operator. Set it when you run the control plane for yourself; you can already write the column with ` + "`" + `psql` + "`" + `, and this is the same act with an audit entry. Setting it together with any Stripe variable or with ` + "`" + `AF_HOSTED_REQUIRED_PLAN` + "`" + ` stops the process, because a plan that can be granted by hand is not a plan anybody has to buy. Any value other than ` + "`" + `1` + "`" + `, ` + "`" + `0` + "`" + `, ` + "`" + `true` + "`" + `, ` + "`" + `false` + "`" + ` or unset stops the process. |
+| ` + "`" + `AF_GITHUB_REDELIVER` + "`" + ` | unset | Which failed webhook deliveries GitHub is asked to send again, because it does not do that by itself. Unset, those that failed since this control plane began to ask, which is when the release that added this set up its database. Older ones are only counted on the health page. Set to ` + "`" + `1` + "`" + ` to ask for those as well. Look at their number first: it can be everything that failed in the last three days, and it is sent the oldest first, at most three a minute for one installation. Set to ` + "`" + `0` + "`" + ` to ask for nothing and only count. Any other value stops the process at startup. |
 | ` + "`" + `AF_CONSOLE_DIR` + "`" + ` | ` + "`" + `/app/console-out` + "`" + ` | Where the console's build is. The published image carries it at the default and nothing needs setting. Point it elsewhere only if you build ` + "`" + `console/` + "`" + ` yourself. A directory that is not there is not fatal: the API serves normally, the start-up log says the console is missing, and every page answers with that sentence rather than a blank 404 that reads like a routing bug. |
 
 ## Read by the enterprise edition
@@ -30341,6 +30393,10 @@ console, and every change goes to the audit log with what it was before.
 machine whose recordings must never leave it, whoever administers the
 organization.
 
+**A fork sends nothing.** The code of a pull request from a fork decides what its
+pages show, so its recordings stay on the machine that ran them, also when a
+maintainer let it run.
+
 **Only files the run made are sent.** The paths come from the runner's report,
 and a report is a file on disk. ` + "`" + `collectEvidence` + "`" + ` sends a path only if it
 resolves, symlinks and all, to a regular file inside this environment's
@@ -30364,7 +30420,8 @@ applies to files stored after it. Once it passes the file is not served, and a s
 lists the recording as dropped rather than as never made.
 
 **Who can open one.** A signed-in member of the organization who can view
-environments. A request for another organization's artifact is answered as if
+environments. The link in a pull request comment, **Watch it happen**, leads to the
+same check, and the comment itself holds no picture and no video. A request for another organization's artifact is answered as if
 it did not exist. The file is served with ` + "`" + `Content-Security-Policy: default-src
 'none'; sandbox` + "`" + `, ` + "`" + `X-Content-Type-Options: nosniff` + "`" + ` and ` + "`" + `Cache-Control: private,
 no-store` + "`" + `, so a recording cannot run script on the console's origin and is not
@@ -31477,6 +31534,18 @@ az containerapp ingress traffic set -n afcp-app -g af-cp-centralus \
 This is the exact command step 5 of ` + "`" + `deploy.sh` + "`" + ` runs when its own gate catches
 the failure.
 
+If the good revision is from before ` + "`" + `AF_GITHUB_REDELIVER` + "`" + ` existed, deactivate the
+newer one now that it has no traffic:
+
+` + "`" + "`" + "`" + `sh
+az containerapp revision deactivate -n afcp-app -g af-cp-centralus \
+  --revision <newer-revision>
+` + "`" + "`" + "`" + `
+
+Otherwise it goes on asking GitHub for failed webhooks, and the older one takes them
+for events that happened just now. Setting the variable to ` + "`" + `0` + "`" + ` does not help here,
+because that makes another revision and leaves this one running.
+
 **3. Verify it took, the same way the pipeline does.**
 
 ` + "`" + `az` + "`" + ` can say the weight moved while the origin still answers from a cache or a
@@ -32245,7 +32314,7 @@ plane records about its own failures](#what-the-control-plane-records-about-its-
 
 ## What the alerts mean
 
-Six of the ten rules in ` + "`" + `observability/alerts/antifailure.rules.yml` + "`" + ` have a
+Nine of the thirteen rules in ` + "`" + `observability/alerts/antifailure.rules.yml` + "`" + ` have a
 section here. ` + "`" + `ControlPlaneAvailabilityBudgetBurningSlowly` + "`" + `, ` + "`" + `ControlPlaneIsSlow` + "`" + `,
 ` + "`" + `TheFailureStoreIsLosingFailures` + "`" + ` and ` + "`" + `TheFailureStoreCannotWrite` + "`" + ` do not; read
 their annotations. They read the counters the control plane keeps itself, so they
@@ -32288,6 +32357,55 @@ The one to act on immediately. An engine treats a rejection as delivery and does
 not send that event again, so every rejected event is permanently lost and the
 environment it described may never advance again in the dashboard. The reason is
 on the ingestion response and in the API log for that batch.
+
+### GitHubDeliveriesAreNotGettingThrough, GitHubDeliveriesWereLost
+
+GitHub sends a webhook delivery once. When this control plane could not take it,
+because the database was away, a handler failed, or a deploy ended the process,
+GitHub writes the failure into its own log and does nothing more. The control
+plane reads that log every minute and counts the failures on the **System health**
+page. It asks for each one again: within about a minute, then after 5 and 15
+minutes, then 1, 4 and 12 hours, six times in all and within the three days
+GitHub keeps it. A delivery the ledger has as handled is never asked for.
+
+A delivery that failed before the control plane began to do this is only counted.
+The page says how many there are. To ask for those as well, set
+` + "`" + `AF_GITHUB_REDELIVER=1` + "`" + `. With ` + "`" + `AF_GITHUB_REDELIVER=0` + "`" + ` it asks for nothing and only
+counts. The moment it began is ` + "`" + `asks_from` + "`" + ` in ` + "`" + `github_redelivery_sweep` + "`" + `, and a
+restart does not change it.
+
+Set it to ` + "`" + `0` + "`" + ` while a release from before this setting can still receive
+webhooks, which is during the first rolling upgrade. Before you roll back to such a
+release, set it to ` + "`" + `0` + "`" + ` or stop the newer one. The older one takes an event that
+comes late for one that happened just now, and could count an approval that was
+withdrawn since.
+
+The first alert means something has been waiting for an hour. The second means a
+delivery was given up on, and what it asked for did not happen, usually a pull
+request's check. The rows say which:
+
+` + "`" + "`" + "`" + `sql
+SELECT event, action, first_failed_at, asks, last_status, state, reason
+FROM github_redeliveries
+WHERE state <> 'recovered' ORDER BY first_failed_at;
+` + "`" + "`" + "`" + `
+
+For a pull request, pushing a commit or pressing **Re-run** on the check brings it
+back. After an outage that lost the event a workflow run was waiting for, the
+control plane starts that run again once, because the first one ended with nobody
+to report to.
+
+You can press **Redeliver** in the App's advanced settings yourself. Wait a
+minute after the failure. Within the first minute the control plane may not know
+yet that the event failed, and then it can take an old removal, suspension or
+**Re-run** for one that happened just now. An event that gives access is safe at
+any time, because GitHub is asked first.
+
+### FailedGitHubDeliveriesAreNotBeingRead
+
+No pass has finished for fifteen minutes, so a delivery that fails now is not
+counted anywhere. The log line is ` + "`" + `github redelivery sweep` + "`" + `. A wrong
+` + "`" + `AF_GITHUB_APP_ID` + "`" + ` or ` + "`" + `AF_GITHUB_APP_PRIVATE_KEY` + "`" + ` is the usual cause.
 
 ### IngestionHasStopped
 
@@ -32673,8 +32791,9 @@ own, and would need the engine to report them. ` + "`" + `af logs web` + "`" + `
 outcomes on the same page are what you have for that side.
 
 ` + "`" + `GET /metrics` + "`" + ` on the control plane, in the Prometheus text format. It reads no
-tables: everything exposed is a counter the process kept itself, and several
-replicas each expose their own for Prometheus to sum.
+tables: everything exposed is a number the process kept itself. Several replicas
+each expose their own counters for Prometheus to sum. The two gauges about GitHub
+deliveries are the same number on every replica, so take their maximum.
 
 The dashboard is ` + "`" + `observability/dashboards/control-plane.json` + "`" + `, importable as it
 is. Its panels and the alert rules are both checked against the exporter by a
@@ -33141,12 +33260,18 @@ Nothing has a tenant until an installation exists.
 
 **Installing is not the same as being installed, and the difference is a webhook
 this control plane may have refused.** Installing sends one ` + "`" + `installation` + "`" + `
-delivery, once. GitHub does not retry a webhook. So if the App was installed
+delivery, once. GitHub does not send a failed delivery again by itself, and this
+control plane can ask for it only once it holds the App's private key, and for no
+longer than the three days GitHub keeps it. So if the App was installed
 before step 11, which is the order the App's own setup page encourages, because
 Install App is on the page you are already looking at, then the delivery arrived
 at a control plane whose ` + "`" + `AF_GITHUB_APP_WEBHOOK_SECRET` + "`" + ` was unset, was answered
-**503**, and is gone. ` + "`" + `github_installations` + "`" + ` stays empty, every sign-in
-lands with no organization, and nothing anywhere says why.
+**503**. Once all three App settings are in place, the control plane asks for it
+again within about a minute, if it is not older than three days. There are two
+exceptions. A delivery that failed before the control plane first set up its
+database is asked for only with ` + "`" + `AF_GITHUB_REDELIVER=1` + "`" + `, and with
+` + "`" + `AF_GITHUB_REDELIVER=0` + "`" + ` nothing is asked for. If it does not come back,
+` + "`" + `github_installations` + "`" + ` stays empty and every sign-in lands with no organization.
 
 So check it. The App's **Advanced** tab lists every delivery with the status
 code this control plane returned, and each row has a **Redeliver** button. Use
@@ -34438,8 +34563,10 @@ starts.
 a valid signature the endpoint refuses the delivery.
 
 **What breaks.** Every delivery between the change in GitHub and the new
-revision serving. GitHub records each one as a failed delivery and they can be
-redelivered by hand from the App's advanced settings.
+revision serving. GitHub records each one as a failed delivery and does not send
+it again by itself. The control plane asks for each one again, up to six times
+within three days, unless ` + "`" + `AF_GITHUB_REDELIVER` + "`" + ` is ` + "`" + `0` + "`" + `. You can also redeliver one
+by hand from the App's advanced settings.
 
 **Steps.**
 
@@ -35414,9 +35541,11 @@ behind a traffic shift to the previous revision.
 ` + "`" + `/readyz` + "`" + ` first, because a 503 there names the reason.
 
 **Only ` + "`" + `/webhooks/github` + "`" + ` failing** is the GitHub App. A missing private key or
-webhook secret makes that endpoint refuse every delivery, and GitHub retries,
-which is why one broken credential produces a steady stream rather than a
-spike.
+webhook secret makes that endpoint refuse every delivery. GitHub does not send a
+failed one again by itself. The control plane asks for it again, up to six times
+within three days, so what failed comes back once the cause is gone, unless
+` + "`" + `AF_GITHUB_REDELIVER` + "`" + ` is ` + "`" + `0` + "`" + `. **System health** in the operator portal counts what
+is still waiting and what was given up on.
 
 Split the Azure metric by status code when the application's own counters
 disagree with it, because a 5xx produced by the ingress never reaches the

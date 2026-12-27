@@ -309,6 +309,9 @@ async function quiet(
   }
 }
 
+/** How long the start of a video may be uncertain and still be named. */
+const FILM_START_MS = 1_000;
+
 /** How long an interrupted session waits for its last screenshot. */
 const INTERRUPTED_SCREENSHOT_MS = 1_000;
 
@@ -436,6 +439,9 @@ export class Session {
    *  undefined until the first goto. See snapshot's own field for why this
    *  exists at all. */
   #lastStatus: number | undefined;
+  /** When this session's video began, on the clock performance.now reads.
+   *  Undefined when that is not known closely enough. */
+  #filmFrom: number | undefined;
   /** What the egress rules kept this session from. */
   #refusals: Refusals | undefined;
   readonly #artifacts: string;
@@ -609,11 +615,17 @@ export class Session {
     }
     let context: BrowserContext;
     let page: PWPage;
+    let filmFrom: number | undefined;
     try {
       context = await step(contextMaking);
       await step(context.tracing.start({ screenshots: true, snapshots: true, sources: false }));
 
+      // The video's clock starts at some moment inside this call. A call that
+      // took long leaves that moment unknown, and no second is better than a
+      // wrong one.
+      const asked = performance.now();
       page = await step(context.newPage());
+      if (performance.now() - asked < FILM_START_MS) filmFrom = performance.now();
       limitCalls(page);
       await step(introduce(page));
       // The page can win against a stop whose close is still under way. That
@@ -630,6 +642,7 @@ export class Session {
       throw err;
     }
     const session = new Session(browser, !host, context, page, options.artifacts, viewport);
+    session.#filmFrom = filmFrom;
     session.#refusals = watchRefusals(context);
 
     page.on('request', (r) => {
@@ -771,6 +784,13 @@ export class Session {
     if (this.#evidenceBytes + bounded.length > MAX_EVIDENCE_BYTES) return;
     this.#evidenceBytes += bounded.length;
     stream.push(bounded);
+  }
+
+  /** filmed is how many seconds into this session's video now is, or undefined
+   *  when nobody can say. */
+  filmed(): number | undefined {
+    if (this.#filmFrom === undefined) return undefined;
+    return Math.max(0, Math.round((performance.now() - this.#filmFrom) / 100) / 10);
   }
 
   /** reached is every same-origin request the run made, deduped by method and

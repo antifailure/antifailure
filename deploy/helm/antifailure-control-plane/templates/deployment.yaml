@@ -80,6 +80,17 @@ spec:
             - name: AF_OPERATOR_SETS_PLAN
               value: "1"
             {{- end }}
+            {{- $redeliver := "" }}
+            {{- if not (kindIs "invalid" .Values.config.githubRedeliver) }}
+            {{- $redeliver = toString .Values.config.githubRedeliver }}
+            {{- end }}
+            {{- if not (has $redeliver (list "" "0" "1")) }}
+            {{- fail (printf "config.githubRedeliver must be \"\", \"1\" or \"0\", and it is %s. Empty asks GitHub again for what fails from now on, 1 also for the last three days, 0 for nothing." $redeliver) }}
+            {{- end }}
+            {{- if ne $redeliver "" }}
+            - name: AF_GITHUB_REDELIVER
+              value: {{ $redeliver | quote }}
+            {{- end }}
             {{- if not (kindIs "invalid" .Values.config.signinAllowlist) }}
             # Set whenever the operator said anything at all, INCLUDING an
             # empty list, because the application reads an unset variable as

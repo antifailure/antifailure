@@ -31,6 +31,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/datastore/broker` turns a topics_only datastore's declared shape into the command that creates it inside the environment.
 - `engine/internal/datastore/clickhouse` is the ClickHouse datastore, which is the second store an environment can hold and the first one that is not the primary Postgres.
 - `engine/internal/datastore/mysql` is the MySQL datastore, where masked copies and branches are databases on one server.
+- `engine/internal/datastore` holds what the local stores have in common: who may open them.
 - `engine/internal/db/dblab` implements the database provider backed by a Database Lab Engine, the self hosted thin cloning server from Postgres.ai.
 - `engine/internal/db/docker` is the local database provider, and the reference implementation of the provider interface.
 - `engine/internal/db/managed` answers one question per managed Postgres vendor: what, if anything, this repository has to build for it.

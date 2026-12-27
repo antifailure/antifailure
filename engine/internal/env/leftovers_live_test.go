@@ -370,7 +370,20 @@ INSERT INTO users SELECT i, 'planted '||(i % 5) FROM generate_series(1, 300) i; 
 // themselves as a superuser.
 const noted = `SELECT (SELECT count(*) FROM pg_statistic WHERE concat(stavalues1::text, stavalues2::text, stavalues3::text, stavalues4::text, stavalues5::text) LIKE '%planted%')
   + (SELECT count(*) FROM pg_statistic_ext_data d, LATERAL pg_mcv_list_items(d.stxdmcv) m WHERE m.values::text LIKE '%planted%')
-  + (SELECT count(*) FROM pg_statistic_ext_data WHERE stxdexpr::text LIKE '%planted%')`
+  + (SELECT count(*) FROM pg_statistic_ext_data d WHERE to_jsonb(d) ->> 'stxdexpr' LIKE '%planted%')`
+
+// Before Postgres 14 only a superuser may read the number of a subscription. The
+// grant below is the one Postgres 13 comes with, so a newer server shows the same.
+func TestLeftovers_AnOwnerMasksWhereTheNumbersOfSubscriptionsAreHidden(t *testing.T) {
+	url := maskEventsDatabase(t, `DO $$ BEGIN CREATE ROLE leftovers_owner LOGIN PASSWORD 'test'; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+GRANT ALL ON SCHEMA public TO leftovers_owner;
+REVOKE SELECT ON pg_catalog.pg_subscription FROM PUBLIC;
+GRANT SELECT (subdbid, subname, subowner, subenabled, subslotname, subpublications) ON pg_catalog.pg_subscription TO PUBLIC;
+SET ROLE leftovers_owner; CREATE TABLE users (id int, email text); INSERT INTO users VALUES (1, 'planted@corp.test'); RESET ROLE`)
+	_, err := tryMask(t, secrets.New(strings.Replace(url.Reveal(), "postgres:test@", "leftovers_owner:test@", 1)))
+	require.NoError(t, err)
+	require.Zero(t, askDB[int](t, url, `SELECT count(*)::int FROM users WHERE email = 'planted@corp.test'`))
+}
 
 // The owner of the tables may run ANALYZE and may not remove statistics, and ANALYZE
 // leaves an entry alone in more than one case. Each stops the run and is named, what
@@ -394,6 +407,10 @@ INSERT INTO top_a SELECT i, 'planted '||(i % 5) FROM generate_series(1, 300) i;
 INSERT INTO moods SELECT CASE WHEN i % 2 = 0 THEN 'planted a'::mood ELSE 'planted b' END, 'planted a' FROM generate_series(1, 300) i;
 `
 	const same = "ALTER TABLE users ALTER id TYPE int, ALTER motto TYPE text"
+	// Before Postgres 14 nothing tells a table that was never analyzed from an empty
+	// one, so what this role is not shown counts as there, and the run stops.
+	const unknown = "a table of another role that shows nothing and was never analyzed"
+	before14 := askDB[int](t, maskEventsDatabase(t, "SELECT 1"), `SELECT current_setting('server_version_num')::int`) < 140000
 	for name, c := range map[string]struct {
 		ddl  string
 		says string // empty where nothing may stop the run
@@ -433,7 +450,7 @@ CREATE TABLE nulls (motto text) WITH (autovacuum_enabled = false); INSERT INTO n
 			"public.moods (a, b) can still hold values from production, because this role may not run ANALYZE there", "ALTER TABLE moods OWNER TO leftovers_owner; ALTER TABLE moods ALTER a TYPE mood, ALTER b TYPE mood"},
 		"the same, truncated": {`RESET ROLE; ` + moods + `COMMIT; ANALYZE moods; COMMIT; TRUNCATE moods`,
 			"public.moods (a, b) can still hold values from production, because this role may not run ANALYZE there", "ALTER TABLE moods OWNER TO leftovers_owner; ALTER TABLE moods ALTER a TYPE mood, ALTER b TYPE mood"},
-		"a table of another role that shows nothing and was never analyzed": {`RESET ROLE; ` + moods + `CREATE STATISTICS st (mcv) ON a, b FROM moods`, "", ""},
+		unknown: {`RESET ROLE; ` + moods + `CREATE STATISTICS st (mcv) ON a, b FROM moods`, "", ""},
 		"extended statistics that row security hides from the owner": {moods + `CREATE STATISTICS st (mcv) ON a, b FROM moods; ANALYZE; ALTER STATISTICS st SET STATISTICS 0; ALTER TABLE moods ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY`,
 			"public.moods (the statistics st) can still hold", "ALTER STATISTICS st SET STATISTICS 100"},
 		"extended statistics on a column that the owner may not read": {moods + `CREATE STATISTICS st (mcv) ON a, b FROM moods; ANALYZE; ALTER STATISTICS st SET STATISTICS 0; REVOKE SELECT ON moods FROM leftovers_owner; GRANT SELECT (a) ON moods TO leftovers_owner`,
@@ -442,6 +459,13 @@ CREATE TABLE nulls (motto text) WITH (autovacuum_enabled = false); INSERT INTO n
 			"public.users (id, motto, the index low) can still", "ALTER TABLE users OWNER TO leftovers_owner"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			if before14 && strings.Contains(c.ddl, " ON (motto") {
+				t.Skip("statistics on an expression came with Postgres 14")
+			}
+			if before14 && name == unknown {
+				c.says = "public.moods (a, b, the statistics st) can still hold values from production, because this role may not run ANALYZE there"
+				c.cure = "ALTER TABLE moods OWNER TO leftovers_owner"
+			}
 			run := func(ddl string) (secrets.Value, error) {
 				url := maskEventsDatabase(t, role+"SET ROLE leftovers_owner; "+ddl+"; RESET ROLE")
 				_, err := tryMask(t, secrets.New(strings.Replace(url.Reveal(), "postgres:test@", "leftovers_owner:test@", 1)))
@@ -452,7 +476,9 @@ CREATE TABLE nulls (motto text) WITH (autovacuum_enabled = false); INSERT INTO n
 				require.Equal(t, aferrors.AFMSK010, codeOf(err))
 				require.ErrorContains(t, err, c.says)
 				require.NotContains(t, err.Error(), "planted")
-				require.NotZero(t, askDB[int](t, url, noted), "the control: a value was still there")
+				if name != unknown {
+					require.NotZero(t, askDB[int](t, url, noted), "the control: a value was still there")
+				}
 				url, err = run(c.ddl + "; " + c.cure)
 			}
 			require.NoError(t, err)

@@ -492,6 +492,18 @@ az containerapp ingress traffic set -n afcp-app -g af-cp-centralus \
 This is the exact command step 5 of `deploy.sh` runs when its own gate catches
 the failure.
 
+If the good revision is from before `AF_GITHUB_REDELIVER` existed, deactivate the
+newer one now that it has no traffic:
+
+```sh
+az containerapp revision deactivate -n afcp-app -g af-cp-centralus \
+  --revision <newer-revision>
+```
+
+Otherwise it goes on asking GitHub for failed webhooks, and the older one takes them
+for events that happened just now. Setting the variable to `0` does not help here,
+because that makes another revision and leaves this one running.
+
 **3. Verify it took, the same way the pipeline does.**
 
 `az` can say the weight moved while the origin still answers from a cache or a
