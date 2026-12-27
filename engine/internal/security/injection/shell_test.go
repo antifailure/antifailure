@@ -317,3 +317,32 @@ func TestTemplate_EachWayToWriteAnExpressionIsTried(t *testing.T) {
 		require.Len(t, got, 1, "%s %s", marks[0], marks[1])
 	}
 }
+
+// The clock of Windows often measures a quick answer as 0. That is an answer.
+func TestSlept_AnAnswerThatMeasuresNothingIsAnAnswer(t *testing.T) {
+	const sleep = 400 * time.Millisecond
+	// The answers in order: a sleeping value, a harmless one, and so on.
+	prove := func(last error, took ...time.Duration) error {
+		found, _, err := slept(sleep, timeUnits, "")(func(request) (Response, error) {
+			if len(took) == 0 {
+				return Response{}, last
+			}
+			next := took[0]
+			took = took[1:]
+			return Response{Latency: next}, nil
+		})
+		require.False(t, found)
+		require.ErrorIs(t, err, errTooSlow)
+		return err
+	}
+	const asked = "values that ask for a sleep of 400ms or 240ms took "
+	require.EqualError(t, prove(nil, sleep, 0, time.Millisecond), "harmless values took 0s, "+asked+"1ms to 400ms")
+	// The shortest time stays 0 when a longer one follows it.
+	require.EqualError(t, prove(nil, sleep, 0, sleep*3/5, 5*time.Millisecond, time.Millisecond),
+		"harmless values took 0s to 5ms, "+asked+"1ms to 400ms")
+	// The shorter sleep did not sleep, so nothing is proven.
+	require.EqualError(t, prove(nil, sleep, 0, 0), "harmless values took 0s, "+asked+"0s to 400ms")
+	require.EqualError(t, prove(errTooSlow, sleep), "no harmless value was answered, "+asked+"400ms")
+	// Without one answer there are no times to tell.
+	require.Equal(t, errTooSlow, prove(errTooSlow))
+}
