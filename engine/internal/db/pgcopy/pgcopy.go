@@ -11,6 +11,7 @@ package pgcopy
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"io"
 	"os"
@@ -411,7 +412,7 @@ func CopyWith(ctx context.Context, source, target secrets.Value, opts CopyOption
 		return nil
 	}
 	return phasetime.Stage(ctx, "analyze", func() error {
-		return Analyze(ctx, target)
+		return analyzeTables(ctx, target)
 	})
 }
 
@@ -850,6 +851,34 @@ func Analyze(ctx context.Context, conn secrets.Value) error {
 
 	if _, err := db.ExecContext(ctx, "ANALYZE"); err != nil {
 		return fmt.Errorf("pgcopy: analyse the database: %w", err)
+	}
+	return nil
+}
+
+// analyzeTables is Analyze for a copy that is not masked yet. The materialized
+// views are left out: one that has no row after masking keeps the statistics it had
+// before, real values with them, and not every role may delete those.
+func analyzeTables(ctx context.Context, conn secrets.Value) error {
+	db, err := OpenDB(conn)
+	if err != nil {
+		return fmt.Errorf("pgcopy: open a connection to analyse: %w", err)
+	}
+	defer func() { _ = db.Close() }()
+	db.SetMaxOpenConns(1)
+
+	var tables sql.NullString
+	if err := db.QueryRowContext(ctx, `
+		SELECT string_agg(format('%I.%I', n.nspname, c.relname), ', ' ORDER BY c.oid)
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.relkind IN ('r', 'p') AND c.relpersistence <> 't' AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'`).
+		Scan(&tables); err != nil {
+		return fmt.Errorf("pgcopy: read the tables to analyse: %w", err)
+	}
+	if !tables.Valid {
+		return nil
+	}
+	if _, err := db.ExecContext(ctx, "ANALYZE "+tables.String); err != nil {
+		return fmt.Errorf("pgcopy: analyse the tables: %w", err)
 	}
 	return nil
 }

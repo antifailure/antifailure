@@ -1,32 +1,31 @@
 package masking
 
 import (
-	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Materialized views after a rewrite.
 //
 // A materialized view stores the rows its query returned the last time it was
-// refreshed. It is not a table, so no rule reaches it.
+// refreshed. It is not a table, so no rule reaches it, and what it holds after
+// the tables were rewritten is what they held before.
 //
-// Once the tables are rewritten, every populated materialized view is
-// refreshed, which recomputes it from what the tables hold now. All of them and
-// not only the ones whose query names a rewritten table, because a view can
-// reach a table through a function, and Postgres does not record what a
-// function written as PL/pgSQL or as a quoted SQL string reads. One that was
-// never populated holds no rows and is left as it is.
+// What a view reads is not known. Its query names some relations, and a function
+// in it can read any other, itself included, without the catalog saying so. An
+// earlier version refreshed such views again until nothing changed, and that is
+// no proof: a view that keeps its own history returns the same real rows every
+// time. So nothing is guessed here. Every view is emptied first, and only then is
+// one filled. Postgres refuses to read a view that is empty, so whatever a view is
+// filled from, it was computed from masked tables. One that reads itself finds no
+// row of its own while it is filled.
 //
-// The same gap decides how often. Which view has to come first is known from
-// what their queries name, and what a function reads is not, so the views that
-// reach one are refreshed again until nothing changes: see unsureOf.
+// The refusal decides the order as well. A view that could not be filled is tried
+// again once others are.
 
 // matView is one materialized view as pg_class describes it.
 type matView struct {
@@ -34,19 +33,22 @@ type matView struct {
 	schema    string
 	name      string
 	populated bool
-	// calls says that the query uses a function or an operator that is not
-	// Postgres's own, so what it reads is not all known.
+	// calls says that the query uses a function that may read a view its text does
+	// not name: see readViewCalls.
 	calls bool
+	// statistics says why it can read the planner's statistics, which hold values.
+	// It is empty when it cannot.
+	statistics string
 }
+
+func (v matView) String() string { return v.schema + "." + v.name }
 
 // refreshOrder returns the populated materialized views in an order that
 // refreshes each one after every materialized view its query reads, directly or
 // through ordinary views. reads maps a view or a materialized view to the
 // relations its query names.
 //
-// The order matters because a refresh reads what the views under it hold at
-// that moment: refreshed first, a view built on another would be recomputed
-// from the other's rows as they were before masking, and keep them.
+// Postgres would refuse any other order, and each refusal costs another pass.
 //
 // A populated view can read one that was emptied since (REFRESH ... WITH NO
 // DATA), and Postgres refuses to query that. So an unpopulated view another one
@@ -83,37 +85,19 @@ func refreshOrder(views []matView, reads map[int64][]int64) []matView {
 	return out
 }
 
-// unsureOf is the part of order that has to be refreshed again: the views that
-// call a function, which may have been refreshed before a view the function
-// reads, and every view that reads one of those.
-func unsureOf(order []matView, reads map[int64][]int64) []matView {
-	// One view has nothing it could have been refreshed before.
-	if len(order) < 2 {
-		return nil
-	}
-	unsure := map[int64]bool{}
+// callersLast puts the views that call a function after all others. A function can
+// catch the refusal of an empty view and return nothing, so its view is better filled
+// late. What it reads is most often a plain view. See settle for the rest.
+func callersLast(order []matView) []matView {
+	var out, callers []matView
 	for _, v := range order {
 		if v.calls {
-			unsure[v.oid] = true
-		}
-	}
-	for grew := len(unsure) > 0; grew; {
-		grew = false
-		for view, under := range reads {
-			for _, u := range under {
-				if unsure[u] && !unsure[view] {
-					unsure[view], grew = true, true
-				}
-			}
-		}
-	}
-	var out []matView
-	for _, v := range order {
-		if unsure[v.oid] {
+			callers = append(callers, v)
+		} else {
 			out = append(out, v)
 		}
 	}
-	return out
+	return append(out, callers...)
 }
 
 // readMatViews reads every materialized view in the database, in name order,
@@ -127,7 +111,7 @@ func unsureOf(order []matView, reads map[int64][]int64) []matView {
 // its own session can see.
 func readMatViews(ctx context.Context, conn *pgx.Conn) ([]matView, error) {
 	rows, err := conn.Query(ctx, `
-		SELECT c.oid::int8, ns.nspname, c.relname, c.relispopulated, false
+		SELECT c.oid::int8, ns.nspname, c.relname, c.relispopulated
 		FROM pg_class c
 		JOIN pg_namespace ns ON ns.oid = c.relnamespace
 		WHERE c.relkind = 'm' AND c.relpersistence <> 't'
@@ -139,7 +123,7 @@ func readMatViews(ctx context.Context, conn *pgx.Conn) ([]matView, error) {
 	var out []matView
 	for rows.Next() {
 		var v matView
-		if err := rows.Scan(&v.oid, &v.schema, &v.name, &v.populated, &v.calls); err != nil {
+		if err := rows.Scan(&v.oid, &v.schema, &v.name, &v.populated); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -171,14 +155,12 @@ func readViewReads(ctx context.Context, conn *pgx.Conn) (map[int64][]int64, erro
 	return out, rows.Err()
 }
 
-// readViewCalls reads which views and materialized views use a function that
-// could read a table without the catalog saying so.
-//
-// A function in C that an extension brought does not, and leaving those out is
-// what keeps a schema full of citext columns or of geometry at one refresh for
-// each view. dblink and tablefunc are the exceptions: they run a query they are
-// given. So do some of Postgres's own functions, which the catalog records no
-// dependency on, so those are looked for in the view's text.
+// firstNormalObject is the first oid Postgres gives to what is made after initdb.
+// The schema does not tell: a superuser can put a function into pg_catalog.
+const firstNormalObject = 16384
+
+// readViewCalls is the views and the materialized views whose query uses a function
+// that did not come with Postgres, or with an extension as part of a type.
 func readViewCalls(ctx context.Context, conn *pgx.Conn) (map[int64]bool, error) {
 	rows, err := conn.Query(ctx, `
 		SELECT DISTINCT r.ev_class::int8
@@ -187,14 +169,7 @@ func readViewCalls(ctx context.Context, conn *pgx.Conn) (map[int64]bool, error) 
 		LEFT JOIN pg_operator o ON d.refclassid = 'pg_operator'::regclass AND o.oid = d.refobjid
 		JOIN pg_proc p ON p.oid = CASE WHEN d.refclassid = 'pg_proc'::regclass THEN d.refobjid ELSE o.oprcode::oid END
 		JOIN pg_language l ON l.oid = p.prolang
-		LEFT JOIN pg_depend member ON member.classid = 'pg_proc'::regclass AND member.objid = p.oid
-			AND member.refclassid = 'pg_extension'::regclass AND member.deptype = 'e'
-		LEFT JOIN pg_extension e ON e.oid = member.refobjid
-		WHERE p.pronamespace <> 'pg_catalog'::regnamespace
-			AND NOT (l.lanname IN ('c', 'internal') AND e.extname IS NOT NULL AND e.extname NOT IN ('dblink', 'tablefunc'))
-		UNION
-		SELECT c.oid::int8 FROM pg_class c
-		WHERE c.relkind IN ('v', 'm') AND pg_get_viewdef(c.oid) ~* '((query|table|schema|database|cursor)_to_xml|ts_stat|ts_rewrite)'`)
+		WHERE p.oid >= `+fmt.Sprint(firstNormalObject)+` AND NOT `+ofAType)
 	if err != nil {
 		return nil, err
 	}
@@ -209,15 +184,10 @@ func readViewCalls(ctx context.Context, conn *pgx.Conn) (map[int64]bool, error) 
 	return out, nil
 }
 
-// markCalls sets calls on every materialized view that uses such a function
-// itself or through ordinary views. Not through another materialized view: that
-// one is refreshed like any other, and reading it reads its rows.
-func markCalls(views []matView, reads map[int64][]int64, calls map[int64]bool) {
-	stored := make(map[int64]bool, len(views))
+// reaching is the views that are in some, or read one that is.
+func reaching(views []matView, reads map[int64][]int64, some map[int64]bool) map[int64]bool {
+	out := map[int64]bool{}
 	for _, v := range views {
-		stored[v.oid] = true
-	}
-	for i := range views {
 		seen := map[int64]bool{}
 		var reaches func(oid int64) bool
 		reaches = func(oid int64) bool {
@@ -225,18 +195,36 @@ func markCalls(views []matView, reads map[int64][]int64, calls map[int64]bool) {
 				return false
 			}
 			seen[oid] = true
-			if calls[oid] {
-				return true
-			}
-			for _, under := range reads[oid] {
-				if !stored[under] && reaches(under) {
-					return true
-				}
-			}
-			return false
+			return some[oid] || slices.ContainsFunc(reads[oid], reaches)
 		}
-		views[i].calls = reaches(views[i].oid)
+		out[v.oid] = reaches(v.oid)
 	}
+	return out
+}
+
+// describeViews reads every materialized view and what it is built on.
+func describeViews(ctx context.Context, conn *pgx.Conn) ([]matView, map[int64][]int64, error) {
+	views, err := readMatViews(ctx, conn)
+	if err != nil || len(views) == 0 {
+		return nil, nil, err
+	}
+	reads, err := readViewReads(ctx, conn)
+	if err != nil {
+		return nil, nil, err
+	}
+	calls, err := readViewCalls(ctx, conn)
+	if err != nil {
+		return nil, nil, err
+	}
+	statistics, err := viewsOfStatistics(ctx, conn)
+	if err != nil {
+		return nil, nil, err
+	}
+	calls = reaching(views, reads, calls)
+	for i, v := range views {
+		views[i].calls, views[i].statistics = calls[v.oid], statistics[v.oid]
+	}
+	return views, reads, nil
 }
 
 // AfterRewriteError is a run that failed once every table had been rewritten.
@@ -251,182 +239,166 @@ func (e *AfterRewriteError) Error() string { return e.Cause.Error() }
 func (e *AfterRewriteError) Unwrap() error { return e.Cause }
 
 // refreshMaterializedViews recomputes every populated materialized view from
-// the tables as the run left them. It does nothing for a plan that rewrote
-// nothing, because the views then hold what the tables hold. rows is how many
-// rows the run wrote before it got here.
+// the tables as the run left them. emptied runs once every view is empty and none
+// is filled, and gets them as they were before. failed is what becomes of an error, and
+// where it happened.
 //
-// A view that cannot be refreshed fails the run. It still holds rows computed
-// before masking, and a run that reported success over it would hand them on.
-// The error names the view and the SQLSTATE, never a value.
+// A view that cannot be refreshed fails the run. The error names the view and the
+// SQLSTATE, never a value.
 //
-// A refresh runs the view's whole query, so on a large view it is where a
-// control C lands once the tables are done. That is an InterruptedError, as it
-// is inside a table: reported as a view that could not be refreshed, it would
-// tell the person to change roles or rules when all they did was stop the run,
-// and it would exit as a configuration error that is never retried.
-func (e *Executor) refreshMaterializedViews(ctx context.Context, conn *pgx.Conn, plan Plan, res *Result) error {
-	// A view can also show a large object, or what stood behind a way to another server.
-	if len(rewrittenColumns(plan)) == 0 && res.Left.LargeObjects == 0 && len(res.Left.Removed) == 0 {
-		return nil
-	}
-	// Everything from here on fails after the tables were rewritten.
-	failed := func(err error, at string) error {
-		if err := interruption(ctx, err, at, res.Rows, false); ctx.Err() != nil {
-			return err
-		}
-		return &AfterRewriteError{Cause: err}
-	}
-	views, err := readMatViews(ctx, conn)
+// Emptying and filling is a transaction for each view. A function in a language such as
+// PL/Python can read through another connection, and that one would wait for ever for a
+// view this one had not committed. settle holds all of its views in one, and only there
+// can that still happen.
+func refreshMaterializedViews(ctx context.Context, conn *pgx.Conn, emptied func([]matView) error, failed func(err error, at string) error) error {
+	views, reads, err := describeViews(ctx, conn)
 	if err != nil {
 		return failed(fmt.Errorf("masking: reading the materialized views after masking: %s", sqlState(err)),
 			"the materialized views")
 	}
-	if len(views) == 0 {
-		return nil
-	}
-	reads, err := readViewReads(ctx, conn)
-	if err != nil {
-		return failed(fmt.Errorf("masking: reading what the materialized views are built on: %s", sqlState(err)),
-			"the materialized views")
-	}
-	calls, err := readViewCalls(ctx, conn)
-	if err != nil {
-		return failed(fmt.Errorf("masking: reading what the materialized views call: %s", sqlState(err)),
-			"the materialized views")
-	}
-	markCalls(views, reads, calls)
-
-	refresh := func(v matView) error {
-		_, err := conn.Exec(ctx, "REFRESH MATERIALIZED VIEW "+qualifiedName(v.schema, v.name))
-		return err
-	}
-	order := refreshOrder(views, reads)
-	filled := map[int64]matView{}
-	for _, v := range order {
-		if !v.populated {
-			filled[v.oid] = v
-		}
-	}
-	each := func(some []matView) error {
-		for _, v := range some {
-			err := refresh(v)
-			// A function can read a view that is empty in the copy, and nothing
-			// says which. The empty ones are filled for it, and emptied below.
-			if notPopulated(err) && v.calls {
-				for _, empty := range views {
-					if _, done := filled[empty.oid]; !empty.populated && !done && refresh(empty) == nil {
-						filled[empty.oid] = empty
-					}
-				}
-				err = refresh(v)
-			}
-			if err != nil {
-				// The remedy names both causes rather than guessing from the SQLSTATE:
-				// only a role that may maintain the view can refresh it, and a refresh
-				// runs the view's query over the masked rows, which can refuse a value
-				// masking wrote (a cast, or a unique index over a column that now
-				// repeats).
-				return failed(fmt.Errorf("masking: the materialized view %s.%s could not be refreshed "+
-					"from the masked tables (%s), so it still holds rows computed before masking; run masking as a "+
-					"role that owns the view, and if it already does, give each column the view's query reads a rule "+
-					"whose masked values the query accepts", v.schema, v.name, sqlState(err)),
-					v.schema+"."+v.name)
-			}
-		}
-		return nil
-	}
-	if err := each(order); err != nil {
-		return err
-	}
-	// Again until a round changes nothing: then every view holds what its query
-	// returns from the others as they are. What was filled for a function goes
-	// first, because it was filled before the views it reads were refreshed.
-	var unsure []matView
-	for _, v := range refreshOrder(asPopulated(filled), reads) {
-		if _, ok := filled[v.oid]; ok {
-			unsure = append(unsure, v)
-		}
-	}
-	atMost := len(unsure)
-	for _, v := range unsureOf(order, reads) {
-		if _, ok := filled[v.oid]; !ok {
-			unsure = append(unsure, v)
-		}
-		if v.calls {
-			atMost++
-		}
-	}
-	if err := e.settle(ctx, conn, unsure, atMost, each); err != nil {
-		return err
-	}
-	for _, v := range filled {
+	empty := func(v matView) error {
 		if _, err := conn.Exec(ctx, "REFRESH MATERIALIZED VIEW "+qualifiedName(v.schema, v.name)+" WITH NO DATA"); err != nil {
-			return failed(fmt.Errorf("masking: the materialized view %s.%s could not be emptied again (%s)",
-				v.schema, v.name, sqlState(err)), v.schema+"."+v.name)
+			return failed(fmt.Errorf("masking: the materialized view %s could not be emptied (%s), so it may still hold rows "+
+				"computed before masking; run masking as a role that owns the view", v, sqlState(err)), v.String())
+		}
+		return nil
+	}
+	for _, v := range views {
+		if v.populated {
+			if err := empty(v); err != nil {
+				return err
+			}
+		}
+	}
+	if err := emptied(views); err != nil {
+		return err
+	}
+
+	// borrowed are the views that production had empty and another one needs.
+	var borrowed []matView
+	// fill refreshes what it can of these, and returns the rest with the first error.
+	fill := func(some []matView) (rest []matView, first error) {
+		for _, v := range some {
+			_, err := conn.Exec(ctx, "REFRESH MATERIALIZED VIEW "+qualifiedName(v.schema, v.name))
+			if err == nil {
+				if !v.populated {
+					borrowed = append(borrowed, v)
+				}
+				continue
+			}
+			rest = append(rest, v)
+			if first == nil {
+				first = err
+			}
+			if ctx.Err() != nil || conn.IsClosed() {
+				return rest, err
+			}
+		}
+		return rest, first
+	}
+	todo := callersLast(refreshOrder(views, reads))
+	var spare []matView
+	for _, v := range views {
+		if !v.populated && !slices.ContainsFunc(todo, func(o matView) bool { return o.oid == v.oid }) {
+			spare = append(spare, v)
+		}
+	}
+	for len(todo) > 0 {
+		// Any error is a reason to try again, not only the refusal of an empty view:
+		// a function can turn that one into an error of its own.
+		rest, err := fill(todo)
+		if len(rest) < len(todo) {
+			todo = rest
+			continue
+		}
+		if ctx.Err() == nil && !conn.IsClosed() {
+			// Nothing says which view a function reads, so the ones that were empty in
+			// production are filled for it, and emptied below.
+			if left, _ := fill(spare); len(left) < len(spare) {
+				spare = left
+				continue
+			}
+		}
+		v := rest[0]
+		return failed(fmt.Errorf("masking: the materialized view %s could not be refreshed from the masked tables (%s), "+
+			"so the copy would lack its rows; run masking as a role that owns the view, and if it already does, give each "+
+			"column the view's query reads a rule whose masked values the query accepts; views that read each other through "+
+			"functions cannot be masked, because none of them can be filled first", v, sqlState(err)), v.String())
+	}
+	if v, err := settle(ctx, conn, views, borrowed, reads); err != nil {
+		return failed(fmt.Errorf("masking: the materialized view %s could not be refreshed again (%s), so the copy may lack "+
+			"rows of it", v, sqlState(err)), v.String())
+	}
+	for _, v := range borrowed {
+		if err := empty(v); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// settle refreshes these views again and again until nothing changes. A chain
-// through n functions takes n rounds, so that is the most there are.
+// settle refreshes the views that call a function again until nothing changes.
+//
+// A function can catch the refusal of an empty view and return nothing, and then its
+// view was filled too early and lacks rows. No real row is left by now, so this can
+// only add what is missing. A chain through n functions takes n rounds, and that is
+// the most there are.
 //
 // All in one transaction, where now() stands still: a view that notes when it was
 // refreshed is otherwise different every time, and never settles.
-func (e *Executor) settle(ctx context.Context, conn *pgx.Conn, views []matView, atMost int, each func([]matView) error) error {
-	if len(views) == 0 || atMost == 0 {
-		return nil
+func settle(ctx context.Context, conn *pgx.Conn, views, borrowed []matView, reads map[int64][]int64) (matView, error) {
+	full := slices.Clone(views)
+	for i, v := range full {
+		full[i].populated = v.populated || slices.ContainsFunc(borrowed, func(b matView) bool { return b.oid == v.oid })
+	}
+	callers := slices.DeleteFunc(refreshOrder(full, reads), func(v matView) bool { return !v.calls || !v.populated })
+	if len(callers) < 2 {
+		return matView{}, nil // One alone was filled after everything it can read.
+	}
+	// A role can be allowed to refresh a view and not to read it. Then nothing can be
+	// compared, and every round is run.
+	before, err := contents(ctx, conn, callers)
+	compare := err == nil
+	if ctx.Err() != nil {
+		return callers[0], err
 	}
 	if _, err := conn.Exec(ctx, "BEGIN"); err != nil {
-		return each(views) // reports what is wrong with the connection, by name
+		return callers[0], err
 	}
 	defer func() { _, _ = conn.Exec(context.WithoutCancel(ctx), "ROLLBACK") }()
-	before := ""
-	for range atMost + 1 {
-		if err := each(views); err != nil {
-			return err
+	for range callers {
+		for _, v := range callers {
+			if _, err := conn.Exec(ctx, "REFRESH MATERIALIZED VIEW "+qualifiedName(v.schema, v.name)); err != nil {
+				return v, err
+			}
 		}
-		after := contents(ctx, conn, views)
+		if !compare {
+			continue
+		}
+		after, err := contents(ctx, conn, callers)
+		if err != nil {
+			return callers[0], err
+		}
 		if after == before {
 			break
 		}
 		before = after
 	}
-	if _, err := conn.Exec(ctx, "COMMIT"); err != nil {
-		return each(views)
-	}
-	return nil
-}
-
-// asPopulated is the filled views as what they are for now.
-func asPopulated(filled map[int64]matView) []matView {
-	out := make([]matView, 0, len(filled))
-	for _, v := range filled {
-		v.populated = true
-		out = append(out, v)
-	}
-	slices.SortFunc(out, func(a, b matView) int { return cmp.Compare(a.oid, b.oid) })
-	return out
-}
-
-// notPopulated is whether a query was refused because a view it reads is empty.
-func notPopulated(err error) bool {
-	var pg *pgconn.PgError
-	return errors.As(err, &pg) && pg.Code == "55000"
+	_, err = conn.Exec(ctx, "COMMIT")
+	return callers[0], err
 }
 
 // contents is a number for the rows of every view, in no order, to compare one
-// round with the next. The whole row by its alias, which no column can be
-// called.
-func contents(ctx context.Context, conn *pgx.Conn, views []matView) string {
+// round with the next. The whole row by its alias, which no column can be called.
+func contents(ctx context.Context, conn *pgx.Conn, views []matView) (string, error) {
 	var out strings.Builder
 	for _, v := range views {
 		var sum string
 		if err := conn.QueryRow(ctx, "SELECT count(*) || ':' || coalesce(sum(hashtextextended(ROW(held.*)::text, 0)), 0) FROM "+
 			qualifiedName(v.schema, v.name)+" AS held").Scan(&sum); err != nil {
-			return "unread " + v.name + err.Error()
+			return "", err
 		}
 		out.WriteString(sum + " ")
 	}
-	return out.String()
+	return out.String(), nil
 }
