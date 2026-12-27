@@ -121,6 +121,31 @@ func TestServicesUp_AServiceThatNeedNotRunIsNotMissing(t *testing.T) {
 	}
 }
 
+// af up starts nothing for a Vercel cron, nor for a service whose place a datastore
+// takes, so af status never lists them. A schedule with a command has a container.
+func TestServicesUp_AServiceThatAfUpLeavesOutIsNotMissing(t *testing.T) {
+	t.Parallel()
+	web := schema.Service{Name: "web", Kind: schema.ServiceWeb}
+	route := schema.Service{Name: "nightly", Kind: schema.ServiceCron, HealthPath: "/api/cron/nightly"}
+	command := schema.Service{Name: "nightly", Kind: schema.ServiceCron, Command: "node report.js"}
+	store := schema.Service{Name: "events", Kind: schema.ServiceWorker}
+	events := []schema.Datastore{{Name: "events", Engine: "clickhouse", Stance: schema.StanceGolden}}
+	for name, c := range map[string]struct {
+		m      *schema.Manifest
+		detail string
+		up     bool
+	}{
+		"a scheduled route":         {&schema.Manifest{Services: []schema.Service{web, route}}, "e, 1 service running", true},
+		"a schedule with a command": {&schema.Manifest{Services: []schema.Service{web, command}}, "e, 1 of 2 services running", false},
+		"a datastore instead":       {&schema.Manifest{Services: []schema.Service{web, store}, Datastores: events}, "e, 1 service running", true},
+		"no datastore for it":       {&schema.Manifest{Services: []schema.Service{web, store}}, "e, 1 of 2 services running", false},
+	} {
+		detail, up := servicesUp(c.m, &env.Result{EnvID: "e", Services: []provider.RunningService{{Name: "web", State: "running"}}})
+		require.Equal(t, c.detail, detail, name)
+		require.Equal(t, c.up, up, name)
+	}
+}
+
 func TestDoctor_SaysWhenBuildsUseTheOldBuilder(t *testing.T) {
 	t.Parallel()
 	docker := map[string]string{"docker": "/usr/bin/docker"}

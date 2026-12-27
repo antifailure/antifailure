@@ -932,16 +932,17 @@ func goldenState(e *Env, m *schema.Manifest, root string, g goldenFinding) stage
 // servicesUp says how many of the project's services are up, and whether nothing
 // is missing. res is the answer af status prints.
 //
-// Two kinds of service are in order without running: one on a schedule, which has
-// ended between two runs, and an optional one that af up left out. Counting them
-// as missing would ask for af up again after every af up.
+// It asks env.StartedServices, so a service that af up starts nothing for is not
+// waited for. Two more are in order without running: one on a schedule, which has
+// ended between two runs, and an optional one that did not start. Counting any of
+// them as missing would ask for af up again after every af up.
 func servicesUp(m *schema.Manifest, res *env.Result) (string, bool) {
 	found := map[string]provider.RunningService{}
 	for _, s := range res.Services {
 		found[s.Name] = s
 	}
 	up, wanted := 0, 0
-	for _, s := range m.Services {
+	for _, s := range env.StartedServices(m) {
 		is, there := found[s.Name]
 		if s.Optional && is.State == provider.NotStarted {
 			continue
