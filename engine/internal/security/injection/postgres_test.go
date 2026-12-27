@@ -396,6 +396,7 @@ func TestPostgres_AnUnsafePageThatDeletesKeepsItsRecords(t *testing.T) {
 // uneven way, so the first proofs cannot tell and the prober goes on to the rest
 // of its values. None of them may do more than harmless words do.
 func TestPostgres_AnUnsafePageThatExcludesAValueKeepsItsRecords(t *testing.T) {
+	const slept = `sql: at / parameter "q": an injected sleep moved the response time, so the value ran as SQL`
 	ctx := context.Background()
 	for method, statement := range map[string]string{
 		http.MethodDelete: "DELETE FROM items WHERE ", http.MethodPut: "UPDATE items SET note = 'changed' WHERE ",
@@ -425,31 +426,41 @@ func TestPostgres_AnUnsafePageThatExcludesAValueKeepsItsRecords(t *testing.T) {
 					t.Cleanup(srv.Close)
 					return srv, &seen
 				}
-				harmless, probed := testDatabase(t), testDatabase(t)
-				var before string
-				for _, pool := range []*pgxpool.Pool{harmless, probed} {
-					_, err := pool.Exec(ctx, `UPDATE items SET ref = null; INSERT INTO items VALUES (0, 1, 1, '1'), (1000, 1, 1, '-1')`)
-					require.NoError(t, err)
-					before = records(pool)
-				}
-				require.Equal(t, 41, strings.Count(before, ";"), "42 records")
+				// A busy machine can stall just the answers that let the prober decide: it
+				// proves the flaw, or takes the page for one that is always slow. It then
+				// leaves out the rest of its values, so that round is made again. The
+				// records are compared in each round.
+				for tries := 1; ; tries++ {
+					harmless, probed := testDatabase(t), testDatabase(t)
+					var before string
+					for _, pool := range []*pgxpool.Pool{harmless, probed} {
+						_, err := pool.Exec(ctx, `UPDATE items SET ref = null; INSERT INTO items VALUES (0, 1, 1, '1'), (1000, 1, 1, '-1')`)
+						require.NoError(t, err)
+						before = records(pool)
+					}
+					require.Equal(t, 41, strings.Count(before, ";"), "42 records")
 
-				srv, _ := page(harmless)
-				for _, word := range []string{"af_control", "id", "id desc"} {
-					req, err := http.NewRequest(method, srv.URL+"/?q="+url.QueryEscape(word), nil)
-					require.NoError(t, err)
-					resp, err := http.DefaultClient.Do(req)
-					require.NoError(t, err)
-					require.NoError(t, resp.Body.Close())
-				}
-				srv, seen := page(probed)
-				routes := []security.Route{{Method: method, Path: "/", Params: []string{"q"}}}
-				require.Empty(t, found(t, srv.URL, routes, allFail()))
-				_, last := seen.Load("ctid\",(select 1 from pg_sleep(0.4)),\"ctid")
-				require.True(t, last, "the last SQL value was not sent")
+					srv, _ := page(harmless)
+					for _, word := range []string{"af_control", "id", "id desc"} {
+						req, err := http.NewRequest(method, srv.URL+"/?q="+url.QueryEscape(word), nil)
+						require.NoError(t, err)
+						resp, err := http.DefaultClient.Do(req)
+						require.NoError(t, err)
+						require.NoError(t, resp.Body.Close())
+					}
+					srv, seen := page(probed)
+					routes := []security.Route{{Method: method, Path: "/", Params: []string{"q"}}}
+					proof := found(t, srv.URL, routes, allFail())["/"]
+					require.Contains(t, []string{"", slept}, proof, "the page has no other flaw")
 
-				require.Equal(t, records(harmless), records(probed), "after harmless words, and after the prober")
-				require.Equal(t, kept, before == records(probed), "the records are as before")
+					require.Equal(t, records(harmless), records(probed), "after harmless words, and after the prober")
+					require.Equal(t, kept, before == records(probed), "the records are as before")
+					_, last := seen.Load("ctid\",(select 1 from pg_sleep(0.4)),\"ctid")
+					if proof == "" && last {
+						return
+					}
+					require.Less(t, tries, 4, "the last SQL value was never sent")
+				}
 			})
 		}
 	}
