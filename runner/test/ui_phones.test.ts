@@ -19,6 +19,8 @@ const menu = (ms: number, links = LINKS) => page('<div class="m"><button id="b">
 /** phones compares one page. html is told how many times the page was opened before. */
 /** counts is how often each of them was heard of at the server. */
 const counts = new WeakMap<object, Record<string, number>>();
+/** details is what the finding says. */
+const details = new WeakMap<object, string>();
 async function phones(html: string | ((opened: number, phone: boolean) => string)) {
   let opened = 0; let looks = 0; const pressed = new Set<string>(); const times: Record<string, number> = {};
   const open = async (o: { viewport?: typeof PHONE } = {}) => {
@@ -28,7 +30,7 @@ async function phones(html: string | ((opened: number, phone: boolean) => string
     return { pw, watch: await Watch.attach(c, pw), close: async () => { await answerWithin('closing', 30_000, c.close()).catch(() => undefined); } };
   };
   const r = await onPhones({ open, state: { id: 'x', place: '/', url: 'http://app.test/', title: '', path: [], start: 'http://app.test/' }, seed: 's', phone: PHONE });
-  const all = { looks, found: r.observations.map((x) => `${x.kind} ${x.measured?.missing}`), missing: r.missing, pressed: [...pressed] }; counts.set(all, times); return all;
+  const all = { looks, found: r.observations.map((x) => `${x.kind} ${x.measured?.missing}`), missing: r.missing, pressed: [...pressed] }; counts.set(all, times); details.set(all, r.observations.map((x) => x.detail).join('\n')); return all;
 }
 const NOTHING = { found: [], missing: [], pressed: [] as string[] };
 const THREE = { ...NOTHING, found: ['gone_on_phone 3'] };
@@ -75,8 +77,13 @@ describe('what a laptop has and a phone does not', { concurrency: 3 }, () => {
     const [other, none] = await Promise.all(['<a href="/help">Delete</a>', '<a href="/help">Help</a>'].map((l) => both('<button type="button">Delete</button>', l)));
     assert.deepEqual([other!.found, other!.missing, none!.found, none!.missing], [[], [], ['gone_on_phone 1'], []]);
   });
-  test('one that a laptop has too is left alone, and nothing is said of it', LIMIT, async () => {
-    const { looks: _, ...r } = await phones(page(`${icon('M4 7h16')}${held()}`)); assert.deepEqual(r, THREE);
+  test('one that a laptop has too is left alone, and the finding says that they may be behind it', LIMIT, async () => {
+    const [had, none, one] = await Promise.all([phones(page(`${icon('M4 7h16')}${held()}`)), phones(page('')), phones(`<style>@media(max-width:600px){.n{display:none}}</style><h1>Shop</h1><a class="n" href="/boards">Boards</a>${icon('M4 7h16')}<div id="d"></div>`)]);
+    for (const r of [had, none]) { const { looks: _, ...rest } = r; assert.deepEqual(rest, THREE); }
+    assert.deepEqual([one.found, one.missing, one.pressed], [['gone_on_phone 1'], [], []]);
+    const LEFT = 'A button without a name was not opened there, because nobody can tell what it does, and';
+    assert.match(details.get(had)!, new RegExp(`cannot be reached from it on a phone: .*\\. ${LEFT} they may be behind it\\.$`)); assert.match(details.get(one)!, new RegExp(`^1 thing .* on a phone: .*\\. ${LEFT} it may be behind it\\.$`));
+    assert.match(details.get(none)!, /cannot be reached from it on a phone, even with everything opened: /); assert.doesNotMatch(details.get(none)!, /without a name/);
   });
   test('one that may destroy something, or that nobody can tell from others, is not pressed', LIMIT, async () => {
     const phone = (buttons: string, both = '') => phones(page(`${both}<div class="m">${buttons}</div>${held(LINKS)}`));

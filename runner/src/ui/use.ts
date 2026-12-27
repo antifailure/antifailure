@@ -440,12 +440,12 @@ const OPENERS = 12;
  *  element that is pressed. One with a name that does not say that it opens is pressed only
  *  when something is missing without it, and once. */
 export async function onPhones(o: UseRun & { readonly phone: OpenOptions['viewport'] }): Promise<Reading> {
-  interface Reached { /** all is where the links lead, and the names of the rest. */ readonly all: ReadonlySet<string>; /** called is the name of each link, by where it leads. */ readonly called: ReadonlyMap<string, string>; readonly unopened: string; readonly looks: readonly Drawn[] }
+  interface Reached { /** all is where the links lead, and the names of the rest. */ readonly all: ReadonlySet<string>; /** called is the name of each link, by where it leads. */ readonly called: ReadonlyMap<string, string>; readonly unopened: string; /** left is whether a button without a name was left alone that the laptop has too. */ readonly left: boolean; readonly looks: readonly Drawn[] }
   const reach = async (wait: number, last: boolean, laptop?: Reached): Promise<Reached | undefined> => {
     const phone = laptop !== undefined;
     const p = await o.open(phone ? { viewport: o.phone } : {});
     try {
-      const { pw } = p; const all = new Set<string>(); const called = new Map<string, string>(); let unopened = '';
+      const { pw } = p; const all = new Set<string>(); const called = new Map<string, string>(); let unopened = ''; let left = false;
       const there = async () => { if (!await goTo(pw, o.state, o.seed)) return false; await settle(pw, 5_000, 350); return true; };
       const keep = async () => {
         const now: string[] = [];
@@ -458,7 +458,7 @@ export async function onPhones(o: UseRun & { readonly phone: OpenOptions['viewpo
       };
       if (!await there()) return undefined;
       let shown = await keep();
-      if (!laptop) return { all, called, unopened, looks: await drawn(pw.locator(`${OPENS}, button, [role=button], a`).filter({ visible: true })) };
+      if (!laptop) return { all, called, unopened, left, looks: await drawn(pw.locator(`${OPENS}, button, [role=button], a`).filter({ visible: true })) };
       const openers = pw.locator(OPENS).filter({ visible: true });
       const looks = await drawn(openers); const n = looks.length;
       // The same buttons in the same places, but for numbers, which count by themselves.
@@ -474,8 +474,11 @@ export async function onPhones(o: UseRun & { readonly phone: OpenOptions['viewpo
         if (j?.names.length === 0) {
           const it = j.drawn;
           if (it.harms || !it.menu || looks.filter((x) => x.kind === it.kind).length !== 1 || (it.picture !== '' && laptop.looks.some((x) => x.picture === it.picture))) {
-            // One that the laptop has too does not stand in for the laptop's links.
-            if (!laptop.looks.some((x) => x.kind === it.kind)) unopened ||= 'a button that is only on the phone has no name and was not pressed, because nobody can tell what it does';
+            // Many pages have such a button at every width, for the colours or the account. If
+            // it left the comparison open, no missing menu would be reported on them, so the
+            // report names it instead.
+            if (laptop.looks.some((x) => x.kind === it.kind)) left = true;
+            else unopened ||= 'a button that is only on the phone has no name and was not pressed, because nobody can tell what it does';
             continue;
           }
         } else if (j && !last && (j.drawn.harms || !(j.opens || j.names.some((name) => SAYS_MENU.test(name))))) continue;
@@ -496,7 +499,7 @@ export async function onPhones(o: UseRun & { readonly phone: OpenOptions['viewpo
         }
         shown = await keep();
       }
-      return { all, called, unopened, looks };
+      return { all, called, unopened, left, looks };
     } finally { await p.close(); }
   };
   const compare = async (wait: number, last: boolean) => {
@@ -506,7 +509,7 @@ export async function onPhones(o: UseRun & { readonly phone: OpenOptions['viewpo
     if (!desk || !hand) return undefined;
     const links = new Set(hand.called.values());
     const there = (d: string) => hand.all.has(d) || (d.startsWith('"') ? links.has(d) : hand.all.has(desk.called.get(d) ?? ''));
-    return { gone: [...desk.all].filter((d) => !there(d) && d !== here), unopened: hand.unopened };
+    return { gone: [...desk.all].filter((d) => !there(d) && d !== here), unopened: hand.unopened, left: hand.left };
   };
   const not = (why: string): Reading => ({ observations: [], missing: [`${o.state.place} could not be compared between a laptop and a phone: ${why}.`] });
   const first = await compare(0, false);
@@ -520,7 +523,7 @@ export async function onPhones(o: UseRun & { readonly phone: OpenOptions['viewpo
   if (second.unopened) return not(second.unopened);
   return { missing: [], observations: [{
     kind: 'gone_on_phone', severity: 'defect', url: o.state.url, confidence: 'high', control: gone[0]!.replaceAll('"', ''),
-    detail: `${gone.length} ${gone.length === 1 ? 'thing' : 'things'} on this page on a laptop cannot be reached from it on a phone, even with everything opened: ${gone.slice(0, 5).join(', ')}.`,
+    detail: `${gone.length} ${gone.length === 1 ? 'thing' : 'things'} on this page on a laptop cannot be reached from it on a phone${second.left ? '' : ', even with everything opened'}: ${gone.slice(0, 5).join(', ')}.${second.left ? ` A button without a name was not opened there, because nobody can tell what it does, and ${gone.length === 1 ? 'it' : 'they'} may be behind it.` : ''}`,
     fix: 'Give the phone layout another way to them, such as a menu.', measured: { missing: gone.length },
   }] };
 }
