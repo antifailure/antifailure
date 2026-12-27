@@ -740,7 +740,7 @@ func TestALiveCredentialInATrailerIsNotPassedOn(t *testing.T) {
 	var mu sync.Mutex
 	var got []byte
 	rig.service.answer = func(w http.ResponseWriter, r *http.Request) bool {
-		if r.URL.Path == "/quiet" {
+		if strings.HasPrefix(r.URL.Path, "/quiet/") {
 			_, _ = io.ReadAll(r.Body)
 			mu.Lock()
 			got = fmt.Append(got, r.Trailer)
@@ -774,22 +774,34 @@ func TestALiveCredentialInATrailerIsNotPassedOn(t *testing.T) {
 		defer mu.Unlock()
 		require.NotContains(t, string(got), liveKey())
 	}
+	// Each request has a path of its own. A stream reaches the service before it is refused,
+	// and the service can note it only when the next case has begun. Nothing but the streams
+	// may ever arrive, under any path.
+	quiet := func(way, kind string) string { return "/quiet/" + strings.ReplaceAll(way, " ", "-") + "/" + kind }
+	streams := []string{"/duplex"}
+	onlyStreams := func(t *testing.T) {
+		t.Helper()
+		for _, path := range rig.service.take() {
+			require.Contains(t, streams, path, "the service was asked")
+		}
+	}
 	for _, way := range everyHTTP1 {
 		for _, kind := range []string{"text/plain", "application/grpc"} {
 			t.Run(way+"/"+kind, func(t *testing.T) {
-				rig.service.take()
 				before := len(rig.decided())
 				conn := rig.raw(t, way)
-				_, err := io.WriteString(conn, start("/quiet", kind)+end)
+				path := quiet(way, kind)
+				if kind != "text/plain" {
+					streams = append(streams, path)
+				}
+				_, err := io.WriteString(conn, start(path, kind)+end)
 				require.NoError(t, err)
 				status, body, err := readAnswer(bufio.NewReader(conn), "POST")
 				require.NoError(t, err)
 				require.Equal(t, 403, status)
 				require.NotContains(t, body, liveKey())
 				last(t, before)
-				if kind == "text/plain" {
-					require.Empty(t, rig.service.take(), "the service was asked")
-				}
+				onlyStreams(t)
 			})
 		}
 		t.Run(way+"/after the answer began", func(t *testing.T) {
@@ -825,16 +837,20 @@ func TestALiveCredentialInATrailerIsNotPassedOn(t *testing.T) {
 					return (&net.Dialer{}).DialContext(ctx, "tcp", address)
 				}
 				defer tr.CloseIdleConnections()
-				req, err := http.NewRequestWithContext(t.Context(), "POST", scheme+"://"+spelledHost+"/quiet", io.MultiReader(strings.NewReader("abc")))
+				req, err := http.NewRequestWithContext(t.Context(), "POST", scheme+"://"+spelledHost+quiet(way, kind), io.MultiReader(strings.NewReader("abc")))
 				require.NoError(t, err)
 				req.Header.Set("Content-Type", kind)
 				req.Trailer = http.Header{"X-Sum": {liveKey()}}
+				if kind != "text/plain" {
+					streams = append(streams, quiet(way, kind))
+				}
 				resp, err := tr.RoundTrip(req)
 				require.NoError(t, err)
 				_ = resp.Body.Close()
 				if kind == "text/plain" {
 					require.Equal(t, 403, resp.StatusCode)
 				}
+				onlyStreams(t)
 				mu.Lock()
 				defer mu.Unlock()
 				require.NotContains(t, string(got), liveKey())
