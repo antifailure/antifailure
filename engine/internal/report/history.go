@@ -323,6 +323,12 @@ func titleAt(f Finding, place string) string {
 		return "Too many requests failed under load."
 	case f.Rule == "load_regression":
 		return place + " is slower under load than the limit allows."
+	case f.Rule == "egress_surprise" && f.Setup:
+		return "A page asked the test browser for " + place + ", which nothing in the manifest mentions."
+	case f.Rule == "egress_surprise":
+		return "The environment tried to reach " + place + ", which nothing in the manifest mentions."
+	case f.Rule == "egress_unsubstituted_credential":
+		return "A request to " + place + " left under a sandbox rule without the credential being replaced."
 	}
 	return f.Title
 }

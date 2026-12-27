@@ -19,10 +19,11 @@
 // documentation shows, and that is checked here rather than in two tests in
 // two languages that could each be deleted alone.
 //
-// The workflow_dispatch input names are checked against a fixed list because
-// the hosted control plane sends exactly those names, GitHub answers 422
-// "Unexpected inputs provided" to any other, and web/apps/api/src/routers
-// names them in the sentence it shows a customer when that happens.
+// The workflow_dispatch input names are read out of the control plane's own
+// list, because GitHub answers 422 "Unexpected inputs provided" to a name the
+// file does not declare and refuses the whole run. This repository's own
+// workflow is held to the same list as the example: it was not, and a timer on
+// this repository would have been refused for an input the example had.
 package main
 
 import (
@@ -41,6 +42,11 @@ const (
 	actionFile   = "action.yml"
 	reusableFile = ".github/workflows/check.yml"
 	exampleFile  = "examples/github-workflow.yml"
+	// ownFile is what the control plane dispatches in this repository. It is
+	// not a copy of the example, because it builds the engine from source.
+	ownFile = ".github/workflows/antifailure.yml"
+	// sentFile holds DISPATCH_INPUTS, every input the control plane sends.
+	sentFile = "web/apps/api/src/auth/github.ts"
 
 	// checkName is the name of the check run the GitHub App posts on every
 	// pull request, CHECK_NAME in web/apps/api/src/github/render.ts. The
@@ -60,8 +66,8 @@ var copies = []string{
 	"web/apps/api/src/github/setup/antifailure.yml",
 }
 
-// dispatchInputs is what the hosted control plane sends. See
-// web/apps/api/src/routers/dispatch.ts and workloads/bodies.ts.
+// dispatchInputs is what the plan step in action.yml is tested with. It has to
+// equal DISPATCH_INPUTS in sentFile, and run says so when it does not.
 var dispatchInputs = []string{"command", "workflows", "duration", "scale", "seed", "concurrency", "run_id"}
 
 func main() {
@@ -87,7 +93,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "\n%d problem(s). The three GitHub surfaces no longer agree.\n", len(problems))
 		os.Exit(1)
 	}
-	fmt.Println("actioncheck: action.yml, check.yml and the example agree, and every copy of the example is identical")
+	fmt.Println("actioncheck: action.yml, check.yml, the example and our own workflow agree with what the control plane sends, and every copy of the example is identical")
 }
 
 type action struct {
@@ -127,6 +133,8 @@ type job struct {
 	With    map[string]string `yaml:"with"`
 	Secrets any               `yaml:"secrets"`
 	Steps   []step            `yaml:"steps"`
+	// A map, or one word such as read-all.
+	Permissions any `yaml:"permissions"`
 }
 
 var (
@@ -243,13 +251,54 @@ func check(root string) ([]string, error) {
 	}
 	if example.On.WorkflowDispatch == nil {
 		say("%s: has no workflow_dispatch trigger, and the hosted control plane dispatches it", exampleFile)
-	} else {
-		got := keys(example.On.WorkflowDispatch.Inputs)
-		want := append([]string(nil), dispatchInputs...)
-		sort.Strings(want)
-		if strings.Join(got, ",") != strings.Join(want, ",") {
+	}
+
+	sent, err := sentInputs(root)
+	if err != nil {
+		return nil, err
+	}
+	tested := append([]string(nil), dispatchInputs...)
+	sort.Strings(tested)
+	if strings.Join(tested, ",") != strings.Join(sent, ",") {
+		say("tools/actioncheck/main.go: dispatchInputs is [%s], and the control plane sends [%s]",
+			strings.Join(tested, " "), strings.Join(sent, " "))
+	}
+	ownBytes, err := os.ReadFile(filepath.Join(root, ownFile))
+	if err != nil {
+		return nil, err
+	}
+	var own workflow
+	if err := yaml.Unmarshal(ownBytes, &own); err != nil {
+		return nil, fmt.Errorf("%s: %w", ownFile, err)
+	}
+	for _, f := range []struct {
+		name string
+		w    workflow
+	}{{exampleFile, example}, {ownFile, own}} {
+		if f.w.On.WorkflowDispatch == nil {
+			if f.name == ownFile {
+				say("%s: has no workflow_dispatch trigger, and the hosted control plane dispatches it", f.name)
+			}
+			continue
+		}
+		if got := keys(f.w.On.WorkflowDispatch.Inputs); strings.Join(got, ",") != strings.Join(sent, ",") {
 			say("%s: workflow_dispatch inputs are [%s], and the control plane sends [%s]",
-				exampleFile, strings.Join(got, " "), strings.Join(want, " "))
+				f.name, strings.Join(got, " "), strings.Join(sent, " "))
+		}
+	}
+	// The example hands every input on at once. This file names each one, so
+	// one that is declared and never read would set nothing.
+	if own.On.WorkflowDispatch != nil {
+		for _, name := range keys(own.On.WorkflowDispatch.Inputs) {
+			if inputMentioned(string(ownBytes), name) {
+				continue
+			}
+			say("%s: declares input %q and never reads it", ownFile, name)
+		}
+	}
+	for id, j := range own.Jobs {
+		if granted, _ := j.Permissions.(map[string]any); granted["id-token"] != "write" {
+			say("%s: job %s lacks `id-token: write`, so its run never reports to the control plane", ownFile, id)
 		}
 	}
 	var calls int
@@ -294,6 +343,31 @@ func check(root string) ([]string, error) {
 
 	sort.Strings(problems)
 	return problems, nil
+}
+
+// sentList is the list DISPATCH_INPUTS in sentFile.
+var sentList = regexp.MustCompile(`(?s)export const DISPATCH_INPUTS = \[(.*?)\] as const`)
+
+// sentInputs is every input the control plane sends, sorted. A list it cannot
+// find is an error: nothing would be compared.
+func sentInputs(root string) ([]string, error) {
+	b, err := os.ReadFile(filepath.Join(root, sentFile))
+	if err != nil {
+		return nil, err
+	}
+	m := sentList.FindSubmatch(b)
+	if m == nil {
+		return nil, fmt.Errorf("%s: has no DISPATCH_INPUTS list to compare the workflow files with", sentFile)
+	}
+	var names []string
+	for _, q := range regexp.MustCompile(`'([A-Za-z0-9_-]+)'`).FindAllSubmatch(m[1], -1) {
+		names = append(names, string(q[1]))
+	}
+	if len(names) == 0 {
+		return nil, fmt.Errorf("%s: DISPATCH_INPUTS is empty", sentFile)
+	}
+	sort.Strings(names)
+	return names, nil
 }
 
 func inputMentioned(text, name string) bool {
