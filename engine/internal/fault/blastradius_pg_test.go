@@ -115,7 +115,7 @@ func sleeper(t *testing.T, cli *client.Client, labels map[string]string) string 
 		Config: &container.Config{
 			Image:  sleeperImage,
 			Labels: labels,
-			Cmd:    []string{"/bin/sh", "-c", "while true; do sleep 1; done"},
+			Cmd:    []string{"/bin/sh", "-c", "sleep 7200 & while true; do sleep 1; done"},
 		},
 		HostConfig: &container.HostConfig{
 			RestartPolicy: container.RestartPolicy{Name: "no"},
@@ -323,13 +323,23 @@ func TestProcessKill_RefusesAPatternThatMatchesNothing(t *testing.T) {
 
 	// The liveness arm: a pattern that does match kills, and the container's
 	// own process table is what says so.
+	// The sleep that stays. The one of the loop is a new process every second, and one
+	// that was found could be over before the signal arrived.
+	sh, err := inj.Shell(t.Context(), fault.Target{Role: fault.RoleDatabase})
+	require.NoError(t, err)
+	running := func() bool {
+		out, err := sh.Run(t.Context(), []string{"/bin/sh", "-c", "ps -o args= 2>/dev/null | grep -c '^sleep 720[0]'; ps -e -o args= 2>/dev/null | grep -c '^sleep 720[0]'"})
+		return err == nil && strings.ContainsAny(out.Stdout, "123456789")
+	}
+	require.Eventually(t, running, 30*time.Second, 200*time.Millisecond, "the process to be killed never started")
 	in, err := inj.InjectInto(t.Context(), id, fault.Fault{
 		Name: "real", Kind: fault.KindProcessKill,
-		Target: fault.Target{Role: fault.RoleDatabase}, Process: "sleep 1",
+		Target: fault.Target{Role: fault.RoleDatabase}, Process: "sleep 7200",
 	})
 	require.NoError(t, err, "a pattern that matches a running process was refused")
 	require.Contains(t, in.Evidence, "SIGKILL")
-	require.Contains(t, in.Evidence, "sleep 1")
+	require.Contains(t, in.Evidence, "sleep 7200")
+	require.Eventually(t, func() bool { return !running() }, 30*time.Second, 200*time.Millisecond, "the process is still there after the kill")
 }
 
 // TestDiskFill_RefusesAFilesystemItWouldShareWithTheMachine is the storage
