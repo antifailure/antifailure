@@ -18,6 +18,13 @@ func runIDSchema() *Schema {
 	}
 }
 
+func optionalRunIDSchema() *Schema {
+	s := runIDSchema()
+	s.Description = "Optional. The run_id you got when you started the run. Leave it out for the last finished " +
+		"check of this branch. A run from another project or client is reported as not found."
+	return s
+}
+
 // idempotencyKeySchema is shared by every submitting tool.
 func idempotencyKeySchema() *Schema {
 	return &Schema{
@@ -29,23 +36,24 @@ func idempotencyKeySchema() *Schema {
 }
 
 // newGetRunTool builds get_rehearsal_run.
-func newGetRunTool(p *Project, store *Store) *Tool {
+func newGetRunTool(p *Project, store *Store, last readLastCheck) *Tool {
 	return &Tool{
 		Name:     "get_rehearsal_run",
 		Title:    "Get the status and result of a run",
 		ReadOnly: true,
 		Description: "Get the status of a run you started and, when it has finished, its " +
 			"result. Call it with the run_id another tool returned, and repeat until " +
-			"the run has finished. The result is PASS, FAIL or INCONCLUSIVE. " +
+			"the run has finished. Without a run_id it gives the last finished check of this " +
+			"branch, also one that a person ran with af test. The result is PASS, FAIL or INCONCLUSIVE. " +
 			"INCONCLUSIVE means the test did not finish, so it says nothing about " +
 			"your change. Never treat it as a PASS. Evidence comes in pages. Pass " +
 			"next_cursor from one response as evidence_cursor to get the next. It " +
 			"changes nothing.",
 		Input: &Schema{
 			Type:     "object",
-			Required: []string{"project_id", "run_id"},
+			Required: []string{"project_id"},
 			Properties: map[string]*Schema{
-				"run_id":     runIDSchema(),
+				"run_id":     optionalRunIDSchema(),
 				"project_id": projectIDSchema(),
 				"evidence_cursor": {
 					Type: "string", MaxLength: 256,
@@ -60,6 +68,9 @@ func newGetRunTool(p *Project, store *Store) *Tool {
 			}
 			id, _ := args["run_id"].(string)
 			cursor, _ := args["evidence_cursor"].(string)
+			if id == "" {
+				return lastCheckResult(ctx, last)
+			}
 
 			run, fault := store.Get(ctx, call.Caller, p.ID, id)
 			if fault != nil {
@@ -69,6 +80,12 @@ func newGetRunTool(p *Project, store *Store) *Tool {
 		},
 	}
 }
+
+// maxCancelReasonLogBytes bounds the cancel reason as it is written to the
+// server log. The schema already refuses a longer argument than 500 bytes;
+// this is tighter because a log line is read at a terminal, and the clip is
+// marked so that nobody takes half a reason for the whole of it.
+const maxCancelReasonLogBytes = 200
 
 // newCancelRunTool builds cancel_rehearsal_run.
 func newCancelRunTool(p *Project, store *Store) *Tool {
@@ -92,7 +109,8 @@ func newCancelRunTool(p *Project, store *Store) *Tool {
 				"project_id": projectIDSchema(),
 				"reason": {
 					Type: "string", MaxLength: 500,
-					Description: "Optional. Why you are cancelling the run, for the server log.",
+					Description: "Optional. Why the run is being cancelled. It is written once to " +
+						"this server's own log, on standard error, and is never returned by any tool.",
 				},
 			},
 		},
@@ -101,10 +119,22 @@ func newCancelRunTool(p *Project, store *Store) *Tool {
 				return nil, fault
 			}
 			id, _ := args["run_id"].(string)
+			reason, _ := args["reason"].(string)
 
 			run, fault := store.RequestCancel(ctx, call.Caller, p.ID, id)
 			if fault != nil {
 				return nil, fault
+			}
+			// The reason is for the person reading the server log, which is
+			// what the argument promises, and it goes nowhere else: no result
+			// carries it, so one caller's words never reach another's context.
+			// It is the caller's own prose, so it is made one line, scrubbed and
+			// bounded before it is written, in that order: the scrubber reads
+			// exactly the text that is written, and the bound never cuts a
+			// credential before the scrubber has seen it whole.
+			flat := neutralize(reason, len(reason))
+			if text := clip(resultRedactor.String(flat), maxCancelReasonLogBytes); text != "" {
+				call.Logf("%s: stop requested: %s", run.ID, text)
 			}
 			return map[string]any{
 				"kind":   "cancellation_requested",
@@ -112,7 +142,10 @@ func newCancelRunTool(p *Project, store *Store) *Tool {
 				"status": run.Status,
 				"phase":  run.Phase,
 				"note": "The run was asked to stop. It tears down its environment before " +
-					"settling, so poll get_rehearsal_run until the status is cancelled.",
+					"settling, so poll get_rehearsal_run until the status is no longer " +
+					"queued or running. It settles as cancelled, or as finished or failed " +
+					"if it got there first. Until then it reads cancel_requested true, " +
+					"which means this request was received.",
 			}, nil
 		},
 	}

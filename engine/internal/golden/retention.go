@@ -4,13 +4,21 @@ import (
 	"fmt"
 	"sort"
 	"time"
+
+	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
 
 // Version is one published golden, as retention sees it.
 type Version struct {
-	ID        string
-	CreatedAt time.Time
-	Verified  bool
+	ID          string
+	CreatedAt   time.Time
+	Verified    bool
+	SealUnknown bool
+}
+
+// ForRetention keeps uncertainty separate from permission to branch.
+func ForRetention(g provider.GoldenVersion) Version {
+	return Version{ID: g.ID, CreatedAt: g.CreatedAt, Verified: g.Verified, SealUnknown: g.SealUnknown}
 }
 
 // Decision is what should happen to one version, and why.
@@ -50,28 +58,19 @@ func Sweep(versions []Version, keep int) []Decision {
 		return sorted[i].ID > sorted[j].ID
 	})
 
-	newestVerified := ""
-	for _, v := range sorted {
-		if v.Verified {
-			newestVerified = v.ID
-			break
-		}
-	}
-
+	haveVerified := false
 	out := make([]Decision, 0, len(sorted))
 	kept := 0
 	for _, v := range sorted {
 		switch {
-		case v.ID == newestVerified:
+		case v.SealUnknown && !haveVerified:
+			out = append(out, Decision{Version: v, Reason: "its seal could not be verified and no newer verified copy exists"})
+		case v.Verified && !haveVerified:
+			haveVerified = true
 			kept++
 			out = append(out, Decision{Version: v, Reason: "it is the newest verified golden, and removing it would leave nothing to branch"})
 		case !v.Verified:
-			// Never counted against the budget and always collected. A version
-			// that is not verified cannot be branched, so keeping it holds
-			// disk for something no environment can ever use, and counting it
-			// would let it push out a golden that can. A provider never
-			// publishes one, so this only fires on a version that arrived some
-			// other way.
+			// Keep the verified budget independent of unusable versions.
 			out = append(out, Decision{
 				Version: v, Remove: true,
 				Reason: "it is not verified, so nothing can branch from it",

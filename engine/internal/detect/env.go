@@ -7,6 +7,7 @@ import (
 	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -447,9 +448,11 @@ func (a *MigrationAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, erro
 					"these files differently, or reads them from a table this did not find, needs its own "+
 					"migrate command written in by hand.",
 				d, len(files)),
-			Extra: map[string]string{"tool": "sql", "dir": owner},
+			Extra: map[string]string{"tool": "sql", "dir": owner, "files": strconv.Itoa(len(files))},
 		})
 	}
+
+	out = append(out, postgresDrivers(r)...)
 
 	// Any Postgres connection string in an example file confirms the database.
 	for _, name := range envExampleNames {
@@ -472,6 +475,65 @@ func (a *MigrationAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, erro
 }
 
 var prismaProviderRe = regexp.MustCompile(`(?s)datasource\s+\w+\s*\{[^}]*provider\s*=\s*["'](\w+)["']`)
+
+// nodePostgres, goPostgres and pythonPostgres are packages that speak to
+// Postgres and to nothing else, so depending on one answers the question af
+// init used to ask: whether the application uses Postgres at all.
+var (
+	nodePostgres   = []string{"pg", "postgres", "@neondatabase/serverless", "@vercel/postgres"}
+	goPostgres     = regexp.MustCompile(`(?m)^\s*(?:require\s+)?(github\.com/jackc/pgx(?:/v\d+)?|github\.com/lib/pq)\s+v[^\s]+\s*$`)
+	pythonPostgres = []string{"psycopg", "psycopg2", "psycopg2-binary", "asyncpg"}
+)
+
+// postgresDrivers reports the first Postgres driver each language depends on.
+// A Go module lists what its dependencies need too, marked indirect, and those
+// say nothing about the application.
+func postgresDrivers(r *Repo) []Finding {
+	found := func(file, driver string) Finding {
+		return Finding{
+			Kind: KindDatabase, Subject: "postgres", Value: "driver", Confidence: High, Evidence: file,
+			Detail: fmt.Sprintf("%s depends on %s, which only speaks to Postgres.", file, driver),
+		}
+	}
+	var out []Finding
+	node := func() {
+		for _, p := range r.Glob("package.json") {
+			var pkg packageJSON
+			if b, ok := r.Read(p); isExamplePath(p) || !ok || json.Unmarshal(b, &pkg) != nil {
+				continue
+			}
+			for _, driver := range nodePostgres {
+				if _, ok := pkg.Dependencies[driver]; ok {
+					out = append(out, found(p, driver))
+					return
+				}
+			}
+		}
+	}
+	golang := func() {
+		for _, p := range r.Glob("go.mod") {
+			body, _ := r.ReadString(p)
+			if m := goPostgres.FindStringSubmatch(body); m != nil && !isExamplePath(p) {
+				out = append(out, found(p, m[1]))
+				return
+			}
+		}
+	}
+	python := func() {
+		for _, dir := range pythonProjectDirs(r) {
+			for _, driver := range pythonPostgres {
+				if !isExamplePath(dir) && hasPythonDep(r, dir, driver) {
+					out = append(out, found(pythonEvidence(r, dir), driver))
+					return
+				}
+			}
+		}
+	}
+	node()
+	golang()
+	python()
+	return out
+}
 
 // cronNameFromPath names a scheduled job after the meaningful part of its
 // route.

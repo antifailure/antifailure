@@ -131,3 +131,17 @@ func TestCertificate_SignsALeafThatVerifies(t *testing.T) {
 	})
 	require.NoError(t, err)
 }
+
+func TestCurrent_OnlyKeepsAnAuthorityThatCanStillSignForThisEnvironment(t *testing.T) {
+	a, err := envcert.Generate("env-1", now)
+	require.NoError(t, err)
+	b, err := envcert.Generate("env-1", now)
+	require.NoError(t, err)
+
+	require.True(t, a.Current("env-1", now))
+	require.False(t, (*envcert.Authority)(nil).Current("env-1", now))
+	require.False(t, a.Current("env-2", now), "another environment's")
+	require.False(t, a.Current("env-1", now.Add(envcert.Lifetime/2+2*time.Hour)), "it ends too soon")
+	require.False(t, a.Current("env-1", now.Add(-24*time.Hour)), "not valid yet")
+	require.False(t, (&envcert.Authority{CertPEM: a.CertPEM, KeyPEM: b.KeyPEM}).Current("env-1", now), "another key")
+}

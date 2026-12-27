@@ -26,10 +26,11 @@ import (
 // row: this reads a diff, and a diff has no such thing.
 
 // reviewMeta carries the facts the projection needs to be honest about a review
-// that produced no findings. A run with no findings has three very different
+// that produced no findings. A run with no findings has several very different
 // causes and a reader must be able to tell them apart: the change touched no
-// code at all, there was code but no model key to review it with, or the model
-// ran and found nothing. Only the last is a clean bill.
+// code at all, there was code but no model key to review it with, the model was
+// asked and did not finish (review.Result.Incomplete), or the model ran and
+// found nothing (review.Result.Answered). Only the last is a clean bill.
 type reviewMeta struct {
 	// TouchedCode is false for a docs-only or configuration-only change, which
 	// routes no reviewer and is reported as "nothing to review" rather than as
@@ -94,6 +95,8 @@ func newReviewChangeTool(p *Project, run reviewRunner) *Tool {
 			"small, correct change. A change to only docs or settings is reported as " +
 			"nothing to review. If no model key is set, the review is SKIPPED, which " +
 			"does not mean the code is clean. describe_model_key says how to set one. " +
+			"If the model call fails or its answer cannot be read, the result says " +
+			"reviewed false and that no verdict was reached, never that the code is clean. " +
 			"Findings are warnings unless the project raised their level.",
 		Input: &Schema{
 			Type:     "object",
@@ -132,12 +135,13 @@ func newReviewChangeTool(p *Project, run reviewRunner) *Tool {
 
 // reviewProjection turns the reviewer's result into the tool's document.
 //
-// The three empty-review causes are kept distinct: a change that touched no code
-// is reported as nothing to review, a change with code but no key is reported as
-// skipped with the reason, and a change the model reviewed is reported with its
-// findings, worst first. Every note the reviewer produced rides along in all
-// three, because a cap or a file it could not read is a fact about what was
-// looked at and true whatever the verdict.
+// The empty-review causes are kept distinct: a change that touched no code is
+// reported as nothing to review, a change with code but no key is reported as
+// skipped with the reason, a review the model did not finish or was never asked
+// for is reported as no verdict, and only a change the model answered for is
+// reported as reviewed, with its findings worst first. Every note the reviewer
+// produced rides along in all of them, because a cap or a file it could not
+// read is a fact about what was looked at and true whatever the verdict.
 func reviewProjection(res review.Result, meta reviewMeta) any {
 	const boundaryNote = "This reads the diff, not a copy of production: it shows a model the " +
 		"changed files and reports on the lines the change added. A location is a file:line " +
@@ -176,6 +180,35 @@ func reviewProjection(res review.Result, meta reviewMeta) any {
 		return map[string]any{
 			"kind":           "review_findings",
 			"summary":        "There is code in this change, but no model key is configured, so the code review was skipped. Set a key with 'af model set'; describe_model_key says where one can go.",
+			"findings":       []reviewFinding{},
+			"totals":         map[string]int{"fail": 0, "warn": 0},
+			"by_category":    map[string]map[string]int{},
+			"notes":          notes,
+			"files_reviewed": meta.FilesReviewed,
+			"reviewed":       false,
+			"boundary_note":  boundaryNote,
+		}
+	}
+
+	if res.Incomplete || !res.Answered {
+		// The model was asked and did not finish (the call failed, or its answer
+		// could not be read), or it was never asked because nothing had added
+		// lines. Either way no review happened, and saying "no defects" here is
+		// the false clean bill that can lead straight to a merge. Any finding is
+		// dropped too: a review that did not finish cannot vouch for a partial
+		// list. The reviewer's notes ride along and say which it was.
+		summary := "The code reviewer could not complete, so it reached no verdict and this " +
+			"says nothing about the change. Retry review_change; describe_model_key and " +
+			"verify_model_key check the model key."
+		if !res.Incomplete {
+			summary = "No review ran, so this says nothing about the change: the code " +
+				"reviewer was given no added lines to read. That happens for a pure " +
+				"deletion, a rename or a binary file, and for a change larger than the " +
+				"reviewer reads. The notes say which."
+		}
+		return map[string]any{
+			"kind":           "review_findings",
+			"summary":        summary,
 			"findings":       []reviewFinding{},
 			"totals":         map[string]int{"fail": 0, "warn": 0},
 			"by_category":    map[string]map[string]int{},
@@ -241,7 +274,7 @@ func reviewSummary(shown int, totals map[string]int) string {
 	if shown == 0 {
 		return "The code reviewer read the change and reported no defects on the added lines. " +
 			"An empty review is the common outcome for a small clean change; a note says if any " +
-			"file was too large to review in full."
+			"file was too large to review in full, or if findings the model returned were left out."
 	}
 	return plural(shown, "code review finding", "code review findings") + ": " +
 		plural(totals["fail"], "fail", "fail") + ", " +

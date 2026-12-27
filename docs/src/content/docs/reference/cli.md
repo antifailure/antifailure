@@ -69,6 +69,8 @@ repository and does not save the draft.
 In a GitHub Actions job it writes one output per check, so a later step can
 skip work this change does not need.
 
+'af test' uses this to choose which checks to run.
+
 ```
 af change [flags]
 ```
@@ -108,6 +110,8 @@ Anything it could not check is reported as unverified. A failure that changed
 nothing is refused. The command exits non-zero when a finding is set to fail
 under policy in antifailure.yaml.
 
+'af test' runs this for you when antifailure.yaml turns it on and your change needs it.
+
 ```
 af chaos [flags]
 ```
@@ -131,12 +135,32 @@ af chaos -o json
 
 Bring an environment up, run everything, write a report, tear it down.
 
-The whole check in one command, for a pull request.
+The whole check in one command, for a pull request. It checks:
+
+- migrations: if they apply to your data, what they lock, if a query of your app
+  now reads the whole table, and if the release that is still running can work
+  with them
+- access rules in migrations: a table left open to every tenant or every role
+- user flows: your workflows, in a real browser
+- screens: the pages your change can reach, on a phone and a laptop
+- data: your invariants, and personal data left in the copy
+- customers: if one can read what belongs to another, for the objects you list
+  under security.access
+- injection: if a value in an address runs as SQL, as a command or as a template
+- dependencies: a new package that runs a script when it is installed, or that comes
+  from a new place
+- leaks: keys and personal data that a page shows
+- side effects: more charges, emails or deletions than before your change
+- outside calls: addresses your app called that antifailure.yaml does not name, and
+  calls to internal addresses
 
 The agents drive the workflows, the invariants are asked of the data, the
 migrations are rehearsed against a throwaway branch of the golden, and what the
 environment reached for is summarised. Every finding is ranked by the manifest's
 policy block, which decides what fails the check and what is only reported.
+
+Reports written to a file leave out private rows returned by data checks.
+Run 'af ci -o json' on your own computer to see those rows.
 
 Load runs when the manifest enables it. A missing traffic source produces a
 read-only smoke from the literal safe routes, not a production benchmark.
@@ -165,6 +189,8 @@ A real finding exits non zero, and so does a run that verified nothing, with a
 code of its own. One blocked workflow beside one that passed says what was
 missing and exits zero, so a gap in the environment does not read as a broken
 change.
+
+'af test' runs the checks your change needs and leaves the environment up. 'af ci' runs every check, then deletes it.
 
 ```
 af ci [flags]
@@ -528,9 +554,11 @@ af eval run suite.json --candidate HEAD
 
 Show every setting in use, or look up an error code.
 
-Prints the value of every setting in antifailure.yaml, including the defaults
-you did not set. Give it an error code to see what the error means and what to
-do next.
+Shows the settings in antifailure.yaml, including defaults. In CI, it hides
+the description and SQL of each data check because other people can read
+the job log. Run 'af explain -o json' locally to see both.
+
+Give it an error code to see what the error means and what to do next.
 
 ```
 af explain [code]
@@ -558,6 +586,8 @@ Flags change the goal for one run and write nothing. --viewport takes phone
 (390x844 with touch), tablet (768x1024), desktop (1440x900), or a size such as
 1024x600, from 320 to 3840 a side. --budget takes a number of steps such as 8,
 or a time such as 5m. --persona takes a test user from antifailure.yaml.
+
+'af test' runs this for you when antifailure.yaml turns it on and your change needs it.
 
 ```
 af explore [flags]
@@ -786,6 +816,7 @@ af golden refresh
 | Flag | Default | What it does |
 | --- | --- | --- |
 | `--branch` | - | Git branch to use (default: the current branch). |
+| `--json` | `false` | Print the refresh result as JSON. |
 
 ### `af golden verify`
 
@@ -1023,9 +1054,11 @@ you saved from your base branch.
 If a migration removes something, it also runs your previous release against the
 migrated database. During a rolling deploy, both releases use that database.
 
-Exits 5 when a migration fails and 8 when the previous release breaks. Exits 7
-when your migrations could not be tested. Checks you turned off are listed by
-name.
+Exits 5 when a migration fails. Exits 8 when the previous release breaks or
+record loss fails the project policy. Exits 7 when your migrations could not
+be tested. Checks you turned off are listed by name.
+
+'af test' runs this for you when your change needs it.
 
 ```
 af insights [flags]
@@ -1061,8 +1094,9 @@ them under invariants in antifailure.yaml.
 them on their own. Each query runs in a read-only transaction with its own time
 limit, so it cannot change data.
 
-If a query returns rows, the rows are printed and the command exits 8. If a
-query could not run, policy.unevaluated decides whether the command fails.
+If a query returns rows, the command exits 8. It prints the rows locally
+and gives the rule name and count in CI. If a query could not run,
+policy.unevaluated decides whether the command fails.
 
 ```
 af invariants [flags]
@@ -1151,6 +1185,8 @@ antifailure.yaml lists it. Leave out routes that charge a card or send email.
 
 Exits 8 when a limit you set is exceeded. Exits 3 when you set a p95 limit and
 there was no production number to compare with.
+
+'af test' runs this for you when antifailure.yaml turns it on and your change needs it.
 
 ```
 af load
@@ -1601,6 +1637,8 @@ Columns it cannot read are listed. If such a column has no masking rule and its
 name suggests a secret, the check fails. It also prints how many columns were
 copied unchanged because no rule covered them.
 
+'af test' runs this for you when your change needs it.
+
 ```
 af mask verify [flags]
 ```
@@ -1631,7 +1669,7 @@ There is no hosted MCP URL. A browser client needs an authenticated Streamable
 HTTP bridge that you run yourself.
 
 ```
-af mcp
+af mcp [flags]
 ```
 
 ```
@@ -1640,6 +1678,10 @@ af mcp
 # If your client cannot set a working directory, use -C with the full path.
 af mcp -C /path/to/your-project
 ```
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--tools` | `default` | Which tools to list at first: default, or all for a client that never shows the tools find_tools opens. |
 
 ### `af model`
 
@@ -2390,24 +2432,56 @@ af support bundle --archive af-support.zip
 
 ### `af test`
 
-Test your change in the environment.
+Check your change and say if it is ready to merge.
 
-Agents use your app in a real browser and follow the workflows in
-antifailure.yaml. Each workflow gives you a result, a video, a trace and steps
-to repeat it. Workflows for terminal programs run in the same way.
+Checks your change and gives one answer: ready to merge, not ready to merge, or
+could not tell.
 
-It also opens the pages your change can reach. It checks their layout, submits
-their forms and makes their requests fail on purpose. This needs no setup. A
-defect your change can reach fails the run. --only skips this part.
+It reads what you changed since your branch left main, committed or not. It uses
+the environment that is up and restarts the services whose code changed. If none
+is up, it starts one. The environment stays up. Run af down to remove it.
 
-Your checks run next. A check is a command that passes or fails by its exit
-code. policy.check_failed decides whether a failed check fails the run, and
-policy.unevaluated decides the same for a check that could not run.
+It checks:
+
+- migrations: if they apply to your data, what they lock, if a query of your app
+  now reads the whole table, and if the release that is still running can work
+  with them
+- access rules in migrations: a table left open to every tenant or every role
+- user flows: your workflows, in a real browser
+- screens: the pages your change can reach, on a phone and a laptop
+- data: your invariants, and personal data left in the copy
+- customers: if one can read what belongs to another, for the objects you list
+  under security.access
+- injection: if a value in an address runs as SQL, as a command or as a template
+- dependencies: a new package that runs a script when it is installed, or that comes
+  from a new place
+- leaks: keys and personal data that a page shows
+- side effects: more charges, emails or deletions than before your change
+- outside calls: addresses your app called that antifailure.yaml does not name, and
+  calls to internal addresses
+
+The change decides which of these run. A change to your app runs your workflows,
+your invariants, the screens and the security checks. A migration is also applied
+to a second copy of your data. Load and declared faults run only when
+antifailure.yaml turns them on and the change calls for them. One line names what
+was left out and why. A change to your tests, or to a file it cannot classify,
+runs everything. A change to nothing but documentation that no check reads starts
+nothing.
+
+Your checks run as well. A check is a command that passes or fails by its exit
+code. A project that has only checks needs no environment.
+
+--only is the quick path. It runs the workflows and checks you name on the
+environment as it is, and it does not say if the change is ready to merge. If
+that environment is older than the code on disk, one line says so.
+
+af ci makes the same checks on an environment of its own, runs all of them, and
+removes the environment.
 
 A workflow is blocked when it could not be tested, for example because the
-browser crashed. Blocked does not count as a failure of your app. The command
-exits 8 when a workflow or an invariant fails, and 9 when nothing could be
-tested.
+browser crashed. Blocked does not count as a failure of your app, and it is
+never a pass. The command exits 8 when a workflow or an invariant fails, and 9
+when nothing could be tested. Any other problem exits as it does in af ci.
 
 If you use a control plane and your organization turned on artifact storage,
 videos, traces and screenshots are uploaded to it. Set AF_ARTIFACTS=local to

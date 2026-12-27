@@ -10,14 +10,16 @@ import { availableParallelism } from 'node:os';
 import { BrowserHost, Session, clipReported } from './browser.ts';
 import { signIn, credentialsOf, type Persona, type Page } from './login.ts';
 import type { InboxSource } from './inbox.ts';
+import type { RefusedRequest } from './gate.ts';
 import {
-  DeterministicPlanner, failureSentence, freshIdentity, judgeAll, notFound, observed, undecidedAdvice, unmatchable,
+  DeterministicPlanner, expectsFailure, failureSentence, freshIdentity, judgeAll, listExpectations, quotedParts, found, undecidedAdvice, unmatchable,
   type Action, type Identity, type Planner, type Snapshot, type Workflow,
 } from './workflow.ts';
+import { ExpectationReader, contradiction, openQuestions, proof, type Reading } from './expect.ts';
 import { Observation, reduceURL, hideQuoted, scrubReported, type ObservedRequest } from './observe.ts';
 import type { Observed } from './observe.ts';
-import { classify, type Attempt, type Cause, type Outcome } from './verdict.ts';
-import { ModelPlanner } from './model.ts';
+import { classify, failingAttempt, type Attempt, type Cause, type Outcome } from './verdict.ts';
+import { forTask, ModelPlanner, guarded } from './model.ts';
 import { UsageMeter, type Usage } from './usage.ts';
 import { agentsFor, traits, type Assignment, type ResolvedDiversity } from './personality.ts';
 import { nullSink, type LiveSink } from './live.ts';
@@ -26,7 +28,8 @@ import { concurrencyFor, schedule, type Task } from './pool.ts';
 /** The part of a browser session one attempt uses. Everything a run needs from
  *  Session and nothing more, so a test can hand in a fake browser that has these
  *  four members and nothing else. */
-export type SessionLike = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 'markSignedIn'>;
+export type SessionLike = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 'markSignedIn'>
+  & Partial<Pick<Session, 'refused'>>;
 
 /** Everything one run needs. */
 export interface Job {
@@ -42,6 +45,8 @@ export interface Job {
   /** complete overrides how a model is asked. Set by a cassette, so a run can
    *  replay recorded answers and reach no network at all. */
   readonly complete?: import('./model.ts').Complete;
+  /** Hide secrets before taking an excerpt for the model or report. */
+  readonly hide?: (text: string) => string;
   /** learned is told every value a sign in mints and every password an attempt
    *  makes up, so whatever sends a page to a model can keep them back. */
   readonly learned?: (secrets: readonly string[]) => void;
@@ -107,6 +112,9 @@ export interface WorkflowResult {
   /** The requests the application received across every attempt, by method and
    *  path, with every typed value removed. Absent when nothing was observed. */
   readonly requests?: ObservedRequest[];
+  /** What the egress rules kept the page the workflow ended on from. The engine reads
+   *  it beside its own log, and says whether the setup or the application is to blame. */
+  readonly refused?: readonly RefusedRequest[];
 }
 
 const MAX_STEPS = 40;
@@ -256,6 +264,11 @@ async function runOne(
   const attempts: Attempt[] = [];
   const steps: string[] = [];
   let evidence: WorkflowResult['evidence'] = { console: [], failed: [] };
+  // The steps and evidence of the attempt classify reports a failure from, kept
+  // beside the last attempt's. A flaky workflow failed and then passed, so the
+  // last attempt is the one that worked, and its steps and trace show nothing
+  // about what went wrong.
+  let failing: { steps: string[]; evidence?: WorkflowResult['evidence'] } | undefined;
   // One meter per workflow and assignment, shared by every attempt, so the
   // usage on the result is this workflow's total across its retries.
   const meter = new UsageMeter();
@@ -266,6 +279,8 @@ async function runOne(
   // is scrubbed by everything any attempt's sign in held or minted, including
   // values minted after the attempt's own steps were written.
   const attemptSecrets: string[][] = [];
+  // What the egress rules kept the last attempt from, which is the one judged.
+  let refused: readonly RefusedRequest[] = [];
 
   const total = job.attempts ?? 2;
   // The time budget covers the whole workflow, retries included, because it is
@@ -273,6 +288,9 @@ async function runOne(
   // retry that started after the budget was spent would be spending time the
   // manifest never granted.
   const deadline = workflow.maxMs === undefined ? undefined : started + workflow.maxMs;
+  const reader = job.model && !job.planner
+    ? new ExpectationReader({ ...forTask(job.model, workflow), deadline }, guarded(job.complete), meter, job.hide)
+    : undefined;
   for (let attempt = 1; attempt <= total; attempt++) {
     if (deadline !== undefined && Date.now() >= deadline) break;
     const at = Date.now();
@@ -296,6 +314,9 @@ async function runOne(
     // Whether the sign in has ended in this attempt. Set by attemptOnce; until it
     // is, nothing the session reached is reported.
     const marks: SignInMarks = {};
+    // Whether this attempt is the one a failure is reported from, so its
+    // evidence is kept once the session below has closed.
+    let failedHere = false;
     try {
       const attemptRun = (async () => {
         sink.agent(desc, 'connecting');
@@ -313,7 +334,7 @@ async function runOne(
         sink.agent(desc, 'live');
         return attemptOnce(job, workflow, session, attempt, taken, assignment, (text, url, action) =>
           sink.step(desc.id, { text, ...(url ? { url } : {}), ...(action ? { action } : {}) }), meter,
-        identity, observed, secrets, marks);
+        identity, observed, secrets, marks, reader);
       })();
       // Raced rather than checked between steps, because a check between
       // steps is not a cap: one page that never answers holds the workflow for
@@ -340,6 +361,10 @@ async function runOne(
       attempts.push({ cause, detail, durationMs: Date.now() - at });
       steps.length = 0;
       steps.push(...taken);
+      if (failing === undefined && failingAttempt(attempts) === attempts.length - 1) {
+        failing = { steps: [...taken] };
+        failedHere = true;
+      }
       if (cause === 'succeeded') {
         // Closed by the finally below, not here. Closing twice returned a
         // second, emptier evidence record that overwrote the good one, so a
@@ -357,10 +382,12 @@ async function runOne(
       });
     } finally {
       if (session) {
+        refused = await session.refused?.().catch(() => []) ?? refused;
         // Collected before the close, while the session still holds what it reached.
         observed.reached(marks.signedIn ? session.reached() : []);
         evidence = await session.close(artifactName(workflow, assignment, attempt), { interrupted })
           .catch(() => evidence);
+        if (failedHere && failing) failing.evidence = evidence;
       } else if (interrupted && opening) {
         // The budget ran out while the browser was still starting. The launch
         // goes on finishing after the race is over, and a browser nobody closes
@@ -383,17 +410,24 @@ async function runOne(
   // ended and show it. This is the last event an agent sends.
   sink.agent(desc, 'ended', outcome.verdict);
   const usage = meter.snapshot();
+  // A flaky result reports the attempt that failed, so its reproduction, steps
+  // and trace are that attempt's and agree with the detail classify wrote. The
+  // files are already on disk under that attempt's own name.
+  const shown = outcome.verdict === 'flaky' && failing
+    ? { steps: failing.steps, evidence: failing.evidence ?? evidence }
+    : { steps, evidence };
   return finaliseWorkflowResult({
     workflow,
     ...(assignment ? { personality: assignment.personality.id } : {}),
     outcome,
-    steps,
-    evidence,
+    steps: shown.steps,
+    evidence: shown.evidence,
     durationMs: Date.now() - started,
     startedAt: new Date(started).toISOString(),
     finishedAt: new Date().toISOString(),
     ...(usage ? { usage } : {}),
     observed: observedAll.snapshot(),
+    refused,
   }, attemptSecrets.flat());
 }
 
@@ -435,6 +469,7 @@ async function attemptOnce(
   observed: Observation,
   secrets: string[],
   marks: SignInMarks,
+  reader: ExpectationReader | undefined,
 ): Promise<AttemptResult> {
   const page = session.page();
   // Every step is pushed to the transcript and streamed to a watcher in one
@@ -463,6 +498,9 @@ async function attemptOnce(
   // browser keeps both, which is exactly the state a person in two roles is
   // in and the state a single sign-in could never reproduce.
   for (const persona of chosen.personas) {
+    if (persona.login !== 'none' && persona.login !== 'session') {
+      for (const value of credentialsOf(persona)) job.complete?.typed?.(value);
+    }
     const login = await signIn(page, persona, {
       baseURL: job.baseURL,
       // Where this workflow was going anyway is the first place to look for
@@ -507,9 +545,9 @@ async function attemptOnce(
   // deterministic fallback stays neutral, which is honest, because without a
   // model key there is nothing a behavioral lens could act on. So a
   // personality with no key runs exactly as a neutral run does today.
-  const planner = job.planner
+  const planner: Planner = job.planner
     ?? (job.model
-      ? new ModelPlanner(job.model, job.complete, deterministic, assignment, meter)
+      ? new ModelPlanner(forTask(job.model, workflow), guarded(job.complete), deterministic, assignment, meter, reader)
       : deterministic);
 
   const history: Action[] = [];
@@ -519,13 +557,13 @@ async function attemptOnce(
     observed.visit(snapshot.url);
     const action = await planner.next(workflow, snapshot, history);
     history.push(action);
-
     switch (action.kind) {
       case 'done':
-        return { cause: 'succeeded', detail: action.why, taken };
+        if (!planner.read && (snapshot.status ?? 0) < 400) return { cause: 'succeeded', detail: action.why, taken };
       case 'stuck':
-        return finalJudgement(workflow, snapshot, action.why, taken);
+        return finalJudgement(workflow, snapshot, action.why, taken, await planner.read?.(workflow, snapshot), job.hide);
       case 'fill':
+        job.complete?.typed?.(action.value);
         await page.fill(action.field, action.value);
         record(`Fill ${action.field.source.replace(/[\^$]/g, '')}: ${action.why}`, 'fill');
         break;
@@ -547,7 +585,7 @@ async function attemptOnce(
 
   const snapshot = await session.snapshot();
   observed.visit(snapshot.url);
-  return stepsExhausted(workflow, snapshot, limit, taken);
+  return stepsExhausted(workflow, snapshot, limit, taken, await planner.read?.(workflow, snapshot), job.hide);
 }
 
 /** stepsExhausted is the verdict when a workflow has used every step.
@@ -560,10 +598,11 @@ async function attemptOnce(
  * workflow that simply ran out of steps read as a failure of the change. */
 export function stepsExhausted(
   workflow: Workflow, snapshot: Snapshot, limit: number, taken: readonly string[],
+  reading?: Reading, hide: (text: string) => string = (s) => s,
 ): AttemptResult {
   const why = `Stopped at its budget of ${limit} ${limit === 1 ? 'step' : 'steps'}: ` +
     'the page it reached does not show what was expected.';
-  const judged = finalJudgement(workflow, snapshot, why, taken);
+  const judged = finalJudgement(workflow, snapshot, why, taken, reading, hide);
   if (judged.cause === 'succeeded' || judged.cause === 'application-error') return judged;
   return { cause: 'budget-exhausted', detail: judged.detail, taken };
 }
@@ -663,9 +702,13 @@ export function sessionsFor(
  * the opposite of what was expected is a failure; a page that says something
  * the checker cannot read is unverified, not a pass and not a fail. Guessing
  * either way would be worse than saying so.
+ *
+ * `reading` is what a model decided about the same page. Without one the words
+ * decide.
  */
 export function finalJudgement(
   workflow: Workflow, snapshot: Snapshot, why: string, taken: readonly string[],
+  reading?: Reading, hide: (text: string) => string = (s) => s,
 ): AttemptResult {
   // A server error outranks the expectation check entirely, and has to be
   // decided before judgeAll ever runs. The control plane's own launch day
@@ -688,39 +731,45 @@ export function finalJudgement(
       taken,
     };
   }
-  switch (judgeAll(workflow.expect, snapshot.text)) {
+  const local = judgeAll(workflow.expect, snapshot.text);
+  // The words are there and an error is too. It may be an old one in a list, or
+  // the answer to what the workflow just did. Only a quote says which counts.
+  const beside = local === 'unclear' && failureSentence(snapshot.text) !== undefined
+    && workflow.expect.some((e) => !quotedParts(e).length && !expectsFailure(e));
+  const judged = local === 'unmet' ? local : beside && reading?.judgement === 'met' ? 'unclear' : reading?.judgement ?? local;
+  switch (judged) {
     case 'met':
-      return { cause: 'succeeded', detail: 'Every expectation is visible on the page.', taken };
+      return { cause: 'succeeded', detail: reading ? proof(reading) : found(workflow.expect), taken };
     case 'unmet': {
-      // Quoted, not summarised. "The page shows an error rather than what was
-      // expected" was the whole of this sentence, and it is the same sentence
-      // for a route that does not exist, a hostname the control plane refuses,
-      // a database that is down and a card that was declined. The words on the
-      // screen are the only thing that tells those apart, and they were being
-      // thrown away one line before the report was written.
-      //
-      // And only said when it is true. `unmet` also means a quoted expectation
-      // is simply absent from a healthy page, and calling that an error sent
-      // the reader hunting for one that did not exist. Without a failure
-      // sentence the detail names what was missing and what was there
-      // instead, and leads with them, because the planner's `why` is 183
-      // characters on its own and the report's cell keeps 120.
-      const said = failureSentence(snapshot.text);
-      const missing = notFound(workflow.expect, snapshot.text);
-      return {
-        cause: 'expectation-not-met',
-        detail: said
-          ? `${why} The page shows an error rather than what was expected. It says: "${said}" ${missing}`
-          : `${missing} ${observed(snapshot.text, 'start')} ${why}`,
-        taken,
-      };
+      const unmet = workflow.expect.filter((e) => judgeAll([e], snapshot.text) === 'unmet');
+      const names = (unmet.length ? unmet : workflow.expect).map((e) => listExpectations([e]));
+      const missing = names.length === 1 ? names[0] + ' was not found.'
+        : names.slice(0, -1).join(', ') + ' and ' + names.at(-1) + ' were not found.';
+      const error = failureSentence(snapshot.text) !== undefined;
+      const detail = error ? 'The page shows an error rather than what was expected. ' +
+        (unmet.some((e) => quotedParts(e).length) ? missing : '')
+        : reading ? contradiction(reading) : missing + ' ' + why;
+      return { cause: 'expectation-not-met', detail: hide(detail), taken };
     }
     default: {
+      if (workflow.expect.length === 0) {
+        return {
+          cause: 'page-unreadable',
+          detail: 'This workflow does not say what must be true at the end, so it can neither pass nor fail. Write that under expect.',
+          taken,
+        };
+      }
+      if (beside) {
+        return { cause: 'page-unreadable', detail: 'The page also shows an error, so this was not decided. If the error does not matter here, put the words you expect in double quotes.', taken };
+      }
       // An expectation nothing could ever match is named, rather than left for
       // the reader to infer from an unverified row. The advice below is true
       // when the page is the hard part and actively misleading when the
       // expectation is: it sends somebody to look at a page that may be showing
       // exactly what was asked for.
+      if (reading?.answers.some((a) => a.why !== undefined)) {
+        return { cause: 'page-unreadable', detail: openQuestions(reading), taken };
+      }
       const blind = unmatchable(workflow.expect);
       const advice = undecidedAdvice(workflow.expect, snapshot.text, 'page');
       const unreadable =
@@ -766,8 +815,7 @@ export function finalJudgement(
             `Quote a string to require it exactly, or write words of three letters or more. ` +
             `${why} ${unreadable}`
           : advice !== undefined ? `${advice} ${why} ${unreadable}`
-          : `${why} ${unreadable} Set a model key so the runner can read the page, or write an ` +
-            `expectation whose words appear on it.`,
+          : `${why} ${unreadable} To check this, add a model key, or put the exact words of the page in quotes.`,
         taken,
       };
     }
@@ -787,6 +835,7 @@ export interface RawWorkflowResult {
   readonly finishedAt: string;
   readonly usage?: Usage;
   readonly observed: Observed;
+  readonly refused?: readonly RefusedRequest[];
 }
 
 /** finaliseWorkflowResult is the one place a workflow result's free text is
@@ -825,6 +874,7 @@ export function finaliseWorkflowResult(raw: RawWorkflowResult, known: readonly s
     startedAt: raw.startedAt,
     finishedAt: raw.finishedAt,
     ...(raw.usage ? { usage: raw.usage } : {}),
+    ...(raw.refused?.length ? { refused: raw.refused } : {}),
     // The observer reduces these addresses already; scrubbing them again is
     // what keeps a value the sign in held out of the report if a reduction ever
     // misses it. The method is a token, not text, so it is left alone.
@@ -842,7 +892,7 @@ function reproduction(
   return [
     `Bring the environment up with af up, then follow these:`,
     ...steps.map((s, i) => `${i + 1}. ${s}`),
-    `Expected: ${workflow.expect.join(' ')}`,
+    ...(workflow.expect.length > 0 ? [`Expected: ${listExpectations(workflow.expect)}`] : []),
     `Got: ${outcome.detail}`,
   ];
 }

@@ -570,6 +570,8 @@ type compiled struct {
 	port int
 	// paths are the path prefixes, longest first.
 	paths []string
+	// written maps a decoded alias to the path whose rank it carries.
+	written map[string]string
 	// respelled are the other readings of a rule's own path, for a rule that
 	// names an unusual one such as a storage key with a doubled slash. They are
 	// compared only with other readings of a request, so an ordinary request
@@ -578,9 +580,8 @@ type compiled struct {
 	// lowered are paths and respelled in lower case, for noticing a request that
 	// only letter case keeps from this rule.
 	lowered []respelledPath
-	// rivals are the rules further down that name a longer path than one of this
-	// rule's, which only a rule with several paths can have. It is ranked by its
-	// longest, and a request may match a shorter one.
+	// A rule sorted by its longest path can lose on a shorter one.
+	// Only these later rules can win, including ties on manifest order.
 	rivals []int
 	// methods are the uppercase methods, or empty for any.
 	methods map[string]bool
@@ -643,9 +644,16 @@ func NewScoped(e *schema.Egress, scopes []Scope) (*Engine, error) {
 	})
 	for i := range eng.rules {
 		c := &eng.rules[i]
+		if len(c.paths) < 2 {
+			continue
+		}
+		lowest := c.rankAt(c.paths[len(c.paths)-1])
 		for j := i + 1; j < len(eng.rules); j++ {
 			later := &eng.rules[j]
-			if len(c.paths) > 0 && len(later.paths) > 0 && later.specificity > c.rankAt(c.paths[len(c.paths)-1]) {
+			if later.specificity < lowest {
+				break
+			}
+			if later.specificity > lowest || later.index < c.index {
 				c.rivals = append(c.rivals, j)
 			}
 		}
@@ -984,6 +992,12 @@ func compile(r schema.EgressRule, index int) (compiled, error) {
 		// A rule may name its path encoded. The service decodes it, so an ordinary
 		// request for the decoded path is the one the rule means.
 		if decoded := decodePath(p); decoded != p {
+			if c.written == nil {
+				c.written = make(map[string]string)
+			}
+			if _, found := c.written[decoded]; !found {
+				c.written[decoded] = p
+			}
 			c.paths = append(c.paths, decoded)
 		}
 		readings, _ := pathReadings(p)
@@ -1111,7 +1125,7 @@ func matchStarLabels(labels []string, anyPrefix bool, host string) bool {
 // perPathChar is what one more byte of a path adds to a rule's rank.
 const perPathChar = 1 << 2
 
-// specificityOf ranks a rule.
+// specificityOf gives the highest rank a rule can reach.
 //
 // The weights are chosen so that no combination of weaker signals can outrank
 // a stronger one: an exact host always beats a wildcard however many paths the
@@ -1193,9 +1207,8 @@ func normalize(req Request) (host string, port int, method, path string) {
 // Evaluate returns the decision for a request.
 //
 // This is the hot path. The rules are sorted by specificity at compile time,
-// so the first rule that matches is the one that decides and the scan stops
-// there. Nothing is allocated: the reason is a method, and the full chain of
-// matching rules is Explain's job.
+// so after the first match only its precomputed rivals need a look.
+// The reason is a method and Explain builds the full chain of matches.
 //
 // A path that can be read in more than one way is decided for each of them. That
 // is the only case that allocates.
@@ -1347,8 +1360,16 @@ func (e *Engine) evaluate(d *Decision, host string, port int, method, path strin
 		}
 		for _, j := range c.rivals {
 			later := &e.rules[j]
-			if w, ok := later.matches(host, port, method, path, respelled); !ok && w.path != "" {
-				near.consider(later, w.path, verdict)
+			w, ok := later.matches(host, port, method, path, respelled)
+			if !ok {
+				if w.path != "" {
+					near.consider(later, w.path, verdict)
+				}
+				continue
+			}
+			rank, best := later.matchRank(w.path), c.matchRank(why.path)
+			if rank > best || (rank == best && later.index < c.index) {
+				i, c, why = j, later, w
 			}
 		}
 		if verdict == scopeOwn && c.hostExact == "" {
@@ -1422,6 +1443,15 @@ func (e *Engine) evaluate(d *Decision, host string, port int, method, path strin
 	return -1
 }
 
+// A decoded spelling is another way to match the same written path.
+// It must not lower the rank of a rule that names just that path.
+func (c *compiled) matchRank(path string) int {
+	if written := c.written[path]; written != "" {
+		path = written
+	}
+	return c.rankAt(path)
+}
+
 // rankAt is what a rule ranks at for a request that falls under one of its paths, which
 // for a rule with several is less than its specificity.
 func (c *compiled) rankAt(path string) int {
@@ -1483,12 +1513,18 @@ func (e *Engine) Explain(req Request) (Decision, []Match) {
 		for i, reading := range paths {
 			if why, ok := c.matches(host, port, method, reading, unusual && i > 0); ok {
 				chain = append(chain, Match{
-					Rule: c.rule, Index: c.index, Specificity: c.specificity, Why: why.String(),
+					Rule: c.rule, Index: c.index, Specificity: c.matchRank(why.path), Why: why.String(),
 				})
 				break
 			}
 		}
 	}
+	sort.Slice(chain, func(i, j int) bool {
+		if chain[i].Specificity != chain[j].Specificity {
+			return chain[i].Specificity > chain[j].Specificity
+		}
+		return chain[i].Index < chain[j].Index
+	})
 	return d, chain
 }
 

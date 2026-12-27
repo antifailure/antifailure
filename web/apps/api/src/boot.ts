@@ -74,11 +74,14 @@ import {
 import { POSTHOG_REGIONS, postHogRegionFrom, postHogSummary } from './analytics/posthog.ts'
 import { createPostHogSink, postHogSinkSummary } from './analytics/posthog-sink.ts'
 import { agentrailConfigFrom, agentrailSummary, startAgentrail } from './analytics/agentrail.ts'
+import { createSender } from './alerts/send.ts'
+import { startAlertsWorker } from './alerts/worker.ts'
 import { startWebsiteRefreshWorker } from './website-refresh.ts'
 import { ArtifactStores } from './artifacts/store.ts'
 import { PostgresArtifactStore } from './artifacts/postgres-store.ts'
 import { sweepExpiredArtifacts } from './artifacts/sweep.ts'
 import { artifactQuotaBytesFrom, describeArtifactQuota } from './artifacts/routes.ts'
+import { rateLimitFactorFrom } from './ratelimit.ts'
 
 function required(name: string, ...fallbacks: string[]): string {
   for (const n of [name, ...fallbacks]) {
@@ -564,6 +567,12 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
   // to notice would be a customer's identity administrator.
   const appBaseUrl = process.env.AF_APP_BASE_URL ?? process.env.AF_ENV_URL
   const secureCookies = process.env.AF_INSECURE_COOKIES !== '1'
+  const looser = rateLimitFactorFrom(process.env.AF_RATE_LIMIT_FACTOR, secureCookies)
+  if ('refused' in looser) {
+    console.error(looser.refused)
+    process.exit(2)
+  }
+  if (looser.factor > 1) console.log(`rate limits are ${looser.factor} times the declared ones, for a test environment`)
   if (hooks.beforeServer) {
     await hooks.beforeServer({
       pool,
@@ -610,6 +619,7 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
     // same variable. Two readers is how a community and an enterprise server
     // end up disagreeing about whether a cookie is Secure.
     secureCookies,
+    rateLimitFactor: looser.factor,
     trustedProxyHops,
     appBaseUrl,
     signInAllowlist,
@@ -662,6 +672,19 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
         log: (message) => console.log(message),
       })
     : null
+
+  // The timer of each repository, and what is sent when a check changes. See
+  // alerts/worker.ts. On the application pool, so it runs on every installation.
+  const alerts = startAlertsWorker({
+    pool,
+    clock: systemClock,
+    github,
+    send: createSender(),
+    keyring,
+    mailer: emailSignIn?.mailer ?? null,
+    hostedRequiredPlan,
+    consoleBase: appBaseUrl ?? null,
+  })
 
   // Partitions, kept ahead of the writes. Skipped when this process is not the
   // one that owns the schema, because it is DDL and needs the migration role.
@@ -874,6 +897,7 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
         // deploy, and a deploy is exactly when an operator is looking.
         void Promise.resolve()
           .then(() => websiteRefresh?.stop())
+          .then(() => alerts.stop())
           .then(() => hooks.beforeClose?.())
           .then(() => failures.flush())
           .catch((err) => console.error('failure store flush on shutdown', err))
@@ -902,6 +926,7 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
           }
           void Promise.resolve()
             .then(() => websiteRefresh?.stop())
+            .then(() => alerts.stop())
             .then(() => hooks.beforeClose?.())
             .then(() => failures.flush())
             .catch((err) => console.error('failure store flush on close', err))

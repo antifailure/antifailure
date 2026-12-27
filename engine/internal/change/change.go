@@ -86,6 +86,12 @@ type File struct {
 	AddedLines []AddedLine
 	// LinesTruncated reports that AddedLines was cut at MaxAddedLines.
 	LinesTruncated bool
+	// Opaque reports that the path does not say what this is and the diff does not
+	// show it. A submodule is one: it can hold code of any kind, also under docs.
+	Opaque bool
+	// sections is how many parts of a patch are about this file, for a file read
+	// from the raw list.
+	sections int
 }
 
 // Surface is the category a path falls into. It is a fact about the file, not
@@ -380,10 +386,12 @@ func Analyze(opts Options) *Profile {
 	// be reported as refused, not as allowed by the platform's wildcard.
 	engine, policyErr := policy.NewForManifest(opts.Manifest)
 
-	for _, f := range sorted {
+	// A rename is classified twice, as the deletion of the old path and as the new
+	// one. p.Files counts it once.
+	for _, f := range WithRemoved(sorted) {
 		facts := classify(f, opts.Manifest, engine)
 		p.Facts = append(p.Facts, facts...)
-		if !anyBase(facts) {
+		if f.Opaque || !anyBase(facts) {
 			p.Unclassified = append(p.Unclassified, f.Path)
 		}
 	}
@@ -787,7 +795,7 @@ func blindSpots(p *Profile, files []File, m *schema.Manifest) []string {
 	if len(renames) > 0 {
 		out = append(out, plural(len(renames), "file was renamed", "files were renamed")+
 			", "+englishList(renames)+
-			". A path rule reads the new path, so a rename into or out of a category changes the classification without changing a line of code.")
+			". Each counts as a deletion of the old path and a new file at the new one, so a move out of a category still selects what that category needs.")
 	}
 	switch {
 	case binary == 1:

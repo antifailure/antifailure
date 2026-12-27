@@ -224,6 +224,7 @@ type Injected struct {
 
 // Problem is one thing this run found, or one thing it could not look at.
 type Problem struct {
+	Invariant *InvariantOutcome `json:"invariant,omitempty"`
 	// Rule is the stable identifier a policy and a report key off.
 	Rule string `json:"rule"`
 	// Title is the one line summary.

@@ -38,6 +38,8 @@ var sources = []string{
 	"pkg/provider/database_route.go",
 	"internal/policy/policy.go",
 	"cmd/af-proxy/main.go",
+	"cmd/af-proxy/browser.go",
+	"cmd/af-proxy/pagecredential.go",
 	"cmd/af-proxy/network_gate.go",
 	"cmd/af-proxy/forward.go",
 	"cmd/af-proxy/dial.go",
@@ -63,6 +65,17 @@ var sources = []string{
 	"internal/mockpack/mockpack.go",
 	"internal/mockpack/builtin.go",
 	"internal/mockpack/packs/stripe.json",
+	"internal/redact/redact.go",
+	"internal/redact/match.go",
+	"internal/redact/blob.go",
+	"internal/redact/copy.go",
+	"internal/modelcall/send.go",
+	"internal/modelcall/words.go",
+	"internal/modelcall/marks.go",
+	"internal/modelcall/tree.go",
+	"internal/modelcall/reduce.go",
+	"internal/modelcall/graphql.go",
+	"internal/modelcall/answer.go",
 }
 
 // modulePath is the module the generated files declare.

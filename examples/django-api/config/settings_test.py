@@ -1,13 +1,13 @@
-"""Settings for the unit tests, which need no database.
+"""Settings for the tests.
 
 config.settings refuses to start without DATABASE_URL, and that is right for the
-service. The tests here stop before the database, and pytest-django fails any
-test that opens a connection without asking for one, so this address is never
-used.
+service. Most tests here stop before the database, so they get an address that
+nothing listens on. The one that needs a database is skipped when it sees it.
 """
 
 import os
 
-os.environ.setdefault("DATABASE_URL", "postgresql://nobody@localhost:1/unused")
+NO_DATABASE = "postgresql://nobody@localhost:1/unused"
+os.environ.setdefault("DATABASE_URL", NO_DATABASE)
 
 from .settings import *  # noqa: E402, F403

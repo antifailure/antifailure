@@ -5,7 +5,7 @@
 
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, realpathSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execPath } from 'node:process';
@@ -83,6 +83,36 @@ test('a driver module and the registry make the same claim about being driveable
         'lies the moment anything reads it.',
     );
     assert.equal(module.surface, surface, `${surface}.ts declares a different surface`);
+  }
+});
+
+test('the runner README names the same surfaces as built that the registry does', () => {
+  // The README is what a contributor or an evaluator reads first, and it once
+  // said desktop and iOS were not built long after both had driven real
+  // applications. The registry is the source of truth, so the README's
+  // Surfaces table is checked against it row by row: every surface exactly
+  // once, `built` for an available one and `not built` for the rest.
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const start = readme.indexOf('\n## Surfaces\n');
+  assert.ok(start >= 0, 'runner/README.md has no "## Surfaces" section');
+  const rest = readme.slice(start + 1);
+  const next = rest.indexOf('\n## ');
+  const section = next >= 0 ? rest.slice(0, next) : rest;
+
+  const rows = new Map<string, string>();
+  for (const match of section.matchAll(/^\|\s*`([a-z]+)`\s*\|\s*([^|]+?)\s*\|/gm)) {
+    const [, surface, status] = match;
+    assert.ok(!rows.has(surface!), `runner/README.md lists ${surface} twice`);
+    rows.set(surface!, status!);
+  }
+  // Named rather than derived from the table, so an emptied table fails here
+  // instead of passing a loop that compared nothing.
+  assert.deepEqual([...rows.keys()].sort(), [...surfaces()].sort(),
+    'the Surfaces table in runner/README.md and the registry in driver.ts list different surfaces');
+  for (const surface of surfaces()) {
+    const want = driverFor(surface).available ? 'built' : 'not built';
+    assert.equal(rows.get(surface), want,
+      `runner/README.md says ${surface} is "${rows.get(surface)}", and the registry says ${want}`);
   }
 });
 
@@ -1123,7 +1153,7 @@ test('never 1: a program that contradicts itself after a silence is failed, not 
   assert.equal(declared!.outcome.verdict, 'fail', declared!.outcome.detail);
   assert.equal(declared!.outcome.cause, 'expectation-not-met', declared!.outcome.detail);
   assert.match(declared!.outcome.detail, /showed "rollback started", which this workflow says the program must never show/);
-  assert.ok(declared!.outcome.reproduction.includes('Must never show: rollback started'),
+  assert.ok(declared!.outcome.reproduction.includes('Must never show: "rollback started"'),
     `the reproduction does not say what must never show: ${declared!.outcome.reproduction.join(' | ')}`);
 
   // The control: the same program with nothing declared is still accepted on
@@ -1595,7 +1625,7 @@ test('a failed terminal workflow carries steps a person can follow', async () =>
       args: [fixture('menu-tui.mjs')],
       screen: { rows: 12, cols: 50 },
       input: ['<down>', '<enter>'],
-      expect: ['"Forty posts are live."'],
+      expect: ['"Forty posts are live."', 'Published'],
     }],
   });
   const outcome = results[0]!.outcome;
@@ -1606,7 +1636,11 @@ test('a failed terminal workflow carries steps a person can follow', async () =>
     `the invocation and the terminal size are missing:\n${how}`);
   assert.match(how, /2\. Press down/);
   assert.match(how, /3\. Press enter/);
-  assert.match(how, /Expected: "Forty posts are live\."/);
+  // Each expectation on its own, because each is judged on its own: joined with
+  // a space these read as the one sentence `"Forty posts are live." Published`.
+  // The quoted one keeps its own quotes rather than gaining escaped ones.
+  assert.ok(outcome.reproduction.includes('Expected: "Forty posts are live.", "Published"'),
+    `the expectations are not listed one by one:\n${how}`);
   assert.match(how, /Got: /);
   // A grid of cells is a picture rather than an instruction, and the report
   // writes one entry per line where its columns would stop lining up. The

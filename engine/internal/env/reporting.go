@@ -116,9 +116,15 @@ func runID(at time.Time, envID string) string {
 // The identity is on all three, not only the first, for the reason
 // identity.go states in full: the sink drops the OLDEST events of a failed
 // batch, so an identity carried on only the first event is an identity that
-// goes missing in precisely the case it is needed.
+// goes missing in precisely the case it is needed. The commit in the working
+// tree is on all of them too: a job started for main can check out something
+// else, and its result must not raise or clear an alert about main.
 func (o *Orchestrator) runFields(id, kind string) []events.Field {
-	return append(o.identity(), events.F("run_id", id), events.F("kind", kind))
+	fields := append(o.identity(), events.F("run_id", id), events.F("kind", kind))
+	if head := CheckedOut(o.opts.Root); head != "" {
+		fields = append(fields, events.F("checked_out", head))
+	}
+	return fields
 }
 
 // reportRunStarted says an agent run began.

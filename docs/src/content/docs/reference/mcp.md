@@ -165,12 +165,12 @@ Run `command -v af` to print it.
 ### Proving it connected
 
 Look in your client's log or its list of servers. In Claude Code, `/mcp` lists
-the servers and their state. A connected server shows the tools under
-[The tools](#the-tools), such as `check_prerequisites` and
-`rehearse_migration_safety`.
+the servers and their state. A connected server shows the eight tools under
+[The tools you see first](#the-tools-you-see-first).
 
-Every call needs `project_id`, which is the `name` in your `antifailure.yaml`.
-Your agent reads it from the server, so you do not need to tell it.
+The server also starts in a repository with no `antifailure.yaml`. The agent can
+then call `set_up_project` to write one. Every tool that needs a project answers
+`NOT_SET_UP` until the file is there. You do not have to restart the server.
 
 ## Connecting to the control plane
 
@@ -239,6 +239,10 @@ Unknown arguments are refused. Every tool works on the branch checked out where
 the server started. `teardown_environment` takes a `branch`, but only to confirm
 that one, and any other name is refused.
 
+In a pull request job for a fork that `github.fork_policy` does not allow, every
+tool that works with an environment, or with your model key, is refused with
+`AF-GH-003`, as `af up` is.
+
 Limits come from `antifailure.yaml`. Results use the same rules as `af ci`, so a
 tool call and a pull request check agree.
 
@@ -257,7 +261,138 @@ missing, when a run is cancelled, or when the server restarts during a run.
 Each result also has `native_verdict`, which gives more detail: `pass`, `fail`,
 `warn`, `flaky`, `blocked` or `unverified`.
 
-## The tools
+## Which code was tested
+
+You can edit the code and call the same tool again. A tool that tests your app
+first compares the running environment with the code on disk, as `check_change`
+does. It rebuilds the services that changed and keeps the database. When nothing
+changed, everything keeps running. No tool starts an environment for this. If
+none is up, call `start_environment`.
+
+These tools do it: `run_browser_workflows`, `explore_for_friction`,
+`run_load_test`, `run_sql_workload`, `inject_declared_faults`,
+`check_data_invariants`, `inspect_egress_firewall`, `send_webhook_event` and
+`fire_scheduled_route`.
+
+`copy` in the result says what happened:
+
+| Field | Means |
+| --- | --- |
+| `rebuilt` | The services this call replaced. Empty when nothing changed. |
+| `code` | `current`, `older` or `unknown`, compared with the code on disk when the tool ended. |
+| `note` | Why, and what to do next. |
+
+A `PASS` is only given for `current`. If you edit the code while a tool runs, a
+`PASS` becomes `INCONCLUSIVE` and a `FAIL` stays. If something else replaced the
+services during the run, the result is `INCONCLUSIVE`. If the new code does not
+build or start, nothing is tested and the error says why.
+
+The server reads `antifailure.yaml` once, when it starts. After a change to that
+file these tools test nothing until you restart the server. `check_change` reads
+the file again each time.
+
+`describe_environment`, `inspect_environments`, `read_service_logs`,
+`read_captured_messages` and `assess_environment_fidelity` rebuild nothing. They
+have the same `copy` field, and say when the environment is older than the code.
+They do not see a change to a setting.
+
+A migration that already ran is not run again when you edit it. Start with a new
+database to test the edit: `af up --fresh`.
+
+## The tools you see first
+
+A client gets eight tools when it connects. They are about 3,000 tokens.
+
+| Tool | What it does |
+| --- | --- |
+| `set_up_project` | Writes `antifailure.yaml` for a repository that has none. |
+| `check_change` | Checks the change on this branch, from start to end. |
+| `get_rehearsal_run` | Reads the result of a run. |
+| `cancel_rehearsal_run` | Stops a run. |
+| `explain_error` | Explains an `AF-` code and says what to do. |
+| `search_documentation` | Searches these pages. |
+| `read_documentation_page` | Reads one page, or one section of it. |
+| `find_tools` | Finds a specialist tool and adds it to the list. |
+
+Every other tool on this page is a specialist. An agent opens one with
+`find_tools`. A client, a script or a saved prompt that calls a specialist by its
+name without opening it still gets an answer.
+
+### `check_change`
+
+Runs everything `af test` runs for the change on this branch, and returns a
+`run_id` at once. Poll `get_rehearsal_run` with it. The finished run has:
+
+- `detail.may_merge`: `yes`, `no` or `could_not_tell`.
+- `findings`: what is wrong, where, and how to fix it. The worst is first.
+- `detail.not_checked`: checks that were meant to run and have no answer. When
+  this list has an entry, `may_merge` is never `yes`.
+- `detail.next`: what to do next.
+
+Every sentence in the result comes from Antifailure. The result gives rule names,
+numbers, and the names and places it could check. It leaves out error messages,
+command output and page text, because the change can write those. `af test` prints
+them in your terminal.
+
+A workflow that passed only sometimes gives `could_not_tell`. The pull request
+comment can still say "Ready to merge" for the same run.
+
+The tool takes no base commit and no list of checks to skip. It starts a copy of
+your application if none is running, and leaves it running.
+`detail.copy_left_running` says so. `teardown_environment` or `af down` removes it.
+
+If this build cannot check a whole change, the answer is `UNSUPPORTED` and says
+NOT AVAILABLE. It is never a pass.
+
+### `set_up_project`
+
+Reads the repository and writes the same `antifailure.yaml` that `af init` writes.
+On a checkout with a github.com remote it also writes
+`.github/workflows/antifailure.yml` if there is none. It adds `.antifailure/` to
+`.gitignore`. The answer lists every file it wrote and names what it guessed.
+`not_added_as_services` names the programs it found and did not add, with the
+reason. If one of them is part of your app, add it under `services`.
+
+It never replaces an `antifailure.yaml`, runs code from the repository, connects
+to a database or returns the value of a variable. It does not write
+`masking.yaml`, because that needs your production database. Run `af mask init` for
+that.
+
+Some repositories raise a question that has no safe default. The tool then writes
+nothing, answers `NEEDS_ANSWER`, and takes the answer in `answers` on the next
+call. It takes answers only to questions that it asked.
+
+### `find_tools`
+
+Takes a plain question, such as "read the email the application sent", and adds
+at most five matching tools to the client's list. Without a question it names
+every specialist.
+
+It only opens tools. It cannot run one. A tool that deletes something always
+reaches your client under its own name with `destructiveHint` set, so your client
+can ask you first.
+
+The server announces the change with `notifications/tools/list_changed`. Clients
+treat it differently:
+
+| Client | What it does | How we know |
+| --- | --- | --- |
+| Claude Code | Reads the list again at once. | Tested with 2.1.356. [Documented](https://code.claude.com/docs/en/mcp#dynamic-tool-updates). |
+| Codex | Does not read the list again, unless you turn on its `mcp_tool_list_changed` feature. The server therefore gives Codex every tool at first. | Tested with 0.169.0. |
+| Cursor | Its command line tool does not read the list again. Start the server with `--tools all`. | Tested with Cursor CLI 2026.11.05. The app was not tested. |
+
+Codex shows more tools than other clients because it would never see the ones
+that `find_tools` opens. It loads tool definitions on demand, so the full list does
+not fill its context.
+
+If your client never shows an opened tool, start the server with every tool in
+the list:
+
+```sh
+af mcp --tools all
+```
+
+## The specialist tools
 
 A tool that takes minutes returns a `run_id` at once. Your agent then calls
 `get_rehearsal_run` until the run has finished.
@@ -280,7 +415,9 @@ server, then run it again.
 ### `inspect_egress_firewall`
 
 Reports which outside hosts the environment may reach, which it did reach, and
-whether the network rules held. It changes nothing.
+whether the network rules held. Only calls made by the code that runs now count.
+Right after a rebuild the result is `INCONCLUSIVE`, until the new code has been
+used.
 
 For each call under a `sandbox` rule, it says whether your app's own key was
 swapped for a sandbox key. If you did not set a sandbox key, your app's own key
@@ -337,6 +474,7 @@ error rate and which routes crossed `load.thresholds`. Choose the traffic with
 | `smoke` | The default. A 10 second burst at a tenth of production's rate. A longer duration in `antifailure.yaml` does not make it longer. |
 | `mix` | The full mix of routes at production's rate, for 60 seconds by default. |
 | `scenarios` | The ordered requests declared in `antifailure.yaml`, with their checks. |
+| `compare` | The mix, sent to your branch and to its base branch in turns. |
 
 `duration_seconds`, `scale`, `concurrency` and `seed` are optional and have
 limits. If you leave out the duration or the scale, `load.duration` and
@@ -345,6 +483,13 @@ limits. If you leave out the duration or the scale, `load.duration` and
 A route is sent only if `load.safe_routes` lists it. The refused routes are
 always in the result. If nothing was sent, or a `p95_increase` limit had no
 baseline to compare with, the result is `INCONCLUSIVE`.
+
+`compare` says whether your change made a route slower. It is the same as
+`af load compare`, and it needs `load.comparison` in `antifailure.yaml`. It
+starts a second environment from the base branch and deletes it at the end. The
+result is a `FAIL` only when a route crossed a limit in
+`load.comparison.thresholds`. When a difference is too close to say, or no limit
+is set, it is `INCONCLUSIVE`.
 
 ### `run_sql_workload`
 
@@ -489,7 +634,7 @@ workflows.
 
 It never returns a secret. It shows variable names and where each value would
 come from. It also leaves out the text of `migrate` and `seed` commands,
-invariant SQL and `oracle` request bodies, and says which it left out.
+invariant SQL and descriptions and `oracle` request bodies, and says which it left out.
 
 ### `plan_checks_for_change`
 
@@ -540,8 +685,14 @@ return no rows, such as orders with no customer. It catches a flow that looks
 fine on screen and saves bad data.
 
 Each query runs in a `READ ONLY` transaction, so it cannot write. The result says
-which invariant failed, how many rows came back and their column names. The rows
-are not returned. A person can see them with `af invariants`.
+which invariant failed and how many rows came back, or a lower bound.
+It shows up to 60 results, with broken rules first, then unanswered rules,
+then those that held. It says how many results it left out.
+Run `af invariants` locally against the running environment to see the rows,
+column names and database messages.
+
+If this call rebuilt a service, the new code has written no data yet, so a pass
+becomes `INCONCLUSIVE`. Call `run_browser_workflows`, then ask again.
 
 A project with no invariants gets `INCONCLUSIVE`, because nothing was checked.
 
@@ -728,11 +879,26 @@ keeps running the old version until you restart it.
 ### `get_rehearsal_run` and `cancel_rehearsal_run`
 
 `get_rehearsal_run` returns a run's status and, when it has finished, its result.
+Without a `run_id` it returns the last finished check of this branch, also one that
+you ran with `af test`. It says whether the code has changed since. If it has, the
+result is never a `PASS`.
 Evidence comes in pages. Pass `next_cursor` from one response as
 `evidence_cursor` to get the next.
 
 `cancel_rehearsal_run` asks a run to stop. It stops at the next safe point and
 deletes the environment it created. A cancelled run is `INCONCLUSIVE`.
+
+Teardown can take minutes. Until the run settles, `get_rehearsal_run` reports
+`cancel_requested: true` and its summary says a stop was requested, so a caller
+can tell a cancel that arrived from one that was lost, and has no reason to
+cancel again. The run then settles as `cancelled`, unless it finished first, in
+which case it keeps the verdict it reached. A run nobody asked to stop has no
+`cancel_requested` field.
+
+The optional `reason` is written once to this server's own log, on standard
+error, as one line with the run id. It is flattened to one line, scrubbed of
+anything credential shaped and cut at 200 bytes. No tool returns it, so a
+reason never reaches another caller's context.
 
 ## Credentials never pass through this server
 
@@ -789,7 +955,7 @@ word the server does not know is reported as blocked, never as a pass.
 No tool returns a value from the database, even though the data is masked.
 
 - `inspect_data_masking` says whether a value changed and how long it was.
-- `check_data_invariants` returns a count and column names.
+- `check_data_invariants` returns the rule name and a count.
 - `compare_with_previous_release` says which request and field differed.
 
 Each result says when it left something out. A person can see the values with the
@@ -809,7 +975,10 @@ matching `af` command.
 | `SAFETY_UNAVAILABLE` | Something the test needs was not available, so it did not run. |
 | `BRANCH_LOCKED` | Another Antifailure process is using this branch. The detail gives its process id, its command and when it started. A short operation is waited for, and a long one is refused. Retry when it finishes. |
 | `RUN_NOT_CANCELLABLE` | The run has already finished. |
-| `UNSUPPORTED` | This version has no such tool. |
+| `UNSUPPORTED` | This version has no such tool, or cannot run this check. |
+| `NOT_SET_UP` | There is no `antifailure.yaml` here, or it cannot be read. The detail says which. |
+| `ALREADY_SET_UP` | `set_up_project` found an `antifailure.yaml`. It changed nothing. |
+| `NEEDS_ANSWER` | `set_up_project` has a question with no safe default. It wrote nothing. |
 | `INTERNAL` | A bug in the server. The cause is in the server log. |
 
 If the cause has an Antifailure error code, the error includes it as `cause`. It
@@ -819,17 +988,21 @@ If the cause has no code, its text is not returned, because it could name a host
 or a path. It is written to the server's standard error. Running the same command
 in a terminal also prints it.
 
+A submitted run that fails, read back with `get_rehearsal_run`, keeps the same
+explanation in its error's `detail`, though not the separate `cause` object. A
+`rehearse_migration_safety` run with no environment up, say, ends `AF-DB-014`,
+the environment it looked for, and "Run 'af up' to create one".
+
 ## What `project_id` is for
 
-`project_id` is **required** on every tool. It confirms which project you mean.
-The server only works on the checkout it started in, and a call that names
-another project is refused with `PROJECT_MISMATCH`.
+`project_id` is optional on every tool. The server serves one project, the
+checkout it was started in. The value is the `name` in `antifailure.yaml`, and
+every tool description ends with it.
 
-You may have several of these servers connected, one per repository. Without this
-check, a call sent to the wrong one would return an answer about the wrong code.
-
-The name is in the server's instructions and at the end of every tool
-description.
+Naming another project is refused with `PROJECT_MISMATCH`. Pass it when several of
+these servers are connected at once, one for each repository. A call sent to the
+wrong server is then refused. It selects nothing: no value reaches another
+repository.
 
 ## Where output goes
 

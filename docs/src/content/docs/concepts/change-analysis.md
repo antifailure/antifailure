@@ -288,9 +288,16 @@ exercised, not a finding that the untouched parts are correct.
 
 ## Errors
 
-`AF-DET-010` is the common one, and it is almost always a shallow checkout: a
-job cloned one commit deep shares no history with its base branch, so there is
-no merge base to diff against. `fetch-depth: 0` fixes it.
+`AF-DET-010` is the common one. In CI it is almost always a shallow checkout:
+a job cloned one commit deep shares no history with its base branch, so there
+is no merge base to diff against. `fetch-depth: 0` fixes it. On your own
+machine it usually means the trunk is not called `main` or `master`. The error
+lists the branches the checkout has, and `af change --base develop` measures
+against the one you name.
+
+`AF-DET-012` means the command ran in a directory that is not inside a Git
+repository. Run it from the checkout, or pass a diff you already have with
+`--diff`.
 
 `AF-DET-011` means the file passed to `--diff` is not git's unified format.
 Produce it with `git diff --unified=0 base...head`.

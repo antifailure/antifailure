@@ -47,7 +47,6 @@ func TestTheFirstLineSaysWhetherThisMayMerge(t *testing.T) {
 	}{
 		{"everything passed", run(pass("a")), saysReady},
 		{"a warning", report.Run{Workflows: []report.Workflow{pass("a")}, Findings: []report.Finding{warning("plan_regression")}}, saysReady},
-		{"flaky beside a pass", run(pass("a"), report.Workflow{Name: "b", Verdict: "flaky"}), saysReady},
 		{"checks alone passed", report.Run{Checks: []report.Check{passing("unit")}}, saysReady},
 
 		{"a workflow failed", run(pass("a"), report.Workflow{Name: "b", Verdict: "fail"}), saysNotReady},
@@ -67,6 +66,7 @@ func TestTheFirstLineSaysWhetherThisMayMerge(t *testing.T) {
 			Findings:  []report.Finding{warning("plan_regression")}}, saysUnknown},
 		{"one workflow proved nothing", run(pass("a"), report.Workflow{Name: "b", Verdict: "unverified"}), saysUnknown},
 		{"a word from a newer runner", run(pass("a"), report.Workflow{Name: "b", Verdict: "invented"}), saysUnknown},
+		{"flaky beside a pass", run(pass("a"), report.Workflow{Name: "b", Verdict: "flaky"}), saysUnknown},
 		{"only flaky", run(report.Workflow{Name: "b", Verdict: "flaky"}), saysUnknown},
 		{"a check could not start", report.Run{Workflows: []report.Workflow{pass("a")}, Checks: []report.Check{blocked("types")}}, saysUnknown},
 		{"a check with no answer", report.Run{Workflows: []report.Workflow{pass("a")}, Checks: []report.Check{{Name: "c", Verdict: "unverified"}}}, saysUnknown},

@@ -684,6 +684,7 @@ const defaultTuning = `{
         "checks[].name": "unit-suite",
         "checks[].timeout": "90s",
         "checks[].env[]": "FOO_FLAG",
+        "checks[].image": "python:3.13",
         "database.provider": "docker",
         "chaos.faults[].kind": "process_kill",
         "database.golden.schedule": "0 3 * * *",
@@ -725,6 +726,7 @@ const defaultTuning = `{
       },
       "prune": [
         "checks[].env",
+        "checks[].service",
         "chaos.faults[].delay",
         "chaos.faults[].jitter",
         "chaos.faults[].service",
@@ -762,6 +764,7 @@ const defaultTuning = `{
         "checks[].name": "unit-suite",
         "checks[].timeout": "90s",
         "checks[].env[]": "FOO_FLAG",
+        "checks[].image": "python:3.13",
         "database.provider": "docker",
         "chaos.faults[].kind": "disk_fill",
         "chaos.faults[].max_fill_bytes": 1073741824,
@@ -807,6 +810,7 @@ const defaultTuning = `{
         "chaos.faults[].delay",
         "chaos.faults[].jitter",
         "checks[].service",
+        "checks[].image",
         "chaos.faults[].service",
         "chaos.faults[].process",
         "database.source_url_env",
@@ -834,6 +838,7 @@ const defaultTuning = `{
         "checks[].name": "unit-suite",
         "checks[].timeout": "90s",
         "checks[].env[]": "FOO_FLAG",
+        "checks[].image": "python:3.13",
         "database.provider": "docker",
         "chaos.faults[].kind": "network_delay",
         "chaos.faults[].delay": "300ms",
@@ -878,6 +883,7 @@ const defaultTuning = `{
       },
       "prune": [
         "checks[].env",
+        "checks[].image",
         "chaos.faults[].service",
         "chaos.faults[].process",
         "chaos.faults[].headroom_bytes",
@@ -913,6 +919,7 @@ const defaultTuning = `{
         "checks[].name": "unit-suite",
         "checks[].timeout": "90s",
         "checks[].env[]": "FOO_FLAG",
+        "checks[].image": "python:3.13",
         "database.provider": "docker",
         "chaos.faults[].kind": "container_kill",
         "chaos.faults[].target": "service",
@@ -957,6 +964,7 @@ const defaultTuning = `{
       },
       "prune": [
         "checks[].env",
+        "checks[].image",
         "chaos.faults[].delay",
         "chaos.faults[].jitter",
         "chaos.faults[].process",
@@ -1700,8 +1708,10 @@ func TestSchemaConstraintReport(t *testing.T) {
 //
 // 1001 is 1000 plus services.build.external, a boolean, and it is ENFORCED.
 //
-// 1002 is 1001 plus checks.beside, a boolean, and it is ENFORCED.
-const wantConstraints = 1002
+// 1006 is 1001 plus checks.beside, a boolean, and the four of a check's image: its type, both lengths and the
+// pattern. The source base carries it, and prunes env and service, which cannot
+// stand beside it.
+const wantConstraints = 1006
 
 // wantExceptions is how many constraints schemabounds.go deliberately does not
 // enforce. Every one is a published row that is wrong rather than a gap, and

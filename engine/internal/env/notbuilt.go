@@ -32,7 +32,8 @@ func (o *Orchestrator) markNotBuilt(report *TestReport, running []provider.Runni
 			images[s.Name] = image
 		}
 	}
-	opened, known := openedService(services, running)
+	opened, _ := openedService(o.opts.Manifest, running)
+	known := hasService(o.opts.Manifest, opened)
 	if known && reachesTheChange(services, images, opened) {
 		report.Notes = append(report.Notes, o.imageNotes(images)...)
 		return
@@ -151,16 +152,37 @@ func (o *Orchestrator) publishedImage(s schema.Service) (string, bool) {
 	return base, !takes
 }
 
-// openedService is the name of the service a browser workflow opens, and whether
-// the manifest has it. It is the first web service with an address, which is what
-// provider.Env.URL returns.
-func openedService(services []schema.Service, running []provider.RunningService) (string, bool) {
+// openedService is the service that a run opens, and its address: the one the manifest
+// says, and no other of the manifest's when that one is not running, since its pages
+// would be looked for in the wrong application.
+//
+// An environment from before a change of the manifest can hold none of its web services.
+// Then the first one with an address is opened, and markNotBuilt says that nobody knows
+// what it runs.
+func openedService(m *schema.Manifest, running []provider.RunningService) (name, url string) {
+	if m == nil {
+		return "", ""
+	}
+	want := m.OpenedService()
+	if at := (provider.Env{Services: running}).URLOf(want); at != "" {
+		return want, at
+	}
 	for _, r := range running {
-		if r.Kind == string(schema.ServiceWeb) && r.URL != "" {
-			return r.Name, slices.ContainsFunc(services, func(s schema.Service) bool { return s.Name == r.Name })
+		if r.Kind != string(schema.ServiceWeb) || r.URL == "" {
+			continue
+		}
+		if hasService(m, r.Name) {
+			return "", ""
+		}
+		if name == "" {
+			name, url = r.Name, r.URL
 		}
 	}
-	return "", false
+	return name, url
+}
+
+func hasService(m *schema.Manifest, name string) bool {
+	return slices.ContainsFunc(m.Services, func(s schema.Service) bool { return s.Name == name })
 }
 
 // reachesTheChange reports whether something built from this checkout can have

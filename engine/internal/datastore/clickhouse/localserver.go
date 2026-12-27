@@ -291,10 +291,6 @@ func startLocalServerOn(ctx context.Context, cli *dockerclient.Client, port int)
 }
 
 // ensureImage pulls the server image when it is not already present.
-//
-// The pull stream is drained before the image is used, because a pull that is
-// still streaming is an image that is only partly there when the next call
-// inspects it.
 func ensureImage(ctx context.Context, cli *dockerclient.Client, ref string) error {
 	if _, err := cli.ImageInspect(ctx, ref); err == nil {
 		return nil
@@ -302,11 +298,9 @@ func ensureImage(ctx context.Context, cli *dockerclient.Client, ref string) erro
 	if err := airgap.CheckImage(airgap.SiteImagePull, ref); err != nil {
 		return fmt.Errorf("datastore.clickhouse: %s is not present locally and cannot be pulled: %w", ref, err)
 	}
-	rc, err := cli.ImagePull(ctx, ref, dockerclient.ImagePullOptions{})
-	if err != nil {
+	if err := dockerutil.PullImage(ctx, cli, ref, nil); err != nil {
 		return fmt.Errorf("datastore.clickhouse: pull %s: %w", ref, err)
 	}
-	dockerutil.Discard(rc)
 	if _, err := cli.ImageInspect(ctx, ref); err != nil {
 		return fmt.Errorf("datastore.clickhouse: %s is not present after pulling it: %w", ref, err)
 	}

@@ -10,10 +10,18 @@ import type { Reading, UIObservation } from './types.ts';
 
 const HYDRATION = /hydrat(?:ion|ing|ed)[^\n]{0,80}(?:fail|mismatch|error|did ?n[o']t match|text content)|(?:fail|mismatch|error)[^\n]{0,60}hydrat|text content does not match server|Minified React error #(?:418|419|421|422|423|425)\b/i;
 
+/** UNANIMATED is what a browser says when it leaves out the animation between two
+ *  views, because the next one began or the window changed. The page itself has
+ *  changed all the same, so nobody using it is missing anything. */
+const UNANIMATED = /^(?:Uncaught (?:\(in promise\) )?)?(?:(?:AbortError|InvalidStateError): )?Transition was (?:skipped|aborted because of invalid state)\b/;
+
 /** MACHINE is a file the browser dropped because the network of the machine it
  *  runs on changed, as it does whenever another job starts or stops a container.
  *  The application did nothing, and its next visitor gets the file. */
 const MACHINE = /ERR_(?:NETWORK_CHANGED|INTERNET_DISCONNECTED)/;
+/** CUT is a connection that the other side closed. The browser asks again by itself when
+ *  it had only kept an old connection for too long, so one that is heard of here was new. */
+const CUT = /ERR_(?:EMPTY_RESPONSE|CONNECTION_(?:RESET|CLOSED))/;
 /** BROKEN_BY_IT are the findings that a page without its file brings about. */
 const BROKEN_BY_IT: ReadonlySet<string> = new Set(['uncaught_error', 'hydration_mismatch', 'script_failed']);
 
@@ -23,6 +31,13 @@ export class Watch {
   #action = 'opening the page';
   #injecting = false;
   readonly #ours = new WeakSet<Request>();
+  /** answered are the requests whose answer had begun. */
+  readonly #answered = new WeakSet<Request>();
+  /** from is the page each request was asked by, noted while it was still there. */
+  readonly #from = new WeakMap<Request, string>();
+  /** parts are the scripts, styles and workers. What one of them asks for names it as
+   *  the one that asked, and it is a file of a page and not a page. */
+  readonly #parts = new Set<string>();
   #seen = new Set<string>();
   readonly #asked = new Map<string, number[]>();
   #stormed = false;
@@ -65,11 +80,14 @@ export class Watch {
     });
     pw.on('request', (r) => {
       if (r.isNavigationRequest() && r.frame() === pw.mainFrame()) w.#load++;
-      if (w.#injecting) w.#ours.add(r); else w.#count(r);
+      if (/^(?:script|stylesheet)$/.test(r.resourceType())) w.#parts.add(r.url());
+      w.#from.set(r, w.#asker(r)); if (w.#injecting) w.#ours.add(r); else w.#count(r);
     });
-    pw.on('pageerror', (e) => w.#error(e.message, e.stack));
+    pw.on('worker', (k) => { w.#parts.add(k.url()); });
+    pw.on('pageerror', (e) => { if (!UNANIMATED.test(e.message)) w.#error(e.message, e.stack); });
     pw.on('console', (m) => { if (m.type() === 'error' && HYDRATION.test(m.text())) w.#error(m.text(), undefined); });
     pw.on('response', (r) => {
+      w.#answered.add(r.request());
       if (r.status() < 400) return;
       const q = r.request();
       // Being asked too fast is said about this inspection, which is many people
@@ -89,12 +107,20 @@ export class Watch {
       const type = q.resourceType();
       // An aborted request is a page that moved on, not a file that is missing.
       if (w.#ours.has(q) || !w.#sameOrigin(q) || /ERR_ABORTED/.test(q.failure()?.errorText ?? '')) return;
+      const how = q.failure()?.errorText ?? 'failed to load';
+      if (/^(?:document|xhr|fetch)$/.test(type) && CUT.test(how) && !w.#answered.has(q)) {
+        w.#add({
+          kind: 'server_error', severity: 'defect', url: w.#where(q), control: `${q.method()} ${path(q.url())}`, confidence: 'high',
+          detail: `${q.method()} ${path(q.url())} was cut off without an answer while ${w.#action}, with nothing made to fail on purpose.`,
+          fix: 'Read af logs for the request. Something closes the connection before an answer is written.', measured: { cut: 1, action: w.#action, at: Date.now() },
+        });
+      }
       if (type !== 'script' && type !== 'stylesheet') return;
-      if (MACHINE.test(q.failure()?.errorText ?? '')) {
+      if (MACHINE.test(how)) {
         w.#dropped.add(w.#load); w.#unsaid.push(`${path(w.#where(q))} lost its ${type} ${path(q.url())}`);
         return;
       }
-      w.#asset(q, q.failure()?.errorText ?? 'failed to load');
+      w.#asset(q, how);
     });
     return w;
   }
@@ -141,19 +167,36 @@ export class Watch {
    *  a design; fifteen in three seconds is a loop that is still running. */
   #count(q: Request): void {
     if (!/^(?:fetch|xhr)$/.test(q.resourceType()) || !this.#sameOrigin(q)) return;
-    const key = `${q.method()} ${path(q.url())}`; const now = Date.now();
+    const at = this.#where(q); const what = `${q.method()} ${path(q.url())}`; const key = `${at.split('#')[0]} ${what}`; const now = Date.now();
     const recent = (this.#asked.get(key) ?? []).filter((t) => now - t < 3_000); recent.push(now); this.#asked.set(key, recent);
     if (recent.length < 15) return;
     this.#stormed = true;
     this.#add({
-      kind: 'request_storm', severity: 'defect', url: this.#where(q), control: key, confidence: 'high',
-      detail: `The page asked for ${key} ${recent.length} times in three seconds and did not stop, while ${this.#action}.`,
+      kind: 'request_storm', severity: 'defect', url: at, control: what, confidence: 'high',
+      detail: `The page asked for ${what} ${recent.length} times in three seconds and did not stop, while ${this.#action}.`,
       fix: 'Look for a request whose answer starts the next one, or a timer set again on every render.', measured: { times: recent.length },
     });
   }
 
+  /** asker is the page that made a request. By the time anybody here hears of it the
+   *  person may be on the next page, so the request's own word is taken. A page that
+   *  is itself being opened answers for itself.
+   *
+   *  A page can choose to name only its site (Referrer-Policy: origin), which reads
+   *  exactly like the start page. Nothing tells the two apart, so the start page is
+   *  never taken from there and the page that is open now is named. That errs for a
+   *  request heard of late whose page is the start page or names no more than its site. */
+  #asker(q: Request): string {
+    const now = this.#pw.url();
+    if (q.frame() !== this.#pw.mainFrame()) return now;
+    if (q.isNavigationRequest() && q.method() === 'GET') return q.url();
+    const said = q.headers()['referer'];
+    if (!said?.startsWith('http') || said === now.split('#')[0] || /^https?:\/\/[^/]+\/?$/.test(said) || this.#parts.has(said)) return now;
+    return said;
+  }
+
   #where(q: Request): string {
-    const at = this.#pw.url();
+    const at = this.#from.get(q) ?? this.#pw.url();
     return at.startsWith('http') ? at : q.url();
   }
 

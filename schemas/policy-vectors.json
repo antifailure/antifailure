@@ -1119,7 +1119,7 @@
             {
               "host": "open.test",
               "index": 3,
-              "specificity": 1048624,
+              "specificity": 1048604,
               "why": "the host matches exactly and the path is under /public"
             }
           ],
@@ -1142,7 +1142,7 @@
             {
               "host": "open.test",
               "index": 3,
-              "specificity": 1048624,
+              "specificity": 1048604,
               "why": "the host matches exactly and the path is under /public"
             }
           ],
@@ -1394,7 +1394,7 @@
             {
               "host": "open.test",
               "index": 3,
-              "specificity": 1048624,
+              "specificity": 1048604,
               "why": "the host matches exactly and the path is under /public"
             }
           ],
@@ -1417,7 +1417,7 @@
             {
               "host": "open.test",
               "index": 3,
-              "specificity": 1048624,
+              "specificity": 1048620,
               "why": "the host matches exactly and the path is under /my files"
             }
           ],
@@ -1440,7 +1440,7 @@
             {
               "host": "open.test",
               "index": 3,
-              "specificity": 1048624,
+              "specificity": 1048620,
               "why": "the host matches exactly and the path is under /my files"
             }
           ],
@@ -1784,7 +1784,7 @@
             {
               "host": "open.test",
               "index": 3,
-              "specificity": 1048624,
+              "specificity": 1048592,
               "why": "the host matches exactly and the path is under /a;b"
             }
           ],
@@ -1807,7 +1807,7 @@
             {
               "host": "rank.test",
               "index": 6,
-              "specificity": 1048648,
+              "specificity": 1048588,
               "why": "the host matches exactly and the path is under /V1"
             }
           ],
@@ -1830,7 +1830,7 @@
             {
               "host": "rank.test",
               "index": 6,
-              "specificity": 1048648,
+              "specificity": 1048588,
               "why": "the host matches exactly and the path is under /V1"
             }
           ],
@@ -1979,7 +1979,7 @@
             {
               "host": "rival.test",
               "index": 11,
-              "specificity": 1048656,
+              "specificity": 1048588,
               "why": "the host matches exactly and the path is under /V1"
             }
           ],
@@ -2678,6 +2678,254 @@
           },
           "chain": [],
           "inspects_host": false
+        }
+      ]
+    },
+    {
+      "name": "matching path decides: allow under /v1, first rule names /v1",
+      "egress": {
+        "rules": [
+          {
+            "host": "*.example.com:8443",
+            "mode": "allow",
+            "paths": [
+              "/v1",
+              "/a-long-other-path"
+            ],
+            "methods": [
+              "POST"
+            ]
+          },
+          {
+            "host": "*.example.com:8443",
+            "mode": "block",
+            "paths": [
+              "/v1/charges"
+            ],
+            "methods": [
+              "POST"
+            ]
+          }
+        ]
+      },
+      "requests": [
+        {
+          "request": {
+            "host": "api.example.com",
+            "port": 8443,
+            "method": "POST",
+            "path": "/v1/charges",
+            "tls": true,
+            "string": "POST https://api.example.com:8443/v1/charges"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "*.example.com:8443",
+            "matched": true,
+            "allowed": false,
+            "reason": "The rule for *.example.com:8443 decided block because the host ends in .example.com and the method is listed and the path is under /v1/charges."
+          },
+          "chain": [
+            {
+              "host": "*.example.com:8443",
+              "index": 1,
+              "specificity": 7224,
+              "why": "the host ends in .example.com and the method is listed and the path is under /v1/charges"
+            },
+            {
+              "host": "*.example.com:8443",
+              "index": 0,
+              "specificity": 7192,
+              "why": "the host ends in .example.com and the method is listed and the path is under /v1"
+            }
+          ],
+          "inspects_host": true
+        }
+      ]
+    },
+    {
+      "name": "matching path decides: allow under /v1, first rule names /v1/charges",
+      "egress": {
+        "rules": [
+          {
+            "host": "*.example.com:8443",
+            "mode": "block",
+            "paths": [
+              "/v1/charges"
+            ],
+            "methods": [
+              "POST"
+            ]
+          },
+          {
+            "host": "*.example.com:8443",
+            "mode": "allow",
+            "paths": [
+              "/v1",
+              "/a-long-other-path"
+            ],
+            "methods": [
+              "POST"
+            ]
+          }
+        ]
+      },
+      "requests": [
+        {
+          "request": {
+            "host": "api.example.com",
+            "port": 8443,
+            "method": "POST",
+            "path": "/v1/charges",
+            "tls": true,
+            "string": "POST https://api.example.com:8443/v1/charges"
+          },
+          "decision": {
+            "mode": "block",
+            "rule_host": "*.example.com:8443",
+            "matched": true,
+            "allowed": false,
+            "reason": "The rule for *.example.com:8443 decided block because the host ends in .example.com and the method is listed and the path is under /v1/charges."
+          },
+          "chain": [
+            {
+              "host": "*.example.com:8443",
+              "index": 0,
+              "specificity": 7224,
+              "why": "the host ends in .example.com and the method is listed and the path is under /v1/charges"
+            },
+            {
+              "host": "*.example.com:8443",
+              "index": 1,
+              "specificity": 7192,
+              "why": "the host ends in .example.com and the method is listed and the path is under /v1"
+            }
+          ],
+          "inspects_host": true
+        }
+      ]
+    },
+    {
+      "name": "matching path decides: block under /v1, first rule names /v1",
+      "egress": {
+        "rules": [
+          {
+            "host": "*.example.com:8443",
+            "mode": "block",
+            "paths": [
+              "/v1",
+              "/a-long-other-path"
+            ],
+            "methods": [
+              "POST"
+            ]
+          },
+          {
+            "host": "*.example.com:8443",
+            "mode": "allow",
+            "paths": [
+              "/v1/charges"
+            ],
+            "methods": [
+              "POST"
+            ]
+          }
+        ]
+      },
+      "requests": [
+        {
+          "request": {
+            "host": "api.example.com",
+            "port": 8443,
+            "method": "POST",
+            "path": "/v1/charges",
+            "tls": true,
+            "string": "POST https://api.example.com:8443/v1/charges"
+          },
+          "decision": {
+            "mode": "allow",
+            "rule_host": "*.example.com:8443",
+            "matched": true,
+            "allowed": true,
+            "reason": "The rule for *.example.com:8443 decided allow because the host ends in .example.com and the method is listed and the path is under /v1/charges."
+          },
+          "chain": [
+            {
+              "host": "*.example.com:8443",
+              "index": 1,
+              "specificity": 7224,
+              "why": "the host ends in .example.com and the method is listed and the path is under /v1/charges"
+            },
+            {
+              "host": "*.example.com:8443",
+              "index": 0,
+              "specificity": 7192,
+              "why": "the host ends in .example.com and the method is listed and the path is under /v1"
+            }
+          ],
+          "inspects_host": true
+        }
+      ]
+    },
+    {
+      "name": "matching path decides: block under /v1, first rule names /v1/charges",
+      "egress": {
+        "rules": [
+          {
+            "host": "*.example.com:8443",
+            "mode": "allow",
+            "paths": [
+              "/v1/charges"
+            ],
+            "methods": [
+              "POST"
+            ]
+          },
+          {
+            "host": "*.example.com:8443",
+            "mode": "block",
+            "paths": [
+              "/v1",
+              "/a-long-other-path"
+            ],
+            "methods": [
+              "POST"
+            ]
+          }
+        ]
+      },
+      "requests": [
+        {
+          "request": {
+            "host": "api.example.com",
+            "port": 8443,
+            "method": "POST",
+            "path": "/v1/charges",
+            "tls": true,
+            "string": "POST https://api.example.com:8443/v1/charges"
+          },
+          "decision": {
+            "mode": "allow",
+            "rule_host": "*.example.com:8443",
+            "matched": true,
+            "allowed": true,
+            "reason": "The rule for *.example.com:8443 decided allow because the host ends in .example.com and the method is listed and the path is under /v1/charges."
+          },
+          "chain": [
+            {
+              "host": "*.example.com:8443",
+              "index": 0,
+              "specificity": 7224,
+              "why": "the host ends in .example.com and the method is listed and the path is under /v1/charges"
+            },
+            {
+              "host": "*.example.com:8443",
+              "index": 1,
+              "specificity": 7192,
+              "why": "the host ends in .example.com and the method is listed and the path is under /v1"
+            }
+          ],
+          "inspects_host": true
         }
       ]
     }

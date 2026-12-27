@@ -159,16 +159,36 @@ func envID(t *testing.T, r *local.Runtime, name string) string {
 // busybox, so the test does not depend on a language runtime being pullable.
 func tinyWebImage(t *testing.T, port int, body string) string {
 	t.Helper()
+	return scriptImage(t, fmt.Sprintf(`#!/bin/sh
+while true; do
+  printf 'HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s' | nc -l -p %d -s 0.0.0.0
+done
+`, len(body), body, port))
+}
+
+// toldAddressImage builds an image that answers every request with the two
+// addresses its container was told at creation, AF_PUBLIC_URL and AF_ENV_URL,
+// on one line with a space between them. It is how a test reads what a service
+// believes its own address to be from the only place that matters, which is
+// inside the service.
+func toldAddressImage(t *testing.T, port int) string {
+	t.Helper()
+	return scriptImage(t, fmt.Sprintf(`#!/bin/sh
+body="$AF_PUBLIC_URL $AF_ENV_URL"
+while true; do
+  printf 'HTTP/1.1 200 OK\r\nContent-Length: %%d\r\nConnection: close\r\n\r\n%%s' "${#body}" "$body" | nc -l -p %d -s 0.0.0.0
+done
+`, port))
+}
+
+// scriptImage builds an image that runs one shell script, using only busybox.
+func scriptImage(t *testing.T, script string) string {
+	t.Helper()
 	b, err := build.NewDockerBuilder(build.DockerOptions{Clock: clock.New()})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = b.Close() })
 
 	dir := t.TempDir()
-	script := fmt.Sprintf(`#!/bin/sh
-while true; do
-  printf 'HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s' | nc -l -p %d -s 0.0.0.0
-done
-`, len(body), body, port)
 	require.NoError(t, os.WriteFile(dir+"/serve.sh", []byte(script), 0o755))
 	require.NoError(t, os.WriteFile(dir+"/Dockerfile", []byte(
 		"FROM alpine:3.20\nCOPY serve.sh /serve.sh\nCMD [\"/bin/sh\", \"/serve.sh\"]\n"), 0o644))
@@ -1299,6 +1319,45 @@ func TestUp_SurvivesAPortTakenBetweenTheReservationAndTheBind(t *testing.T) {
 	// after this one is told the address that was bound rather than the one
 	// that was asked for.
 	require.Equal(t, portOf(t, env.URL()), reserved["web"])
+}
+
+// TestUp_AServiceIsToldTheAddressThatAnswersWhenItsPortWasTaken is the same
+// race, read from inside the service.
+//
+// Surviving the race is not enough. A service is told its own address when its
+// container is created, and an application builds every absolute link from it:
+// the sign in mail, the OAuth redirect, the webhook callback. The daemon used
+// to bind the port after the service had started, so a service that lost its
+// port was moved and went on naming the one it lost. Two environments brought
+// up in the same minute reserved the same lowest free port, and the one that
+// lost mailed sign in links that opened the other.
+func TestUp_AServiceIsToldTheAddressThatAnswersWhenItsPortWasTaken(t *testing.T) {
+	r := requireRuntime(t)
+	img := toldAddressImage(t, 8080)
+	id := envID(t, r, "porttold")
+
+	held, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = held.Close() }()
+	taken := held.Addr().(*net.TCPAddr).Port
+
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+
+	env, err := r.Up(ctx, provider.EnvSpec{
+		EnvID:       id,
+		PublicPorts: map[string]int{"web": taken},
+		Services: []provider.ServiceSpec{{
+			Name: "web", Image: img, Kind: "web", Port: 8080,
+		}},
+	})
+	require.NoError(t, err)
+	require.NotContains(t, env.URL(), strconv.Itoa(taken),
+		"the environment must have moved off the port something else holds")
+
+	require.Equal(t, env.URL()+" "+env.URL(), get(t, env.URL()),
+		"the service must be told the address it answers on, in AF_PUBLIC_URL and in AF_ENV_URL, "+
+			"and not the port it lost, which is %d", taken)
 }
 
 // TestUp_PublishesInsideTheRangeAFPortRangeStartNames traces the variable from

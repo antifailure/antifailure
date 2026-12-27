@@ -32,10 +32,12 @@ type earlyChecks struct {
 
 // checkNames splits the manifest's checks into those that may begin early and the
 // rest, each in the order written. Only a check marked beside may: any other could
-// need what the workflows or a check before it left behind.
+// need what the workflows or a check before it left behind. One in an image waits
+// too: when either group ends, the network its packages came over is removed, and
+// the other group could be using it.
 func checkNames(m *schema.Manifest) (early, late []string) {
 	for _, c := range m.Checks {
-		if c.Beside && c.Service == "" {
+		if c.Beside && c.Service == "" && c.Image == "" {
 			early = append(early, c.Name)
 		} else {
 			late = append(late, c.Name)
@@ -84,10 +86,11 @@ func (c *earlyChecks) stop() {
 // collect makes the checks that could not begin early, waits for the ones already
 // begun, and returns one result for every check in the order the manifest lists
 // them. A check with no result was not run, and that is a blocked row: a note
-// alone would let the run pass without it.
-func (c *earlyChecks) collect(ctx context.Context, o checksRunner, m *schema.Manifest) ([]check.Result, error) {
+// alone would let the run pass without it. only is what the run was asked for, and
+// nothing begins early unless that is every check.
+func (c *earlyChecks) collect(ctx context.Context, o checksRunner, m *schema.Manifest, only []string) ([]check.Result, error) {
 	if c == nil {
-		return o.RunChecks(ctx, nil)
+		return o.RunChecks(ctx, only)
 	}
 	early, late := checkNames(m)
 	var results []check.Result

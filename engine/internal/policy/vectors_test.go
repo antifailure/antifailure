@@ -94,7 +94,7 @@ type vectorMatch struct {
 // represented at least once, not so that it covers many hosts. Each policy
 // names the confusion it exists to catch.
 func corpus() []vectorPolicy {
-	return []vectorPolicy{
+	policies := []vectorPolicy{
 		{
 			Name:   "empty policy: everything falls to the default",
 			Egress: schema.Egress{},
@@ -370,6 +370,18 @@ func corpus() []vectorPolicy {
 			},
 		},
 	}
+	for _, modes := range [][2]schema.Mode{{schema.ModeAllow, schema.ModeBlock}, {schema.ModeBlock, schema.ModeAllow}} {
+		broad := schema.EgressRule{Host: "*.example.com:8443", Methods: []string{"POST"}, Mode: modes[0], Paths: []string{"/v1", "/a-long-other-path"}}
+		narrow := schema.EgressRule{Host: broad.Host, Methods: broad.Methods, Mode: modes[1], Paths: []string{"/v1/charges"}}
+		for _, rules := range [][]schema.EgressRule{{broad, narrow}, {narrow, broad}} {
+			policies = append(policies, vectorPolicy{
+				Name:     "matching path decides: " + string(broad.Mode) + " under /v1, first rule names " + rules[0].Paths[0],
+				Egress:   schema.Egress{Rules: rules},
+				Requests: []vectorRequest{{Request: vectorReq{Host: "api.example.com", Port: 8443, Method: "POST", Path: "/v1/charges", TLS: true}}},
+			})
+		}
+	}
+	return policies
 }
 
 func buildVectors(t *testing.T) vectorFile {

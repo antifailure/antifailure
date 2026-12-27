@@ -45,6 +45,33 @@ need() {
   command -v "$1" >/dev/null 2>&1 || die "$1 is required and was not found"
 }
 
+# Before anything is asked for or written. Arguments were once ignored, so
+# --help installed the newest build and added a line to the reader's profile.
+if [ $# -gt 0 ]; then
+  case "$1" in
+    -h | --help)
+      cat <<'USAGE'
+Installs af on this machine. Run it without arguments:
+
+  curl -fsSL https://antifailure.dev/install.sh | sh
+
+Settings are environment variables, given to sh:
+
+  AF_VERSION=latest       the build or release to install
+  AF_PREFIX=DIR           where to install (default: ~/.antifailure)
+  AF_BIN_DIR=DIR          where to put af (default: AF_PREFIX/bin)
+  AF_NO_MODIFY_PATH=1     do not add af to your shell profile
+
+  curl -fsSL https://antifailure.dev/install.sh | AF_NO_MODIFY_PATH=1 sh
+
+Nothing was installed.
+USAGE
+      exit 0
+      ;;
+    *) die "this installer takes no arguments, and it was given $1. Nothing was installed. Run it with --help to see its settings." ;;
+  esac
+fi
+
 need uname
 need tar
 # probe_url asks a URL what it answers, WITHOUT following a redirect and

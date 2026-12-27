@@ -273,16 +273,42 @@ func (d *envDraft) sandboxOrThirdParty(name, evidence string) (*schema.EnvVar, *
 // what the environment does with calls to that party. The mode is the one the
 // draft gives the party's host, or blocked when the draft gives it no rule.
 func (d *envDraft) unsetCredentialWhy(label string, tp *ThirdParty) string {
-	mode := string(schema.ModeBlock)
+	mode := schema.ModeBlock
 	if tp != nil {
 		for _, host := range tp.Hosts {
 			if rule, ok := d.ruleFor(host); ok {
-				mode = string(rule.Mode)
+				mode = rule.Mode
 				break
 			}
 		}
 	}
-	return fmt.Sprintf("%s credential: environment calls to it are %s, so the application gets no key", label, mode)
+	return fmt.Sprintf("%s credential: environment calls to it are %s, so the application gets no key", label, callsAre(mode))
+}
+
+// callsAre finishes the sentence "environment calls to it are ..." for a mode.
+//
+// The mode's own name used to go there, which read "are block", "are mock" and
+// "are allow": the word a manifest spells a rule with is not the words a person
+// uses for what happens to a request. The words are af net explain's (modeVerb
+// in internal/cli/net.go), so the two commands never describe one rule two ways.
+func callsAre(mode schema.Mode) string {
+	switch mode {
+	case schema.ModeBlock:
+		return "blocked"
+	case schema.ModeAllow:
+		return "allowed through"
+	case schema.ModeCapture:
+		return "captured into the inbox"
+	case schema.ModeMock:
+		return "answered from a mock"
+	case schema.ModeEmulate:
+		return "answered by an emulator inside the environment"
+	case schema.ModeSandbox:
+		return "sent to the provider's sandbox"
+	case schema.ModeSynth:
+		return "answered by a model"
+	}
+	return "handled as " + string(mode)
 }
 
 func (d *envDraft) ruleFor(host string) (schema.EgressRule, bool) {

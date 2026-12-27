@@ -26,7 +26,7 @@ def roster(source):
 
 def verify(lines, names):
     expected = {'TestConformance/' + name for name in names}
-    roots = {'TestConformance', 'TestImmediateStartupCannotBypassContainment'}
+    roots = {'TestConformance', 'TestImmediateStartupCannotBypassContainment', 'TestTheBrowserIsAnsweredByTheClustersSidecar'}
     verdicts = {}
     package_passed = False
     for line in lines:

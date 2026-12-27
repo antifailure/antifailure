@@ -24,6 +24,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/envcert"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/proxyimage"
+	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/airgap"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -53,6 +54,8 @@ type sidecarConfig struct {
 	Internal    []string          `json:"internal"`
 	EnvID       string            `json:"env_id"`
 	MockPacks   []string          `json:"mock_packs,omitempty"`
+	CodeNames   []string          `json:"code_names,omitempty"`
+	CodeValues  []string          `json:"code_values,omitempty"`
 	Credentials map[string]string `json:"credentials,omitempty"`
 	// Emulators mirrors the sidecar's own map of the same name. An emulate
 	// rule names an emulator and the sidecar looks the address up here, so a
@@ -187,6 +190,39 @@ func (r *Runtime) startProxy(
 		"egress proxy ready with %d %s, everything else takes the default",
 		rules, plural(rules, "rule", "rules")))
 	return selfIP, nil
+}
+
+// Authority reads back the certificate authority a running environment was given, and
+// nil when it has none. The sidecar's own file is the one place that holds the key.
+func (r *Runtime) Authority(ctx context.Context, envID string) (*envcert.Authority, error) {
+	found, err := r.cli.ContainerInspect(ctx, proxyName(envID), client.ContainerInspectOptions{})
+	if cerrdefs.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	c := found.Container
+	if c.Config == nil || !dockerutil.IsOurs(c.Config.Labels) || c.Config.Labels[dockerutil.LabelEnv] != envID {
+		return nil, nil
+	}
+	file, err := r.cli.CopyFromContainer(ctx, c.ID, client.CopyFromContainerOptions{SourcePath: configPath})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Content.Close() }()
+	files := tar.NewReader(file.Content)
+	if _, err := files.Next(); err != nil {
+		return nil, err
+	}
+	var cfg sidecarConfig
+	if err := json.NewDecoder(files).Decode(&cfg); err != nil {
+		return nil, err
+	}
+	if cfg.CACert == "" {
+		return nil, nil
+	}
+	return &envcert.Authority{CertPEM: cfg.CACert, KeyPEM: secrets.New(cfg.CAKey)}, nil
 }
 
 func plural(n int, one, many string) string {
@@ -438,6 +474,12 @@ type Decision struct {
 	// live credential tripwire, and a refusal is auditable only if the
 	// requests that were ACCEPTED say which key they carried.
 	KeyID string `json:"key_id"`
+	// Browser marks a request of the test browser's rather than a service's. A
+	// check that judges the application by what it asked for has to leave these out.
+	Browser bool `json:"browser"`
+	// Credential is set for the browser under a sandbox rule: yes when the page
+	// carried a credential of its own, no, or unknown when the sidecar could not see.
+	Credential string `json:"credential"`
 }
 
 // Decisions reads the sidecar's decision log for an environment. A negative
@@ -951,6 +993,7 @@ func proxyConfig(
 		cfg.CACert, cfg.CAKey = ca.CertPEM, ca.KeyPEM.Reveal()
 	}
 	cfg.MockPacks = spec.MockPacks
+	cfg.CodeNames, cfg.CodeValues = spec.CodeNames, spec.CodeValues
 	if len(spec.SandboxCredentials) > 0 {
 		cfg.Credentials = make(map[string]string, len(spec.SandboxCredentials))
 		for name, value := range spec.SandboxCredentials {

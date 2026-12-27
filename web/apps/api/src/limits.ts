@@ -431,6 +431,10 @@ export const ENDPOINT_LIMITS: Record<string, EndpointLimit> = {
     rate: 10, burst: 60, key: 'token',
     reason: 'Polled by af env pull and by a CI step, not by a loop.',
   },
+  'POST /v1/checks/compare': {
+    rate: 2, burst: 30, key: 'token',
+    reason: 'Asked once at the end of an af ci, before the report is written.',
+  },
   // Run artifacts. See artifacts/routes.ts.
   'POST /v1/environments/:envId/runs/:runId/artifacts': {
     rate: 2, burst: 60, key: 'token',

@@ -246,11 +246,9 @@ func requireImage(t *testing.T, ref string) {
 	if _, err := cli.ImageInspect(ctx, ref); err == nil {
 		return
 	}
-	rc, err := cli.ImagePull(ctx, ref, client.ImagePullOptions{})
-	if err != nil {
+	if err := dockerutil.PullImage(ctx, cli, ref, nil); err != nil {
 		t.Skipf("skipped: %s is not present and could not be pulled: %v", ref, err)
 	}
-	dockerutil.Discard(rc)
 	if _, err := cli.ImageInspect(ctx, ref); err != nil {
 		t.Skipf("skipped: %s is not present after pulling it: %v", ref, err)
 	}
@@ -331,13 +329,18 @@ func (e *extensionProvider) branch(ctx context.Context, version, envID string) p
 // on a path that has already failed and must not replace the caller's problem
 // with its own.
 func branchLog(ctx context.Context, envID string) string {
+	return branchLogTail(ctx, envID, "40")
+}
+
+// branchLogTail is branchLog with a say in how many lines, or "all".
+func branchLogTail(ctx context.Context, envID, tail string) string {
 	cli, err := dockerutil.Client()
 	if err != nil {
 		return "unavailable: " + err.Error()
 	}
 	defer func() { _ = cli.Close() }()
 	rc, err := cli.ContainerLogs(ctx, "af-db-"+envID, client.ContainerLogsOptions{
-		ShowStdout: true, ShowStderr: true, Tail: "40",
+		ShowStdout: true, ShowStderr: true, Tail: tail,
 	})
 	if err != nil {
 		return "unavailable: " + err.Error()

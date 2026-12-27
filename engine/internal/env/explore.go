@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -77,17 +78,11 @@ type resultDocument struct {
 
 // Explore sends agents at the manifest's goals with no declared workflow.
 func (o *Orchestrator) Explore(ctx context.Context, opts ExploreOptions) (*explore.Report, error) {
-	cfg := o.opts.Manifest.Explore
-	if cfg == nil || !cfg.Enabled || len(cfg.Goals) == 0 {
-		return nil, aferrors.Coded(aferrors.AFAGT020,
-			"detail", "the manifest declares no goals under explore")
-	}
-
-	// The steering is checked before the environment is asked anything, so
-	// a typo in a persona name is answered in a millisecond with the names
-	// that would have worked, rather than after a status call and a persona
-	// provisioning pass that were about to be wasted.
-	steer, err := opts.Steer.Resolve(o.personaNames())
+	// Before the environment is asked anything, so a typo in a persona or goal
+	// name is answered in a millisecond with the names that would have worked,
+	// rather than after a status call and a persona provisioning pass that were
+	// about to be wasted.
+	goals, err := o.exploreGoals(opts)
 	if err != nil {
 		return nil, err
 	}
@@ -99,11 +94,6 @@ func (o *Orchestrator) Explore(ctx context.Context, opts ExploreOptions) (*explo
 	if status.URL == "" {
 		return nil, aferrors.Coded(aferrors.AFAGT020,
 			"detail", "nothing is running for this branch; bring it up with 'af up' first")
-	}
-
-	goals := o.goalDocs(opts, steer)
-	if len(goals) == 0 {
-		return nil, aferrors.Coded(aferrors.AFAGT021, "goal", strings.Join(opts.Only, ", "))
 	}
 
 	// The personas have to exist before the browser opens, for the same reason
@@ -133,12 +123,29 @@ func (o *Orchestrator) Explore(ctx context.Context, opts ExploreOptions) (*explo
 	if err != nil {
 		return nil, err
 	}
-	return decodeExplorationReport(out)
+	return o.explored(ctx, out)
+}
+
+// explored is how an exploration and an access probe are both read, and it says where
+// the egress rules were in the way. The secrets go before the addresses are shortened,
+// because a shortened one can hold half of a secret, and once more at the end, because
+// taking a part out can join one.
+func (o *Orchestrator) explored(ctx context.Context, out []byte) (*explore.Report, error) {
+	report, err := decodeExplorationReport(out, func(x explore.Exploration) explore.Exploration { return withoutSecrets(o, x) })
+	if err != nil {
+		return nil, err
+	}
+	o.explainExplored(ctx, report)
+	report.Explorations = withoutSecrets(o, report.Explorations)
+	for _, line := range slices.Concat(o.BrowserNotes(), o.BrowserUnwatched()) {
+		o.progress(line)
+	}
+	return report, nil
 }
 
 // Decode one result at a time so a malformed neighbor cannot erase evidence
 // from goals that the browser really exercised.
-func decodeExplorationReport(out []byte) (*explore.Report, error) {
+func decodeExplorationReport(out []byte, first ...func(explore.Exploration) explore.Exploration) (*explore.Report, error) {
 	var doc resultDocument
 	if err := json.Unmarshal(out, &doc); err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFAGT003,
@@ -165,6 +172,9 @@ func decodeExplorationReport(out []byte) (*explore.Report, error) {
 			if err != nil {
 				x.Outcome.Detail = "The runner returned an unreadable exploration: " + err.Error()
 			}
+		}
+		for _, clean := range first {
+			x = clean(x)
 		}
 		// The same reduction the workflow results get: names only in a query,
 		// no fragment, and no value a sign in carried.
@@ -207,6 +217,29 @@ func (o *Orchestrator) Goals() []schema.Goal {
 		return nil
 	}
 	return o.opts.Manifest.Explore.Goals
+}
+
+// CanExplore says why this exploration cannot run at all, whatever is running.
+func (o *Orchestrator) CanExplore(opts ExploreOptions) error {
+	_, err := o.exploreGoals(opts)
+	return err
+}
+
+func (o *Orchestrator) exploreGoals(opts ExploreOptions) ([]goalDoc, error) {
+	cfg := o.opts.Manifest.Explore
+	if cfg == nil || !cfg.Enabled || len(cfg.Goals) == 0 {
+		return nil, aferrors.Coded(aferrors.AFAGT020,
+			"detail", "the manifest declares no goals under explore")
+	}
+	steer, err := opts.Steer.Resolve(o.personaNames())
+	if err != nil {
+		return nil, err
+	}
+	goals := o.goalDocs(opts, steer)
+	if len(goals) == 0 {
+		return nil, aferrors.Coded(aferrors.AFAGT021, "goal", strings.Join(opts.Only, ", "))
+	}
+	return goals, nil
 }
 
 // personaNames is every persona the manifest declares, for the steering check.
@@ -362,6 +395,7 @@ func (o *Orchestrator) runnerDocument(job jobDocument) ([]byte, error) {
 	// A model may read what a workflow shows, in a browser or in a terminal.
 	if len(job.Workflows) > 0 || len(job.Terminal) > 0 {
 		job.Secrets = o.opts.Redactor.Registered()
+		job.ShortSecrets = o.shortSecrets()
 	}
 	return json.Marshal(job)
 }
@@ -407,6 +441,16 @@ func (o *Orchestrator) runRunner(
 	// Fixed on both sides. Here, so the shape the engine promises is the shape
 	// it sends, and in the runner, which is tolerant on a boundary it does not
 	// control.
+	gate, closeGate, err := o.openBrowserGate(ctx, job)
+	if err != nil {
+		return nil, err
+	}
+	defer closeGate()
+	job.Gate = gate
+	// Here, because every job goes through here, and before the document is
+	// written, because the document carries what is known.
+	o.learnSecrets(ctx, job.Personas)
+
 	body, err := o.runnerDocument(job)
 	if err != nil {
 		return nil, err
@@ -434,8 +478,9 @@ func (o *Orchestrator) runRunner(
 		// The runner produced nothing, which is the runner's own failure and
 		// not the application's. Its output is the only thing that explains it.
 		return nil, aferrors.Coded(aferrors.AFAGT003,
-			"detail", strings.TrimSpace(o.opts.Redactor.String(stderr.String())))
+			"detail", strings.TrimSpace(o.hide(stderr.String())))
 	}
+	o.browser.answered(job.Surface, gate != nil, stdout.Bytes())
 	return stdout.Bytes(), nil
 }
 

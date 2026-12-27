@@ -138,9 +138,19 @@ func hostOfLiteralURL(raw string) (string, bool) {
 // validHostName accepts a dotted name made of letters, digits, hyphens and the
 // wildcard star. A bare name such as "api" has no zone to match a rule against,
 // and anything else is not a hostname.
+//
+// A name with an empty label is the start of one, cut off where the code joins
+// the rest on: "https://secretsmanager." + region. It was written into the
+// draft as a host, which the manifest does not accept, so af init refused the
+// file it had just made.
 func validHostName(host string) bool {
 	if !strings.Contains(host, ".") {
 		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return false
+		}
 	}
 	for _, c := range host {
 		switch {

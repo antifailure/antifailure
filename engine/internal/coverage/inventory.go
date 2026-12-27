@@ -65,13 +65,19 @@ type Route struct {
 	// Framework is the name of the detector that found the route, or
 	// "manifest" for a cron.
 	Framework string `json:"framework,omitempty"`
+	// Service is the manifest service that serves the route, or empty when
+	// nothing says which one does.
+	Service string `json:"service,omitempty"`
 }
 
 // Inventory is the result of enumerating one project.
 type Inventory struct {
 	// Routes are sorted by kind, then pattern, then method, and carry no
-	// duplicates of the same kind, method and pattern.
+	// duplicates of the same kind, method and pattern in one service.
 	Routes []Route `json:"routes"`
+	// Opened is the service whose address a run opens, or empty when the
+	// manifest names no web service.
+	Opened string `json:"opened,omitempty"`
 	// Detected names the detectors that found their framework under the
 	// project root. A detector that found nothing is not listed.
 	Detected []string `json:"detected,omitempty"`
@@ -140,6 +146,9 @@ func Enumerate(root string, m *schema.Manifest, detectors ...Detector) Inventory
 		}
 		inv.Notes = append(inv.Notes, fmt.Sprintf(noFrameworkNote, root, looked))
 	}
+	inv.Opened = m.OpenedService()
+	assigned, unserved := assignServices(root, m, inv.Routes)
+	inv.Routes, inv.Notes = assigned, append(inv.Notes, unserved...)
 	inv.Routes, inv.Notes = dropUnprintableRoutes(inv.Routes, inv.Notes)
 	kept, crossSource := dedupeRoutes(sortRoutes(inv.Routes))
 	if len(kept) > maxRoutes {
@@ -168,6 +177,9 @@ func sortRoutes(routes []Route) []Route {
 		if a.Method != b.Method {
 			return a.Method < b.Method
 		}
+		if a.Service != b.Service {
+			return a.Service < b.Service
+		}
 		return a.Source < b.Source
 	})
 	return routes
@@ -186,7 +198,7 @@ func dedupeRoutes(sorted []Route) (kept, crossSource []Route) {
 	for _, r := range sorted {
 		if n := len(kept); n > 0 {
 			p := kept[n-1]
-			if p.Kind == r.Kind && p.Method == r.Method && p.Pattern == r.Pattern {
+			if p.Kind == r.Kind && p.Method == r.Method && p.Pattern == r.Pattern && p.Service == r.Service {
 				if p.Source != r.Source {
 					crossSource = append(crossSource, r)
 				}

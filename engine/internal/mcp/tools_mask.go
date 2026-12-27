@@ -344,15 +344,13 @@ func maskingPlanSummary(doc *maskingPlanDoc) string {
 	if doc.UnclassifiedTotal > 0 {
 		// Two outcomes, said apart. This used to say every unclassified
 		// column was emptied by the fail closed default, and on this
-		// repository 145 of them were not: a NOT NULL text column, a bytea,
-		// an enum or an array has nothing the default can write, so it is
-		// copied as it is, and the sentence that said emptied was the reason
-		// nobody looked.
+		// repository 145 of them were not. What is still copied holds no text:
+		// a list of numbers, or a shape on a map.
 		emptied := doc.UnclassifiedTotal - doc.CopiedUnchangedTotal
 		fmt.Fprintf(&b,
-			"%d %s covered by no rule: %d emptied by the fail closed default rather "+
+			"%d %s covered by no rule: %d replaced or emptied by the fail closed default rather "+
 				"than by a decision anybody made, and %d copied unchanged because the "+
-				"default could not empty %s. The copied ones hold exactly what production "+
+				"default has no replacement for %s. The copied ones hold exactly what production "+
 				"holds and are the list to answer first. ",
 			doc.UnclassifiedTotal,
 			plural(doc.UnclassifiedTotal, "column is", "columns are"),
@@ -598,7 +596,11 @@ type maskingVerifyDoc struct {
 	// covered them. They hold exactly what production holds.
 	Unruled      []string `json:"unruled,omitempty"`
 	UnruledTotal int      `json:"unruled_total"`
-	Metrics      []Metric `json:"metrics,omitempty"`
+	// Definitions names the parts of the schema that hold what looks like real
+	// data, and NotLookedAt the places the scan did not look at.
+	Definitions []string `json:"definitions_with_real_looking_data,omitempty"`
+	NotLookedAt []string `json:"not_looked_at,omitempty"`
+	Metrics     []Metric `json:"metrics,omitempty"`
 	// ExamplesWithheld is always true. The scanner no longer keeps any part of
 	// a value it recognised (it keeps the kind of pattern, as a sentence), and
 	// this result carries neither, so nothing here could be one.
@@ -643,6 +645,18 @@ func maskingVerification(ctx context.Context, readers maskingReaders) (any, *Fau
 			break
 		}
 		out.Unread = append(out.Unread, safeProse(u.String(), 300))
+	}
+	for i, d := range rep.Definitions {
+		if i >= maxMaskingFindings {
+			break
+		}
+		out.Definitions = append(out.Definitions, safeProse(d, 300))
+	}
+	for i, n := range rep.NotLooked {
+		if i >= maxMaskingFindings {
+			break
+		}
+		out.NotLookedAt = append(out.NotLookedAt, safeProse(n, 300))
 	}
 	for i, u := range rep.Unruled {
 		if i >= maxMaskingFindings {

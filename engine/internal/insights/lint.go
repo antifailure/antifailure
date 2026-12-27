@@ -413,7 +413,7 @@ func lintStatement(
 				"is how the two come to disagree in a schema dump.",
 		})
 
-	case strings.Contains(upper, "RENAME COLUMN"):
+	case strings.Contains(upper, "RENAME COLUMN"), bareRenamed(upper) != "":
 		column := renamedColumn(st.SQL)
 		key := table + "." + column
 		users := append(append([]string{}, schema.ViewsUsing[key]...), schema.IndexesUsing[key]...)
@@ -1233,7 +1233,26 @@ func vacuumTarget(upper string) (table string, full bool) {
 	return "", full
 }
 
-func renamedColumn(sql string) string { return wordAfter(sql, "RENAME COLUMN") }
+func renamedColumn(sql string) string {
+	if column := bareRenamed(fold(sql)); column != "" {
+		return column
+	}
+	return wordAfter(sql, "RENAME COLUMN")
+}
+
+// bareRenamed is the column in `ALTER TABLE t RENAME a TO b`, which leaves the
+// word COLUMN out, and empty for any other statement.
+func bareRenamed(upper string) string {
+	if !strings.HasPrefix(upper, "ALTER TABLE") {
+		return ""
+	}
+	for _, action := range splitActions(upper) {
+		if isBareRename(action) {
+			return identAfter(action, "RENAME")
+		}
+	}
+	return ""
+}
 
 func droppedColumn(sql string) string {
 	upper := fold(sql)

@@ -35,6 +35,7 @@ import { explorationIncomplete } from './exploration.ts'
 import { sql } from 'drizzle-orm'
 import type { Db, Pool } from '@antifailure/db'
 import type { Clock } from '../clock.ts'
+import { claimsOf, type SignedWorkflow } from '../checkhistory.ts'
 import { suspensionReason } from '../ingest.ts'
 import { GitHubApiError, GitHubPermissionError, type RepositoryApi } from './api.ts'
 import { countPolicyAndLoad } from './findings.ts'
@@ -1497,12 +1498,17 @@ async function loadPublishState(
 }
 
 /** What the title of the check needs from a stored result, beside its state. */
-export function titleFacts(counts: unknown): { accepted: boolean; comesAndGoes: number } {
+export function titleFacts(counts: unknown): {
+  accepted: boolean
+  comesAndGoes: number
+  somePassed: boolean
+} {
   const c = (counts ?? {}) as Partial<ReportCounts>
   return {
     accepted: Number(c.acceptedFailures ?? 0) > 0 || Number(c.unchecked ?? 0) > 0,
     // Only when that is the reason: anything unverified has the general title.
     comesAndGoes: Number(c.unverified ?? 0) > 0 ? 0 : Number(c.flaky ?? 0),
+    somePassed: Number(c.passed ?? 0) > 0 && !(Number(c.failed ?? 0) > 0),
   }
 }
 
@@ -1691,7 +1697,7 @@ export const WORKFLOW_ENGINE_TTL_MS = 6 * 60 * 60 * 1000
 export async function issueWorkflowEngineToken(
   deps: LifecycleDeps,
   login: string,
-  claim: { repository: string; workflowRunId: number | null },
+  claim: SignedWorkflow & { workflowRunId: number | null },
 ): Promise<{ token: string; expiresAt: Date } | { refused: string }> {
   const now = deps.clock.now()
   const expiresAt = new Date(now.getTime() + WORKFLOW_ENGINE_TTL_MS)
@@ -1721,9 +1727,9 @@ export async function issueWorkflowEngineToken(
 
   await deps.pool.withTenant({ orgId }, async (db) => {
     await db.execute(sql`
-      INSERT INTO engine_tokens (org_id, name, token_hash, prefix, kind, created_at, expires_at)
+      INSERT INTO engine_tokens (org_id, name, token_hash, prefix, kind, created_at, expires_at, workflow)
       VALUES (${orgId}::uuid, ${name.slice(0, 200)}, ${hash}, ${prefix}, 'engine',
-              ${now.toISOString()}, ${expiresAt.toISOString()})`)
+              ${now.toISOString()}, ${expiresAt.toISOString()}, ${claimsOf(claim)}::jsonb)`)
   })
 
   return { token, expiresAt }

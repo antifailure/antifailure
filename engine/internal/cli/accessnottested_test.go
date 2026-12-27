@@ -159,11 +159,11 @@ func TestTheReportCarriesTheLinesAndStillSaysReady(t *testing.T) {
 	require.NotContains(t, run.Markdown(), "access between users", "the environment never started")
 }
 
-// af ci is the only thing that fills the field, so a run without this line says
-// nothing at all.
+// The function that af ci and af test share is the only thing that fills the
+// field, so a run without this line says nothing at all.
 func TestCIAsksWhetherAccessWasTested(t *testing.T) {
 	t.Parallel()
-	src, err := os.ReadFile("ci.go")
+	src, err := os.ReadFile("checkchange.go")
 	require.NoError(t, err)
-	require.Contains(t, string(src), "AccessNotTested: accessNotTested(m),")
+	require.Regexp(t, `AccessNotTested: +accessNotTested\(m\),`, string(src))
 }

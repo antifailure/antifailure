@@ -159,7 +159,7 @@ func TestRefuse_MatchedFreeTextNotNullWithEnumeratedCheck(t *testing.T) {
 
 // TestRefuse_UniqueInetMatched tests that a unique inet column named "ip"
 // (matched by default ip rule) gets a Problem naming uniqueness.
-// An unmatched unique inet column "ip_addr" is still Transform "" Unmatched, no Problem.
+// An unmatched unique inet column "ip_addr" is replaced, with no Problem.
 func TestRefuse_UniqueInetMatched(t *testing.T) {
 	table := masking.Table{
 		Schema: "public", Name: "sessions", PrimaryKey: []string{"id"},
@@ -191,8 +191,9 @@ func TestRefuse_UniqueInetMatched(t *testing.T) {
 	require.False(t, ipAssign.Unmatched, "matched ip should not be Unmatched")
 	require.Equal(t, "", ipAssign.Transform, "Transform should be empty")
 
-	// ip_addr is unmatched, unique inet -> Transform "" Unmatched, no Problem (pre-existing behavior)
-	require.Equal(t, "", ipAddrAssign.Transform, "unmatched ip_addr should have empty Transform")
+	// ip_addr is unmatched, unique inet. It used to be copied. It is replaced by an
+	// address with enough choice in it that no two collide.
+	require.Contains(t, ipAddrAssign.Transform, "2001:db8", "unmatched ip_addr must be replaced")
 	require.True(t, ipAddrAssign.Unmatched, "unmatched ip_addr should be Unmatched")
 	require.Empty(t, ipAddrAssign.Problem, "unmatched ip_addr should have no Problem")
 

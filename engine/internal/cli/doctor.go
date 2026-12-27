@@ -368,6 +368,7 @@ type doctorCheck func(context.Context, *Env, Prober) CheckResult
 var doctorChecks = []doctorCheck{
 	checkCLIRelease,
 	checkProjectManifest,
+	checkDatabaseSource,
 	checkDocker,
 	checkDockerPlatform,
 	checkDiskSpace,

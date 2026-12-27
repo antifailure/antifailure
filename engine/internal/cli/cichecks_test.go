@@ -1,10 +1,10 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -12,8 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/check"
-	"github.com/antifailure/antifailure/engine/internal/clock"
-	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -92,7 +91,7 @@ func TestEarlyChecks_HostChecksRunBesideAndServiceChecksAfter(t *testing.T) {
 	require.Equal(t, [][]string{{"unit", "types"}}, f.asked, "a service check was made before the workflows were done")
 	f.mu.Unlock()
 	close(f.release)
-	results, err := early.collect(context.Background(), f, mixedChecks())
+	results, err := early.collect(context.Background(), f, mixedChecks(), nil)
 	require.NoError(t, err)
 	require.Equal(t, []string{"unit pass", "probe pass", "types pass"}, rowNames(results))
 	require.Equal(t, [][]string{{"unit", "types"}, {"probe"}}, f.asked, "each check is made once")
@@ -104,7 +103,7 @@ func TestEarlyChecks_CollectWaitsForThem(t *testing.T) {
 	early := beginChecks(f, mixedChecks())
 	got := make(chan []check.Result, 1)
 	go func() {
-		r, _ := early.collect(context.Background(), f, mixedChecks())
+		r, _ := early.collect(context.Background(), f, mixedChecks(), nil)
 		got <- r
 	}()
 	select {
@@ -126,7 +125,7 @@ func TestEarlyChecks_ChecksThatDidNotRunAreBlocked(t *testing.T) {
 		set(f)
 		early := beginChecks(f, mixedChecks())
 		close(f.release)
-		results, err := early.collect(context.Background(), f, mixedChecks())
+		results, err := early.collect(context.Background(), f, mixedChecks(), nil)
 		require.NoError(t, err, name)
 		require.Equal(t, []string{"unit blocked", "probe pass", "types blocked"}, rowNames(results), name)
 		require.Contains(t, results[0].Detail, "was not run: ", name)
@@ -152,30 +151,86 @@ func TestEarlyChecks_ASmallMachineMakesThemAllAtTheEnd(t *testing.T) {
 	none.stop()
 	f := newFakeChecks()
 	close(f.release)
-	_, err := none.collect(context.Background(), f, mixedChecks())
+	_, err := none.collect(context.Background(), f, mixedChecks(), nil)
 	require.NoError(t, err)
-	require.Equal(t, [][]string{nil}, f.asked)
+	_, err = none.collect(context.Background(), f, mixedChecks(), []string{"probe"})
+	require.NoError(t, err)
+	require.Equal(t, [][]string{nil, {"probe"}}, f.asked)
 }
 
 func TestEarlyChecks_NothingToBegin(t *testing.T) {
 	only := &schema.Manifest{Checks: []schema.Check{
 		{Name: "probe", Command: "node", Service: "api", Beside: true},
 		{Name: "after-the-workflows", Command: "npm"},
+		{Name: "in-an-image", Command: "npm", Image: "node:24", Beside: true},
 	}}
 	require.Nil(t, beginChecks(newFakeChecks(), only))
 }
 
-// How a check came to its answer is in the report, not only on the terminal.
-func TestRunCIChecks_TheNoteOfACheckIsInTheReport(t *testing.T) {
-	var run report.Run
-	e := withRedactor()
-	e.Clock, e.Out = clock.New(), NewOutput(&strings.Builder{}, &strings.Builder{})
-	runCIChecks(context.Background(), e, notedChecks{}, mixedChecks(), nil, &run)
-	require.Equal(t, []string{"the check unit passed on its own"}, run.Notes)
+// suiteCopy is a copy whose workflows end only once the unit suite has begun, or
+// after a moment when it never does.
+type suiteCopy struct {
+	*fakeCopy
+	begun  chan struct{}
+	beside bool
+	mu     sync.Mutex
+	asked  [][]string
 }
 
-type notedChecks struct{}
+func (f *suiteCopy) Test(ctx context.Context, opts env.TestOptions) (*env.TestReport, error) {
+	select {
+	case <-f.begun:
+		f.beside = true
+	case <-time.After(300 * time.Millisecond):
+	}
+	return f.fakeCopy.Test(ctx, opts)
+}
 
-func (notedChecks) RunChecks(context.Context, []string) ([]check.Result, error) {
-	return []check.Result{{Name: "unit", Verdict: check.VerdictPass, Note: "passed on its own"}, {Name: "types", Verdict: check.VerdictPass}}, nil
+func (f *suiteCopy) RunChecks(_ context.Context, only []string) ([]check.Result, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = append(f.asked, only)
+	if len(f.asked) == 1 {
+		close(f.begun)
+	}
+	var out []check.Result
+	for _, c := range f.m.Checks {
+		if only == nil || slices.Contains(only, c.Name) {
+			out = append(out, check.Result{Name: c.Name, Verdict: check.VerdictPass, Note: map[string]string{"unit": "passed on its own"}[c.Name]})
+		}
+	}
+	return out, nil
+}
+
+// The whole run: a suite marked beside is at work while the workflows are, on a
+// machine with room, and each check is in the report once. How it came to its
+// answer is in the report too, not only on the terminal.
+func TestAfCI_ASuiteMarkedBesideRunsWhileTheWorkflowsDo(t *testing.T) {
+	for name, c := range map[string]struct {
+		cpus   int
+		only   []string
+		beside bool
+		asked  [][]string
+		rows   int
+	}{
+		"room":              {cpus: hostCheckCPUs, beside: true, asked: [][]string{{"unit", "types"}, {"probe"}}, rows: 3},
+		"a small machine":   {cpus: hostCheckCPUs - 1, asked: [][]string{nil}, rows: 3},
+		"only some of them": {cpus: hostCheckCPUs, only: []string{"probe"}, asked: [][]string{{"probe"}}, rows: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &suiteCopy{fakeCopy: newFakeCopy("app/main.go"), begun: make(chan struct{})}
+			f.m.Checks = mixedChecks().Checks
+			plan := everything(f.m, false)
+			plan.Checks = c.only
+			out := runChangeCheck(t.Context(), checkEnv(t, &bytes.Buffer{}), f, f.m, checkOptions{
+				command: "af ci", plan: plan, throwaway: true, fresh: true, attempts: defaultAttempts, freeCPUs: c.cpus,
+			})
+			require.Equal(t, c.beside, f.beside)
+			require.Equal(t, c.asked, f.asked)
+			require.Len(t, out.Run.Checks, c.rows)
+			if c.only == nil {
+				require.Contains(t, out.Run.Notes, "the check unit passed on its own")
+			}
+		})
+	}
 }

@@ -63,6 +63,11 @@ services:
       # network with no route out.
       - name: AF_INSECURE_COOKIES
         value: "1"
+      # The inspection is many people from one address in one organization, which
+      # is what the limits refuse. With the declared ones, 1,041 requests of one
+      # inspection were refused and half of its checks were never reached.
+      - name: AF_RATE_LIMIT_FACTOR
+        value: "20"
       # AF_APP_BASE_URL is not set here, and that is the point.
       #
       # The address this environment answers on is allocated at run time, so no
@@ -1181,10 +1186,11 @@ policy:
   # This is an availability smoke with no timing baseline. An observed error
   # rate breach must fail dogfood rather than leave a warning beside success.
   load_regression: fail
-  # The search for leaked keys only warns about these three, or ignores them, for
-  # a project that has not chosen. The check it replaces here failed on all three.
+  # The search for leaked keys only warns about these four, or ignores them, for
+  # a project that has not chosen. The check it replaces here failed on all four.
   security:
     security.secret_exposure.private_key_in_test: fail
+    security.secret_exposure.in_untouched_test: fail
     security.secret_exposure.public_identifier: fail
     security.secret_exposure.not_checked: fail
 
@@ -1307,6 +1313,11 @@ infrastructure:
       # rather than by workspace, so there is no workspace name to give and a
       # made up one would be read into every expression mentioning
       # terraform.workspace.
+
+# Our console has 261 page checks. The usual three minutes did 43 of them, ten do
+# 129, and twenty did 169, which is not worth ten more minutes of every run.
+ui:
+  duration: 10m
 
 github:
   mode: actions

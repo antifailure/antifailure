@@ -3,6 +3,7 @@ package cli_test
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -268,6 +269,54 @@ func TestChange_ReportsAMissingDiffFile(t *testing.T) {
 	res := runCLI(t, dir, nil, "change", "--diff", filepath.Join(dir, "absent.diff"))
 	require.NotZero(t, res.code)
 	assert.Contains(t, res.stderr, "AF-DET-011")
+}
+
+// Somebody trying af change on a repository whose trunk is develop is one flag
+// from an answer, and the error has to say which flag and which branch.
+func TestChange_PointsAtBaseWhenThereIsNoMain(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not on PATH")
+	}
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "develop", "."},
+		{"-c", "user.email=a@b.c", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "one"},
+		{"checkout", "-qb", "feature"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+
+	res := runCLI(t, dir, nil, "change")
+	require.Equal(t, 3, res.code, res.stderr)
+	assert.Contains(t, res.stderr, "AF-DET-010")
+	assert.Contains(t, res.stderr, "develop")
+	assert.Contains(t, res.stderr, "af change --base <branch>")
+
+	res = runCLI(t, dir, nil, "change", "--base", "develop")
+	require.Zero(t, res.code, res.stderr)
+}
+
+// Outside a repository there is no base branch to fetch, so the advice is to
+// run it where the repository is, or to hand it a diff.
+func TestChange_SaysSoOutsideARepository(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not on PATH")
+	}
+	dir := t.TempDir()
+	if exec.Command("git", "-C", dir, "rev-parse", "--git-dir").Run() == nil {
+		t.Skip("the temporary directory is inside a Git repository")
+	}
+
+	res := runCLI(t, dir, nil, "change")
+	require.Equal(t, 3, res.code, res.stderr)
+	assert.Contains(t, res.stderr, "AF-DET-012")
+	assert.Contains(t, res.stderr, "af change --diff <file>")
+	assert.NotContains(t, res.stderr, "fetch-depth")
 }
 
 // The two outputs that let a job export exactly the secrets the manifest

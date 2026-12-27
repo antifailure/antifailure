@@ -15,8 +15,9 @@ while you deploy.
 af insights
 ```
 
-These checks also run in `af ci`, so the results reach your pull request. All of
-them are on by default.
+These checks also run in `af ci`, so the results reach your pull request.
+`af test` runs them when your change has a migration. All of them are on by
+default.
 
 To compare queries with your base branch, save a report there first:
 
@@ -66,13 +67,33 @@ It also reports each table that Postgres rewrote, which copies every row while
 nothing can read the table. This needs a superuser. Many hosted databases do not
 allow that, and the report then says so.
 
-Locks are sampled every 250 milliseconds, so each time can be off by about that much,
-and a short lock can be missed:
+Locks are sampled every 250 milliseconds, so each time can be off by about that much.
+When the rehearsal applies the SQL files itself, it reads the locks once more before each
+`COMMIT`. A table that is seen locked only then is listed as "too short to time":
 
 ```
 Locks held while the migrations ran:
   orders   AccessExclusiveLock for at least 1.2s, with another session waiting on it
 ```
+
+A migrate command of your own commits when it wants, so a lock it holds only briefly can be
+missed. When no sample saw a lock, the report says the locks were not observed. That does
+not mean that none was taken.
+
+### Records before and after the migration
+
+The rehearsal counts every row in each ordinary table. If the row count stays
+the same, it also counts filled values in columns that still exist. Fewer rows
+or fewer filled values fail the default `migration_failed` policy. Removing a
+table that held rows counts as a loss when the rehearsal finishes. The report
+names tables it could not check, including partitions and tables that took
+too long to count. A value is filled unless it is SQL null, so empty text
+counts as filled. The comparison skips generated columns.
+A table that is rebuilt, or swapped for another one with the same name, does not
+count as a loss when it has as many rows as before.
+
+For an intentional cleanup, put `-- antifailure: removes records from archive.orders because the retention period ended` on its own line in a pending SQL migration.
+The named table gets a warning instead of a failure, and you can omit the schema only if exactly one table has that name.
 
 ### Exit codes
 
@@ -80,6 +101,7 @@ Locks held while the migrations ran:
 | --- | --- | --- |
 | The migrations ran | none | `0` |
 | A migration failed | `AF-DB-030` | `5` |
+| A record loss failed the project policy | `AF-DB-031` | `8` |
 | The previous release broke on the new schema | `AF-DB-032` | `8` |
 | The migrations could not be run, or no migration tool was found | `AF-DB-033` | `7` |
 
@@ -119,8 +141,15 @@ Each finding shows the table's row count. It also has a fixed identifier such as
 | **Table dropped** | The rows are gone, and instances of the old release may still read the table. | Deploy code that stops reading it. Then rename the table, and drop it a release later. |
 | **Table truncated** | Removes every row at once under an `ACCESS EXCLUSIVE` lock. | Check that you want this in production. To reload a table, truncate and load in one transaction. |
 
-**The check runs each file in a transaction**, so a migration that uses `CONCURRENTLY`
-fails here today. Use `--no-rehearsal` for that change. A rule fires on a table of any
+**The check runs each file in a transaction.** A statement that Postgres refuses there, such
+as `CREATE INDEX CONCURRENTLY`, runs on its own. It still fails inside a `BEGIN` of your own
+file, and in a Drizzle migration, because Drizzle runs everything in one transaction. Two
+cases pass here and can fail in your deploy: Prisma before 7.4, and Flyway without `mixed`.
+Both need such a statement to be alone in its file.
+
+The check refuses statements that can change more of the server than this copy, and says so:
+`ALTER SYSTEM`, creating or dropping a database, and `ALTER DATABASE` for anything other than
+a setting on the database it runs in. A rule fires on a table of any
 size. Safe changes, such as `varchar` to `text`, are not reported.
 
 The `lock_timeout` rule fires once per migration run. A timeout set on the role or
@@ -131,10 +160,13 @@ taken. `ALTER ROLE` and `ALTER DATABASE` do not cover the migration that runs th
 
 During a deploy, your previous release runs against the new schema for a while. If it
 still reads a column you dropped, those requests fail. Antifailure builds the previous
-release, runs it on the migrated branch, and runs its workflows. This works for SQL
-migrations. For Rails, Django, Alembic and Knex the new migrations are not applied yet. The
-result is then `blocked`, and the report lists it as something nobody could check. It does
-not say ready to merge. A failure looks like this:
+release and starts it on a copy of the database, with the schema it was deployed on. It opens
+the first page of each workflow, applies your new migrations while the release runs, and then
+runs its workflows. For Rails, Django, Alembic and Knex, the service's `migrate` command
+applies them.
+
+If the new migrations could not be applied, the result is `blocked`. The report then lists it
+as something nobody could check, and does not say ready to merge. A failure looks like this:
 
 ```
 Rolling deploy compatibility:
@@ -231,7 +263,7 @@ A full read of a table smaller than `large_table_rows` is not reported.
 | --- | --- | --- |
 | Prisma | `prisma/migrations/<name>/migration.sql` | `_prisma_migrations.migration_name` |
 | Supabase CLI | `supabase/migrations/*.sql` | `supabase_migrations.schema_migrations.version` |
-| Drizzle | the directory beside `meta/_journal.json` | not matched yet, so every migration is treated as new |
+| Drizzle | the directory beside `meta/_journal.json` | the newest `created_at` in `drizzle.__drizzle_migrations`, or the table `drizzle.config` names |
 | Flyway | `db/migration`, `sql`, or `src/main/resources/db/migration` | `flyway_schema_history.version` |
 | A plain SQL directory | `migrations`, `db/migrations`, `sql/migrations`, or any directory of numbered files such as `0042_add_index.sql` | `schema_migrations` or `migrations` |
 | A directory you set | `database.migrations.dir` | `database.migrations.table`, or the same two tables |

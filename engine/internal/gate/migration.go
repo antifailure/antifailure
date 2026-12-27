@@ -12,6 +12,7 @@ package gate
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/dbsecurity"
@@ -23,12 +24,17 @@ import (
 // caller that renders a finding needs to recognise them, and because the
 // command line aliases these rather than keeping a second spelling.
 const (
-	RuleMigrationFailed  = "migration_failed"
-	RuleMigrationLock    = "migration_lock"
-	RuleMigrationRewrite = "migration_rewrite"
-	RuleMigrationLint    = "migration_lint"
-	RulePlanRegression   = "plan_regression"
-	RuleQueryRegression  = "query_regression"
+	RuleMigrationFailed = "migration_failed"
+	RuleRecordLoss      = "migration_record_loss"
+	RuleRecordRemoval   = "migration_record_removal"
+	// RuleMigrationNotChecked is a migration with a statement that Antifailure does
+	// not run. It has a name of its own so that a refusal never reads as a failure.
+	RuleMigrationNotChecked = "migration_not_checked"
+	RuleMigrationLock       = "migration_lock"
+	RuleMigrationRewrite    = "migration_rewrite"
+	RuleMigrationLint       = "migration_lint"
+	RulePlanRegression      = "plan_regression"
+	RuleQueryRegression     = "query_regression"
 	// RuleRollingBreak is the previous release breaking on the migrated
 	// database. RuleRollingUnverified is nobody knowing whether it does. It has
 	// a name of its own so that a gap never reads as a break.
@@ -46,17 +52,28 @@ const (
 // important one.
 func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *report.Migration) {
 	var out []report.Finding
-	m := &report.Migration{Notes: append([]string(nil), full.Missing...)}
+	m := &report.Migration{Pending: -1, Notes: append([]string(nil), full.Missing...)}
 	for _, off := range full.Off {
 		m.Notes = append(m.Notes, "turned off in the manifest: "+off)
 	}
 
 	if r := full.Rehearsal; r != nil {
 		m.Tool = string(r.Tool)
-		m.Pending = len(r.Pending)
+		m.RecordNotes = r.RecordNotes
+		if !r.External {
+			m.Pending = len(r.Pending)
+		}
 		m.TotalMS = r.TotalMS
 
-		if r.Failed {
+		if r.Declined {
+			out = append(out, report.Finding{
+				Rule: RuleMigrationNotChecked, Level: p.Unevaluated, NotChecked: true,
+				Title:  "Nobody could check the migrations, because one of their statements was not run.",
+				Detail: r.Error,
+				Fix: "This says nothing against the migration. Move the statement out of your migrations, " +
+					"or look at them yourself before you merge.",
+			})
+		} else if r.Failed {
 			out = append(out, report.Finding{
 				Rule: RuleMigrationFailed, Level: p.MigrationFailed,
 				Title:  "The migrations did not apply to a branch with production's shape in it.",
@@ -66,6 +83,22 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 			})
 		}
 
+		if r.External {
+			m.Notes = append(m.Notes, "The number of pending files was unknown.")
+		}
+		for _, c := range r.Records {
+			f := report.Finding{Where: c.Table, Title: c.Detail, FromPage: true, Level: report.LevelWarn}
+			if c.Table != "" {
+				f.Count = 1
+			}
+			switch c.Kind {
+			case insights.RecordRemoval:
+				f.Rule, f.Fix = RuleRecordRemoval, "Confirm the removal is intended."
+			case insights.RecordLoss:
+				f.Rule, f.Level, f.Fix = RuleRecordLoss, p.MigrationFailed, "Keep the original records until you have verified the replacement."
+			}
+			out = append(out, f)
+		}
 		for _, l := range r.Locks {
 			level := p.LockLevel(l.HeldMS)
 			if level == report.LevelIgnore && !l.Blocking {
@@ -170,6 +203,17 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 			Fix: "Compare against the baseline saved on the base branch. A query running 412 " +
 				"times means nothing without knowing it ran 4 times before.",
 		})
+	}
+	m.Skipped = len(full.Skipped)
+	for _, gap := range full.Skipped {
+		fix := "Check this file with the migration tool for its database before merging."
+		if gap.Reason == insights.AlreadyApplied {
+			m.Edited++
+			fix = "Write a new migration instead of changing an old one."
+		}
+		out = append(out, report.Finding{Rule: RuleMigrationNotChecked, Level: report.LevelWarn, NotChecked: true, Count: 1,
+			Title: "A migration was not checked.", Where: migrationPath(gap.Path), Detail: string(gap.Reason),
+			Fix: fix})
 	}
 	return out, m
 }
@@ -363,4 +407,10 @@ func sentence(s string) string {
 		return s
 	}
 	return strings.ToUpper(s[:1]) + s[1:] + "."
+}
+
+// Quote control characters even in terminal output. Markdown adds its own code span.
+func migrationPath(p string) string {
+	quoted := strconv.Quote(p)
+	return quoted[1 : len(quoted)-1]
 }

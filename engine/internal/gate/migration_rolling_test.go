@@ -238,3 +238,21 @@ func TestRolling_WordsFromTheChangeAreNeverMarkup(t *testing.T) {
 		}
 	}
 }
+
+// A statement that Antifailure does not run says nothing against the migration, and
+// nothing for it either.
+func TestAMigrationThatWasNotRunIsNoFailureAndNoPass(t *testing.T) {
+	full := insights.Full{Rehearsal: &insights.Rehearsal{Failed: true, Declined: true, Error: "ALTER ROLE for the login of this copy can change more"},
+		Rolling: &insights.Rolling{Verdict: insights.RollingBlocked, Reason: "the migrations did not apply"}}
+	findings, _ := gate.MigrationFindings(full, report.Configure(nil))
+	require.Len(t, findings, 1)
+	require.Equal(t, gate.RuleMigrationNotChecked, findings[0].Rule)
+	require.True(t, findings[0].NotChecked)
+	require.NotContains(t, findings[0].Fix, "production")
+	require.Equal(t, report.LevelFail, findings[0].Level, "policy.unevaluated decides, as for every check that was meant to run")
+	accepted, _ := gate.MigrationFindings(full, report.Configure(&schema.Policy{Unevaluated: schema.PolicyWarn}))
+	require.Equal(t, report.LevelWarn, accepted[0].Level)
+	run := report.Run{Findings: findings, Workflows: []report.Workflow{{Name: "buy", Verdict: report.VerdictPass}}}
+	require.NotContains(t, run.Markdown(), "Ready to merge")
+	require.NotContains(t, run.Markdown(), "Not ready to merge")
+}

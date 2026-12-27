@@ -163,7 +163,8 @@ func Detect(decisions []local.Decision, targets []change.Target, pol report.Poli
 	index := map[string]*sink{}
 	var order []string
 	for _, d := range decisions {
-		if d.Host == "" || !refused(d) || !isInternalTarget(d.Host) {
+		// What a page asks the browser for is not something a server was coaxed into.
+		if d.Browser || d.Host == "" || !refused(d) || !isInternalTarget(d.Host) {
 			continue
 		}
 		rule := RuleInternalHost

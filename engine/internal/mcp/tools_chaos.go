@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/env"
@@ -85,7 +86,9 @@ func newInjectFaultsTool(p *Project, eng *Engine, run runChaos) *Tool {
 			"not verified has not passed. It is INCONCLUSIVE and says nothing about " +
 			"your change. A failure that changed nothing is refused. You cannot " +
 			"choose, weaken or skip a failure from here. Needs a running environment, " +
-			"so call start_environment first. It can take minutes, so it returns a " +
+			"so call start_environment first. If you edited the code, it first " +
+			"rebuilds the services that changed and keeps the database. It can take " +
+			"minutes, so it returns a " +
 			"run_id at once. Poll it with get_rehearsal_run.",
 		Input: &Schema{
 			Type:     "object",
@@ -500,11 +503,12 @@ func describeChaos(run *env.ChaosRun, held, verified bool) *chaosDoc {
 		if f.Recovery != nil {
 			entry.Recovery = describeRecovery(f.Recovery)
 		}
-		entry.Invariants = describeInvariants(f.Invariants)
-		if len(f.Invariants) > maxChaosInvariantsReported {
+		var omitted string
+		entry.Invariants, omitted = describeInvariants(f.Invariants)
+		if omitted != "" {
 			doc.Notes = append(doc.Notes, fmt.Sprintf(
-				"Fault %s asked %d invariants and the first %d are shown. Read the rest with af chaos -o json.",
-				neutralize(f.Name, 128), len(f.Invariants), maxChaosInvariantsReported))
+				"Fault %s asked %d invariants and the first %d are shown, broken rules first. %s Read the rest with af chaos -o json.",
+				neutralize(f.Name, 128), len(f.Invariants), maxChaosInvariantsReported, omitted))
 		}
 		doc.Faults = append(doc.Faults, entry)
 	}
@@ -533,11 +537,17 @@ func describeChaos(run *env.ChaosRun, held, verified bool) *chaosDoc {
 // Every string is neutralised, because an invariant's name and the error a
 // statement raised both come from outside the engine, and this is read by a
 // model.
-func describeInvariants(invs []report.ChaosInvariant) []chaosInvariantDoc {
+func describeInvariants(invs []report.ChaosInvariant) ([]chaosInvariantDoc, string) {
 	if len(invs) == 0 {
-		return nil
+		return nil, ""
 	}
+	var omitted string
 	if len(invs) > maxChaosInvariantsReported {
+		invs = slices.Clone(invs)
+		omitted = rankRules(invs, maxChaosInvariantsReported, func(i report.ChaosInvariant) int {
+			broken := i.BeforeError == "" && !i.BeforeHeld || i.AfterError == "" && !i.AfterHeld
+			return ruleRank(broken, i.BeforeError != "" || i.AfterError != "")
+		})
 		invs = invs[:maxChaosInvariantsReported]
 	}
 	out := make([]chaosInvariantDoc, 0, len(invs))
@@ -550,7 +560,7 @@ func describeInvariants(invs []report.ChaosInvariant) []chaosInvariantDoc {
 			Attributable: i.Attributable(),
 		})
 	}
-	return out
+	return out, omitted
 }
 
 func describeRecovery(rec *report.ChaosRecovery) *chaosRecoveryDoc {
@@ -665,7 +675,7 @@ func describeDurability(run *env.ChaosRun) string {
 // reaches any of them. There is nothing a caller can say that makes a fault
 // gentler, skips one, or turns the durability proof off.
 func (f *orchestratorFactory) runChaos(ctx context.Context) (chaosOutcome, error) {
-	o, err := f.build()
+	o, err := f.current(ctx)
 	if err != nil {
 		return chaosOutcome{}, err
 	}

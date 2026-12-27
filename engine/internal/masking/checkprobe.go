@@ -373,8 +373,13 @@ func checkCandidates(a Assignment, cc ColumnInfo, checks []Check) []string {
 
 	// 2. For text-like columns (looksSensitive and not JSON).
 	if looksSensitive(cc) && !isJSON(cc) && !isTextArray(a.Column) {
-		add("free_text")
-		add("hash_hex")
+		if a.unknown && inUnique(a.Column) {
+			// Not hash_hex: on a short value it repeats, and the run stops.
+			add("string_remap")
+		} else {
+			add("free_text")
+			add("hash_hex")
+		}
 		// A CHECK that is a pattern or one constant is met by generated text
 		// that matches it. The probe below still decides each one.
 		for _, name := range patternCandidates(checks, a.Column.Name) {
@@ -398,6 +403,16 @@ func checkCandidates(a Assignment, cc ColumnInfo, checks []Check) []string {
 		for _, c := range candidates {
 			t, ok := Lookup(c)
 			if ok && t.PreservesUniqueness() {
+				filtered = append(filtered, c)
+			}
+		}
+		candidates = filtered
+	} else if a.unknown && inUnique(a.Column) {
+		// The index covers other columns too. Two NULLs do not collide in it
+		// unless it says so.
+		filtered := candidates[:0]
+		for _, c := range candidates {
+			if t, ok := Lookup(c); ok && (t.PreservesUniqueness() || c == "nullify" && !a.Column.UniqueNullsCollide) {
 				filtered = append(filtered, c)
 			}
 		}

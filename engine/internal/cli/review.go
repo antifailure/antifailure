@@ -2,10 +2,12 @@ package cli
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/model"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/review"
 )
@@ -116,8 +118,14 @@ func reviewFindings(
 	// then failed to answer.
 	run.Notes = append(run.Notes, res.Notes...)
 	if err != nil {
-		run.Notes = append(run.Notes,
-			"the code reviewer could not complete, so it reached no verdict: "+err.Error())
+		// The note goes into the report and the pull request comment, so it
+		// carries a fixed sentence and the HTTP status, never the provider's
+		// words. The whole error, redacted, goes to stderr for whoever reads
+		// the job's log.
+		if e.Out != nil && e.Out.Err != nil {
+			_, _ = fmt.Fprintf(e.Out.Err, "af: code review: %s\n", redact.New().String(err.Error()))
+		}
+		run.Notes = append(run.Notes, review.FailureNote(err))
 		return nil
 	}
 	return res.Findings

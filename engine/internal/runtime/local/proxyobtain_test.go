@@ -109,7 +109,7 @@ func (d *fakeDaemon) ImageBuild(
 
 // The moby client's shapes, over the fake's own. An inspect result wraps the
 // response, a tag takes its two names as options, and a pull hands back a
-// response that is also the stream readPullStream reads.
+// response that is also the stream dockerutil.PullImage reads.
 func (d *fakeDaemon) ImageInspect(
 	ctx context.Context, ref string, opts ...client.ImageInspectOption,
 ) (client.ImageInspectResult, error) {

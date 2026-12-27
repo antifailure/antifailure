@@ -10,9 +10,11 @@ One line for each package under `engine/`, from the comment above its
 - `engine/cmd/af-proxy` is the sidecar that decides what an environment may reach.
 - `engine/cmd/af` is the Antifailure engine.
 - `engine/cmd/capacityplan` answers how many of one environment fit on one node.
+- `engine/cmd/commandtree` prints the top level commands of af as JSON, including the hidden ones.
 - `engine/cmd/loadcp` points engine/internal/load at the hosted control plane's own API, which this product has never done to itself.
 - `engine/cmd/sidecarimage` prints the egress sidecar image's identity and writes its build context.
 - `engine/conformance` holds the suites every provider implementation runs.
+- `engine/internal/advisories` is the security check that finds packages with a known vulnerability in the lockfiles of a repository.
 - `engine/internal/auth` signs a person in from the terminal, keeps the token that `af login` receives, and makes the calls that use it.
 - `engine/internal/build` turns a service's source into a container image, and writes the Dockerfile when the service has none.
 - `engine/internal/canaryleak` is the security check family for sensitive data reaching a response it should not: a secret rendered into a page or a bundle, and personal data surfaced where it does not belong.
@@ -21,6 +23,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/check` runs the plain commands a manifest declares: a unit suite, a type checker, a linter.
 - `engine/internal/cli` implements the command surface.
 - `engine/internal/clock` provides the only source of time the engine is allowed to use.
+- `engine/internal/codewords` gathers the names and the short values a project's code writes.
 - `engine/internal/controlplane` talks to a self-hosted or hosted control plane.
 - `engine/internal/coverage` builds a static inventory of the routes an application exposes: its pages, its API endpoints and its scheduled crons.
 - `engine/internal/credentials` is the security check family that reads every file git tracks and reports a live key or a private key written into one.
@@ -59,6 +62,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/insights` answers the questions a branch can answer without running the application at all.
 - `engine/internal/invariant` runs the read only statements a manifest declares against the environment's database, so that a flow which appears to succeed while corrupting data is caught by the data rather than by the screen.
 - `engine/internal/journal` records every external resource before it is created, so that a crash at any instant leaves the system recoverable.
+- `engine/internal/lastrun` keeps the last finished check of each branch, so that af status and an agent can read the answer without running anything again.
 - `engine/internal/lease` records extensions to an environment's stated lifetime.
 - `engine/internal/live` carries a run's frames and events out of the runner while it is still running, so a person can watch it happen.
 - `engine/internal/load` generates traffic shaped like production's.
@@ -69,11 +73,13 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/migratetools` says whether the image built for a service can run the service's migrate command.
 - `engine/internal/mockpack` answers a third-party API offline.
 - `engine/internal/model` is the key that drives the agents, on this machine.
+- `engine/internal/modelcall` is the one way from the engine and the proxy to a model provider, and it takes only text that went through a guard.
 - `engine/internal/oracle` compares two versions of the same application running against the same starting data, and reports what they did differently.
 - `engine/internal/personality` decides how each agent behaves, from a fixed catalogue and a seed, so that a run can be repeated.
 - `engine/internal/personas` creates the accounts an agent signs in as.
 - `engine/internal/pgcrash` crashes a running Postgres underneath a concurrent write workload and then proves what the recovery did, rather than observing that it finished.
 - `engine/internal/phasetime` records where the time went during a command.
+- `engine/internal/pip` reads the lines of a requirements file the way pip does.
 - `engine/internal/policy` decides what happens to every outbound request.
 - `engine/internal/privatefs/privatefstest` gives tests a folder that every user can read, which is the folder a private file has to be private in.
 - `engine/internal/privatefs` creates files and directories that only the current user can read, and checks whether an existing one is still like that.
@@ -82,6 +88,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/recordpack` keeps what the egress sidecar recorded and turns it into a fixture pack inside the repository.
 - `engine/internal/redact` removes credentials from anything the engine writes.
 - `engine/internal/replay` owns local incident evidence and immutable replay experiments.
+- `engine/internal/report/reporttest` fills a report.Run for tests that have to reach every text in it, including a field that is added later.
 - `engine/internal/report` renders what a run found, for a person reading a pull request.
 - `engine/internal/review` is the static, model-backed code reviewer: it reads the lines a change ADDS and reports the concrete correctness defects a diff introduces.
 - `engine/internal/runnerpath` answers one question in one place: where the agent runner might be.
@@ -106,6 +113,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/traffic` answers the question a load test could not ask: of everything production serves, how much of it does this run actually send.
 - `engine/internal/uiinspect` holds what an inspection of the interface found, and what each finding does to a check.
 - `engine/internal/urlshape` reduces the URLs and paths a browser run reports to the one shape a report may keep: the path with every token-shaped segment replaced, and the query's parameter NAMES only.
+- `engine/internal/userstate` says where the engine keeps what it must be able to believe about a checkout.
 - `engine/internal/verify` reads a masked database back and looks for anything that still parses as personal data.
 - `engine/internal/volume` answers the question a fidelity report could not ask: how much of production is actually in this copy.
 - `engine/internal/webhook` delivers the inbound events a flow is waiting on.

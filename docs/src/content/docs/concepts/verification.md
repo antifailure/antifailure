@@ -99,6 +99,21 @@ The last line of the result counts columns that were copied unchanged because no
 rule covers them. `af golden list` shows the same count. Check those columns
 first.
 
+## Places outside your tables
+
+The scan also reads materialized views and large objects. It fails when the copy has a foreign server, a subscription or the
+`dblink` extension, because the copy could reach another database through it.
+
+It names the parts of your schema that hold what looks like real data. That is a
+warning, because masking does not change a schema.
+
+At the end it says what it did not look at. That is always the database's own files,
+where rows that masking replaced can still stand, the server's log, the names of
+your schemas, tables and columns, and the statistics of the planner. Masking takes
+those again from the masked rows, or stops. A table that the role may not read is on that list
+too, and so is an extension that can act outside the database, such as `pg_net` or
+`pg_cron`.
+
 ## A copy with no scan cannot be used
 
 `af up` only uses a copy that carries a scan report. Asking a hosted provider for

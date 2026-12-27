@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -200,32 +199,4 @@ func printChecksSummary(e *Env, results []check.Result) {
 			"  A blocked check could not be started, so it says nothing about the change. "+
 				"policy.unevaluated decides whether that fails the run.", 2))
 	}
-}
-
-// runCIChecks runs the manifest's checks inside af ci and returns them in the
-// report's shape. It runs after the workflows, because a check that names a
-// service needs the environment as the workflows left it. A run that could not
-// start the checks at all is noted on the run, not silently dropped. early is
-// the checks already begun beside the environment, or nil.
-func runCIChecks(
-	ctx context.Context, e *Env, o checksRunner, m *schema.Manifest, early *earlyChecks, run *report.Run,
-) []report.Check {
-	results, err := early.collect(ctx, o, m)
-	if err != nil {
-		run.Unfinished = append(run.Unfinished, report.Unfinished{Check: "The checks did not run", Reason: err.Error()})
-		e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), err.Error())
-		return nil
-	}
-	if len(results) == 0 {
-		return nil
-	}
-	now := e.Clock.Now()
-	e.Out.Section("Running checks")
-	printCheckRows(e, results, now)
-	for _, r := range results {
-		if r.Note != "" {
-			run.Notes = append(run.Notes, fmt.Sprintf("the check %s %s", r.Name, r.Note))
-		}
-	}
-	return reportChecks(results, now)
 }

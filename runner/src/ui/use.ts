@@ -6,16 +6,16 @@
 // Greenwich, come back by reloading, open it on a phone. Each compares the page
 // with itself, so nothing here has to know what the page is for.
 
-import type { Page as PWPage, Response } from 'playwright';
+import type { Page as PWPage, Request, Response } from 'playwright';
 import { destructive } from '../explore.ts';
 import { find, judged, pressJudged } from './control.ts';
 import { fillForm, readState, settle, turnedDown } from './conditions.ts';
-import { goTo, look, place, take, template, type FlowState } from './map.ts';
+import { goTo, look, place, take, template, wayTo, type FlowState } from './map.ts';
 import { listControls, type Watched } from './sweep.ts';
 import { alike, undone } from './reload.ts';
 import type { OpenOptions, Reading, UIKind, UIObservation } from './types.ts';
 import { UI_KINDS } from './types.ts';
-import { newLines, saysFailure, saysLoading, saysRefused, saysSuccess, saysWhatIsMissing } from './words.ts';
+import { newLines, saysFailure, saysLoading, saysRefused, saysItCannot, saysSuccess, saysWhatIsMissing } from './words.ts';
 
 export interface UseRun {
   readonly open: (o?: Partial<OpenOptions> & { readonly timezone?: string }) => Promise<Watched>;
@@ -55,6 +55,8 @@ export async function use(o: UseRun): Promise<Reading> {
       await pw.waitForTimeout(150);
       const before = await readState(pw);
       const enabled = await form.enabled(pw);
+      // A button that is not there to be looked at is not a disabled one.
+      if (enabled === undefined) return undefined;
       if (!enabled) return { enabled, before, after: before, refused, marked: false, moved: false };
       const from = place(await look(pw));
       await submit(pw);
@@ -67,7 +69,23 @@ export async function use(o: UseRun): Promise<Reading> {
     const said = newLines(ordinary.before.text, ordinary.after.text);
 
     if (!ordinary.enabled) {
-      if (form.fields > 0 && await at(async ({ pw }) => { await fillForm(pw, o.seed); return await form.valid(pw) && !saysWhatIsMissing((await readState(pw)).text); }).catch(() => false)) {
+      const neverEnabled = async () => await at(async ({ pw }) => {
+        const held = await form.holds(pw);
+        await fillForm(pw, o.seed);
+        // Some forms ask the server about a name first, and enable it after the answer.
+        // Twenty looks and not five seconds: on a busy computer one look can take
+        // all of them, and the page had no turn to enable anything.
+        for (let n = 0; n < 20; n++) { if (await form.enabled(pw) !== false) return false; await pw.waitForTimeout(250); }
+        const { text } = await readState(pw);
+        if (!await form.valid(pw) || saysWhatIsMissing(text) || saysItCannot(text, form.submit)) return false;
+        // A form that opens with what was saved has nothing to send until some of
+        // it is different.
+        for (const i of held) if (await form.alter(pw, i).then(() => true, () => false)) { await pw.waitForTimeout(300); if (await form.enabled(pw) !== false) return false; }
+        return true;
+      });
+      let never: boolean | undefined = false;
+      if (form.fields > 0) await attempt(`whether "${form.submit}" is ever enabled`, async () => { never = await neverEnabled().catch(neverEnabled); });
+      if (never) {
         add('never_enabled', form.submit, `Every field in the form is filled in and valid, and "${form.submit}" is still disabled, with nothing saying what is missing.`, 'Enable it when the form can be sent, and say what is missing until then.', { fields: form.fields }, 'medium');
       }
       continue;
@@ -151,18 +169,33 @@ export async function use(o: UseRun): Promise<Reading> {
       jobs.push(attempt('the code', async () => {
         // The proof is the page's own: a value is the answer when it is let in
         // and another is not. Nothing is called a code for looking like one.
-        const tryCode = async (code: string) => at(async ({ pw }) => {
+        // A try that did not come to an end says neither, and is made once more. Taking
+        // it for a refusal lets a step that checks nothing pass on a slow machine.
+        const tryCode = async (code: string): Promise<boolean> => {
+          const said = await oneTry(code).catch(() => undefined) ?? await oneTry(code).catch(() => undefined);
+          if (said === undefined) throw new Error('a code was typed in, and what became of it was not seen in time');
+          return said;
+        };
+        const oneTry = async (code: string) => at(async ({ pw }) => {
           const from = place(await look(pw));
           await form.scope(pw).locator(form.code!).first().fill(code, { timeout: 2_000 });
           const before = await pw.evaluate(() => document.body.innerText);
+          const sent = new Set<Request>();
+          pw.on('request', (r) => { if (r.method() !== 'GET') sent.add(r); });
+          const over = (r: Request) => { sent.delete(r); }; pw.on('requestfinished', over); pw.on('requestfailed', over);
           if (await form.enabled(pw)) await submit(pw);
+          if (sent.size > 0) {
+            for (const until = Date.now() + 15_000; sent.size > 0 && Date.now() < until;) await pw.waitForTimeout(250);
+            if (sent.size > 0) return undefined;
+            await settle(pw, 4_000, 350);
+          }
           const text = newLines(before, await pw.evaluate(() => document.body.innerText));
           const now = await look(pw);
           // Asked of the page as it is now: one that draws its form again after a
           // refusal has not let anybody in.
           const asking = (await formsOf(pw)).some((f) => f.code);
           return !await turnedDown(pw, text) && (place(now) !== from || !asking || saysSuccess(text));
-        }).catch(() => false);
+        });
         const wrong = await Promise.all(['000000', '731905'].map((c) => tryCode(c.slice(0, form.length))));
         if (wrong.every(Boolean)) { add('code_not_checked', form.submit, 'Any code is accepted. Two that nobody was sent both let the person through, so this step protects nothing.', 'Check the code on the server, and refuse what does not match.'); return; }
         if (wrong.some(Boolean)) return;
@@ -190,7 +223,7 @@ export async function use(o: UseRun): Promise<Reading> {
       jobs.push(attempt('real names and addresses', async () => {
         const PEOPLE: readonly { is: RegExp; not?: RegExp; values: readonly string[] }[] = [
           { is: /e-?mail/i, values: ['first.last+tag@mail.example.test'] },
-          { is: /name|city|town|street|company/i, not: /user ?name|workspace|domain|file|nick|handle|slug/i, values: ["Anne-Marie O'Neill", 'Jos\u00e9 N\u00fa\u00f1ez', '\u674e\u5c0f\u9f99'] },
+          { is: /name|city|town|street|company/i, not: /user ?name|workspace|domain|file|nick|handle|slug|e-?mail|@/i, values: ["Anne-Marie O'Neill", 'Jos\u00e9 N\u00fa\u00f1ez', '\u674e\u5c0f\u9f99'] },
         ];
         for (const { is, not, values } of PEOPLE) for (const value of values) {
           const no = await at(async ({ pw }) => {
@@ -297,8 +330,7 @@ export async function use(o: UseRun): Promise<Reading> {
     let r: { from: string; before: Shown; after: Shown; status: number; drawn: boolean; lost: ReturnType<typeof undone> };
     try {
       const read = async (): Promise<Shown> => { const seen = await look(p.pw); return { url: seen.url, title: seen.title, place: place(seen) }; };
-      await p.pw.goto(o.state.start, { waitUntil: 'load', timeout: 30_000 }); await settle(p.pw);
-      for (const a of o.state.path.slice(0, -1)) await take(p.pw, a, o.seed);
+      await wayTo(p.pw, o.state, o.seed, 3_000, 1);
       const from = p.pw.url(); const words = () => p.pw.evaluate(() => document.body?.innerText ?? '').catch(() => ''); const first = await words(); const was = (await read()).title; await p.pw.evaluate(() => { (window as unknown as { __afSame: boolean }).__afSame = true; });
       await take(p.pw, o.state.path.at(-1)!, o.seed);
       const drawn = await p.pw.evaluate(() => (window as unknown as { __afSame?: boolean }).__afSame === true);
@@ -310,8 +342,18 @@ export async function use(o: UseRun): Promise<Reading> {
       const status = (await p.pw.reload({ waitUntil: 'load' }))?.status() ?? 0; await settle(p.pw);
       // Given time, because a page may be drawn from an answer that comes late.
       let lost = undone(first, step, await words());
-      for (const until = Date.now() + 5_000; lost && status < 400 && Date.now() < until;) { await p.pw.waitForTimeout(250); lost = undone(first, step, await words()); }
+      // One that says it is loading is waited for longer. The page of before being back
+      // is an answer, whatever else on it is loading.
+      const loading = async () => { const now = await readState(p.pw); return now.busy || saysLoading(now.text); };
+      const until = Date.now() + 5_000;
+      while (lost && status < 400) {
+        const over = Date.now() >= until && (lost.sure || Date.now() >= until + 25_000 || !await loading());
+        if (!over) await p.pw.waitForTimeout(250);
+        lost = undone(first, step, await words());
+        if (over) break;
+      }
       r = { from, before, after: await read(), status, drawn, lost };
+      if (lost && !lost.sure && status < 400 && !alike(before.title, r.after.title) && await loading()) throw new Error('it was still loading 30 seconds after it was opened again');
     } finally { await p.close(); }
     const [here, from] = [new URL(r.before.url), new URL(r.from)]; const name = o.state.path.at(-1)!.name;
     if (r.status >= 400 && !r.drawn) add('dead_link', name, `"${name}" leads to ${here.pathname}, which answers ${r.status}.`, 'Point it at a page that exists, or take it away.', { status: r.status }, 'high', r.from);
@@ -380,13 +422,21 @@ interface Form {
   readonly code?: string; readonly length: number; readonly fixed: boolean;
   scope(pw: PWPage): ReturnType<PWPage['locator']>;
   press(pw: PWPage): Promise<void>;
-  enabled(pw: PWPage): Promise<boolean>;
+  /** enabled is undefined when the button could not be looked at. */
+  enabled(pw: PWPage): Promise<boolean | undefined>;
+  /** valid is every field filled in, with nothing the browser or the page has marked as wrong. */
   valid(pw: PWPage): Promise<boolean>;
+  /** holds is which fields already have something in them. */
+  holds(pw: PWPage): Promise<number[]>;
+  /** alter gives one field another value of the same kind. */
+  alter(pw: PWPage, i: number): Promise<void>;
 }
 
 /** formsOf is every group of fields with the button that sends it, whether or
  *  not anybody used a form element, because the ones who did not are the ones
  *  worth looking at. */
+const HELD = 'input:not([type=hidden]):not([type=submit]):not([type=button]), select, textarea';
+
 async function formsOf(pw: PWPage): Promise<Form[]> {
   const found = await pw.evaluate(() => {
     const vis = (e: Element) => e.checkVisibility({ visibilityProperty: true });
@@ -424,8 +474,18 @@ async function formsOf(pw: PWPage): Promise<Form[]> {
       submit: f.submit, fields: f.fields, date: f.date, ...(f.code ? { code: f.code } : {}), length: f.length, fixed: f.fixed,
       scope: inside,
       press: async (pw) => { await button(pw).click({ timeout: 3_000, noWaitAfter: true }); await pw.waitForLoadState('load', { timeout: 8_000 }).catch(() => undefined); },
-      enabled: (pw) => button(pw).isEnabled({ timeout: 2_000 }).catch(() => false),
-      valid: (pw) => inside(pw).evaluate((g) => [...g.querySelectorAll<HTMLInputElement>('input, select, textarea')].filter((e) => e.checkVisibility() && !/^(?:checkbox|radio)$/.test(e.type)).every((e) => e.validity.valid && e.value !== '')),
+      enabled: (pw) => button(pw).isEnabled({ timeout: 10_000 }).catch(() => undefined),
+      valid: (pw) => inside(pw).evaluate((g) => [...g.querySelectorAll<HTMLInputElement>('input, select, textarea')].filter((e) => e.checkVisibility() && !/^(?:checkbox|radio)$/.test(e.type)).every((e) => e.validity.valid && e.value !== '' && e.getAttribute('aria-invalid') !== 'true')),
+      holds: (pw) => inside(pw).locator(HELD).evaluateAll((all) => all.flatMap((e, i) => { const f = e as HTMLInputElement; return f.checkVisibility() && !f.disabled && !f.readOnly && (/^(?:checkbox|radio)$/.test(f.type) || f.value !== '') ? [i] : []; }).slice(0, 8)),
+      alter: async (pw, i) => {
+        const f = inside(pw).locator(HELD).nth(i);
+        const is = await f.evaluate((e: HTMLInputElement) => ({ type: e.type, value: e.value, step: Number(e.step) || 1, max: e.max ?? '', options: e.tagName === 'SELECT' ? [...(e as unknown as HTMLSelectElement).options].filter((x) => !x.disabled).map((x) => x.value) : [] }), undefined, { timeout: 2_000 });
+        const other = is.options.find((x) => x !== is.value);
+        if (/^(?:checkbox|radio)$/.test(is.type)) await f.click({ timeout: 2_000 });
+        else if (is.type.startsWith('select')) { if (other !== undefined) await f.selectOption(other, { timeout: 2_000 }); }
+        else if (is.type === 'number') await f.fill(String(Number(is.value) + (is.max !== '' && Number(is.value) + is.step > Number(is.max) ? -is.step : is.step)), { timeout: 2_000 });
+        else await f.fill(is.type === 'email' ? `a${is.value}` : `${is.value}2`, { timeout: 2_000 });
+      },
     };
   });
 }

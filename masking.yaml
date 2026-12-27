@@ -113,6 +113,11 @@ rules:
     why: "the same, for a token an engine holds"
 
   - table: engine_tokens
+    column: workflow
+    transform: nullify
+    why: "names a customer's repository, branch and commit. The token beside it is dead in a copy"
+
+  - table: engine_tokens
     column: prefix
     transform: string_fpe
     why: >-
@@ -285,6 +290,18 @@ rules:
     column: kind
     transform: preserve
     why: "test, load, insights, or up. A fixed vocabulary"
+  - table: runs
+    column: began_by
+    transform: nullify
+    why: "GitHub's numbers for a repository and a job, or the id of a token"
+  - table: runs
+    column: of_branch
+    transform: preserve
+    why: "the branch a run is of, matched by value against the channels of the copy"
+  - table: runs
+    column: of_project
+    transform: preserve
+    why: "the name of a project in its manifest, which its answers are kept by"
 
   - table: verdicts
     column: workflow
@@ -528,6 +545,54 @@ rules:
     column: backend
     transform: preserve
     why: "which store holds the bytes: a fixed vocabulary the application branches on"
+  - table: alert_channels
+    column: ciphertext
+    transform: hash_hex
+    satisfies_checks: true
+    why: "the sealed address a customer's alerts go to. Unreadable without the sealing key and not the customer's blob in a copy"
+  - table: alert_channels
+    column: nonce
+    transform: hash_hex
+    satisfies_checks: true
+    why: "the nonce the blob was sealed with, replaced beside the blob"
+  - table: alert_channels
+    column: host
+    transform: hash_hex
+    satisfies_checks: true
+    why: "names a customer's receiver"
+  - table: alert_channels
+    column: kind
+    transform: preserve
+    why: "how a result is sent. A fixed vocabulary the CHECK ties to the other columns"
+  - table: alert_channels
+    column: branch
+    transform: preserve
+    why: "the branch a channel follows, matched by value against the runs of the copy"
+  - table: alert_channels
+    column: last4
+    transform: preserve
+    why: "four characters a person recognizes an address by. The CHECK asks for four and they open nothing"
+  - table: alert_channels
+    column: key_version
+    transform: preserve
+    why: "the label of a sealing key. It names a key and holds none"
+  - table: alert_channels
+    column: fingerprint
+    transform: hash_hex
+    satisfies_checks: true
+    why: "a hash of the sealed address, replaced so that a copy cannot be lined up with production"
+  - table: alert_messages
+    column: body
+    transform: empty_json
+    why: "a message as it was sent, which names a customer's repository and workflows"
+  - table: alert_messages
+    column: state
+    transform: preserve
+    why: "where a message is in its life. A fixed vocabulary"
+  - table: alert_messages
+    column: last_error
+    transform: nullify
+    why: "it names the host of a customer receiver"
   - table: audit_stream_destinations
     column: url
     transform: url
@@ -543,6 +608,18 @@ rules:
     transform: hash_hex
     satisfies_checks: true
     why: "the nonce the blob was sealed with, replaced beside the blob"
+  - table: check_schedules
+    column: time_zone
+    transform: preserve
+    why: "the name of a time zone, which a timer is computed from"
+  - table: check_schedules
+    column: workflow_file
+    transform: preserve
+    why: "the name of a workflow file, antifailure.yml unless somebody chose another"
+  - table: check_schedules
+    column: workflows
+    transform: preserve
+    why: "names of workflows out of a manifest, matched by value against the runs of the copy"
   - table: feature_flags
     column: key
     transform: preserve
@@ -569,6 +646,22 @@ rules:
     column: state
     transform: preserve
     why: "where a command is in its life. A fixed vocabulary the CHECK ties to a timestamp"
+  - table: scheduled_check_runs
+    column: began_by
+    transform: nullify
+    why: "GitHub's numbers for a repository and a job"
+  - table: scheduled_check_runs
+    column: state
+    transform: preserve
+    why: "where a run is in its life. A fixed vocabulary"
+  - table: scheduled_check_runs
+    column: verdict
+    transform: preserve
+    why: "how a run came out. A fixed vocabulary"
+  - table: scheduled_check_runs
+    column: detail
+    transform: nullify
+    why: "why a run did not start, which names a customer repository"
   - table: sso_connections
     column: default_role
     transform: preserve
@@ -860,6 +953,86 @@ rules:
     why: >-
       a group name, which is a customer's own vocabulary rather than a person's.
       Not linked to the customer, because a group is not the organization
+
+  # The history of each check. A name comes from a manifest. A page chooses the
+  # words in a key, a place and a title, so none of those is copied.
+  - table: check_runs
+    column: project
+    transform: preserve
+    why: "the name in a manifest, and already the first part of environments.env_id"
+  - table: check_runs
+    column: env_id
+    transform: preserve
+    why: "matches environments.env_id, and the join leads from a check to its run"
+  - table: check_runs
+    column: branch
+    transform: preserve
+    why: "a branch name, kept as environments.branch is"
+  - table: check_runs
+    column: base_branch
+    transform: preserve
+    why: "the branch a pull request merges into, kept as environments.branch is"
+  - table: check_runs
+    column: commit_sha
+    transform: preserve
+    why: "a commit, which finds the pull request the run was for"
+  - table: check_runs
+    column: trigger
+    transform: preserve
+    why: "what started the run: push, schedule, local. A CI system's own word"
+  - table: check_runs
+    column: began_by
+    transform: hash_hex
+    why: "GitHub's numbers for a repository and a job, or the id of a token. Hashed, so one writer stays one"
+  - table: check_runs
+    column: state
+    transform: preserve
+    why: "how the run ended. A fixed vocabulary the application branches on"
+  - table: check_runs
+    column: reason
+    transform: nullify
+    satisfies_checks: true
+    why: "why a run was cut short. Nullable, and the CHECK allows null"
+  - table: check_runs
+    column: looked
+    transform: preserve
+    why: "the parts of a run and the paths of pages with their identifiers taken out"
+  - table: check_results
+    column: key
+    transform: hash_hex
+    why: "holds the words on a button. Hashed, so one check keeps one name in every run"
+  - table: check_results
+    column: kind
+    transform: preserve
+    why: "workflow, invariant, check or finding. A fixed vocabulary"
+  - table: check_results
+    column: name
+    transform: preserve
+    why: "a name in a manifest or the name of a rule"
+  - table: check_results
+    column: place
+    transform: free_text
+    why: "can hold the words on a button of the customer's application"
+  - table: check_results
+    column: title
+    transform: free_text
+    why: "a sentence that can quote the customer's application"
+  - table: check_results
+    column: result
+    transform: preserve
+    why: "pass, fail, warn, flaky or none. A fixed vocabulary"
+  - table: check_results
+    column: reason
+    transform: nullify
+    why: "why a check has no answer, which can quote an error"
+  - table: check_results
+    column: new_scope
+    transform: preserve
+    why: "one entry of check_runs.looked, and compared with it"
+  - table: check_results
+    column: gone_scope
+    transform: preserve
+    why: "one entry of check_runs.looked, and compared with it"
 
   # Left to the default on purpose, and listed here so that the omission is
   # visible rather than accidental:

@@ -2,6 +2,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { chromium, type Browser } from 'playwright';
+import { limitCalls } from '../src/ui/limit.ts';
 import { Watch } from '../src/ui/watch.ts';
 import { diffMaps, mapFlows, template, type FlowMap } from '../src/ui/map.ts';
 
@@ -30,7 +31,7 @@ const map = async (site: (p: string) => string | undefined): Promise<FlowMap> =>
   const { url, server } = await serve(site); servers.push(server);
   return mapFlows({
     starts: [`${url}/`], seed: 's', routes: ['/', '/orders', '/orders/[id]', '/checkout', '/team', '/admin/audit'],
-    open: async () => { const c = await browser.newContext(); const pw = await c.newPage(); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() }; },
+    open: async () => { const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); return { pw, watch: await Watch.attach(c, pw), close: () => c.close() }; },
   });
 };
 before(async () => { browser = await chromium.launch(); });
@@ -56,5 +57,5 @@ test('the map stands in every place, and says which it did not', async () => {
 });
 
 test('which parts of an address name a record', () => {
-  for (const [url, want] of [['http://x/orders/17?a=1', '/orders/:id'], ['/u/3f2504e0-4f89-11d3-9a0c-0305e82c3301/edit', '/u/:id/edit'], ['/c/cus_9s6XKzkNRiz8i3', '/c/:id'], ['/blog/what-changed-in-2026', '/blog/what-changed-in-2026'], ['/', '/']] as const) assert.equal(template(url), want);
+  for (const [url, want] of [['http://x/orders/17?a=1', '/orders/:id'],['/account_settings', '/account_settings'], ['/password_resets/new', '/password_resets/new'], ['/user_profile', '/user_profile'], ['/Payment_Methods', '/Payment_Methods'], ['/c/cus_NffrFeUfNV2Hib', '/c/:id'], ['/c/usr_01h9x8', '/c/:id'], ['/c/acct_kLmNoPqR', '/c/:id'], ['/u/3f2504e0-4f89-11d3-9a0c-0305e82c3301/edit', '/u/:id/edit'], ['/c/cus_9s6XKzkNRiz8i3', '/c/:id'], ['/blog/what-changed-in-2026', '/blog/what-changed-in-2026'], ['/', '/']] as const) assert.equal(template(url), want);
 });

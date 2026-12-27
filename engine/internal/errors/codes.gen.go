@@ -272,11 +272,17 @@ const (
 	AFDET005 Code = "AF-DET-005"
 	// --answer {id}=... does not match any question about this repository.
 	AFDET006 Code = "AF-DET-006"
+	// {path} is a link, or not a normal file or folder, so nothing was
+	// written through it.
+	AFDET007 Code = "AF-DET-007"
 	// The changed files between {base} and {head} could not be read:
 	// {detail}
 	AFDET010 Code = "AF-DET-010"
 	// The diff at {path} could not be read: {detail}
 	AFDET011 Code = "AF-DET-011"
+	// The changed files could not be read: {dir} is not inside a Git
+	// repository.
+	AFDET012 Code = "AF-DET-012"
 
 	// Dynamic security checks
 	// The security check {rule} found a vulnerability in your app and
@@ -1304,7 +1310,7 @@ var catalog = map[Code]Entry{
 		Code:      AFDB031,
 		Area:      "DB",
 		Message:   "The migration check {rule} fails this project's policy: {detail}",
-		NextStep:  "The report above names the table and the statement. Fix the migration, or set the rule to 'warn' in the policy block of antifailure.yaml.",
+		NextStep:  "Review the finding in the report and fix the migration before you merge.",
 		Docs:      "concepts/verdicts",
 		Retryable: false,
 		ExitCode:  ExitTestFailure,
@@ -1534,11 +1540,20 @@ var catalog = map[Code]Entry{
 		Retryable: false,
 		ExitCode:  ExitUsage,
 	},
+	AFDET007: {
+		Code:      AFDET007,
+		Area:      "DET",
+		Message:   "{path} is a link, or not a normal file or folder, so nothing was written through it.",
+		NextStep:  "Replace {path} with a normal file or folder inside the checkout, then run the command again.",
+		Docs:      "concepts/detection",
+		Retryable: false,
+		ExitCode:  ExitConfiguration,
+	},
 	AFDET010: {
 		Code:      AFDET010,
 		Area:      "DET",
 		Message:   "The changed files between {base} and {head} could not be read: {detail}",
-		NextStep:  "Fetch the base branch, then run 'af change' again. In a GitHub Actions job, set 'fetch-depth: 0' on the checkout step.",
+		NextStep:  "Pass the branch this change is going into with 'af change --base <branch>'. In a GitHub Actions job, fetch that branch first by setting 'fetch-depth: 0' on the checkout step.",
 		Docs:      "concepts/change-analysis",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -1548,6 +1563,15 @@ var catalog = map[Code]Entry{
 		Area:      "DET",
 		Message:   "The diff at {path} could not be read: {detail}",
 		NextStep:  "Create the file with 'git diff --unified=0 base...head'. Only git's unified diff format is supported.",
+		Docs:      "concepts/change-analysis",
+		Retryable: false,
+		ExitCode:  ExitConfiguration,
+	},
+	AFDET012: {
+		Code:      AFDET012,
+		Area:      "DET",
+		Message:   "The changed files could not be read: {dir} is not inside a Git repository.",
+		NextStep:  "Run 'af change' from inside the repository's checkout, or pass a diff you already have with 'af change --diff <file>'.",
 		Docs:      "concepts/change-analysis",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,

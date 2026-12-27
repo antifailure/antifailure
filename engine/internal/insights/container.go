@@ -94,7 +94,7 @@ func (a *ContainerApplier) Environment(url secrets.Value) []string {
 	for k, v := range a.Env {
 		vars[k] = v.Reveal()
 	}
-	vars[variable] = url.Reveal()
+	vars[variable] = url.ServiceDatabaseURL().Reveal()
 
 	keys := make([]string, 0, len(vars))
 	for k := range vars {

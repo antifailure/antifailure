@@ -87,6 +87,9 @@ func cacheKey(s Spec, files []inputFile, digest string, env []envFingerprint) st
 	writeField(h, s.Service)
 	writeField(h, strconv.Itoa(s.ExpectExit))
 	writeField(h, digest)
+	if s.Image != "" {
+		writeField(h, "image:"+s.Image)
+	}
 	writeCount(h, len(files))
 	for _, f := range files {
 		writeField(h, f.rel)
@@ -715,6 +718,11 @@ func (r *Runner) cacheOn() bool {
 // none, so it returns empty and true. ok is false when a service check's digest
 // cannot be read, and the caller runs the check without the cache.
 func (r *Runner) keyDigest(ctx context.Context, s Spec) (string, bool) {
+	// An image check depends on a live database and an install in a fresh
+	// volume. A tag and the files on disk cannot identify either one.
+	if s.Image != "" {
+		return "", false
+	}
 	if s.Service == "" {
 		return "", true
 	}

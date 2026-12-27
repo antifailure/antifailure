@@ -612,6 +612,19 @@ func (v *validator) database(m *schema.Manifest) {
 			"The database declares both a source and a seed command.",
 			"A golden is built either from production or from a seed, not both. Remove one.")
 	}
+	if d.Provider == schema.DBPgURL {
+		admin := d.APIKeyEnv
+		if admin == "" {
+			admin = pgurl.DefaultVariable
+		}
+		for i, svc := range m.Services {
+			for j, e := range svc.Env {
+				if strings.EqualFold(e.StoredName(svc.Name), admin) {
+					v.add(fmt.Sprintf("services[%d].env[%d]", i, j), "A service requests the pgurl admin login.", "Remove this variable. The service receives its own database login.")
+				}
+			}
+		}
+	}
 	if d.Provider == schema.DBPgURL && d.Project != "" {
 		// Refused rather than ignored, which is the rule this repository
 		// learned from replicas, resources.cpu and resources.memory: a field
@@ -1929,6 +1942,23 @@ func (v *validator) checks(m *schema.Manifest) {
 				v.add(base+".service",
 					fmt.Sprintf("Check %q runs in service %q, which is a cron and has no container to run anything in.", c.Name, c.Service),
 					"Name a web or worker service, or leave service out and the check runs on the host.")
+			}
+		}
+
+		if c.Image != "" {
+			switch {
+			case c.Service != "":
+				v.add(base+".image",
+					fmt.Sprintf("Check %q names both an image and a service.", c.Name),
+					"A check runs in one place. Keep image to run it in a container of its own, or service to run it in the service's.")
+			case len(c.Env) > 0:
+				v.add(base+".image",
+					fmt.Sprintf("Check %q names an image and asks for environment variables.", c.Name),
+					"A check with an image is given no variable of the machine it runs on. Remove env, or set the value in the project's own test configuration.")
+			case len(m.Services) == 0:
+				v.add(base+".image",
+					fmt.Sprintf("Check %q names an image, and the manifest has no service.", c.Name),
+					"A check with an image runs beside the environment. Remove image, and the check runs on the machine itself.")
 			}
 		}
 

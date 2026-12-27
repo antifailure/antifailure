@@ -223,24 +223,29 @@ type GoAnalyzer struct{}
 // Name identifies the analyzer.
 func (*GoAnalyzer) Name() string { return "go" }
 
-var goPortRe = regexp.MustCompile(`(?:ListenAndServe|Listen)\s*\(\s*["'` + "`" + `]:(\d{2,5})`)
-
-// Analyze reports Go services, one per main package under cmd or at the root.
+// Analyze reports Go services, one per main package.
+//
+// Every main package used to be a web service, so a repository with fifty
+// command line tools was drafted with fifty web services, fifty guessed ports
+// and fifty questions. A program is now said to listen only when its own code,
+// or a package of this repository that it imports, starts a server. One that
+// does not is still reported, marked as not listening, and the merge decides:
+// it is left out and named when the repository has another service.
 func (a *GoAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) {
 	var out []Finding
+	src := newGoSource(r)
 	for _, mod := range r.Glob("go.mod") {
 		dir := dirOf(mod)
-		body, _ := r.ReadString(mod)
-		modulePath := goModulePath(body)
-
-		mains := goMainPackages(r, dir)
-		if len(mains) == 0 {
-			continue
-		}
-		for _, mainDir := range mains {
+		modulePath := src.modules[dir]
+		for _, mainDir := range src.mains(dir) {
 			name := sanitizeServiceName(baseNameFor(mainDir, r))
 			if name == "" || name == path.Base(dir) {
 				name = sanitizeServiceName(path.Base(modulePath))
+			}
+			listens, port := src.server(mainDir)
+			service := map[string]string{"dir": mainDir, "framework": "go"}
+			if !listens {
+				service["listens"] = "no"
 			}
 			out = append(out,
 				Finding{Kind: KindFramework, Subject: name, Value: "go",
@@ -248,13 +253,13 @@ func (a *GoAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) {
 					Detail: fmt.Sprintf("%s declares module %s.", mod, modulePath),
 					Extra:  map[string]string{"dir": mainDir}},
 				Finding{Kind: KindService, Subject: name, Value: "web",
-					Confidence: Medium, Evidence: mod,
-					Extra: map[string]string{"dir": mainDir, "framework": "go"}},
+					Confidence: Medium, Evidence: mod, Extra: service},
 				Finding{Kind: KindCommand, Subject: name,
 					Value:      "./" + path.Base(mainDir),
-					Confidence: Medium, Evidence: mod},
+					Confidence: Medium, Evidence: mod,
+					Extra: map[string]string{"dir": mainDir}},
 			)
-			if port := goListenPort(r, mainDir); port != 0 {
+			if port != 0 {
 				out = append(out, Finding{
 					Kind: KindPort, Subject: name, Value: strconv.Itoa(port),
 					Confidence: High, Evidence: mainDir,
@@ -273,49 +278,6 @@ func goModulePath(body string) string {
 		}
 	}
 	return ""
-}
-
-// goMainPackages finds directories declaring package main, preferring cmd
-// subdirectories, which is where a Go project puts its binaries.
-func goMainPackages(r *Repo, modDir string) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, p := range r.WithExtension(".go") {
-		if modDir != "" && !strings.HasPrefix(p, modDir+"/") && dirOf(p) != modDir {
-			continue
-		}
-		if strings.HasSuffix(p, "_test.go") {
-			continue
-		}
-		body, ok := r.ReadString(p)
-		if !ok || !regexp.MustCompile(`(?m)^package\s+main\s*$`).MatchString(body) {
-			continue
-		}
-		d := dirOf(p)
-		if !seen[d] {
-			seen[d] = true
-			out = append(out, d)
-		}
-	}
-	return out
-}
-
-func goListenPort(r *Repo, dir string) int {
-	for _, p := range r.WithExtension(".go") {
-		if dirOf(p) != dir && !strings.HasPrefix(p, dir+"/") {
-			continue
-		}
-		body, ok := r.ReadString(p)
-		if !ok {
-			continue
-		}
-		if m := goPortRe.FindStringSubmatch(body); m != nil {
-			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 && n < 65536 {
-				return n
-			}
-		}
-	}
-	return 0
 }
 
 // RubyAnalyzer recognises Rails applications and Sidekiq workers.

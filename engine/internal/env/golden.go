@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/antifailure/antifailure/engine/internal/db/pgcopy"
+	"github.com/antifailure/antifailure/engine/internal/db/pgurl"
 	supabasedb "github.com/antifailure/antifailure/engine/internal/db/supabase"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/events"
@@ -108,6 +110,19 @@ func (o *Orchestrator) MaskingKey(ctx context.Context, s *session) (*masking.Key
 // refused. Before this guard existed, verifyDatabase on an orchestrator with
 // no manifest was a nil dereference.
 func (o *Orchestrator) rules() (*masking.RuleSet, string, error) {
+	declared, err := o.declaredRules()
+	if err != nil {
+		return nil, "", err
+	}
+	rs, err := masking.NewRuleSet(declared)
+	if err != nil {
+		return nil, "", aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
+	}
+	return o.withProviderFacts(rs), rulesHash(declared), nil
+}
+
+// declaredRules reads the rules the project wrote, and none when it wrote none.
+func (o *Orchestrator) declaredRules() ([]masking.Rule, error) {
 	var declared []masking.Rule
 	if o.opts.Manifest != nil && o.opts.Manifest.Database != nil &&
 		o.opts.Manifest.Database.MaskingRules != "" {
@@ -122,23 +137,19 @@ func (o *Orchestrator) rules() (*masking.RuleSet, string, error) {
 			// parse is.
 			body = nil
 		case err != nil:
-			return nil, "", aferrors.Wrap(err, aferrors.AFMSK010,
+			return nil, aferrors.Wrap(err, aferrors.AFMSK010,
 				"detail", "reading the masking rules at "+o.opts.Manifest.Database.MaskingRules)
 		}
 		var file struct {
 			Rules []masking.Rule `yaml:"rules" json:"rules"`
 		}
 		if err := yaml.Unmarshal(body, &file); body != nil && err != nil {
-			return nil, "", aferrors.Wrap(err, aferrors.AFMSK010,
+			return nil, aferrors.Wrap(err, aferrors.AFMSK010,
 				"detail", "the masking rules at "+o.opts.Manifest.Database.MaskingRules+" are not valid: "+err.Error())
 		}
 		declared = file.Rules
 	}
-	rs, err := masking.NewRuleSet(declared)
-	if err != nil {
-		return nil, "", aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
-	}
-	return o.withProviderFacts(rs), rulesHash(declared), nil
+	return declared, nil
 }
 
 // withProviderFacts tells a rule set what the database provider says about the
@@ -164,6 +175,25 @@ func rulesHash(rules []masking.Rule) string {
 	body, err := json.Marshal(sorted)
 	if err != nil {
 		return "unknown"
+	}
+	// What the built in decisions do to a column no rule names is part of what a
+	// golden was masked with, so their version is part of its identity.
+	sum := sha256.Sum256(append(body, "\ndefaults "+strconv.Itoa(masking.DefaultsVersion)...))
+	return hex.EncodeToString(sum[:8])
+}
+
+// legacyRulesHash is what the same rules hashed to before DefaultsVersion was
+// part of it. It is only ever used to recognise a golden made then, which holds
+// text as production had it, and to say so.
+func legacyRulesHash(rules []masking.Rule) string {
+	sorted := append([]masking.Rule(nil), rules...)
+	sort.Slice(sorted, func(i, j int) bool {
+		return sorted[i].Table+sorted[i].Column+sorted[i].Transform <
+			sorted[j].Table+sorted[j].Column+sorted[j].Transform
+	})
+	body, err := json.Marshal(sorted)
+	if err != nil {
+		return ""
 	}
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:8])
@@ -935,17 +965,19 @@ func (o *Orchestrator) maskDatabase(
 		events.F("rows", res.Rows), events.F("tables", res.Tables),
 		events.F("percent", 100))
 
-	// Analysed again, because masking just rewrote most of the columns the copy
-	// had statistics for. A golden published without this is one every branch
-	// inherits a blind planner from, and `af insights` then compares two
-	// sequential scans and reports no regression however bad the change was.
-	if err := pgcopy.Analyze(ctx, url); err != nil {
-		// Not fatal. A golden with stale statistics is worse than one with
-		// fresh ones and far better than no golden, and the failure is worth
-		// saying out loud rather than stopping a refresh for.
-		o.progress("could not refresh planner statistics: " + err.Error())
-	}
+	o.tellLeftovers(res.Left)
 	return res.Rows, res.Tables, nil
+}
+
+// tellLeftovers says what was cleaned outside the tables, because a file that
+// is empty or a table that is gone is something a person will look for.
+func (o *Orchestrator) tellLeftovers(left masking.Leftovers) {
+	if left.LargeObjects > 0 {
+		o.progress(fmt.Sprintf("emptied %d large objects, because no rule can say what is in them", left.LargeObjects))
+	}
+	if len(left.Removed) > 0 {
+		o.progress("removed, because the copy could reach another server through it: " + strings.Join(left.Removed, ", "))
+	}
 }
 
 // verifyDatabase reads a database back and signs what it found.
@@ -1093,6 +1125,9 @@ type PlanResult struct {
 	// print. A plan is about a schema, and which schema is not obvious when
 	// there are two it could have been.
 	Source string
+	// Definitions names the parts of the schema that hold what looks like real
+	// data. Masking changes rows and leaves them as they are.
+	Definitions []string
 }
 
 // MaskPlan reads a database and reports what masking would do to it.
@@ -1129,12 +1164,60 @@ func (o *Orchestrator) MaskPlan(ctx context.Context) (*PlanResult, error) {
 	if err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
 	}
+	// Not a reason to withhold a plan, and never passed over: a list that could not
+	// be made says so.
+	definitions, err := verify.Definitions(ctx, conn)
+	if err != nil {
+		definitions = []string{"the definitions could not be read, so nothing looked for real data in them"}
+	}
 	return &PlanResult{
+		Definitions: definitions,
 		// Deferred keys on: the plan the person reads is the plan MaskApply runs.
 		Plan:      masking.BuildPlan(tables, rules.WithDeferredKeys().Probing(masking.NewPostgresProber(conn)).Assign(tables), hash),
 		RulesHash: hash,
 		Source:    source,
 	}, nil
+}
+
+// maskedNoteColumns is how many columns the note names before it counts the rest.
+const maskedNoteColumns = 12
+
+// MaskedByDefaultNote names the columns of this environment's database whose
+// text was replaced only because no rule names them, for a report about an
+// application that did not work. It is empty when there are none, or when the
+// database cannot be read: a guess about the cause is worse than no guess.
+//
+// Names only. A replaced value is made up, and it is still nobody's business.
+func (o *Orchestrator) MaskedByDefaultNote(ctx context.Context) string {
+	conn, closeConn, err := o.connectBranch(ctx)
+	if err != nil {
+		return ""
+	}
+	defer closeConn()
+	rules, hash, err := o.rules()
+	if err != nil {
+		return ""
+	}
+	tables, err := masking.ReadCatalog(ctx, conn)
+	if err != nil {
+		return ""
+	}
+	plan := masking.BuildPlan(tables, rules.WithDeferredKeys().Probing(masking.NewPostgresProber(conn)).Assign(tables), hash)
+	return maskedByDefaultNote(plan.ReplacedByDefault())
+}
+
+func maskedByDefaultNote(columns []string) string {
+	if len(columns) == 0 {
+		return ""
+	}
+	named, more := columns, ""
+	if len(named) > maskedNoteColumns {
+		named = named[:maskedNoteColumns]
+		more = fmt.Sprintf(" and %d more ('af mask plan' lists all)", len(columns)-maskedNoteColumns)
+	}
+	return fmt.Sprintf("masking replaced %d columns that no rule names, and an application that needs a real value in one of them fails for that reason and not because of the change: %s%s. "+
+		"Keep one that holds nothing about a person with 'af mask decide %s preserve --why \"...\"'",
+		len(columns), strings.Join(named, ", "), more, columns[0])
 }
 
 // DraftResult is what MaskDraft read, for the command that writes it down.
@@ -1287,8 +1370,12 @@ func (o *Orchestrator) MaskApply(ctx context.Context) (masking.Result, error) {
 	}
 	res, err := exec.Apply(ctx, conn, plan)
 	var interrupted *masking.InterruptedError
-	if aferrors.As(err, &interrupted) {
+	var masked *masking.AfterRewriteError
+	if aferrors.As(err, &interrupted) || aferrors.As(err, &masked) {
 		return res, applyFailure(err)
+	}
+	if err == nil {
+		o.tellLeftovers(res.Left)
 	}
 	return res, err
 }
@@ -1318,11 +1405,21 @@ func maskingFailure(err error, advice string) error {
 // interrupted af mask apply say to do next.
 const (
 	interruptedRefresh = "The golden candidate is discarded, and running the refresh again starts from a fresh copy of the source"
+	failedAfterApply   = "Every table of this branch is already masked: recreate it before masking again, with 'af down' and then 'af up', because masking a value that is already masked changes it"
 	interruptedApply   = "This branch is now partly masked: recreate it before masking again, with 'af down' and then 'af up', because masking a value that is already masked changes it"
 )
 
 // applyFailure codes an error out of the executor for af mask apply.
-func applyFailure(err error) error { return maskingFailure(err, interruptedApply) }
+//
+// A run that failed after its last table left a branch that is masked, so its
+// error says that as well: the remedy in it is for the next branch.
+func applyFailure(err error) error {
+	var masked *masking.AfterRewriteError
+	if aferrors.As(err, &masked) {
+		return aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error()+". "+failedAfterApply)
+	}
+	return maskingFailure(err, interruptedApply)
+}
 
 // MaskVerify reads the environment's branch back and reports what still looks
 // real.
@@ -1333,14 +1430,19 @@ func (o *Orchestrator) MaskVerify(ctx context.Context) (verify.Report, error) {
 	}
 	defer closeConn()
 
+	return o.scanCopy(ctx, conn)
+}
+
+func (o *Orchestrator) scanCopy(ctx context.Context, conn *pgx.Conn) (verify.Report, error) {
 	unruled, err := o.unruledColumns(ctx, conn)
 	if err != nil {
 		return verify.Report{}, err
 	}
-	return verify.Scan(ctx, conn, verify.Options{
-		Now:     func() time.Time { return o.opts.Clock.Now() },
-		Unruled: unruled,
-	})
+	opts := verify.Options{Now: o.opts.Clock.Now, Unruled: unruled}
+	if db := o.opts.Manifest.Database; db != nil && db.Provider == schema.DBPgURL {
+		return pgurl.ScanCopy(ctx, conn, opts)
+	}
+	return verify.Scan(ctx, conn, opts)
 }
 
 // connectBranch opens a reading session and a connection to this
@@ -1376,6 +1478,14 @@ func connectSession(ctx context.Context, o *Orchestrator, s *session) (*pgx.Conn
 	conn, err := pgx.Connect(ctx, url.Reveal())
 	if err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFDB004, "env", o.envID)
+	}
+	// A diagnostic read must fail if it would silently see only some rows.
+	// This setting does not bypass a policy or change the service login.
+	if s.dbProv.Name() == "pgurl" {
+		if _, err := conn.Exec(ctx, "SET row_security = off"); err != nil {
+			_ = conn.Close(context.WithoutCancel(ctx))
+			return nil, err
+		}
 	}
 	return conn, nil
 }
@@ -1651,6 +1761,9 @@ func (o *Orchestrator) VerifyGolden(ctx context.Context, version string) (verify
 	defer s.close()
 
 	verifyEnv := o.envID + "-verify"
+	if s.dbProv.Name() == "pgurl" {
+		verifyEnv = "verify/" + rand.Text()
+	}
 	branch, _, err := o.guardedBranch(ctx, s, version, verifyEnv, false, nil)
 	if err != nil {
 		return verify.Report{}, err
@@ -1681,14 +1794,7 @@ func (o *Orchestrator) VerifyGolden(ctx context.Context, version string) (verify
 	}
 	defer func() { _ = conn.Close(context.Background()) }()
 
-	unruled, err := o.unruledColumns(ctx, conn)
-	if err != nil {
-		return verify.Report{}, err
-	}
-	return verify.Scan(ctx, conn, verify.Options{
-		Now:     func() time.Time { return o.opts.Clock.Now() },
-		Unruled: unruled,
-	})
+	return o.scanCopy(ctx, conn)
 }
 
 // platformRulesAfterCopy decides which platform tables the rules may leave

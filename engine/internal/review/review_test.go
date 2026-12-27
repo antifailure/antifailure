@@ -115,6 +115,8 @@ func TestReview_EmptyReviewIsNoFindingAndNoError(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, res.Findings, "an empty array is the model looking and finding nothing")
 	require.Empty(t, res.Notes, "an empty review is not a note; it is the common clean outcome")
+	require.True(t, res.Answered, "the model was asked and its answer was read, so this is a clean bill")
+	require.False(t, res.Incomplete)
 }
 
 func TestReview_AChangeWithNoAddedLinesMakesNoModelCall(t *testing.T) {
@@ -127,6 +129,8 @@ func TestReview_AChangeWithNoAddedLinesMakesNoModelCall(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, client.called, "with nothing to review the model is never called, so nothing is spent")
 	require.Empty(t, res.Findings)
+	require.False(t, res.Answered, "a model that was never asked did not review anything")
+	require.False(t, res.Incomplete, "nothing was attempted, so nothing failed")
 }
 
 func TestReview_AModelErrorIsReturnedNotSwallowed(t *testing.T) {
@@ -137,6 +141,8 @@ func TestReview_AModelErrorIsReturnedNotSwallowed(t *testing.T) {
 		report.LevelWarn, DefaultCaps)
 	require.Error(t, err, "a call that failed is an error the collector turns into a note, never a clean pass")
 	require.Empty(t, res.Findings)
+	require.True(t, res.Incomplete, "a failed call is a review that did not finish")
+	require.False(t, res.Answered, "a failed call never answered")
 }
 
 func TestReview_AnUnreadableResponseIsANoteNotAFinding(t *testing.T) {
@@ -149,6 +155,8 @@ func TestReview_AnUnreadableResponseIsANoteNotAFinding(t *testing.T) {
 	require.Empty(t, res.Findings, "nothing readable came back, so no finding is invented")
 	require.Len(t, res.Notes, 1)
 	require.Contains(t, res.Notes[0], "not the expected JSON")
+	require.True(t, res.Incomplete, "an unreadable answer is a review that did not finish")
+	require.False(t, res.Answered, "an unreadable answer is not a clean bill")
 }
 
 func TestReview_OneMalformedEntryDoesNotBlankTheRest(t *testing.T) {
@@ -356,6 +364,9 @@ func TestProviderClient_ANon2xxIsAnErrorAndNeverEchoesTheKey(t *testing.T) {
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), key, "the key must never reach an error a person reads")
 	require.Contains(t, err.Error(), "401")
+	var status *StatusError
+	require.ErrorAs(t, err, &status, "a non-2xx is typed, so a caller can name the status without the provider's text")
+	require.Equal(t, http.StatusUnauthorized, status.Status)
 }
 
 func TestProviderClient_A200ThatIsNotACompletionIsUnreadable(t *testing.T) {
@@ -436,7 +447,7 @@ func TestReview_TooLargeFileFallsBackToWindowedContextAtTheBoundary(t *testing.T
 	require.NotContains(t, windowed.gotUser, "line 1\n", "a line outside the window is not shown")
 	require.Contains(t, windowed.gotUser, "...", "a gap marker stands where lines were left out")
 	require.Len(t, res.Notes, 1)
-	require.Contains(t, res.Notes[0], "too large to show the reviewer in full")
+	require.Equal(t, readAround(2, "big.go"), res.Notes[0])
 }
 
 // TestReview_TheTotalBudgetReviewsHighestSignalAndNotesTheRest proves the total
@@ -496,6 +507,43 @@ func TestReview_AFindingOnAContextLineIsDropped(t *testing.T) {
 	require.Equal(t, "a real defect on an added line", res.Findings[0].Title)
 }
 
+// Every finding the model returned can be dropped, and that answer must not
+// read like a model that found nothing. The result says how many were left
+// out and why, in counts, never in the dropped entries' own words.
+func TestReview_FindingsThatWereAllDroppedAreNotedNotSilent(t *testing.T) {
+	t.Parallel()
+	content := "one\ntwo\nthree\nfour\nfive\n"
+	reader := fakeFileReader{content: map[string]string{"a.go": content}}
+	client := &fakeClient{reply: `[
+		{"category":"correctness","file":"a.go","line":2,"title":"secret-looking words on a context line"},
+		{"category":"correctness","file":"a.go","line":3,"title":"another on a context line"},
+		{"category":"correctness","file":"never-sent.go","line":1,"title":"a file it was not shown"},
+		{"category":"correctness","file":"","title":"no file at all"}
+	]`}
+
+	res, err := Review(context.Background(), client, reader,
+		[]change.File{codeFile("a.go", change.AddedLine{N: 5, Text: "five"})},
+		report.LevelWarn, DefaultCaps)
+	require.NoError(t, err)
+	require.Empty(t, res.Findings)
+	require.True(t, res.Answered)
+	require.Contains(t, res.Notes,
+		"the code reviewer's model returned findings that were left out: 1 named no file or title; "+
+			"1 named a file it was not shown; 2 sat on a line the change did not add")
+	for _, n := range res.Notes {
+		require.NotContains(t, n, "secret-looking", "a dropped entry's words reached a note")
+	}
+
+	clean := &fakeClient{reply: `[]`}
+	res, err = Review(context.Background(), clean, reader,
+		[]change.File{codeFile("a.go", change.AddedLine{N: 5, Text: "five"})},
+		report.LevelWarn, DefaultCaps)
+	require.NoError(t, err)
+	for _, n := range res.Notes {
+		require.NotContains(t, n, "left out", "an empty answer has nothing left out")
+	}
+}
+
 // TestReview_ContentThatCannotBeReadFallsBackToAddedLinesWithANote proves a file
 // whose context the reader cannot produce is reviewed on its added lines rather
 // than dropped, and the narrower review is noted, never silent.
@@ -535,4 +583,114 @@ func TestReview_AReadErrorFallsBackToAddedLinesWithANamedNote(t *testing.T) {
 	require.Len(t, res.Findings, 1)
 	require.Len(t, res.Notes, 1)
 	require.Contains(t, res.Notes[0], "git object missing", "the read error is named in the note")
+}
+
+func readAround(window int, files string) string {
+	return fmt.Sprintf("read by the code review with the %d lines around each added line, because the file is large: %s", window, files)
+}
+
+const notAllShown = "the code reviewer was not shown every line that the change adds to "
+
+// numbered is a file of n lines, each saying which one it is.
+func numbered(n int) string {
+	var b strings.Builder
+	for i := 1; i <= n; i++ {
+		fmt.Fprintf(&b, "line %d\n", i)
+	}
+	return b.String()
+}
+
+func addedAt(numbers ...int) []change.AddedLine {
+	var out []change.AddedLine
+	for _, n := range numbers {
+		out = append(out, change.AddedLine{N: n, Text: fmt.Sprintf("line %d", n)})
+	}
+	return out
+}
+
+func upTo(n int) []int {
+	out := make([]int, n)
+	for i := range out {
+		out[i] = i + 1
+	}
+	return out
+}
+
+// A large file is shown around its added lines. That holds nothing back when the
+// model got every one of them, and it does when it did not.
+func TestReview_ALargeFileIsReadWhenEveryAddedLineWasShown(t *testing.T) {
+	t.Parallel()
+	small := Caps{MaxFileBytes: 100, ContextWindow: 2}
+	with := func(edit func(*Caps)) Caps { c := small; edit(&c); return c }
+	cut := codeFile("big.go", addedAt(50)...)
+	cut.LinesTruncated = true
+	short := codeFile("short.go", change.AddedLine{N: 1, Text: "x"})
+	for name, tc := range map[string]struct {
+		files   []change.File
+		content string
+		caps    Caps
+		want    string
+	}{
+		"one line":                {[]change.File{codeFile("big.go", addedAt(50)...)}, numbered(100), small, readAround(2, "big.go")},
+		"two hunks":               {[]change.File{codeFile("big.go", addedAt(3, 98)...)}, numbered(100), small, readAround(2, "big.go")},
+		"the ends of the file":    {[]change.File{codeFile("big.go", addedAt(1, 100)...)}, numbered(100), small, readAround(2, "big.go")},
+		"a new file":              {[]change.File{codeFile("big.go", addedAt(upTo(100)...)...)}, numbered(100), small, readAround(2, "big.go")},
+		"lines that Windows ends": {[]change.File{codeFile("big.go", addedAt(50)...)}, strings.ReplaceAll(numbered(100), "\n", "\r\n"), small, readAround(2, "big.go")},
+		"two files in one line":   {[]change.File{codeFile("a.go", addedAt(50)...), codeFile("big.go", addedAt(50)...)}, numbered(100), small, readAround(2, "a.go, big.go")},
+
+		"the second hunk falls away": {[]change.File{codeFile("big.go", addedAt(3, 98)...)}, numbered(60), small, notAllShown + "big.go"},
+		"the text is another one":    {[]change.File{codeFile("big.go", change.AddedLine{N: 50, Text: "x"})}, numbered(100), small, notAllShown + "big.go"},
+		"the list of lines was cut":  {[]change.File{cut}, numbered(100), small, notAllShown + "big.go"},
+		"a small file too":           {[]change.File{codeFile("big.go", addedAt(3, 9)...)}, numbered(5), small, notAllShown + "big.go"},
+		"too many lines":             {[]change.File{short, codeFile("big.go", addedAt(1, 2, 3)...)}, "x\n", with(func(c *Caps) { c.MaxLines = 2 }), "is not a clean bill. Not reviewed: big.go"},
+		"one line too long":          {[]change.File{short, codeFile("big.go", change.AddedLine{N: 1, Text: strings.Repeat("x", 90)})}, "x\n", with(func(c *Caps) { c.MaxBytes = 80 }), "is not a clean bill. Not reviewed: big.go"},
+		"too many files":             {[]change.File{short, codeFile("big.go", addedAt(1)...), codeFile("a.go", addedAt(1, 2)...)}, "line 1\nline 2\n", with(func(c *Caps) { c.MaxFiles = 1 }), "is not a clean bill. Not reviewed: big.go, short.go"},
+		"no room around them":        {[]change.File{codeFile("a.go", addedAt(1, 2)...), codeFile("big.go", addedAt(50)...), codeFile("c.go", addedAt(1)...)}, numbered(100), with(func(c *Caps) { c.MaxContextBytes = 60 }), "is not a clean bill. Not sent: big.go, c.go"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			content := map[string]string{}
+			for _, f := range tc.files {
+				content[f.Path] = tc.content
+			}
+			res, err := Review(context.Background(), &fakeClient{reply: "[]"}, fakeFileReader{content: content}, tc.files, report.LevelWarn, tc.caps)
+			require.NoError(t, err)
+			require.Contains(t, strings.Join(res.Notes, "\n"), tc.want)
+			if strings.HasPrefix(tc.want, "read by") {
+				require.Equal(t, []string{tc.want}, res.Notes)
+			} else {
+				require.NotContains(t, strings.Join(res.Notes, "\n"), "read by the code review with the 2 lines around each added line, because the file is large: big.go")
+			}
+		})
+	}
+}
+
+// Where the window falls short the added line alone does not make it read.
+func TestShowsEveryAddedLine_CountsTheLinesAroundIt(t *testing.T) {
+	t.Parallel()
+	f := codeFile("big.go", addedAt(3)...)
+	require.True(t, showsEveryAddedLine("  2: line 2\n+ 3: line 3\n  4: line 4\n", f, 9, 1))
+	require.True(t, showsEveryAddedLine("  2: line 2\n+ 3: line 3\n", f, 3, 1))
+	require.False(t, showsEveryAddedLine("  2: line 2\n+ 3: line 3\n", f, 9, 1))
+	require.False(t, showsEveryAddedLine("+ 3: line 3\n  4: line 4\n", f, 9, 1))
+	require.False(t, showsEveryAddedLine("  2: line 2\n  3: line 3\n  4: line 4\n", f, 9, 1), "a line that is not marked as added")
+}
+
+// Nothing says that a file was read when the model gave no answer, or was not
+// asked because the change only removes lines.
+func TestReview_ALargeFileIsNotCalledReadWithoutAnAnswer(t *testing.T) {
+	t.Parallel()
+	reader := fakeFileReader{content: map[string]string{"big.go": numbered(100)}}
+	caps := Caps{MaxFileBytes: 100, ContextWindow: 2}
+	for name, client := range map[string]*fakeClient{
+		"it failed": {err: errors.New("no route")}, "it answered something else": {reply: "I will not"},
+	} {
+		res, _ := Review(context.Background(), client, reader, []change.File{codeFile("big.go", addedAt(50)...)}, report.LevelWarn, caps)
+		require.True(t, client.called, name)
+		require.NotContains(t, strings.Join(res.Notes, "\n"), "read by the code review", name)
+	}
+	client := &fakeClient{reply: "[]"}
+	res, err := Review(context.Background(), client, reader, []change.File{{Path: "big.go", Status: change.StatusModified, Removed: 3}}, report.LevelWarn, caps)
+	require.NoError(t, err)
+	require.False(t, client.called)
+	require.Empty(t, res.Notes)
 }

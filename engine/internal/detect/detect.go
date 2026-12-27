@@ -332,6 +332,8 @@ func (r *Repo) InDir(dir string) []string {
 
 // Result is everything detection found.
 type Result struct {
+	// CloudNotes lists cloud overrides, omitted processes and setting names.
+	CloudNotes []string
 	// Findings are sorted so that two runs produce identical output.
 	Findings []Finding
 	// Draft is the manifest the findings merge into.
@@ -361,6 +363,11 @@ type Result struct {
 	// Published are the services whose compose file runs an image this
 	// repository publishes, which the draft builds from the checkout instead.
 	Published []PublishedImage
+	// LeftOut are the programs found and not drafted as services, each with the
+	// reason, so that one left out by mistake is seen.
+	LeftOut []LeftOutService
+	// Unapplied names the SQL migrations that no drafted service runs.
+	Unapplied []string
 	// UnassignedImages names Dockerfiles whose runtime was not established by
 	// a command, port, framework or Compose declaration. Their base image may
 	// inherit a process, so omission must be visible rather than called unused.
@@ -502,6 +509,10 @@ func Run(ctx context.Context, fsys fs.FS, root string, opts Options) (*Result, e
 	res.Checks = proposals.Checks
 	res.Env = proposals.Env
 	res.Published = proposals.Published
+	res.LeftOut, res.Unapplied = proposals.LeftOut, proposals.Unapplied
+	if opts.Analyzers == nil && !res.Partial && opts.Clock.Now().Before(deadline) {
+		res.addCloud(ctx, repo)
+	}
 	assigned := map[string]bool{}
 	for _, svc := range res.Draft.Services {
 		if svc.Build != nil {

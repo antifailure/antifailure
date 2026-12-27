@@ -521,6 +521,10 @@ export async function buildExport(
         why: 'stored as a hash and as ciphertext, and an export carrying either would be a way into your CI',
       },
       {
+        what: 'the timers and alerts of your repositories',
+        why: 'an address that alerts go to is a credential. The Alerts page shows everything else about them',
+      },
+      {
         what: 'session tokens',
         why: 'the same reason, and they expire anyway',
       },
@@ -529,6 +533,12 @@ export async function buildExport(
         why:
           'they are the per-run telemetry behind the runs above, they are partitioned by month, ' +
           'and a complete copy would be far larger than everything else here put together',
+      },
+      {
+        what: 'the history of each check',
+        why:
+          'what every check said in every run is not in this file yet. The Runs page shows it, ' +
+          'and deleting the organization deletes it with everything else',
       },
       {
         what: 'artifacts and reports',

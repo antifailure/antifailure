@@ -54,14 +54,24 @@ type Finding struct {
 
 // Report is the `ui` field of the runner's result document.
 type Report struct {
-	Seed       string    `json:"seed"`
-	Persona    string    `json:"persona"`
-	Verdict    string    `json:"verdict"`
-	Detail     string    `json:"detail"`
-	Findings   []Finding `json:"findings"`
-	Pages      []string  `json:"pages"`
-	Conditions []string  `json:"conditions"`
-	Users      int       `json:"users"`
+	// Service is the web service that was inspected, and empty for the first one.
+	Service string `json:"service,omitempty"`
+	// NotOpened names each web service the inspection did not open, and why.
+	NotOpened []string `json:"not_opened,omitempty"`
+	// Also are the inspections of the project's other web services. See Join.
+	Also []*Report `json:"also,omitempty"`
+
+	Seed     string    `json:"seed"`
+	Persona  string    `json:"persona"`
+	Verdict  string    `json:"verdict"`
+	Detail   string    `json:"detail"`
+	Findings []Finding `json:"findings"`
+	Pages    []string  `json:"pages"`
+	// Inspected is the pages whose own checks all finished with nothing left
+	// out. An older runner sends none, and then nothing is called fixed.
+	Inspected  []string `json:"inspected"`
+	Conditions []string `json:"conditions"`
+	Users      int      `json:"users"`
 	Map        struct {
 		States      int      `json:"states"`
 		Transitions int      `json:"transitions"`
@@ -85,7 +95,14 @@ type Report struct {
 	Loose string `json:"loose,omitempty"`
 	// Changed is where the inspection began, filled in by the engine.
 	Refused []Refusal `json:"-"`
-	Changed []string  `json:"changed,omitempty"`
+	// RefusedUnread says the log of refused calls could not be read, so an empty
+	// Refused does not mean that nothing was refused.
+	RefusedUnread bool `json:"-"`
+	// Unruled are the hosts a page asked for that the egress rules refused without a
+	// rule that names them. A host somebody blocked by name is not here: the page is
+	// meant to work without it, and is judged as it is.
+	Unruled []string `json:"-"`
+	Changed []string `json:"changed,omitempty"`
 }
 
 // Decode reads the field, one finding at a time, so a finding this engine
@@ -103,7 +120,7 @@ func Decode(raw json.RawMessage) (*Report, error) {
 		return nil, err
 	}
 	out := Report(*doc.plain)
-	out.Findings = nil
+	out.Findings, out.Also, out.NotOpened, out.Service = nil, nil, nil, ""
 	unread := 0
 	for _, r := range doc.Findings {
 		var f Finding
@@ -119,6 +136,10 @@ func Decode(raw json.RawMessage) (*Report, error) {
 	out.Detail = words(out.Detail)
 	out.Missing = wordsOf(out.Missing)
 	out.Pages = wordsOf(out.Pages)
+	for i, page := range out.Inspected {
+		// As scrubbed does to the address of a finding, so the two still match.
+		out.Inspected[i] = urlshape.Reduce(page)
+	}
 	out.Map.Flows = wordsOf(out.Map.Flows)
 	out.Map.Unreached = wordsOf(out.Map.Unreached)
 	out.Map.Refused = wordsOf(out.Map.Refused)
@@ -163,9 +184,14 @@ func (r *Report) Redact(clean func(string) string) {
 			list[i] = clean(list[i])
 		}
 	}
+	for _, other := range r.Also {
+		other.Redact(clean)
+	}
+	all(r.NotOpened)
 	r.Detail, r.Walks.Ended, r.Loose = clean(r.Detail), clean(r.Walks.Ended), clean(r.Loose)
 	all(r.Missing)
 	all(r.Pages)
+	all(r.Inspected)
 	all(r.Map.Flows)
 	all(r.Map.Unreached)
 	all(r.Map.Refused)
@@ -293,6 +319,13 @@ func Findings(r *Report, cfg *schema.UI, policy report.Policy) []report.Finding 
 		if r.NoChange {
 			detail += " No file that git tracks differs from the base, so this change did not cause it."
 		}
+		why := withheld(r, f)
+		if why != "" {
+			detail += why
+			if level == report.LevelFail {
+				level = report.LevelWarn
+			}
+		}
 		if len(f.Viewports) > 0 {
 			detail += " Seen on " + strings.Join(f.Viewports, ", ") + "."
 		}
@@ -305,7 +338,7 @@ func Findings(r *Report, cfg *schema.UI, policy report.Policy) []report.Finding 
 		}
 		out = append(out, keep(report.Finding{
 			FromPage: true, Rule: RulePrefix + f.Kind, Level: level, Title: Title(f),
-			Detail: detail, Fix: f.Fix, Count: 1, Where: f.URL,
+			Detail: detail, Fix: f.Fix, Count: 1, Where: f.URL, NotChecked: why != "",
 		})...)
 	}
 	return out
@@ -407,6 +440,12 @@ func Unfinished(r *Report) []string {
 			out = append(out, m)
 		}
 	}
+	for i := range out {
+		out[i] = r.said(out[i])
+	}
+	for _, other := range r.Also {
+		out = append(out, Unfinished(other)...)
+	}
 	return out
 }
 
@@ -414,11 +453,29 @@ func Unfinished(r *Report) []string {
 // It names what was not reached beside what was, so the line cannot be read as
 // more than it is.
 func Summary(r *Report, cfg *schema.UI) string {
-	if r.Verdict == "skipped" || r.Verdict == "blocked" {
-		return "Interface: " + r.Detail
+	return strings.Join(Summaries(r, cfg), " ")
+}
+
+// Summaries is that line for each web service. A run keeps them apart, so that one
+// which finished says nothing for another which did not.
+func Summaries(r *Report, cfg *schema.UI) []string {
+	out := []string{summaryOf(r, cfg)}
+	for _, other := range r.Also {
+		out = append(out, Summaries(other, cfg)...)
 	}
-	s := fmt.Sprintf("Interface: %d screens, %d flows and %d longer walks, up to %d steps from ",
-		r.Map.States, len(r.Map.Flows), r.Walks.Taken, r.Walks.Longest)
+	return out
+}
+
+func summaryOf(r *Report, cfg *schema.UI) string {
+	name := "Interface"
+	if r.Service != "" {
+		name = "Interface of " + r.Service
+	}
+	if r.Verdict == "skipped" || r.Verdict == "blocked" {
+		return name + ": " + r.Detail
+	}
+	s := fmt.Sprintf("%s: %d screens, %d flows and %d longer walks, up to %d steps from ",
+		name, r.Map.States, len(r.Map.Flows), r.Walks.Taken, r.Walks.Longest)
 	switch {
 	case len(r.Changed) == 0:
 		s += "the start page." + untied(r)

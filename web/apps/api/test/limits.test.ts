@@ -14,7 +14,7 @@ import {
   PLAN_QUOTAS, DEFAULT_PLAN,
 } from '../src/limits.ts'
 import { listProcedures } from '../src/openapi.ts'
-import { RateLimiter } from '../src/ratelimit.ts'
+import { RateLimiter, rateLimitFactorFrom } from '../src/ratelimit.ts'
 import { FakeClock } from '../src/clock.ts'
 import {
   available, startApi, seedOrg, dropOrg, signInAs, type ApiHarness, type Org,
@@ -686,5 +686,46 @@ describe('the kill switch', { skip: hasDatabase ? false : 'no Postgres' }, () =>
     assert.equal(status.plan, 'free')
     assert.ok(status.quotas.environments.limit > 0)
     assert.equal(typeof status.quotas.environments.allowed, 'boolean')
+  })
+})
+
+describe('looser limits in a test environment', () => {
+  /** How many requests one address gets answered before the first refusal. */
+  async function answered(rateLimitFactor?: number): Promise<number> {
+    const { app } = createServer({
+      pool: {} as unknown as Pool,
+      github: {} as unknown as GitHubClient,
+      clock: new FakeClock(),
+      console: false,
+      ...(rateLimitFactor === undefined ? {} : { rateLimitFactor }),
+    })
+    const burst = ENDPOINT_LIMITS['GET /metrics']!.burst
+    for (let n = 0; n <= burst * 5; n++) {
+      if ((await app.fetch(new Request('http://control-plane.test/metrics'))).status === 429) return n
+    }
+    throw new Error('nothing was ever refused')
+  }
+
+  it('multiplies the declared limit, and still has one', async () => {
+    const { burst } = ENDPOINT_LIMITS['GET /metrics']!
+    assert.equal(await answered(), burst)
+    assert.equal(await answered(3), burst * 3)
+  })
+
+  it('is refused wherever cookies are Secure', () => {
+    assert.deepEqual(rateLimitFactorFrom('20', false), { factor: 20 })
+    assert.match((rateLimitFactorFrom('20', true) as { refused: string }).refused, /only for a test environment/)
+    for (const secure of [true, false]) {
+      assert.deepEqual(rateLimitFactorFrom(undefined, secure), { factor: 1 })
+      assert.deepEqual(rateLimitFactorFrom('', secure), { factor: 1 })
+      assert.deepEqual(rateLimitFactorFrom('1', secure), { factor: 1 })
+    }
+  })
+
+  it('takes a whole number from 1 to 100 and nothing else', () => {
+    assert.deepEqual(rateLimitFactorFrom('100', false), { factor: 100 })
+    for (const raw of ['0', '101', '-2', '1.5', '1e1', 'off', ' 5']) {
+      assert.match((rateLimitFactorFrom(raw, false) as { refused: string }).refused, /whole number/, raw)
+    }
   })
 })

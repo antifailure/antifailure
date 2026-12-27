@@ -271,7 +271,7 @@ func TestAPlainPasswordDoesNotChangeWhatAProgramMatchesOn(t *testing.T) {
 	}
 }
 
-// A report with no secret in it is written exactly as it was before.
+// The local report retains its evidence. Only shared outputs omit it.
 func TestAReportWithNoSecretIsNotChanged(t *testing.T) {
 	run := report.Run{
 		Environment: "af-orders-main-9c1a", URL: "http://127.0.0.1:46001", Branch: "feature/token-refresh",
@@ -295,13 +295,15 @@ func TestAReportWithNoSecretIsNotChanged(t *testing.T) {
 	}
 	// writeReport adds the answer to a run that has none.
 	want := run
+	want.Invariants = []report.Invariant{{Name: "no orphan tokens", WithheldRows: 1}}
 	want.Conclusion = run.Conclude(report.Policy{})
 	wantJSON, err := json.MarshalIndent(want, "", "  ")
 	require.NoError(t, err)
 
 	got := runOutputs(t, run)
 	require.Equal(t, run.Comment(), got["comment"])
-	require.Equal(t, run.Markdown(), got["job summary"])
+	require.Equal(t, want.Markdown(), got["job summary"])
+	require.NotContains(t, got["comment"], run.Invariants[0].Rows[0][0])
 	require.Equal(t, "\n"+run.Markdown(), got["terminal, "+string(FormatText)])
 	require.Equal(t, string(wantJSON)+"\n", got["report JSON"])
 }

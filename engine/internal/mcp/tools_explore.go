@@ -74,8 +74,9 @@ func newRunWorkflowsTool(p *Project, eng *Engine, drive driveWorkflows) *Tool {
 			"INCONCLUSIVE, so it says nothing about your change. Needs a running " +
 			"environment, so call start_environment first. Without one it reports " +
 			"INCONCLUSIVE. It never touches production, but it can change data in the " +
-			"environment. It takes minutes, so it returns a run_id at once. Poll it " +
-			"with get_rehearsal_run.",
+			"environment. If you edited the code, it first rebuilds the services that " +
+			"changed and keeps the database. It takes minutes, so it returns a " +
+			"run_id at once. Poll it with get_rehearsal_run.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -407,9 +408,8 @@ type workflowDoc struct {
 // select it. The count says how many rows broke it, which is what somebody
 // needs in order to go and look, and af invariants shows them.
 type invariantDoc struct {
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	Held        bool   `json:"held"`
+	Name string `json:"name"`
+	Held bool   `json:"held"`
 	// Violations is how many offending rows were returned, and RowsWithheld
 	// is always true when there were any, stated rather than implied so that
 	// a caller looking for them learns why they are absent.
@@ -563,7 +563,7 @@ func describeWorkflows(rep *env.TestReport) *workflowsDoc {
 
 	if rep.UI != nil {
 		doc.Interface = neutralize(uiinspect.Summary(rep.UI, nil), 600)
-		for _, m := range rep.UI.Missing {
+		for _, m := range rep.UI.NotChecked() {
 			if len(doc.NotInspected) == 10 {
 				break
 			}
@@ -578,15 +578,16 @@ func describeWorkflows(rep *env.TestReport) *workflowsDoc {
 			len(rep.Checks), maxCheckRowsReported))
 	}
 
-	for i, inv := range rep.Invariants {
+	invariants, omitted := rankedInvariants(rep.Invariants, maxInvariantsReported)
+	for i, inv := range invariants {
 		if i >= maxInvariantsReported {
 			doc.Notes = append(doc.Notes, fmt.Sprintf(
-				"%d invariants were asked and the first %d are shown.",
-				len(rep.Invariants), maxInvariantsReported))
+				"%d invariants are shown, broken rules first. %s",
+				maxInvariantsReported, omitted))
 			break
 		}
 		entry := invariantDoc{
-			Name: neutralize(inv.Name, 128), Description: neutralize(inv.Description, 300),
+			Name: neutralize(inv.Name, 128),
 			Held: inv.Held && inv.Error == "", More: inv.More,
 			Blocked: inv.Error != "",
 		}
@@ -600,7 +601,7 @@ func describeWorkflows(rep *env.TestReport) *workflowsDoc {
 				"Read it with af invariants."
 		}
 		if !entry.Held && !entry.Blocked {
-			entry.Violations = len(inv.Rows)
+			entry.Violations = report.RowCount(inv.Rows, inv.WithheldRows)
 			entry.RowsWithheld = true
 		}
 		doc.Invariants = append(doc.Invariants, entry)
@@ -736,8 +737,10 @@ func newExploreTool(p *Project, eng *Engine, drive driveExploration) *Tool {
 			"and write nothing. The same seed makes the same choices, so you can " +
 			"repeat a finding. The result says which persona, start path and viewport " +
 			"it used. Needs a running environment and at least one goal. Without them " +
-			"it reports INCONCLUSIVE. It never touches production. It takes minutes, " +
-			"so it returns a run_id at once. Poll it with get_rehearsal_run.",
+			"it reports INCONCLUSIVE. It never touches production. If you edited the " +
+			"code, it first rebuilds the services that changed and keeps the " +
+			"database. It takes minutes, so it returns a run_id at once. Poll it " +
+			"with get_rehearsal_run.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -1146,7 +1149,7 @@ func explorationSummary(rep *explore.Report, declared []string, native string) s
 func (f *orchestratorFactory) driveWorkflows(
 	ctx context.Context, only []string, attempts int, noCache bool,
 ) (*env.TestReport, error) {
-	o, err := f.build()
+	o, err := f.current(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1178,13 +1181,14 @@ func (f *orchestratorFactory) driveWorkflows(
 func (f *orchestratorFactory) driveExploration(
 	ctx context.Context, opts env.ExploreOptions,
 ) (*explore.Report, []string, error) {
-	o, err := f.build()
+	// Only the fields a call may set are copied, so that Headed and
+	// RunnerPath cannot arrive here whatever the caller sent.
+	opts = env.ExploreOptions{Only: opts.Only, Seed: opts.Seed, Steer: opts.Steer}
+	o, err := f.current(ctx, func(o *env.Orchestrator) error { return o.CanExplore(opts) })
 	if err != nil {
 		return nil, nil, err
 	}
-	// Only the fields a call may set are copied, so that Headed and
-	// RunnerPath cannot arrive here whatever the caller sent.
-	rep, err := o.Explore(ctx, env.ExploreOptions{Only: opts.Only, Seed: opts.Seed, Steer: opts.Steer})
+	rep, err := o.Explore(ctx, opts)
 	if err != nil {
 		return nil, nil, err
 	}

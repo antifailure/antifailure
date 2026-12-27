@@ -68,26 +68,23 @@ func (r *Runner) preparePython(ctx context.Context, s Spec, dir string) (venv, w
 	if err != nil {
 		return "", ""
 	}
-	at, files := "", []string(nil)
 	for d := dir; within(root, d); d = filepath.Dir(d) {
 		for _, name := range []string{".venv", "venv"} {
 			if v := filepath.Join(d, name); hasPytest(v) {
 				return v, ""
 			}
 		}
-		if files == nil {
-			at, files = d, pythonFiles(d)
-		}
 		if d == root {
 			break
 		}
 	}
+	at, files := findPython(root, dir)
 	onPath, err := exec.LookPath("pytest")
 	if err == nil && !r.standalonePytest(ctx, onPath, at, files) {
 		return "", ""
 	}
 	if files == nil {
-		return "", "pytest is not installed, and the project has no lockfile or requirements file to install it from"
+		return "", noPythonFiles
 	}
 	if !r.InstallPackages {
 		return "", "the project's Python packages are not installed: " + pythonAdvice(files)
@@ -115,6 +112,22 @@ func (r *Runner) removePython() {
 		}
 	}
 	r.python = nil
+}
+
+const noPythonFiles = "pytest is not installed, and the project has no lockfile or requirements file to install it from"
+
+// findPython is the nearest directory, from dir up to root, that says which
+// packages the project has, and the files that say it.
+func findPython(root, dir string) (at string, files []string) {
+	for d := dir; within(root, d); d = filepath.Dir(d) {
+		if files = pythonFiles(d); files != nil {
+			return d, files
+		}
+		if d == root {
+			break
+		}
+	}
+	return "", nil
 }
 
 // pythonFiles is what a directory's packages are installed from: one lockfile,
@@ -231,6 +244,13 @@ var wantedToolVersion = map[string]*regexp.Regexp{
 	"poetry": regexp.MustCompile(`(?m)^\s*requires-poetry\s*=\s*["']([^"'\n]{1,60})["']`),
 }
 
+// Both texts below go into a report, so only one that is a version or a host and
+// nothing else is quoted.
+var (
+	versionSpecifier = regexp.MustCompile(`^\s*[<>=!~^]{0,3}\s*\d[A-Za-z0-9.*+-]*(?:\s*(?:,|\|\|?)?\s*[<>=!~^]{1,3}\s*\d[A-Za-z0-9.*+-]*)*\s*$`)
+	hostName         = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}$`)
+)
+
 // toolVersionHint says which version the project asks for and which one was
 // fetched, so that a pin that does not fit reads as that.
 func toolVersionHint(dir, tool string) string {
@@ -243,7 +263,7 @@ func toolVersionHint(dir, tool string) string {
 		if err != nil {
 			continue
 		}
-		if m := want.FindSubmatch(body); m != nil {
+		if m := want.FindSubmatch(body); m != nil && versionSpecifier.Match(m[1]) {
 			return fmt.Sprintf(". The project asks for %s %s, and %s was used. If that does not fit, install the version it needs before af ci", tool, m[1], pythonTools[tool])
 		}
 	}
@@ -263,7 +283,7 @@ func privateIndexHint(dir string, files []string) string {
 		}
 		for _, m := range indexURL.FindAllSubmatch(body, -1) {
 			u, err := url.Parse(string(m[1]))
-			if err != nil || u.Hostname() == "" || u.Hostname() == "pypi.org" || u.Hostname() == "files.pythonhosted.org" {
+			if err != nil || !hostName.MatchString(u.Hostname()) || u.Hostname() == "pypi.org" || u.Hostname() == "files.pythonhosted.org" {
 				continue
 			}
 			return fmt.Sprintf(". Some packages come from %s. A check is not given a token for a private index, so install the packages before af ci if it needs one", u.Hostname())

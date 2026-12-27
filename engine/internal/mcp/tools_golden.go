@@ -792,7 +792,7 @@ func removeOldGoldens(
 			skipped++
 			continue
 		}
-		own = append(own, golden.Version{ID: v.ID, CreatedAt: v.CreatedAt, Verified: v.Verified})
+		own = append(own, golden.ForRetention(v))
 	}
 	decisions := golden.Sweep(own, keep)
 

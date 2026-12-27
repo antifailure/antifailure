@@ -200,6 +200,14 @@ func (p *proxy) inspectTLS(conn net.Conn, br *bufio.Reader, sni string, port int
 	})
 	_ = server.SetDeadline(time.Now().Add(30 * time.Second))
 	if err := server.Handshake(); err != nil {
+		// The test browser hangs up on a certificate it does not know, and comes back
+		// to accept it. That is nobody's refusal, and counting it would report every
+		// mocked host as one the rules forgot.
+		if p.parent != nil {
+			p.emit(record{Event: "browser_handshake", Host: sni, Port: 443, TLS: true, Via: "inspect", Error: err.Error(),
+				Reason: "The test browser ended the TLS handshake. It does this once for each certificate it does not know, and then comes back."})
+			return
+		}
 		// A client that pins its own certificate lands here. It is reported as
 		// its own thing rather than as a policy refusal, because the fix is a
 		// rule change and not a code change, and calling it blocked would send
@@ -592,6 +600,7 @@ func (p *proxy) serveRequest(w net.Conn, reader *bufio.Reader, req *http.Request
 		req.Body, bodyRead = body, body.ended.Load
 	}
 
+	p.notePageCredential(&rec, req, d)
 	// The tripwire runs before anything is forwarded, in every mode. A
 	// credential that can act on production must not reach an environment
 	// running unreviewed code against a copy of production data.
@@ -607,6 +616,9 @@ func (p *proxy) serveRequest(w net.Conn, reader *bufio.Reader, req *http.Request
 		rec.Status = http.StatusForbidden
 		rec.Allowed = false
 		rec.Reason = "This request carries a live credential: " + livekey.Describe(found)
+		if rec.Credential != "" {
+			rec.Credential = carriedYes
+		}
 		rec.Duration = time.Since(started).String()
 		p.emit(rec)
 		writeRawForbidden(w, refusalForLiveCredential(preq, found))
@@ -696,6 +708,9 @@ func (p *proxy) serveRequest(w net.Conn, reader *bufio.Reader, req *http.Request
 		rec.Status = http.StatusForbidden
 		rec.Allowed = false
 		rec.Reason = "This request carries a live credential: " + livekey.Describe(found)
+		if rec.Credential != "" {
+			rec.Credential = carriedYes
+		}
 		rec.Duration = time.Since(started).String()
 		p.emit(rec)
 		writeRawForbidden(w, refusalForLiveCredential(preq, found))
@@ -710,6 +725,7 @@ func (p *proxy) serveRequest(w net.Conn, reader *bufio.Reader, req *http.Request
 		return false
 	}
 	defer func() { _ = resp.Body.Close() }()
+	dropOurHeaders(resp.Header)
 	rec.Status = resp.StatusCode
 	if resp.StatusCode == http.StatusSwitchingProtocols {
 		rec.Bytes = joinSocket(w, reader, resp)

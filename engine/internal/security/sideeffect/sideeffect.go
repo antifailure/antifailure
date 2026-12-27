@@ -152,7 +152,8 @@ func Classify(decisions []local.Decision, messages []local.Message) Counts {
 		}
 	}
 	for _, d := range decisions {
-		if class, ok := classifyDecision(d); ok {
+		// The page's own calls are left out. This counts what the application does.
+		if class, ok := classifyDecision(d); ok && !d.Browser {
 			c[class]++
 		}
 	}

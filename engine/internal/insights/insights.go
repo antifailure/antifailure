@@ -44,6 +44,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/antifailure/antifailure/engine/internal/coverage"
 )
 
 // Report is what the database noticed.
@@ -235,11 +237,19 @@ func collectQueries(ctx context.Context, conn *pgx.Conn, limit int) ([]Query, er
 	// Ordered by total time rather than by mean. A query taking two
 	// milliseconds four hundred times is the N+1 worth finding, and ordering
 	// by mean buries it under one slow report nobody runs.
+	//
+	// And only this database's statements. The view is the whole server's,
+	// and a server can hold the golden, the rehearsal branch, a baseline twin
+	// or another environment beside this one. Copies of one golden share its
+	// OIDs and so each statement's queryid, so a twin's statement arrived as a
+	// second row with this database's queryid and the twin's call count.
+	// sqlload.readStatements filters the same way for the same reason.
 	const query = `
 SELECT COALESCE(queryid, 0), query, calls, total_exec_time, mean_exec_time, rows
 FROM pg_stat_statements
 WHERE query NOT LIKE '%pg_stat_statements%'
   AND query NOT LIKE 'COMMIT%' AND query NOT LIKE 'BEGIN%'
+  AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
 ORDER BY total_exec_time DESC
 LIMIT $1`
 
@@ -494,7 +504,7 @@ func short(err error) string {
 	if i := strings.Index(text, "\n"); i > 0 {
 		text = text[:i]
 	}
-	const max = 120
+	const max = 300
 	if len(text) > max {
 		text = text[:max] + "…"
 	}
@@ -508,7 +518,7 @@ func (r Report) Explain() string {
 		b.WriteString("Queries, by total time:\n")
 		for _, q := range r.Queries {
 			fmt.Fprintf(&b, "  %6d calls  %8.1fms total  %6.2fms each  %s\n",
-				q.Calls, q.TotalMs, q.MeanMs, q.Text)
+				q.Calls, q.TotalMs, q.MeanMs, coverage.Flatten(q.Text))
 		}
 		b.WriteString("\n")
 	}
@@ -516,14 +526,14 @@ func (r Report) Explain() string {
 		b.WriteString("Tables read end to end:\n")
 		for _, s := range r.Scans {
 			fmt.Fprintf(&b, "  %-28s %d sequential, %d by index, about %d rows\n",
-				s.Table, s.SeqScans, s.IndexScans, s.LiveRows)
+				coverage.Flatten(s.Table), s.SeqScans, s.IndexScans, s.LiveRows)
 		}
 		b.WriteString("\n")
 	}
 	if len(r.Unused) > 0 {
 		b.WriteString("Indexes nothing read:\n")
 		for _, i := range r.Unused {
-			fmt.Fprintf(&b, "  %-28s %s on %s\n", i.Name, i.Size, i.Table)
+			fmt.Fprintf(&b, "  %-28s %s on %s\n", coverage.Flatten(i.Name), i.Size, coverage.Flatten(i.Table))
 		}
 		b.WriteString("\nAn index nothing read costs disk and slows every write. If the workload\n")
 		b.WriteString("that would use it did not run here, that is the answer rather than a finding.\n\n")

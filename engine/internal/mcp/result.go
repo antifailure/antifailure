@@ -4,10 +4,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/antifailure/antifailure/engine/internal/gate"
 	"github.com/antifailure/antifailure/engine/internal/report"
 )
 
@@ -56,6 +58,11 @@ type Result struct {
 	// finished; any other value means the verdict is INCONCLUSIVE.
 	Status Status `json:"status"`
 	Phase  string `json:"phase,omitempty"`
+	// CancelRequested says cancel_rehearsal_run accepted a stop request for
+	// this run. While the status is still queued or running it means the stop
+	// was received and the run is tearing down, which a caller could not
+	// otherwise tell from a cancel that was lost. Absent when nobody asked.
+	CancelRequested bool `json:"cancel_requested,omitempty"`
 	// Verdict is the answer, decided by the deterministic evaluator in
 	// engine/internal/report and never by a model or by this server.
 	Verdict Verdict `json:"verdict"`
@@ -75,6 +82,8 @@ type Result struct {
 	// Detail is the tool specific evidence: for a migration rehearsal, the
 	// locks and the statement timings, with the SQL withheld.
 	Detail json.RawMessage `json:"detail,omitempty"`
+	// Copy says which code the running copy had. Absent when the call used no copy.
+	Copy *copyDoc `json:"copy,omitempty"`
 	// Error describes why a failed run failed. Present only when the status
 	// is failed.
 	Error *faultDocument `json:"error,omitempty"`
@@ -82,6 +91,7 @@ type Result struct {
 
 // Finding is one thing the run noticed.
 type Finding struct {
+	NotChecked bool `json:"not_checked,omitempty"`
 	// Rule is the manifest key that decides what this finding does, which is
 	// also what somebody greps for six months later.
 	Rule string `json:"rule"`
@@ -126,6 +136,10 @@ type Metric struct {
 	Threshold *float64 `json:"threshold,omitempty"`
 	// Breached says whether this measurement crossed its threshold.
 	Breached bool `json:"breached"`
+	// NotObserved says that Value is what nothing was seen to be, not what
+	// was measured: a 0 here is not evidence of none. The result's notes say
+	// why it could not be observed.
+	NotObserved bool `json:"not_observed,omitempty"`
 }
 
 // Evidence is a reference to an artifact, never the artifact itself.
@@ -151,21 +165,53 @@ type EvidencePage struct {
 	Note       string `json:"note,omitempty"`
 }
 
+// migrationFile allows no brackets, because a name could then be a link.
+var migrationFile = regexp.MustCompile(`^[A-Za-z0-9_./-]{1,200}$`)
+
 // boundFindings ranks, truncates and reports.
 //
-// Ranking is by level and then by the order the engine produced them, which is
-// already deliberate: engine/internal/cli/ci.go assembles findings in a
-// meaningful order and a stable sort preserves it inside each level.
+// Within a level, keep proven failures ahead of gaps. Otherwise retain
+// the order the check produced.
 func boundFindings(in []report.Finding) FindingPage {
 	items := make([]Finding, 0, len(in))
+	var missed Finding
+	var names []string
 	for _, f := range in {
+		// Group only the file notes, after the two tools have checked
+		// each path separately. A refused statement has no file count.
+		if f.Rule == gate.RuleMigrationNotChecked && f.NotChecked && f.Count == 1 {
+			if missed.Count == 0 {
+				missed = Finding{Rule: f.Rule, Level: string(f.Level), NotChecked: true, Title: f.Title, Fix: f.Fix}
+			}
+			if levelRank(string(f.Level)) < levelRank(missed.Level) {
+				missed.Level = string(f.Level)
+			}
+			if f.Fix != missed.Fix {
+				missed.Fix = "Check skipped files with the migration tool. Write a new migration for any change to a recorded file."
+			}
+			missed.Count++
+			if len(names) < 3 && migrationFile.MatchString(f.Where) {
+				names = append(names, f.Where)
+			}
+			continue
+		}
 		items = append(items, Finding{
 			Rule: f.Rule, Level: string(f.Level), Title: clip(f.Title, 200),
 			Detail: clip(f.Detail, maxDetailBytes), Fix: clip(f.Fix, 300),
-			Where: clip(f.Where, 200), Count: f.Count,
+			Where: clip(f.Where, 200), Count: f.Count, NotChecked: f.NotChecked,
 		})
 	}
+	if missed.Count > 0 {
+		if missed.Count > 1 {
+			missed.Title = fmt.Sprintf("%d migration files were not checked.", missed.Count)
+		}
+		missed.Where = strings.Join(names, ", ")
+		items = append(items, missed)
+	}
 	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].Level == items[j].Level && items[i].NotChecked != items[j].NotChecked {
+			return !items[i].NotChecked
+		}
 		return levelRank(items[i].Level) < levelRank(items[j].Level)
 	})
 

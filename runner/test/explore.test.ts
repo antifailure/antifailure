@@ -363,11 +363,16 @@ test('every kind the taxonomy lists is one a finding can carry', () => {
 test('destructive names the controls it should and nothing else', () => {
   for (const yes of [
     'Sign out', 'Log out', 'Delete project', 'Remove member', 'Revoke token',
-    'Cancel subscription', 'Deactivate account',
+    'Cancel subscription', 'Deactivate account', 'Close my account', 'Cancel your plan',
+    'Cancel your current plan', 'Cancel Pro plan', 'Cancel\u00a0your\u00a0membership', 'Cancel all subscriptions',
+    'Close my Acme account', 'Close account permanently', 'Disable my account', 'Terminate this workspace',
+    'Cancel trial', 'End my free trial', 'Leave organization',
   ]) {
     assert.ok(destructive(yes), `${yes} should be left alone`);
   }
-  for (const no of ['Upgrade plan', 'Continue', 'Save', 'Sign in', 'Cancel']) {
+  for (const no of ['Upgrade plan', 'Continue', 'Save', 'Sign in', 'Cancel', 'Close', 'Close the menu', 'Your account',
+    'Close the account menu', 'Close the workspace switcher', 'Close plan details', 'Cancel plan changes',
+    'Cancel and view plans', 'Close and return to workspace', 'Cancel this order', 'Leave plans', 'Weekend plan']) {
     // "Cancel" on its own closes a dialog and is safe; "Cancel subscription"
     // is not. The rule has to tell them apart or half the application becomes
     // unexplorable.
@@ -666,4 +671,12 @@ test('a steered run replays with the same steering', () => {
   );
   // And an unsteered run adds nothing, so the line stays the one people know.
   assert.ok(reproduction(goal(), [], 'explored').includes('af explore --only upgrade --seed seed-one'));
+});
+
+test('an exploration does not reach a different order count', async () => {
+  const clock = new FakeClock();
+  const { explorer } = await pursue(goal({ goal: 'Show 3 orders' }), new Site({
+    '/': { title: 'Home', text: 'Show 2 orders' },
+  }, clock), clock);
+  assert.ok(kinds(explorer.findings).includes('goal_unreached'));
 });

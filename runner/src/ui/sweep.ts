@@ -4,9 +4,9 @@
 // at all: each control is pressed twice in a hurry and each search box is typed
 // into faster than the server answers, whatever the dice say.
 
-import type { Page as PWPage, Request } from 'playwright';
+import type { Locator, Page as PWPage, Request } from 'playwright';
 import { destructive } from '../explore.ts';
-import { controls, find, type Control } from './control.ts';
+import { answered, asking, controls, find, type Control } from './control.ts';
 import { fillForm, settle } from './conditions.ts';
 import type { OpenedPage, Reading, UIObservation } from './types.ts';
 import type { Watch } from './watch.ts';
@@ -15,20 +15,63 @@ export type Watched = OpenedPage & { readonly watch: Watch };
 
 /** Posted is one request that asks the server to do something again. PUT and
  *  DELETE are left out: sending either twice is the same as sending it once. */
-export interface Posted { readonly method: string; readonly path: string; readonly body: string; readonly key: string; readonly began: number; ended?: number }
+export interface Posted { readonly method: string; readonly path: string; readonly body: string; readonly key: string; readonly began: number; ended?: number;
+  /** created is true when the answer said that something was made. */
+  created?: boolean;
+  /** names is what the answer calls the thing: its address or its id. */
+  names?: string }
+/** changes is whether a request may change something. A question asked by POST is
+ *  known by what it says, where that can be told. */
+export function changes(r: Pick<Request, 'method' | 'postData'>): boolean {
+  if (/^(?:GET|HEAD|OPTIONS)$/.test(r.method())) return false;
+  try {
+    const body = JSON.parse(r.postData() ?? '') as unknown; const all = Array.isArray(body) ? body : [body];
+    if (all.length > 0 && all.every((b) => typeof (b as { query?: unknown } | null)?.query === 'string' && /^[\s{]|^(?:query|fragment)\b/.test((b as { query: string }).query) && !/\bmutation\b/.test((b as { query: string }).query))) return false;
+  } catch { /* Not a question anybody can read. */ }
+  return true;
+}
+
 export function posted(r: Request): Posted | undefined {
-  if (!/^(?:POST|PATCH)$/.test(r.method())) return undefined;
+  if (!/^(?:POST|PATCH)$/.test(r.method()) || !changes(r)) return undefined;
   return { method: r.method(), path: new URL(r.url()).pathname, body: r.postData() ?? '', key: r.headers()['idempotency-key'] ?? '', began: Date.now() };
 }
 /** trackPosts notes when each one began and ended, because the same order sent
  *  after the first was answered is a second order somebody asked for. */
-export function trackPosts(pw: PWPage): { sent: Posted[] } {
-  const box: { sent: Posted[] } = { sent: [] };
+export interface Posts { sent: Posted[]; readonly reading: Set<Promise<void>> }
+export function trackPosts(pw: PWPage): Posts {
+  const box: Posts = { sent: [], reading: new Set() };
   const by = new WeakMap<Request, Posted>();
   pw.on('request', (r) => { const p = posted(r); if (p) { by.set(r, p); box.sent.push(p); } });
   const over = (r: Request) => { const p = by.get(r); if (p) p.ended = Date.now(); };
   pw.on('requestfinished', over); pw.on('requestfailed', over);
+  pw.on('response', (r) => {
+    const p = by.get(r.request()); if (!p) return;
+    const to = r.headers()['location']; p.created = r.status() === 201 || (to !== undefined && r.ok());
+    if (to !== undefined) p.names = to;
+    const read = r.json().then((body: unknown) => { const id = idIn(body); if (id !== undefined) p.names ??= id; }, () => undefined);
+    box.reading.add(read); void read.finally(() => box.reading.delete(read));
+  });
   return box;
+}
+/** idIn is the id of the thing an answer is about, on the answer itself or on the
+ *  one thing in it. An id deeper down belongs to something that was only listed. */
+function idIn(body: unknown): string | undefined {
+  const own = (o: unknown) => { const id = o && typeof o === 'object' && !Array.isArray(o) ? (o as Record<string, unknown>)['id'] ?? (o as Record<string, unknown>)['uuid'] : undefined; return typeof id === 'string' || typeof id === 'number' ? String(id) : undefined; };
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return undefined;
+  const inside = Object.values(body); return own(body) ?? (inside.length === 1 ? own(inside[0]) : undefined);
+}
+
+/** sentTwice is what one control sent twice, for every check that presses twice.
+ *  A tab may ask the same question again and nothing has happened, so for a tab
+ *  it counts only when the answers show that something was made. */
+export async function sentTwice(posts: Posts, as: Control['role']): Promise<ReturnType<typeof repeated>> {
+  const hit = repeated(posts.sent);
+  if (!hit || as !== 'tab') return hit;
+  const same = posts.sent.filter((p) => p.method === hit.request.method && p.path === hit.request.path && meant(p.body) === meant(hit.request.body));
+  // A slow server answers the second one late, and what it says decides.
+  for (const until = Date.now() + 8_000; same.some((p) => p.ended === undefined) && Date.now() < until;) await new Promise((r) => setTimeout(r, 50));
+  await Promise.race([Promise.all(posts.reading), new Promise((r) => setTimeout(r, 1_000))]);
+  return same.some((p) => p.created) || new Set(same.flatMap((p) => p.names ?? [])).size > 1 ? hit : undefined;
 }
 const KEYED = /"(?:idempotency[_-]?key|request[_-]?id|client[_-]?(?:request|mutation)?[_-]?id|nonce|key)"\s*:\s*"[\w-]{8,}"/i;
 /** meant is a body without what is made up afresh each time it is sent. */
@@ -118,6 +161,29 @@ export async function inBatches<T, R>(items: readonly T[], size: number, act: (t
   return out;
 }
 
+/** answers is whether the page has code of its own on a control. A control nobody wired
+ *  may be waiting for a script that never came. One that has code ran it. */
+async function answers(pw: PWPage, it: Locator): Promise<boolean> {
+  // React listens at the top of the page and keeps what a control does beside it.
+  const react = await it.evaluate((el) => {
+    (window as unknown as { __afControl: Element }).__afControl = el;
+    const props = Object.entries(el).find(([k]) => k.startsWith('__reactProps$'))?.[1] as { onClick?: unknown } | undefined;
+    return props?.onClick !== undefined;
+  });
+  if (react) return true;
+  const cdp = await pw.context().newCDPSession(pw);
+  try {
+    const { result } = await cdp.send('Runtime.evaluate', { expression: 'window.__afControl' });
+    if (!result.objectId) return false;
+    const { listeners } = await cdp.send('DOMDebugger.getEventListeners', { objectId: result.objectId });
+    return listeners.some((l) => /^(?:click|mousedown|mouseup|pointerdown|pointerup)$/.test(l.type));
+  } finally { await cdp.detach().catch(() => undefined); }
+}
+
+/** ANSWER is how long a page is given for its answers before a control on it is called
+ *  dead. A question refused for coming too fast is held for up to 25 seconds. */
+const ANSWER = 30_000;
+
 export interface SweepRun { readonly open: () => Promise<Watched>; readonly url: string; readonly seed: string; readonly maxControls?: number; readonly enter?: (pw: PWPage) => Promise<void> }
 
 export async function sweep(o: SweepRun): Promise<Reading> {
@@ -139,23 +205,34 @@ export async function sweep(o: SweepRun): Promise<Reading> {
   const chosen = safe.filter((c) => !c.away).slice(0, cap);
   if (safe.length > cap) missing.push(`Only the first ${cap} of ${safe.length} controls on ${o.url} were pressed.`);
 
+  const endless = new Set<string>();
   await inBatches(chosen, 4, async (c) => {
     const at = (pw: PWPage) => find(pw, { name: c.name, role: c.as });
     // Once and once more, for a control that does nothing. The form is left
     // empty: a form that refuses to send moves the focus, and that is an answer.
     if (!c.state) {
       try {
-        const dead = await visit(async ({ pw }) => {
+        let wired = false;
+        const press = (patient: boolean) => visit(async ({ pw }) => {
+          if (patient) { await answered(pw, ANSWER, endless); await settle(pw); }
           // Found before the watching begins, because finding it leaves a mark.
           const it = await at(pw);
-          for (let i = 0; i < 2; i++) if (await effectOf(pw, () => it.click({ timeout: 3_000, noWaitAfter: true }))) return false;
-          return true;
+          const early = asking(pw, endless).length > 0;
+          for (let i = 0; i < 2; i++) if (await effectOf(pw, () => it.click({ timeout: 3_000, noWaitAfter: true }))) return 'alive';
+          wired = await answers(pw, it).catch(() => false);
+          return early ? 'early' : 'dead';
         });
-        if (dead) {
+        // A link may have asked for its page before anybody pressed it. Until the
+        // answer is there, a press asks nothing more and changes nothing. So it is
+        // pressed again on a page that has its answers, and that press decides. A
+        // new page, because on this one the first press may still open the other.
+        let came = await press(false);
+        if (came === 'early') came = await press(true);
+        if (came !== 'alive') {
           observations.push({
             kind: 'dead_control', severity: 'defect', url: o.url, control: c.name, confidence: 'high',
             detail: `Pressing "${c.name}" twice did nothing at all: no change on the page, no request, no navigation, no message.`,
-            fix: 'Wire it up, or remove it. If it cannot be used yet, disable it and say why.', measured: { presses: 2, waitedMs: 1500 },
+            fix: 'Wire it up, or remove it. If it cannot be used yet, disable it and say why.', measured: { presses: 2, waitedMs: 1500, wired: wired ? 'yes' : 'no' },
           });
           return;
         }
@@ -182,7 +259,7 @@ export async function sweep(o: SweepRun): Promise<Reading> {
         if (field && await field.count() === 0) return false;
         for (let i = 0; i < 2; i++) { if (field) await field.press('Enter', { timeout: 2_000 }); else await pw.mouse.click(box.x + box.width / 2, box.y + box.height / 2); if (i === 0) await pw.waitForTimeout(60); }
         await pw.waitForTimeout(1_200);
-        const hit = repeated(posts.sent);
+        const hit = await sentTwice(posts, c.as);
         if (hit) observations.push(doubleSubmit(o.url, c.name, hit, how));
         return !!hit;
       })) break;

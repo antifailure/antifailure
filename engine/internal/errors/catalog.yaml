@@ -128,10 +128,17 @@ errors:
     docs: concepts/detection
     retryable: false
     exit_code: 2
+  - code: AF-DET-007
+    area: DET
+    message: "{path} is a link, or not a normal file or folder, so nothing was written through it."
+    next_step: "Replace {path} with a normal file or folder inside the checkout, then run the command again."
+    docs: concepts/detection
+    retryable: false
+    exit_code: 3
   - code: AF-DET-010
     area: DET
     message: "The changed files between {base} and {head} could not be read: {detail}"
-    next_step: "Fetch the base branch, then run 'af change' again. In a GitHub Actions job, set 'fetch-depth: 0' on the checkout step."
+    next_step: "Pass the branch this change is going into with 'af change --base <branch>'. In a GitHub Actions job, fetch that branch first by setting 'fetch-depth: 0' on the checkout step."
     docs: concepts/change-analysis
     retryable: false
     exit_code: 3
@@ -139,6 +146,13 @@ errors:
     area: DET
     message: "The diff at {path} could not be read: {detail}"
     next_step: "Create the file with 'git diff --unified=0 base...head'. Only git's unified diff format is supported."
+    docs: concepts/change-analysis
+    retryable: false
+    exit_code: 3
+  - code: AF-DET-012
+    area: DET
+    message: "The changed files could not be read: {dir} is not inside a Git repository."
+    next_step: "Run 'af change' from inside the repository's checkout, or pass a diff you already have with 'af change --diff <file>'."
     docs: concepts/change-analysis
     retryable: false
     exit_code: 3
@@ -347,7 +361,7 @@ errors:
   - code: AF-DB-031
     area: DB
     message: "The migration check {rule} fails this project's policy: {detail}"
-    next_step: "The report above names the table and the statement. Fix the migration, or set the rule to 'warn' in the policy block of antifailure.yaml."
+    next_step: "Review the finding in the report and fix the migration before you merge."
     docs: concepts/verdicts
     retryable: false
     exit_code: 8

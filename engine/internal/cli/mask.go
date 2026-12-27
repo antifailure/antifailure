@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/masking"
 	"github.com/antifailure/antifailure/engine/internal/verify"
 )
@@ -41,6 +43,9 @@ type MaskPlanJSON struct {
 	// list to the end and counting the ones that did not say emptied.
 	CopiedUnchanged int              `json:"copied_unchanged"`
 	Problems        []AssignmentJSON `json:"problems"`
+	// Definitions names the parts of the schema, such as a default or a function,
+	// that hold what looks like real data. Masking leaves them as they are.
+	Definitions []string `json:"definitions,omitempty"`
 }
 
 // AssignmentJSON is one column's decision.
@@ -81,6 +86,10 @@ type VerifyJSON struct {
 	// its own so a script can read it without counting a list.
 	Unruled      []string `json:"unruled,omitempty"`
 	UnruledCount int      `json:"unruled_count"`
+	// Definitions names what holds real looking data in the schema itself, and
+	// NotLooked the places the scan did not look at.
+	Definitions []string `json:"definitions,omitempty"`
+	NotLooked   []string `json:"not_looked_at,omitempty"`
 }
 
 // UnreadJSON is one column the scanner could not read.
@@ -99,6 +108,7 @@ func verifyJSON(report verify.Report) VerifyJSON {
 		Clean: report.Clean(), Tables: report.Tables, Columns: report.Columns,
 		RowsSampled: report.RowsSampled, SampleSize: report.SampleSize,
 		Skipped: report.Skipped, Unruled: report.Unruled, UnruledCount: len(report.Unruled),
+		Definitions: report.Definitions, NotLooked: report.NotLooked,
 	}
 	for _, f := range report.Findings {
 		doc.Findings = append(doc.Findings, FindingJSON{
@@ -162,6 +172,23 @@ func printVerifyCoverage(env *Env, report verify.Report) {
 		env.Out.Printf("  %s %s (%s)\n", env.Out.S(StyleWarn, SymbolWarn), u, ruled)
 	}
 	env.Out.Printf("  %d columns copied unchanged with no rule.\n", len(report.Unruled))
+	printDefinitions(env, report.Definitions)
+	for _, place := range report.NotLooked {
+		// What no scan ever looks at is in the documentation and in the signed
+		// report. Here it would be the same three lines on every run.
+		if slices.Contains(verify.NeverLooked, place) {
+			continue
+		}
+		env.Out.Printf("  Not looked at: %s.\n", place)
+	}
+}
+
+// printDefinitions names what stands in the schema itself, which masking leaves
+// as it is.
+func printDefinitions(env *Env, definitions []string) {
+	for _, d := range definitions {
+		env.Out.Printf("  %s %s. Masking does not change a definition.\n", env.Out.S(StyleWarn, SymbolWarn), d)
+	}
 }
 
 // printVerifyRefusal shows every reason a scan will not let a golden through.
@@ -306,6 +333,17 @@ func writeMaskingRules(ctx context.Context, env *Env, branch string, force bool)
 	if _, statErr := os.Stat(path); statErr == nil && !force {
 		return nil, aferrors.Coded(aferrors.AFMSK012, "path", path)
 	}
+	manifestPath, err := manifest.Find(env.WorkDir)
+	if err != nil {
+		return nil, err
+	}
+	root := repoRoot(manifestPath)
+	// Before the database is opened, so that a refusal costs nothing.
+	if rel, relErr := filepath.Rel(root, path); relErr == nil {
+		if err := refuseUnplain(root, filepath.ToSlash(rel)); err != nil {
+			return nil, err
+		}
+	}
 	res, err := o.MaskDraft(ctx)
 	if err != nil {
 		return nil, err
@@ -316,11 +354,8 @@ func writeMaskingRules(ctx context.Context, env *Env, branch string, force bool)
 		columns += len(t.Columns)
 	}
 	body := masking.RulesFile(rules, res.Source, len(res.Tables), columns)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, fmt.Errorf("mask init: create %s: %w", filepath.Dir(path), err)
-	}
-	if err := writeAtomic(path, []byte(body), 0o644); err != nil {
-		return nil, err
+	if err := writePlain(root, path, []byte(body), 0o644, 0o755); err != nil {
+		return nil, fmt.Errorf("mask init: %w", err)
 	}
 	undecidedOut := undecidedEntries(res.Assignments, res.Refused)
 	return &maskingWritten{
@@ -429,7 +464,7 @@ func newMaskPlanCommand(env *Env) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return renderMaskPlan(env, res.Plan, res.RulesHash, res.Source)
+			return renderMaskPlan(env, res.Plan, res.RulesHash, res.Source, res.Definitions...)
 		},
 	}
 	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
@@ -441,13 +476,14 @@ func newMaskPlanCommand(env *Env) *cobra.Command {
 // Apart from the command so it can be tested on a plan built by hand: the command
 // itself needs a database to read a schema from, and what it prints is decided
 // entirely here.
-func renderMaskPlan(env *Env, plan masking.Plan, rulesHash, source string) error {
+func renderMaskPlan(env *Env, plan masking.Plan, rulesHash, source string, definitions ...string) error {
 	if env.Out.Format == FormatJSON {
 		doc := MaskPlanJSON{
 			RulesHash: rulesHash, Runnable: plan.Runnable(), Source: source,
 			Tables: len(plan.Tables), Columns: plan.Columns(), Rows: plan.Rows(),
 			Reviewed: len(plan.Reviewed()), TablesNotWritten: len(plan.Unwritten),
 			CopiedUnchanged: len(plan.CopiedUnchanged()),
+			Definitions:     definitions,
 		}
 		for _, t := range plan.Tables {
 			for _, a := range t.Columns {
@@ -490,8 +526,10 @@ func renderMaskPlan(env *Env, plan masking.Plan, rulesHash, source string) error
 	// unclassified list at the very end and counting the rows that
 	// did not say emptied, which on this repository was 145 lines
 	// after several hundred lines of assignments.
-	env.Out.Printf("  %d columns have no rule, and %d of those are copied unchanged.\n\n",
+	env.Out.Printf("  %d columns have no rule, and %d of those are copied unchanged.\n",
 		len(plan.Unclassified), len(plan.CopiedUnchanged()))
+	printDefinitions(env, definitions)
+	env.Out.Println("")
 	env.Out.Raw(plan.Explain())
 
 	if len(plan.Unclassified) > 0 {
@@ -511,6 +549,9 @@ func renderMaskPlan(env *Env, plan masking.Plan, rulesHash, source string) error
 			did := "COPIED UNCHANGED"
 			if a.Transform != "" {
 				did = "emptied by default (" + a.Transform + ")"
+				if a.Transform != "nullify" && !strings.HasPrefix(a.Transform, "empty_") {
+					did = "replaced by default (" + a.Transform + ")"
+				}
 			}
 			env.Out.Printf("  %s.%s  (%s)  %s\n",
 				a.Table, a.Column.Name, a.Column.Type, did)

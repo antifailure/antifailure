@@ -3,6 +3,7 @@ package cli_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -24,7 +25,7 @@ func TestInit_AFDET004ErrorIncludesOptions(t *testing.T) {
 	got := runCLI(t, dir, nil, "init", "--non-interactive")
 	require.NotZero(t, got.code)
 	require.Contains(t, got.stderr, "AF-DET-004")
-	require.Contains(t, got.stderr, "one of: a, b, manual:configure")
+	require.Contains(t, strings.Join(strings.Fields(got.stderr), " "), "one of: a, b, manual:configure")
 }
 
 // TestInit_SessionPersonasAssumedByConstruction tests the assumedByConstruction

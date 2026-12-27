@@ -125,14 +125,30 @@ While it runs, `af status` shows the services and `af logs` shows their output.
 af test
 ```
 
-An agent does each task listed under `workflows` in a real browser:
+It reads what you changed, committed or not, and runs what that change needs. An
+agent does each task listed under `workflows` in a real browser. A new migration
+also runs on a second copy of your data, to measure what it locks. At the end you
+get one answer:
 
 ```
-  ok    sign in                      pass in 4.1s
-  ok    place an order               pass in 11.7s
+  ok    sign in                      passed in 4.1s
+  ok    place an order               passed in 11.7s
 
-  2 passed, 0 failed, 0 flaky, 0 blocked, 0 unverified, in 16s
+Problems
+  fail A migration held AccessExclusiveLock on orders for at least 2.0s.
+
+  Not ready to merge
+  1 problem to fix.
 ```
+
+The answer is ready to merge, not ready to merge, or could not tell. A line below
+it names what your change did not need, and why.
+
+If no environment is up, `af test` starts one. If one is up, it keeps the
+database and restarts only the services whose code changed. To run one task
+quickly, use `af test --only "place an order"`.
+
+Each task has a result:
 
 | Result | Meaning |
 | --- | --- |

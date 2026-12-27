@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/load"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/modelcall"
 	"github.com/antifailure/antifailure/engine/internal/personality"
 	"github.com/antifailure/antifailure/engine/internal/personas"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
@@ -214,6 +216,8 @@ type WorkflowResult struct {
 	// by method and path, with every typed value removed. Absent when nothing
 	// was observed.
 	Requests []ObservedRequest `json:"requests,omitempty"`
+	// Refused is what the egress rules kept the page the workflow ended on from.
+	Refused []RefusedRequest `json:"refused,omitempty"`
 }
 
 // ObservedRequest is one request the application received while a workflow
@@ -340,8 +344,14 @@ type jobDocument struct {
 	// inbox in the same way. See runnerDocument for where it is set.
 	Branch string `json:"branch,omitempty"`
 	// UI asks for an inspection of the interface. See inspectUI.
-	UI       *uiDoc `json:"ui,omitempty"`
-	Attempts int    `json:"attempts,omitempty"`
+	UI *uiDoc `json:"ui,omitempty"`
+	// Gate is the proxy the browser has to use. invokeRunner sets it, for every
+	// job there is.
+	Gate *gateDoc `json:"gate,omitempty"`
+	// envID is the environment whose sidecar decides for the browser, when that is
+	// not the orchestrator's own.
+	envID    string
+	Attempts int `json:"attempts,omitempty"`
 	// Concurrency is how many independent workflows the runner may run at once.
 	// Omitted when zero, so the runner's own default applies and the document
 	// reads as it did before this was a choice.
@@ -357,6 +367,9 @@ type jobDocument struct {
 	// runnerDocument, and only for a job whose pages a model may read. The
 	// document travels on standard input and is written nowhere.
 	Secrets []string `json:"secrets,omitempty"`
+	// ShortSecrets are the ones that are hidden only where they stand by
+	// themselves, because they are short enough to be a part of a word.
+	ShortSecrets []string `json:"short_secrets,omitempty"`
 }
 
 type workflowDoc struct {
@@ -642,6 +655,14 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		return nil
 	})
 	o.markNotBuilt(report, status.Services)
+	// An application that stopped working may have been stopped by the masked
+	// copy and not by the change. Which columns nobody chose a replacement for is
+	// a fact this side has and the page does not show.
+	if report.Failed > 0 {
+		if note := o.MaskedByDefaultNote(ctx); note != "" {
+			report.Notes = append(report.Notes, note)
+		}
+	}
 	// After the invariants, because the inspection submits every form and fails
 	// requests on purpose, and what that leaves in the data is not what the
 	// workflows left. It cannot take their results with it: an inspection that
@@ -650,7 +671,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		_ = rec.Run("interface", func() error {
 			ui, findings, uErr := o.InspectInterface(ctx, opts)
 			if uErr != nil {
-				report.Notes = append(report.Notes, "the interface was not inspected: "+o.opts.Redactor.String(uErr.Error()))
+				report.Notes = append(report.Notes, uiinspect.NotInspected(ui)+o.hide(uErr.Error()))
 			}
 			report.UI, report.UIFindings = ui, findings
 			return uErr
@@ -669,6 +690,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		return nil
 	})
 	report.Phases = rec.Timings()
+	report.Notes = append(report.Notes, slices.Concat(o.BrowserNotes(), o.BrowserUnwatched())...)
 	return report, nil
 }
 
@@ -690,7 +712,7 @@ func (o *Orchestrator) invariantResults(ctx context.Context) []InvariantResult {
 			invs = append(invs, InvariantResult{
 				Name:        inv.Name,
 				Description: inv.Description,
-				Error:       o.opts.Redactor.String(invErr.Error()),
+				Error:       o.hide(invErr.Error()),
 			})
 		}
 	}
@@ -768,6 +790,7 @@ func (o *Orchestrator) markSynthesized(ctx context.Context, report *TestReport, 
 		o.markEvidenceUnchecked(report, "the sidecar returned no decision log")
 	default:
 		attributeSynthesized(report, decisions)
+		o.noteSkippedNames(report, decisions)
 	}
 }
 
@@ -803,7 +826,7 @@ func (o *Orchestrator) markEvidenceUnchecked(report *TestReport, cause string) {
 		"If the log is too large to read (the limit is 64 MiB), repeat the run with a shorter load "+
 		"duration or fewer workflows; otherwise check that the egress sidecar is running with af doctor.", cause)
 	if o.opts.Redactor != nil {
-		note = o.opts.Redactor.String(note)
+		note = o.hide(note)
 	}
 	report.Notes = append(report.Notes, note)
 }
@@ -814,7 +837,11 @@ func (o *Orchestrator) markEvidenceUnchecked(report *TestReport, cause string) {
 // workflow owns which invented response is arithmetic on timestamps.
 func attributeSynthesized(report *TestReport, decisions []local.Decision) {
 	var synthesized []local.Decision
+	refused := 0
 	for _, d := range decisions {
+		if d.Synthesized && d.Reason == modelcall.LimitReached {
+			refused++
+		}
 		if d.Synthesized {
 			synthesized = append(synthesized, d)
 		}
@@ -823,6 +850,10 @@ func attributeSynthesized(report *TestReport, decisions []local.Decision) {
 		return
 	}
 
+	if refused > 0 {
+		report.Notes = append(report.Notes, fmt.Sprintf(
+			"%s, so %d requests got an error from Antifailure in place of a made up answer.", modelcall.LimitReached, refused))
+	}
 	attributed := make([]bool, len(synthesized))
 	for i := range report.Results {
 		r := &report.Results[i]
@@ -937,7 +968,9 @@ func window(startedAt, finishedAt string) (time.Time, time.Time, bool) {
 // check drives a second environment running the PREVIOUS release, with that
 // release's own workflows and personas rather than this one's.
 type runnerJob struct {
-	Runner    string
+	Runner string
+	// EnvID is the environment being driven, when it is not the orchestrator's own.
+	EnvID     string
 	BaseURL   string
 	Artifacts string
 	WorkDir   string
@@ -970,6 +1003,7 @@ type runnerJob struct {
 // the runner as nothing, silently, which is the phone surface's defect again.
 func documentFor(job runnerJob, self string) jobDocument {
 	return jobDocument{
+		envID:   job.EnvID,
 		BaseURL: job.BaseURL, Artifacts: job.Artifacts,
 		Workflows: job.Workflows, Personas: job.Personas,
 		Terminal: job.Terminal, Surface: job.Surface,
@@ -1012,7 +1046,15 @@ func (o *Orchestrator) driveRunner(ctx context.Context, job runnerJob) (*TestRep
 		return nil, err
 	}
 	report.Duration = o.opts.Clock.Since(started)
+	o.explainAndHide(ctx, job.EnvID, report)
 	return report, nil
+}
+
+// explainAndHide takes the secrets out last, because what was refused is named by its
+// address, and a secret can be in one.
+func (o *Orchestrator) explainAndHide(ctx context.Context, envID string, report *TestReport) {
+	o.explainRefusals(ctx, envID, report)
+	report.Results = withoutSecrets(o, report.Results)
 }
 
 // decodeTestReport reads the runner's result document. Every address the report
@@ -1029,6 +1071,7 @@ func decodeTestReport(stdout []byte) (*TestReport, error) {
 		r := &report.Results[i]
 		r.Visited = urlshape.ReduceAll(r.Visited)
 		r.Requests = reduceObservedRequests(r.Requests)
+		r.Refused = readRefused(r.Refused)
 		// The free text a runner wrote can hold an address a sign in left in a
 		// sentence: a step, the outcome's detail and reproduction, and a failed
 		// request. Each is scrubbed here, so one side of the boundary missing an

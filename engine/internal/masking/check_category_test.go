@@ -37,9 +37,10 @@ func TestAssign_AnUnmatchedNullableColumnUnderAnEnumeratedCheckIsKept(t *testing
 		require.Empty(t, a.Problem)
 	})
 
-	t.Run("tier without check (unique) -> hash_hex Unmatched", func(t *testing.T) {
+	t.Run("tier without check (unique) -> string_remap Unmatched", func(t *testing.T) {
+		// hash_hex keeps the length, and two short values collided in it.
 		a := byCol["tier"]
-		require.Equal(t, "hash_hex", a.Transform)
+		require.Equal(t, "string_remap", a.Transform)
 		require.True(t, a.Unmatched)
 		require.Empty(t, a.Problem)
 	})

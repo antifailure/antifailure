@@ -431,13 +431,13 @@ func ChaosFindings(f report.ChaosFault, proof *pgcrash.Result, gate report.Polic
 	}
 	for _, p := range proof.Problems {
 		out = append(out, report.Finding{
-			Rule: p.Rule, Level: gate.ChaosFailure, Title: p.Title,
+			Invariant: p.Invariant, Rule: p.Rule, Level: gate.ChaosFailure, Title: p.Title,
 			Detail: p.Detail, Fix: p.Fix, Count: p.Count, Where: where,
 		})
 	}
 	for _, p := range proof.Unverified {
 		out = append(out, report.Finding{
-			Rule: p.Rule, Level: gate.ChaosUnverified, Title: p.Title,
+			Invariant: p.Invariant, Rule: p.Rule, Level: gate.ChaosUnverified, Title: p.Title,
 			Detail: p.Detail, Fix: p.Fix, Count: p.Count, Where: where,
 		})
 	}

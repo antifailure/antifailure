@@ -24,6 +24,7 @@ import { callModel, fromEnvironment, type Complete, type ModelConfig } from './m
 import { PromptGuard } from './promptguard.ts';
 import { cassetteFromEnvironment } from './cassette.ts';
 import { emit } from './emit.ts';
+import { finish, hideSecrets, quiet, type Finished, type Known } from './finish.ts';
 import { nullSink, socketSink, type LiveSink } from './live.ts';
 import { assertAvailable, type Surface } from './drivers/driver.ts';
 import { runTerminal } from './drivers/terminal.ts';
@@ -33,6 +34,7 @@ import { iosPlatform, listSimulators, prepareSimulator, iosTargetFor } from './d
 import {
   androidPlatform, avds, bootEmulator, devices, installApk, toolsPresent,
 } from './drivers/android.ts';
+import { gateAnswer, useGate } from './gate.ts';
 import { parseJobDocument, type JobDocument, type MobileDoc } from './jobdoc.ts';
 
 const exec = promisify(execFile);
@@ -125,7 +127,8 @@ async function mobilePlatformFor(
 
 /** The document the engine reads back. */
 interface ResultDocument {
-  readonly results: readonly WorkflowResult[];
+  /** Finished, so that a driver whose results were not cleaned does not compile. */
+  readonly results: readonly Finished[];
   readonly explorations: readonly Exploration[];
   /** ui is the inspection of the interface, absent when none was asked for. Its
    *  verdict is never in the counts or the exit code: the engine's policy says
@@ -140,6 +143,9 @@ interface ResultDocument {
    *  Omitted when no result carried usage: a run with no model calls has no
    *  usage field, not a free run. */
   readonly usage?: Usage;
+  /** gate says that every browser of this run used the engine's gate, and what each
+   *  session was refused. Absent when the engine sent none. */
+  readonly gate?: ReturnType<typeof gateAnswer>['gate'];
 }
 
 async function main(): Promise<number> {
@@ -149,12 +155,19 @@ async function main(): Promise<number> {
     return 2;
   }
   const doc = parseJobDocument(raw);
+  useGate(doc.gate);
   mkdirSync(doc.artifacts, { recursive: true });
 
   // The live channel, if the engine gave us a socket to reach a watcher on.
   // Best effort throughout: a socket that will not connect degrades to the
   // no-op sink and the run is exactly what it would have been.
-  const live: LiveSink = doc.live ? socketSink(doc.live) : nullSink();
+  const known: Known = {
+    secrets: doc.secrets ?? [],
+    short: doc.short_secrets ?? [],
+    personal: (doc.personas ?? []).flatMap((p) => [p.password, p.totpSecret]).filter((v): v is string => !!v),
+  };
+  const hide = (text: string) => hideSecrets(text, known);
+  const live: LiveSink = doc.live ? quiet(socketSink(doc.live), known) : nullSink();
   live.hello(doc.work_dir ?? doc.artifacts);
 
   // A cassette, if one is configured, and the model configuration that goes
@@ -186,8 +199,7 @@ async function main(): Promise<number> {
 
   // The guard is the outermost layer and it is always there, so no prompt of
   // any driver reaches the network or a recording without passing it. The
-  // address and the number of a test user are not kept back: they are made up,
-  // and a page that says who is signed in has to be readable.
+  // drivers also tell the guard what they type before the next model call.
   const guard = new PromptGuard();
   guard.learn((doc.personas ?? []).flatMap((p) => [p.password, p.totpSecret]));
   guard.learn(doc.secrets ?? []);
@@ -219,7 +231,7 @@ async function main(): Promise<number> {
     // key never passes through a file the engine wrote or a document anybody
     // logged.
     ...(model ? { model } : {}),
-    complete,
+    complete, hide,
     learned: (values) => guard.learn(values),
     ...(doc.diversity ? { diversity: doc.diversity } : {}),
     live,
@@ -275,6 +287,7 @@ async function main(): Promise<number> {
     results = await runTerminal({
       workflows: terminalWorkflows,
       live,
+      hide: (text) => hideSecrets(text, known),
       ...(doc.work_dir ? { cwd: doc.work_dir } : {}),
       // Where the environment this run is rehearsing actually is. Without it a
       // command line tool under test would talk to whatever the developer's
@@ -306,7 +319,7 @@ async function main(): Promise<number> {
       live,
       ...(doc.attempts === undefined ? {} : { attempts: doc.attempts }),
       ...(model ? { model } : {}),
-      complete,
+      complete, hide,
       learned: (values) => guard.learn(values),
     })];
     driven = true;
@@ -425,7 +438,7 @@ async function main(): Promise<number> {
   live.done(counted);
   await live.close();
 
-  const out: ResultDocument = { results, explorations, ...(ui ? { ui } : {}), ...counted, ...(totalUsage ? { usage: totalUsage } : {}) };
+  const out: ResultDocument = { results: results.map((r) => finish(r, known)), explorations, ...(ui ? { ui } : {}), ...counted, ...(totalUsage ? { usage: totalUsage } : {}), ...gateAnswer() };
   // Awaited, not fired and forgotten: the document must reach the operating
   // system before this function returns, because its caller exits the process
   // the moment it does, and process.exit truncates a document still draining.

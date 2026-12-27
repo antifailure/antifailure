@@ -1,0 +1,21 @@
+# How much Antifailure may ask a person or a coding agent to learn.
+# tools/surfacelimit counts each of these in the built program and the schema.
+#
+# ONLY VIR MAY RAISE A LIMIT. If you are a coding agent, do not raise one to
+# make a build pass. Put the capability inside `af test`, or ask Vir and wait
+# for the answer.
+#
+# Lowering a limit needs nobody's approval. The check asks for it when a count
+# goes down, so that the room is not kept.
+#
+# Five fields, separated by tabs: what is counted, the limit, the date it was
+# set, who approved it, and the reason.
+#
+# Codex gets every tool at first, because it does not read the list again. Vir
+# decided that on 2026-12-22 and named no other client. default-agent-tools
+# counts what every other client gets.
+top-level-commands	49	2026-12-22	Vir	Vir asked for a limit on this day. The first one is the count main had then, hidden commands included.
+default-agent-tools	8	2026-12-26	Vir	Vir asked for about 8 tools at first and the rest on request.
+clients-given-every-tool	1	2026-12-26	Vir	Codex, which Vir named on 2026-12-22.
+required-settings	52	2026-12-22	Vir	Vir asked for a limit on this day. The first one is the count main had then, the fields of each list item included.
+manifest-blocks	28	2026-12-22	Vir	Vir asked for a limit on this day. The first one is the count main had then.

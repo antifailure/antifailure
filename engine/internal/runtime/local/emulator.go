@@ -290,7 +290,7 @@ func (r *Runtime) startCompanions(
 
 // ensureImageByRef pulls an image if the daemon does not have it.
 //
-// One function for the emulator and its companions, because a companion image
+// One function for services, emulators and companions, because a companion image
 // that failed to pull has to fail in the same words: the Service Bus emulator
 // and its MSSQL instance are two pulls and one feature, and a message that
 // only ever named the emulator would send somebody to the wrong registry.
@@ -299,7 +299,7 @@ func (r *Runtime) ensureImageByRef(
 ) error {
 	present, err := dockerutil.ImagePresent(ctx, r.cli, ref)
 	if err != nil {
-		return aferrors.Wrap(err, aferrors.AFRUN040, "detail", "checking the emulator image: "+err.Error())
+		return aferrors.Wrap(err, aferrors.AFRUN040, "detail", "checking the image for "+what+": "+err.Error())
 	}
 	if present {
 		return nil
@@ -308,14 +308,10 @@ func (r *Runtime) ensureImageByRef(
 		return aferrors.Wrap(err, aferrors.AFRUN040, "detail", err.Error())
 	}
 	progress(fmt.Sprintf("pulling the image for %s (once per digest)", what))
-	rc, err := r.cli.ImagePull(ctx, ref, client.ImagePullOptions{})
-	if err != nil {
+	if err := dockerutil.PullImage(ctx, r.cli, ref, nil); err != nil {
 		return aferrors.Wrap(err, aferrors.AFRUN040,
 			"detail", fmt.Sprintf("pulling %s for %s: %v", ref, what, err))
 	}
-	// Drained before the pull counts as finished, or the image is only partly
-	// present when the create below asks for it.
-	dockerutil.Discard(rc)
 	if _, err := r.cli.ImageInspect(ctx, ref); err != nil {
 		return aferrors.Coded(aferrors.AFRUN040, "detail", fmt.Sprintf(
 			"%s is not present after pulling it for %s", ref, what))

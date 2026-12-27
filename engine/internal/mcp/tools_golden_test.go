@@ -349,6 +349,27 @@ func TestRemoveOldGoldens_NeverProposesTheNewestVerifiedVersion(t *testing.T) {
 		"the newest verified version is never removed, whatever the count says")
 }
 
+// After the server's password changes, the copies cannot be verified until a
+// refresh makes a new one. They may be the last good ones.
+func TestRemoveOldGoldens_KeepsACopyItCannotVerifyUntilANewerOneIs(t *testing.T) {
+	t.Parallel()
+	for name, newer := range map[string]bool{"no newer verified copy": false, "a newer verified copy": true} {
+		copies := manyOwnGoldens(2)
+		copies[0].Verified = newer
+		copies[1].Verified, copies[1].SealUnknown = false, true
+		tool := newRemoveOldGoldensTool(testProject(t),
+			goldensFrom(copies...), policyOf(1, 0), (&destroyRecorder{}).destroy)
+
+		out := mustInvoke(t, tool, `{"project_id":"test-project"}`).(goldenSweepResult)
+
+		if newer {
+			require.Contains(t, out.ConfirmWith, copies[1].ID, name)
+		} else {
+			require.NotContains(t, out.ConfirmWith, copies[1].ID, name)
+		}
+	}
+}
+
 func TestRemoveOldGoldens_CarriesOutAMatchingConfirmation(t *testing.T) {
 	t.Parallel()
 	rec := &destroyRecorder{}
@@ -437,7 +458,7 @@ func TestEveryGoldenToolRequiresTheProjectAssertion(t *testing.T) {
 			`{"project_id":"some-other-project"}`},
 	}
 	for _, c := range cases {
-		require.Contains(t, c.tool.Input.Required, "project_id", "tool %s", c.tool.Name)
+		require.Contains(t, c.tool.Input.Properties, "project_id", "tool %s", c.tool.Name)
 
 		_, fault := invoke(t, c.tool, c.body)
 		require.NotNil(t, fault, "tool %s answered a call naming another project", c.tool.Name)

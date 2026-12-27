@@ -266,7 +266,7 @@ func TestAHiddenEditAboveTheProjectIsADifference(t *testing.T) {
 func TestTheChangeIsReadBeforeTheRunLeavesFilesBehind(t *testing.T) {
 	c := pullRequest(t)
 	o := c.orchestrator()
-	o.ReadChange(context.Background())
+	o.ReadChange(context.Background(), false)
 	side, err := o.interfaceOrchestrator("golden")
 	require.NoError(t, err)
 	c.write("package-lock.json", "{}")
@@ -285,7 +285,7 @@ func TestTheChangeIsReadBeforeTheRunLeavesFilesBehind(t *testing.T) {
 func inspected(t *testing.T, o *Orchestrator) *uiinspect.Report {
 	t.Helper()
 	if _, err := exec.LookPath("node"); err != nil {
-		require.False(t, inCI(os.Getenv), "node is missing, and in CI that is no reason to skip")
+		require.False(t, InCI(os.Getenv), "node is missing, and in CI that is no reason to skip")
 		t.Skip("node is not installed")
 	}
 	runner := filepath.Join(t.TempDir(), "runner.ts")
@@ -306,7 +306,7 @@ func TestBothWaysOfInspectingGoByWhatWasReadAtTheStart(t *testing.T) {
 	t.Run("a file written during the run", func(t *testing.T) {
 		c := pullRequest(t)
 		o := c.orchestrator()
-		o.ReadChange(context.Background())
+		o.ReadChange(context.Background(), false)
 		c.write("package-lock.json", "{}")
 		for name, way := range ways(o) {
 			require.True(t, inspected(t, way).NoChange, name)
@@ -316,7 +316,7 @@ func TestBothWaysOfInspectingGoByWhatWasReadAtTheStart(t *testing.T) {
 		c := pullRequest(t)
 		c.write("server/app.py", "three\n")
 		o := c.orchestrator()
-		o.ReadChange(context.Background())
+		o.ReadChange(context.Background(), false)
 		c.git("checkout", "-q", "--", ".")
 		for name, way := range ways(o) {
 			rep := inspected(t, way)

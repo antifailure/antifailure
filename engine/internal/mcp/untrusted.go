@@ -1,8 +1,11 @@
 package mcp
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/netip"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -54,7 +57,7 @@ const maxIdentifierBytes = 63
 // spaces, so a value cannot be a sentence. A legitimate quoted identifier with
 // a space in it is refused too; that is a real cost, and it is the right side
 // to err on, because af insights still shows the name and nothing here can.
-var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9_.$-]{1,63}$`)
+var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,63}$`)
 
 // withheldName replaces a value that does not look like a name.
 //
@@ -72,9 +75,8 @@ const withheldName = "(withheld: not a plain identifier)"
 // an injection does not remove the injection. So the value has to be checked
 // against what a name can be, and replaced when it is not one.
 func safeIdentifier(s string) (string, bool) {
-	cleaned := neutralize(s, maxIdentifierBytes*2)
-	if identifierPattern.MatchString(cleaned) {
-		return cleaned, true
+	if identifierPattern.MatchString(s) {
+		return s, true
 	}
 	return withheldName, false
 }
@@ -87,6 +89,10 @@ func safeIdentifier(s string) (string, bool) {
 func safeIdentifierList(s string) (string, bool) {
 	if s == "" {
 		return "", true
+	}
+	// A quoted database name may contain commas. Never expose its pieces.
+	if strings.Contains(s, `"`) {
+		return "", false
 	}
 	parts := strings.Split(s, ",")
 	ok := true
@@ -106,6 +112,123 @@ func safeIdentifierList(s string) (string, bool) {
 		out = append(out, safe)
 	}
 	return strings.Join(out, ", "), ok
+}
+
+// maxHostBytes is the longest host this server will repeat, not counting a
+// trailing dot.
+//
+// It is the length a DNS name may have rather than a round number, for the
+// reason maxIdentifierBytes is Postgres's: nothing longer is a host.
+const maxHostBytes = 253
+
+// hostPattern is what a DNS name has to look like to be repeated verbatim.
+//
+// Labels of at most 63 bytes joined by dots, each starting and ending with a
+// letter or a digit, with hyphens and underscores only inside. An IP literal
+// is not matched here but parsed, in isHost.
+var hostPattern = regexp.MustCompile(
+	`^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?)*\.?$`)
+
+// isHost reports whether s is a DNS name, an IPv4 address or an IPv6
+// address, bare or in brackets, optionally followed by a port. An IPv6
+// address takes a port only in brackets, and a zone is never accepted.
+func isHost(s string) bool {
+	if len(strings.TrimSuffix(s, ".")) > maxHostBytes {
+		return false
+	}
+	if ipLiteral(s, false) {
+		return true
+	}
+	host, port := s, ""
+	if strings.HasPrefix(s, "[") {
+		end := strings.Index(s, "]")
+		if end < 0 {
+			return false
+		}
+		host, port = s[1:end], s[end+1:]
+		if !ipLiteral(host, true) {
+			return false
+		}
+		return port == "" || validPort(port)
+	}
+	if i := strings.LastIndexByte(s, ':'); i >= 0 {
+		host, port = s[:i], s[i:]
+		if !validPort(port) {
+			return false
+		}
+	}
+	if strings.Contains(host, ":") {
+		return false
+	}
+	return ipLiteral(host, false) || hostPattern.MatchString(host)
+}
+
+// ipLiteral reports whether s parses as an IP address with no zone; with
+// only6 it has to be an IPv6 one, which is all brackets may hold.
+func ipLiteral(s string, only6 bool) bool {
+	addr, err := netip.ParseAddr(s)
+	if err != nil || addr.Zone() != "" {
+		return false
+	}
+	return !only6 || addr.Is6()
+}
+
+// validPort reports whether p is a colon and a port number of 0 to 65535.
+func validPort(p string) bool {
+	digits := strings.TrimPrefix(p, ":")
+	if digits == p || digits == "" || len(digits) > 5 ||
+		strings.Trim(digits, "0123456789") != "" {
+		return false
+	}
+	n, err := strconv.Atoi(digits)
+	return err == nil && n <= 65535
+}
+
+// safeHost repeats a host from the egress decision log only if it really is
+// one.
+//
+// The host in a decision is whatever the application under test asked for. On
+// a TLS connection the sidecar reads it out of the handshake as raw bytes, so
+// the code on the candidate branch chooses every one of them, and a "host"
+// that is a paragraph addressed at the reader is one connection away. It is
+// checked against what a host can be, as safeIdentifier checks a table, and
+// replaced when it is not one. safeIdentifier itself would be the wrong check:
+// its 63 bytes is the limit of one label, and it would withhold the long
+// load balancer names and the IPv6 addresses a reader most needs to see.
+//
+// The value is checked as it arrived and not after neutralize has cleaned it.
+// A host has nothing in it to clean, and cleaning one changes which host it
+// names: a server name of api.stripe.com followed by a NUL matches no rule and
+// is refused as a surprise, and with the NUL trimmed the finding would say the
+// manifest does not mention api.stripe.com when it does.
+func safeHost(s string) string {
+	if isHost(s) {
+		return s
+	}
+	return withheldName
+}
+
+// safeHosts checks each host, names each one once, and stops at limit.
+//
+// Once, because every host that is withheld becomes the same marker and a list
+// of forty identical markers says nothing the first did not. Bounded, because
+// one connection is all it costs the application to add a name. The second
+// return is how many of the hosts no name in the list stands for, so the
+// caller can say so.
+func safeHosts(hosts []string, limit int) (shown []string, more int) {
+	listed := make(map[string]bool, limit)
+	for _, h := range hosts {
+		safe := safeHost(h)
+		switch {
+		case listed[safe]:
+		case len(shown) < limit:
+			listed[safe] = true
+			shown = append(shown, safe)
+		default:
+			more++
+		}
+	}
+	return shown, more
 }
 
 // safeProse bounds a string this engine wrote, and refuses one it did not.
@@ -179,11 +302,24 @@ func safeFindings(in []report.Finding, migration *report.Migration) (FindingPage
 	withheld := 0
 	out := make([]report.Finding, 0, len(in))
 	for _, f := range in {
-		words, _ := wordsForMigration(f.Rule)
-		where, named := safeIdentifierList(f.Where)
+		words := findingMigrationWords(f)
+		var where string
+		var named bool
+		if f.Rule == gate.RuleMigrationNotChecked {
+			where = placeOf(f.Rule, f.Where)
+		} else {
+			where, named = safeIdentifierList(f.Where)
+		}
 		safe := report.Finding{
 			Rule: checkedRule(f.Rule), Level: f.Level, Count: f.Count, Where: where,
-			Title: migrationTitle(f, words.says), Fix: words.do,
+			Title: migrationTitle(f, words.says), Fix: words.do, NotChecked: f.NotChecked,
+		}
+		if strings.HasPrefix(f.Rule, "migration_record") && f.Where != "" {
+			safe.Where, named = safeIdentifier(f.Where)
+			if !named {
+				safe.Where = ""
+				safe.Count = 1
+			}
 		}
 		switch f.Rule {
 		case gate.RuleMigrationLock:
@@ -211,10 +347,10 @@ func statementReference(rule string, m *report.Migration) string {
 	if rule != gate.RuleMigrationFailed || m == nil {
 		return ""
 	}
-	if m.Pending == 0 {
+	if m.Pending <= 0 {
 		return ""
 	}
-	return fmt.Sprintf(" The rehearsal applied %d pending migrations before stopping.", m.Pending)
+	return fmt.Sprintf(" The rehearsal stopped before it finished the %d pending migrations.", m.Pending)
 }
 
 // safeMigration renders the migration evidence with every statement withheld.
@@ -228,7 +364,8 @@ func safeMigration(m *report.Migration) *migrationDoc {
 	}
 	tool, _ := safeIdentifier(m.Tool)
 	doc := &migrationDoc{
-		Tool: tool, Pending: m.Pending, TotalMS: m.TotalMS,
+		Tool: tool, Pending: m.PendingCount(), TotalMS: m.TotalMS,
+		Skipped: m.Skipped, Edited: m.Edited,
 		StatementsMeasured: len(m.Slowest), SQLWithheld: true,
 		Note: "Statements are identified by position and duration. Their text is not " +
 			"reproduced, because a migration is written by whoever opened the pull " +
@@ -261,6 +398,10 @@ func safeMigration(m *report.Migration) *migrationDoc {
 		// Neutralised anyway, because one of them interpolates a manifest key.
 		doc.Notes = append(doc.Notes, neutralize(safeRollingNote(n), 300))
 	}
+	if len(m.RecordNotes) > 0 {
+		// Each of them names a table, and a name is not the engine's own words.
+		doc.Notes = append(doc.Notes, "Some tables were not checked for lost records. Run af insights to see which and why.")
+	}
 	if doc.Locks == nil {
 		doc.Locks = []lockDoc{}
 	}
@@ -272,8 +413,10 @@ func safeMigration(m *report.Migration) *migrationDoc {
 
 // migrationDoc is the migration evidence, with the SQL removed.
 type migrationDoc struct {
+	Skipped int     `json:"skipped,omitempty"`
+	Edited  int     `json:"edited,omitempty"`
 	Tool    string  `json:"tool,omitempty"`
-	Pending int     `json:"pending_migrations"`
+	Pending *int    `json:"pending_migrations,omitempty"`
 	TotalMS float64 `json:"total_ms"`
 	// StatementsMeasured is how many statements the timings cover.
 	StatementsMeasured int            `json:"statements_measured"`
@@ -319,3 +462,15 @@ func mustIdentifierish(s string) string {
 }
 
 var lockModePattern = regexp.MustCompile(`^[A-Za-z ]{1,63}$`)
+
+// check_change has no file list for a project migration command.
+func (m migrationTimes) MarshalJSON() ([]byte, error) {
+	type plain migrationTimes
+	if m.Pending >= 0 {
+		return json.Marshal(plain(m))
+	}
+	return json.Marshal(struct {
+		plain
+		Pending int `json:"pending_migrations,omitempty"`
+	}{plain: plain(m)})
+}
