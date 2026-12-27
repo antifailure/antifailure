@@ -610,8 +610,13 @@ var scopedPackage = regexp.MustCompile(`(^|\s)@[\w.-]+/[\w.-]+\b`)
 
 const secretName = `(?:[a-z0-9]+[-_])*(?:pass|password|passwd|token|secret|api[-_]?key|private[-_]?key|access[-_]?key|requirepass)`
 
-var secretDefault = regexp.MustCompile(`(?i)\$\{` + secretName + `:?-`)
-var secretArgument = regexp.MustCompile(`(?i)(?:(?:--|(?:^|[\s"'])-)(` + secretName + `)["']?[=\s]|(?:^|[\s"'])(` + secretName + `)=)\s*("[^"]*"\S*|'[^']*'\S*|\S+)`)
+// A variable is often written in one word, like PGPASSWORD. The short words need
+// a separator, or COMPASS and AUTHOR would match.
+const secretVariable = `[a-z0-9_-]*(?:password|passwd|passphrase|token|secret|api[-_]?key|private[-_]?key|access[-_]?key|requirepass)|(?:[a-z0-9]+[-_])+(?:pass|pwd|auth)|pass`
+
+var secretDefault = regexp.MustCompile(`(?i)\$\{(?:` + secretVariable + `):?-`)
+var secretArgument = regexp.MustCompile(`(?i)(?:(?:--|(?:^|[\s"'])-)(` + secretName + `)["']?[=\s]|(?:^|[\s"';&|(])(` + secretVariable + `)=)\s*("[^"]*"\S*|'[^']*'\S*|\S+)`)
+var authSwitch = regexp.MustCompile(`(?i)auth=["']?(?:true|false|yes|no|on|off|0|1)["']?$`)
 var plainVariable = regexp.MustCompile(`^\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})$`)
 
 // Leave out the whole command when it holds a login.
@@ -625,7 +630,7 @@ func commandLogin(cmd string) string {
 	// A quote inside a quoted word is written with a backslash.
 	for _, c := range []string{decoded, strings.ReplaceAll(decoded, `\`, "")} {
 		for _, m := range secretArgument.FindAllStringSubmatch(c, -1) {
-			if !plainVariable.MatchString(strings.Trim(m[3], `"'`)) {
+			if !plainVariable.MatchString(strings.Trim(m[3], `"'`)) && !authSwitch.MatchString(m[2]+"="+m[3]) {
 				return m[1] + m[2] + " (a login)"
 			}
 		}
