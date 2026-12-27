@@ -171,7 +171,11 @@ func progressEmitter(env2 *Env, opts lifecycleOptions, r *redact.Redactor) func(
 		if opts.silent {
 			return
 		}
-		progressFor(env2).Step(r.String(line))
+		line = r.String(line)
+		if sharedLog(env2) {
+			line = redact.Log(line)
+		}
+		progressFor(env2).Step(line)
 	}
 }
 
@@ -523,7 +527,7 @@ It ends with a table of how long each phase took.
 					Built:       res.Built, Cached: res.Cached,
 					Duration: res.Duration.Round(1e9).String(),
 					Services: servicesJSON(res.Services),
-					Degraded: degradedOrEmpty(res.Degraded),
+					Degraded: degradedOrEmpty(e, res.Degraded),
 					Phases:   phasesOrEmpty(res.Phases),
 				})
 			}
@@ -1018,8 +1022,9 @@ func phasesOrEmpty(p []phasetime.Timing) []phasetime.Timing {
 }
 
 func renderDegraded(e *Env, degraded []string) {
+	clean := reasonCleaner(e)
 	for _, d := range degraded {
-		e.Out.Printf("  %s %s\n", e.Out.S(StyleBold, "Degraded"), e.Out.Wrap(d, 11))
+		e.Out.Printf("  %s %s\n", e.Out.S(StyleBold, "Degraded"), e.Out.Wrap(clean(d), 11))
 	}
 }
 
@@ -1041,10 +1046,10 @@ func withDegraded(e *Env, degraded []string, err error) error {
 	return &degradedError{err, degraded}
 }
 
-// degradedOrEmpty keeps the JSON field an array, never null.
-func degradedOrEmpty(d []string) []string {
+// degradedOrEmpty cleans the lines for the JSON field and keeps it an array, never null.
+func degradedOrEmpty(e *Env, d []string) []string {
 	if d == nil {
 		return []string{}
 	}
-	return d
+	return redact.Copy(d, reasonCleaner(e), nil)
 }

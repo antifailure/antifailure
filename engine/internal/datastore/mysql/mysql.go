@@ -454,7 +454,7 @@ func (p *Provider) openSource(ctx context.Context, v secrets.Value) (*sourceConn
 		return nil, fmt.Errorf(
 			"datastore.mysql: the source address is not a mysql:// URL, so it cannot be read and " +
 				"the golden would hold nothing; a mariadb:// URL, a jdbc: URL or a driver DSN is " +
-				"not accepted. Write it as mysql://user:password@host:port/database")
+				"not accepted. Write it as mysql:// and then user:password@host:port/database")
 	}
 	s, err := parseURL(v)
 	if err != nil {

@@ -58,12 +58,14 @@ type GoldenJSON struct {
 
 // RefreshJSON is the result of a refresh.
 type RefreshJSON struct {
-	Version     string      `json:"version"`
-	Verified    bool        `json:"verified"`
-	Tables      int         `json:"tables_masked"`
-	Rows        int64       `json:"rows_masked"`
-	Duration    string      `json:"duration"`
-	Verify      VerifyJSON  `json:"verification"`
+	Version  string `json:"version"`
+	Verified bool   `json:"verified"`
+	Tables   int    `json:"tables_masked"`
+	Rows     int64  `json:"rows_masked"`
+	Duration string `json:"duration"`
+	// Verify is what the scan found. It is left out when no scan came to its end,
+	// because an empty one reads as a clean copy.
+	Verify      *VerifyJSON `json:"verification,omitempty"`
 	Attestation interface{} `json:"attestation,omitempty"`
 
 	PublishError string             `json:"publish_error,omitempty"`
@@ -161,10 +163,13 @@ func refreshJSON(e *Env, res *envpkg.GoldenResult, err error) RefreshJSON {
 		Version: res.Version, Verified: res.Verified,
 		Tables: res.Tables, Rows: res.Rows,
 		Duration: res.Duration.Round(time.Second).String(),
-		Verify:   verifyJSON(res.Report),
 		Phases:   res.Phases,
 
 		PublishError: reasonCleaner(e)(res.PublishError),
+	}
+	if !res.Report.FinishedAt.IsZero() || !res.Report.Clean() {
+		scan := verifyJSON(res.Report)
+		doc.Verify = &scan
 	}
 	if err != nil && res.Report.Clean() {
 		doc.Error = errorIn(e, err)

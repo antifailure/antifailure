@@ -28,11 +28,11 @@ func TestGitHub_RefusesAValueTheSchemaDoesNotList(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct{ block, want string }{
 		"a misspelt fork policy": {
-			"  fork_policy: nevr", `github.fork_policy: The value "nevr" is not one of never, label or always`},
+			"  fork_policy: nevr", `github.fork_policy: "nevr" is not one of never, label or always`},
 		"a mode nobody has": {
-			"  mode: sideways", `github.mode: The value "sideways" is not one of actions, app or off`},
+			"  mode: sideways", `github.mode: "sideways" is not one of actions, app or off`},
 		"the teardown values two of our own pages used": {
-			"  teardown_on: [closed, merged]", `github.teardown_on[0]: The value "closed" is not one of close, merge or ttl`},
+			"  teardown_on: [closed, merged]", `github.teardown_on[0]: "closed" is not one of close, merge or ttl`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := parse(t, "version: 1\nname: shop\nservices:\n  - name: web\n    port: 3000\ngithub:\n"+tc.block+"\n")

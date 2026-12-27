@@ -70,7 +70,7 @@ func parseURL(v secrets.Value) (*server, error) {
 	if err != nil || u.Scheme != "mysql" || u.Host == "" {
 		// The value is a credential, so it is not quoted back.
 		return nil, fmt.Errorf(
-			"datastore.mysql: the address is not a mysql://user:password@host:port/database URL")
+			"datastore.mysql: the address is not a mysql:// URL. After mysql:// it needs user:password@host:port/database")
 	}
 	s := &server{}
 	if u.User != nil {

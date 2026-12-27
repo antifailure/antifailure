@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -69,6 +70,20 @@ func TestRefreshJSON(t *testing.T) {
 	require.NotContains(t, failed.Error.Cause, "hunter2secret")
 
 	require.Nil(t, refreshJSON(e, &env.GoldenResult{}, nil).Error)
+
+	// Without a scan nothing says that the copy is clean.
+	printed, err := json.Marshal(failed)
+	require.NoError(t, err)
+	require.NotContains(t, string(printed), "verification")
+	require.NotContains(t, string(printed), "clean")
+	// A scan that found nothing, also in an empty database and before a later failure.
+	scanned := &env.GoldenResult{Report: verify.Report{FinishedAt: time.Unix(1, 0)}}
+	for _, after := range []error{nil, secret} {
+		doc := refreshJSON(e, scanned, after)
+		require.NotNil(t, doc.Verify)
+		require.True(t, doc.Verify.Clean)
+		require.Equal(t, after != nil, doc.Error != nil)
+	}
 
 	// The scan says itself why it refused a copy.
 	found := &env.GoldenResult{Report: verify.Report{Findings: []verify.Finding{{Table: "users", Column: "email"}}}}
