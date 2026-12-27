@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/policy"
+	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -96,7 +97,8 @@ func fetch(t *testing.T, s *sidecar, req *http.Request) (int, http.Header, strin
 // event is written when the body ends and the test must not race it.
 func waitForRecordings(t *testing.T, out *syncBuffer, want int) []recording {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	// Longer than the cleaning of one large copy may take in a race build.
+	deadline := time.Now().Add(3 * time.Minute)
 	for {
 		got := recordingLines(t, out.Bytes())
 		if len(got) >= want || time.Now().After(deadline) {
@@ -188,6 +190,7 @@ func TestRecord_NothingIsRecordedWithoutTheRuleAskingForIt(t *testing.T) {
 	status, _, _ := fetch(t, s, req)
 	require.Equal(t, http.StatusOK, status)
 
+	require.NotContains(t, string(out.Bytes()), "recording_started", "nothing is on its way either")
 	require.Empty(t, recordingLines(t, out.Bytes()),
 		"a rule that does not ask for recording must leave no copy in the log")
 }
@@ -223,6 +226,67 @@ func TestRecord_ABodyTypeAFixtureCannotHoldIsLeftOutAndSaysSo(t *testing.T) {
 	require.Equal(t, "image/png", got[0].ContentType)
 }
 
+// Many large answers at once must not fill the memory of the sidecar. What does
+// not fit is left out and says so, and the room comes back afterwards.
+func TestRecord_TheCopiesThatWaitHaveABound(t *testing.T) {
+	t.Parallel()
+	big := strings.Repeat("x", recordBodyLimit)
+	srv := recordingOrigin(t, "text/plain", []byte(big), nil)
+	s, out := newRecordingSidecar(t, allowRecording(hostOf(t, srv.URL), true))
+	clean := make(chan struct{})
+	release := sync.OnceFunc(func() { close(clean) })
+	defer release()
+	s.proxy.records.later(func() { <-clean })
+	ask := func(path string) {
+		req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+		require.NoError(t, err)
+		_, _, payload := fetch(t, s, req)
+		require.Equal(t, big, payload, "the application gets everything, whatever the copy does")
+	}
+
+	// Room for two, so the test does not have to send a hundred and thirty.
+	require.True(t, s.proxy.records.hold(recordWaitingLimit-2*recordBodyLimit))
+	ask("/v1/one")
+	ask("/v1/two")
+	ask("/v1/three")
+	release()
+	got := waitForRecordings(t, out, 3)
+	for i, omitted := range []bool{false, false, true} {
+		require.Equal(t, omitted, got[i].BodyOmitted, got[i].Path)
+		require.Equal(t, omitted, got[i].Body == "", got[i].Path)
+	}
+	ask("/v1/four")
+	require.False(t, waitForRecordings(t, out, 4)[3].BodyOmitted, "the room came back")
+}
+
+// A copy that cannot be cleaned is dropped, and the recording says so. Without
+// that the pack answered with nothing, as if the service had.
+func TestRecord_ABodyThatCannotBeCleanedIsLeftOutAndSaysSo(t *testing.T) {
+	t.Parallel()
+	for sent, omitted := range map[string]bool{`{"id": 1, "name": `: true, ``: false, `{"id": 1}`: false} {
+		srv := recordingOrigin(t, "application/json", []byte(sent), nil)
+		s, out := newRecordingSidecar(t, allowRecording(hostOf(t, srv.URL), true))
+		req, err := http.NewRequest(http.MethodGet, srv.URL+"/v1/broken", nil)
+		require.NoError(t, err)
+		_, _, payload := fetch(t, s, req)
+		require.Equal(t, sent, payload)
+
+		got := waitForRecordings(t, out, 1)
+		require.Equal(t, omitted, got[0].BodyOmitted, sent)
+		require.Equal(t, omitted || sent == "", got[0].Body == "", sent)
+	}
+
+	// A document that was cut cannot be cleaned either, and "cut" is its reason.
+	srv := recordingOrigin(t, "application/json", []byte(`["`+strings.Repeat("x", recordBodyLimit)+`"]`), nil)
+	s, out := newRecordingSidecar(t, allowRecording(hostOf(t, srv.URL), true))
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/v1/long", nil)
+	require.NoError(t, err)
+	fetch(t, s, req)
+	got := waitForRecordings(t, out, 1)
+	require.True(t, got[0].Truncated)
+	require.False(t, got[0].BodyOmitted)
+}
+
 func TestRecord_ABodyOverTheLimitIsCutAndMarkedTruncated(t *testing.T) {
 	t.Parallel()
 	// The filler is not hex: a long hex run is a secret shape now, and the body
@@ -239,6 +303,42 @@ func TestRecord_ABodyOverTheLimitIsCutAndMarkedTruncated(t *testing.T) {
 	got := waitForRecordings(t, out, 1)
 	require.True(t, got[0].Truncated)
 	require.Len(t, got[0].Body, recordBodyLimit)
+}
+
+// The application gets its whole answer while the cleaning of the copy has not
+// even begun, for a copy that ends with the body and for one that is cut in the
+// middle of it. The log says at that moment that something is on its way.
+func TestRecord_TheApplicationDoesNotWaitForTheCopyToBeCleaned(t *testing.T) {
+	t.Parallel()
+	for name, size := range map[string]int{"the whole body is kept": 40, "the copy is cut": recordBodyLimit + 1000} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			sent := strings.Repeat("x", size)
+			srv := recordingOrigin(t, "text/plain", []byte(sent), nil)
+			s, out := newRecordingSidecar(t, allowRecording(hostOf(t, srv.URL), true))
+			clean := make(chan struct{})
+			release := sync.OnceFunc(func() { close(clean) })
+			defer release()
+			s.proxy.records.later(func() { <-clean })
+
+			for _, path := range []string{"/v1/first", "/v1/second", "/v1/third"} {
+				req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+				require.NoError(t, err)
+				_, _, payload := fetch(t, s, req)
+				require.Equal(t, sent, payload)
+			}
+			require.Empty(t, recordingLines(t, out.Bytes()), "nothing was cleaned yet")
+			_, err := local.ParseRecordings(out.Bytes())
+			require.ErrorContains(t, err, "3 recorded responses were never finished")
+
+			release()
+			waitForRecordings(t, out, 3)
+			got, err := local.ParseRecordings(out.Bytes())
+			require.NoError(t, err)
+			require.Equal(t, []string{"/v1/first", "/v1/second", "/v1/third"},
+				[]string{got[0].Path, got[1].Path, got[2].Path}, "they keep the order of the answers")
+		})
+	}
 }
 
 func TestRecord_ABodyExactlyAtTheLimitIsNotMarkedTruncated(t *testing.T) {

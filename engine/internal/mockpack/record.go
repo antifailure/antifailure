@@ -32,7 +32,8 @@ type Recording struct {
 	// Truncated is set when the capture stopped before the response ended.
 	Truncated bool
 	// Omitted is set when the response had a body the sidecar did not keep,
-	// because its type or its encoding is one a fixture cannot hold. The
+	// because its type or its encoding is one a fixture cannot hold, or because
+	// it could not be cleaned. The
 	// pack says so rather than answering with an empty body and no reason.
 	Omitted bool
 }
@@ -427,9 +428,11 @@ func sanitizeBounded(contentType string, body []byte, limit time.Duration, now f
 }
 
 // sanitizeTimeout bounds one Sanitize call. A body that takes longer is dropped,
-// so a crafted body cannot hold the recorder. It is a variable so a test can
-// shorten it.
-var sanitizeTimeout = 2 * time.Second * sanitizeSlowdown
+// so a crafted body cannot hold the recorder. 256 KiB takes about 0.15 seconds on
+// a build machine and has taken more than a second on a busy laptop. No
+// application waits for it, so a slow machine is given room. It is a variable so
+// a test can shorten it.
+var sanitizeTimeout = 10 * time.Second * sanitizeSlowdown
 
 // sanitizeWith is the work of Sanitize, without the time limit. The caller sets
 // the deadline of s, which the token and attribute loops check.
@@ -2557,7 +2560,7 @@ func fillAnswer(route *Route, rec Recording, label string) []string {
 	mediaType := safeText(mediaTypeOf(rec.ContentType))
 	if rec.Omitted {
 		return []string{fmt.Sprintf(
-			"%s: the recorded body was left out, because a fixture holds only uncompressed JSON and text; the recorded type was %q",
+			"%s: the recorded body was left out; a fixture holds only uncompressed JSON and text that could be read and cleaned of secrets, and the recorded type was %q",
 			label, mediaType)}
 	}
 	if len(rec.Body) == 0 && !rec.Truncated {

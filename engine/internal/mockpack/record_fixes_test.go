@@ -132,7 +132,7 @@ func TestQuadraticKeyValueBodyFinishesQuickly(t *testing.T) {
 	}
 	for name, body := range bodies {
 		require.Len(t, body, 256<<10, name)
-		// The best of three, through Sanitize and its own two second limit. A
+		// The best of three, through Sanitize and its own limit. A
 		// machine that was busy for one of them is not a slow scan, and a slow
 		// scan is slow in all three.
 		var out []byte
