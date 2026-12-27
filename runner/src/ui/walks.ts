@@ -15,8 +15,9 @@
 
 import { Seeded } from '../random.ts';
 import { controls } from './control.ts';
-import { newLines, saysFailure } from './words.ts';
+import { newLines, saysFailure, withoutOthers } from './words.ts';
 import { goTo, look, PATIENT, place, take, template, type Action, type FlowMap, type FlowState, type Transition } from './map.ts';
+import { NotOpened } from './limit.ts';
 import { inBatches, type Watched } from './sweep.ts';
 import type { Reading, UIObservation } from './types.ts';
 
@@ -141,6 +142,7 @@ export async function takeWalks(o: WalkRun): Promise<WalkReport> {
   const source = endlessWalks(o.map, o.changed, o.seed);
   const atOnce = o.atOnce ?? 4; const steadied = new Set<string>();
   let walks = 0; let longest = 0; let ended: WalkReport['ended'] = 'budget'; let lost = 0;
+  let notTaken = 0; const unsettled = new Set<string>();
   while (Date.now() < end && walks < (o.maxWalks ?? Infinity)) {
     const batch: Walk[] = [];
     while (batch.length < Math.min(atOnce, (o.maxWalks ?? Infinity) - walks)) { const n = source.next(); if (n.done) { ended = 'every walk taken'; break; } batch.push(n.value); }
@@ -151,11 +153,14 @@ export async function takeWalks(o: WalkRun): Promise<WalkReport> {
     for (const [i, r] of results.entries()) {
       if (!r.found.some((f) => f.kind === 'breaks_after') || said.has(`${knownKey(r.found.at(-1)!)}|${r.found.at(-1)!.control ?? ''}`)) continue;
       const again = await one(batch[i]!, PATIENT);
+      // Seen once and never looked at again: neither a finding nor nothing.
+      if (again.unopened) { unsettled.add(walkName(batch[i]!)); results[i] = again; continue; }
       if (!again.found.some((f) => f.kind === 'breaks_after')) steadied.add(walkName(batch[i]!));
       results[i] = again;
     }
     batch.forEach((w, i) => {
       const r = results[i]!;
+      if (r.unopened) { notTaken++; return; }
       if (r.lost) lost++;
       walks++; longest = Math.max(longest, w.steps.length);
       const [a, b] = [w.steps.at(-2), w.steps.at(-1)!];
@@ -168,16 +173,19 @@ export async function takeWalks(o: WalkRun): Promise<WalkReport> {
         observations.push({ ...f, detail: `${f.detail} It happens after: ${walkName(w)}.`, measured: { ...f.measured, walk: walkName(w), steps: w.steps.length } });
       }
     });
-    if (ended === 'every walk taken') break;
+    if (ended === 'every walk taken' || results.every((r) => r.unopened)) break;
   }
   if (steadied.size > 0) missing.push(`${steadied.size} walks could not be finished the first time and could the second, so nothing is reported for them: ${[...steadied][0]}.`);
+  if (unsettled.size > 0) missing.push(`Did not finish ${unsettled.size === 1 ? 'a walk that' : `${unsettled.size} walks that each`} went wrong once, because no tab opened to try again: ${[...unsettled].join('; ')}.`);
+  if (notTaken > unsettled.size) missing.push(`Did not finish ${notTaken - unsettled.size === 1 ? 'a walk, because no tab opened for it' : `${notTaken - unsettled.size} walks, because no tab opened for them`}.`);
   if (lost > 0) missing.push(`${lost} walks could not be followed to their last step, because an earlier step led somewhere else that time.`);
   const once = [...met.values()].filter((n) => n === 1).length;
   return { observations, missing, walks, longest, unseen: walks === 0 ? 1 : ended === 'budget' ? once / walks : 0, ended };
 
-  async function one(w: Walk, patience?: number): Promise<{ found: UIObservation[]; outcome: string; lost?: boolean }> {
-    const p = await o.open();
+  async function one(w: Walk, patience?: number): Promise<{ found: UIObservation[]; outcome: string; lost?: boolean; unopened?: boolean }> {
+    let p: Watched | undefined;
     try {
+      p = await o.open();
       if (!await goTo(p.pw, w.from, o.seed, patience)) return { found: [], outcome: 'lost', lost: true };
       for (const t of w.steps.slice(0, -1)) {
         await take(p.pw, t.action, o.seed, patience);
@@ -198,13 +206,13 @@ export async function takeWalks(o: WalkRun): Promise<WalkReport> {
       const want = places.get(last.to!);
       // On the same page only what is new speaks of this step. A list of runs, one of
       // which failed last week, says "failed" whatever is pressed on it.
-      const says = saysFailure(p.pw.url() === before ? newLines(stood, text) : text);
+      const says = saysFailure(withoutOthers(p.pw.url() === before ? newLines(stood, text) : text));
       // A page that has already crashed on the way here has nothing left to press.
       // The crash is the finding, and the shorter walk that ended on it made it.
       // A control that is gone, or that the page has switched off, is the page
       // answering what was done before. Only one that is there and cannot be used
       // is broken.
-      const answered = failed !== undefined && !(await controls(p.pw).catch(() => [])).some((c) => c.name === last.action.name) && !saysFailure(text) && text.trim() !== '';
+      const answered = failed !== undefined && !(await controls(p.pw).catch(() => [])).some((c) => c.name === last.action.name) && !says && text.trim() !== '';
       // The map can have looked before a slow page had changed, and then it says that a
       // link leads nowhere. A link that arrives at its own address has worked. One that
       // the map saw pass on to another page and that stays on its own has not.
@@ -218,7 +226,8 @@ export async function takeWalks(o: WalkRun): Promise<WalkReport> {
       }
       return { found, outcome: `${now}${found.length > 0 ? `!${found.map((f) => f.kind).join()}` : ''}` };
     } catch (e) {
+      if (e instanceof NotOpened) return { found: [], outcome: '', unopened: true };
       return { found: [], outcome: `lost ${(e instanceof Error ? e.message : String(e)).split('\n')[0]}`, lost: true };
-    } finally { await p.close(); }
+    } finally { await p?.close(); }
   }
 }

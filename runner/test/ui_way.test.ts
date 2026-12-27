@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { chromium, type Browser, type Page } from 'playwright';
 import { inspectUI } from '../src/ui/inspect.ts';
 import { goTo, mapFlows, type FlowMap, type FlowState } from '../src/ui/map.ts';
-import { answerWithin, limitCalls } from '../src/ui/limit.ts';
+import { answerWithin, limitCalls, openWindow, shut } from '../src/ui/limit.ts';
 import { Watch } from '../src/ui/watch.ts';
 import { retryNetworkChange } from '../src/navigate.ts';
 
@@ -23,7 +23,11 @@ const serve = async <T>(answer: RequestListener, act: (url: string) => Promise<T
 const html = (body: string): RequestListener => (_, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end(body); };
 // Opened with the limits the inspection has. Without them one call the browser never
 // answers takes the whole time of the test, and the test cannot say which call it was.
-const open = (width = 1280) => async () => { const c = await browser.newContext({ viewport: { width, height: 800 } }); c.setDefaultTimeout(5_000); c.setDefaultNavigationTimeout(30_000); const pw = await c.newPage(); limitCalls(pw); const go = pw.goto.bind(pw); pw.goto = (to, how) => retryNetworkChange(() => go(to, how)); return { pw, watch: await Watch.attach(c, pw), close: () => answerWithin('closing', 30_000, c.close()) }; };
+const open = (width = 1280) => () => openWindow(() => browser.newContext({ viewport: { width, height: 800 } }), async (c, step) => {
+  c.setDefaultTimeout(5_000); c.setDefaultNavigationTimeout(30_000);
+  const pw = await step('opening a tab', c.newPage()); limitCalls(pw); const go = pw.goto.bind(pw); pw.goto = (to, how) => retryNetworkChange(() => go(to, how));
+  return { pw, watch: await step('listening to a tab', Watch.attach(c, pw)), close: () => shut(c) };
+});
 const map = (url: string): Promise<FlowMap> => mapFlows({ open: open(), starts: [url], seed: 's' });
 const at = (m: FlowMap, place: string): FlowState => { const s = m.states.find((x) => x.place === place); assert.ok(s, `${place} is not on the map: ${m.states.map((x) => x.place).join()}`); return s; };
 const stand = async <T>(state: FlowState, see: (pw: Page) => Promise<T>, width = 1280): Promise<T> => { const p = await open(width)(); try { assert.equal(await goTo(p.pw, state, 's'), true, state.place); return await see(p.pw); } finally { await p.close(); } };
@@ -41,6 +45,24 @@ test('a welcome box that shows once is not needed again to reach what is behind 
     assert.deepEqual(m.missing, []);
     assert.ok(at(m, '/ [Invite somebody]').path.some((a) => a.name === 'Skip for now'), 'the control: the map went through the box');
     for (const place of ['/', '/runs', '/ [Invite somebody]']) await stand(at(m, place), async () => undefined);
+  });
+});
+
+// Every check has the same account. The first one turned the thing on, and eleven others
+// said they could not get to a page that was standing in front of them.
+test('a button whose effect lasts is not needed again to stand where it led', { timeout: 120_000 }, async () => {
+  let on = false; let broken = false;
+  await serve((q, r) => {
+    if (q.url === '/api/on') { on = true; r.end('{}'); return; }
+    html(page('Alerts', `<p>Checks on a timer.</p><form onsubmit="event.preventDefault();fetch('/api/on',{method:'POST'}).then(()=>location.reload())">${broken ? '<p>Not now.</p>' : on ? '<button>Save</button> <button type="button">Turn off</button>' : '<button>Turn on</button>'}</form>`))(q, r);
+  }, async (url) => {
+    const m = await map(url); assert.equal(on, true, 'the control: it was turned on, and stays on');
+    const there = m.states.find((s) => s.path.some((a) => a.name === 'Turn on')); assert.ok(there, 'the control: the map pressed it');
+    // A copy is a way nobody has gone yet, so the button that is gone is waited for.
+    const took = async (s: FlowState) => { const began = Date.now(); await stand(s, async (pw) => { assert.match(await says(pw), /Turn off/); }); return Date.now() - began; };
+    const fresh = structuredClone(there); const [first, next] = [await took(fresh), await took(fresh)];
+    assert.ok(first > 3_000 && next < first - 1_500, `only the first one waits: ${first} ms, then ${next} ms`);
+    broken = true; await assert.rejects(stand(there, async () => undefined), /"Turn on" is not on the page/);
   });
 });
 

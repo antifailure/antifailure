@@ -9,6 +9,7 @@
 // A home page that a change has broken looks the same from outside. It is told apart by
 // what the project says: a workflow that starts there, or a page there in the code.
 import { reduceURL } from '../observe.ts';
+import { NotOpened } from './limit.ts';
 import { UI_KINDS, type OpenedPage, type UIObservation } from './types.ts';
 
 /** Answer is what one address said. */
@@ -65,9 +66,11 @@ export async function begin(ask: (url: string) => Promise<Answer>, starts: reado
   if (page(first) && first.leads) return { starts, observations, missing: [] };
 
   const pages: string[] = []; const data: Answer[] = []; const silent: string[] = [];
+  // An address that was never asked, because no tab opened for it, has not failed to answer.
+  const mute = (url: string, e: unknown) => (e instanceof NotOpened ? `${at(url)} was not asked, because ${e.message}` : `${at(url)} did not answer`);
   for (const url of others) {
-    const a = await ask(url).catch(() => undefined);
-    if (a === undefined) silent.push(`${at(url)} did not answer`);
+    const a = await ask(url).catch((e: unknown) => mute(url, e));
+    if (typeof a === 'string') silent.push(a);
     // An error is not an answer with data. It says nothing about what is there otherwise.
     else if (refused(a) || (a.status >= 500 && !page(a))) silent.push(`${at(url)} answers ${a.status}`);
     else if (page(a)) pages.push(url);
@@ -78,9 +81,9 @@ export async function begin(ask: (url: string) => Promise<Answer>, starts: reado
   const shut = listed.map(plain).filter(valued); const unlike: string[] = [];
   for (const url of new Set(listed.map(plain).filter((u) => !valued(u) && !same(u, first.url) && !others.includes(u)))) {
     if (pages.length > 0) break;
-    const a = await ask(url).catch(() => undefined);
-    if (a !== undefined && page(a) && !refused(a)) pages.push(url);
-    else unlike.push(a === undefined ? `${at(url)} did not answer` : `${at(url)} answers ${a.status}${page(a) ? '' : ` with ${a.type}`}`);
+    const a = await ask(url).catch((e: unknown) => mute(url, e));
+    if (typeof a !== 'string' && page(a) && !refused(a)) pages.push(url);
+    else unlike.push(typeof a === 'string' ? a : `${at(url)} answers ${a.status}${page(a) ? '' : ` with ${a.type}`}`);
   }
   const missing = pages.length > 0 ? [...silent.map((s) => `Did not look at a page a workflow starts from: ${s}.`), ...unlike.map((s) => `Did not look at a page found in the code: ${s}.`)] : [];
   const absent = gone(first) && observations.length === 0 ? { absent: first.status } : {};

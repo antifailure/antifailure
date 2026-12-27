@@ -616,25 +616,36 @@ type logEvent struct {
 	Data map[string]any `json:"data"`
 }
 
-// span returns the first opening event and the last closing one.
+// span returns the longest time from an opening event to its last closing one.
 //
 // Last rather than first, because a phase with several actors inside it (two
 // services building, six workflows running) opens once and closes once per
 // actor, and the interval somebody waits for is bounded by the last of them.
+//
+// A phase that opens again after everything it opened has closed is a new one. One
+// run starts several environments, and the time between two of them is not
+// time that either took.
 func span(events []logEvent, opens, closes string) (time.Time, time.Time, bool) {
-	var from, to time.Time
+	var from, to, start time.Time
+	open := 0
 	for _, e := range events {
-		if e.Type == opens && from.IsZero() {
-			from = e.TS
-		}
-		if e.Type == closes {
-			to = e.TS
+		switch e.Type {
+		case opens:
+			if open == 0 {
+				start = e.TS
+			}
+			open++
+		case closes:
+			if start.IsZero() || e.TS.Before(start) {
+				continue
+			}
+			if from.IsZero() || e.TS.Sub(start) > to.Sub(from) {
+				from, to = start, e.TS
+			}
+			open = max(open-1, 0)
 		}
 	}
-	if from.IsZero() || to.IsZero() || to.Before(from) {
-		return time.Time{}, time.Time{}, false
-	}
-	return from, to, true
+	return from, to, !from.IsZero()
 }
 
 // newestLog returns the most recently written log in dir.

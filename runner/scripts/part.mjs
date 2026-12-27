@@ -64,6 +64,11 @@ export function deal(files, seconds, of) {
   return { parts, unknown, gone, average };
 }
 
+/** company is how many test files run beside each other. Many of them open several
+ *  pages at once, and the Windows machines were too slow for three such files: tests
+ *  ran out of time or judged a page that had not been drawn. Elsewhere Node decides. */
+export const company = (platform) => (platform === 'win32' ? ['--test-concurrency=2'] : []);
+
 function readTimes() {
   let text;
   try { text = readFileSync(TIMES, 'utf8'); } catch { return {}; }
@@ -88,7 +93,7 @@ function main(args) {
     console.log(`part ${part}/${of}: ${mine.length} of ${all.length} files, ${parts.map((p) => `${Math.round(p.seconds)} s`).join(' and ')} of work in the parts`);
     if (mine.length === 0) throw new Error(`part ${part}/${of} has no file, so it would examine nothing`);
   }
-  const run = ['--experimental-strip-types', '--test', '--test-force-exit'];
+  const run = ['--experimental-strip-types', '--test', '--test-force-exit', ...company(process.platform)];
   if (!measure && folder === '') return spawnSync(process.execPath, [...run, ...mine], { stdio: 'inherit' }).status ?? 1;
 
   const dir = mkdtempSync(join(tmpdir(), 'runner-part-'));

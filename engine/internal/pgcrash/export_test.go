@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -24,7 +25,7 @@ func JudgeForTest(r *Result, beforeErr, afterErr error) { r.judge(Options{}, bef
 // proof does after recovery, without a crash in front of it, so a page damaged
 // on purpose can be put where the read back has to meet it.
 func CheckRelationsForTest(ctx context.Context, url string) Relations {
-	return checkRelations(ctx, Options{URL: url})
+	return checkRelations(ctx, Options{URL: url, Redact: redact.New()})
 }
 
 // JudgeCrashForTest is JudgeForTest for a fault that was expected to crash

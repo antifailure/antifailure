@@ -41,6 +41,12 @@ export function newLines(before: string, after: string): string {
   return split(after).filter((l) => { const n = had.get(l) ?? 0; if (n > 0) { had.set(l, n - 1); return false; } return true; }).join('\n');
 }
 
+/** withoutOthers leaves out the lines on which a page says that somebody else changed
+ *  the same thing. "Your changes are not saved" is part of that answer, and the page is
+ *  doing what it should. */
+const OTHERS = /\b(?:somebody|someone|another (?:person|user|member|admin))(?: else)?(?: (?:has|just|already|also)){0,2} (?:changed|edited|updated|saved|removed|deleted|renamed)\b/i;
+export const withoutOthers = (text: string): string => text.split('\n').filter((l) => !OTHERS.test(l)).join('\n');
+
 /** saysItCannot is a page telling somebody that what a button does cannot be done
  *  here. "This installation cannot store a key" is why "Store" is disabled. */
 export const saysItCannot = (text: string, button: string): boolean => {

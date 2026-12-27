@@ -147,6 +147,7 @@ type copyTarget interface {
 	Down(context.Context) (*env.Teardown, error)
 	RunningCopy(context.Context) (env.RunningCopy, error)
 	OlderThanCode(context.Context) ([]string, error)
+	AskBeforeWorkflows(context.Context) *env.InvariantsBefore
 	Test(context.Context, env.TestOptions) (*env.TestReport, error)
 	RunChecks(context.Context, []string) ([]check.Result, error)
 	RunChaos(context.Context, report.Policy) (*env.ChaosRun, error)
@@ -801,7 +802,10 @@ func runPhases(
 	// thresholds are read here and handed over by value, so the goroutine reads
 	// nothing af ci writes. Its phase is recorded from inside the goroutine, which
 	// is what lets the phase table show the two overlapping.
+	var asked *env.InvariantsBefore
 	if concurrentLoad {
+		// Asked before the load starts, so that it is not measured.
+		asked = o.AskBeforeWorkflows(ctx)
 		e.Out.Section("Generating load")
 		p95, errorRate := o.Thresholds()
 		pending.start(func() loadOutcome {
@@ -819,7 +823,7 @@ func runPhases(
 			out.Test, out.TestErr = o.Test(ctx, env.TestOptions{
 				Only: plan.Only, Attempts: opts.attempts, Concurrency: opts.concurrency,
 				Headed: opts.headed, RunnerPath: opts.runner, LoadOverlap: concurrentLoad,
-				InterfaceLater: true,
+				InterfaceLater: true, Before: asked, LoadRunning: pending.sending.Load,
 			})
 			if out.Test != nil {
 				mergePhases(rec, offset, "agents/", out.Test.Phases)
@@ -848,6 +852,10 @@ func runPhases(
 		// engine and stopping there.
 		run.Notes = append(run.Notes, out.Test.Notes...)
 		run.Invariants = append(run.Invariants, reportInvariants(out.Test.Invariants)...)
+		run.Findings = append(run.Findings, out.Test.InvariantFindings...)
+		if !opts.quietRows {
+			showData(e, out.Test, clean)
+		}
 	}
 	if services != nil {
 		services.Look(ctx, partOfAgents(concurrentLoad))

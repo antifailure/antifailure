@@ -696,6 +696,7 @@ const defaultTuning = `{
         "explore.goals[].name": "explore-goal",
         "invariants[].sql": "SELECT id FROM orders WHERE id IS NULL",
         "invariants[].timeout": "30s",
+        "invariants[].always": false,
         "invariants[].wait": "500ms",
         "load.source": "otel",
         "load.sql.source": "statement_statistics",
@@ -779,6 +780,7 @@ const defaultTuning = `{
         "explore.goals[].name": "explore-goal",
         "invariants[].sql": "SELECT id FROM orders WHERE id IS NULL",
         "invariants[].timeout": "30s",
+        "invariants[].always": false,
         "invariants[].wait": "500ms",
         "load.source": "otel",
         "load.sql.source": "declared",
@@ -856,6 +858,7 @@ const defaultTuning = `{
         "explore.goals[].name": "explore-goal",
         "invariants[].sql": "SELECT id FROM orders WHERE id IS NULL",
         "invariants[].timeout": "30s",
+        "invariants[].always": false,
         "invariants[].wait": "500ms",
         "load.source": "otel",
         "load.sql.source": "statement_statistics",
@@ -940,6 +943,7 @@ const defaultTuning = `{
         "explore.goals[].name": "explore-goal",
         "invariants[].sql": "SELECT id FROM orders WHERE id IS NULL",
         "invariants[].timeout": "30s",
+        "invariants[].always": false,
         "invariants[].wait": "500ms",
         "load.source": "otel",
         "load.sql.source": "statement_statistics",
@@ -1720,7 +1724,12 @@ func TestSchemaConstraintReport(t *testing.T) {
 // stand beside it.
 // 1007 is that plus policy.service_crash, a string with an enum.
 // The service args list adds four checks and services.optional one.
-const wantConstraints = 1012
+//
+// 1018 is that plus 6: the type of an invariant's always and of its must_happen,
+// and the policy keys must_happen and invariant_healed, a string with an enum
+// each. always is pinned to false in every base, because the timeout pinned
+// beside it contradicts it and the validator refuses the pair.
+const wantConstraints = 1018
 
 // wantExceptions is how many constraints schemabounds.go deliberately does not
 // enforce. Every one is a published row that is wrong rather than a gap, and

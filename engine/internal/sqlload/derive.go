@@ -185,10 +185,14 @@ func readStatements(ctx context.Context, conn *pgx.Conn, minCalls int64) ([]stat
 	// statements against tables it does not have, and report them as the
 	// customer's own shape. Found by reading a real view on a server with
 	// several databases on it, rather than from the documentation.
+	//
+	// The invariants the engine asks again and again during the workflows carry the
+	// alias af_invariant and are not the application's traffic.
 	const query = `
 SELECT COALESCE(queryid, 0), query, calls, mean_exec_time
 FROM pg_stat_statements
 WHERE calls >= $1
+  AND query NOT LIKE '%af_invariant%'
   AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
 ORDER BY calls DESC
 LIMIT 500`
