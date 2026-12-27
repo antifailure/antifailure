@@ -86,6 +86,7 @@ or a time such as 5m. --persona takes a test user from antifailure.yaml.`),
 			if err != nil {
 				return err
 			}
+			sayOlderCopy(cmd.Context(), e, o, branch)
 			e.Out.Section("Exploring")
 			report, err := o.Explore(cmd.Context(), env.ExploreOptions{
 				Only: only, Seed: seed, Headed: headed, RunnerPath: runner, Steer: steering,

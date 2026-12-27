@@ -135,6 +135,7 @@ Exits 8 when a limit you set is exceeded, and 3 when the run proved nothing.`),
 					p.Elapsed.Round(time.Second), p.Transactions, p.Failed, p.TPS, p.P95Ms, p.Clients)
 			}
 
+			sayOlderCopy(cmd.Context(), e, o, branch)
 			res, plan, err := o.SQLLoad(cmd.Context(), opts)
 			if err != nil && res == nil {
 				return err

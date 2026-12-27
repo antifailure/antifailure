@@ -99,6 +99,7 @@ func newLoadRunCommand(e *Env, smoke bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			sayOlderCopy(cmd.Context(), e, o, branch)
 			e.Out.Section("Generating load")
 
 			opts := loadRate(cmd, duration, scale, defaultDuration, defaultScale, smoke)

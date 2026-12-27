@@ -78,17 +78,11 @@ type resultDocument struct {
 
 // Explore sends agents at the manifest's goals with no declared workflow.
 func (o *Orchestrator) Explore(ctx context.Context, opts ExploreOptions) (*explore.Report, error) {
-	cfg := o.opts.Manifest.Explore
-	if cfg == nil || !cfg.Enabled || len(cfg.Goals) == 0 {
-		return nil, aferrors.Coded(aferrors.AFAGT020,
-			"detail", "the manifest declares no goals under explore")
-	}
-
-	// The steering is checked before the environment is asked anything, so
-	// a typo in a persona name is answered in a millisecond with the names
-	// that would have worked, rather than after a status call and a persona
-	// provisioning pass that were about to be wasted.
-	steer, err := opts.Steer.Resolve(o.personaNames())
+	// Before the environment is asked anything, so a typo in a persona or goal
+	// name is answered in a millisecond with the names that would have worked,
+	// rather than after a status call and a persona provisioning pass that were
+	// about to be wasted.
+	goals, err := o.exploreGoals(opts)
 	if err != nil {
 		return nil, err
 	}
@@ -100,11 +94,6 @@ func (o *Orchestrator) Explore(ctx context.Context, opts ExploreOptions) (*explo
 	if status.URL == "" {
 		return nil, aferrors.Coded(aferrors.AFAGT020,
 			"detail", "nothing is running for this branch; bring it up with 'af up' first")
-	}
-
-	goals := o.goalDocs(opts, steer)
-	if len(goals) == 0 {
-		return nil, aferrors.Coded(aferrors.AFAGT021, "goal", strings.Join(opts.Only, ", "))
 	}
 
 	// The personas have to exist before the browser opens, for the same reason
@@ -228,6 +217,29 @@ func (o *Orchestrator) Goals() []schema.Goal {
 		return nil
 	}
 	return o.opts.Manifest.Explore.Goals
+}
+
+// CanExplore says why this exploration cannot run at all, whatever is running.
+func (o *Orchestrator) CanExplore(opts ExploreOptions) error {
+	_, err := o.exploreGoals(opts)
+	return err
+}
+
+func (o *Orchestrator) exploreGoals(opts ExploreOptions) ([]goalDoc, error) {
+	cfg := o.opts.Manifest.Explore
+	if cfg == nil || !cfg.Enabled || len(cfg.Goals) == 0 {
+		return nil, aferrors.Coded(aferrors.AFAGT020,
+			"detail", "the manifest declares no goals under explore")
+	}
+	steer, err := opts.Steer.Resolve(o.personaNames())
+	if err != nil {
+		return nil, err
+	}
+	goals := o.goalDocs(opts, steer)
+	if len(goals) == 0 {
+		return nil, aferrors.Coded(aferrors.AFAGT021, "goal", strings.Join(opts.Only, ", "))
+	}
+	return goals, nil
 }
 
 // personaNames is every persona the manifest declares, for the steering check.

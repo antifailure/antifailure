@@ -261,6 +261,44 @@ missing, when a run is cancelled, or when the server restarts during a run.
 Each result also has `native_verdict`, which gives more detail: `pass`, `fail`,
 `warn`, `flaky`, `blocked` or `unverified`.
 
+## Which code was tested
+
+You can edit the code and call the same tool again. A tool that tests your app
+first compares the running environment with the code on disk, as `check_change`
+does. It rebuilds the services that changed and keeps the database. When nothing
+changed, everything keeps running. No tool starts an environment for this. If
+none is up, call `start_environment`.
+
+These tools do it: `run_browser_workflows`, `explore_for_friction`,
+`run_load_test`, `run_sql_workload`, `inject_declared_faults`,
+`check_data_invariants`, `inspect_egress_firewall`, `send_webhook_event` and
+`fire_scheduled_route`.
+
+`copy` in the result says what happened:
+
+| Field | Means |
+| --- | --- |
+| `rebuilt` | The services this call replaced. Empty when nothing changed. |
+| `code` | `current`, `older` or `unknown`, compared with the code on disk when the tool ended. |
+| `note` | Why, and what to do next. |
+
+A `PASS` is only given for `current`. If you edit the code while a tool runs, a
+`PASS` becomes `INCONCLUSIVE` and a `FAIL` stays. If something else replaced the
+services during the run, the result is `INCONCLUSIVE`. If the new code does not
+build or start, nothing is tested and the error says why.
+
+The server reads `antifailure.yaml` once, when it starts. After a change to that
+file these tools test nothing until you restart the server. `check_change` reads
+the file again each time.
+
+`describe_environment`, `inspect_environments`, `read_service_logs`,
+`read_captured_messages` and `assess_environment_fidelity` rebuild nothing. They
+have the same `copy` field, and say when the environment is older than the code.
+They do not see a change to a setting.
+
+A migration that already ran is not run again when you edit it. Start with a new
+database to test the edit: `af up --fresh`.
+
 ## The tools you see first
 
 A client gets eight tools when it connects. They are about 3,000 tokens.
@@ -312,6 +350,8 @@ Reads the repository and writes the same `antifailure.yaml` that `af init` write
 On a checkout with a github.com remote it also writes
 `.github/workflows/antifailure.yml` if there is none. It adds `.antifailure/` to
 `.gitignore`. The answer lists every file it wrote and names what it guessed.
+`not_added_as_services` names the programs it found and did not add, with the
+reason. If one of them is part of your app, add it under `services`.
 
 It never replaces an `antifailure.yaml`, runs code from the repository, connects
 to a database or returns the value of a variable. It does not write
@@ -375,7 +415,9 @@ server, then run it again.
 ### `inspect_egress_firewall`
 
 Reports which outside hosts the environment may reach, which it did reach, and
-whether the network rules held. It changes nothing.
+whether the network rules held. Only calls made by the code that runs now count.
+Right after a rebuild the result is `INCONCLUSIVE`, until the new code has been
+used.
 
 For each call under a `sandbox` rule, it says whether your app's own key was
 swapped for a sandbox key. If you did not set a sandbox key, your app's own key
@@ -648,6 +690,9 @@ It shows up to 60 results, with broken rules first, then unanswered rules,
 then those that held. It says how many results it left out.
 Run `af invariants` locally against the running environment to see the rows,
 column names and database messages.
+
+If this call rebuilt a service, the new code has written no data yet, so a pass
+becomes `INCONCLUSIVE`. Call `run_browser_workflows`, then ask again.
 
 A project with no invariants gets `INCONCLUSIVE`, because nothing was checked.
 

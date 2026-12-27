@@ -137,6 +137,21 @@ func setUpForAgent(ctx context.Context, env *Env, answers map[string]string) (mc
 	if out.Report.IgnoreChanged {
 		set.Written = append(set.Written, ".gitignore")
 	}
+	for _, l := range out.Report.LeftOut {
+		name := l.Dir
+		if name == "" {
+			name = l.Name
+		}
+		set.LeftOut = append(set.LeftOut, mcp.SetUpLeftOut{Name: name, Why: l.Why})
+	}
+	for _, w := range out.Report.Withheld {
+		name := w.Service
+		if name == "" {
+			name = w.File
+		}
+		set.LeftOut = append(set.LeftOut, mcp.SetUpLeftOut{Name: name,
+			Why: "the name of its image holds what looks like a login or a key"})
+	}
 	for _, c := range out.Res.Draft.Checks {
 		set.Checks = append(set.Checks, c.Name)
 	}

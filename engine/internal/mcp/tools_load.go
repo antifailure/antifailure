@@ -117,7 +117,9 @@ func newRunLoadTestTool(p *Project, eng *Engine, send sendLoad) *Tool {
 			"Nothing is sent to production. Needs a running environment, so call " +
 			"start_environment first. Without one it reports INCONCLUSIVE, which says " +
 			"nothing about your change. The compare profile says whether your change " +
-			"made a route slower than on the base branch. It runs for the duration you choose, so it " +
+			"made a route slower than on the base branch. If you edited the code, it " +
+			"first rebuilds the services that changed and keeps the database. It " +
+			"runs for the duration you choose, so it " +
 			"returns a run_id at once. Poll it with get_rehearsal_run.",
 		Input: &Schema{
 			Type:     "object",
@@ -832,7 +834,12 @@ func loadSummary(
 // schema reaches any of them. A caller says how hard and how long, inside the
 // schema's bounds, and cannot say where the traffic goes or what may be sent.
 func (f *orchestratorFactory) sendLoad(ctx context.Context, req loadRequest) (loadOutcome, error) {
-	o, err := f.build()
+	get := f.current
+	if req.Profile == profileCompare {
+		// It brings up both sides itself.
+		get = func(context.Context, ...refusal) (*env.Orchestrator, error) { return f.build() }
+	}
+	o, err := get(ctx)
 	if err != nil {
 		return loadOutcome{}, err
 	}
