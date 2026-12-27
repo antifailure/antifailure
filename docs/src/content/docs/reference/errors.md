@@ -2102,7 +2102,7 @@ Docker has no room left for the app copy: {detail}
 
 The app copy was not completely removed. Resources left: {count}.
 
-**What to do.** Run 'af down' again once the provider is reachable. The cleanup log remembers what is left.
+**What to do.** Fix the reason given for each one, then run 'af down' again.
 
 | | |
 | --- | --- |
@@ -2301,6 +2301,42 @@ The scheduled route {service} was called, but it did not answer as expected: {de
 | Exit code | `8` |
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [guides/webhooks](/docs/guides/webhooks) |
+
+### AF-RUN-056
+
+Antifailure does not use its own state in {path}, because {why}.
+
+**What to do.** {next}
+
+| | |
+| --- | --- |
+| Exit code | `5` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/journal](/docs/concepts/journal) |
+
+### AF-RUN-057
+
+{what} belongs to another checkout, {folder}. Antifailure left it alone.
+
+**What to do.** Run 'af down' in that folder to remove it. To run both at the same time, give this project another name in antifailure.yaml or use another branch.
+
+| | |
+| --- | --- |
+| Exit code | `5` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/journal](/docs/concepts/journal) |
+
+### AF-RUN-058
+
+Antifailure cannot find the checkout that made {what}: {why}. It was left alone. If it is yours, run 'af down --take-over' to remove it.
+
+**What to do.** Once it is removed, 'af up' starts a new one.
+
+| | |
+| --- | --- |
+| Exit code | `5` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/journal](/docs/concepts/journal) |
 
 ## Scheduling
 

@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/antifailure/antifailure/engine/internal/controlplane"
+	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -384,7 +385,8 @@ func (p runtimePruner) environments(ctx context.Context) ([]environment, error) 
 }
 
 func (p runtimePruner) down(ctx context.Context, envID string) (provider.Teardown, error) {
-	return p.rt.Down(ctx, envID)
+	// The person chose every environment on the machine by its age.
+	return p.rt.Down(dockerutil.AnyOwner(ctx), envID)
 }
 
 func (p runtimePruner) close() error { return p.rt.Close() }

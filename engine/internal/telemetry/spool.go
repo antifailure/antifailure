@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/controlplane"
+	"github.com/antifailure/antifailure/engine/internal/state"
 )
 
 // Spool is the durable half of "events are buffered and sent when it returns".
@@ -113,6 +114,11 @@ func NewSpool(opts SpoolOptions) (*Spool, error) {
 	}
 	if opts.MaxBytes <= 0 {
 		opts.MaxBytes = 32 << 20
+	}
+	// What is in the spool is sent with this machine's credential, so it has to
+	// be af's own.
+	if err := state.CheckOwn(context.Background(), filepath.Dir(opts.Dir)); err != nil {
+		return nil, err
 	}
 	// 0700 rather than 0755. The spool holds event payloads, and while they are
 	// redacted the redactor is a filter rather than a proof.

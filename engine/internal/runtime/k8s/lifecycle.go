@@ -299,6 +299,12 @@ func (r *Runtime) ensureNamespace(ctx context.Context, envID string) error {
 		if getErr == nil && existing.Labels[LabelManaged] != "true" {
 			return aferrors.Coded(aferrors.AFRUN045, "kind", "namespace", "name", ns.Name)
 		}
+		if getErr != nil {
+			return aferrors.Wrap(getErr, aferrors.AFRUN002, "endpoint", r.rest.Host)
+		}
+		if err := r.owner.Check(ctx, existing.Labels, "namespace "+ns.Name); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -1073,6 +1079,22 @@ func startOrder(services []provider.ServiceSpec) ([]provider.ServiceSpec, error)
 	return out, nil
 }
 
+// CheckOwner refuses an environment whose namespace another checkout made.
+func (r *Runtime) CheckOwner(ctx context.Context, envID string) error {
+	namespace := r.namespace(envID)
+	existing, err := r.cli.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", r.rest.Host)
+	}
+	if existing.Labels[LabelManaged] != "true" {
+		return aferrors.Coded(aferrors.AFRUN045, "kind", "namespace", "name", namespace)
+	}
+	return r.owner.Check(ctx, existing.Labels, "the environment "+envID)
+}
+
 // Down removes everything belonging to an environment.
 //
 // Deleting the namespace is the whole teardown, which is the one genuine
@@ -1118,6 +1140,12 @@ func (r *Runtime) Down(ctx context.Context, envID string) (provider.Teardown, er
 	if existing.Labels[LabelManaged] != "true" {
 		return td, aferrors.Coded(aferrors.AFRUN045, "kind", "namespace", "name", namespace)
 	}
+	if err := r.owner.Check(ctx, existing.Labels, "namespace "+namespace); err != nil {
+		td.Pending = append(td.Pending, provider.PendingResource{
+			Kind: "namespace", ID: namespace, Reason: err.Error(),
+		})
+		return td, nil
+	}
 
 	// Counted before the delete, because afterwards there is nothing to count
 	// and a teardown that always reported zero would be indistinguishable
@@ -1125,7 +1153,11 @@ func (r *Runtime) Down(ctx context.Context, envID string) (provider.Teardown, er
 	td.Removed = r.countResources(ctx, namespace) + 1
 
 	if existing.Status.Phase != corev1.NamespaceTerminating {
-		if err := r.cli.CoreV1().Namespaces().Delete(ctx, namespace, metav1.DeleteOptions{}); err != nil &&
+		if err := r.cli.CoreV1().Namespaces().Delete(ctx, namespace, metav1.DeleteOptions{
+			// Only the namespace whose labels were read, never another one that
+			// took its name since.
+			Preconditions: &metav1.Preconditions{UID: &existing.UID},
+		}); err != nil &&
 			!apierrors.IsNotFound(err) {
 			return td, aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", r.rest.Host)
 		}
@@ -1304,6 +1336,7 @@ func (r *Runtime) Inventory(ctx context.Context) ([]provider.Resource, error) {
 				// Carried through so the reaper reads one shape of resource
 				// rather than talking to each runtime's own client.
 				"expires": ns.Labels[dockerutil.LabelExpires],
+				"owner":   ns.Labels[dockerutil.LabelOwner],
 			},
 		})
 		deployments, err := r.cli.AppsV1().Deployments(ns.Name).List(ctx, metav1.ListOptions{})

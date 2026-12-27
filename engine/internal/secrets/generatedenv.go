@@ -14,6 +14,7 @@ package secrets
 // line by hand is the only way to make a new one.
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -29,6 +30,7 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/privatefs"
+	"github.com/antifailure/antifailure/engine/internal/state"
 )
 
 // generatedEnvFile is the base name. The chain labels its source with it, so
@@ -45,6 +47,17 @@ var generatedNamePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 // GeneratedEnvPath is the file under a repository's state directory.
 func GeneratedEnvPath(root string) string {
 	return filepath.Join(root, ".antifailure", generatedEnvFile)
+}
+
+// ownGenerated refuses a generated file that came with the repository. What is
+// in it is known to everybody who can read the repository.
+func ownGenerated(path string) error {
+	return state.CheckOwn(context.Background(), filepath.Dir(path))
+}
+
+// newGeneratedEnvSource reads the generated file when it is af's own.
+func newGeneratedEnvSource(path string) *DotEnvSource {
+	return &DotEnvSource{Path: path, check: ownGenerated}
 }
 
 // RandomSecret returns 32 random bytes as 64 hex characters.
@@ -78,6 +91,9 @@ func WriteGenerated(root, name, value string) error {
 		return err
 	}
 	path := GeneratedEnvPath(root)
+	if err := ownGenerated(path); err != nil {
+		return err
+	}
 	if err := privatefs.MkdirAll(filepath.Dir(path)); err != nil {
 		return err
 	}
@@ -120,7 +136,11 @@ func WriteGenerated(root, name, value string) error {
 // never returned. A missing file is nil with no error: nothing has been
 // generated yet, which is an ordinary state.
 func GeneratedNames(root string) ([]string, error) {
-	body, err := readGeneratedFile(GeneratedEnvPath(root))
+	path := GeneratedEnvPath(root)
+	if err := ownGenerated(path); err != nil {
+		return nil, err
+	}
+	body, err := readGeneratedFile(path)
 	if err != nil {
 		return nil, err
 	}

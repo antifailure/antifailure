@@ -79,6 +79,7 @@ func auditOrchestrator(
 	t *testing.T, registry *extension.Registry, getenv func(string) string, progress func(string),
 ) *env.Orchestrator {
 	t.Helper()
+	emptyDaemon(t)
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "antifailure.yaml"),
 		[]byte(strings.TrimSpace(minimalManifest)+"\n"), 0o644))

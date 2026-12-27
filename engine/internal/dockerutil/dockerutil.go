@@ -665,3 +665,71 @@ func ImagePresent(ctx context.Context, cli ImageInspector, ref string) (bool, er
 	}
 	return true, nil
 }
+
+// ownedBy refuses a resource that does not belong to one environment. Every
+// environment on a machine carries the managed label, so that label alone does
+// not say whose a resource is.
+func ownedBy(labels map[string]string, envID, what string) error {
+	if envID == "" || !IsOurs(labels) || labels[LabelEnv] != envID {
+		return fmt.Errorf("%w: %s does not belong to %s", ErrNotOurs, what, envID)
+	}
+	return nil
+}
+
+// RemoveContainerOf is RemoveContainer for one environment's own container.
+func RemoveContainerOf(ctx context.Context, cli *client.Client, id, envID string, owner *Owner) error {
+	insp, err := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if cerrdefs.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var labels map[string]string
+	if insp.Container.Config != nil {
+		labels = insp.Container.Config.Labels
+	}
+	if err := ownedBy(labels, envID, "container "+ShortID(id)); err != nil {
+		return err
+	}
+	if err := owner.Check(ctx, labels, "container "+ShortID(id)); err != nil {
+		return err
+	}
+	return RemoveContainer(ctx, cli, insp.Container.ID)
+}
+
+// RemoveNetworkOf is RemoveNetwork for one environment's own network.
+func RemoveNetworkOf(ctx context.Context, cli *client.Client, id, envID string, owner *Owner) error {
+	insp, err := cli.NetworkInspect(ctx, id, client.NetworkInspectOptions{})
+	if cerrdefs.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := ownedBy(insp.Network.Labels, envID, "network "+id); err != nil {
+		return err
+	}
+	if err := owner.Check(ctx, insp.Network.Labels, "network "+id); err != nil {
+		return err
+	}
+	return RemoveNetwork(ctx, cli, insp.Network.ID)
+}
+
+// RemoveVolumeOf is RemoveVolume for one environment's own volume.
+func RemoveVolumeOf(ctx context.Context, cli *client.Client, id, envID string, owner *Owner) error {
+	insp, err := cli.VolumeInspect(ctx, id, client.VolumeInspectOptions{})
+	if cerrdefs.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := ownedBy(insp.Volume.Labels, envID, "volume "+id); err != nil {
+		return err
+	}
+	if err := owner.Check(ctx, insp.Volume.Labels, "volume "+id); err != nil {
+		return err
+	}
+	return RemoveVolume(ctx, cli, id)
+}

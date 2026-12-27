@@ -43,8 +43,8 @@ func TestInitSecrets_AFileGitHoldsIsNotWritten(t *testing.T) {
 	}, "add", "-A", "-f")
 	got := runCLI(t, dir, nil, "init", "--non-interactive")
 	require.NotZero(t, got.code)
-	require.Contains(t, got.stdout+got.stderr, "git tracks")
+	require.Contains(t, got.stdout+got.stderr, "AF-RUN-056")
 	body, err := os.ReadFile(filepath.Join(dir, ".antifailure", "generated.env"))
 	require.NoError(t, err)
-	require.NotContains(t, string(body), "SESSION_SECRET")
+	require.Equal(t, "OTHER_SECRET=x\n", string(body))
 }

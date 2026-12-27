@@ -30,6 +30,7 @@ import (
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
@@ -64,6 +65,8 @@ type Runtime struct {
 	readyTimeout time.Duration
 	// ttl is how long an environment this runtime creates may live.
 	ttl time.Duration
+	// owner is the checkout this runtime works for.
+	owner *dockerutil.Owner
 	// portsMu guards the map of published ports one Up shares among the
 	// services it starts at the same time. See publicPort.
 	portsMu sync.Mutex
@@ -90,6 +93,10 @@ type Options struct {
 	// what a caller inventorying a machine gets: nothing it creates has a
 	// lifetime, because it creates nothing.
 	TTL time.Duration
+	// Owner is the checkout this runtime works for. It is written on every
+	// resource, and nothing of another checkout is removed or used. Nil is for a
+	// caller that works on the whole machine.
+	Owner *dockerutil.Owner
 }
 
 // PublishedPortOffset separates the runtime's published ports from the database
@@ -140,6 +147,7 @@ func New(opts Options) (*Runtime, error) {
 		ports:        dockerutil.NewPortAllocator(opts.PortFrom),
 		readyTimeout: opts.ReadyTimeout,
 		ttl:          opts.TTL,
+		owner:        opts.Owner,
 	}, nil
 }
 
@@ -156,10 +164,13 @@ func New(opts Options) (*Runtime, error) {
 // environment's lifetime may destroy.
 func (r *Runtime) managed(kind, envID string) map[string]string {
 	now := r.clock.Now()
-	if envID == "" || r.ttl <= 0 {
+	if envID == "" {
 		return dockerutil.Managed(kind, envID, now)
 	}
-	return dockerutil.ManagedUntil(kind, envID, now, now.Add(r.ttl))
+	if r.ttl <= 0 {
+		return r.owner.Mark(dockerutil.Managed(kind, envID, now))
+	}
+	return r.owner.Mark(dockerutil.ManagedUntil(kind, envID, now, now.Add(r.ttl)))
 }
 
 // Name identifies the runtime.
@@ -709,6 +720,12 @@ func (r *Runtime) Down(ctx context.Context, envID string) (provider.Teardown, er
 			// component responsible for it.
 			continue
 		}
+		if err := r.owner.Check(ctx, c.Labels, "container "+dockerutil.FirstName(c.Names)); err != nil {
+			td.Pending = append(td.Pending, provider.PendingResource{
+				Kind: "container", ID: dockerutil.ShortID(c.ID), Reason: err.Error(),
+			})
+			continue
+		}
 		// Never stops at the first failure. A container that will not die must
 		// not strand the network behind it.
 		if err := dockerutil.RemoveContainer(ctx, r.cli, c.ID); err != nil {
@@ -725,6 +742,12 @@ func (r *Runtime) Down(ctx context.Context, envID string) (provider.Teardown, er
 		return td, aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", dockerutil.Host())
 	}
 	for _, n := range nets.Items {
+		if err := r.owner.Check(ctx, n.Labels, "network "+n.Name); err != nil {
+			td.Pending = append(td.Pending, provider.PendingResource{
+				Kind: "network", ID: n.Name, Reason: err.Error(),
+			})
+			continue
+		}
 		// Anything still attached that this teardown did not remove, such as
 		// the database branch, has to be detached or Docker refuses to remove
 		// the network and it is reported pending forever.
@@ -741,6 +764,52 @@ func (r *Runtime) Down(ctx context.Context, envID string) (provider.Teardown, er
 		td.Removed++
 	}
 	return td, nil
+}
+
+// CheckOwner refuses an environment that holds a container or a network of
+// another checkout. An environment with nothing in it is refused to nobody.
+func (r *Runtime) CheckOwner(ctx context.Context, envID string) error {
+	if r.owner == nil {
+		return nil
+	}
+	// Bounded for the reason Down gives: a daemon that accepts and never answers.
+	if err := dockerutil.Alive(ctx, r.cli, runtimeProbeWait); err != nil {
+		return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", dockerutil.Host())
+	}
+	containers, err := r.cli.ContainerList(ctx, client.ContainerListOptions{
+		All: true, Filters: dockerutil.EnvFilter(envID),
+	})
+	if err != nil {
+		return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", dockerutil.Host())
+	}
+	for _, c := range containers.Items {
+		switch c.Labels[dockerutil.LabelKind] {
+		case dockerutil.KindService, dockerutil.KindSidecar, dockerutil.KindEmulator:
+			if err := r.owner.Check(ctx, c.Labels, "the environment "+envID); err != nil {
+				return err
+			}
+		}
+	}
+	nets, err := r.cli.NetworkList(ctx, client.NetworkListOptions{Filters: dockerutil.EnvFilter(envID)})
+	if err != nil {
+		return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", dockerutil.Host())
+	}
+	for _, n := range nets.Items {
+		if err := r.owner.Check(ctx, n.Labels, "the environment "+envID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkExisting refuses a container of another checkout under a name this
+// runtime is about to use.
+func (r *Runtime) checkExisting(ctx context.Context, existing container.InspectResponse) error {
+	var labels map[string]string
+	if existing.Config != nil {
+		labels = existing.Config.Labels
+	}
+	return r.owner.Check(ctx, labels, "container "+strings.TrimPrefix(existing.Name, "/"))
 }
 
 // Status reports what is running for an environment.
@@ -889,6 +958,7 @@ func (r *Runtime) Inventory(ctx context.Context) ([]provider.Resource, error) {
 				// the resource states no lifetime, which the reaper reads as
 				// "leave it alone".
 				"expires": c.Labels[dockerutil.LabelExpires],
+				"owner":   c.Labels[dockerutil.LabelOwner],
 			},
 		})
 	}
@@ -901,6 +971,7 @@ func (r *Runtime) Inventory(ctx context.Context) ([]provider.Resource, error) {
 		labels := map[string]string{
 			"name":    n.Name,
 			"expires": n.Labels[dockerutil.LabelExpires],
+			"owner":   n.Labels[dockerutil.LabelOwner],
 		}
 		// How many containers are attached, so that af env prune --orphaned
 		// can tell a network nothing uses from one an environment is running

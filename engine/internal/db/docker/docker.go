@@ -117,6 +117,8 @@ type Provider struct {
 	// project is the ProjectScope of the project this provider works for. Empty
 	// means unscoped, and an unscoped provider never sweeps a labelled candidate.
 	project string
+	// owner is the checkout this provider works for.
+	owner *dockerutil.Owner
 	// inflight holds the names of candidates this process is building right
 	// now, so that a sweep in this process never removes one of them.
 	inflight sync.Map
@@ -176,6 +178,10 @@ type Options struct {
 	// Empty means unscoped: the provider starts unlabelled candidates and never
 	// sweeps a labelled one.
 	Project string
+	// Owner is the checkout this provider works for. It is written on a branch
+	// and its storage, and another checkout's branch is neither used nor
+	// removed. Nil checks nothing.
+	Owner *dockerutil.Owner
 	// Clock is the time source.
 	Clock clock.Clock
 }
@@ -211,6 +217,7 @@ func New(opts Options) (*Provider, error) {
 		storageBytes: opts.StorageBytes,
 		ports:        dockerutil.NewPortAllocator(opts.PortFrom),
 		project:      opts.Project,
+		owner:        opts.Owner,
 	}, nil
 }
 
@@ -815,7 +822,7 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	}
 
 	name := branchName(envID)
-	c, err := p.start(ctx, name, run, map[string]string{
+	c, err := p.start(ctx, name, run, p.owner.Mark(map[string]string{
 		LabelKind:   "branch",
 		LabelEnv:    envID,
 		LabelGolden: version,
@@ -825,7 +832,7 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		// already up is the one this caller asked for, and that question is
 		// about the image the caller named.
 		LabelBranchImage: p.branchImage,
-	}, p.branchPreload(goldenLabels(info)), p.storageMount(storage))
+	}), p.branchPreload(goldenLabels(info)), p.storageMount(storage))
 	if err != nil {
 		return provider.Branch{}, err
 	}
@@ -964,6 +971,33 @@ func (p *Provider) Destroy(ctx context.Context, b provider.Branch) error {
 		}
 	}
 	return nil
+}
+
+// CheckOwner refuses an environment whose branch or storage another checkout
+// made. An environment with neither is refused to nobody.
+func (p *Provider) CheckOwner(ctx context.Context, envID string) error {
+	if p.owner == nil {
+		return nil
+	}
+	containers, err := p.listContainers(ctx, "")
+	if err != nil {
+		return err
+	}
+	for _, c := range containers {
+		if c.Labels[LabelEnv] == envID && ofBranch(c.Labels) {
+			if err := p.owner.Check(ctx, c.Labels, "the environment "+envID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// ofBranch reports whether a container is a branch or holds one's storage.
+// Every other container of this provider is a golden being made, which has no
+// environment.
+func ofBranch(labels map[string]string) bool {
+	return labels[LabelKind] == dockerutil.KindBranch || labels[LabelKind] == dockerutil.KindStorage
 }
 
 // ConnString returns a connection string for a branch.

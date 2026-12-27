@@ -41,7 +41,8 @@ func Password(env []string, variable string) (password string, public bool, err 
 
 // UserPassword is the password of the user that sees one database. It follows
 // from the server's password, so nothing has to be stored, and two runs at the
-// same moment agree on it. It does not lead back to the server's.
+// same moment agree on it. It does not lead back to the server's. The address of a
+// removed database therefore also opens the next one of the same name on that server.
 func UserPassword(serverPassword, database string) string {
 	mac := hmac.New(sha256.New, []byte(serverPassword))
 	mac.Write([]byte("the user of " + database))
@@ -50,7 +51,9 @@ func UserPassword(serverPassword, database string) string {
 
 // PublicWarning says that a server has the public password, and how to end that.
 // The server is not given a new one, because every running environment holds the
-// old one in its settings.
+// old one in its settings. Until the user removes the server with the command in
+// the warning, every application on it is an administrator, and can also change
+// which checkout a branch belongs to.
 func PublicWarning(engine, containerName string) string {
 	return fmt.Sprintf("the %s server %s was started by an older af, with a password that is public. "+
 		"Other containers can read and change every store on it until you make it new: %s",

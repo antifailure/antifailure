@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -566,4 +567,24 @@ func findCheck(t *testing.T, report cli.DoctorReport, name string) cli.CheckResu
 	}
 	t.Fatalf("no check named %q in %d checks", name, len(report.Checks))
 	return cli.CheckResult{}
+}
+
+func TestModelRemove_ARefusalLeavesTheKey(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".antifailure"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".antifailure", "model-verified.json"), []byte("{}"), 0o600))
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-Af"}} {
+		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	ring := newMemoryRing()
+	require.NoError(t, ring.Set(secrets.DefaultKeyringService, "ANTHROPIC_API_KEY", "sk-in-ring"))
+
+	res := runModelCLI(t, dir, nil, ring, "", "model", "rm", "anthropic")
+	require.NotZero(t, res.code)
+	require.Contains(t, res.stderr, "AF-RUN-056")
+	kept, err := ring.Get(secrets.DefaultKeyringService, "ANTHROPIC_API_KEY")
+	require.NoError(t, err)
+	require.Equal(t, "sk-in-ring", kept)
 }

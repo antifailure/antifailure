@@ -19,6 +19,7 @@ import (
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/internal/state"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -55,6 +56,10 @@ const cronKeyName = "cron.key"
 // that names the path and never its content.
 func cronInstallKey(root string) ([]byte, error) {
 	path := filepath.Join(root, StateDir, cronKeyName)
+	// A key from the repository is known to everybody who can read it.
+	if err := state.CheckOwn(context.Background(), filepath.Dir(path)); err != nil {
+		return nil, err
+	}
 
 	// A key already on disk wins: another process may have just created it.
 	if key, err := readCronKeyFile(path); err == nil {

@@ -51,6 +51,8 @@ type ContainerApplier struct {
 	DatabaseRef string
 	// EnvID labels everything created, so the leak detector finds it.
 	EnvID string
+	// Owner is the checkout the rehearsal is for.
+	Owner *dockerutil.Owner
 	// Progress receives lines already safe to print.
 	Progress func(string)
 }
@@ -177,7 +179,10 @@ func (a *ContainerApplier) Apply(
 	name := "af-rehearse-" + a.EnvID
 	// A container left by an interrupted run holds the name, and adopting one
 	// would mean reading the result of a run nobody recorded.
-	_ = dockerutil.RemoveContainer(ctx, cli, name)
+	// A checkout that is still on this machine keeps its own.
+	if err := dockerutil.RemoveContainerOf(dockerutil.TakeOver(ctx), cli, name, a.EnvID, a.Owner); err != nil {
+		return nil, fmt.Errorf("insights: remove the earlier rehearsal container: %w", err)
+	}
 
 	hostCfg := &container.HostConfig{RestartPolicy: container.RestartPolicy{Name: "no"}}
 	if netID != "" {
@@ -195,7 +200,7 @@ func (a *ContainerApplier) Apply(
 			Image:  a.Image,
 			Env:    env,
 			Cmd:    []string{"sh", "-lc", a.Command},
-			Labels: dockerutil.Managed("rehearsal", a.EnvID, time.Now().UTC()),
+			Labels: a.Owner.Mark(dockerutil.Managed("rehearsal", a.EnvID, time.Now().UTC())),
 		},
 		HostConfig: hostCfg,
 		Name:       name,
@@ -242,7 +247,7 @@ func (a *ContainerApplier) joinDatabase(
 		Driver: "bridge",
 		// No route to anywhere but the other container on it.
 		Internal: true,
-		Labels:   dockerutil.Managed("rehearsal", a.EnvID, time.Now().UTC()),
+		Labels:   a.Owner.Mark(dockerutil.Managed("rehearsal", a.EnvID, time.Now().UTC())),
 	})
 	if err != nil {
 		return "", 0, fmt.Errorf("insights: create the rehearsal network: %w", err)

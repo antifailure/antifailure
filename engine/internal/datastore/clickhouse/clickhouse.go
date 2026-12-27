@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/datastore"
+	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -72,6 +74,7 @@ type Provider struct {
 	clock    clock.Clock
 	// progress receives a line per step of a refresh, and may be nil.
 	progress func(string)
+	owner    *dockerutil.Owner
 }
 
 // Options configure the provider.
@@ -91,6 +94,9 @@ type Options struct {
 	Clock clock.Clock
 	// Progress receives a line per step, and may be nil.
 	Progress func(string)
+	// Owner is the checkout this works for. It is written on every branch, and a
+	// branch of another checkout is neither used nor dropped. Nil checks nothing.
+	Owner *dockerutil.Owner
 }
 
 // New returns a provider against one server.
@@ -111,7 +117,7 @@ func New(opts Options) (*Provider, error) {
 		progress = func(string) {}
 	}
 	return &Provider{
-		ownUsers: opts.OwnUsers, name: name, server: c, clock: opts.Clock, progress: progress,
+		ownUsers: opts.OwnUsers, name: name, server: c, clock: opts.Clock, progress: progress, owner: opts.Owner,
 	}, nil
 }
 
@@ -176,6 +182,9 @@ type meta struct {
 	// EnvID and From describe a branch.
 	EnvID string `json:"env_id,omitempty"`
 	From  string `json:"from,omitempty"`
+	// Labels hold the checkout that made a branch, as they do on a container. See
+	// dockerutil.LabelOwner.
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 func (m meta) encode() string {
@@ -436,6 +445,101 @@ func (p *Provider) DestroyGolden(ctx context.Context, version string) error {
 	return p.dropDatabase(ctx, name)
 }
 
+// CheckBranch reports whether an environment has a branch here, and refuses one
+// that another checkout made.
+//
+// The name of a branch is made from the environment's, which two checkouts can
+// share. A branch without an owner was made by an older af and is refused too:
+// nobody can say whose rows it holds. A database of that name that this provider
+// has no record of counts as one without an owner.
+func (p *Provider) CheckBranch(ctx context.Context, envID string) (bool, error) {
+	return p.check(ctx, branchPrefix+shortHash(envID))
+}
+
+// refuse is the answer to who made a branch, from the record on it.
+func (p *Provider) refuse(ctx context.Context, name string, m meta) error {
+	if m.Kind != "branch" {
+		m.Labels = nil
+	}
+	return p.owner.Check(ctx, m.Labels, "the database "+name+" of the datastore "+p.name)
+}
+
+func (p *Provider) check(ctx context.Context, name string) (there bool, err error) {
+	record, there, err := p.record(ctx, name)
+	if err != nil || !there {
+		return false, err
+	}
+	m, _ := decodeMeta(record)
+	return true, p.refuse(ctx, name, m)
+}
+
+// record reads the comment of one database.
+func (p *Provider) record(ctx context.Context, name string) (comment string, there bool, err error) {
+	err = p.server.rows(ctx, "SELECT comment FROM system.databases WHERE name = {db:String}",
+		map[string]string{"db": name}, func(r [][]byte) error {
+			comment, there = string(r[0]), true
+			return nil
+		})
+	return comment, there, err
+}
+
+// dropBranch drops a branch that is this checkout's to drop.
+//
+// The server has no lock that two checkouts could share, and its DROP takes a
+// name and no condition. So the record is read again right before the drop. What
+// stays open is the time between those two statements: when, in that time, this
+// branch is removed by somebody else and another checkout makes one of the same
+// name, that new branch is dropped. Moving the database to a private name first
+// would close it, but would take a stranger's branch away to look at it.
+func (p *Provider) dropBranch(ctx context.Context, name string) error {
+	record, there, err := p.record(ctx, name)
+	if err != nil {
+		return err
+	}
+	if there {
+		m, _ := decodeMeta(record)
+		if err := p.refuse(ctx, name, m); err != nil {
+			return err
+		}
+	}
+	// First, so that an interrupted run leaves the database, by which the
+	// next one finds the rest. It goes without a database too: a user that an
+	// earlier run left opens nothing.
+	if err := p.dropUser(ctx, name); err != nil {
+		return err
+	}
+	if there {
+		err = p.dropSame(ctx, name, record)
+	} else if _, now, readErr := p.record(ctx, name); readErr != nil {
+		err = readErr
+	} else if now {
+		err = errMadeAgain
+	}
+	if errors.Is(err, errMadeAgain) {
+		// The user dropped above can be the new branch's. Its password follows from
+		// its name, so this makes the same user.
+		err = errors.Join(err, p.ensureUser(ctx, name))
+	}
+	return err
+}
+
+var errMadeAgain = errors.New("it was made again by another af in the meantime, so it was left alone")
+
+// dropSame drops a database while it still has the record that was read or
+// written before. A record has the nanosecond in which its database was made, so
+// no two databases have the same one.
+func (p *Provider) dropSame(ctx context.Context, name, record string) error {
+	switch now, there, err := p.record(ctx, name); {
+	case err != nil:
+		return err
+	case !there:
+		return nil
+	case now != record:
+		return fmt.Errorf("datastore.clickhouse: dropping %s: %w", name, errMadeAgain)
+	}
+	return p.dropDatabase(ctx, name)
+}
+
 // Branch creates this environment's copy of a golden.
 //
 // A fresh database with the golden's tables attached to it. ATTACH PARTITION
@@ -448,6 +552,9 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	if envID == "" {
 		return provider.Branch{}, fmt.Errorf("datastore.clickhouse: a branch needs an environment")
 	}
+	if _, err := p.CheckBranch(ctx, envID); err != nil {
+		return provider.Branch{}, err
+	}
 	list, err := p.ours(ctx)
 	if err != nil {
 		return provider.Branch{}, err
@@ -457,12 +564,17 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	for _, d := range list {
 		switch {
 		case d.name == name:
+			// The record in this listing is the one that counts. Another checkout can
+			// have made the branch since the check above.
+			if err := p.refuse(ctx, name, d.meta); err != nil {
+				return provider.Branch{}, err
+			}
 			// Idempotency first. A retry after a timeout must find the branch
 			// this call may already have created, or the first attempt's
 			// database becomes an orphan nobody has an identifier for.
 			// Its user is made again as well, because that attempt can have
 			// ended before it.
-			if err := p.ensureUser(ctx, name); err != nil {
+			if err := p.letIn(ctx, name, d.meta); err != nil {
 				return provider.Branch{}, err
 			}
 			return provider.Branch{
@@ -484,15 +596,45 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		return provider.Branch{}, aferrors.Coded(aferrors.AFMSK001, "version", version)
 	}
 
-	if err := p.dropUser(ctx, name); err != nil {
+	created := p.clock.Now().UTC()
+	made := meta{
+		Kind: "branch", CreatedAt: created, EnvID: envID, From: version,
+		Labels: p.owner.Mark(map[string]string{}),
+		Tables: golden.meta.Tables, RulesHash: golden.meta.RulesHash,
+	}
+	if err := p.createDatabase(ctx, name, made); err != nil {
 		return provider.Branch{}, err
 	}
-	created := p.clock.Now().UTC()
-	if err := p.createDatabase(ctx, name, meta{
-		Kind: "branch", CreatedAt: created, EnvID: envID, From: version,
-		Tables: golden.meta.Tables, RulesHash: golden.meta.RulesHash,
-	}); err != nil {
+	if err := p.fillBranch(ctx, golden, name); err != nil {
+		// A half attached branch is removed rather than handed back. An environment
+		// holding four of a golden's five tables is one whose queries fail in a way
+		// that reads as an application bug. Only the database made above is removed,
+		// and not one that another checkout has made since.
+		_ = p.dropSame(context.WithoutCancel(ctx), name, made.encode())
 		return provider.Branch{}, err
+	}
+	if err := p.letIn(ctx, name, made); err != nil {
+		return provider.Branch{}, err
+	}
+	return provider.Branch{
+		EnvID: envID, From: version, ProviderRef: name, CreatedAt: created,
+	}, nil
+}
+
+// fillBranch attaches the golden's tables to a new and empty branch.
+func (p *Provider) fillBranch(ctx context.Context, golden database, name string) error {
+	// A user that an earlier branch of this name left. It goes after the database
+	// is made and not before, because until then the name can be another checkout's.
+	if err := p.dropUser(ctx, name); err != nil {
+		return err
+	}
+	tables, err := p.server.value(ctx, "SELECT toString(count()) FROM system.tables WHERE database = {db:String}",
+		map[string]string{"db": name})
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(tables) != "0" {
+		return fmt.Errorf("datastore.clickhouse: something made a table in %s before it was filled", name)
 	}
 	for _, t := range golden.meta.Tables {
 		create := fmt.Sprintf("CREATE TABLE %s.%s AS %s.%s",
@@ -501,21 +643,11 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 			quoteIdent(name), quoteIdent(t), quoteIdent(golden.name), quoteIdent(t))
 		for _, sql := range []string{create, attach} {
 			if err := p.server.exec(ctx, sql, nil); err != nil {
-				// A half attached branch is removed rather than handed back.
-				// An environment holding four of a golden's five tables is
-				// one whose queries fail in a way that reads as an
-				// application bug.
-				_ = p.dropDatabase(context.WithoutCancel(ctx), name)
-				return provider.Branch{}, err
+				return err
 			}
 		}
 	}
-	if err := p.ensureUser(ctx, name); err != nil {
-		return provider.Branch{}, err
-	}
-	return provider.Branch{
-		EnvID: envID, From: version, ProviderRef: name, CreatedAt: created,
-	}, nil
+	return nil
 }
 
 // Destroy removes a branch. Removing one that is already gone succeeds.
@@ -546,12 +678,7 @@ func (p *Provider) Destroy(ctx context.Context, b provider.Branch) error {
 				"datastore.clickhouse: %q is not a branch of this provider and will not be "+
 					"dropped", name)
 		}
-		// First, so that an interrupted run leaves the database, by which the
-		// next one finds the rest.
-		if err := p.dropUser(ctx, name); err != nil {
-			return err
-		}
-		if err := p.dropDatabase(ctx, name); err != nil {
+		if err := p.dropBranch(ctx, name); err != nil {
 			return err
 		}
 	}
@@ -589,6 +716,31 @@ var branchEngines = []string{
 	"MergeTree", "ReplacingMergeTree", "SummingMergeTree", "AggregatingMergeTree",
 	"CollapsingMergeTree", "VersionedCollapsingMergeTree", "GraphiteMergeTree",
 	"Memory", "Log", "TinyLog", "StripeLog", "Null", "Set", "Join", "View", "MaterializedView",
+}
+
+// letIn makes the user of the branch that the record m is on, and then reads the
+// record again. The user of another checkout's branch is the same one, so making it
+// changes nothing there. When the branch is gone, the user stays without a database
+// until the next af down of this checkout or the next branch of this name removes it.
+// A branch that is replaced after the last read here is not noticed.
+func (p *Provider) letIn(ctx context.Context, name string, m meta) error {
+	if err := p.ensureUser(ctx, name); err != nil {
+		return err
+	}
+	record, there, err := p.record(ctx, name)
+	if err != nil {
+		return err
+	}
+	now, _ := decodeMeta(record)
+	if there {
+		if err := p.refuse(ctx, name, now); err != nil {
+			return err
+		}
+	}
+	if !there || !now.CreatedAt.Equal(m.CreatedAt) {
+		return fmt.Errorf("datastore.clickhouse: %s was removed or made again by another af in the meantime; run the command again", name)
+	}
+	return nil
 }
 
 // ensureUser makes the user of a branch, which is called what its database is.

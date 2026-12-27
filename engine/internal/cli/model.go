@@ -582,14 +582,17 @@ too.`),
 					args[0], strings.Join(model.Names(), ", "))
 			}
 
-			removed, err := model.Remove(e.WorkDir, e.Getenv, e.Keyring(), provider)
-			if err != nil {
+			// The verification note is about a key that is about to go. Left
+			// behind it would attach to whatever key is stored next if the
+			// fingerprints ever collided, and it is meaningless either way.
+			//
+			// First, because it refuses a project whose state is not af's own,
+			// and a refusal must leave the key where it is.
+			if err := model.ForgetRecord(e.WorkDir); err != nil {
 				return err
 			}
-			// The verification note is about a key that is gone. Left behind it
-			// would attach to whatever key is stored next if the fingerprints
-			// ever collided, and it is meaningless either way.
-			if err := model.ForgetRecord(e.WorkDir); err != nil {
+			removed, err := model.Remove(e.WorkDir, e.Getenv, e.Keyring(), provider)
+			if err != nil {
 				return err
 			}
 

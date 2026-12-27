@@ -571,6 +571,14 @@ const (
 	// The scheduled route {service} was called, but it did not answer as
 	// expected: {detail}
 	AFRUN055 Code = "AF-RUN-055"
+	// Antifailure does not use its own state in {path}, because {why}.
+	AFRUN056 Code = "AF-RUN-056"
+	// {what} belongs to another checkout, {folder}. Antifailure left it
+	// alone.
+	AFRUN057 Code = "AF-RUN-057"
+	// Antifailure cannot find the checkout that made {what}: {why}. It was
+	// left alone. If it is yours, run 'af down --take-over' to remove it.
+	AFRUN058 Code = "AF-RUN-058"
 
 	// Scheduling
 	// No place to run this app copy meets the requirement {requirement}.
@@ -2380,7 +2388,7 @@ var catalog = map[Code]Entry{
 		Code:      AFRUN030,
 		Area:      "RUN",
 		Message:   "The app copy was not completely removed. Resources left: {count}.",
-		NextStep:  "Run 'af down' again once the provider is reachable. The cleanup log remembers what is left.",
+		NextStep:  "Fix the reason given for each one, then run 'af down' again.",
 		Docs:      "concepts/journal",
 		Retryable: true,
 		ExitCode:  ExitInterruptedDirty,
@@ -2528,6 +2536,33 @@ var catalog = map[Code]Entry{
 		Docs:      "guides/webhooks",
 		Retryable: false,
 		ExitCode:  ExitTestFailure,
+	},
+	AFRUN056: {
+		Code:      AFRUN056,
+		Area:      "RUN",
+		Message:   "Antifailure does not use its own state in {path}, because {why}.",
+		NextStep:  "{next}",
+		Docs:      "concepts/journal",
+		Retryable: false,
+		ExitCode:  ExitProvider,
+	},
+	AFRUN057: {
+		Code:      AFRUN057,
+		Area:      "RUN",
+		Message:   "{what} belongs to another checkout, {folder}. Antifailure left it alone.",
+		NextStep:  "Run 'af down' in that folder to remove it. To run both at the same time, give this project another name in antifailure.yaml or use another branch.",
+		Docs:      "concepts/journal",
+		Retryable: false,
+		ExitCode:  ExitProvider,
+	},
+	AFRUN058: {
+		Code:      AFRUN058,
+		Area:      "RUN",
+		Message:   "Antifailure cannot find the checkout that made {what}: {why}. It was left alone. If it is yours, run 'af down --take-over' to remove it.",
+		NextStep:  "Once it is removed, 'af up' starts a new one.",
+		Docs:      "concepts/journal",
+		Retryable: false,
+		ExitCode:  ExitProvider,
 	},
 	AFSCH001: {
 		Code:      AFSCH001,

@@ -536,6 +536,7 @@ func (o *Orchestrator) applierFor(
 		URLVar:   databaseURLVar(o.opts.Manifest),
 		Env:      env,
 		EnvID:    o.envID,
+		Owner:    o.Owner(),
 		Progress: o.progress,
 	}
 	// A provider whose branches are local containers has to put this one on a
