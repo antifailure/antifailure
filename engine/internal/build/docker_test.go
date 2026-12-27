@@ -609,3 +609,9 @@ func TestBuild_RefusesARequestWithNoContext(t *testing.T) {
 	require.True(t, aferrors.As(err, &coded))
 	require.Equal(t, aferrors.AFBLD010, coded.Code())
 }
+
+func TestReaderBuild(t *testing.T) {
+	err := buildFailure(errors.New("exit code 255"), Request{Service: "web"}, "1s", "Installing libgpg-error (1.47)", "#4 exec /bin/sh: exec format error", "#4 ERROR: exit code 255")
+	require.Contains(t, coded(t, err).NextStep(), "CPU architecture")
+	require.Contains(t, coded(t, err).Message(), "exec format error")
+}

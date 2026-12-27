@@ -408,6 +408,18 @@ func TestARefreshSurvivesAConnectionTheMaskingLeftOpen(t *testing.T) {
 	require.NotEmpty(t, gv.ID)
 }
 
+// The rules hash of a seed command is a label with a hyphen in it.
+func TestASeedCommandMakesAGolden(t *testing.T) {
+	p, ctx := newProvider(t)
+	spec := testSpec()
+	spec.Version, spec.RulesHash = p.major, "seed-0d1f2a3b4c"
+	gv, err := p.RefreshGolden(ctx, spec)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = p.DestroyGolden(context.Background(), gv.ID) })
+	require.Equal(t, "seed-0d1f2a3b4c", gv.RulesHash)
+	require.NoError(t, openAs(t, p, branchOf(t, p, gv.ID, testRole())).Ping(ctx))
+}
+
 func TestARefreshSweepsACandidateNothingCanBeUsing(t *testing.T) {
 	p, ctx := newProvider(t)
 

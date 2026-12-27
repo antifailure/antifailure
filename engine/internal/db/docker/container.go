@@ -135,6 +135,15 @@ func (p *Provider) startWithRetry(
 		all[k] = v
 	}
 
+	cmd := append(serverCmd(preload), "-c", hbaSetting)
+	if labels[LabelKind] == "candidate" {
+		// A candidate that fails is removed and never repaired, and one that
+		// works is stopped cleanly before it is saved, so protection against a
+		// power cut only costs time here: masking a million rows wrote 92 GB.
+		// A branch is started without these and keeps the server's defaults.
+		cmd = append(cmd, "-c", "fsync=off", "-c", "full_page_writes=off")
+	}
+
 	hostPort := network.MustParsePort("5432/tcp")
 	// A create that was never sent cannot produce a container later, so an
 	// interrupt before the request goes out has nothing to wait for.
@@ -153,7 +162,7 @@ func (p *Provider) startWithRetry(
 			// with, so a local branch and a CI branch measure the same thing.
 			// A committed golden image keeps the entrypoint, so this holds
 			// for a candidate, a golden and a branch alike.
-			Cmd: append(serverCmd(preload), "-c", hbaSetting),
+			Cmd: cmd,
 			Env: []string{
 				"POSTGRES_PASSWORD=" + password,
 				"POSTGRES_USER=antifailure",

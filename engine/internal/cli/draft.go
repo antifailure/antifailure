@@ -125,6 +125,7 @@ func draftManifest(ctx context.Context, e *Env, root string) (*draft, error) {
 	// Normalised and validated exactly the way af init does before it writes,
 	// so a draft that would have been refused as a file is refused here too
 	// rather than reaching an orchestrator.
+	optionalTests(res)
 	body, err := renderManifest(res.Draft)
 	if err != nil {
 		return nil, err
