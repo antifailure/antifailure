@@ -84,7 +84,7 @@ func TestAnAcceptedFindingIsQuietAndCounted(t *testing.T) {
 	r := &uiinspect.Report{Verdict: "fail", Findings: []uiinspect.Finding{finding("text_clipped", "defect", "/a"), finding("text_clipped", "defect", "/b")}}
 	cfg := &schema.UI{Ignore: []schema.UIIgnore{{Kind: "text_clipped", Path: "/a", Reason: "a marquee"}}}
 	require.Equal(t, map[string]report.Level{"ui.text_clipped /b": report.LevelFail}, levels(r, cfg, nil))
-	require.Contains(t, uiinspect.Summary(r, cfg), "1 accepted by the manifest")
+	require.Contains(t, uiinspect.Summary(r, cfg), "1 accepted by antifailure.yaml")
 }
 
 func TestOneUnreadableFindingDoesNotTakeTheOthers(t *testing.T) {

@@ -146,7 +146,7 @@ func TestServiceFindings_ABaseThatGotLessFarProvesNothing(t *testing.T) {
 				require.Contains(t, run.Findings[0].Detail, "The base branch did not do this.")
 				return
 			}
-			require.Contains(t, run.Findings[0].Detail, "because workflow w did not finish on the base branch, so this may be older")
+			require.Contains(t, run.Findings[0].Detail, "because task w did not finish on the base branch, so this may be older")
 			require.Contains(t, run.Markdown(), "### Antifailure: Could not tell if this is ready to merge\n")
 			require.NoError(t, ciExit(run))
 		})

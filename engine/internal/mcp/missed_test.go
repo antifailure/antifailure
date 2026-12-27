@@ -99,5 +99,5 @@ func TestSeparateWording(t *testing.T) {
 	findings, m := gate.MigrationFindings(full, report.Configure(nil))
 	require.Contains(t, migrationSummary(full, m, findings, "", 0, nil, ""), "Rehearsed 2 pending migrations")
 	require.Equal(t, 2, migrationNumbers(m).Pending)
-	require.Contains(t, report.Run{Migration: m, Findings: findings}.Markdown(), "2 migrations rehearsed against")
+	require.Contains(t, report.Run{Migration: m, Findings: findings}.Markdown(), "2 migrations tried on a copy")
 }

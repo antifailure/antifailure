@@ -416,7 +416,7 @@ func (o *Orchestrator) refreshWithin(ctx context.Context, s *session) (*GoldenRe
 			// project that has not connected production yet impossible, and
 			// the golden it gets is empty anyway, so the block is reported as
 			// having no effect rather than silently having none.
-			o.progress("the manifest asks for a subset and no source database is configured, " +
+			o.progress("antifailure.yaml asks for a subset and no source database is set, " +
 				"so there is nothing to take a slice of; set database.source_url_env")
 		case !s.dbProv.Capabilities().Subsetting:
 			// The manifest asked for something this provider cannot do.
@@ -462,7 +462,7 @@ func (o *Orchestrator) refreshWithin(ctx context.Context, s *session) (*GoldenRe
 	if gv.Attestation == "" {
 		gv.Attestation = result.Attestation
 	}
-	o.event(s, events.GoldenReady, "golden "+gv.ID+" is ready", o.goldenFields(gv)...)
+	o.event(s, events.GoldenReady, "database copy "+gv.ID+" is ready", o.goldenFields(gv)...)
 	// Published after the version exists locally, never instead of it. A
 	// publish that fails leaves a golden this machine can still branch, and
 	// the failure is reported rather than turned into a failed refresh: the
@@ -470,7 +470,7 @@ func (o *Orchestrator) refreshWithin(ctx context.Context, s *session) (*GoldenRe
 	if store != nil {
 		if pubErr := o.publishGolden(ctx, s, store, gv, result.Attestation); pubErr != nil {
 			result.PublishError = pubErr.Error()
-			o.progress("the golden was made and could not be published: " + pubErr.Error())
+			o.progress("the database copy was made and could not be published: " + pubErr.Error())
 		} else {
 			result.Published = store.Name()
 		}
@@ -1404,7 +1404,7 @@ func maskingFailure(err error, advice string) error {
 // interruptedRefresh and interruptedApply are what an interrupted refresh and an
 // interrupted af mask apply say to do next.
 const (
-	interruptedRefresh = "The golden candidate is discarded, and running the refresh again starts from a fresh copy of the source"
+	interruptedRefresh = "The half made database copy is thrown away, and running the refresh again starts from a fresh copy of the source"
 	failedAfterApply   = "Every table of this branch is already masked: recreate it before masking again, with 'af down' and then 'af up', because masking a value that is already masked changes it"
 	interruptedApply   = "This branch is now partly masked: recreate it before masking again, with 'af down' and then 'af up', because masking a value that is already masked changes it"
 )

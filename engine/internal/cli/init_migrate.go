@@ -35,13 +35,13 @@ func dropUnrunnableMigrations(fsys fs.FS, m *schema.Manifest) []string {
 		m.Services[i].Migrate = ""
 		note := fmt.Sprintf(
 			"No migrate command was written for %s. Detection found `%s`, but it runs %s, which %s does not contain, "+
-				"so af up would refuse it before building (AF-BLD-013). Environments branch from the golden, which "+
-				"already carries the schema, so nothing is lost until a migration newer than the golden exists; "+
-				"`af golden refresh` brings those in. To run the command in the environment instead, add a "+
+				"so af up would refuse it before building (AF-BLD-013). Each app copy makes its database from the database copy, which "+
+				"already has the schema. So nothing is lost until there is a migration newer than that copy. "+
+				"`af golden refresh` brings those in. To run the command in the app copy instead, add a "+
 				"Dockerfile for %s that installs %s and put the command back under migrate.",
 			g.Service, detect.ShortCommand(g.Command), g.Binary, g.Image, g.Service, g.Binary)
 		if g.Binary == "supabase" {
-			note += " The SQL files under supabase/migrations are still read by the migration rehearsal."
+			note += " The migration check still reads the SQL files under supabase/migrations."
 		}
 		notes = append(notes, note)
 	}

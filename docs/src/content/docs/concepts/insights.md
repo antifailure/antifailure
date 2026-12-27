@@ -172,7 +172,7 @@ as something nobody could check, and does not say ready to merge. A failure look
 Rolling deploy compatibility:
   the previous release is ac5f6d8912ab, the merge base with origin/main
   FAIL        browse-customers
-              It passes against a branch of the same golden carrying
+              It passes against a branch of the same database copy carrying
               the schema that release was deployed against, so this
               branch's migrations are the difference.
               ac5f6d8912ab still reads customers.email, which this migration

@@ -134,11 +134,11 @@ would turn it on for every check that reads it.
 ```
   46f132cbf2b8 against 46f132cbf2b8
   the base was resolved the merge base with HEAD
-  the axis that differed is the database build, pgvector/pgvector:pg17 against
-  the stock Postgres image for the declared major version, on one application
-  revision
-  the golden was made on the stock Postgres image for the declared major
-  version, so a side on another build opened a data directory it did not write
+  only the database image was different: pgvector/pgvector:pg17 against the
+  stock Postgres image for the declared major version, with the same app
+  version
+  the database copy was made on the stock Postgres image for the declared major
+  version, so a side on another image opened data files it did not write
 
   declared statements, the reads this API serves, and the order it writes, 8
   clients on each side.
@@ -163,7 +163,7 @@ would turn it on for every check that reads it.
 Then the same numbers per transaction, and per statement inside it:
 
 ```
-  Latency is p50 / p95 / p99. The change and the verdict are on the p95.
+  Latency is p50 / p95 / p99. The change and the result are on the p95.
   a customer's orders
     BASE        8.29 / 23.9 / 43.4ms
     THIS BUILD  7.99 / 27.2 / 88.3ms
@@ -207,16 +207,16 @@ headline.
 The report then states which axis differed and which build wrote the pages:
 
 ```
-  both sides ran the same application revision 46f132cb, built from the same
-  tree, and differed only in the database build, pgvector/pgvector:pg17 against
-  the stock Postgres image for the declared major version, so a difference in
-  these numbers is the database's and not the application's
-  the golden's data directory was written by the stock Postgres image for the
-  declared major version and opened by pgvector/pgvector:pg17, so the base
-  branch read pages another build laid out; a build that could not open it at
-  all would have been reported as a finding rather than as a slow round, and one
-  that opened it is being measured partly on how well it reads another build's
-  layout
+  both sides ran the same app version 46f132cb, built from the same files.
+  Only the database image was different, pgvector/pgvector:pg17 against the
+  stock Postgres image for the declared major version, so a difference in
+  these numbers comes from the database and not the app
+  the database copy's data files were written by the stock Postgres image for
+  the declared major version and opened by pgvector/pgvector:pg17, so the
+  base branch read pages another image laid out. An image that could not open
+  them at all would have been reported as a finding and not as a slow round.
+  One that opened them is measured partly on how well it reads another
+  image's layout
 ```
 
 Both sentences are in the JSON report as well, under `notes`, beside

@@ -265,7 +265,7 @@ func TestGate_AVerificationThatCouldNotRunIsNotAFinding(t *testing.T) {
 	r := report.Run{Verification: v,
 		Workflows: []report.Workflow{{Name: "checkout", Verdict: report.VerdictPass}}}
 	require.Equal(t, report.VerdictPass, r.Verdict())
-	require.Contains(t, r.Markdown(), "Masking was not checked on this branch")
+	require.Contains(t, r.Markdown(), "The app copy's database was not scanned for personal data")
 }
 
 func TestGate_ACleanVerificationSaysWhatItCovered(t *testing.T) {
@@ -384,15 +384,15 @@ func TestWorkflowsUnverified_EveryWorkflowBlockedIsAFinding(t *testing.T) {
 	f := workflowsUnverifiedFinding(run, defaultGate())
 	require.NotNil(t, f, "a run that verified nothing must produce a finding")
 	require.Equal(t, report.LevelFail, f.Level, "the default has to be the one that does not lie")
-	require.Contains(t, f.Title, "No workflow reached a verdict")
+	require.Contains(t, f.Title, "No task got a result")
 }
 
 // A manifest that declares no workflows is the same fact wearing a hat.
 func TestWorkflowsUnverified_NoWorkflowsAtAllIsAlsoAFinding(t *testing.T) {
 	f := workflowsUnverifiedFinding(report.Run{}, defaultGate())
 	require.NotNil(t, f)
-	require.Contains(t, f.Title, "No workflows ran")
-	require.Contains(t, f.Detail, "declares no workflows",
+	require.Contains(t, f.Title, "No tasks ran")
+	require.Contains(t, f.Detail, "lists no tasks",
 		"a manifest with no workflows is the one case where saying so is true")
 }
 
@@ -412,10 +412,10 @@ func TestWorkflowsUnverified_NoWorkflowsAtAllIsAlsoAFinding(t *testing.T) {
 func TestWorkflowsUnverified_DeclaredButNoneRanIsNotAMissingManifest(t *testing.T) {
 	f := workflowsUnverifiedFinding(report.Run{Declared: 3}, defaultGate())
 	require.NotNil(t, f)
-	require.NotContains(t, f.Detail, "declares no workflows",
+	require.NotContains(t, f.Detail, "lists no tasks",
 		"the manifest declares three, and saying it declares none sends the reader "+
 			"to edit the one file that is not the problem")
-	require.Contains(t, f.Detail, "declares 3 workflows",
+	require.Contains(t, f.Detail, "lists 3 tasks",
 		"the reason has to say what the manifest actually asked for")
 }
 
@@ -427,8 +427,8 @@ func TestWorkflowsUnverified_DeclaredButNoneRanIsNotAMissingManifest(t *testing.
 func TestWorkflowsUnverified_DeclaredButNoneRanPointsAwayFromTheManifest(t *testing.T) {
 	f := workflowsUnverifiedFinding(report.Run{Declared: 1}, defaultGate())
 	require.NotNil(t, f)
-	require.Contains(t, f.Detail, "not the thing to change")
-	require.NotContains(t, f.Fix, "Add a workflow",
+	require.Contains(t, f.Detail, "not change antifailure.yaml to fix this")
+	require.NotContains(t, f.Fix, "Add a task",
 		"the fix must not send the reader to the manifest either")
 }
 
@@ -436,7 +436,7 @@ func TestWorkflowsUnverified_DeclaredButNoneRanPointsAwayFromTheManifest(t *test
 func TestWorkflowsUnverified_DeclaredCountReadsAsProse(t *testing.T) {
 	f := workflowsUnverifiedFinding(report.Run{Declared: 1}, defaultGate())
 	require.NotNil(t, f)
-	require.Contains(t, f.Detail, "declares 1 workflow and")
+	require.Contains(t, f.Detail, "lists 1 task and")
 }
 
 // Results that exist but reached no verdict are a third state, and keep the
@@ -449,8 +449,8 @@ func TestWorkflowsUnverified_BlockedResultsKeepTheirOwnReason(t *testing.T) {
 	}}
 	f := workflowsUnverifiedFinding(run, defaultGate())
 	require.NotNil(t, f)
-	require.Contains(t, f.Detail, "Every workflow was blocked")
-	require.NotContains(t, f.Detail, "declares no workflows")
+	require.Contains(t, f.Detail, "Every task was blocked")
+	require.NotContains(t, f.Detail, "lists no tasks")
 }
 
 // One verdict about the application is enough to clear it.

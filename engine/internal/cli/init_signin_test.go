@@ -63,11 +63,11 @@ func TestInit_SessionPersonasAssumedByConstruction(t *testing.T) {
 	require.NotRegexp(t, `(?m)^\s+sign_in_path:`, string(body))
 
 	// Check the assumedByConstruction output
-	require.Contains(t, prose(got.stdout), "signed in by the environment itself (login: session)")
-	require.Contains(t, prose(got.stdout), "engine verifies a code it makes against the branch's own auth")
-	require.Contains(t, prose(got.stdout), "runner installs the session")
-	require.Contains(t, prose(got.stdout), "Supabase branch's mailer cannot send the code")
-	require.Contains(t, prose(got.stdout), "set login: email_code and give the branch a working mailer")
+	require.Contains(t, prose(got.stdout), "copy signs them in itself (login: session)")
+	require.Contains(t, prose(got.stdout), "makes a code, checks it with the branch's own sign-in service,")
+	require.Contains(t, prose(got.stdout), "runner saves the session")
+	require.Contains(t, prose(got.stdout), "Supabase branch cannot send the mail with the code")
+	require.Contains(t, prose(got.stdout), "set login: email_code and give the branch working mail")
 
 	// Check the personaNote in the manifest (note: lines are wrapped at 76 chars)
 	require.Contains(t, string(body), "Starting points, not detected")
@@ -109,8 +109,8 @@ func TestInit_EmailCodePersonasSignInPathCaveat(t *testing.T) {
 	require.NotRegexp(t, `(?m)^\s+sign_in_path:`, string(body))
 
 	// Check the assumedByConstruction output includes the caveat
-	require.Contains(t, prose(got.stdout), "sign_in_path could not be determined from the source")
-	require.Contains(t, prose(got.stdout), "set it if the form is not at the workflow's start path")
+	require.Contains(t, prose(got.stdout), "could not find sign_in_path in the code.")
+	require.Contains(t, prose(got.stdout), "Set it if the form is not at the task's start path")
 
 	// Check the personaNote in the manifest
 	require.Contains(t, string(body), "They use 'login: email_code' because this repository's sign in asks for a")
@@ -151,7 +151,7 @@ func TestInit_EmailCodePersonasWithSignInPath(t *testing.T) {
 	require.Regexp(t, `(?m)^\s+sign_in_path: /login$`, string(body))
 
 	// Check the assumedByConstruction output does NOT include the caveat
-	require.NotContains(t, prose(got.stdout), "sign_in_path could not be determined from the source")
+	require.NotContains(t, prose(got.stdout), "could not find sign_in_path in the code.")
 }
 
 // TestInit_SessionPersonasWithSupabaseJSOnly tests that session_storage is

@@ -241,7 +241,7 @@ errors:
   - code: AF-DB-004
     area: DB
     message: "The safe database copy {version} no longer exists."
-    next_step: "Run 'af golden list' to see the safe database copies you have, or 'af golden refresh' to make one. 'af up' picks a version for you."
+    next_step: "Run 'af golden list' to see the database copies you have, or 'af golden refresh' to make one. 'af up' picks a version for you."
     docs: concepts/goldens
     retryable: false
     exit_code: 5
@@ -319,7 +319,7 @@ errors:
     planned: true
     area: DB
     message: "The storage pool has {available} free, but this needs {needed}."
-    next_step: "Run 'af golden gc' to list safe database copies that nothing uses, then 'af golden gc --yes' to delete them. You can also grow the pool."
+    next_step: "Run 'af golden gc' to list database copies that nothing uses, then 'af golden gc --yes' to delete them. You can also grow the pool."
     docs: concepts/goldens
     retryable: false
     exit_code: 5

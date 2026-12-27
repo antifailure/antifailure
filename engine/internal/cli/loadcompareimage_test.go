@@ -75,10 +75,10 @@ func TestTheReportNamesTheAxisThatDiffered(t *testing.T) {
 				BaselineImage: "postgres:17-alpine", CandidateImage: "pgvector/pgvector:pg17",
 			},
 			want: []string{
-				"the axis that differed is the database build, postgres:17-alpine against " +
-					"pgvector/pgvector:pg17, on one application revision",
-				"the golden was made on postgres:17-alpine, so a side on another build " +
-					"opened a data directory it did not write",
+				"only the database image was different: postgres:17-alpine against " +
+					"pgvector/pgvector:pg17, with the same app version",
+				"the database copy was made on postgres:17-alpine, so a side on another image " +
+					"opened data files it did not write",
 			},
 		},
 		{
@@ -88,12 +88,12 @@ func TestTheReportNamesTheAxisThatDiffered(t *testing.T) {
 				BaselineImage: "postgres:17-alpine", CandidateImage: "pgvector/pgvector:pg17",
 			},
 			want: []string{
-				"BOTH axes differed, the revision and the database build, " +
+				"BOTH the app version and the database image were different: " +
 					"postgres:17-alpine against pgvector/pgvector:pg17",
-				"the golden was made on postgres:17-alpine, so a side on another build " +
-					"opened a data directory it did not write",
+				"the database copy was made on postgres:17-alpine, so a side on another image " +
+					"opened data files it did not write",
 			},
-			gone: []string{"on one application revision"},
+			gone: []string{"with the same app version"},
 		},
 		{
 			name: "the revision, with both sides on a build the golden was not made on",
@@ -102,10 +102,10 @@ func TestTheReportNamesTheAxisThatDiffered(t *testing.T) {
 				BaselineImage: "pgvector/pgvector:pg17", CandidateImage: "pgvector/pgvector:pg17",
 			},
 			want: []string{
-				"the axis that differed is the revision, and both sides ran the database " +
-					"build pgvector/pgvector:pg17",
-				"the golden was made on the stock Postgres image for the declared major " +
-					"version, so a side on another build opened a data directory it did not write",
+				"only the app version was different. Both sides ran the database " +
+					"image pgvector/pgvector:pg17",
+				"the database copy was made on the stock Postgres image for the declared major " +
+					"version, so a side on another image opened data files it did not write",
 			},
 		},
 	}
@@ -144,8 +144,8 @@ func TestTheAxisLineIsActuallyPrintedByTheReport(t *testing.T) {
 		workload.VerdictPass)
 	out := buf.String()
 	require.Contains(t, out, "  111111111111 against 111111111111\n")
-	require.Contains(t, out, "  the axis that differed is the database build")
-	require.Contains(t, out, "  the golden was made on postgres:17-alpine")
+	require.Contains(t, out, "  only the database image was different:")
+	require.Contains(t, out, "  the database copy was made on postgres:17-alpine")
 }
 
 // The document says the axis on EVERY run, unlike the terminal, because a reader

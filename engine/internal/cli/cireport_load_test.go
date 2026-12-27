@@ -33,7 +33,7 @@ func TestReport_SaysWhatWasNotSent(t *testing.T) {
 	l := &report.Load{Sent: 400, Rate: 40, P95Ms: 12, Refused: []string{"POST /api/payments"}}
 	md := (&report.Run{Environment: "e", Branch: "b", Load: l}).Markdown()
 	require.Contains(t, md, "POST /api/payments")
-	require.Contains(t, md, "1 route was not sent, because nothing in the manifest named them safe")
+	require.Contains(t, md, "1 route was not sent, because antifailure.yaml did not name them safe")
 
 	quiet := (&report.Run{Environment: "e", Branch: "b", Load: &report.Load{Sent: 400}}).Markdown()
 	require.NotContains(t, quiet, "not sent")

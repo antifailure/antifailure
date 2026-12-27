@@ -33,7 +33,7 @@ func Explain(m *schema.Manifest, width int) string {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "Application  %s\n", m.Name)
-	fmt.Fprintf(&b, "Manifest     version %d\n", m.Version)
+	fmt.Fprintf(&b, "antifailure.yaml version %d\n", m.Version)
 	b.WriteString("\n")
 
 	b.WriteString("Services\n")
@@ -142,11 +142,11 @@ func Explain(m *schema.Manifest, width int) string {
 	// otherwise visible anywhere in this output.
 	if d.Image != "" {
 		fmt.Fprintf(&b, "  image        %s\n", value(d.Image+
-			", so the golden carries whatever that image carries rather than the contrib modules", 15, width))
+			", so the database copy carries whatever that image carries rather than the contrib modules", 15, width))
 	}
 	if len(d.Extensions) > 0 {
 		fmt.Fprintf(&b, "  extensions   %s\n", value(strings.Join(d.Extensions, ", ")+
-			", created in the golden before the source is copied into it", 15, width))
+			", created in the database copy before the source is copied into it", 15, width))
 	}
 	if len(d.PreloadLibraries) > 0 {
 		fmt.Fprintf(&b, "  preloaded    %s\n", value(strings.Join(d.PreloadLibraries, ", ")+
@@ -163,13 +163,13 @@ func Explain(m *schema.Manifest, width int) string {
 	fmt.Fprintf(&b, "  injected as  %s\n", value(d.URLEnv, 15, width))
 	if d.SourceURLEnv != "" {
 		fmt.Fprintf(&b, "  source from  %s\n", value(
-			d.SourceURLEnv+" (read once during a golden refresh, never stored)", 15, width))
+			d.SourceURLEnv+" (read once while the database copy is refreshed, never stored)", 15, width))
 	} else if d.Seed != "" {
 		fmt.Fprintf(&b, "  seeded by    %s\n", value(d.Seed, 15, width))
 	} else {
 		fmt.Fprintf(&b, "  source       %s\n",
 			value("none declared, so branches start from an empty database this "+
-				"project makes for itself, never another project's golden", 15, width))
+				"project makes for itself, never another project's database copy", 15, width))
 	}
 	// A default, filled in whether or not the file is there, and the engine reads
 	// its built in rules when it is not. Naming the file alone read as though
@@ -186,7 +186,7 @@ func Explain(m *schema.Manifest, width int) string {
 			d.Migrations.Dir, d.Migrations.Format, ledger), 15, width))
 	} else {
 		fmt.Fprintf(&b, "  migrations   %s\n", value(
-			"not declared, so the rehearsal recognises the tool from the tree; "+
+			"not declared, so the migration test finds the tool from the files; "+
 				"a project with its own runner should name database.migrations.dir", 15, width))
 	}
 	fmt.Fprintf(&b, "  golden       %s\n", value(fmt.Sprintf("refresh %s, keep %d, storage %s",
@@ -294,7 +294,7 @@ func Explain(m *schema.Manifest, width int) string {
 		// in every manifest written before surfaces existed is a browser one
 		// and a heading that started saying so would be noise.
 		if s := m.Workflows[0].Surface; s != "" && s != schema.SurfaceWeb {
-			fmt.Fprintf(&b, "Workflows, on the %s\n", s)
+			fmt.Fprintf(&b, "Tasks, on the %s\n", s)
 		} else {
 			b.WriteString("Workflows\n")
 		}
@@ -318,7 +318,7 @@ func Explain(m *schema.Manifest, width int) string {
 	}
 
 	if len(m.TerminalWorkflows) > 0 {
-		b.WriteString("Terminal workflows\n")
+		b.WriteString("Terminal tasks\n")
 		for _, w := range m.TerminalWorkflows {
 			// The screen, because it is the fact that decides how the program
 			// is driven, and a reader deciding whether this workflow proves
@@ -527,7 +527,7 @@ func Explain(m *schema.Manifest, width int) string {
 		if variance == "" {
 			variance = schema.VarianceMedium
 		}
-		fmt.Fprintf(&b, "  agents       %d per workflow, %s mix, %s variance\n", agents, mix, variance)
+		fmt.Fprintf(&b, "  agents       %d per task, %s mix, %s variance\n", agents, mix, variance)
 		fmt.Fprintf(&b, "  personalities %s\n",
 			value(diversityPersonalities(m.Diversity.Personalities), 15, width))
 		if m.Diversity.Seed != "" {
@@ -638,9 +638,9 @@ func teardownWord(on []string) string {
 func forkWord(p schema.ForkPolicy) string {
 	switch p {
 	case schema.ForkNever:
-		return "never, no environment is created for a fork"
+		return "never, no app copy is started for a fork"
 	case schema.ForkAlways:
-		return "always, which lets a stranger's code run with this environment's credentials"
+		return "always, which lets a stranger's code run with this app copy's credentials"
 	default:
 		return "only when a maintainer adds the antifailure:allow label"
 	}

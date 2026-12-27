@@ -510,13 +510,13 @@ func (p *Provider) loadSource(ctx context.Context, src *sourceConn, candidate st
 			return skips, fmt.Errorf("datastore.mysql: creating %s in the golden candidate: %w",
 				t.name, err)
 		}
-		p.progress(fmt.Sprintf("copying %s (about %d rows) into the golden candidate", t.name, t.rows))
+		p.progress(fmt.Sprintf("copying %s (about %d rows) into the new database copy", t.name, t.rows))
 		if _, err := copyRows(ctx, tx, rows, t); err != nil {
 			return skips, err
 		}
 	}
 	for _, s := range skips {
-		p.progress(fmt.Sprintf("the golden does not hold %s: %s", s.Name, s.Reason))
+		p.progress(fmt.Sprintf("the database copy does not hold %s: %s", s.Name, s.Reason))
 	}
 	return skips, nil
 }

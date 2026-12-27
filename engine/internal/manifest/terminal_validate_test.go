@@ -158,7 +158,7 @@ terminal_workflows:
     expect: ['"Order confirmed"']
 `)
 	msg := messages(problems(t, err))
-	require.Contains(t, msg, `Two workflows are both named "checkout"`)
+	require.Contains(t, msg, `Two tasks are both named "checkout"`)
 	require.Contains(t, msg, "terminal_workflows[0].name")
 }
 
@@ -174,7 +174,7 @@ func TestParse_RefusesTwoTerminalWorkflowsWithOneName(t *testing.T) {
     command: ./bin/deploy
     expect: ['"Refused"']
 `)
-	require.Contains(t, messages(problems(t, err)), `Two workflows are both named "deploy"`)
+	require.Contains(t, messages(problems(t, err)), `Two tasks are both named "deploy"`)
 }
 
 // The same floor the browser workflows have. The description is what a reader
@@ -259,7 +259,7 @@ func TestExplain_NamesTheTerminalWorkflowsAndHowTheyAreDriven(t *testing.T) {
     expect: ['"3 migrations applied"']
 `)
 	out := strings.Join(strings.Fields(manifest.Explain(m, 0)), " ")
-	require.Contains(t, out, "Terminal workflows")
+	require.Contains(t, out, "Terminal tasks")
 	require.Contains(t, out, "deploy-plan")
 	require.Contains(t, out, "./bin/deploy")
 	require.Contains(t, out, "on a 30 by 100 screen")

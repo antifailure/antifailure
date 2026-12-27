@@ -212,20 +212,20 @@ func (r *Result) judgeInvariants() {
 				Invariant: outcome,
 				Rule:      RuleInvariantUnevaluated,
 				Count:     invariantRowCount(c.After),
-				Title:     "An invariant could not be asked of this database",
-				Detail: fmt.Sprintf("invariant %s was not asked %s: %s. Whether the fault broke a rule this project "+
-					"states about its own data is not established.", c.Name, which, oneLine(why)),
-				Fix: "Check that the database answers a query after this fault and that the invariant's statement runs " +
-					"against it by hand. An invariant that could not be asked is not an invariant that held.",
+				Title:     "A data rule could not be checked on this database",
+				Detail: fmt.Sprintf("data rule %s was not checked %s: %s. So we do not know if the fault broke this "+
+					"rule about your data.", c.Name, which, oneLine(why)),
+				Fix: "Check that the database answers a query after this fault and that the data rule's statement runs " +
+					"against it by hand. A data rule that could not be checked has not held.",
 			})
 		case !c.Before.Held:
 			r.Unverified = append(r.Unverified, Problem{
 				Invariant: outcome,
 				Rule:      RuleInvariantAlreadyViolated,
-				Title:     "An invariant was already violated before the fault",
-				Detail: fmt.Sprintf("invariant %s did not hold BEFORE the fault, so nothing this run measured about it "+
-					"is attributable to the fault. After the recovery %s.", c.Name, invariantAfterSays(c.After)),
-				Fix: "Fix the data or the invariant and run the fault again. While it is violated before the fault goes " +
+				Title:     "A data rule was already broken before the fault",
+				Detail: fmt.Sprintf("data rule %s did not hold BEFORE the fault, so nothing this run measured about it "+
+					"can be blamed on the fault. After the recovery %s.", c.Name, invariantAfterSays(c.After)),
+				Fix: "Fix the data or the data rule and run the fault again. While it is broken before the fault goes " +
 					"in, this run cannot say whether the fault breaks it.",
 			})
 		case !c.After.Held:
@@ -233,9 +233,9 @@ func (r *Result) judgeInvariants() {
 				Invariant: outcome,
 				Rule:      RuleInvariantBroken,
 				Count:     invariantRowCount(c.After),
-				Title:     "An invariant held before the fault and does not hold after the recovery",
-				Detail: fmt.Sprintf("invariant %s returned no rows before the fault and %s after the recovery, "+
-					"so the fault broke a rule this project states about its own data.",
+				Title:     "A data rule held before the fault and does not hold after the recovery",
+				Detail: fmt.Sprintf("data rule %s returned no rows before the fault and %s after the recovery, "+
+					"so the fault broke a rule about your own data.",
 					c.Name, invariantRowsSay(c.After)),
 				Fix: "Keep this database. A rule that held before the crash and does not hold after it is a durability " +
 					"defect in what the application wrote, not a problem with the check.",

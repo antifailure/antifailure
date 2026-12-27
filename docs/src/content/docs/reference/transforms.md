@@ -62,7 +62,7 @@ Problems
   fail public.orders.status: the rule's transform string_fpe writes values the CHECK constraint orders_status_known (CHECK ((status = ANY (ARRAY['new'::text, 'paid'::text, 'shipped'::text])))) rejects (1 of 1 sampled values). Change the transform, or keep the column with preserve.
 
 This plan will not be run. A masking run that fails partway leaves a table
-neither real nor safe, with nothing to say which rows are which.
+neither real nor safe, and you cannot tell which rows are which.
 AF-MSK-010 Masking could not run: public.orders.status: the rule's transform
            string_fpe writes values the CHECK constraint orders_status_known
            (CHECK ((status = ANY (ARRAY['new'::text,
@@ -115,7 +115,7 @@ Problems
   fail public.users.email: name does not preserve uniqueness and this column has a unique constraint, so the update would fail partway through and leave the table half masked
 
 This plan will not be run. A masking run that fails partway leaves a table
-neither real nor safe, with nothing to say which rows are which.
+neither real nor safe, and you cannot tell which rows are which.
 AF-MSK-010 Masking could not run: public.users.email: name does not preserve
            uniqueness and this column has a unique constraint, so the update
            would fail partway through and leave the table half masked

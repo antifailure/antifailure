@@ -309,7 +309,7 @@ func Findings(r *Report, cfg *schema.UI, policy report.Policy) []report.Finding 
 		detail := f.Detail
 		if host := refusedJustBefore(r.Refused, f); host != "" {
 			detail = strings.Replace(detail, ", with nothing made to fail on purpose", "", 1) +
-				" This environment had just kept it from reaching " + words(host) + ", as the egress rules say."
+				" This app copy had just kept it from reaching " + words(host) + ", as the rules for outside calls say."
 			if handled(f) {
 				detail += " The answer says somebody else did not answer, which was so."
 				if level == report.LevelFail {
@@ -519,7 +519,7 @@ func summaryOf(r *Report, cfg *schema.UI) string {
 	}
 	if cfg != nil {
 		if _, known := Ignored(r.Findings, cfg.Ignore); len(known) > 0 {
-			s += fmt.Sprintf(" %d accepted by the manifest.", len(known))
+			s += fmt.Sprintf(" %d accepted by antifailure.yaml.", len(known))
 		}
 	}
 	return s

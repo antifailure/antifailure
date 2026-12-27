@@ -709,7 +709,7 @@ func GradeRolling(
 			switch {
 			case !ran:
 				w.Verdict = RollingUnverified
-				w.Detail = "this workflow failed and was not re-run against the schema " +
+				w.Detail = "this task failed and was not re-run against the schema " +
 					"that release was deployed against, so nothing here shows the " +
 					"migration is what changed"
 			case c.Verdict == "pass" || c.Verdict == "flaky":
@@ -728,7 +728,7 @@ func GradeRolling(
 			default:
 				w.Verdict = RollingUnverified
 				w.Control = c.Verdict
-				w.Detail = "this workflow does not pass on " + describeRelease(release) +
+				w.Detail = "this task does not pass on " + describeRelease(release) +
 					" against the schema it was deployed against either, so it says " +
 					"nothing about these migrations"
 			}
@@ -745,7 +745,7 @@ func GradeRolling(
 	case len(migrated) == 0:
 		r.Verdict = RollingBlocked
 		r.Gap = GapNoWorkflow
-		r.Reason = "no workflow ran against the previous release, so nothing was proved"
+		r.Reason = "no task ran against the previous release, so nothing was proved"
 	case counts[RollingFail] > 0:
 		r.Verdict = RollingFail
 	case counts[RollingPass] > 0:
@@ -761,7 +761,7 @@ func GradeRolling(
 	default:
 		r.Verdict = RollingBlocked
 		r.Gap = GapNoWorkflow
-		r.Reason = "every workflow was blocked before it could exercise the previous release"
+		r.Reason = "every task was blocked before it could use the previous release"
 	}
 	return r
 }
@@ -1015,7 +1015,7 @@ func (r *Rolling) Explain() string {
 			fmt.Fprintf(&b, "  pass        %s\n", w.Name)
 		case RollingFail:
 			fmt.Fprintf(&b, "  FAIL        %s\n", w.Name)
-			b.WriteString("              It passes against a branch of the same golden carrying\n" +
+			b.WriteString("              It passes against a branch of the same database copy carrying\n" +
 				"              the schema that release was deployed against, so this\n" +
 				"              branch's migrations are the difference.\n")
 			switch {
@@ -1026,7 +1026,7 @@ func (r *Rolling) Explain() string {
 			case len(r.Findings) > 0:
 				b.WriteString("              More than one thing this migration changed was reported\n" +
 					"              by the previous release, so which of them explains this\n" +
-					"              workflow is not established. They are listed below.\n")
+					"              task is not established. They are listed below.\n")
 			default:
 				b.WriteString("              The previous release printed no Postgres error naming\n" +
 					"              an object this migration changed, so which change it is has\n" +

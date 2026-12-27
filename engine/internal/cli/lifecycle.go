@@ -434,7 +434,7 @@ It ends with a table of how long each phase took.
 			if live && e.Out.Format == FormatJSON {
 				return fmt.Errorf(
 					"up: --hud draws a dashboard and --format json writes a document, " +
-						"and one stream cannot be both; drop one of them")
+						"and one output cannot be both. Use only one of them")
 			}
 			// The same gate af ci applies, at the other door. `af up` is
 			// what a dispatch runs and what somebody writing their own
@@ -468,13 +468,13 @@ It ends with a table of how long each phase took.
 			}
 
 			if m.ChecksOnly() {
-				return fmt.Errorf("this manifest has checks but no application service to start. Run af test to run the checks")
+				return fmt.Errorf("antifailure.yaml has checks but no app service to start. Run af test to run the checks")
 			}
 			var view *dashboard
 			if live {
 				view = attachDashboard(e, o)
 			} else {
-				e.Out.Subject("Bringing up "+o.EnvID(), "branch "+o.Branch())
+				e.Out.Subject("Starting "+o.EnvID(), "branch "+o.Branch())
 			}
 
 			var res *env.Result
@@ -531,12 +531,12 @@ It ends with a table of how long each phase took.
 			}
 			if res.Proxied {
 				e.Out.Printf("  %s\n", e.Out.Wrap(
-					"Every outbound request goes through the egress proxy, and anything the policy "+
-						"does not allow is refused with a decision you can read. Ask about one with "+
+					"All outside calls go through the gateway. It refuses anything your settings "+
+						"do not allow and records why. To ask about one, run "+
 						"'af net explain'.", 2))
 			}
 			renderPhases(e, res.Phases)
-			e.Out.Printf("  Tear it down with %s\n", e.Out.S(StyleBold, "af down"))
+			e.Out.Printf("  Remove it with %s\n", e.Out.S(StyleBold, "af down"))
 			return nil
 		},
 	}
@@ -587,13 +587,13 @@ func onlyServices(m *schema.Manifest, names []string) (*schema.Manifest, []strin
 			continue
 		}
 		if _, ok := byName[name]; !ok {
-			return nil, nil, fmt.Errorf("up: --only names %q, and the manifest has no service by that name; "+
-				"it has %s", name, strings.Join(all, ", "))
+			return nil, nil, fmt.Errorf("up: --only names %q, and antifailure.yaml has no service by that name. "+
+				"It has %s", name, strings.Join(all, ", "))
 		}
 		visit(name)
 	}
 	if len(want) == 0 {
-		return nil, nil, fmt.Errorf("up: --only was given no service names; the manifest has %s", strings.Join(all, ", "))
+		return nil, nil, fmt.Errorf("up: --only was given no service names. antifailure.yaml has %s", strings.Join(all, ", "))
 	}
 	for _, ds := range m.Datastores {
 		if ds.Rebuild != nil && ds.Rebuild.Service != "" {
@@ -663,7 +663,7 @@ func reportStanding(ctx context.Context, e *Env, o *env.Orchestrator) {
 		e.Out.Printf("  %d %s still up.\n", total, noun)
 	}
 	e.Out.Printf("  %s\n", e.Out.Wrap(
-		"That is on purpose: a failed run leaves the environment standing so you can look "+
+		"That is on purpose. A failed run leaves the app copy up so you can look "+
 			"at it, and 'af logs' reads from it. Remove it with 'af down'.", 2))
 }
 
@@ -875,7 +875,7 @@ left and exits 10. Run it again to retry.
 			if err != nil {
 				return err
 			}
-			e.Out.Subject("Tearing down "+o.EnvID(), "branch "+o.Branch())
+			e.Out.Subject("Removing "+o.EnvID(), "branch "+o.Branch())
 			td, downErr := o.Down(cmd.Context())
 			if downErr != nil {
 				return downErr
@@ -961,12 +961,12 @@ func newStatusCommand(e *Env) *cobra.Command {
 				}
 				e.Out.Printf("  No service is running, but %d %s still up from a run that did not finish.\n", left, noun)
 				e.Out.Printf("  %s\n", e.Out.Wrap(
-					"A failed af up leaves what it made standing so it can be looked at. "+
-						"Remove it with 'af down', or bring the rest up with 'af up'.", 2))
+					"A failed af up leaves what it made so you can look at it. "+
+						"Remove it with 'af down', or start the rest with 'af up'.", 2))
 				return nil
 			}
 			if len(res.Services) == 0 {
-				e.Out.Empty("Nothing is running for this branch.", "Bring it up with", "af up")
+				e.Out.Empty("Nothing is running for this branch.", "Start it with", "af up")
 				return nil
 			}
 			renderServices(e, res.Services)

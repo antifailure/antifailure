@@ -512,7 +512,7 @@ workflows:
     description: Create an account and confirm the welcome email arrives.
     persona: ghost
 `
-	require.Contains(t, messages(problems(t, mustFail(t, body))), "not a declared persona")
+	require.Contains(t, messages(problems(t, mustFail(t, body))), "not a declared test user")
 }
 
 func TestParse_RejectsAWorkflowWithNoPersonaAtAll(t *testing.T) {
@@ -522,7 +522,7 @@ workflows:
   - name: sign-up
     description: Create an account and confirm the welcome email arrives.
 `
-	require.Contains(t, messages(problems(t, mustFail(t, body))), "names no persona")
+	require.Contains(t, messages(problems(t, mustFail(t, body))), "names no test user")
 }
 
 func TestParse_RejectsATooShortWorkflowDescription(t *testing.T) {
@@ -894,7 +894,7 @@ chaos:
 		// The diversity block, when enabled, is part of what the environment
 		// will be, so the page that explains the effective configuration says
 		// how many personality varied agents run and which personalities.
-		"Diversity", "3 per workflow", "aggressive_diversity mix", "high variance",
+		"Diversity", "3 per task", "aggressive_diversity mix", "high variance",
 		"skeptic, explorer",
 		// The chaos block, when enabled, is the one part of the effective
 		// configuration that says something will be BROKEN, so a reader has
@@ -1191,7 +1191,7 @@ workflows:
     description: Sign in to the portal, then to the console, and open the plan page.
     personas: [operator, onwer]
 `)))
-	require.Contains(t, msg, `signs in as "onwer", which is not a declared persona`)
+	require.Contains(t, msg, `signs in as "onwer", which is not a declared test user`)
 }
 
 func TestParse_RejectsAWorkflowSigningInAsThePersonaTwice(t *testing.T) {

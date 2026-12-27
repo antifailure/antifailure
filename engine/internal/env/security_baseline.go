@@ -166,7 +166,7 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 		td, downErr := baseline.Down(c)
 		if len(leftBehind(td, downErr)) == 0 {
 			result.TornDown = true
-			o.progress("the side-effect base twin is torn down, " +
+			o.progress("the side-effect app copy of the old version is torn down, " +
 				plural(td.Removed, "resource", "resources") + " removed")
 		}
 	}()

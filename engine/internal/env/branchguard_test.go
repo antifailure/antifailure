@@ -36,8 +36,8 @@ import (
 // config directory are all real files under a temp HOME.
 
 const (
-	guardLeftoverLine = "A leftover database for this environment was found and reset."
-	guardKeepLine     = "Kept the existing database (the environment is already up). For a clean one run af up --fresh, or af down first."
+	guardLeftoverLine = "A leftover database for this app copy was found and reset."
+	guardKeepLine     = "Kept the existing database (the app copy is already up). For a clean one run af up --fresh, or af down first."
 	guardAnotherLine  = "The database left by another machine had passed its expiry, so it was reset."
 )
 
@@ -2387,10 +2387,10 @@ func TestRenewIsANoOpForAProviderWithoutTheInterface(t *testing.T) {
 
 const (
 	earlierRunLine  = "A database left by an earlier run of this workflow was found and reset."
-	supersededHint  = "Another job of this workflow run is using this environment's database. These jobs have to run one at a time for now: set max-parallel: 1 on the matrix, or put them in a concurrency group."
-	supersededQuiet = "The database of this environment now belongs to another run or job of this workflow, so it was left alone."
-	olderRunQuiet   = "The database of this environment belongs to an earlier run of this workflow, which may still be using it, so it was left alone."
-	notOursQuiet    = "The database of this environment was not made by this job, so it was left alone."
+	supersededHint  = "Another job of this workflow run is using this app copy's database. These jobs have to run one at a time for now: set max-parallel: 1 on the matrix, or put them in a concurrency group."
+	supersededQuiet = "The database of this app copy now belongs to another run or job of this workflow, so it was left alone."
+	olderRunQuiet   = "The database of this app copy belongs to an earlier run of this workflow, which may still be using it, so it was left alone."
+	notOursQuiet    = "The database of this app copy was not made by this job, so it was left alone."
 )
 
 // ghRunEnv is the environment of one job of one run of a GitHub Actions workflow.

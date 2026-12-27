@@ -110,21 +110,21 @@ func emptyLogs(out *Output, service string, res *env.Result, statusErr error) {
 	if statusErr != nil {
 		// No remedy. Which one is right depends on the answer that could not
 		// be read.
-		out.Empty(fmt.Sprintf("Nothing was returned, and whether the environment is "+
+		out.Empty(fmt.Sprintf("Nothing was returned, and whether the app copy is "+
 			"running could not be checked: %v", statusErr), "", "")
 		return
 	}
 	if res == nil || len(res.Services) == 0 {
 		out.Empty("Nothing is running for this branch, so nothing has been written.",
-			"Bring it up with", "af up")
+			"Start it with", "af up")
 		return
 	}
 	if service == "" {
-		out.Empty("The environment is running and none of its services has written anything yet.", "", "")
+		out.Empty("The app copy is running and none of its services has written anything yet.", "", "")
 		return
 	}
 	if service == local.ProxyAlias {
-		out.Empty("The environment is running and its egress sidecar has written nothing yet.", "", "")
+		out.Empty("The app copy is running and its gateway has written nothing yet.", "", "")
 		return
 	}
 	running := make([]string, 0, len(res.Services))
@@ -148,6 +148,6 @@ func emptyLogs(out *Output, service string, res *env.Result, statusErr error) {
 	// and absent from a running environment. A service the environment
 	// provides as a datastore is one way to get here. af up is not offered,
 	// because nothing says it would start it.
-	out.Empty(fmt.Sprintf("The environment is running, but nothing called %s is running in it, "+
+	out.Empty(fmt.Sprintf("The app copy is running, but nothing called %s is running in it, "+
 		"so it has no output. What is running: %s.", service, strings.Join(running, ", ")), "", "")
 }

@@ -244,7 +244,7 @@ func TestAnalyze_NamesOutboundHostsAndWhatTheFirewallWouldDo(t *testing.T) {
 	assert.Equal(t, 6, stripe.Line, "the line number is the one in the new file, so a reviewer can open it")
 
 	slack := byHost["hooks.slack.com"]
-	assert.Contains(t, slack.Evidence, "no egress rule matches")
+	assert.Contains(t, slack.Evidence, "no rule for outside calls matches")
 	assert.Contains(t, slack.Evidence, "block")
 }
 
@@ -376,7 +376,7 @@ func TestAnalyze_ReportsAGapWhenTheManifestCannotRunASelectedCheck(t *testing.T)
 	}
 	require.Contains(t, gaps, change.CheckInvariants)
 	require.Contains(t, gaps, change.CheckWorkflows)
-	assert.Contains(t, gaps[change.CheckInvariants], "declares no invariants")
+	assert.Contains(t, gaps[change.CheckInvariants], "lists no data rules")
 	assert.Contains(t, p.Markdown(), "Selected and unavailable")
 }
 

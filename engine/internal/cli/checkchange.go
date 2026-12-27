@@ -658,11 +658,11 @@ func runPhases(
 	if !wasUp || whole || opts.fresh || pgurl {
 		switch {
 		case opts.throwaway:
-			e.Out.Section("Bringing up " + o.EnvID())
+			e.Out.Section("Starting " + o.EnvID())
 		case wasUp:
-			e.Out.Section("Using the copy that is up, with the code as it is now")
+			e.Out.Section("Using the app copy that is up, with the code as it is now")
 		default:
-			e.Out.Section("No copy is up, so starting one")
+			e.Out.Section("No app copy is up, so starting one")
 		}
 		var up *env.Result
 		upErr := rec.Run("up", func() error {
@@ -715,8 +715,8 @@ func runPhases(
 		is, err := o.RunningCopy(ctx)
 		if err = errors.Join(wasErr, err); err != nil {
 			run.Golden = ""
-			run.Notes = append(run.Notes, "what the running copy was made from could not be read, so its log is read whole, "+
-				"with what earlier runs did: "+clean(err.Error()))
+			run.Notes = append(run.Notes, "could not read what the running app copy was made from, so its whole log is read, "+
+				"including what earlier runs did: "+clean(err.Error()))
 		} else {
 			run.Golden, run.EmptySource = is.Golden, is.EmptySource
 			log.began = touchedAt
@@ -770,7 +770,7 @@ func runPhases(
 	// observe those writes instead of blessing earlier data.
 	if run.Exploration != nil {
 		_ = rec.Run("explore", func() error {
-			e.Out.Section("Exploring configured goals")
+			e.Out.Section("Exploring your goals")
 			exploreConfigured(ctx, o, env.ExploreOptions{RunnerPath: opts.runner}, run.Exploration)
 			return nil
 		})
@@ -783,7 +783,7 @@ func runPhases(
 	// when no fixtures are declared, which is every manifest that has not opted in.
 	if plan.App && whole && env.HasAccessProbes(m) {
 		_ = rec.Run("access-probes", func() error {
-			e.Out.Section("Probing declared access objects")
+			e.Out.Section("Checking who can open which records")
 			accessProbeConfigured(ctx, o, env.AccessProbeOptions{RunnerPath: opts.runner}, clean, run)
 			return nil
 		})
@@ -795,7 +795,7 @@ func runPhases(
 	}
 
 	if plan.App {
-		e.Out.Section("Running workflows")
+		e.Out.Section("Running tasks")
 	}
 	// The concurrent load starts before the agents and is joined after them. Its
 	// thresholds are read here and handed over by value, so the goroutine reads
@@ -1003,9 +1003,9 @@ func (l loadOutcome) redacted(clean func(string) string) loadOutcome {
 func unreadEgress(why string, gate report.Policy) report.Finding {
 	return report.Finding{
 		Rule: "egress_evidence_unverified", Level: gate.EgressSurprise,
-		Title:  "Egress evidence could not be inspected",
+		Title:  "Could not read the record of outside calls",
 		Detail: why,
-		Fix:    "Restore the sidecar decision log and rerun the check.",
+		Fix:    "Restore the gateway's log of outside calls and run the check again.",
 	}
 }
 

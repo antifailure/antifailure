@@ -135,7 +135,7 @@ func TestEnvPrune_BareRunListsThePlanAndRemovesNothing(t *testing.T) {
 	// The cutoff is visible even though nobody typed it.
 	require.Contains(t, text, "Older than 24h on this machine")
 	// It says that it stopped, and how to go on.
-	require.Contains(t, text, "2 environments would be removed, 3 resources. Nothing has been removed.")
+	require.Contains(t, text, "2 app copies would be removed, 3 resources. Nothing has been removed.")
 	require.Contains(t, text, "af env prune --older-than 24h --yes")
 	require.NotContains(t, text, "removed af-", "a bare run reported a removal")
 }
@@ -158,7 +158,7 @@ func TestEnvPrune_YesRemovesExactlyWhatWasListed(t *testing.T) {
 	text := buf.String()
 	require.Contains(t, text, "removed af-fidelity-main-6d7ab1 (2 resources)")
 	require.Contains(t, text, "removed lane6sealed (1 resources)")
-	require.Contains(t, text, "2 environments removed, 3 resources.")
+	require.Contains(t, text, "2 app copies removed, 3 resources.")
 	require.NotContains(t, text, "would be removed")
 }
 
@@ -174,7 +174,7 @@ func TestEnvPrune_OlderThanIsHonouredAndShown(t *testing.T) {
 		text := buf.String()
 		require.Contains(t, text, "af-fresh-branch-1a2b3c", "a zero cutoff left the fresh environment out of the plan")
 		require.Contains(t, text, "Older than 0s on this machine")
-		require.Contains(t, text, "3 environments would be removed, 6 resources.")
+		require.Contains(t, text, "3 app copies would be removed, 6 resources.")
 		require.Contains(t, text, "af env prune --older-than 0s --yes")
 	})
 
@@ -345,7 +345,7 @@ func TestEnvReap_BareRunPlansAndRemovesNothing(t *testing.T) {
 	require.Contains(t, text, "afclog12lvdva")
 	require.Contains(t, text, "probe")
 	require.Contains(t, text, "would-remove")
-	require.Contains(t, text, "2 environments would be removed. Nothing has been removed.")
+	require.Contains(t, text, "2 app copies would be removed. Nothing has been removed.")
 	require.Contains(t, text, "af env reap --yes")
 	require.NotContains(t, text, "--dry-run")
 }
@@ -358,7 +358,7 @@ func TestEnvReap_YesSweepsForReal(t *testing.T) {
 
 	require.NoError(t, runReap(context.Background(), e, machine.sweep, true))
 	require.Equal(t, []bool{false}, machine.askedDryRun, "--yes did not ask for a real sweep")
-	require.Contains(t, buf.String(), "2 of 4 environments removed, 5 resources.")
+	require.Contains(t, buf.String(), "2 of 4 app copies removed, 5 resources.")
 }
 
 func TestEnvReap_JSONPlanSaysDryRunAndWouldRemove(t *testing.T) {

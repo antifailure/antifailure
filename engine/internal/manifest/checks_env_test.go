@@ -109,7 +109,7 @@ func TestChecks_AnImageStandsAlone(t *testing.T) {
 	for body, want := range map[string]string{
 		service + check + "    service: web\n":    "both an image and a service",
 		service + check + "    env: [FOO_FLAG]\n": "asks for environment variables",
-		check: "the manifest has no service",
+		check: "antifailure.yaml has no service",
 	} {
 		_, err := parse(t, "version: 1\nname: shop\n"+body)
 		require.True(t, hasProblem(problems(t, err), "checks[0].image", want), want)

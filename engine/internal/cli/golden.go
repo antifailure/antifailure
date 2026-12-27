@@ -68,7 +68,7 @@ type RefreshJSON struct {
 func newGoldenCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "golden",
-		Short: "Manage the safe copies of your production database",
+		Short: "Manage the copies of your production database",
 		Long: strings.TrimSpace(`
 A safe database copy is a copy of your production database with personal details
 replaced. Each app copy gets its own database, branched from a safe database
@@ -102,7 +102,7 @@ func newGoldenRefreshCommand(env *Env) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			env.Out.Section("Refreshing the golden")
+			env.Out.Section("Refreshing the database copy")
 			res, refreshErr := o.RefreshGolden(cmd.Context())
 
 			if env.Out.Format == FormatJSON && res != nil {
@@ -141,7 +141,7 @@ func newGoldenRefreshCommand(env *Env) *cobra.Command {
 
 			env.Out.Println("")
 			env.Out.Status(SymbolOK, res.Version,
-				fmt.Sprintf("%d rows across %d tables masked in %s",
+				fmt.Sprintf("replaced personal details in %d rows across %d tables in %s",
 					res.Rows, res.Tables, res.Duration.Round(time.Second)))
 			env.Out.Printf("  Verified %d columns across %d tables, %d rows sampled.\n",
 				res.Report.Columns, res.Report.Tables, res.Report.RowsSampled)
@@ -199,7 +199,7 @@ func newGoldenListCommand(env *Env) *cobra.Command {
 				return env.Out.JSON(docs)
 			}
 			if len(goldens) == 0 {
-				env.Out.Empty("No safe database copy yet. It is what the database of every app copy is made from.",
+				env.Out.Empty("No safe database copy yet. Every app copy makes its database from one.",
 					"Make one with", "af golden refresh")
 				return nil
 			}
@@ -254,8 +254,8 @@ func newGoldenListCommand(env *Env) *cobra.Command {
 				Col("VERSION"), Col("STATE"), Num("NO RULE"), Col("CREATED"), Num("SIZE"),
 				Flex("RULES"), Flex("FOR"),
 			}, rows)
-			env.Out.Note(StyleDim, "NO RULE is the number of columns copied unchanged with no "+
-				"masking rule, from the golden's own attestation.")
+			env.Out.Note(StyleDim, "NO RULE is the number of columns copied unchanged, with no "+
+				"rule to replace them. It comes from the copy's own scan report.")
 
 			// What this project publishes, and when it refreshes next. Both
 			// are configuration that used to be invisible: a store nobody can
@@ -408,9 +408,9 @@ func newGoldenGCCommand(env *Env) *cobra.Command {
 	var withEnvironments bool
 	cmd := &cobra.Command{
 		Use:   "gc",
-		Short: "Remove old safe database copies. Lists them unless you add --yes",
+		Short: "Remove old database copies. Lists them unless you add --yes",
 		Long: strings.TrimSpace(`
-Lists which safe database copies would be removed and which would stay. Without
+Lists which database copies would be removed and which would stay. Without
 --yes it removes nothing. Every branch of this project on this machine shares
 these copies, so read the list first.
 
@@ -427,7 +427,7 @@ databases too. Their containers stay, so run 'af down' for them.
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// Usage error: --all and --keep are mutually exclusive
 			if all && cmd.Flags().Changed("keep") {
-				return &usageError{err: fmt.Errorf("af golden gc: --all removes every golden, so --keep has nothing to count; drop one of them")}
+				return &usageError{err: fmt.Errorf("af golden gc: --all removes every database copy, so --keep has nothing to count. Use only one of them")}
 			}
 			// Usage error: --with-environments only applies with --all
 			if withEnvironments && !all {
@@ -491,9 +491,9 @@ databases too. Their containers stay, so run 'af down' for them.
 		},
 	}
 	cmd.Flags().IntVar(&keep, "keep", 0,
-		"How many of the newest safe database copies to keep, overriding database.golden.retain")
+		"How many of the newest database copies to keep, overriding database.golden.retain")
 	cmd.Flags().BoolVar(&all, "all", false,
-		"Remove every safe database copy of this project, including the newest verified one. Without --yes it lists them and removes nothing")
+		"Remove every database copy of this project, including the newest verified one. Without --yes it lists them and removes nothing")
 	cmd.Flags().BoolVar(&withEnvironments, "with-environments", false,
 		"With --all, also delete the database of every app copy that uses one. The containers stay, so run af down for them")
 	cmd.Flags().StringVar(&branch, "branch", "", "Git branch to use (default: the current branch)")
@@ -538,7 +538,7 @@ func runGoldenGC(
 		// Print in-use block before returning error
 		if env.Out.Format != FormatJSON {
 			for _, iu := range sweep.inUse {
-				env.Out.Printf("  in use: %s is the source of %d environment(s): %s\n",
+				env.Out.Printf("  in use: %s is used by app copies (%d): %s\n",
 					iu.Version, len(iu.Environments), strings.Join(iu.Environments, ", "))
 			}
 		}
@@ -571,7 +571,7 @@ func runGoldenGC(
 		}
 		removedEnvs, err := sweep.destroyEnvs(ctx, uniqueEnvIDs)
 		if env.Out.Format != FormatJSON && removedEnvs > 0 {
-			env.Out.Printf("Removed %d environment database(s) first.\n", removedEnvs)
+			env.Out.Printf("Removed %d app copy database(s) first.\n", removedEnvs)
 		}
 		if err != nil {
 			return err
@@ -618,11 +618,11 @@ func runGoldenGC(
 	} else if remove {
 		if sweep.all {
 			if doc.Removed > 0 && len(doc.Refused) == 0 {
-				env.Out.Printf("Removed %d goldens. This project has no golden now; the next af golden refresh makes one.\n", doc.Removed)
+				env.Out.Printf("Removed %d database copies. This project has none now. The next af golden refresh makes one.\n", doc.Removed)
 			} else if doc.Removed > 0 && len(doc.Refused) > 0 {
-				env.Out.Printf("Removed %d goldens, %d refused.\n", doc.Removed, len(doc.Refused))
+				env.Out.Printf("Removed %d database copies. %d could not be removed.\n", doc.Removed, len(doc.Refused))
 			} else {
-				env.Out.Printf("Removed 0 goldens, keeping 0 from --all.\n")
+				env.Out.Printf("Removed 0 database copies, keeping 0 from --all.\n")
 			}
 		} else {
 			env.Out.Printf("Removed %d, kept %d, keeping %d from %s.\n",
@@ -630,7 +630,7 @@ func runGoldenGC(
 		}
 	} else {
 		if sweep.all {
-			env.Out.Printf("Would remove %d goldens (all of them). Nothing has been removed.\n", len(doc.WouldRemove))
+			env.Out.Printf("Would remove %d database copies (all of them). Nothing has been removed.\n", len(doc.WouldRemove))
 		} else {
 			env.Out.Printf("Would remove %d, keeping %d from %s. Nothing has been removed.\n",
 				len(doc.WouldRemove), sweep.keep, sweep.source)
@@ -644,12 +644,12 @@ func runGoldenGC(
 		// Print in-use block if there are any
 		if len(sweep.inUse) > 0 {
 			for _, iu := range sweep.inUse {
-				env.Out.Printf("  in use: %s is the source of %d environment(s): %s\n",
+				env.Out.Printf("  in use: %s is used by app copies (%d): %s\n",
 					iu.Version, len(iu.Environments), strings.Join(iu.Environments, ", "))
 			}
 			// When --all and there are in-use goldens, add the sentence about removing databases first
 			if sweep.all {
-				env.Out.Println("This removes the databases of the environments listed above first.")
+				env.Out.Println("This removes the databases of the app copies listed above first.")
 			}
 		}
 		for _, d := range sweep.decisions {
@@ -699,7 +699,7 @@ cannot be used.
 			if len(args) == 1 {
 				want = args[0]
 			}
-			env.Out.Section("Pulling a published golden")
+			env.Out.Section("Downloading a published database copy")
 			res, pullErr := o.PullGolden(cmd.Context(), want)
 
 			if env.Out.Format == FormatJSON {
@@ -723,7 +723,7 @@ cannot be used.
 			}
 			env.Out.Println("")
 			env.Out.Status(env.Out.S(StyleGood, SymbolOK), res.Version,
-				fmt.Sprintf("restored %s from the store and verified it here", res.From))
+				fmt.Sprintf("downloaded %s from the shared store and scanned it on this machine", res.From))
 			env.Out.Printf("  Verified %d columns across %d tables, %d rows sampled.\n",
 				res.Report.Columns, res.Report.Tables, res.Report.RowsSampled)
 			printVerifyCoverage(env, res.Report)

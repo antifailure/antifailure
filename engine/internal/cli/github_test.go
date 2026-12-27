@@ -78,7 +78,7 @@ func TestInit_WritesTheWorkflowWhenTheRemoteIsGitHub(t *testing.T) {
 	require.Zero(t, text.code, text.stderr)
 	written := text.stdout[strings.Index(text.stdout, "Written"):]
 	require.Contains(t, written, "antifailure.yaml")
-	require.Contains(t, prose(written), "already the workflow af init writes",
+	require.Contains(t, prose(written), "already the Actions file af init writes",
 		"a second run has to say the file was already there rather than claim to have written it")
 }
 
@@ -114,7 +114,7 @@ func TestInit_LeavesADifferentWorkflowAlone(t *testing.T) {
 	body, err := os.ReadFile(wf)
 	require.NoError(t, err)
 	require.Equal(t, "name: mine\non: push\n", string(body), "the edited workflow was replaced")
-	require.Contains(t, prose(got.stdout), "differs from the workflow af init writes")
+	require.Contains(t, prose(got.stdout), "differs from the Actions file af init writes")
 	require.Contains(t, prose(got.stdout), "af github init --force")
 }
 

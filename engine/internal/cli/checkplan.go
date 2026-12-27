@@ -75,7 +75,7 @@ func planOnly(m *schema.Manifest, only []string) (checkPlan, error) {
 		case !known[name]:
 			// Refused before a copy is started, which takes minutes.
 			return p, &usageError{err: fmt.Errorf(
-				"af test: antifailure.yaml has no workflow or check named %q", name)}
+				"af test: antifailure.yaml has no task or check named %q", name)}
 		}
 	}
 	return p, nil
@@ -124,14 +124,14 @@ func planForChange(m *schema.Manifest, root fs.FS, profile *change.Profile) chec
 			cfg.Enabled, "af test reads that only with a migration")
 	}
 	if migrates {
-		skip("the migration rehearsal", !rehearses, "insights turns it off in antifailure.yaml")
+		skip("the migration test", !rehearses, "insights turns it off in antifailure.yaml")
 	} else {
-		skip("the migration rehearsal", rehearses, "this change has no migration")
+		skip("the migration test", rehearses, "this change has no migration")
 	}
 
 	p.Masking = calls(change.CheckMasking)
 	if !p.Masking {
-		skip("the masking scan", report.Configure(m.Policy).Masking != report.LevelIgnore,
+		skip("the personal data scan", report.Configure(m.Policy).Masking != report.LevelIgnore,
 			"this change does not touch the masking rules")
 	}
 	p.NewDatabase = all || touched[change.SurfaceMasking]
@@ -144,7 +144,7 @@ func planForChange(m *schema.Manifest, root fs.FS, profile *change.Profile) chec
 	declared := m.Chaos != nil && m.Chaos.Enabled
 	p.Faults = declared && (all || reachesServices(touched))
 	if !p.Faults {
-		skip("the declared faults", declared, "this change touches no service")
+		skip("the faults you listed", declared, "this change touches no service")
 	}
 	return p
 }

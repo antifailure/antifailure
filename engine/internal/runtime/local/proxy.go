@@ -187,7 +187,7 @@ func (r *Runtime) startProxy(
 		rules = len(egress.Rules)
 	}
 	progress(fmt.Sprintf(
-		"egress proxy ready with %d %s, everything else takes the default",
+		"gateway ready with %d %s, everything else takes the default",
 		rules, plural(rules, "rule", "rules")))
 	return selfIP, nil
 }

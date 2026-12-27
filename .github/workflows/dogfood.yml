@@ -646,7 +646,7 @@ jobs:
         # fail anything. Two of them had said it on every pull request.
         if: always() && steps.check.outcome != 'skipped'
         run: |
-          if grep -E 'could not read the change|access probe could not run|authz security family could not' dogfood-report.md; then
+          if grep -E 'could not read the change|access check could not run|authz security checks could not' dogfood-report.md; then
             echo "::error::the run finished without a check it is supposed to make"
             exit 1
           fi

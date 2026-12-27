@@ -281,10 +281,10 @@ func storeDataComponent(ds schema.Datastore, s Store) Component {
 		// makes one.
 		c.State = Substituted
 		c.Detail = describeStore(s) +
-			", and the store declares no source, so this is production's shape with none of its rows"
+			", and the store lists no source, so this is production's shape with none of its rows"
 	default:
 		c.State = Reproduced
-		c.Detail = describeStore(s) + ", branched from " + orUnknown(s.Golden)
+		c.Detail = describeStore(s) + ", made from database copy " + orUnknown(s.Golden)
 	}
 	return withoutAVolumeProfile(c, ds)
 }
@@ -419,14 +419,14 @@ func declaredComponent(ds schema.Datastore, st Stance, asked bool) Component {
 	switch {
 	case !asked:
 		c.State = Unmeasured
-		c.Detail = declaredReason(ds, "nothing here asked what this environment did about it")
+		c.Detail = declaredReason(ds, "nothing here asked what this app copy did about it")
 	case st.RunningReason != "":
 		c.State = Unmeasured
 		c.Detail = declaredReason(ds, st.RunningReason)
 	case !st.Running:
 		c.State = Absent
-		c.Detail = declaredReason(ds, "no service of that name is running in this environment, "+
-			"so the environment does not hold the store the manifest declared")
+		c.Detail = declaredReason(ds, "no service of that name is running in this app copy, "+
+			"so the app copy does not hold the store that antifailure.yaml lists")
 	case ds.Stance == schema.StanceEmpty:
 		// The one stance with no job. Starting the store IS the stance, so
 		// the store running is the whole of the observation and there is
@@ -458,12 +458,12 @@ func ranDetail(ds schema.Datastore) string {
 			groups += len(t.ConsumerGroups)
 		}
 		return fmt.Sprintf(
-			"this environment's run created %s and %s in it, with no messages, and a create "+
-				"that failed would have failed the environment",
+			"this app copy's run created %s and %s in it, with no messages, and a create "+
+				"that failed would have failed the app copy",
 			plural(int64(len(ds.Topics)), "topic", "topics"),
 			plural(int64(groups), "consumer group", "consumer groups"))
 	case schema.StanceDerived:
-		out := "this environment's run rebuilt it"
+		out := "this app copy's run rebuilt it"
 		if ds.From != "" {
 			out += " from " + ds.From
 		}
@@ -473,7 +473,7 @@ func ranDetail(ds schema.Datastore) string {
 		return out + ", so what it holds was built from this branch rather than copied from " +
 			"production and left stale against it"
 	default:
-		return "this environment's run applied the stance"
+		return "this app copy's run applied the stance"
 	}
 }
 
@@ -486,7 +486,7 @@ func orUnknownRun(reason string) string {
 	if reason != "" {
 		return reason
 	}
-	return "nothing here says whether this environment's own run did what the stance asks"
+	return "nothing here says whether this app copy's own run did what the stance asks"
 }
 
 // article is "a " or "an " for an engine name.
@@ -515,8 +515,8 @@ func article(engine string) string {
 // its rows; this store has none of those, and naming each is what tells
 // somebody which four things would have to appear before this line changes.
 const goldenGap = "nothing here built one: no golden, no attestation, no tables and no rows. " +
-	"af golden refresh makes a golden of this store and af up branches it, and " +
-	"this environment holds neither"
+	"af golden refresh makes a database copy of this store and af up branches it, and " +
+	"this app copy holds neither"
 
 // declaredReason says what the manifest chose for a store and what this
 // environment then did about it, which are two different sentences and both
@@ -565,7 +565,7 @@ func datastoreReason(engine, image string) string {
 	// true when this file was written and stopped being true the moment a
 	// second store could hold a golden: what is missing here is the
 	// declaration, and the reader can add one.
-	return what + " that nothing in the manifest's datastores list names, so nobody chose a " +
+	return what + " that nothing in the datastores list in antifailure.yaml names, so nobody chose a " +
 		"stance for it, nothing here copied anything into it, and nothing here can say " +
 		"whether it holds production's data or came up empty"
 }

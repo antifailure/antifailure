@@ -65,7 +65,7 @@ func TestChecks_EachRuleRefusesItsOwnField(t *testing.T) {
     description: the unit suite passes on the change
     command: go
 ` + "terminal_workflows:\n  - name: sign-in\n    description: type the sign in command\n    command: cat\n    expect: [ok]\n",
-			path: "checks[0].name", message: "has the same name as a workflow",
+			path: "checks[0].name", message: "has the same name as a task",
 		},
 		{
 			name: "a command line instead of a program",
@@ -218,7 +218,7 @@ func TestChecks_TheNameSpaceIsSharedWithWorkflows(t *testing.T) {
 		"checks:\n" + validCheck
 	_, err := parse(t, body)
 	ps := problems(t, err)
-	require.True(t, hasProblem(ps, "checks[0].name", "same name as a workflow"), messages(ps))
+	require.True(t, hasProblem(ps, "checks[0].name", "same name as a task"), messages(ps))
 }
 
 func TestChecks_TheListIsCapped(t *testing.T) {

@@ -410,13 +410,13 @@ func optionalSecrets(m *schema.Manifest) []string {
 func secretPurpose(name string, m *schema.Manifest) string {
 	switch {
 	case name == "ANTHROPIC_API_KEY":
-		return "lets the agents drive the workflows; without it the workflows are reported unverified"
+		return "lets the agents run the tasks. Without it the tasks are reported unverified"
 	case name == "AF_MASKING_KEY":
-		return "keeps masked values stable between goldens; without it each refresh masks afresh"
+		return "keeps the fake values the same between database copies. Without it each refresh makes new ones"
 	case name == "STRIPE_TEST_SECRET_KEY":
 		return "the test mode key the sandbox rule sends instead of the live one"
 	case m != nil && m.Database != nil && name == m.Database.SourceURLEnv:
-		return "the read only connection string the golden is masked from; without it the database starts empty"
+		return "the read only connection string the database copy is made from. Without it the database starts empty"
 	}
 	return ""
 }

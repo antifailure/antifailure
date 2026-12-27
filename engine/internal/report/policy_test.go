@@ -68,7 +68,7 @@ func TestVerdict_AWarningWithNoWorkflowsSaysSo(t *testing.T) {
 	r := run()
 	r.Findings = []report.Finding{warning("migration_lock")}
 	require.Equal(t, report.VerdictWarn, r.Verdict())
-	require.Contains(t, r.Headline(), "No workflows ran")
+	require.Contains(t, r.Headline(), "No tasks ran")
 }
 
 func TestMarkdown_FindingsAreWorstFirstAndKeepTheirOrderWithin(t *testing.T) {

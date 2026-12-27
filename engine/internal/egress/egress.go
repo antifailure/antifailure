@@ -170,9 +170,9 @@ func Finding(e *report.Egress, p report.Policy) *report.Finding {
 	return &report.Finding{
 		Rule: RuleSurprise, Level: p.EgressSurprise,
 		Count: len(e.Surprises), Where: strings.Join(e.Surprises, ", "),
-		Title: fmt.Sprintf("The environment tried to reach %s nothing in the manifest mentions.",
+		Title: fmt.Sprintf("The app copy tried to reach %s that antifailure.yaml does not mention.",
 			plural(len(e.Surprises), "host", "hosts")),
-		Detail: "The request was refused, so nothing left the environment. It is usually a " +
+		Detail: "The request was refused, so nothing left the app copy. It is usually a " +
 			"dependency somebody added without noticing." + also,
 		Fix: "Add an egress rule for it with the mode you intend, or leave it blocked and " +
 			"set policy.egress_surprise to warn.",
@@ -187,11 +187,11 @@ func browserFinding(hosts []string) *report.Finding {
 	return &report.Finding{
 		Rule: RuleSurprise, Level: report.LevelWarn, Setup: true,
 		Count: len(hosts), Where: strings.Join(hosts, ", "),
-		Title: fmt.Sprintf("A page asked the test browser for %s nothing in the manifest mentions.",
+		Title: fmt.Sprintf("A page asked the test browser for %s that antifailure.yaml does not mention.",
 			plural(len(hosts), "host", "hosts")),
-		Detail: "The browser follows the same egress rules as the services, so the request was refused.",
+		Detail: "The browser follows the same rules for outside calls as the services, so the request was refused.",
 		Fix: "The rules to paste into antifailure.yaml are under Outbound in this report. Use mode: allow for a host a " +
-			"workflow needs, and mode: block for the others, so that they are not reported again. A rule with mode: allow " +
+			"task needs, and mode: block for the others, so that they are not reported again. A rule with mode: allow " +
 			"opens the host for your services too, so look twice at a host that this change added.",
 	}
 }
@@ -410,10 +410,10 @@ func CredentialFinding(c Containment) *report.Finding {
 		Rule: RuleUnsubstituted, Level: report.LevelFail,
 		Count: c.SandboxUnsubstituted, Where: strings.Join(hosts, ", "),
 		Title: fmt.Sprintf(
-			"%s left the environment under a sandbox rule without the credential being replaced.",
+			"%s left the app copy under a sandbox rule without the credential being replaced.",
 			plural(c.SandboxUnsubstituted, "request", "requests")),
-		Detail: "A sandbox rule substitutes a sandbox credential on the way out. The " +
-			"substitution only happens when a value was configured for the rule's " +
+		Detail: "A sandbox rule swaps in a sandbox credential on the way out. The " +
+			"swap only happens when a value was configured for the rule's " +
 			"credential name, so these requests carried whatever the application sent, " +
 			"which may be a live credential." + fromPages(c.BrowserUnsubstituted),
 		Fix: "Set the sandbox credential the rule names, then run this again. Until then " +

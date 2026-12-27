@@ -212,12 +212,12 @@ af change --diff pr.patch          against a diff you already have
 ` + "`" + "`" + "`" + `
 4 files changed, touching the schema, the api service and an outbound host. 5 checks will run, and 1 more is selected and not configured.
 
-  run   environment  api/billing.ts: the manifest declares the service api at the repository root, so every file in the repository is part of it (and 7 more)
+  run   environment  api/billing.ts: antifailure.yaml declares the service api at the repository root, so every file in the repository is part of it (and 7 more)
   run   migration    migrations/20260824_add_billing_status.sql: the path is inside a migrations directory
   run   invariants   migrations/20260824_add_billing_status.sql: the path is inside a migrations directory
-  run   workflows    api/billing.ts: the manifest declares the service api at the repository root, so every file in the repository is part of it (and 6 more)
-  gap   load         load is off in the manifest, so af ci runs it only when it is handed --load
-  run   egress       api/billing.ts: an added line names api.stripe.com, which the manifest routes to mode mock (and 1 more)
+  run   workflows    api/billing.ts: antifailure.yaml declares the service api at the repository root, so every file in the repository is part of it (and 6 more)
+  gap   load         load is off in antifailure.yaml, so af ci runs it only when it is handed --load
+  run   egress       api/billing.ts: an added line names api.stripe.com, which antifailure.yaml routes to mode mock (and 1 more)
   skip  masking      nothing this change touches is exercised by it
 ` + "`" + "`" + "`" + `
 
@@ -307,11 +307,11 @@ application inside it, and the added lines are read for what they actually say.
 4 files changed, touching infrastructure, the database's configuration, capacity and a network rule. 4 checks will run, and 1 more is selected and not configured.
 
   run   environment  infra/ecs.tf: an added line sets desired_count, which is how much of the application is there to serve traffic, and load is the check that puts production shaped traffic through it (and 9 more)
-  run   migration    infra/rds.tf: an added line sets a database engine version of 16 and the manifest declares 15, so the migration rehearsal applies this change's migrations to 15 and not to 16. Whether this is the database the manifest means is not visible from a diff (and 1 more)
+  run   migration    infra/rds.tf: an added line sets a database engine version of 16 and antifailure.yaml declares 15, so the migration test applies this change's migrations to 15 and not to 16. Whether this is the database antifailure.yaml means is not visible from a diff (and 1 more)
   skip  invariants   nothing this change touches is exercised by it
   run   workflows    infra/ecs.tf: it is infrastructure as code (and 3 more)
-  gap   load         load is off in the manifest, so af ci runs it only when it is handed --load
-  run   egress       infra/security.tf: an added line declares the network rule aws_security_group_rule, which decides what this application may reach and what may reach it, and the egress check is where an outbound request meets the policy and gets a decision (and 2 more)
+  gap   load         load is off in antifailure.yaml, so af ci runs it only when it is handed --load
+  run   egress       infra/security.tf: an added line declares the network rule aws_security_group_rule, which decides what this application may reach and what may reach it, and the check of outside calls is where an outbound request meets the policy and gets a decision (and 2 more)
   skip  masking      nothing this change touches is exercised by it
 ` + "`" + "`" + "`" + `
 
@@ -356,7 +356,7 @@ selected and unavailable, because it means something changed and nothing is
 going to look at it.
 
 ` + "`" + "`" + "`" + `
-gap   invariants   the manifest declares no invariants, so nothing is asked of the data after the workflows
+gap   invariants   antifailure.yaml lists no data rules, so nothing is asked of the data after the tasks
 ` + "`" + "`" + "`" + `
 
 A report that showed only "invariants: not run" would read the same whether the
@@ -369,8 +369,8 @@ policy, using the same code that decides real traffic in the sidecar. So a
 pull request that starts calling something new says so before the run:
 
 ` + "`" + "`" + "`" + `
-egress hooks.slack.com: an added line names hooks.slack.com, which no egress
-rule matches, so the default of block applies
+egress hooks.slack.com: an added line names hooks.slack.com, which no rule for
+outside calls matches, so the default of block applies
 ` + "`" + "`" + "`" + `
 
 Only added lines are read, and only in source, configuration and the manifest.
@@ -1861,7 +1861,7 @@ as something nobody could check, and does not say ready to merge. A failure look
 Rolling deploy compatibility:
   the previous release is ac5f6d8912ab, the merge base with origin/main
   FAIL        browse-customers
-              It passes against a branch of the same golden carrying
+              It passes against a branch of the same database copy carrying
               the schema that release was deployed against, so this
               branch's migrations are the difference.
               ac5f6d8912ab still reads customers.email, which this migration
@@ -3954,7 +3954,7 @@ This starts a second environment from your base branch with the same data, and r
 same transactions on both:
 
 ` + "`" + "`" + "`" + `
-  Latency is p50 / p95 / p99. The change and the verdict are on the p95.
+  Latency is p50 / p95 / p99. The change and the result are on the p95.
   UNIT                     BASE       THIS BUILD  P95 CHANGE  MOVED     CAN SEE
   checkout       10 / 44 / 98ms  13 / 61 / 210ms      +38.6%  worse         19%
     insert item   4 / 12 / 30ms   5 / 44 / 180ms     +266.0%  worse         22%
@@ -10577,11 +10577,11 @@ would turn it on for every check that reads it.
 ` + "`" + "`" + "`" + `
   46f132cbf2b8 against 46f132cbf2b8
   the base was resolved the merge base with HEAD
-  the axis that differed is the database build, pgvector/pgvector:pg17 against
-  the stock Postgres image for the declared major version, on one application
-  revision
-  the golden was made on the stock Postgres image for the declared major
-  version, so a side on another build opened a data directory it did not write
+  only the database image was different: pgvector/pgvector:pg17 against the
+  stock Postgres image for the declared major version, with the same app
+  version
+  the database copy was made on the stock Postgres image for the declared major
+  version, so a side on another image opened data files it did not write
 
   declared statements, the reads this API serves, and the order it writes, 8
   clients on each side.
@@ -10606,7 +10606,7 @@ would turn it on for every check that reads it.
 Then the same numbers per transaction, and per statement inside it:
 
 ` + "`" + "`" + "`" + `
-  Latency is p50 / p95 / p99. The change and the verdict are on the p95.
+  Latency is p50 / p95 / p99. The change and the result are on the p95.
   a customer's orders
     BASE        8.29 / 23.9 / 43.4ms
     THIS BUILD  7.99 / 27.2 / 88.3ms
@@ -10650,16 +10650,16 @@ headline.
 The report then states which axis differed and which build wrote the pages:
 
 ` + "`" + "`" + "`" + `
-  both sides ran the same application revision 46f132cb, built from the same
-  tree, and differed only in the database build, pgvector/pgvector:pg17 against
-  the stock Postgres image for the declared major version, so a difference in
-  these numbers is the database's and not the application's
-  the golden's data directory was written by the stock Postgres image for the
-  declared major version and opened by pgvector/pgvector:pg17, so the base
-  branch read pages another build laid out; a build that could not open it at
-  all would have been reported as a finding rather than as a slow round, and one
-  that opened it is being measured partly on how well it reads another build's
-  layout
+  both sides ran the same app version 46f132cb, built from the same files.
+  Only the database image was different, pgvector/pgvector:pg17 against the
+  stock Postgres image for the declared major version, so a difference in
+  these numbers comes from the database and not the app
+  the database copy's data files were written by the stock Postgres image for
+  the declared major version and opened by pgvector/pgvector:pg17, so the
+  base branch read pages another image laid out. An image that could not open
+  them at all would have been reported as a finding and not as a slow round.
+  One that opened them is measured partly on how well it reads another
+  image's layout
 ` + "`" + "`" + "`" + `
 
 Both sentences are in the JSON report as well, under ` + "`" + `notes` + "`" + `, beside
@@ -13672,7 +13672,7 @@ words of your workflow. A model copes better with a task written as a sentence. 
 shows which one you have:
 
 ` + "`" + "`" + "`" + `
-ok    Model key    none set, so agents use the deterministic planner
+ok    Model key    none set, so agents use the built-in planner, with no model
 ` + "`" + "`" + "`" + `
 
 ## Add a key
@@ -21090,7 +21090,7 @@ af github init --force
 
 ### ` + "`" + `af golden` + "`" + `
 
-Manage the safe copies of your production database.
+Manage the copies of your production database.
 
 A safe database copy is a copy of your production database with personal details
 replaced. Each app copy gets its own database, branched from a safe database
@@ -21110,7 +21110,7 @@ af golden list
 
 Subcommands:
 
-- [` + "`" + `af golden gc` + "`" + `](#af-golden-gc) Remove old safe database copies. Lists them unless you add --yes.
+- [` + "`" + `af golden gc` + "`" + `](#af-golden-gc) Remove old database copies. Lists them unless you add --yes.
 - [` + "`" + `af golden list` + "`" + `](#af-golden-list) List the database copies that exist, and if each one passed the scan.
 - [` + "`" + `af golden pull` + "`" + `](#af-golden-pull) Download a published safe database copy to this machine.
 - [` + "`" + `af golden refresh` + "`" + `](#af-golden-refresh) Copy production, replace personal details, scan it and publish the copy.
@@ -21118,9 +21118,9 @@ Subcommands:
 
 ### ` + "`" + `af golden gc` + "`" + `
 
-Remove old safe database copies. Lists them unless you add --yes.
+Remove old database copies. Lists them unless you add --yes.
 
-Lists which safe database copies would be removed and which would stay. Without
+Lists which database copies would be removed and which would stay. Without
 --yes it removes nothing. Every branch of this project on this machine shares
 these copies, so read the list first.
 
@@ -21150,9 +21150,9 @@ af golden gc --all --yes --with-environments
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--all` + "`" + ` | ` + "`" + `false` + "`" + ` | Remove every safe database copy of this project, including the newest verified one. Without --yes it lists them and removes nothing. |
+| ` + "`" + `--all` + "`" + ` | ` + "`" + `false` + "`" + ` | Remove every database copy of this project, including the newest verified one. Without --yes it lists them and removes nothing. |
 | ` + "`" + `--branch` + "`" + ` | - | Git branch to use (default: the current branch). |
-| ` + "`" + `--keep` + "`" + ` | ` + "`" + `0` + "`" + ` | How many of the newest safe database copies to keep, overriding database.golden.retain. |
+| ` + "`" + `--keep` + "`" + ` | ` + "`" + `0` + "`" + ` | How many of the newest database copies to keep, overriding database.golden.retain. |
 | ` + "`" + `--with-environments` + "`" + ` | ` + "`" + `false` + "`" + ` | With --all, also delete the database of every app copy that uses one. The containers stay, so run af down for them. |
 | ` + "`" + `--yes` + "`" + ` | ` + "`" + `false` + "`" + ` | Remove what was listed. Without it nothing is removed. |
 
@@ -24946,7 +24946,7 @@ The source database is Postgres {found}, but this provider supports {supported}.
 
 The safe database copy {version} no longer exists.
 
-**What to do.** Run 'af golden list' to see the safe database copies you have, or 'af golden refresh' to make one. 'af up' picks a version for you.
+**What to do.** Run 'af golden list' to see the database copies you have, or 'af golden refresh' to make one. 'af up' picks a version for you.
 
 | | |
 | --- | --- |
@@ -27032,7 +27032,7 @@ accounts, or does anything else that would be dangerous against production, can
 refuse to run when it is absent.
 
 ` + "`" + "`" + "`" + `
-AF-RUN-042 Service web depends on cache, which the manifest does not declare.
+AF-RUN-042 Service web depends on cache, but antifailure.yaml has no service with that name.
 AF-RUN-041 The services depend on each other in a cycle: web -> worker -> web
 ` + "`" + "`" + "`" + `
 
@@ -30160,7 +30160,7 @@ Problems
   fail public.orders.status: the rule's transform string_fpe writes values the CHECK constraint orders_status_known (CHECK ((status = ANY (ARRAY['new'::text, 'paid'::text, 'shipped'::text])))) rejects (1 of 1 sampled values). Change the transform, or keep the column with preserve.
 
 This plan will not be run. A masking run that fails partway leaves a table
-neither real nor safe, with nothing to say which rows are which.
+neither real nor safe, and you cannot tell which rows are which.
 AF-MSK-010 Masking could not run: public.orders.status: the rule's transform
            string_fpe writes values the CHECK constraint orders_status_known
            (CHECK ((status = ANY (ARRAY['new'::text,
@@ -30213,7 +30213,7 @@ Problems
   fail public.users.email: name does not preserve uniqueness and this column has a unique constraint, so the update would fail partway through and leave the table half masked
 
 This plan will not be run. A masking run that fails partway leaves a table
-neither real nor safe, with nothing to say which rows are which.
+neither real nor safe, and you cannot tell which rows are which.
 AF-MSK-010 Masking could not run: public.users.email: name does not preserve
            uniqueness and this column has a unique constraint, so the update
            would fail partway through and leave the table half masked

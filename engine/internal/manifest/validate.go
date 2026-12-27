@@ -144,7 +144,7 @@ func (v *validator) services(m *schema.Manifest) {
 			return
 		}
 		v.add("services",
-			"The manifest declares no services.",
+			"antifailure.yaml lists no services.",
 			"Run 'af init' to detect them, or add at least one service by hand.")
 		return
 	}
@@ -180,7 +180,7 @@ func (v *validator) services(m *schema.Manifest) {
 		case schema.ServiceWeb:
 			if s.Port == 0 {
 				v.add(base+".port",
-					fmt.Sprintf("Service %q is a web service and declares no port.", s.Name),
+					fmt.Sprintf("Service %q is a web service and lists no port.", s.Name),
 					"Add the port it listens on. Detection fills this in when it can recognise the framework.")
 			}
 			if s.Schedule != "" {
@@ -191,7 +191,7 @@ func (v *validator) services(m *schema.Manifest) {
 		case schema.ServiceCron:
 			if s.Schedule == "" {
 				v.add(base+".schedule",
-					fmt.Sprintf("Service %q is a cron service and declares no schedule.", s.Name),
+					fmt.Sprintf("Service %q is a cron service and lists no schedule.", s.Name),
 					"Add a cron expression, optionally prefixed with CRON_TZ=Area/City.")
 			} else if err := validateCron(s.Schedule); err != nil {
 				v.add(base+".schedule",
@@ -445,7 +445,7 @@ func (v *validator) env(base string, s *schema.Service) {
 		if e.Value != "" && looksLikeCredentialValue(e.Value) {
 			v.add(p+".value",
 				fmt.Sprintf("The variable %q has a literal value shaped like a credential.", e.Name),
-				"A manifest is committed. Remove the value and let the secrets subsystem supply it.")
+				"antifailure.yaml is committed. Remove the value and let the secrets subsystem supply it.")
 		}
 		if e.Value != "" && e.From != "" {
 			v.add(p, fmt.Sprintf("The variable %q sets both value and from.", e.Name),
@@ -620,7 +620,7 @@ func (v *validator) database(m *schema.Manifest) {
 	if d.SourceURLEnv != "" && d.Seed != "" {
 		v.add("database",
 			"The database declares both a source and a seed command.",
-			"A golden is built either from production or from a seed, not both. Remove one.")
+			"A database copy is built either from production or from a seed, not both. Remove one.")
 	}
 	if d.Provider == schema.DBPgURL {
 		admin := d.APIKeyEnv
@@ -643,8 +643,8 @@ func (v *validator) database(m *schema.Manifest) {
 		// project; the server it uses is named by api_key_env, because for
 		// this provider the connection string IS the credential.
 		v.add("database.project",
-			"The pgurl provider has no project, and this manifest sets one.",
-			"Remove database.project. Name the server that holds the goldens and the branches "+
+			"The pgurl provider has no project, and antifailure.yaml sets one.",
+			"Remove database.project. Name the server that holds the database copies and the branches "+
 				"with database.api_key_env, which is the variable holding its connection string.")
 	}
 	if d.Provider == schema.DBXata {
@@ -658,7 +658,7 @@ func (v *validator) database(m *schema.Manifest) {
 		if !ok || org == "" || project == "" || strings.Contains(project, "/") {
 			v.add("database.project",
 				"The xata provider addresses a project by organization and project, and this "+
-					"manifest does not give exactly both.",
+					"antifailure.yaml does not give exactly both.",
 				"Set database.project to '<organization>/<project>', both as they appear in the "+
 					"Xata console.")
 		}
@@ -689,7 +689,7 @@ func (v *validator) database(m *schema.Manifest) {
 		}
 		if named != "" {
 			v.add(named,
-				fmt.Sprintf("%s configures the Postgres container the docker provider starts, and this manifest selects the %s provider.", named, d.Provider),
+				fmt.Sprintf("%s configures the Postgres container the docker provider starts, and antifailure.yaml selects the %s provider.", named, d.Provider),
 				fmt.Sprintf("Remove %s, or set database.provider to docker. A hosted provider furnishes its own Postgres, so the extensions available in it are that service's to enable and not this engine's to install.", named))
 		}
 	}
@@ -701,7 +701,7 @@ func (v *validator) database(m *schema.Manifest) {
 		if d.Golden.Schedule != "" {
 			if err := validateCron(d.Golden.Schedule); err != nil {
 				v.add("database.golden.schedule",
-					fmt.Sprintf("The golden refresh schedule is not valid: %s", err), "")
+					fmt.Sprintf("The schedule for refreshing the database copy is not valid: %s", err), "")
 			}
 		}
 		if _, err := ParseDuration(d.Golden.MaxAge); err != nil {
@@ -842,7 +842,7 @@ func (v *validator) datastores(m *schema.Manifest) {
 		}
 		if _, ok := names[d.From]; !ok {
 			v.add(p, fmt.Sprintf("No datastore is named %q.", d.From),
-				"A derived store names the store it is rebuilt from, and the name has to be one this manifest declares.")
+				"A derived store names the store it is rebuilt from, and the name has to be one antifailure.yaml declares.")
 		}
 	}
 }
@@ -851,7 +851,7 @@ func (v *validator) datastores(m *schema.Manifest) {
 func (v *validator) datastoreStance(p string, d schema.Datastore, m *schema.Manifest) {
 	if d.Stance == "" {
 		v.add(p+".stance",
-			fmt.Sprintf("The datastore %q declares no stance.", orUnnamed(d.Name)),
+			fmt.Sprintf("The datastore %q lists no stance.", orUnnamed(d.Name)),
 			"Say what happens to its contents: golden for a masked, verified copy, empty for a store that is correct to start with nothing, derived to rebuild it from another store, or topics_only for a broker. There is no default, because an empty store nobody chose is how somebody ends up trusting a blank ClickHouse.")
 		return
 	}
@@ -867,7 +867,7 @@ func (v *validator) datastoreStance(p string, d schema.Datastore, m *schema.Mani
 		if d.Because == "" {
 			v.add(p+".because",
 				fmt.Sprintf("The datastore %q starts empty and does not say why.", orUnnamed(d.Name)),
-				"Write the reason, for example: a cache is rebuilt from the primary and a copy would be noise. It is carried into the fidelity report as written, and it is the only thing that tells a decision apart from an oversight.")
+				"Write the reason, for example: a cache is rebuilt from the primary and a copy would be noise. It is carried into the report on how closely the copy matches, as written, and it is the only thing that tells a decision apart from an oversight.")
 		}
 	case schema.StanceDerived:
 		if d.From == "" {
@@ -923,7 +923,7 @@ func (v *validator) datastoreSource(p string, d schema.Datastore, m *schema.Mani
 	}
 	v.add(field,
 		fmt.Sprintf("%s %q as source_url_env, which is not the name of an environment variable.", subject, redactURLish(d.SourceURLEnv)),
-		"This field takes the NAME of a variable, such as CLICKHOUSE_URL, and never the connection string itself. The value is read on the machine that already holds it and is never written into the manifest. If a connection string was pasted here, treat it as exposed.")
+		"This field takes the NAME of a variable, such as CLICKHOUSE_URL, and never the connection string itself. The value is read on the machine that already holds it and is never written into antifailure.yaml. If a connection string was pasted here, treat it as exposed.")
 }
 
 // redactURLish keeps a refusal from printing back a credential somebody pasted.
@@ -960,7 +960,7 @@ func (v *validator) datastoreRebuild(p string, d schema.Datastore, m *schema.Man
 	if d.Rebuild == nil {
 		v.add(p+".rebuild",
 			fmt.Sprintf("The datastore %q is derived and nothing says how to rebuild it.", orUnnamed(d.Name)),
-			"Add rebuild with a service whose image the command runs in and the command itself, for example the index command your application already has. It runs once the branch is ready, inside the environment, and a non-zero exit fails the environment rather than leaving an index nobody built.")
+			"Add rebuild with a service whose image the command runs in and the command itself, for example the index command your application already has. It runs once the branch is ready, inside the app copy, and a non-zero exit fails the app copy rather than leaving an index nobody built.")
 		return
 	}
 	if d.Rebuild.Command == "" {
@@ -976,7 +976,7 @@ func (v *validator) datastoreRebuild(p string, d schema.Datastore, m *schema.Man
 	case !hasService(m, d.Rebuild.Service):
 		v.add(p+".rebuild.service",
 			fmt.Sprintf("No service is named %q.", d.Rebuild.Service),
-			"The rebuild runs in a service's image, so the name has to be one this manifest declares.")
+			"The rebuild runs in a service's image, so the name has to be one antifailure.yaml declares.")
 	}
 }
 
@@ -999,7 +999,7 @@ func (v *validator) datastoreTopics(p string, d schema.Datastore) {
 	if len(d.Topics) == 0 {
 		v.add(p+".topics",
 			fmt.Sprintf("The datastore %q is topics_only and lists no topics.", orUnnamed(d.Name)),
-			"List the topics the twin needs, with the partitions each has and the consumer groups that read it. A broker with nothing in it is the empty stance, and this one says the shape is reproduced.")
+			"List the topics the app copy needs, with the partitions each has and the consumer groups that read it. A broker with nothing in it is the empty stance, and this one says the shape is reproduced.")
 		return
 	}
 	seen := map[string]int{}
@@ -1025,7 +1025,7 @@ func (v *validator) datastoreTopics(p string, d schema.Datastore) {
 			if g == "" {
 				v.add(fmt.Sprintf("%s.consumer_groups[%d]", tp, gi),
 					fmt.Sprintf("The topic %q names a consumer group with no name.", t.Name),
-					"Name the group your consumers join, so the twin commits its offsets before they start.")
+					"Name the group your consumers join, so the app copy commits its offsets before they start.")
 			}
 		}
 	}
@@ -1065,8 +1065,8 @@ func (v *validator) datastoreIsRunBySomething(p string, d schema.Datastore, m *s
 		return
 	}
 	v.add(p+".name",
-		fmt.Sprintf("The datastore %q declares the stance %s and nothing in this manifest runs it.", d.Name, d.Stance),
-		fmt.Sprintf("Declare a service called %s running the store's image, which is how an environment starts a store it does not hold a golden of. Naming a provider is the other way out and this build does not start one for you: the fidelity report then says it could not check the store rather than counting it. Without either, the environment comes up with the store declared and no store in it.", d.Name))
+		fmt.Sprintf("The datastore %q declares the stance %s and nothing in antifailure.yaml runs it.", d.Name, d.Stance),
+		fmt.Sprintf("Declare a service called %s running the store's image, which is how an app copy starts a store it has no database copy of. Naming a provider is the other way out and this build does not start one for you: the fidelity report then says it could not check the store rather than counting it. Without either, the app copy comes up with the store declared and no store in it.", d.Name))
 }
 
 // hasService reports whether the manifest declares a service by that name.
@@ -1148,8 +1148,8 @@ func (v *validator) egress(m *schema.Manifest) {
 	}
 	if e.Default == schema.ModeAllow {
 		v.add("egress.default",
-			"The default egress mode is allow, so the environment can reach the whole internet.",
-			"This is how a preview environment emails a real customer. Set it to block and add rules for the hosts you need.")
+			"The default egress mode is allow, so the app copy can reach the whole internet.",
+			"This is how a preview app copy emails a real customer. Set it to block and add rules for the hosts you need.")
 	}
 	// Emulate is the one mode a default cannot express, because the emulator
 	// is named on the rule and a default names no rule. The schema still
@@ -1234,7 +1234,7 @@ func (v *validator) egress(m *schema.Manifest) {
 					what = fmt.Sprintf("The sandbox rule for %q lets requests out to every Supabase project", r.Host)
 				}
 				v.addCoded("egress_wildcard_platform_allow", base+".host",
-					what+", and this environment's database is not a Supabase branch, so nothing confines it to one project: the application's own Supabase key, production's included, would be sent to the real service.",
+					what+", and this app copy's database is not a Supabase branch, so nothing confines it to one project: the application's own Supabase key, production's included, would be sent to the real service.",
 					"Emulate the storage routes instead (mode: emulate, emulator: supabase-storage, paths: [/storage/v1]) and leave the other Supabase hosts to the default block, or name the exact project host you mean to allow, such as abcdefghijklmnopqrst.supabase.co.")
 			}
 		}
@@ -1274,7 +1274,7 @@ func (v *validator) egress(m *schema.Manifest) {
 				"Name the registered emulator that answers this host, such as emulator: localstack. "+
 					"Emulate is routing to something a registration supplied, so a rule with nothing to route to "+
 					"could only fall through to block, and a rule that silently does nothing is how somebody "+
-					"comes to believe an environment was tested against a service it never reached.")
+					"comes to believe an app copy was tested against a service it never reached.")
 		}
 		if r.Emulator != "" && r.Mode != schema.ModeEmulate {
 			v.add(base+".emulator",
@@ -1323,7 +1323,7 @@ func (v *validator) egress(m *schema.Manifest) {
 		}
 		if r.Mode == schema.ModeSynth {
 			v.add(base+".mode",
-				fmt.Sprintf("The rule for %q uses synth, so any workflow that touches it reports unverified rather than pass.", r.Host),
+				fmt.Sprintf("The rule for %q uses synth, so any task that touches it reports unverified rather than pass.", r.Host),
 				"Synth is an escape hatch for exploration. Write a fixture before you rely on the result.")
 		}
 	}
@@ -1337,14 +1337,14 @@ func (v *validator) personas(m *schema.Manifest) {
 		p := &m.Personas[i]
 		base := fmt.Sprintf("personas[%d]", i)
 		if names[p.Name] {
-			v.add(base+".name", fmt.Sprintf("Two personas are both named %q.", p.Name), "")
+			v.add(base+".name", fmt.Sprintf("Two test users are both named %q.", p.Name), "")
 		}
 		names[p.Name] = true
 
 		if prev, dup := emails[p.Email]; dup {
 			v.add(base+".email",
-				fmt.Sprintf("Personas %q and %q share the address %q.", m.Personas[prev].Name, p.Name, p.Email),
-				"Each persona needs its own address, because the inbox routes messages by recipient.")
+				fmt.Sprintf("Test users %q and %q share the address %q.", m.Personas[prev].Name, p.Name, p.Email),
+				"Each test user needs its own address, because the inbox routes messages by recipient.")
 		}
 		emails[p.Email] = i
 
@@ -1353,7 +1353,7 @@ func (v *validator) personas(m *schema.Manifest) {
 		}
 		if p.Login == schema.LoginSMSCode {
 			v.add(base+".login",
-				fmt.Sprintf("Persona %q logs in with an SMS code.", p.Name),
+				fmt.Sprintf("Test user %q logs in with an SMS code.", p.Name),
 				"The message provider must be set to capture mode for the runner to read it.")
 		}
 		if p.Phone != "" {
@@ -1362,9 +1362,9 @@ func (v *validator) personas(m *schema.Manifest) {
 				// mail by recipient, so two personas on one number means each
 				// can read the other's code.
 				v.add(base+".phone",
-					fmt.Sprintf("Personas %q and %q share the number %q.",
+					fmt.Sprintf("Test users %q and %q share the number %q.",
 						m.Personas[prev].Name, p.Name, p.Phone),
-					"Each persona needs its own number, because the inbox routes messages by recipient.")
+					"Each test user needs its own number, because the inbox routes messages by recipient.")
 			}
 			phones[p.Phone] = i
 		}
@@ -1437,12 +1437,12 @@ func (v *validator) security(m *schema.Manifest) {
 		if !named {
 			v.add(base+".owner",
 				"An access object names no owner.",
-				"Name a declared persona, or give an explicit tenant, user or role, so a cross-owner reach can be told from a self read.")
+				"Name a declared test user, or give an explicit tenant, user or role, so a cross-owner reach can be told from a self read.")
 		}
 		if owner.Persona != "" && !personas[owner.Persona] {
 			v.add(base+".owner.persona",
-				fmt.Sprintf("The owner %q is not a declared persona.", owner.Persona),
-				"Check the spelling against the persona names, or give an explicit owner instead.")
+				fmt.Sprintf("The owner %q is not a declared test user.", owner.Persona),
+				"Check the spelling against the test user names, or give an explicit owner instead.")
 		}
 	}
 }
@@ -1469,7 +1469,7 @@ func (v *validator) auth(m *schema.Manifest) {
 		if strings.TrimSpace(a.Seed) == "" {
 			v.add("auth.seed",
 				"The seed adapter is selected and no command is configured.",
-				"Set auth.seed to the command that creates a persona.")
+				"Set auth.seed to the command that creates a test user.")
 		}
 	case schema.AuthDirect:
 		if a.Table == nil {
@@ -1568,7 +1568,7 @@ func (v *validator) workflows(m *schema.Manifest) {
 		w := &m.Workflows[i]
 		base := fmt.Sprintf("workflows[%d]", i)
 		if names[w.Name] {
-			v.add(base+".name", fmt.Sprintf("Two workflows are both named %q.", w.Name), "")
+			v.add(base+".name", fmt.Sprintf("Two tasks are both named %q.", w.Name), "")
 		}
 		names[w.Name] = true
 
@@ -1584,11 +1584,11 @@ func (v *validator) workflows(m *schema.Manifest) {
 			// somebody writing this has understood the product correctly and
 			// only written it in the wrong list.
 			v.add(base+".surface",
-				fmt.Sprintf("Workflow %q sets surface to terminal.", w.Name),
-				"Write a terminal workflow in terminal_workflows instead. It needs a program to run where this one needs a persona to sign in as, so the two do not share an entry.")
+				fmt.Sprintf("Task %q sets surface to terminal.", w.Name),
+				"Write a terminal task in terminal_workflows instead. It needs a program to run where this one needs a test user to sign in as, so the two do not share an entry.")
 		case !schema.IsSurface(w.Surface):
 			v.add(base+".surface",
-				fmt.Sprintf("Workflow %q drives %q, which is not a surface.", w.Name, w.Surface),
+				fmt.Sprintf("Task %q drives %q, which is not a surface.", w.Name, w.Surface),
 				"The surfaces are: "+strings.Join(schema.SurfaceNames(schema.Surfaces), ", ")+".")
 		case !schema.CanDrive(w.Surface):
 			// The surface is real and this build has no driver for it. That is
@@ -1596,7 +1596,7 @@ func (v *validator) workflows(m *schema.Manifest) {
 			// because the manifest is allowed to name a surface the product
 			// knows before a build can drive it.
 			v.add(base+".surface",
-				fmt.Sprintf("Workflow %q drives %q, and this build has no driver for it.", w.Name, w.Surface),
+				fmt.Sprintf("Task %q drives %q, and this build has no driver for it.", w.Name, w.Surface),
 				"This build drives: "+strings.Join(schema.SurfaceNames(schema.DriveableSurfaces), ", ")+".")
 		}
 
@@ -1608,8 +1608,8 @@ func (v *validator) workflows(m *schema.Manifest) {
 		// fails for a reason nothing in the report could name.
 		if first != "" && w.Surface != "" && w.Surface != first {
 			v.add(base+".surface",
-				fmt.Sprintf("Workflow %q drives %q and %q drives %q.", w.Name, w.Surface, firstName, first),
-				"One run drives one surface, because the runner starts one driver for the whole list. Put them in separate manifests, or run them as separate checks.")
+				fmt.Sprintf("Task %q drives %q and %q drives %q.", w.Name, w.Surface, firstName, first),
+				"One run drives one surface, because the runner starts one driver for the whole list. Put them in separate antifailure.yaml files, or run them as separate checks.")
 		}
 		if first == "" && w.Surface != "" {
 			first, firstName = w.Surface, w.Name
@@ -1617,12 +1617,12 @@ func (v *validator) workflows(m *schema.Manifest) {
 
 		if w.Persona == "" {
 			v.add(base+".persona",
-				fmt.Sprintf("Workflow %q names no persona and the manifest declares none.", w.Name),
-				"Add a persona so that the agent has an account to log in as.")
+				fmt.Sprintf("Task %q names no test user and antifailure.yaml declares none.", w.Name),
+				"Add a test user under `personas` so that the agent has an account to log in as.")
 		} else if !personas[w.Persona] {
 			v.add(base+".persona",
-				fmt.Sprintf("Workflow %q runs as %q, which is not a declared persona.", w.Name, w.Persona),
-				"Check the spelling against the persona names.")
+				fmt.Sprintf("Task %q runs as %q, which is not a declared test user.", w.Name, w.Persona),
+				"Check the spelling against the test user names.")
 		}
 		// The several-sessions form. Every name has to be a persona for the
 		// same reason the single one does, and the same name twice is a
@@ -1635,22 +1635,22 @@ func (v *validator) workflows(m *schema.Manifest) {
 			// acts as; a separate persona naming somebody else is a workflow
 			// with two different answers to "as whom".
 			v.add(base+".persona",
-				fmt.Sprintf("Workflow %q sets persona to %q and personas ending in %q.",
+				fmt.Sprintf("Task %q sets persona to %q and personas ending in %q.",
 					w.Name, w.Persona, w.Personas[n-1]),
-				"Name the sessions in personas only. The last one is the persona the workflow acts as.")
+				"Name the sessions in personas only. The last one is the test user the task acts as.")
 		}
 		seen := map[string]bool{}
 		for j, name := range w.Personas {
 			field := fmt.Sprintf("%s.personas[%d]", base, j)
 			if !personas[name] {
 				v.add(field,
-					fmt.Sprintf("Workflow %q signs in as %q, which is not a declared persona.", w.Name, name),
-					"Check the spelling against the persona names.")
+					fmt.Sprintf("Task %q signs in as %q, which is not a declared test user.", w.Name, name),
+					"Check the spelling against the test user names.")
 			}
 			if seen[name] {
 				v.add(field,
-					fmt.Sprintf("Workflow %q signs in as %q twice.", w.Name, name),
-					"Name each persona once; the sessions accumulate in one browser.")
+					fmt.Sprintf("Task %q signs in as %q twice.", w.Name, name),
+					"Name each test user once; the sessions accumulate in one browser.")
 			}
 			seen[name] = true
 		}
@@ -1660,7 +1660,7 @@ func (v *validator) workflows(m *schema.Manifest) {
 		// learn the pin did nothing.
 		if w.Personality != "" && !schema.IsBuiltInPersonality(w.Personality) {
 			v.add(base+".personality",
-				fmt.Sprintf("Workflow %q pins the personality %q, which is not a built in personality.", w.Name, w.Personality),
+				fmt.Sprintf("Task %q pins the personality %q, which is not a built in personality.", w.Name, w.Personality),
 				"Use one of: "+strings.Join(schema.BuiltInPersonalityIDs, ", ")+".")
 		}
 		if w.Budget != nil {
@@ -1703,8 +1703,8 @@ func (v *validator) terminalWorkflows(m *schema.Manifest) {
 		base := fmt.Sprintf("terminal_workflows[%d]", i)
 		if names[w.Name] || seen[w.Name] {
 			v.add(base+".name",
-				fmt.Sprintf("Two workflows are both named %q.", w.Name),
-				"Names are shared between workflows and terminal_workflows, because a name is what --only selects and what the report prints.")
+				fmt.Sprintf("Two tasks are both named %q.", w.Name),
+				"Names are shared between workflows (your tasks) and terminal_workflows, because a name is what --only selects and what the report prints.")
 		}
 		seen[w.Name] = true
 
@@ -1744,8 +1744,8 @@ func (v *validator) terminalWorkflows(m *schema.Manifest) {
 				want := strings.ToLower(strings.TrimSpace(strings.Trim(strings.TrimSpace(e), `"`)))
 				if want != "" && typed[want] {
 					v.add(fmt.Sprintf("%s.expect[%d]", base, j),
-						fmt.Sprintf("Workflow %q expects %q and also types it.", w.Name, e),
-						"A terminal echoes what is typed into it, so that expectation is met by this workflow rather than by the program. Expect something the program draws.")
+						fmt.Sprintf("Task %q expects %q and also types it.", w.Name, e),
+						"A terminal echoes what is typed into it, so that expectation is met by this task rather than by the program. Expect something the program draws.")
 				}
 			}
 		}
@@ -1773,7 +1773,7 @@ func (v *validator) terminalNever(w *schema.TerminalWorkflow, base string) {
 		// declaration that can never fire, which reads as a guard and is not.
 		if needle == "" {
 			v.add(path,
-				fmt.Sprintf("Workflow %q declares a blank entry in never.", w.Name),
+				fmt.Sprintf("Task %q declares a blank entry in never.", w.Name),
 				"Name the text the program must never show, such as the error it prints when it goes wrong.")
 			continue
 		}
@@ -1785,8 +1785,8 @@ func (v *validator) terminalNever(w *schema.TerminalWorkflow, base string) {
 		for _, e := range w.Expect {
 			if want, quoted := quotedText(e); quoted && strings.Contains(want, needle) {
 				v.add(path,
-					fmt.Sprintf("Workflow %q expects %q and says it must never show %q.", w.Name, e, n),
-					"The expectation contains what must never show, so the workflow fails exactly when the program does what it expects. Remove one of them.")
+					fmt.Sprintf("Task %q expects %q and says it must never show %q.", w.Name, e, n),
+					"The expectation contains what must never show, so the task fails exactly when the program does what it expects. Remove one of them.")
 				break
 			}
 		}
@@ -1802,8 +1802,8 @@ func (v *validator) terminalNever(w *schema.TerminalWorkflow, base string) {
 		for _, in := range w.Input {
 			if strings.Contains(typedText(in), needle) {
 				v.add(path,
-					fmt.Sprintf("Workflow %q types %q and says it must never show %q.", w.Name, in, n),
-					"A terminal echoes what is typed into it, so the workflow would show that text itself and fail a program that did nothing wrong. Name something only the program prints.")
+					fmt.Sprintf("Task %q types %q and says it must never show %q.", w.Name, in, n),
+					"A terminal echoes what is typed into it, so the task would show that text itself and fail a program that did nothing wrong. Name something only the program prints.")
 				break
 			}
 		}
@@ -1922,8 +1922,8 @@ func (v *validator) checks(m *schema.Manifest) {
 				"Give each check its own name. The name is what --only selects and what the report prints.")
 		case taken[c.Name]:
 			v.add(base+".name",
-				fmt.Sprintf("The check %q has the same name as a workflow.", c.Name),
-				"Names are shared between checks, workflows and terminal_workflows, because a name is what --only selects and what the report prints. Rename one of them.")
+				fmt.Sprintf("The check %q has the same name as a task.", c.Name),
+				"Names are shared between checks, workflows (your tasks) and terminal_workflows, because a name is what --only selects and what the report prints. Rename one of them.")
 		}
 		seen[c.Name] = true
 
@@ -1939,14 +1939,14 @@ func (v *validator) checks(m *schema.Manifest) {
 			if _, ok := confine(c.Cwd); !ok || hasParentSegment(c.Cwd) {
 				v.add(base+".cwd",
 					fmt.Sprintf("The working directory %q of check %q is outside the repository.", c.Cwd, c.Name),
-					"Give a path relative to the directory holding the manifest, without a .. segment. A check runs inside the repository it is declared in.")
+					"Give a path relative to the directory holding antifailure.yaml, without a .. segment. A check runs inside the repository it is declared in.")
 			}
 		}
 
 		if c.Service != "" {
 			if svc, ok := checkServiceNamed(m, c.Service); !ok {
 				v.add(base+".service",
-					fmt.Sprintf("Check %q runs in service %q, which the manifest does not declare.", c.Name, c.Service),
+					fmt.Sprintf("Check %q runs in service %q, which antifailure.yaml does not declare.", c.Name, c.Service),
 					"Declared services: "+strings.Join(declaredServiceNames(m), ", ")+".")
 			} else if svc.Kind == schema.ServiceCron {
 				v.add(base+".service",
@@ -1967,8 +1967,8 @@ func (v *validator) checks(m *schema.Manifest) {
 					"A check with an image is given no variable of the machine it runs on. Remove env, or set the value in the project's own test configuration.")
 			case len(m.Services) == 0:
 				v.add(base+".image",
-					fmt.Sprintf("Check %q names an image, and the manifest has no service.", c.Name),
-					"A check with an image runs beside the environment. Remove image, and the check runs on the machine itself.")
+					fmt.Sprintf("Check %q names an image, and antifailure.yaml has no service.", c.Name),
+					"A check with an image runs beside the app copy. Remove image, and the check runs on the machine itself.")
 			}
 		}
 
@@ -1978,7 +1978,7 @@ func (v *validator) checks(m *schema.Manifest) {
 			case err != nil:
 				v.add(base+".timeout",
 					fmt.Sprintf("The timeout %q of check %q is not a duration.", c.Timeout, c.Name),
-					"Write it the way the rest of the manifest does, for example 90s, 15m or 1h.")
+					"Write it the way the rest of antifailure.yaml does, for example 90s, 15m or 1h.")
 			case d <= 0 || d > maxCheckTimeout:
 				v.add(base+".timeout",
 					fmt.Sprintf("The timeout %q of check %q must be above zero and at most two hours.", c.Timeout, c.Name),
@@ -1991,7 +1991,7 @@ func (v *validator) checks(m *schema.Manifest) {
 			if strings.HasPrefix(g, "/") || filepath.IsAbs(g) || hasParentSegment(g) {
 				v.add(field,
 					fmt.Sprintf("The input %q of check %q is not inside the repository.", g, c.Name),
-					"Write each input as a glob relative to the directory holding the manifest, without a leading slash and without a .. segment.")
+					"Write each input as a glob relative to the directory holding antifailure.yaml, without a leading slash and without a .. segment.")
 				continue
 			}
 			if _, err := path.Match(g, ""); err != nil {
@@ -2043,7 +2043,7 @@ func (v *validator) desktop(m *schema.Manifest) {
 	// the application they named was never launched.
 	if drives && m.Desktop == nil {
 		v.add("desktop",
-			"A workflow drives the desktop and no desktop application is declared.",
+			"A task drives the desktop and no desktop application is declared.",
 			"Add a `desktop` block naming the application: its kind, electron or macos, and the path to it. There is no default the way there is a default address for a browser run.")
 	}
 	if m.Desktop == nil {
@@ -2051,8 +2051,8 @@ func (v *validator) desktop(m *schema.Manifest) {
 	}
 	if !drives {
 		v.add("desktop",
-			"A desktop application is declared and no workflow drives it.",
-			"Give a workflow `surface: desktop`, or remove the `desktop` block: an application nothing opens is a setting somebody will believe they have made.")
+			"A desktop application is declared and no task drives it.",
+			"Give a task `surface: desktop`, or remove the `desktop` block: an app nothing opens is a setting somebody will believe they have made.")
 	}
 
 	// `process` belongs to a native application and nothing reads it for an
@@ -2084,13 +2084,13 @@ func (v *validator) mobile(m *schema.Manifest) {
 	}
 	if drives && m.Mobile == nil {
 		v.add("mobile",
-			"A workflow drives a phone and no mobile application is declared.",
+			"A task drives a phone and no mobile application is declared.",
 			"Add a `mobile` block with the application's `id`: its bundle identifier on iOS. There is no default, because which application on the device is under test cannot be guessed.")
 	}
 	if m.Mobile != nil && !drives {
 		v.add("mobile",
-			"A mobile application is declared and no workflow drives it.",
-			"Give a workflow `surface: ios`, or remove the `mobile` block: an application nothing opens is a setting somebody will believe they have made.")
+			"A mobile application is declared and no task drives it.",
+			"Give a task `surface: ios`, or remove the `mobile` block: an app nothing opens is a setting somebody will believe they have made.")
 	}
 }
 
@@ -2133,19 +2133,19 @@ func (v *validator) invariants(m *schema.Manifest) {
 		inv := &m.Invariants[i]
 		base := fmt.Sprintf("invariants[%d]", i)
 		if names[inv.Name] {
-			v.add(base+".name", fmt.Sprintf("Two invariants are both named %q.", inv.Name), "")
+			v.add(base+".name", fmt.Sprintf("Two data rules are both named %q.", inv.Name), "")
 		}
 		names[inv.Name] = true
 
 		if err := validateReadOnlySQL(inv.SQL); err != nil {
 			v.add(base+".sql",
-				fmt.Sprintf("The invariant %q is not read only: %s", inv.Name, err),
+				fmt.Sprintf("The data rule %q is not read only: %s", inv.Name, err),
 				"Write it as a single SELECT that returns the violating rows. It runs inside a read only transaction, so a write would be refused at run time as well.")
 		}
 		if alwaysReturnsARow(inv.SQL) {
 			v.add(base+".sql",
-				fmt.Sprintf("The invariant %q counts the violations instead of returning them, so it can never hold.", inv.Name),
-				"An invariant holds when its statement returns no rows, and a bare count returns one row saying zero. Select the offending rows themselves: SELECT id FROM ... WHERE ... rather than SELECT count(*) FROM ... WHERE ....")
+				fmt.Sprintf("The data rule %q counts the violations instead of returning them, so it can never hold.", inv.Name),
+				"A data rule holds when its statement returns no rows, and a bare count returns one row saying zero. Select the offending rows themselves: SELECT id FROM ... WHERE ... rather than SELECT count(*) FROM ... WHERE ....")
 		}
 		v.invariantPolling(base, inv)
 	}
@@ -2171,8 +2171,8 @@ func (v *validator) invariantPolling(base string, inv *schema.Invariant) {
 	if inv.Timeout == "" {
 		if inv.Wait != "" {
 			v.add(base+".wait",
-				fmt.Sprintf("The invariant %q sets a wait but no timeout.", inv.Name),
-				"wait only means something with timeout: it is the pause between checks of an invariant that is allowed to take a while. Add a timeout, or remove the wait.")
+				fmt.Sprintf("The data rule %q sets a wait but no timeout.", inv.Name),
+				"wait only means something with timeout: it is the pause between checks of a data rule that is allowed to take a while. Add a timeout, or remove the wait.")
 		}
 		return
 	}
@@ -2181,12 +2181,12 @@ func (v *validator) invariantPolling(base string, inv *schema.Invariant) {
 	switch {
 	case err != nil:
 		v.add(base+".timeout",
-			fmt.Sprintf("The timeout of invariant %q is not a duration: %s.", inv.Name, inv.Timeout),
+			fmt.Sprintf("The timeout of data rule %q is not a duration: %s.", inv.Name, inv.Timeout),
 			"Write it as a number with ms, s, m, h, or d, such as 30s or 5m.")
 	case timeout <= 0 || timeout > maxInvariantTimeout:
 		v.add(base+".timeout",
-			fmt.Sprintf("The timeout of invariant %q is %s, which is outside the range this allows.", inv.Name, inv.Timeout),
-			"Use a timeout longer than zero and no longer than 30m. An invariant that needs more time than that is a workflow's job to wait for, not a check on the data.")
+			fmt.Sprintf("The timeout of data rule %q is %s, which is outside the range this allows.", inv.Name, inv.Timeout),
+			"Use a timeout longer than zero and no longer than 30m. A data rule that needs more time than that is a task's job to wait for, not a check on the data.")
 	}
 
 	if inv.Wait == "" {
@@ -2196,16 +2196,16 @@ func (v *validator) invariantPolling(base string, inv *schema.Invariant) {
 	switch {
 	case err != nil:
 		v.add(base+".wait",
-			fmt.Sprintf("The wait of invariant %q is not a duration: %s.", inv.Name, inv.Wait),
+			fmt.Sprintf("The wait of data rule %q is not a duration: %s.", inv.Name, inv.Wait),
 			"Write it as a number with ms, s, m, h, or d, such as 500ms or 2s.")
 	case wait < minInvariantWait:
 		v.add(base+".wait",
-			fmt.Sprintf("The wait of invariant %q is %s, which polls faster than a read can finish.", inv.Name, inv.Wait),
+			fmt.Sprintf("The wait of data rule %q is %s, which polls faster than a read can finish.", inv.Name, inv.Wait),
 			"Use a wait of at least 100ms. Polling faster than that asks the database the same question again before it has had time to change its answer.")
 	case timeout > 0 && wait >= timeout:
 		v.add(base+".wait",
-			fmt.Sprintf("The wait of invariant %q is %s, which is not shorter than its timeout of %s.", inv.Name, inv.Wait, inv.Timeout),
-			"The wait is the pause between checks, so it has to be shorter than the timeout or the invariant is checked once at the boundary and never polled.")
+			fmt.Sprintf("The wait of data rule %q is %s, which is not shorter than its timeout of %s.", inv.Name, inv.Wait, inv.Timeout),
+			"The wait is the pause between checks, so it has to be shorter than the timeout or the data rule is checked once at the boundary and never polled.")
 	}
 }
 
@@ -2234,7 +2234,7 @@ func (v *validator) oracle(m *schema.Manifest) {
 
 	if len(o.Probes) == 0 && deref(o.Enabled) {
 		v.add("oracle.probes",
-			"The oracle is on and declares no requests to send.",
+			"oracle is on and lists no requests to send.",
 			"Add at least one probe. Both versions have to receive the same requests in the same "+
 				"order, so the plan is written down rather than discovered.")
 	}
@@ -2333,7 +2333,7 @@ func (v *validator) explore(m *schema.Manifest) {
 	}
 	if e.Enabled && len(e.Goals) == 0 {
 		v.add("explore.goals",
-			"Exploration is enabled and declares no goals.",
+			"Exploration is enabled and lists no goals.",
 			"Add a goal saying what somebody is trying to do, or set explore.enabled to false.")
 	}
 	personas := map[string]bool{}
@@ -2358,18 +2358,18 @@ func (v *validator) explore(m *schema.Manifest) {
 		// 'af test --only' would each match something different.
 		if workflows[g.Name] {
 			v.add(base+".name",
-				fmt.Sprintf("The goal %q has the same name as a workflow.", g.Name),
+				fmt.Sprintf("The goal %q has the same name as a task.", g.Name),
 				"Rename one. A report showing both would give two results the same label.")
 		}
 
 		if g.Persona == "" {
 			v.add(base+".persona",
-				fmt.Sprintf("Goal %q names no persona and the manifest declares none.", g.Name),
-				"Add a persona so that the agent has an account to explore as, or set login: none on one.")
+				fmt.Sprintf("Goal %q names no test user and antifailure.yaml declares none.", g.Name),
+				"Add a test user under `personas` so that the agent has an account to explore as, or set login: none on one.")
 		} else if !personas[g.Persona] {
 			v.add(base+".persona",
-				fmt.Sprintf("Goal %q explores as %q, which is not a declared persona.", g.Name, g.Persona),
-				"Check the spelling against the persona names.")
+				fmt.Sprintf("Goal %q explores as %q, which is not a declared test user.", g.Name, g.Persona),
+				"Check the spelling against the test user names.")
 		}
 
 		// The agent has no script and no expectations, so this sentence is the
@@ -2997,7 +2997,7 @@ func (v *validator) github(m *schema.Manifest) {
 	default:
 		v.add("github.mode",
 			fmt.Sprintf("The value %q is not one of actions, app or off.", g.Mode),
-			"actions runs everything inside the workflow. app uses the GitHub App and a control plane. off disables the integration.")
+			"actions runs everything inside the Actions file. app uses the GitHub App and a control plane. off disables the integration.")
 	}
 	switch g.ForkPolicy {
 	case "", schema.ForkNever, schema.ForkLabel, schema.ForkAlways:
@@ -3012,7 +3012,7 @@ func (v *validator) github(m *schema.Manifest) {
 		default:
 			v.add(fmt.Sprintf("github.teardown_on[%d]", i),
 				fmt.Sprintf("The value %q is not one of close, merge or ttl.", on),
-				"Teardown is unconditional whatever this says, so the shortest fix is to remove the key.")
+				"Cleanup is unconditional whatever this says, so the shortest fix is to remove the key.")
 		}
 	}
 }
@@ -3220,7 +3220,7 @@ func (v *validator) runtime(m *schema.Manifest) {
 	if ttlErr == nil && ttl <= 0 {
 		v.add("runtime.ttl",
 			fmt.Sprintf("The lifetime %q is not positive.", r.TTL),
-			"Set ttl to a positive duration such as 24h. An environment with no positive "+
+			"Set ttl to a positive duration such as 24h. An app copy with no positive "+
 				"lifetime is never collected by 'af env reap' and lives until somebody removes "+
 				"it by hand. Leave ttl unset to take the default of "+DefaultTTL+".")
 	}
@@ -3228,7 +3228,7 @@ func (v *validator) runtime(m *schema.Manifest) {
 		v.add("runtime.max_ttl",
 			fmt.Sprintf("The maximum lifetime %q is shorter than the lifetime %q.", r.MaxTTL, r.TTL),
 			"Set max_ttl to at least ttl. It is the furthest af env extend may push an "+
-				"environment's expiry, so a value below ttl leaves nothing to extend.")
+				"app copy's expiry, so a value below ttl leaves nothing to extend.")
 	}
 	if len(r.Targets) == 0 && r.Provider == schema.RuntimeKubernetes && r.Domain == DefaultDomain {
 		v.add("runtime.domain",
@@ -3336,7 +3336,7 @@ func (v *validator) placement(r *schema.Runtime) {
 		}
 		v.add("runtime.requires."+key,
 			fmt.Sprintf("No placement target satisfies %s=%s, and %s.", key, want, detail),
-			"Tag a target with it, or relax the requirement. An environment this manifest asks for could never be placed.")
+			"Tag a target with it, or relax the requirement. An app copy antifailure.yaml asks for could never be placed.")
 	}
 }
 
@@ -3937,11 +3937,11 @@ func (v *validator) chaos(m *schema.Manifest) {
 			case strings.TrimSpace(f.Service) == "":
 				v.add(base+".service",
 					"A fault targets a service and names none.",
-					"Name one of the services this manifest declares, or set target to database.")
+					"Name one of the services antifailure.yaml declares, or set target to database.")
 			case !services[f.Service]:
 				v.add(base+".service",
-					fmt.Sprintf("The fault targets the service %q, which this manifest does not declare.", f.Service),
-					"Name a service from the services block. A fault can only reach a container this environment created.")
+					fmt.Sprintf("The fault targets the service %q, which antifailure.yaml does not declare.", f.Service),
+					"Name a service from the services block. A fault can only reach a container this app copy created.")
 			}
 		default:
 			if strings.TrimSpace(f.Service) != "" {
@@ -4098,8 +4098,8 @@ func (v *validator) checkEnv(base string, c *schema.Check, secrets map[string]bo
 	}
 	if c.Service != "" {
 		v.add(base+".env",
-			fmt.Sprintf("Check %q names env, and it runs in service %q, which has its own environment.", c.Name, c.Service),
-			"env applies to a host check only. A service check runs in its container's environment, so set what it needs in that container.")
+			fmt.Sprintf("Check %q names env, and it runs in service %q, which has its own environment variables.", c.Name, c.Service),
+			"env applies to a host check only. A service check uses its container's environment variables, so set what it needs in that container.")
 	}
 	if len(c.Env) > maxCheckEnv {
 		v.add(base+".env",

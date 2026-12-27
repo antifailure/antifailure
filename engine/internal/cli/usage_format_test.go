@@ -35,12 +35,12 @@ func TestFormatUsage(t *testing.T) {
 		{
 			name: "one unreported call is singular",
 			u:    &env.Usage{InputTokens: 100, OutputTokens: 5, Calls: 1, UnreportedCalls: 1, Source: "provider"},
-			want: "model: 100 input and 5 output tokens in 1 call; 1 call reported no usage and counts as zero",
+			want: "model: 100 input and 5 output tokens in 1 call. 1 call reported no usage and counts as zero",
 		},
 		{
 			name: "many unreported calls are plural",
 			u:    &env.Usage{InputTokens: 1000, OutputTokens: 0, Calls: 4, UnreportedCalls: 3, Source: "provider"},
-			want: "model: 1,000 input and 0 output tokens in 4 calls; 3 calls reported no usage and count as zero",
+			want: "model: 1,000 input and 0 output tokens in 4 calls. 3 calls reported no usage and count as zero",
 		},
 		{
 			name: "numbers over 999999 group by millions",

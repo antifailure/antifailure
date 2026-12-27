@@ -115,7 +115,7 @@ your app answers with a redirect or with a status of 400 or above.`),
 			if path == "" {
 				return aferrors.Coded(aferrors.AFNET012,
 					"service", orAny(service),
-					"detail", "no webhook_path is set for "+provider+" in the manifest, and --path was not given")
+					"detail", "no webhook_path is set for "+provider+" in antifailure.yaml, and --path was not given")
 			}
 			if secret == "" {
 				// The same value the services received, so the application's

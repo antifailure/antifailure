@@ -130,7 +130,7 @@ func (r *Runtime) seedCloudResources(
 			progress(line)
 		}
 	}
-	progress(fmt.Sprintf("%d of %d declared cloud resources are reproduced in the twin",
+	progress(fmt.Sprintf("%d of %d listed cloud resources are copied into the app copy",
 		reproduced, len(spec.CloudResources)))
 }
 

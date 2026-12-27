@@ -405,7 +405,7 @@ services:
 	lines := log.snapshot()
 	require.GreaterOrEqual(t, len(lines), 3)
 	require.Contains(t, lines[0], "af cron run tick", "the cron line is not first")
-	require.Contains(t, lines[1], "the environment provides store as a datastore", "the datastore line is not second")
+	require.Contains(t, lines[1], "the app copy provides store as a datastore", "the datastore line is not second")
 	// buildOneFrom announces a build before the builder runs, so the line it
 	// prints first is not the builder's own. What matters is that every build
 	// line comes after both skip lines.

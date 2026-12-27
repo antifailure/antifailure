@@ -167,7 +167,7 @@ func printVerifyCoverage(env *Env, report verify.Report) {
 	for _, u := range report.Unread {
 		ruled := "no rule, copied unchanged"
 		if u.Ruled {
-			ruled = "masked by its rule"
+			ruled = "replaced by its rule"
 		}
 		env.Out.Printf("  %s %s (%s)\n", env.Out.S(StyleWarn, SymbolWarn), u, ruled)
 	}
@@ -187,7 +187,7 @@ func printVerifyCoverage(env *Env, report verify.Report) {
 // as it is.
 func printDefinitions(env *Env, definitions []string) {
 	for _, d := range definitions {
-		env.Out.Printf("  %s %s. Masking does not change a definition.\n", env.Out.S(StyleWarn, SymbolWarn), d)
+		env.Out.Printf("  %s %s. Masking does not change the schema.\n", env.Out.S(StyleWarn, SymbolWarn), d)
 	}
 }
 
@@ -216,12 +216,12 @@ func printVerifyRefusal(env *Env, report verify.Report) {
 // rule makes an unreadable column readable, and a reader who follows it writes
 // a rule, refreshes, and is refused again for the same reason.
 func refusalAdvice(report verify.Report) string {
-	const preamble = "The golden was not published, so nothing can branch from it. "
+	const preamble = "The database copy was not published, so no app copy can use it. "
 	if len(report.Findings) > 0 {
 		return preamble + "Add a rule for each column above and refresh again."
 	}
-	return preamble + "A column the scan could not read is not a column that passed, so " +
-		"grant the verifier access to each column above, or remove it, and refresh again."
+	return preamble + "A column the scan could not read has not passed. " +
+		"Give the scan access to each column above, or remove the column, and refresh again."
 }
 
 // FindingJSON is one value that still looks real.
@@ -518,8 +518,8 @@ func renderMaskPlan(env *Env, plan masking.Plan, rulesHash, source string, defin
 	// Reviewed columns are decisions and are listed below, and nothing
 	// is written to them, so they are counted apart from the rewrites.
 	if reviewed := len(plan.Reviewed()); reviewed > 0 {
-		env.Out.Printf("  %d columns reviewed and found safe, which are not written; "+
-			"%d tables have nothing else and get no statement.\n",
+		env.Out.Printf("  %d columns were reviewed and found safe, so nothing is written to them. "+
+			"%d tables have only such columns and are not changed.\n",
 			reviewed, len(plan.Unwritten))
 	}
 	// The count that matters, at the top, beside the count that
@@ -543,8 +543,8 @@ func renderMaskPlan(env *Env, plan masking.Plan, rulesHash, source string, defin
 		// their own schema could not tell which had happened to which
 		// column, which is the one thing the list is for.
 		env.Out.Println(env.Out.Wrap(
-			"Nothing decided what happens to these. Each one says what the default did "+
-				"with it. Add a rule for each, or decide that what happened is fine.", 0))
+			"No rule says what happens to these. Each one shows what the default did "+
+				"with it. Add a rule for each, or decide that the default is fine.", 0))
 		env.Out.Println("")
 		for _, a := range plan.Unclassified {
 			did := "COPIED UNCHANGED"
@@ -568,7 +568,7 @@ func renderMaskPlan(env *Env, plan masking.Plan, rulesHash, source string, defin
 		env.Out.Println("")
 		env.Out.Println(env.Out.Wrap(
 			"This plan will not be run. A masking run that fails partway leaves a table "+
-				"neither real nor safe, with nothing to say which rows are which.", 0))
+				"neither real nor safe, and you cannot tell which rows are which.", 0))
 		return aferrors.Coded(aferrors.AFMSK010,
 			"detail", masking.DescribeProblems(plan.Problems))
 	}
@@ -657,12 +657,12 @@ copied unchanged because no rule covered them.`),
 				return nil
 			}
 
-			env.Out.Section("What this branch cannot be trusted about")
+			env.Out.Section("What the scan found")
 			printVerifyRefusal(env, report)
 			env.Out.Println("")
 			env.Out.Println(env.Out.Wrap(
-				"A golden in this state cannot be branched. Add a rule for each column above "+
-					"with 'af mask plan' to see what is covered.", 0))
+				"A database copy like this cannot be used for app copies. Add a rule for each column above, "+
+					"then run 'af mask plan' to see what is covered.", 0))
 			return verifyFailure(report)
 		},
 	}

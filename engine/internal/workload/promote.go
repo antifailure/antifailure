@@ -110,12 +110,12 @@ type PromotionSource struct {
 // reasonably have assumed survived.
 func droppedByCompilation(e explore.Exploration) []string {
 	out := []string{
-		"the workflow is planned again from the start path rather than replayed, " +
+		"the task is planned again from the start path rather than replayed, " +
 			"so it can take a different route to the same goal and still pass",
 		"the values the exploration typed into forms are not carried over; the " +
-			"workflow's persona supplies its own",
-		"the exploration's seed does not steer the workflow, because a declared " +
-			"workflow makes no random choices to seed",
+			"task's test user supplies its own",
+		"the exploration's seed does not steer the task, because a declared " +
+			"task makes no random choices to seed",
 		"the pages the exploration visited on the way are not asserted, only the " +
 			"goal it was looking for",
 	}
@@ -130,7 +130,7 @@ func droppedByCompilation(e explore.Exploration) []string {
 	}
 	if e.Evidence.Trace != "" || e.Evidence.Video != "" || e.Evidence.Screenshot != "" {
 		out = append(out, "the trace, video and screenshot belong to the exploration's own "+
-			"run and are not carried into the workflow")
+			"run and are not carried into the task")
 	}
 	return out
 }
@@ -151,18 +151,18 @@ func Promote(e explore.Exploration, persona string, seed string) (*Promotion, er
 			"detail", "the exploration was blocked, so it has no journey to compile")
 	case !e.Reached:
 		return nil, aferrors.Coded(aferrors.AFWLD010, "exploration", e.Name,
-			"detail", "the exploration did not reach its goal, so the workflow it would "+
+			"detail", "the exploration did not reach its goal, so the task it would "+
 				"compile into would assert something nothing has ever shown to be reachable")
 	case strings.TrimSpace(e.Name) == "":
 		return nil, aferrors.Coded(aferrors.AFWLD010, "exploration", "(unnamed)",
-			"detail", "an exploration with no name compiles into a workflow nothing can select")
+			"detail", "an exploration with no name compiles into a task nothing can select")
 	}
 
 	workflow, notes := explore.Compile(e, persona)
 	block, err := manifestBlock(workflow)
 	if err != nil {
 		return nil, aferrors.Coded(aferrors.AFWLD010, "exploration", e.Name,
-			"detail", "the compiled workflow could not be written as YAML: "+err.Error())
+			"detail", "the compiled task could not be written as YAML: "+err.Error())
 	}
 
 	dropped := droppedByCompilation(e)
@@ -272,10 +272,10 @@ func CompareJourney(p Promotion, now explore.Exploration) Drift {
 		d.Detail = "the two explorations were walked from different seeds, so a difference " +
 			"between them says nothing about the application"
 	case !now.Reached:
-		d.Detail = "the goal is no longer reachable from this seed, and the promoted workflow " +
+		d.Detail = "the goal is no longer reachable from this seed, and the promoted task " +
 			"is planned again on every run so it can still be passing"
 	case d.Moved:
-		d.Detail = "the route to the goal has changed since this workflow was promoted"
+		d.Detail = "the route to the goal has changed since this task was promoted"
 	default:
 		d.Detail = "the route to the goal is unchanged"
 	}

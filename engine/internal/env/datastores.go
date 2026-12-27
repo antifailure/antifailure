@@ -360,14 +360,14 @@ func (o *Orchestrator) datastoreGolden(
 		return secrets.Value{}, aferrors.Coded(aferrors.AFDB012, "count", fmt.Sprint(refused))
 	}
 	if version == "" {
-		o.progress(fmt.Sprintf("no golden for the datastore %s yet, creating one", h.decl.Name))
+		o.progress(fmt.Sprintf("no database copy for the datastore %s yet, creating one", h.decl.Name))
 		made, refreshErr := o.refreshDatastore(ctx, s, h, want)
 		if refreshErr != nil {
 			return secrets.Value{}, refreshErr
 		}
 		version = made.Version
 	} else {
-		o.progress(fmt.Sprintf("the datastore %s branches golden %s, %d other versions were "+
+		o.progress(fmt.Sprintf("the datastore %s uses database copy %s. %d other versions were "+
 			"made for something else", h.decl.Name, version, refused))
 	}
 
@@ -389,7 +389,7 @@ func (o *Orchestrator) datastoreGolden(
 	}
 	o.hideAddress(url)
 	o.event(s, events.Progress,
-		fmt.Sprintf("the datastore %s is branched from %s", h.decl.Name, version))
+		fmt.Sprintf("the datastore %s is made from database copy %s", h.decl.Name, version))
 	return url, nil
 }
 
@@ -429,7 +429,7 @@ func (o *Orchestrator) refreshDatastore(
 		// legitimate starting point and an unannounced one is how somebody
 		// ends up trusting a blank ClickHouse.
 		o.progress(fmt.Sprintf(
-			"the datastore %s has no source, so its golden holds no rows. Set "+
+			"the datastore %s has no source, so its database copy holds no rows. Set "+
 				"source_url_env on it and add that secret to the repository.", h.decl.Name))
 	}
 
@@ -473,7 +473,7 @@ func (o *Orchestrator) refreshDatastore(
 		return DatastoreGolden{}, err
 	}
 	o.progress(fmt.Sprintf(
-		"the datastore %s golden %s holds %d rows across %d tables, masked and verified over "+
+		"the datastore %s safe database copy %s holds %d rows across %d tables. It passed the scan of "+
 			"%d columns", h.decl.Name, gv.ID, masked.Rows, masked.Tables, report.Columns))
 	return DatastoreGolden{
 		Name: h.decl.Name, Version: gv.ID, Rows: masked.Rows,

@@ -56,7 +56,7 @@ func TestGoldenGCAll_PlanListsEveryGoldenAndRemovesNothing(t *testing.T) {
 	require.Empty(t, destroyed)
 
 	text := buf.String()
-	require.Contains(t, text, "Would remove 4 goldens (all of them)")
+	require.Contains(t, text, "Would remove 4 database copies (all of them)")
 	require.Contains(t, text, "gv_new")
 	require.Contains(t, text, "gv_mid")
 	require.Contains(t, text, "gv_old")
@@ -99,7 +99,7 @@ func TestGoldenGCAll_YesRemovesTheNewestVerifiedToo(t *testing.T) {
 
 	require.Equal(t, []string{"gv_new", "gv_mid", "gv_old"}, destroyed)
 	text := buf.String()
-	require.Contains(t, text, "Removed 3 goldens. This project has no golden now; the next af golden refresh makes one.")
+	require.Contains(t, text, "Removed 3 database copies. This project has none now. The next af golden refresh makes one.")
 }
 
 // TestGoldenGCAll_RefusesBeforeRemovingAnythingWhileAnEnvironmentUsesAGolden tests that
@@ -139,7 +139,7 @@ func TestGoldenGCAll_RefusesBeforeRemovingAnythingWhileAnEnvironmentUsesAGolden(
 	require.Empty(t, destroyed, "destroy should not be called when refusing")
 
 	text := buf.String()
-	require.Contains(t, text, "in use: gv_new is the source of 2 environment(s): env_1, env_2")
+	require.Contains(t, text, "in use: gv_new is used by app copies (2): env_1, env_2")
 }
 
 // TestGoldenGCAll_WithEnvironmentsRemovesTheirDatabasesFirstThenTheGoldens tests that
@@ -190,8 +190,8 @@ func TestGoldenGCAll_WithEnvironmentsRemovesTheirDatabasesFirstThenTheGoldens(t 
 	require.Equal(t, []string{"gv_new", "gv_mid"}, destroyedGoldens)
 
 	text := buf.String()
-	require.Contains(t, text, "Removed 3 environment database(s) first.")
-	require.Contains(t, text, "Removed 2 goldens. This project has no golden now; the next af golden refresh makes one.")
+	require.Contains(t, text, "Removed 3 app copy database(s) first.")
+	require.Contains(t, text, "Removed 2 database copies. This project has none now. The next af golden refresh makes one.")
 }
 
 // TestGoldenGCAll_StopsBeforeAnyGoldenWhenAnEnvironmentDatabaseWillNotGo tests that
@@ -265,7 +265,7 @@ func TestGoldenGC_WithoutAllStillKeepsTheNewestVerified(t *testing.T) {
 	require.Contains(t, text, "Would remove 3")
 	require.Contains(t, text, "gv_old")
 	require.Contains(t, text, "gv_unverified")
-	require.Contains(t, text, "gv_new: it is the newest verified golden")
+	require.Contains(t, text, "gv_new: it is the newest safe database copy")
 	require.Contains(t, text, "gv_mid: this project retains 1 and there are newer ones")
 	require.NotContains(t, text, "gv_new would be removed")
 }
@@ -281,7 +281,7 @@ func TestGoldenGCAll_RefusesKeep(t *testing.T) {
 	cmd.SetContext(context.Background())
 	err := cmd.Execute()
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "--all removes every golden, so --keep has nothing to count")
+	require.Contains(t, err.Error(), "--all removes every database copy, so --keep has nothing to count")
 }
 
 // TestGoldenGCAll_WithEnvironmentsNeedsAll tests that --with-environments without --all returns a usage error.
@@ -370,7 +370,7 @@ func TestPlanGoldenGC_AllRemovesTheNewestVerifiedAndDefaultKeepsIt(t *testing.T)
 	for _, d := range planDefault.decisions {
 		if d.Version.ID == "gv_new" {
 			require.False(t, d.Remove, "newest verified should be kept by default")
-			require.Contains(t, d.Reason, "newest verified golden")
+			require.Contains(t, d.Reason, "newest safe database copy")
 		}
 		if d.Version.ID == "gv_mid" || d.Version.ID == "gv_old" {
 			require.True(t, d.Remove, "older verified goldens should be removed past keep=1")
@@ -547,6 +547,6 @@ func TestGoldenGCAll_DoesNotClaimTheProjectIsEmptyWhenAGoldenWasRefused(t *testi
 
 	text := buf.String()
 	// Should say "Removed 2 goldens, 1 refused." not "This project has no golden now"
-	require.Contains(t, text, "Removed 2 goldens, 1 refused.")
-	require.NotContains(t, text, "This project has no golden now")
+	require.Contains(t, text, "Removed 2 database copies. 1 could not be removed.")
+	require.NotContains(t, text, "This project has none now")
 }

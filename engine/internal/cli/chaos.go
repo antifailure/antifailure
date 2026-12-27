@@ -50,12 +50,12 @@ under policy in antifailure.yaml.
 			if m.Chaos == nil || !m.Chaos.Enabled {
 				if e.Out.Format == FormatJSON {
 					return e.Out.JSON(ChaosJSON{
-						Skipped: "this manifest declares no chaos block, or declares one that is off"})
+						Skipped: "antifailure.yaml has no chaos block, or the block is turned off"})
 				}
 				e.Out.Println("")
 				e.Out.Empty(
-					"This manifest declares no faults. They are the failures a rehearsal injects "+
-						"into its own environment so that a recovery can be proved rather than hoped for, "+
+					"antifailure.yaml lists no faults. A fault is a failure this command causes on purpose "+
+						"in its own app copy, to prove that the app recovers, "+
 						"and they are described at https://antifailure.dev/docs/guides/chaos", "", "")
 				return nil
 			}
@@ -119,7 +119,7 @@ func printChaos(e *Env, run *env.ChaosRun) {
 			continue
 		case f.Error != "" && f.Injected && !f.Undone:
 			e.Out.Status(SymbolWarn, f.Name, f.Kind+" on "+f.Target)
-			e.Out.Note(StyleDim, "Injected and not undone, so this environment is still broken: "+f.Error)
+			e.Out.Note(StyleDim, "Injected and not undone, so this app copy is still broken: "+f.Error)
 			printChaosInvariants(e, f)
 			continue
 		case f.Error != "":
@@ -200,7 +200,7 @@ func printChaos(e *Env, run *env.ChaosRun) {
 // the fault after the recovery" on the one screen this arm exists for.
 func printChaosInvariants(e *Env, f report.ChaosFault) {
 	for _, i := range f.Invariants {
-		e.Out.Printf("      invariant      %s\n", e.Out.Wrap(
+		e.Out.Printf("      data rule      %s\n", e.Out.Wrap(
 			fmt.Sprintf("%s: before the fault %s; after the recovery %s",
 				i.Name, i.BeforeSays(), i.AfterSays()), chaosValueIndent))
 	}

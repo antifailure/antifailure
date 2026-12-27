@@ -263,7 +263,7 @@ func proveMaskingLeakIsNamed(t *testing.T) bool {
 	require.Equal(t, report.VerdictFail, run.Verdict())
 	require.Contains(t, comment, "public.customers.contact",
 		"the comment refuses without naming the column that leaked")
-	require.Contains(t, comment, "still parses as real data")
+	require.Contains(t, comment, "still looks like real data")
 	require.Contains(t, comment, "`masking`")
 	require.Error(t, ciExit(run))
 	t.Logf("verbatim, the break:\n%s", saysNoHeadlineAndFindings(run))
@@ -286,7 +286,7 @@ func proveMaskingLeakIsNamed(t *testing.T) bool {
 		"a clean branch produced a finding, so the case cannot pass and is permanently red")
 	clean := saysNoRun(nil)
 	require.Equal(t, report.VerdictPass, clean.Verdict())
-	require.Contains(t, clean.Comment(), "All 1 workflows passed.")
+	require.Contains(t, clean.Comment(), "All 1 tasks passed.")
 	t.Logf("verbatim, restored: %s", clean.Headline())
 	return true
 }
@@ -361,7 +361,7 @@ func proveInvariantViolationIsNamed(t *testing.T) bool {
 	require.Equal(t, 1, run.InvariantsViolated(),
 		"a row the statement selects did not register as a violation")
 	require.Equal(t, report.VerdictFail, run.Verdict())
-	require.Equal(t, "Every workflow passed and 1 invariant did not hold.", run.Headline())
+	require.Equal(t, "Every task passed and 1 data rule did not hold.", run.Headline())
 
 	comment := run.Comment()
 	require.Contains(t, comment, "no_paid_order_is_negative",
@@ -385,7 +385,7 @@ func proveInvariantViolationIsNamed(t *testing.T) bool {
 		"an invariant whose statement returns no rows was reported violated, so the case "+
 			"is permanently red and proves nothing")
 	require.Equal(t, report.VerdictPass, restored.Verdict())
-	require.Equal(t, "All 1 workflows passed, and 1 invariant held.", restored.Headline())
+	require.Equal(t, "All 1 tasks passed, and 1 data rule held.", restored.Headline())
 	require.NoError(t, ciExit(restored))
 	t.Logf("verbatim, restored: %s", restored.Headline())
 	return true
@@ -425,10 +425,10 @@ func proveWorkflowFailureIsNamed(t *testing.T) bool {
 		"the workflow failed for some reason other than the expectation it was given, so "+
 			"this case is not about the assertion it claims to be about")
 	require.Equal(t, report.VerdictFail, run.Verdict())
-	require.Equal(t, "1 workflow failed.", run.Headline())
+	require.Equal(t, "1 task failed.", run.Headline())
 
 	comment := run.Comment()
-	require.Contains(t, comment, "1 workflow failed.")
+	require.Contains(t, comment, "1 task failed.")
 	// The table CELL, not the name anywhere in the comment. Two earlier
 	// versions of this line could not say no. The first looked for "checkout",
 	// which is also in `feature/checkout` in the footer. The second looked for
@@ -456,7 +456,7 @@ func proveWorkflowFailureIsNamed(t *testing.T) bool {
 		"the same workflow against a page that confirms the order did not pass, so the case "+
 			"is permanently red and proves nothing; detail was %q", restored.Workflows[0].Detail)
 	require.Equal(t, report.VerdictPass, restored.Verdict())
-	require.Equal(t, "All 1 workflows passed.", restored.Headline())
+	require.Equal(t, "All 1 tasks passed.", restored.Headline())
 	require.NoError(t, ciExit(restored))
 	t.Logf("verbatim, restored: %s", restored.Headline())
 	return true

@@ -535,7 +535,7 @@
       "area": "DB",
       "areaName": "Database",
       "message": "The safe database copy {version} no longer exists.",
-      "resolution": "Run 'af golden list' to see the safe database copies you have, or 'af golden refresh' to make one. 'af up' picks a version for you.",
+      "resolution": "Run 'af golden list' to see the database copies you have, or 'af golden refresh' to make one. 'af up' picks a version for you.",
       "docs": "https://antifailure.dev/docs/concepts/goldens",
       "retryable": false,
       "exitCode": 5,

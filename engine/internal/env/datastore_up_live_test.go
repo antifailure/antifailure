@@ -276,7 +276,7 @@ func TestUpLive_AnEnvironmentHoldsAMaskedPostgresAndAMaskedClickHouse(t *testing
 	afterData := datastoreComponent(t, afterInv, "events data")
 	require.Contains(t, afterData.Detail, "1 table over 3 rows",
 		"the environment holds a masked ClickHouse and the report does not say what is in it")
-	require.Contains(t, afterData.Detail, "branched from "+golden.Datastores[0].Version)
+	require.Contains(t, afterData.Detail, "made from database copy "+golden.Datastores[0].Version)
 	// Unmeasured rather than reproduced, and the report says why: nothing here
 	// records what production's events store holds, so the branch has not been
 	// shown to reproduce it. The primary database's data component is the same

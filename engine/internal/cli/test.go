@@ -128,9 +128,9 @@ func formatUsage(u *env.Usage) string {
 	}
 	if u.UnreportedCalls > 0 {
 		if u.UnreportedCalls == 1 {
-			s += "; 1 call reported no usage and counts as zero"
+			s += ". 1 call reported no usage and counts as zero"
 		} else {
-			s += fmt.Sprintf("; %s calls reported no usage and count as zero", groupDigits(u.UnreportedCalls))
+			s += fmt.Sprintf(". %s calls reported no usage and count as zero", groupDigits(u.UnreportedCalls))
 		}
 	}
 	return s
@@ -204,7 +204,7 @@ func printInvariants(e *Env, report *env.TestReport) {
 		return
 	}
 	e.Out.Println("")
-	e.Out.Printf("  %s\n", e.Out.S(StyleDim, "invariants"))
+	e.Out.Printf("  %s\n", e.Out.S(StyleDim, "data rules"))
 	for _, inv := range report.Invariants {
 		switch {
 		case inv.Error != "":
@@ -239,7 +239,7 @@ func printInvariants(e *Env, report *env.TestReport) {
 				e.Out.Printf("      %s\n", strings.Join(row, "  "))
 			}
 			if inv.More {
-				e.Out.Printf("      %s\n", e.Out.S(StyleDim, "and more; run the statement to see them all"))
+				e.Out.Printf("      %s\n", e.Out.S(StyleDim, "and more. Run the query to see them all"))
 			}
 		}
 	}
@@ -276,7 +276,7 @@ func nothingVerified(r *env.TestReport) error {
 		"%d blocked and %d unverified, and none passed, failed or was flaky",
 		r.Blocked, r.Unverified)
 	if len(r.Results) == 0 {
-		detail = "the manifest declares no workflows to run"
+		detail = "antifailure.yaml lists no tasks to run"
 	}
 	return aferrors.Coded(aferrors.AFAGT007, "detail", detail)
 }

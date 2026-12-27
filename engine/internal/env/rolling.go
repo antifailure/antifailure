@@ -163,7 +163,7 @@ func (o *Orchestrator) rollingCheck(
 		return stopped
 	}
 
-	o.progress("driving the previous release's workflows against the migrated branch")
+	o.progress("driving the previous release's tasks against the migrated database")
 	report, err := o.driveRunner(ctx, runnerJob{
 		Runner: runner, EnvID: migrated.envID, BaseURL: migrated.url, Artifacts: o.artifactsDir(migrated.envID),
 		Workflows: migrated.workflows, Personas: migrated.personas,
@@ -245,8 +245,8 @@ func (o *Orchestrator) rollingControl(
 	out := map[string]insights.RunnerOutcome{}
 
 	o.progress(fmt.Sprintf(
-		"%d workflow(s) failed, so the same release is being run against the same golden "+
-			"carrying the schema it was deployed against, to see whether this branch's "+
+		"%d task(s) failed, so the same release is being run against the same database copy "+
+			"with the schema it was deployed against, to see whether this branch's "+
 			"migrations are the difference",
 		len(only)))
 
@@ -373,7 +373,7 @@ func (o *Orchestrator) bringUpPreviousRelease(
 		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 		defer cancel()
 		if _, derr := s.runtime.Down(c, in.envID); derr != nil {
-			o.progress("the previous release's environment could not be fully removed: " +
+			o.progress("the previous release's app copy could not be fully removed: " +
 				o.opts.Redactor.String(derr.Error()))
 		}
 		// Destroyed whether or not the check passed, for the reason the

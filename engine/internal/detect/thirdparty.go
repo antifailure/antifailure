@@ -104,8 +104,8 @@ var thirdParties = []ThirdParty{
 	},
 	{
 		Name: "Amazon SES over SMTP", Hosts: []string{"email-smtp.*.amazonaws.com"}, Mode: "block",
-		Why: "The sidecar speaks HTTP, so the SMTP submission port is refused rather than captured. " +
-			"Mail sent this way would not reach the inbox, and an environment able to open it could " +
+		Why: "The gateway speaks HTTP, so the SMTP submission port is refused rather than captured. " +
+			"Mail sent this way would not reach the inbox, and an app copy able to open it could " +
 			"send to a real address.",
 		EnvHints: []string{"SES_SMTP_USERNAME", "SES_SMTP_PASSWORD"},
 		Cloud:    "aws", Tokens: []string{"ses-smtp"},
@@ -130,31 +130,31 @@ var thirdParties = []ThirdParty{
 	},
 	{
 		Name: "Segment", Hosts: []string{"api.segment.io", "cdn.segment.com"}, Mode: "block",
-		Why:      "Analytics from a preview environment would pollute production reporting.",
+		Why:      "Analytics from a preview app copy would pollute production reporting.",
 		Packages: []string{"@segment/analytics-node", "analytics-node", "@segment/analytics-next"},
 		EnvHints: []string{"SEGMENT_WRITE_KEY"},
 	},
 	{
 		Name: "PostHog", Hosts: []string{"app.posthog.com", "us.i.posthog.com", "eu.i.posthog.com"}, Mode: "block",
-		Why:      "Analytics from a preview environment would pollute production reporting.",
+		Why:      "Analytics from a preview app copy would pollute production reporting.",
 		Packages: []string{"posthog-node", "posthog-js", "posthog"},
 		EnvHints: []string{"POSTHOG_API_KEY", "NEXT_PUBLIC_POSTHOG_KEY"},
 	},
 	{
 		Name: "Mixpanel", Hosts: []string{"api.mixpanel.com"}, Mode: "block",
-		Why:      "Analytics from a preview environment would pollute production reporting.",
+		Why:      "Analytics from a preview app copy would pollute production reporting.",
 		Packages: []string{"mixpanel", "mixpanel-browser"},
 		EnvHints: []string{"MIXPANEL_TOKEN"},
 	},
 	{
 		Name: "Sentry", Hosts: []string{"*.ingest.sentry.io", "sentry.io"}, Mode: "block",
-		Why:      "Errors from a preview environment would drown the production error feed.",
+		Why:      "Errors from a preview app copy would drown the production error feed.",
 		Packages: []string{"@sentry/node", "@sentry/nextjs", "@sentry/browser", "sentry-sdk", "sentry-ruby"},
 		EnvHints: []string{"SENTRY_DSN"},
 	},
 	{
 		Name: "Datadog", Hosts: []string{"api.datadoghq.com", "*.datadoghq.com"}, Mode: "block",
-		Why:      "Metrics from a preview environment would distort production dashboards.",
+		Why:      "Metrics from a preview app copy would distort production dashboards.",
 		Packages: []string{"dd-trace", "datadog-metrics", "ddtrace"},
 		EnvHints: []string{"DD_API_KEY", "DATADOG_API_KEY"},
 	},
@@ -166,19 +166,19 @@ var thirdParties = []ThirdParty{
 	},
 	{
 		Name: "Clerk", Hosts: []string{"api.clerk.com", "api.clerk.dev", "*.clerk.accounts.dev"}, Mode: "sandbox",
-		Why:      "Clerk has development instances, so personas sign in through the real flow.",
+		Why:      "Clerk has development instances, so test users sign in through the real flow.",
 		Packages: []string{"@clerk/nextjs", "@clerk/clerk-sdk-node", "@clerk/backend", "@clerk/clerk-js"},
 		EnvHints: []string{"CLERK_SECRET_KEY", "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"},
 	},
 	{
 		Name: "WorkOS", Hosts: []string{"api.workos.com"}, Mode: "sandbox",
-		Why:      "WorkOS has a staging environment, so personas sign in through the real flow.",
+		Why:      "WorkOS has a staging environment, so test users sign in through the real flow.",
 		Packages: []string{"@workos-inc/node", "@workos-inc/authkit-nextjs", "workos"},
 		EnvHints: []string{"WORKOS_API_KEY", "WORKOS_CLIENT_ID"},
 	},
 	{
 		Name: "Auth0", Hosts: []string{"*.auth0.com"}, Mode: "sandbox",
-		Why:      "Auth0 tenants are free to create, so personas sign in through the real flow.",
+		Why:      "Auth0 tenants are free to create, so test users sign in through the real flow.",
 		Packages: []string{"auth0", "@auth0/nextjs-auth0", "express-openid-connect"},
 		EnvHints: []string{"AUTH0_CLIENT_SECRET", "AUTH0_DOMAIN"},
 	},
@@ -186,7 +186,7 @@ var thirdParties = []ThirdParty{
 	// is a Supabase branch, so the allow below is never drafted for another database.
 	{
 		Name: "Supabase", Hosts: []string{"*.supabase.co", "*.supabase.in"}, Mode: "allow",
-		Why:      "The environment's own Supabase project is the database, so its API is reached directly.",
+		Why:      "The app copy's own Supabase project is the database, so its API is reached directly.",
 		Packages: []string{"@supabase/supabase-js", "@supabase/ssr", "@supabase/auth-helpers-nextjs", "supabase"},
 		EnvHints: []string{"SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"},
 	},
@@ -204,7 +204,7 @@ var thirdParties = []ThirdParty{
 	},
 	{
 		Name: "Cloudinary", Hosts: []string{"api.cloudinary.com", "res.cloudinary.com"}, Mode: "allow",
-		Why:      "Media is read only in a preview environment, so reads pass through.",
+		Why:      "Media is read only in a preview app copy, so reads pass through.",
 		Packages: []string{"cloudinary", "next-cloudinary"},
 		EnvHints: []string{"CLOUDINARY_URL", "CLOUDINARY_API_SECRET"},
 	},
@@ -216,20 +216,20 @@ var thirdParties = []ThirdParty{
 	},
 	{
 		Name: "Upstash", Hosts: []string{"*.upstash.io"}, Mode: "allow",
-		Why:      "The environment's own Upstash database is reached directly.",
+		Why:      "The app copy's own Upstash database is reached directly.",
 		Packages: []string{"@upstash/redis", "@upstash/ratelimit", "@upstash/qstash"},
 		EnvHints: []string{"UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN"},
 	},
 	{
 		Name: "TikTok", Hosts: []string{"open.tiktokapis.com", "open-upload.tiktokapis.com", "upload.us.tiktokapis.com"},
 		Mode:     "mock",
-		Why:      "A post from a preview environment would appear on a real TikTok account, so publishing is mocked.",
+		Why:      "A post from a preview app copy would appear on a real TikTok account, so publishing is mocked.",
 		EnvHints: []string{"TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "TIKTOK_ACCESS_TOKEN"},
 	},
 	{
 		Name: "Instagram (Meta Graph API)", Hosts: []string{"graph.facebook.com", "graph.instagram.com", "rupload.facebook.com"},
 		Mode:     "mock",
-		Why:      "A reel or post from a preview environment would publish to a real Instagram account, so publishing is mocked.",
+		Why:      "A reel or post from a preview app copy would publish to a real Instagram account, so publishing is mocked.",
 		Packages: []string{"facebook-business", "facebook-sdk"},
 		EnvHints: []string{"INSTAGRAM_ACCESS_TOKEN", "META_ACCESS_TOKEN", "FACEBOOK_ACCESS_TOKEN",
 			"INSTAGRAM_BUSINESS_ACCOUNT_ID", "FACEBOOK_APP_SECRET"},
@@ -239,7 +239,7 @@ var thirdParties = []ThirdParty{
 		// The token endpoint is not listed here on purpose. The Google OAuth
 		// token entry in the cloud section keeps oauth2.googleapis.com blocked
 		// for every Google service, and this entry must not reopen it.
-		Why: "A video uploaded from a preview environment would publish to a real YouTube channel, so " +
+		Why: "A video uploaded from a preview app copy would publish to a real YouTube channel, so " +
 			"uploads are mocked. The token endpoint, oauth2.googleapis.com, stays blocked until the user " +
 			"sets a rule for it, because it is the sign in exchange every Google service shares.",
 		Packages: []string{"@googleapis/youtube"},
@@ -247,7 +247,7 @@ var thirdParties = []ThirdParty{
 	},
 	{
 		Name: "X", Hosts: []string{"api.x.com", "api.twitter.com", "upload.twitter.com"}, Mode: "mock",
-		Why: "A post from a preview environment would appear on a real X account, so posting is mocked. " +
+		Why: "A post from a preview app copy would appear on a real X account, so posting is mocked. " +
 			"The legacy v1.1 media upload on upload.twitter.com has no mock, so a request to that path is " +
 			"refused with a skeleton rather than answered.",
 		Packages: []string{"twitter-api-v2", "tweepy", "twitter-api-sdk"},
@@ -255,7 +255,7 @@ var thirdParties = []ThirdParty{
 	},
 	{
 		Name: "LinkedIn", Hosts: []string{"api.linkedin.com", "www.linkedin.com"}, Mode: "mock",
-		Why:      "A post from a preview environment would appear on a real LinkedIn profile, so posting is mocked.",
+		Why:      "A post from a preview app copy would appear on a real LinkedIn profile, so posting is mocked.",
 		EnvHints: []string{"LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET", "LINKEDIN_ACCESS_TOKEN"},
 	},
 
@@ -293,7 +293,7 @@ var thirdParties = []ThirdParty{
 		// and eight S3 entries in a generated manifest is a manifest nobody
 		// reads. They still reach nothing, because the default is block; the
 		// refusal says no rule matches rather than naming S3.
-		Why: "An object written from a preview environment lands in the real bucket, where nothing " +
+		Why: "An object written from a preview app copy lands in the real bucket, where nothing " +
 			"tells it apart from production data afterwards.",
 		Packages: []string{"@aws-sdk/client-s3", "@aws-sdk/lib-storage", "aws-sdk", "boto3",
 			"aws-sdk-go", "aws-sdk-go-v2", "aws-sdk-s3", "fog-aws"},
@@ -303,7 +303,7 @@ var thirdParties = []ThirdParty{
 	{
 		Name: "Amazon SQS", Hosts: []string{"sqs.*.amazonaws.com"}, Mode: "block",
 		Why: "A message sent to a real queue is picked up by production workers, which is a preview " +
-			"environment reaching into production through the back door.",
+			"app copy reaching into production through the back door.",
 		Packages: []string{"@aws-sdk/client-sqs", "aws-sdk", "boto3", "aws-sdk-go", "aws-sdk-go-v2"},
 		EnvHints: []string{"SQS_QUEUE_URL", "AWS_SQS_QUEUE_URL"},
 		Cloud:    "aws", Tokens: []string{"sqs"},
@@ -320,7 +320,7 @@ var thirdParties = []ThirdParty{
 		Name:  "Amazon DynamoDB",
 		Hosts: []string{"dynamodb.*.amazonaws.com", "streams.dynamodb.*.amazonaws.com"},
 		Mode:  "block",
-		Why: "This is a production datastore, and an environment writing to it is writing to " +
+		Why: "This is a production datastore, and an app copy writing to it is writing to " +
 			"production. Antifailure branches Postgres and does not yet branch this.",
 		Packages: []string{"@aws-sdk/client-dynamodb", "@aws-sdk/lib-dynamodb", "dynamoose",
 			"aws-sdk", "boto3", "aws-sdk-go", "aws-sdk-go-v2"},
@@ -345,7 +345,7 @@ var thirdParties = []ThirdParty{
 	},
 	{
 		Name: "AWS Secrets Manager", Hosts: []string{"secretsmanager.*.amazonaws.com"}, Mode: "block",
-		Why: "Reading it hands a production credential to an environment running unreviewed code " +
+		Why: "Reading it hands a production credential to an app copy running unreviewed code " +
 			"against a copy of production data, which is the one thing this product exists to stop.",
 		Packages: []string{"@aws-sdk/client-secrets-manager", "aws-sdk", "boto3", "aws-sdk-go", "aws-sdk-go-v2"},
 		EnvHints: []string{"AWS_SECRET_NAME", "SECRETS_MANAGER_SECRET_ID"},
@@ -361,7 +361,7 @@ var thirdParties = []ThirdParty{
 	},
 	{
 		Name: "AWS STS", Hosts: []string{"sts.amazonaws.com", "sts.*.amazonaws.com"}, Mode: "block",
-		Why: "STS mints credentials. An environment that can call it can hold a production role for " +
+		Why: "STS mints credentials. An app copy that can call it can hold a production role for " +
 			"an hour, and no rule about any other host applies to what it does with one.",
 		Packages: []string{"@aws-sdk/client-sts", "aws-sdk", "boto3", "aws-sdk-go", "aws-sdk-go-v2"},
 		EnvHints: []string{"AWS_ROLE_ARN", "AWS_WEB_IDENTITY_TOKEN_FILE"},
@@ -369,7 +369,7 @@ var thirdParties = []ThirdParty{
 	},
 	{
 		Name: "Google Cloud Storage", Hosts: []string{"storage.googleapis.com"}, Mode: "block",
-		Why: "An object written from a preview environment lands in the real bucket. Google ships no " +
+		Why: "An object written from a preview app copy lands in the real bucket. Google ships no " +
 			"official Cloud Storage emulator, which is why this is a refusal rather than a redirect.",
 		Packages: []string{"@google-cloud/storage", "google-cloud-storage", "gcs-resumable-upload"},
 		EnvHints: []string{"GCS_BUCKET", "GOOGLE_CLOUD_STORAGE_BUCKET"},
@@ -384,14 +384,14 @@ var thirdParties = []ThirdParty{
 	},
 	{
 		Name: "Google Cloud Firestore", Hosts: []string{"firestore.googleapis.com"}, Mode: "block",
-		Why:      "This is a production datastore, and an environment writing to it is writing to production.",
+		Why:      "This is a production datastore, and an app copy writing to it is writing to production.",
 		Packages: []string{"@google-cloud/firestore", "google-cloud-firestore", "firebase-admin"},
 		EnvHints: []string{"FIRESTORE_PROJECT_ID", "FIRESTORE_EMULATOR_HOST"},
 		Cloud:    "gcp", Tokens: []string{"firestore"},
 	},
 	{
 		Name: "Google Secret Manager", Hosts: []string{"secretmanager.googleapis.com"}, Mode: "block",
-		Why: "Reading it hands a production credential to an environment running unreviewed code " +
+		Why: "Reading it hands a production credential to an app copy running unreviewed code " +
 			"against a copy of production data.",
 		Packages: []string{"@google-cloud/secret-manager", "google-cloud-secret-manager"},
 		EnvHints: []string{"GOOGLE_SECRET_NAME", "SECRET_MANAGER_PROJECT"},
@@ -407,7 +407,7 @@ var thirdParties = []ThirdParty{
 	},
 	{
 		Name: "Azure Blob Storage", Hosts: []string{"*.blob.core.windows.net"}, Mode: "block",
-		Why: "An object written from a preview environment lands in the real container, where nothing " +
+		Why: "An object written from a preview app copy lands in the real container, where nothing " +
 			"tells it apart from production data afterwards.",
 		Packages: []string{"@azure/storage-blob", "azure-storage-blob", "azure-storage"},
 		EnvHints: []string{"AZURE_STORAGE_ACCOUNT", "AZURE_STORAGE_CONNECTION_STRING"},
@@ -424,21 +424,21 @@ var thirdParties = []ThirdParty{
 		Name: "Azure Service Bus", Hosts: []string{"*.servicebus.windows.net"}, Mode: "block",
 		Why: "A message on a real topic or queue is delivered to production subscribers. The Microsoft " +
 			"emulator that answers for this needs an MSSQL container beside it, which is weight an " +
-			"environment pays for on purpose rather than by default.",
+			"app copy pays for on purpose rather than by default.",
 		Packages: []string{"@azure/service-bus", "azure-servicebus"},
 		EnvHints: []string{"SERVICEBUS_CONNECTION_STRING", "AZURE_SERVICEBUS_NAMESPACE"},
 		Cloud:    "azure", Tokens: []string{"service-bus", "servicebus", "eventhubs", "event-hubs"},
 	},
 	{
 		Name: "Azure Table Storage", Hosts: []string{"*.table.core.windows.net"}, Mode: "block",
-		Why:      "This is a production datastore, and an environment writing to it is writing to production.",
+		Why:      "This is a production datastore, and an app copy writing to it is writing to production.",
 		Packages: []string{"@azure/data-tables", "azure-data-tables"},
 		EnvHints: []string{"AZURE_TABLE_NAME"},
 		Cloud:    "azure", Tokens: []string{"data-tables", "table"},
 	},
 	{
 		Name: "Azure Files", Hosts: []string{"*.file.core.windows.net"}, Mode: "block",
-		Why: "A file written from a preview environment lands in the real share, where nothing tells " +
+		Why: "A file written from a preview app copy lands in the real share, where nothing tells " +
 			"it apart from production data afterwards.",
 		Packages: []string{"@azure/storage-file-share", "azure-storage-file-share"},
 		EnvHints: []string{"AZURE_FILE_SHARE_NAME"},
@@ -446,14 +446,14 @@ var thirdParties = []ThirdParty{
 	},
 	{
 		Name: "Azure Cosmos DB", Hosts: []string{"*.documents.azure.com"}, Mode: "block",
-		Why:      "This is a production datastore, and an environment writing to it is writing to production.",
+		Why:      "This is a production datastore, and an app copy writing to it is writing to production.",
 		Packages: []string{"@azure/cosmos", "azure-cosmos"},
 		EnvHints: []string{"COSMOS_ENDPOINT", "AZURE_COSMOS_CONNECTION_STRING"},
 		Cloud:    "azure", Tokens: []string{"cosmos"},
 	},
 	{
 		Name: "Azure Key Vault", Hosts: []string{"*.vault.azure.net"}, Mode: "block",
-		Why: "Reading it hands a production credential to an environment running unreviewed code " +
+		Why: "Reading it hands a production credential to an app copy running unreviewed code " +
 			"against a copy of production data.",
 		Packages: []string{"@azure/keyvault-secrets", "@azure/keyvault-keys", "azure-keyvault-secrets"},
 		EnvHints: []string{"AZURE_KEY_VAULT_URL", "KEY_VAULT_NAME"},
@@ -488,7 +488,7 @@ var thirdParties = []ThirdParty{
 	},
 	{
 		Name: "Amazon CloudWatch Logs", Hosts: []string{"logs.*.amazonaws.com"}, Mode: "block",
-		Why: "A preview environment's log lines land in the production log group, where an on " +
+		Why: "A preview app copy's log lines land in the production log group, where an on " +
 			"call engineer reads them as production and an alarm counts them as production.",
 		Packages: []string{"@aws-sdk/client-cloudwatch-logs", "watchtower"},
 		EnvHints: []string{"CLOUDWATCH_LOG_GROUP", "AWS_LOG_GROUP"},
@@ -496,7 +496,7 @@ var thirdParties = []ThirdParty{
 	},
 	{
 		Name: "Amazon CloudWatch", Hosts: []string{"monitoring.*.amazonaws.com"}, Mode: "block",
-		Why: "Metrics from a preview environment distort the production dashboards and the " +
+		Why: "Metrics from a preview app copy distort the production dashboards and the " +
 			"alarms wired to them.",
 		Packages: []string{"@aws-sdk/client-cloudwatch"},
 		EnvHints: []string{"CLOUDWATCH_NAMESPACE"},
@@ -504,7 +504,7 @@ var thirdParties = []ThirdParty{
 	},
 	{
 		Name: "AWS KMS", Hosts: []string{"kms.*.amazonaws.com"}, Mode: "block",
-		Why: "A decrypt turns production ciphertext into plaintext inside an environment running " +
+		Why: "A decrypt turns production ciphertext into plaintext inside an app copy running " +
 			"unreviewed code, which is the same exposure a secret store is refused for.",
 		Packages: []string{"@aws-sdk/client-kms"},
 		EnvHints: []string{"KMS_KEY_ID", "AWS_KMS_KEY_ID"},
@@ -521,7 +521,7 @@ var thirdParties = []ThirdParty{
 	{
 		Name: "Amazon Athena", Hosts: []string{"athena.*.amazonaws.com"}, Mode: "block",
 		Why: "A query reads the production data lake unmasked, and it is billed by the volume it " +
-			"scans, so a loop in a preview environment is a bill as well as a leak.",
+			"scans, so a loop in a preview app copy is a bill as well as a leak.",
 		Packages: []string{"@aws-sdk/client-athena", "pyathena"},
 		EnvHints: []string{"ATHENA_WORKGROUP", "ATHENA_DATABASE"},
 		Cloud:    "aws", Tokens: []string{"athena"},
@@ -545,7 +545,7 @@ var thirdParties = []ThirdParty{
 		},
 		Mode: "block",
 		Why: "A sign up writes a real user into the production pool, and that user can then sign " +
-			"in to production. Personas exist so this does not have to happen.",
+			"in to production. Test users exist so this does not have to happen.",
 		Packages: []string{"@aws-sdk/client-cognito-identity-provider",
 			"@aws-sdk/client-cognito-identity", "amazon-cognito-identity-js"},
 		EnvHints: []string{"COGNITO_USER_POOL_ID", "AWS_COGNITO_USER_POOL_ID"},
@@ -585,7 +585,7 @@ var thirdParties = []ThirdParty{
 	},
 	{
 		Name: "Google Cloud Logging", Hosts: []string{"logging.googleapis.com"}, Mode: "block",
-		Why: "A preview environment's log lines land in the production project, where they are " +
+		Why: "A preview app copy's log lines land in the production project, where they are " +
 			"read and alerted on as production.",
 		Packages: []string{"@google-cloud/logging", "@google-cloud/logging-winston", "google-cloud-logging"},
 		EnvHints: []string{"GOOGLE_CLOUD_LOG_NAME"},
@@ -593,7 +593,7 @@ var thirdParties = []ThirdParty{
 	},
 	{
 		Name: "Google Cloud Monitoring", Hosts: []string{"monitoring.googleapis.com"}, Mode: "block",
-		Why:      "Metrics from a preview environment distort the production dashboards and alerting policies.",
+		Why:      "Metrics from a preview app copy distort the production dashboards and alerting policies.",
 		Packages: []string{"@google-cloud/monitoring", "google-cloud-monitoring"},
 		EnvHints: []string{"GOOGLE_CLOUD_METRIC_PREFIX"},
 		Cloud:    "gcp", Tokens: []string{"monitoring"},
@@ -604,14 +604,14 @@ var thirdParties = []ThirdParty{
 			"bigtable.googleapis.com", "bigtableadmin.googleapis.com",
 		},
 		Mode:     "block",
-		Why:      "This is a production datastore, and an environment writing to it is writing to production.",
+		Why:      "This is a production datastore, and an app copy writing to it is writing to production.",
 		Packages: []string{"@google-cloud/bigtable", "google-cloud-bigtable"},
 		EnvHints: []string{"BIGTABLE_INSTANCE_ID", "BIGTABLE_EMULATOR_HOST"},
 		Cloud:    "gcp", Tokens: []string{"bigtable", "bigtableadmin"},
 	},
 	{
 		Name: "Google Cloud Spanner", Hosts: []string{"spanner.googleapis.com"}, Mode: "block",
-		Why:      "This is a production datastore, and an environment writing to it is writing to production.",
+		Why:      "This is a production datastore, and an app copy writing to it is writing to production.",
 		Packages: []string{"@google-cloud/spanner", "google-cloud-spanner"},
 		EnvHints: []string{"SPANNER_INSTANCE_ID", "SPANNER_EMULATOR_HOST"},
 		Cloud:    "gcp", Tokens: []string{"spanner"},
@@ -633,7 +633,7 @@ var thirdParties = []ThirdParty{
 	},
 	{
 		Name: "Google Cloud Run", Hosts: []string{"run.googleapis.com"}, Mode: "block",
-		Why: "The admin API deploys and scales real services, so an environment that can reach " +
+		Why: "The admin API deploys and scales real services, so an app copy that can reach " +
 			"it can change what production runs.",
 		Packages: []string{"@google-cloud/run", "google-cloud-run"},
 		EnvHints: []string{"CLOUD_RUN_SERVICE", "K_SERVICE"},
@@ -650,7 +650,7 @@ var thirdParties = []ThirdParty{
 		// all, so an unnamed refusal at this host is the FIRST thing a Google
 		// application sees and it says nothing about Google.
 		Why: "This is where a service account key is exchanged for an access token. An " +
-			"environment holding one holds production's identity for an hour, and no rule about " +
+			"app copy holding one holds production's identity for an hour, and no rule about " +
 			"any other host applies to what it does with it.",
 		Packages: []string{"google-auth-library", "google-auth", "@google-cloud/local-auth",
 			"googleapis", "google-api-python-client"},
@@ -667,7 +667,7 @@ var thirdParties = []ThirdParty{
 		// @azure/* client asks DefaultAzureCredential for a token first, and
 		// that request goes here.
 		Why: "This is where a client credential is exchanged for a token in the production " +
-			"tenant. An environment that can reach it holds production's identity, and every " +
+			"tenant. An app copy that can reach it holds production's identity, and every " +
 			"other Azure rule is downstream of that.",
 		Packages: []string{"@azure/identity", "@azure/msal-node", "azure-identity", "msal"},
 		EnvHints: []string{"AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET"},
@@ -699,7 +699,7 @@ var thirdParties = []ThirdParty{
 			"*.livediagnostics.monitor.azure.com",
 		},
 		Mode: "block",
-		Why: "Telemetry from a preview environment drowns the production error feed and moves " +
+		Why: "Telemetry from a preview app copy drowns the production error feed and moves " +
 			"the availability numbers somebody is judged on.",
 		Packages: []string{"@azure/monitor-opentelemetry", "applicationinsights",
 			"azure-monitor-opentelemetry"},

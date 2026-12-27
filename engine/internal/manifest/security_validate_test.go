@@ -92,7 +92,7 @@ func TestParse_RefusesAnUnknownOwnerPersona(t *testing.T) {
         canary: CANARY-ALICE
 `
 	msg := messages(problems(t, mustFail(t, body)))
-	require.Contains(t, msg, `The owner "carol" is not a declared persona.`)
+	require.Contains(t, msg, `The owner "carol" is not a declared test user.`)
 }
 
 // The same object declared twice is refused: a second entry with the same route

@@ -32,20 +32,20 @@ func TestEveryGapHasARow(t *testing.T) {
 		counted string
 	}{
 		{gapSkipped, couldNotTell, with(func(r *Run) { r.Skipped = "a fork" }), "everything, because this run was refused before it started"},
-		{gapStopped, couldNotTell, with(func(r *Run) { r.Stopped = "boom" }), "everything that needs the application running"},
+		{gapStopped, couldNotTell, with(func(r *Run) { r.Stopped = "boom" }), "everything that needs your app running"},
 		{gapUnfinished, couldNotTell, with(func(r *Run) {
 			r.Unfinished = []Unfinished{{Check: "Every page at phone width", Reason: "time ran out"}}
 		}), "1 check that did not finish"},
-		{gapNeverRan, couldNotTell, with(func(r *Run) { r.Declared = 3 }), "2 workflows that never ran"},
-		{gapNoWorkflow, couldNotTell, Run{}, "the application, because no workflow ran"},
-		{gapWorkflow, couldNotTell, with(func(r *Run) { r.Workflows = append(r.Workflows, Workflow{Name: "b", Verdict: "blocked"}) }), "1 workflow that did not reach an answer"},
-		{gapFlaky, couldNotTell, Run{Workflows: []Workflow{{Name: "b", Verdict: "flaky"}}}, "whether any workflow passes every time"},
-		{gapFlaky, couldNotTell, with(func(r *Run) { r.Workflows = append(r.Workflows, Workflow{Name: "b", Verdict: "flaky"}) }), "whether 1 workflow passes every time"},
+		{gapNeverRan, couldNotTell, with(func(r *Run) { r.Declared = 3 }), "2 tasks that never ran"},
+		{gapNoWorkflow, couldNotTell, Run{}, "your app, because no task ran"},
+		{gapWorkflow, couldNotTell, with(func(r *Run) { r.Workflows = append(r.Workflows, Workflow{Name: "b", Verdict: "blocked"}) }), "1 task that did not reach an answer"},
+		{gapFlaky, couldNotTell, Run{Workflows: []Workflow{{Name: "b", Verdict: "flaky"}}}, "whether any task passes every time"},
+		{gapFlaky, couldNotTell, with(func(r *Run) { r.Workflows = append(r.Workflows, Workflow{Name: "b", Verdict: "flaky"}) }), "whether 1 task passes every time"},
 		{gapCheck, couldNotTell, with(func(r *Run) { r.Checks = []Check{{Name: "types", Verdict: "blocked"}} }), "1 check that could not be run"},
-		{gapInvariant, couldNotTell, with(func(r *Run) { r.Invariants = []Invariant{{Name: "i", Error: "refused"}} }), "1 invariant that could not be asked"},
-		{gapLoad, couldNotTell, with(func(r *Run) { r.Load = &Load{Sent: 4, Unavailable: "interrupted"} }), "behaviour under load"},
+		{gapInvariant, couldNotTell, with(func(r *Run) { r.Invariants = []Invariant{{Name: "i", Error: "refused"}} }), "1 data rule that could not be checked"},
+		{gapLoad, couldNotTell, with(func(r *Run) { r.Load = &Load{Sent: 4, Unavailable: "interrupted"} }), "how your app behaves under load"},
 		{gapExploration, couldNotTell, with(func(r *Run) { r.Exploration = &Exploration{Declared: []string{"g"}} }), "all of the exploration"},
-		{gapMasking, couldNotTell, with(func(r *Run) { r.Verification = &Verification{Unavailable: "no branch"} }), "whether the data is masked"},
+		{gapMasking, couldNotTell, with(func(r *Run) { r.Verification = &Verification{Unavailable: "no branch"} }), "whether personal data was replaced"},
 		{gapChaos, couldNotTell, with(func(r *Run) { r.Chaos = &Chaos{Skipped: "no docker"} }), "recovery from a fault"},
 		{gapFault, couldNotTell, with(func(r *Run) { r.Chaos = &Chaos{Faults: []ChaosFault{{Name: "f", Error: "refused"}}} }), "1 fault that did not finish"},
 		{gapFinding, couldNotTell, with(func(r *Run) {
@@ -111,7 +111,7 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"no baseline, so query counts are not compared. Save one on the base branch", "../cli/ci.go", "no baseline, so query counts are not compared."},
 		{"1 statement this run shows could not be compared: the baseline", "../insights/run.go", "%s this run shows could not be compared: "},
 		{"2 statements reported as new may have run before and cost more now", "../insights/run.go", "%s reported as new may have run before"},
-		{"the base and this change are the same commit, so the side-effect comparison", "../cli/security.go", "the base and this change are the same commit"},
+		{"the base and this change are the same commit, so there was no difference in side effects", "../cli/security.go", "the base and this change are the same commit"},
 		{"every lock timing here was measured against this branch's own row counts, and", "../insights/volume.go", "every lock timing here was measured against this branch's own row counts"},
 		{"the AccessExclusiveLock held on public.orders for 3.1s could not be put against production's row count, because", "../insights/volume.go", "the %s held on %s for %s could not be put against production's "},
 		{"27 old migrations were left out: the base branch", "../insights/shipped.go", "%d old %s left out: "},
@@ -141,7 +141,7 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"The pages of site were not opened: no page of it was found in the code.", "../env/ui_apps.go", "The pages of %s were not opened: %s."},
 		{"Interface: / answers with application/json rather than a page, so there is no interface to inspect.", "../../../runner/src/ui/start.ts", "rather than a page, so there is no interface to inspect."},
 		{"personalities: 4 built in used across the run", "../env/test.go", "personalities: %d built in used"},
-		{"load ran at the same time as the agents, so its latency", "../cli/ciload.go", "load ran at the same time as the agents, "},
+		{"load ran at the same time as the agents, so speed", "../cli/ciload.go", "load ran at the same time as the agents, "},
 		{"a model invented 2 responses outside any workflow's run, for x", "../env/test.go", "a model invented %d responses outside any workflow's run"},
 		{"the run's recordings stayed on this machine: this organization", "../env/evidence.go", "the run's recordings stayed on this machine"},
 		{"the trace for sign-in was not uploaded: refused", "../env/evidence.go", "the %s for %s was not uploaded: "},
@@ -193,7 +193,7 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		"the previous release was not run on the migrated database: the image would not build",
 		"the security access probe could not run, so the authenticated authorization differential was not exercised: x",
 		"the security router could not read the change, so no security check ran: x",
-		"the authz security family could not complete, so it reached no verdict: x",
+		"the authz security checks could not finish, so they gave no result: x",
 		"the interface was not inspected: x",
 		"part of the interface was not inspected: api: x",
 		"Interface of site: The inspection stopped: the browser closed 0 defects and 0 smaller things in 0 states",
@@ -204,8 +204,8 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		"Interface: The inspection stopped: the browser closed 0 defects and 0 smaller things in 0 states",
 		"the database checks did not run: connection refused",
 		"the baseline at x could not be read, so queries and plans are not compared",
-		"3 columns could not be read back: a, b, c",
-		"load.thresholds sets p95_increase and no route had a baseline to compare against",
+		"the scan could not read 3 columns: a, b, c",
+		"load.thresholds sets p95_increase, but no route had a baseline to compare with",
 		"The change could not be read, so every key marked as made up for a test has to be looked at: x",
 		"the search for leaked keys did not finish: context canceled",
 		// An error's own words cannot excuse the check that failed.
@@ -250,12 +250,12 @@ func TestTheNumberOfWarningsIsTheSameEverywhere(t *testing.T) {
 	})
 	body := r.Markdown()
 	require.Contains(t, body, "Nothing failed, with 2 warnings.")
-	require.Contains(t, body, "1 workflow passed, 2 warnings.")
+	require.Contains(t, body, "1 task passed, 2 warnings.")
 	require.Contains(t, body, "<summary>2 warnings, and")
 
 	r.Findings[1].Rule = "security.secret_exposure.not_checked"
 	require.Contains(t, r.Headline(), "with 1 warning.")
-	require.Contains(t, r.tally(), "1 workflow passed, 1 warning.")
+	require.Contains(t, r.tally(), "1 task passed, 1 warning.")
 }
 
 // The database checks give one sentence to the migration and to the statistics. It
@@ -305,12 +305,12 @@ func TestAProblemAndAFailedStartAreBothAboveTheFold(t *testing.T) {
 	body := r.Markdown()
 	above, _, _ := strings.Cut(body, "<details>")
 	require.True(t, strings.HasPrefix(body, "### Antifailure: Not ready to merge\n\n1 problem to fix.\n"), above)
-	key, stopped := strings.Index(above, "**A live key is written"), strings.Index(above, "**The environment did not start.**\n\n```\nbuild failed: exit 1\n")
+	key, stopped := strings.Index(above, "**A live key is written"), strings.Index(above, "**The app copy did not start.**\n\n```\nbuild failed: exit 1\n")
 	require.GreaterOrEqual(t, key, 0)
 	require.Greater(t, stopped, key)
 	require.NotContains(t, above, "The exploration", "nor is each goal that needed the application worth a line")
-	require.Contains(t, above, "everything that needs the application running; 2 workflows that never ran; all of the exploration.")
-	require.NotContains(t, above, "- 2 workflows", "the block above the list already says why")
+	require.Contains(t, above, "everything that needs your app running; 2 tasks that never ran; all of the exploration.")
+	require.NotContains(t, above, "- 2 tasks", "the block above the list already says why")
 }
 
 // The names of failing tests are in the check's output. They come from the change,
@@ -384,7 +384,7 @@ func TestTheInterfaceNoteIsEscapedOnce(t *testing.T) {
 // left out is a normal limit and not a check that did not run.
 func TestAServiceLeftOutOfTheShareIsNoGap(t *testing.T) {
 	t.Parallel()
-	const note = "The 3 routes of site are not counted, because the workflows open shop"
+	const note = "The 3 routes of site are not counted, because the tasks open shop"
 	r := with(func(r *Run) {
 		r.Coverage = &coverage.Report{Total: 1, Exercised: 1, Ratio: 1, Notes: []string{note}}
 	})
@@ -403,7 +403,7 @@ func TestAMinimumWithNothingToMeasureIsNoPass(t *testing.T) {
 			r.Coverage, r.Findings, r.Unfinished = c, CoverageFindings(c, p), CoverageUnfinished(c, p)
 		}).Markdown()
 	}
-	none := &coverage.Report{Notes: []string{"no route was found in the service the workflows open, so no coverage ratio can be stated"}}
+	none := &coverage.Report{Notes: []string{"no route was found in the service the tasks open, so no coverage ratio can be stated"}}
 	body := run(none, policy)
 	require.Contains(t, body, "Could not tell if this is ready to merge")
 	require.Contains(t, body, "The minimum share of routes (80%) could not be checked")

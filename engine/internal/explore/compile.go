@@ -151,7 +151,7 @@ func notes(e Exploration) []string {
 	out := []string{
 		"The expectation is the goal, because an exploration knows what it was looking for and " +
 			"not what a passing page should say. Check its words appear on the page this run " +
-			"ended on, or rewrite it: a workflow whose expectation cannot be read is reported as " +
+			"ended on, or rewrite it: a task whose expectation cannot be read is reported as " +
 			"unverified rather than as a pass.",
 	}
 	// A declared workflow has no window size, so it runs in the runner's

@@ -213,7 +213,7 @@ func recordChaosFailure(run *report.Run, chaos *env.ChaosRun, err error, gate re
 		Rule: env.RuleFaultRefused, Level: gate.ChaosUnverified,
 		Title:  "Fault injection did not complete",
 		Detail: err.Error(),
-		Fix:    "Resolve the fault setup error and rerun the check.",
+		Fix:    "Fix the fault setup error and run the check again.",
 	})
 }
 
@@ -364,7 +364,7 @@ func accessProbeConfigured(
 ) {
 	unfinished := func(reason string) {
 		run.Unfinished = append(run.Unfinished, report.Unfinished{
-			Check:  "The access probe could not run, so nobody checked whether one account can reach what belongs to another",
+			Check:  "The access check could not run, so nobody checked if one account can open another account's data",
 			Reason: clean(reason),
 		})
 	}
@@ -386,7 +386,7 @@ func accessProbeConfigured(
 			if who, ok := strings.CutPrefix(step, accessSkipped); ok {
 				skipped = true
 				run.Unfinished = append(run.Unfinished, report.Unfinished{
-					Check:  "The access probe did not try every account",
+					Check:  "The access check did not try every account",
 					Reason: clean(who),
 				})
 			}
@@ -466,7 +466,7 @@ func verifyMasking(
 	if gate.Masking == report.LevelIgnore {
 		return nil
 	}
-	e.Out.Section("Reading the branch back")
+	e.Out.Section("Scanning the app copy's database")
 	rep, err := o.MaskVerify(ctx)
 	if err != nil {
 		// Not a finding. A scan that could not run is a fact about us, and
@@ -480,7 +480,7 @@ func verifyMasking(
 		run.Notes = append(run.Notes, note)
 	}
 	if v.Clean {
-		e.Out.Status(e.Out.S(StyleGood, SymbolOK), "masking verified",
+		e.Out.Status(e.Out.S(StyleGood, SymbolOK), "scan passed",
 			fmt.Sprintf("%d columns, %d rows sampled", v.Columns, v.RowsSampled))
 	}
 	return v
@@ -532,7 +532,7 @@ func verificationOf(rep verify.Report) (*report.Verification, string) {
 	if len(rep.Skipped) == 0 {
 		return v, ""
 	}
-	return v, fmt.Sprintf("%d columns could not be read back: %s",
+	return v, fmt.Sprintf("the scan could not read %d columns: %s",
 		len(rep.Skipped), strings.Join(rep.Skipped, ", "))
 }
 
@@ -782,18 +782,18 @@ func reportTeardown(e *Env, td *env.Teardown, err error) {
 		// Named with the same next step the error catalog gives for AF-RUN-030,
 		// because the situation is the same one and somebody reading a CI log
 		// needs the command, not the diagnosis.
-		e.Out.Printf("  %s teardown did not run: %v\n", e.Out.S(StyleBad, SymbolFail), err)
-		e.Out.Printf("    The environment is still up. Run 'af down' where this ran.\n")
+		e.Out.Printf("  %s cleanup did not run: %v\n", e.Out.S(StyleBad, SymbolFail), err)
+		e.Out.Printf("    The app copy is still up. Run 'af down' where this ran.\n")
 		return
 	}
 	if td == nil {
 		return
 	}
-	e.Out.Printf("  torn down, %d resources removed\n", td.Removed)
+	e.Out.Printf("  cleaned up, %d resources removed\n", td.Removed)
 	if len(td.Pending) == 0 {
 		return
 	}
-	e.Out.Printf("  %s %d resources are still there. Run 'af down' where this ran; the journal remembers what is left.\n",
+	e.Out.Printf("  %s %d resources are still there. Run 'af down' where this ran. The journal remembers what is left.\n",
 		e.Out.S(StyleBad, SymbolFail), len(td.Pending))
 	for _, p := range td.Pending {
 		e.Out.Printf("    %s/%s: %s\n", p.Kind, p.ID, p.Reason)
@@ -850,16 +850,16 @@ func loadReport(
 		})
 	}
 	if res.Sent == 0 {
-		l.Unavailable = "the load run completed without sending any requests"
+		l.Unavailable = "the load test finished without sending any requests"
 	}
 	for _, b := range res.Breaches(p95Increase, errorRate) {
 		l.Regressed = append(l.Regressed, b.What)
 	}
 	if res.InertP95(p95Increase) {
-		l.Unavailable = "no route had a baseline for the configured p95 threshold"
+		l.Unavailable = "no route had a baseline for the p95 limit you set"
 		run.Notes = append(run.Notes,
-			"load.thresholds sets p95_increase and no route had a baseline to compare against, "+
-				"so nothing was measured against it")
+			"load.thresholds sets p95_increase, but no route had a baseline to compare with, "+
+				"so this limit was not checked")
 	}
 	return l
 }

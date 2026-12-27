@@ -14,13 +14,13 @@ import (
 func TestUnsetCredentialWhy_SaysWhatTheModeDoesInWords(t *testing.T) {
 	t.Parallel()
 	for mode, want := range map[schema.Mode]string{
-		schema.ModeBlock:   "Stripe credential: environment calls to it are blocked, so the application gets no key",
-		schema.ModeMock:    "Stripe credential: environment calls to it are answered from a mock, so the application gets no key",
-		schema.ModeAllow:   "Stripe credential: environment calls to it are allowed through, so the application gets no key",
-		schema.ModeSandbox: "Stripe credential: environment calls to it are sent to the provider's sandbox, so the application gets no key",
-		schema.ModeEmulate: "Stripe credential: environment calls to it are answered by an emulator inside the environment, so the application gets no key",
-		schema.ModeCapture: "Stripe credential: environment calls to it are captured into the inbox, so the application gets no key",
-		schema.ModeSynth:   "Stripe credential: environment calls to it are answered by a model, so the application gets no key",
+		schema.ModeBlock:   "Stripe credential: app copy calls to it are blocked, so the application gets no key",
+		schema.ModeMock:    "Stripe credential: app copy calls to it are answered from a mock, so the application gets no key",
+		schema.ModeAllow:   "Stripe credential: app copy calls to it are allowed through, so the application gets no key",
+		schema.ModeSandbox: "Stripe credential: app copy calls to it are sent to the provider's sandbox, so the application gets no key",
+		schema.ModeEmulate: "Stripe credential: app copy calls to it are answered by an emulator inside the app copy, so the application gets no key",
+		schema.ModeCapture: "Stripe credential: app copy calls to it are captured into the inbox, so the application gets no key",
+		schema.ModeSynth:   "Stripe credential: app copy calls to it are answered by a model, so the application gets no key",
 	} {
 		d := &envDraft{m: &schema.Manifest{Egress: &schema.Egress{
 			Rules: []schema.EgressRule{{Host: "api.stripe.com", Mode: mode}},
@@ -35,7 +35,7 @@ func TestUnsetCredentialWhy_NoRuleReadsBlocked(t *testing.T) {
 	t.Parallel()
 	d := &envDraft{m: &schema.Manifest{}}
 	require.Equal(t,
-		"Azure credential: environment calls to it are blocked, so the application gets no key",
+		"Azure credential: app copy calls to it are blocked, so the application gets no key",
 		d.unsetCredentialWhy("Azure", nil))
 }
 

@@ -362,16 +362,16 @@ func projectWorkflows(res *Result, opts Options, out *env.TestReport) {
 			Name:     inv.Name,
 			Measure:  "invariant",
 			Value:    VerdictPass,
-			Detail:   "the invariant holds",
+			Detail:   "the data rule holds",
 			Position: i,
 		}
 		switch {
 		case inv.Error != "":
 			v.Value = VerdictUnverified
-			v.Detail = "the invariant could not be evaluated: " + inv.Error
+			v.Detail = "the data rule could not be checked: " + inv.Error
 		case inv.Violated():
 			v.Value = VerdictFail
-			v.Detail = "the invariant does not hold. " + inv.Note
+			v.Detail = "the data rule does not hold. " + inv.Note
 		}
 		res.Thresholds = append(res.Thresholds, v)
 	}
@@ -403,7 +403,7 @@ func workflowVerdict(out *env.TestReport) string {
 
 func workflowDetail(out *env.TestReport) string {
 	if out.Passed+out.Failed+out.Flaky+out.Blocked+out.Unverified == 0 {
-		return "no workflow ran, so nothing was checked"
+		return "no task ran, so nothing was checked"
 	}
 	for _, r := range out.Results {
 		if r.Outcome.Verdict == VerdictFail {

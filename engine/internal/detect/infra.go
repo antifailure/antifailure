@@ -126,7 +126,7 @@ func (a *InfraAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) {
 			Kind: KindNote, Subject: "infrastructure", Analyzer: a.Name(),
 			Confidence: High, Evidence: files[0],
 			Detail: fmt.Sprintf(
-				"This repository has %d Terraform root modules and a manifest may name %d. "+
+				"This repository has %d Terraform root modules and antifailure.yaml may name %d. "+
 					"Name the ones that build production under infrastructure.paths by hand.",
 				len(roots), MaxInfraRoots),
 		}}, nil

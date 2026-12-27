@@ -76,8 +76,8 @@ func TestPlanForChange(t *testing.T) {
 			require.Equal(t, c.want, want{p.App, p.Masking, p.Migration, p.Load, p.Faults})
 			// Whatever is off is named, with a reason.
 			named := map[string]bool{
-				"the workflows": !p.App, "the migration rehearsal": !p.Migration,
-				"the masking scan": !p.Masking, "load": !p.Load, "the declared faults": !p.Faults,
+				"the workflows": !p.App, "the migration test": !p.Migration,
+				"the personal data scan": !p.Masking, "load": !p.Load, "the faults you listed": !p.Faults,
 			}
 			for part, off := range named {
 				require.Equal(t, off, contains(skippedNames(p), part), "%s", part)
@@ -139,7 +139,7 @@ func TestPlanForChange_NamesWhatInsightsWouldRead(t *testing.T) {
 	m.Insights = &schema.Insights{MigrationRehearsal: &off, PlanDiff: &off}
 	p := planOf(t, m, nil, "app/main.go")
 	require.Contains(t, skippedLine(p.Skipped), reads)
-	require.NotContains(t, skippedNames(p), "the migration rehearsal", "the project turned it off")
+	require.NotContains(t, skippedNames(p), "the migration test", "the project turned it off")
 	require.True(t, planOf(t, m, nil, "migrations/0002.sql").Migration, "the rest is still read")
 	m.Insights.Enabled = &off
 	require.NotContains(t, skippedLine(planOf(t, m, nil, "app/main.go").Skipped), reads)
@@ -152,7 +152,7 @@ func TestPlanForChange_AMigrationWithTheRehearsalOffIsSaid(t *testing.T) {
 	p := planOf(t, m, nil, "migrations/0002.sql")
 	require.False(t, p.Migration)
 	require.Contains(t, skippedLine(p.Skipped),
-		"the migration rehearsal, because insights turns it off in antifailure.yaml")
+		"the migration test, because insights turns it off in antifailure.yaml")
 }
 
 // A Python revision in a directory with a name of its own reads as code. The
@@ -192,12 +192,12 @@ func TestPlanForChange_AFileThatCanRunNeverSkipsTheApp(t *testing.T) {
 func more(small, big checkPlan) []string {
 	var out []string
 	for name, on := range map[string][2]bool{
-		"the app":          {small.App, big.App},
-		"the masking scan": {small.Masking, big.Masking},
-		"the rehearsal":    {small.Migration, big.Migration},
-		"load":             {small.Load, big.Load},
-		"the faults":       {small.Faults, big.Faults},
-		"a new database":   {small.NewDatabase, big.NewDatabase},
+		"the app":                {small.App, big.App},
+		"the personal data scan": {small.Masking, big.Masking},
+		"the rehearsal":          {small.Migration, big.Migration},
+		"load":                   {small.Load, big.Load},
+		"the faults":             {small.Faults, big.Faults},
+		"a new database":         {small.NewDatabase, big.NewDatabase},
 	} {
 		if on[0] && !on[1] {
 			out = append(out, name)

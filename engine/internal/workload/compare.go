@@ -211,8 +211,8 @@ func comparisonNotes(baseline, candidate *Result) []string {
 	}
 	if baseline.Reproduce.ManifestDigest != "" &&
 		baseline.Reproduce.ManifestDigest != candidate.Reproduce.ManifestDigest {
-		notes = append(notes, "the two runs read different manifests, so the safe route list, "+
-			"the thresholds and the declared workflows may not be the same on both sides")
+		notes = append(notes, "the two runs read different antifailure.yaml files, so the safe route list, "+
+			"the thresholds and the declared tasks may not be the same on both sides")
 	}
 	if baseline.Verdict == VerdictUnverified || candidate.Verdict == VerdictUnverified {
 		notes = append(notes, "one of the runs measured nothing, so most of this comparison is "+
@@ -240,9 +240,9 @@ func uncontrolledNote(kind Kind) string {
 			"not make the machine, the load on the host, or what autovacuum and the " +
 			"checkpointer chose to do during each run the same; a mix that writes also " +
 			"changes the rows, the table size and the index depth it is measuring, so the " +
-			"two sides drift from the golden they branched as soon as the first write commits"
+			"two sides drift from the database copy they branched as soon as the first write commits"
 	}
-	return "two runs against two environments are not a controlled experiment: the seed " +
+	return "two runs against two app copies are not a controlled experiment: the seed " +
 		"makes the request sequence the same and does not make the machine, the " +
 		"database contents or the load on the host the same"
 }

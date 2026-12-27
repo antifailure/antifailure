@@ -46,7 +46,7 @@ could not be measured.`),
 			}
 			if m.Fidelity != nil && m.Fidelity.Enabled != nil && !*m.Fidelity.Enabled {
 				e.Out.Println(e.Out.Wrap(
-					"The inventory is turned off by fidelity.enabled in the manifest. "+
+					"The list is turned off by fidelity.enabled in antifailure.yaml. "+
 						"Nothing was measured, which is not the same as everything having passed.", 0))
 				return nil
 			}
@@ -74,7 +74,7 @@ could not be measured.`),
 				return requirementError(require)
 			}
 
-			e.Out.Section("Fidelity of " + inventory.EnvID)
+			e.Out.Section("How closely " + inventory.EnvID + " matches production")
 			e.Out.Raw(inventory.Explain())
 			if text := fidelity.ExplainRequirements(require); text != "" {
 				e.Out.Println("")

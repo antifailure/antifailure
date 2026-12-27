@@ -3,6 +3,7 @@ package cli_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -82,7 +83,7 @@ func TestInitInfrastructure_TheSummarySaysWhatWasLeftBlank(t *testing.T) {
 	// line fails on a newline the page put there rather than on the sentence
 	// being wrong.
 	require.Contains(t, got.stdout, "var_files are empty")
-	require.Contains(t, got.stdout, "describes production")
+	require.Contains(t, strings.Join(strings.Fields(got.stdout), " "), "describes production")
 }
 
 func TestInitInfrastructure_ARepositoryWithNoTerraformPrintsNoneOfIt(t *testing.T) {

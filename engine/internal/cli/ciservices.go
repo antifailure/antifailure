@@ -45,7 +45,7 @@ func (h *heldBaseline) serviceFindings(
 	findings, notes := servicehealth.Findings(seen, base, gate)
 	if gate.ServiceCrash != report.LevelIgnore {
 		notes = append(notes, "Nothing watched the services for crashes after the security checks, because the interface "+
-			"inspection and the declared faults stop services on purpose.")
+			"check and the faults you listed stop services on purpose.")
 	}
 	for i := range findings {
 		f := &findings[i]
@@ -69,7 +69,7 @@ func unfinishedOnBase(change []report.Workflow, base []env.WorkflowResult) strin
 	}
 	for _, w := range change {
 		if through[w.Name]--; through[w.Name] < 0 {
-			return "workflow " + w.Name + " did not finish on the base branch"
+			return "task " + w.Name + " did not finish on the base branch"
 		}
 	}
 	return ""

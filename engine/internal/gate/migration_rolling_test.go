@@ -76,7 +76,7 @@ func TestRolling_ABreakWithNoErrorListsWhatTheMigrationChanged(t *testing.T) {
 	require.Equal(t, 5, findings[0].Count)
 	require.Contains(t, findings[0].Detail, "c fails against the migrated schema and passes without the migrations")
 	require.NotContains(t, findings[0].Detail, "d fails")
-	require.Contains(t, findings[0].Detail, "2 more workflows fail too.")
+	require.Contains(t, findings[0].Detail, "2 more tasks fail too.")
 	require.Contains(t, findings[0].Detail, "This migration renamed customers.name to full_name.")
 }
 
@@ -127,16 +127,16 @@ func TestRolling_AFailureNobodyCouldCompareIsAGapAndNotABreak(t *testing.T) {
 	t.Parallel()
 	alone := rolled([]insights.RunnerOutcome{workflow("browse", "fail")}, nil)
 	alone.Rolling.Missing = []string{"the control run could not be brought up"}
-	requireGap(t, alone, "these workflows failed: browse. Nobody could see")
+	requireGap(t, alone, "these tasks failed: browse. Nobody could see")
 	requireGap(t, alone, "the control run could not be brought up")
 
 	// A second workflow that passed does not hide it.
 	requireGap(t, rolled([]insights.RunnerOutcome{workflow("home", "pass"), workflow("browse", "fail")}, nil),
-		"these workflows failed: browse.")
+		"these tasks failed: browse.")
 
 	// Nor does a second run that never reached the page.
 	requireGap(t, rolled([]insights.RunnerOutcome{workflow("home", "pass"), workflow("browse", "fail")},
-		[]insights.RunnerOutcome{workflow("browse", "blocked")}), "these workflows failed: browse.")
+		[]insights.RunnerOutcome{workflow("browse", "blocked")}), "these tasks failed: browse.")
 }
 
 func TestRolling_AReleaseThatFailsWithoutTheMigrationTooIsNotTheMigration(t *testing.T) {

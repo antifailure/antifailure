@@ -76,7 +76,7 @@ request headers and request bodies are never recorded.
 			if errors.Is(err, recordpack.ErrNoRecordings) {
 				return fmt.Errorf("no responses were recorded for %s. Check three things: the rule for the host "+
 					"has record: true and mode allow or sandbox; the application made a request to that host "+
-					"while the environment was running; and the environment is up, with af up", name)
+					"while the app copy was running. The app copy must be up, so run af up", name)
 			}
 			if err != nil {
 				return err

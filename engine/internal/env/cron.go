@@ -234,7 +234,7 @@ func (o *Orchestrator) Crons() []CronJob {
 			job.Method, job.Path = s.CronMethod(), s.HealthPath
 			t, ok := o.opts.Manifest.CronTarget(s)
 			if !ok {
-				job.Reason = "no single web service is named in its depends_on, and the manifest has more than one"
+				job.Reason = "no single web service is named in its depends_on, and antifailure.yaml has more than one"
 			}
 			job.Service = t.Name
 		}

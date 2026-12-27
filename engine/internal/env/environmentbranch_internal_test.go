@@ -79,7 +79,7 @@ func TestAFailedPersonasStepIsReportedAsDegradedNotJustPrintedOnce(t *testing.T)
 	o.recordPersonaFailure(s, &result, errors.New("supabase: 404: Cannot GET /v1/branches/"))
 
 	require.Len(t, result.Degraded, 1)
-	require.Contains(t, result.Degraded[0], "personas could not be created")
+	require.Contains(t, result.Degraded[0], "test users could not be created")
 	require.Contains(t, result.Degraded[0], "404")
 	require.Len(t, *progress, 1)
 	require.Eventually(t, func() bool { return len(sink.OfType(events.Warning)) == 1 },

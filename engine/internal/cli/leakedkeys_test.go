@@ -125,7 +125,7 @@ func TestCI_ALeakedKeyIsReportedWhenTheEnvironmentCannotStart(t *testing.T) {
 	require.Equal(t, int(aferrors.ExitVerification), code)
 	require.Contains(t, md, "A live key is written in a file in the repository.")
 	require.Contains(t, md, "old.env:2")
-	require.Contains(t, md, "The environment did not start.")
+	require.Contains(t, md, "The app copy did not start.")
 	require.Contains(t, printed, "AF-", "the reason the environment stopped is still printed")
 }
 
@@ -379,7 +379,7 @@ func TestCI_ARunThatIsRefusedStillLooksForLeakedKeys(t *testing.T) {
 			require.Equal(t, []string{"old.env:2"}, leaked(run))
 			require.Contains(t, md, "**This check did not run.**")
 			require.Contains(t, md, "old.env:2")
-			require.NotContains(t, printed, "Bringing up")
+			require.NotContains(t, printed, "Starting ")
 			if c.code != 0 {
 				require.Equal(t, 1, strings.Count(printed, "AF-MAN-002"))
 			}

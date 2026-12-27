@@ -203,7 +203,7 @@ func TestMarkSynthesized_ANilLogWithEgressDeclaredFailsClosed(t *testing.T) {
 	o.markSynthesized(context.Background(), report, false)
 
 	require.Equal(t, "unverified", report.Results[0].Outcome.Verdict)
-	require.Contains(t, report.Notes[0], "the sidecar returned no decision log")
+	require.Contains(t, report.Notes[0], "the gateway returned no log of its decisions")
 }
 
 // An empty log that was read is a real answer: the application made no outbound

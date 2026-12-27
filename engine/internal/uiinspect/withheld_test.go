@@ -24,7 +24,7 @@ func TestAFindingAHostCausedIsNotJudgedAndTheOthersStand(t *testing.T) {
 	require.Len(t, found, 3)
 	require.True(t, found[0].NotChecked)
 	require.Equal(t, report.LevelWarn, found[0].Level)
-	require.Contains(t, found[0].Detail, "no egress rule mentions js.example.test,")
+	require.Contains(t, found[0].Detail, "no rule for outside calls mentions js.example.test,")
 	require.NotContains(t, found[0].Detail, "ads.example.test")
 	for _, f := range found[1:] {
 		require.False(t, f.NotChecked, f.Detail)

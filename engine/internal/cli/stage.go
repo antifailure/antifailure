@@ -163,7 +163,7 @@ func drawScene(kind sceneKind, c *canvas, f, sf int) {
 		if w < 44 {
 			bw = 10
 		}
-		c.box(0, bw, "golden", cellAccent)
+		c.box(0, bw, "copy", cellAccent)
 		c.put(1, 1, strings.Repeat("▓", bw-2), cellAccent)
 		c.box(w-bw, bw, "branch", cellAccent)
 		fill := settle(sf, 70, bw-2)

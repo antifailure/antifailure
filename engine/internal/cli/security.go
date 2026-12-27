@@ -195,11 +195,11 @@ func securityFindings(
 			// turn "incomplete" into "clean".
 			if len(findings) == 0 {
 				run.Notes = append(run.Notes, fmt.Sprintf(
-					"the %s security family could not complete, so it reached no verdict: %s",
+					"the %s security checks could not finish, so they gave no result: %s",
 					fam.Name(), probeErr.Error()))
 			} else {
 				run.Notes = append(run.Notes, fmt.Sprintf(
-					"the %s security family could not complete, so what it did not reach is unjudged rather than clean: %s",
+					"the %s security checks could not finish. What they did not reach was not checked: %s",
 					fam.Name(), probeErr.Error()))
 			}
 		}
@@ -241,7 +241,7 @@ func baselineArtifact(
 	if err != nil {
 		if errors.Is(err, env.ErrBaselineSameCommit) {
 			run.Notes = append(run.Notes,
-				"the base and this change are the same commit, so the side-effect comparison had nothing to compare")
+				"the base and this change are the same commit, so there was no difference in side effects to look for")
 			return comparison{}
 		}
 		out.baseDidLess = append(out.baseDidLess, "the base could not be measured: "+err.Error())
@@ -407,15 +407,15 @@ func unequalWorkflows(change []report.Workflow, base []env.WorkflowResult) (base
 			}
 			switch {
 			case !b.finished():
-				baseDidLess = append(baseDidLess, "workflow "+name+" did not finish on the base branch")
+				baseDidLess = append(baseDidLess, "task "+name+" did not finish on the base branch")
 			case c.retried():
-				baseDidLess = append(baseDidLess, "workflow "+name+" was tried again on this change")
+				baseDidLess = append(baseDidLess, "task "+name+" was tried again on this change")
 			}
 			switch {
 			case !c.finished():
-				changeDidLess = append(changeDidLess, "workflow "+name+" did not finish on this change")
+				changeDidLess = append(changeDidLess, "task "+name+" did not finish on this change")
 			case b.retried():
-				changeDidLess = append(changeDidLess, "workflow "+name+" was tried again on the base branch")
+				changeDidLess = append(changeDidLess, "task "+name+" was tried again on the base branch")
 			}
 		}
 	}

@@ -145,7 +145,7 @@ func TestExplain_NamesTheChecksTheManifestTurnedOff(t *testing.T) {
 	// found nothing, which is the difference between a clean bill of health
 	// and no examination.
 	out := insights.Full{Off: []string{"the plan diff, because insights.plan_diff is false"}}.Explain()
-	require.Contains(t, out, "Turned off in the manifest:")
+	require.Contains(t, out, "Turned off in antifailure.yaml:")
 	require.Contains(t, out, "plan_diff")
 }
 

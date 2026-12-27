@@ -295,9 +295,9 @@ func TestEnvDraft_TheReasonACredentialIsUnsetSaysWhatHappensToItsCalls(t *testin
 	t.Parallel()
 	decisions := decisionsByName(run(t, "shop", supabaseFixture()).Env)
 	require.Equal(t,
-		"Resend credential: environment calls to it are captured into the inbox, so the application gets no key",
+		"Resend credential: app copy calls to it are captured into the inbox, so the application gets no key",
 		decisions["RESEND_API_KEY"].Why)
 	require.Equal(t,
-		"Anthropic credential: environment calls to it are answered from a mock, so the application gets no key",
+		"Anthropic credential: app copy calls to it are answered from a mock, so the application gets no key",
 		decisions["ANTHROPIC_API_KEY"].Why)
 }

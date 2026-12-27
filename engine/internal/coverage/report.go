@@ -304,7 +304,7 @@ func Compute(inv Inventory, visits []Visit, opts Options) Report {
 		notes = append(notes, opts.ProfileNote)
 	}
 	if n == 0 && len(notCounted) > 0 {
-		notes = append(notes, "no route was found in the service the workflows open, so no coverage ratio can be stated")
+		notes = append(notes, "no route was found in the service the tasks open, so no coverage ratio can be stated")
 	} else if n == 0 {
 		notes = append(notes, "the inventory is empty, so no coverage ratio can be stated")
 	}
@@ -468,7 +468,7 @@ func (r Report) summaryLine() string {
 		line += fmt.Sprintf(" (%d%%)", int(math.Round(r.Ratio*100)))
 	}
 	if r.Targeted > 0 {
-		line += fmt.Sprintf(", %d only targeted by a workflow's start path", r.Targeted)
+		line += fmt.Sprintf(", %d only targeted by a task's start path", r.Targeted)
 	}
 	return line
 }

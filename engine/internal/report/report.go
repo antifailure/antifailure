@@ -677,7 +677,7 @@ func (r Run) Headline() string {
 	// configuration, so it is said in its own words.
 	if r.Drafted && r.NothingVerified() && len(r.Workflows) > 0 &&
 		(verdict == VerdictBlocked || verdict == VerdictUnverified) {
-		return "Nothing was verified. The workflows were drafted, not written for this application."
+		return "Nothing was verified. The tasks were drafted, not written for this app."
 	}
 	switch verdict {
 	case VerdictPass:
@@ -694,23 +694,23 @@ func (r Run) Headline() string {
 			}
 		}
 		if counts[VerdictFail] == 0 {
-			return fmt.Sprintf("Every workflow passed and %s did not hold.",
-				plural(r.InvariantsViolated(), "invariant", "invariants"))
+			return fmt.Sprintf("Every task passed and %s did not hold.",
+				plural(r.InvariantsViolated(), "data rule", "data rules"))
 		}
 		if v := r.InvariantsViolated(); v > 0 {
 			return fmt.Sprintf("%s failed, and %s did not hold.",
-				plural(counts[VerdictFail], "workflow", "workflows"),
-				plural(v, "invariant", "invariants"))
+				plural(counts[VerdictFail], "task", "tasks"),
+				plural(v, "data rule", "data rules"))
 		}
-		return fmt.Sprintf("%s failed.", plural(counts[VerdictFail], "workflow", "workflows"))
+		return fmt.Sprintf("%s failed.", plural(counts[VerdictFail], "task", "tasks"))
 	case VerdictFlaky:
 		return fmt.Sprintf("%s passed only sometimes.",
-			plural(counts[VerdictFlaky], "workflow", "workflows"))
+			plural(counts[VerdictFlaky], "task", "tasks"))
 	case VerdictWarn:
 		// The count rather than the first title, because a warning headline
 		// naming one of four findings reads as though there were one.
 		if len(r.Workflows) == 0 && !r.checksStandIn() {
-			return fmt.Sprintf("No workflows ran, with %s.",
+			return fmt.Sprintf("No tasks ran, with %s.",
 				plural(warns, "warning", "warnings"))
 		}
 		return fmt.Sprintf("Nothing failed, with %s.",
@@ -735,11 +735,11 @@ func (r Run) Headline() string {
 		if len(r.Workflows) == 0 {
 			return "Nothing ran."
 		}
-		return fmt.Sprintf("%s could not be carried through. Nothing here counts against the change.",
-			plural(counts[VerdictBlocked], "workflow", "workflows"))
+		return fmt.Sprintf("%s could not finish. Nothing here counts against the change.",
+			plural(counts[VerdictBlocked], "task", "tasks"))
 	default:
 		return fmt.Sprintf("%s ran without proving anything either way.",
-			plural(counts[VerdictUnverified], "workflow", "workflows"))
+			plural(counts[VerdictUnverified], "task", "tasks"))
 	}
 }
 
@@ -757,7 +757,7 @@ func (r Run) passHeadline() string {
 	var lead string
 	var rest []string
 	if len(r.Workflows) > 0 {
-		lead = fmt.Sprintf("All %d workflows passed", len(r.Workflows))
+		lead = fmt.Sprintf("All %d tasks passed", len(r.Workflows))
 		if passed > 0 {
 			rest = append(rest, fmt.Sprintf("%s passed%s", plural(passed, "check", "checks"), cachedClause(cached)))
 		}
@@ -780,7 +780,7 @@ func (r Run) passHeadline() string {
 	// blocked by Verdict, so this branch is not reached with one today, but the
 	// count is written to stay honest if that ever changes.
 	if n := r.invariantsHeld(); n > 0 {
-		rest = append(rest, fmt.Sprintf("%s held", plural(n, "invariant", "invariants")))
+		rest = append(rest, fmt.Sprintf("%s held", plural(n, "data rule", "data rules")))
 	}
 	switch len(rest) {
 	case 0:
@@ -878,11 +878,11 @@ func (r Run) invariantsHeld() int {
 func (r Run) invariantsBlockedHeadline(passed int) string {
 	n := r.invariantsErrored()
 	if passed > 0 && passed == len(r.Workflows) {
-		return fmt.Sprintf("All %d workflows passed, but %s could not be checked, so the data was not verified.",
-			passed, plural(n, "invariant", "invariants"))
+		return fmt.Sprintf("All %d tasks passed, but %s could not be checked, so the data was not verified.",
+			passed, plural(n, "data rule", "data rules"))
 	}
 	return fmt.Sprintf("%s could not be checked, so the data was not verified.",
-		plural(n, "invariant", "invariants"))
+		plural(n, "data rule", "data rules"))
 }
 
 // checksNote names how many checks an invariant that could not be run had
@@ -902,7 +902,7 @@ func polledHeldSentences(in []Invariant) string {
 	var b strings.Builder
 	for _, i := range in {
 		if i.Error == "" && i.Held && i.Polled() {
-			fmt.Fprintf(&b, "Invariant %s held after %d checks in %s.\n\n",
+			fmt.Fprintf(&b, "Data rule %s held after %d checks in %s.\n\n",
 				codeSpan(i.Name), i.Attempts, FormatWait(i.Waited))
 		}
 	}
@@ -1166,15 +1166,15 @@ func short(commit string) string {
 
 // DraftedSentence is the block that opens a report run against a drafted
 // manifest.
-const DraftedSentence = "**No antifailure.yaml in this repository.** This run used a manifest " +
+const DraftedSentence = "**No antifailure.yaml in this repository.** This run used settings that " +
 	"Antifailure drafted from the repository. Run `af init` and commit the file to make it yours."
 
 // EmptySourceSentence is the block that precedes the workflow table when the
 // golden held no production data. The same words the engine prints during
 // `af up`, so a reader who saw it in a terminal recognises it here.
 const EmptySourceSentence = "**This ran on an empty database.** `database.source_url_env` names " +
-	"nothing, so the migrations built the schema and no production data was masked or " +
-	"branched. Set `database.source_url_env: PRODUCTION_DATABASE_URL` and add that secret " +
+	"nothing, so the migrations built the schema and no production data was copied. " +
+	"Set `database.source_url_env: PRODUCTION_DATABASE_URL` and add that secret " +
 	"to the repository."
 
 // Marker identifies this comment so an update replaces it.
@@ -1589,7 +1589,7 @@ func (r Run) chaosSection() string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("**What happened when this environment was broken on purpose**\n\n")
+	b.WriteString("**What happened when this app copy was broken on purpose**\n\n")
 	if c.Skipped != "" {
 		fmt.Fprintf(&b, "No fault was injected: %s\n\n", prose(c.Skipped))
 		return b.String()
@@ -1597,7 +1597,7 @@ func (r Run) chaosSection() string {
 	for _, f := range c.Faults {
 		target := f.Target
 		if target == "" {
-			target = "the environment"
+			target = "the app copy"
 		}
 		switch {
 		case f.Error != "" && f.Injected:

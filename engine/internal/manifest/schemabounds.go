@@ -247,7 +247,7 @@ func (v *validator) boundsAdd(spoken map[string]bool, n *yaml.Node, path, msg, h
 	v.problems = append(v.problems, p)
 }
 
-const boundsHint = "The manifest reference lists what each field accepts: https://antifailure.dev/docs/reference/manifest"
+const boundsHint = "The antifailure.yaml reference lists what each field accepts: https://antifailure.dev/docs/reference/manifest"
 
 func (v *validator) walkBounds(root, n *bounds, node *yaml.Node, path string, spoken map[string]bool, depth int) {
 	n = n.resolve(root)

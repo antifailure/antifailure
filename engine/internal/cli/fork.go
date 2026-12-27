@@ -158,7 +158,7 @@ func baseForkPolicy(e *Env, base string) (schema.ForkPolicy, string, []string) {
 	path, err := manifest.Find(e.WorkDir)
 	if err != nil {
 		return schema.ForkLabel, "the safe default",
-			[]string{"there is no manifest here (" + err.Error() + "), so the fork policy is the default, `label`"}
+			[]string{"there is no antifailure.yaml here (" + err.Error() + "), so the fork policy is the default, `label`"}
 	}
 	root := repoRoot(path)
 	// The manifest's name relative to the directory git runs in, spelled the
@@ -195,7 +195,7 @@ func baseForkPolicy(e *Env, base string) (schema.ForkPolicy, string, []string) {
 	if err != nil {
 		// A base manifest this build cannot parse is not a licence to use the
 		// fork's.
-		return unread("the manifest in " + name + " could not be read (" + err.Error() + ")")
+		return unread("antifailure.yaml in " + name + " could not be read (" + err.Error() + ")")
 	}
 	if m.GitHub == nil {
 		return schema.ForkLabel, name, nil
@@ -353,7 +353,7 @@ func announceComment(e *Env) {
 	value := "true"
 	if !commentEnabled(e) {
 		value = "false"
-		e.Out.Printf("  no comment will be left, because the manifest sets github.comment: false\n")
+		e.Out.Printf("  no comment will be left, because antifailure.yaml sets github.comment: false\n")
 	}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o644) //nolint:gosec // the runner chose this path
 	if err != nil {

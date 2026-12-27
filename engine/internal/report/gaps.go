@@ -265,7 +265,7 @@ func (r Run) gaps() []gap {
 		out = append(out, gap{kind: gapSkipped, one: "everything, because this run was refused before it started", about: because(r.Skipped)})
 	}
 	if r.Stopped != "" {
-		out = append(out, gap{kind: gapStopped, one: "everything that needs the application running", about: because(r.Stopped)})
+		out = append(out, gap{kind: gapStopped, one: "everything that needs your app running", about: because(r.Stopped)})
 	}
 	for _, u := range r.Unfinished {
 		line := prose(u.Check)
@@ -276,22 +276,22 @@ func (r Run) gaps() []gap {
 	}
 
 	missing := r.Declared - len(r.Workflows)
-	line := plural(missing, "workflow", "workflows") + " in antifailure.yaml never ran."
+	line := plural(missing, "task", "tasks") + " in antifailure.yaml never ran."
 	if r.Stopped != "" || r.Skipped != "" {
 		line = ""
 	}
-	add(gapNeverRan, missing, "workflow that never ran", "workflows that never ran", line)
+	add(gapNeverRan, missing, "task that never ran", "tasks that never ran", line)
 	if r.Declared == 0 && len(r.Workflows)+len(r.Checks) == 0 && !r.checksStandIn() && r.Stopped == "" && r.Skipped == "" {
-		out = append(out, gap{kind: gapNoWorkflow, one: "the application, because no workflow ran", line: "No workflow ran, because antifailure.yaml has none."})
+		out = append(out, gap{kind: gapNoWorkflow, one: "your app, because no task ran", line: "No task ran, because antifailure.yaml has none."})
 	}
 	out = append(out, r.unfinishedWorkflows()...)
 	if n := len(r.workflowsWith(VerdictFlaky)); n > 0 {
-		g := gap{kind: gapFlaky, one: "whether any workflow passes every time", line: "No workflow passed every time it was tried."}
+		g := gap{kind: gapFlaky, one: "whether any task passes every time", line: "No task passed every time it was tried."}
 		if len(r.workflowsWith(VerdictPass)) > 0 {
 			// Beside one that passed this said ready to merge, and the check on the
 			// same pull request said no. Nobody knows which of its tries is right.
-			g.one = "whether " + plural(n, "workflow passes", "workflows pass") + " every time"
-			g.line = plural(n, "workflow", "workflows") + " passed on one try and failed on another."
+			g.one = "whether " + plural(n, "task passes", "tasks pass") + " every time"
+			g.line = plural(n, "task", "tasks") + " passed on one try and failed on another."
 		}
 		out = append(out, g)
 	}
@@ -305,14 +305,14 @@ func (r Run) gaps() []gap {
 	}
 	for _, i := range r.Invariants {
 		if i.Error != "" {
-			add(gapInvariant, 1, "invariant that could not be asked", "invariants that could not be asked",
-				fmt.Sprintf("Invariant %s could not be checked%s: %s The policy.unevaluated setting in antifailure.yaml decides whether this fails the check.",
+			add(gapInvariant, 1, "data rule that could not be checked", "data rules that could not be checked",
+				fmt.Sprintf("Data rule %s could not be checked%s: %s The policy.unevaluated setting in antifailure.yaml decides whether this fails the check.",
 					codeSpan(i.Name), checksNote(i), prose(i.Error)), subject{i.Name, i.Error})
 		}
 	}
-	const underLoad = "behaviour under load"
+	const underLoad = "how your app behaves under load"
 	if l := r.Load; l != nil && l.Unavailable != "" {
-		out = append(out, gap{kind: gapLoad, one: underLoad, line: "Load was inconclusive: " + prose(l.Unavailable), about: because(l.Unavailable)})
+		out = append(out, gap{kind: gapLoad, one: underLoad, line: "The load test gave no clear answer: " + prose(l.Unavailable), about: because(l.Unavailable)})
 	} else if l != nil && l.Sent == 0 {
 		out = append(out, gap{kind: gapLoad, one: underLoad, line: "Load sent no requests, so it measured nothing."})
 	}
@@ -324,8 +324,8 @@ func (r Run) gaps() []gap {
 		out = append(out, gap{kind: gapExploration, one: "all of the exploration", line: line, about: because(r.Exploration.Unavailable)})
 	}
 	if v := r.Verification; v != nil && v.Unavailable != "" {
-		out = append(out, gap{kind: gapMasking, one: "whether the data is masked",
-			line: "Masking was not checked on this branch: " + prose(v.Unavailable), about: because(v.Unavailable)})
+		out = append(out, gap{kind: gapMasking, one: "whether personal data was replaced",
+			line: "The app copy's database was not scanned for personal data: " + prose(v.Unavailable), about: because(v.Unavailable)})
 	}
 
 	findings := append(r.findingsAt(LevelFail, true), r.findingsAt(LevelWarn, true)...)
@@ -424,11 +424,11 @@ func (r Run) unfinishedWorkflows() []gap {
 		n := len(names[k])
 		switch {
 		case n == 1:
-			line = "Workflow " + names[k][0]
+			line = "Task " + names[k][0]
 		case n <= 3:
-			line = "Workflows " + andList(names[k])
+			line = "Tasks " + andList(names[k])
 		default:
-			line = fmt.Sprintf("%d workflows, named in the table below,", n)
+			line = fmt.Sprintf("%d tasks, named in the table below,", n)
 		}
 		line += " " + k.said
 		if k.detail != "" {
@@ -437,7 +437,7 @@ func (r Run) unfinishedWorkflows() []gap {
 			line += "."
 		}
 		out = append(out, gap{kind: gapWorkflow, n: n, line: line, about: about[k],
-			one: "workflow that did not reach an answer", many: "workflows that did not reach an answer"})
+			one: "task that did not reach an answer", many: "tasks that did not reach an answer"})
 	}
 	return out
 }

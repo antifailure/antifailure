@@ -462,7 +462,7 @@ func TestMarkdownTargetedAndUnmatched(t *testing.T) {
 		{Source: "load", Method: "GET", Path: "/api/unknown", Observed: true},
 	}
 	got := Compute(inv, visits, Options{}).Markdown(0)
-	if !strings.Contains(got, "\n0 of 7 routes exercised (0%), 1 only targeted by a workflow's start path\n") {
+	if !strings.Contains(got, "\n0 of 7 routes exercised (0%), 1 only targeted by a task's start path\n") {
 		t.Errorf("summary line missing the targeted clause:\n%s", got)
 	}
 	if !strings.Contains(got, "### Observed but not in the inventory\n\n1 distinct request(s) reached a path no route in the source takes:\n\n- `GET /api/unknown`\n") {

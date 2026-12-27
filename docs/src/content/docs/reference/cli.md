@@ -696,7 +696,7 @@ af github init --force
 
 ### `af golden`
 
-Manage the safe copies of your production database.
+Manage the copies of your production database.
 
 A safe database copy is a copy of your production database with personal details
 replaced. Each app copy gets its own database, branched from a safe database
@@ -716,7 +716,7 @@ af golden list
 
 Subcommands:
 
-- [`af golden gc`](#af-golden-gc) Remove old safe database copies. Lists them unless you add --yes.
+- [`af golden gc`](#af-golden-gc) Remove old database copies. Lists them unless you add --yes.
 - [`af golden list`](#af-golden-list) List the database copies that exist, and if each one passed the scan.
 - [`af golden pull`](#af-golden-pull) Download a published safe database copy to this machine.
 - [`af golden refresh`](#af-golden-refresh) Copy production, replace personal details, scan it and publish the copy.
@@ -724,9 +724,9 @@ Subcommands:
 
 ### `af golden gc`
 
-Remove old safe database copies. Lists them unless you add --yes.
+Remove old database copies. Lists them unless you add --yes.
 
-Lists which safe database copies would be removed and which would stay. Without
+Lists which database copies would be removed and which would stay. Without
 --yes it removes nothing. Every branch of this project on this machine shares
 these copies, so read the list first.
 
@@ -756,9 +756,9 @@ af golden gc --all --yes --with-environments
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| `--all` | `false` | Remove every safe database copy of this project, including the newest verified one. Without --yes it lists them and removes nothing. |
+| `--all` | `false` | Remove every database copy of this project, including the newest verified one. Without --yes it lists them and removes nothing. |
 | `--branch` | - | Git branch to use (default: the current branch). |
-| `--keep` | `0` | How many of the newest safe database copies to keep, overriding database.golden.retain. |
+| `--keep` | `0` | How many of the newest database copies to keep, overriding database.golden.retain. |
 | `--with-environments` | `false` | With --all, also delete the database of every app copy that uses one. The containers stay, so run af down for them. |
 | `--yes` | `false` | Remove what was listed. Without it nothing is removed. |
 

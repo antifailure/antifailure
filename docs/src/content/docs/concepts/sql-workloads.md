@@ -209,7 +209,7 @@ This starts a second environment from your base branch with the same data, and r
 same transactions on both:
 
 ```
-  Latency is p50 / p95 / p99. The change and the verdict are on the p95.
+  Latency is p50 / p95 / p99. The change and the result are on the p95.
   UNIT                     BASE       THIS BUILD  P95 CHANGE  MOVED     CAN SEE
   checkout       10 / 44 / 98ms  13 / 61 / 210ms      +38.6%  worse         19%
     insert item   4 / 12 / 30ms   5 / 44 / 180ms     +266.0%  worse         22%
