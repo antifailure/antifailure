@@ -67,7 +67,9 @@ func fixedAttestation(t *testing.T) verify.Attestation {
 			Schema: "public", Table: "files", Column: "blob", Type: "bytea",
 			Reason: "binary data is not read as text", Ruled: true,
 		}},
-		Unruled: []string{"public.users.plan"},
+		Unruled:     []string{"public.users.plan"},
+		Definitions: []string{"the function public.notify holds what looks like real data (email)"},
+		NotLooked:   []string{"the server's log"},
 	}
 	a, err := verify.Sign(report, "gv_20260913120000000000_c47a6bd6", "c47a6bd655fef26e",
 		"gp1-0123456789abcdef0123", key)

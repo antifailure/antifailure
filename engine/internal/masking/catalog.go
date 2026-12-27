@@ -86,6 +86,12 @@ type Table struct {
 	// so the engine cannot ask; what it can do is know it is not on the heap
 	// and refuse at planning time.
 	AccessMethod string
+	// Inherited says that other tables inherit from this one (INHERITS, which is
+	// not partitioning). A plain statement on it reaches their rows as well, and
+	// each of them is a table with a plan of its own, so this one is addressed
+	// alone. Without that, both plans wrote the same rows, and a child's own column
+	// kept production's values while the run reported it as masked.
+	Inherited bool
 	// ReferencedBy are the foreign keys, from any table, that point at columns of
 	// this one, single column and composite. Rewriting a referenced column is
 	// only possible when the constraint is ON UPDATE CASCADE, and the plan needs
@@ -168,6 +174,9 @@ type ColumnInfo struct {
 	// BareType is format_type with no typmod, which is how a cast names an
 	// array's type and is quoted and schema qualified by Postgres itself.
 	BareType string
+	// Above names the tables this column is inherited from with INHERITS, as
+	// schema.table. A rule for one of them covers the column here as well.
+	Above []string
 	// Enum reports that the column is an enum, or an array of one: a fixed list
 	// of names the application matches by value, which holds no free text.
 	Enum bool
@@ -344,6 +353,9 @@ ORDER BY ns.nspname, cl.relname, att.attnum`
 		return nil, err
 	}
 	if err := readEstimates(ctx, conn, byTable); err != nil {
+		return nil, err
+	}
+	if err := readAncestors(ctx, conn, byTable); err != nil {
 		return nil, err
 	}
 
@@ -567,8 +579,9 @@ SELECT ns.nspname, cl.relname,
          SELECT sum(GREATEST(part.reltuples, 0))::bigint
          FROM pg_inherits inh
          JOIN pg_class part ON part.oid = inh.inhrelid
-         WHERE inh.inhparent = cl.oid
-       ), 0) AS estimate
+         WHERE inh.inhparent = cl.oid AND cl.relkind = 'p'
+       ), 0) AS estimate,
+       cl.relkind = 'r' AND EXISTS (SELECT 1 FROM pg_inherits inh WHERE inh.inhparent = cl.oid) AS inherited
 FROM pg_class cl
 JOIN pg_namespace ns ON ns.oid = cl.relnamespace
 WHERE cl.relkind IN ('r', 'p')
@@ -584,11 +597,52 @@ WHERE cl.relkind IN ('r', 'p')
 	for rows.Next() {
 		var schema, table string
 		var estimate int64
-		if err := rows.Scan(&schema, &table, &estimate); err != nil {
+		var inherited bool
+		if err := rows.Scan(&schema, &table, &estimate, &inherited); err != nil {
 			return fmt.Errorf("masking: reading row estimates: %w", err)
 		}
 		if t, ok := tables[schema+"."+table]; ok {
-			t.Rows = estimate
+			t.Rows, t.Inherited = estimate, inherited
+		}
+	}
+	return rows.Err()
+}
+
+// readAncestors notes on every inherited column which tables it comes from.
+//
+// A table that others inherit from is written alone, so a rule somebody wrote for
+// it has to be found from the tables below it, where the same column stands again.
+func readAncestors(ctx context.Context, conn *pgx.Conn, tables map[string]*Table) error {
+	rows, err := conn.Query(ctx, `
+WITH RECURSIVE above AS (
+  SELECT i.inhrelid AS child, i.inhparent AS parent
+  FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid AND c.relkind = 'r' AND NOT c.relispartition
+  UNION
+  SELECT above.child, i.inhparent FROM above JOIN pg_inherits i ON i.inhrelid = above.parent
+)
+SELECT cn.nspname || '.' || c.relname, pn.nspname || '.' || p.relname, a.attname::text
+FROM above
+JOIN pg_class c ON c.oid = above.child JOIN pg_namespace cn ON cn.oid = c.relnamespace
+JOIN pg_class p ON p.oid = above.parent JOIN pg_namespace pn ON pn.oid = p.relnamespace
+JOIN pg_attribute a ON a.attrelid = p.oid AND a.attnum > 0 AND NOT a.attisdropped
+ORDER BY 1, 2, 3`)
+	if err != nil {
+		return fmt.Errorf("masking: reading which tables inherit: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var child, parent, column string
+		if err := rows.Scan(&child, &parent, &column); err != nil {
+			return fmt.Errorf("masking: reading which tables inherit: %w", err)
+		}
+		t, ok := tables[child]
+		if !ok {
+			continue
+		}
+		for i := range t.Columns {
+			if t.Columns[i].Name == column {
+				t.Columns[i].Above = append(t.Columns[i].Above, parent)
+			}
 		}
 	}
 	return rows.Err()

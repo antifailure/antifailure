@@ -2,6 +2,7 @@ package verify_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -270,4 +271,207 @@ func TestScan_ARuleOnTheSecretTurnsTheFailureIntoANote(t *testing.T) {
 	require.Empty(t, findingFor(report, "private_token_box"))
 	require.True(t, unreadFor(t, report, "api_secret").Ruled)
 	require.True(t, unreadFor(t, report, "private_token_box").Ruled)
+}
+
+// Every place a value can stand in outside the rows of a table, each with one
+// address planted in it and in no other place.
+func TestScan_SaysNoToAnAddressInEveryPlaceOutsideATable(t *testing.T) {
+	const address = "'real.person@corp-mail.com'"
+	for place, c := range map[string]struct{ ddl, table, detector string }{
+		"a materialized view":               {`CREATE SCHEMA other; CREATE MATERIALIZED VIEW other.mv AS SELECT 1 AS id, ` + address + `::text AS contact`, "mv", "email"},
+		"a materialized view with an array": {`CREATE MATERIALIZED VIEW mv AS SELECT ARRAY[` + address + `] AS contacts`, "mv", "email"},
+		"the password of a foreign server": {`CREATE FOREIGN DATA WRAPPER w; CREATE SERVER far FOREIGN DATA WRAPPER w; CREATE USER MAPPING FOR PUBLIC SERVER far OPTIONS (password 'x')`,
+			"foreign server", verify.DetectorWayOut},
+		"dblink":                  {`CREATE EXTENSION dblink`, "extension", verify.DetectorWayOut},
+		"the option of a wrapper": {`CREATE FOREIGN DATA WRAPPER w OPTIONS (password 'x')`, "foreign data wrapper", verify.DetectorWayOut},
+		"a subscription": {`CREATE SUBSCRIPTION follows CONNECTION 'host=203.0.113.9' PUBLICATION p WITH (connect = false, slot_name = NONE)`,
+			"subscription", verify.DetectorWayOut},
+	} {
+		t.Run(place, func(t *testing.T) {
+			conn := vaultDatabase(t)
+			clean, err := verify.Scan(t.Context(), conn, verify.Options{})
+			require.NoError(t, err)
+			for _, f := range clean.Findings {
+				require.NotEqual(t, c.table, f.Table, "the control: nothing is planted yet")
+			}
+			_, err = conn.Exec(t.Context(), c.ddl)
+			require.NoError(t, err)
+			report, err := verify.Scan(t.Context(), conn, verify.Options{})
+			require.NoError(t, err)
+			require.Empty(t, report.Skipped)
+			var found []string
+			for _, f := range report.Findings {
+				if f.Table == c.table {
+					found = append(found, f.Detector)
+				}
+			}
+			require.Contains(t, found, c.detector)
+		})
+	}
+}
+
+func TestScan_NamesEachDefinitionThatHoldsRealData(t *testing.T) {
+	const address = "real.person@corp-mail.com"
+	for where, ddl := range map[string]string{
+		"the default of public.d.t":              `CREATE TABLE d (t text DEFAULT 'X')`,
+		"the constraint c on public.d":           `CREATE TABLE d (t text, CONSTRAINT c CHECK (t <> 'X'))`,
+		"the constraint c on dom":                `CREATE DOMAIN dom AS text CONSTRAINT c CHECK (VALUE <> 'X')`,
+		"the default of the domain dom":          `CREATE DOMAIN dom AS text DEFAULT 'X'`,
+		"a label of the type e":                  `CREATE TYPE e AS ENUM ('X')`,
+		"the view public.v":                      `CREATE VIEW v AS SELECT 1 AS a WHERE 'X' <> ''`,
+		"the materialized view public.v":         `CREATE MATERIALIZED VIEW v AS SELECT 1 AS a WHERE 'X' <> ''`,
+		"the rule r on public.d":                 `CREATE TABLE d (t text); CREATE RULE r AS ON DELETE TO d WHERE OLD.t = 'X' DO INSTEAD NOTHING`,
+		"the trigger g on public.d":              `CREATE TABLE d (t text); CREATE FUNCTION g() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'; CREATE TRIGGER g BEFORE UPDATE ON d FOR EACH ROW EXECUTE FUNCTION g('X')`,
+		"the index public.i":                     `CREATE TABLE d (t text); CREATE INDEX i ON d (t) WHERE t <> 'X'`,
+		"the bounds of the partition public.d_a": `CREATE TABLE d (t text) PARTITION BY LIST (t); CREATE TABLE d_a PARTITION OF d FOR VALUES IN ('X')`,
+		"the policy o on public.d":               `CREATE TABLE d (t text); CREATE POLICY o ON d USING (t <> 'X')`,
+		"the function public.f":                  `CREATE FUNCTION f() RETURNS text LANGUAGE sql AS $$ SELECT 'X'::text $$`,
+		"the publication p":                      `CREATE TABLE d (t text PRIMARY KEY); CREATE PUBLICATION p FOR TABLE d WHERE (t <> 'X')`,
+		"the comment on table d":                 `CREATE TABLE d (t text); COMMENT ON TABLE d IS 'X'`,
+		"a setting of the database":              `DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET app.owner = %L', current_database(), 'X'); END $$`,
+	} {
+		t.Run(where, func(t *testing.T) {
+			conn := vaultDatabase(t)
+			if where == "the publication p" && serverVersion(t, conn) < 150000 {
+				t.Skip("a publication filters rows from Postgres 15 on")
+			}
+			clean, err := verify.Definitions(t.Context(), conn)
+			require.NoError(t, err)
+			require.Empty(t, clean, "the control: nothing is planted yet")
+			_, err = conn.Exec(t.Context(), strings.ReplaceAll(ddl, "'X'", "'"+address+"'"))
+			require.NoError(t, err)
+			report, err := verify.Scan(t.Context(), conn, verify.Options{})
+			require.NoError(t, err)
+			require.Contains(t, report.Definitions, where+" holds what looks like real data (email)")
+			require.NotContains(t, strings.Join(report.Definitions, " "), address)
+		})
+	}
+	t.Run("a comment on the database", func(t *testing.T) {
+		conn := vaultDatabase(t)
+		_, err := conn.Exec(t.Context(), `DO $$ BEGIN EXECUTE format('COMMENT ON DATABASE %I IS %L', current_database(), '`+address+`'); END $$`)
+		require.NoError(t, err)
+		found, err := verify.Definitions(t.Context(), conn)
+		require.NoError(t, err)
+		require.Len(t, found, 1)
+		require.Regexp(t, "^the comment on database ", found[0])
+	})
+	t.Run("a connection string in a function", func(t *testing.T) {
+		conn := vaultDatabase(t)
+		_, err := conn.Exec(t.Context(), `CREATE FUNCTION f() RETURNS text LANGUAGE sql AS $$ SELECT 'host=db.internal user=app password=hidden'::text $$;
+CREATE FUNCTION harmless(password text) RETURNS text LANGUAGE sql AS $$ SELECT password $$`)
+		require.NoError(t, err)
+		found, err := verify.Definitions(t.Context(), conn)
+		require.NoError(t, err)
+		require.Equal(t, []string{"the function public.f holds what looks like a connection string with a password"}, found)
+	})
+}
+
+// Masking takes the statistics again, or stops. A scan does not read them, says so in
+// its report, and that alone never makes a masked copy unclean.
+func TestScan_SaysThatItDoesNotReadTheStatistics(t *testing.T) {
+	conn := vaultDatabase(t)
+	_, err := conn.Exec(t.Context(), `CREATE TABLE s (v text); INSERT INTO s SELECT 'real.person@corp-mail.com' FROM generate_series(1, 300); ANALYZE s; DELETE FROM s`)
+	require.NoError(t, err)
+	report, err := verify.Scan(t.Context(), conn, verify.Options{})
+	require.NoError(t, err)
+	require.Contains(t, strings.Join(report.NotLooked, "\n"), "the statistics of the planner")
+	require.Empty(t, report.Skipped)
+	for _, f := range report.Findings {
+		require.NotEqual(t, "s", f.Table)
+	}
+}
+
+// The text of a database error can quote the value it stumbled over. Each of the
+// two questions is made to fail on a planted one here, by a view that stands in
+// front of the one Postgres has.
+func TestScan_AFailedQuestionDoesNotRepeatTheValue(t *testing.T) {
+	conn := vaultDatabase(t)
+	_, err := conn.Exec(t.Context(), `CREATE SCHEMA front; CREATE TABLE front.held (v text); INSERT INTO front.held VALUES ('real.person@corp-mail.com');
+CREATE VIEW front.pg_publication_tables AS SELECT v::int::text AS pubname FROM front.held;
+CREATE VIEW front.pg_largeobject_metadata AS SELECT v::int::oid AS oid FROM front.held;
+SET search_path = front, pg_catalog, public`)
+	require.NoError(t, err)
+	report, err := verify.Scan(t.Context(), conn, verify.Options{})
+	require.NoError(t, err)
+	require.Equal(t, []string{
+		"the definitions, such as defaults, functions and comments: the database refused to read them (SQLSTATE 22P02)",
+		"the large objects: the database refused to read them (SQLSTATE 22P02)",
+	}, report.Skipped)
+	require.False(t, report.Clean())
+	whole, err := json.Marshal(report)
+	require.NoError(t, err)
+	require.NotContains(t, string(whole), "real.person")
+}
+
+func serverVersion(t *testing.T, conn *pgx.Conn) int {
+	t.Helper()
+	var version int
+	require.NoError(t, conn.QueryRow(t.Context(), "SELECT current_setting('server_version_num')::int").Scan(&version))
+	return version
+}
+
+// What the scan could not read has not passed.
+func TestScan_IsNotCleanWhenSomethingCouldNotBeRead(t *testing.T) {
+	for name, c := range map[string]struct{ ddl, says string }{
+		"a table":       {`CREATE TABLE closed (t text); INSERT INTO closed VALUES ('x')`, "public.closed: this role may not read t"},
+		"one column":    {`CREATE TABLE half (a text, b text); INSERT INTO half VALUES ('x', 'y'); GRANT SELECT (a) ON half TO scan_reader`, "public.half: this role may not read b"},
+		"row security":  {`CREATE TABLE filtered (t text); INSERT INTO filtered VALUES ('x'); ALTER TABLE filtered ENABLE ROW LEVEL SECURITY; GRANT SELECT ON filtered TO scan_reader`, "row security applies"},
+		"large objects": {`SELECT lo_from_bytea(0, 'x')`, "the large objects"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			conn := vaultDatabase(t)
+			_, err := conn.Exec(t.Context(), `DO $$ BEGIN CREATE ROLE scan_reader; EXCEPTION WHEN duplicate_object THEN NULL; END $$; GRANT USAGE ON SCHEMA public TO scan_reader;
+CREATE TABLE open (t text); INSERT INTO open VALUES ('x'); GRANT SELECT ON open TO scan_reader; CREATE TABLE no_rows (t text)`)
+			require.NoError(t, err)
+			reader := func() verify.Report {
+				_, err := conn.Exec(t.Context(), "SET ROLE scan_reader")
+				require.NoError(t, err)
+				report, err := verify.Scan(t.Context(), conn, verify.Options{})
+				require.NoError(t, err)
+				_, err = conn.Exec(t.Context(), "RESET ROLE")
+				require.NoError(t, err)
+				return report
+			}
+			before := reader()
+			for _, s := range before.Skipped {
+				require.NotContains(t, s, c.says, "the control: nothing is in the way yet")
+			}
+			_, err = conn.Exec(t.Context(), c.ddl)
+			require.NoError(t, err)
+			report := reader()
+			require.False(t, report.Clean())
+			require.Contains(t, strings.Join(report.Skipped, "\n"), c.says)
+			require.NotContains(t, strings.Join(report.Skipped, "\n"), "no_rows", "a table without rows hides nothing")
+		})
+	}
+	t.Run("a large object that a superuser reads", func(t *testing.T) {
+		conn := vaultDatabase(t)
+		_, err := conn.Exec(t.Context(), `SELECT lo_from_bytea(0, 'x')`)
+		require.NoError(t, err)
+		report, err := verify.Scan(t.Context(), conn, verify.Options{})
+		require.NoError(t, err)
+		require.Equal(t, []string{"the large objects: 1 hold content, and nothing can say what it is"}, report.Skipped)
+	})
+}
+
+// The other side: a database with one owner and none of these is verified, and is
+// told nothing new.
+func TestScan_AnOrdinaryDatabaseIsCleanAndToldNothingNew(t *testing.T) {
+	conn := vaultDatabase(t)
+	before, err := verify.Scan(t.Context(), conn, verify.Options{})
+	require.NoError(t, err)
+	_, err = conn.Exec(t.Context(), `CREATE TYPE state AS ENUM ('new', 'done');
+CREATE TABLE plain (id bigserial PRIMARY KEY, name text NOT NULL DEFAULT '', at timestamptz DEFAULT now(), card bigint, state state DEFAULT 'new', tags text[], doc jsonb, CHECK (name <> 'x'));
+INSERT INTO plain (name, card, tags, doc) SELECT 'word ' || i, 4111111111111111, ARRAY['a', 'b'], '{"k": 1}' FROM generate_series(1, 500) i;
+CREATE STATISTICS plain_st (mcv, dependencies) ON card, state FROM plain;
+CREATE VIEW seen AS SELECT name FROM plain; CREATE MATERIALIZED VIEW kept AS SELECT name FROM plain;
+CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.at := now(); RETURN NEW; END $$;
+CREATE TRIGGER touch BEFORE UPDATE ON plain FOR EACH ROW EXECUTE FUNCTION f(); COMMENT ON TABLE plain IS 'things'; ANALYZE plain, kept`)
+	require.NoError(t, err)
+	report, err := verify.Scan(t.Context(), conn, verify.Options{})
+	require.NoError(t, err)
+	require.Equal(t, before.Findings, report.Findings)
+	require.Empty(t, report.Skipped)
+	require.Empty(t, report.Definitions)
+	require.Equal(t, verify.NeverLooked, report.NotLooked)
 }

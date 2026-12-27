@@ -28,6 +28,7 @@ import { onPhones, use } from './use.ts';
 import { UI_KINDS, type Condition, type OpenOptions, type Reading, type UIFinding, type UIJobDoc, type UIObservation, type UIReport, type UserRate } from './types.ts';
 import { changedStates, knownKey, takeWalks, type WalkReport } from './walks.ts';
 import { duringOutage, outageOver } from './outage.ts';
+import { FILES, Kept, unpacked } from './kept.ts';
 import { Watch } from './watch.ts';
 import { answerWithin, limitCalls, PageSilent, silences, whileItLasts } from './limit.ts';
 
@@ -132,6 +133,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     // asked again after the wait the application names, so the page is judged
     // with the files it has for a person. A refusal that lasts is let through,
     // and the watch says what could not be judged.
+    const files = new Kept();
     const slower = async (pw: PWPage, cdp: CDPSession, e: Paused) => {
       const { requestId } = e; const until = Date.now() + 25_000;
       let after = e.responseHeaders?.find((h) => h.name.toLowerCase() === 'retry-after')?.value;
@@ -146,8 +148,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
           if (!got) break;
           if (got.status() === 429) { after = got.headers()['retry-after']; continue; }
           // The body arrives here already unpacked, so what described it packed goes.
-          const responseHeaders = got.headersArray().filter((h) => !/^(?:content-encoding|content-length|transfer-encoding)$/i.test(h.name));
-          await cdp.send('Fetch.fulfillRequest', { requestId, responseCode: got.status(), responseHeaders, body: (await got.body()).toString('base64') });
+          await cdp.send('Fetch.fulfillRequest', { requestId, responseCode: got.status(), responseHeaders: unpacked(got.headersArray()), body: (await got.body()).toString('base64') });
           return;
         }
         stillTooFast++;
@@ -158,6 +159,8 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     const keepIn = (pw: PWPage): Promise<void> => { const had = kept.get(pw) ?? watchHops(pw); kept.set(pw, had); return had; };
     const watchHops = async (pw: PWPage) => {
       const cdp = await pw.context().newCDPSession(pw);
+      // Only when all of it has arrived. A file that was cut off begins like a whole one.
+      pw.on('requestfinished', (r) => { if (ours(new URL(r.url()))) void files.take(r).catch(() => undefined); });
       cdp.on('Fetch.requestPaused', (e) => {
         if (e.responseStatusCode !== undefined || e.responseErrorReason !== undefined) { void slower(pw, cdp, e).catch(() => undefined); return; }
         const [requestId, method] = [e.requestId, e.request.method]; let u: URL | undefined; try { u = new URL(e.request.url); } catch { /* Not an address, so not a place. */ }
@@ -170,7 +173,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
       });
       await cdp.send('Fetch.enable', { patterns: [
         ...(['Document', 'XHR', 'Fetch', 'Ping', 'Other'] as const).map((resourceType) => ({ urlPattern: '*', resourceType })),
-        ...(['Document', 'Script', 'Stylesheet', 'XHR', 'Fetch'] as const).map((resourceType) => ({ urlPattern: '*', resourceType, requestStage: 'Response' as const })),
+        ...(['Document', 'XHR', 'Fetch', ...FILES] as const).map((resourceType) => ({ urlPattern: '*', resourceType, requestStage: 'Response' as const })),
       ] });
     };
     const open = async (o: OpenOptions): Promise<Watched> => {
@@ -190,7 +193,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
       // taken.
       await context.route((u) => ours(u), whileItLasts(async (route) => {
         const r = route.request();
-        if (!r.isNavigationRequest()) return route.fallback();
+        if (!r.isNavigationRequest()) return await files.give(route) ? undefined : route.fallback();
         try { r.frame(); return await route.fallback(); } catch { /* A window that is not there yet. */ }
         const answer = await route.fetch({ maxRedirects: 0 }).catch(() => undefined);
         if (!answer) return route.abort();

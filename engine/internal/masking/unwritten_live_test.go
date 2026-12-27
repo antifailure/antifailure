@@ -60,7 +60,7 @@ func asRoleWithoutOwnership(t *testing.T, conn *pgx.Conn, table string, also ...
 // The table is append only by a rule that is enabled ALWAYS, and the role that
 // masks it does not own it. It cannot switch the rule off, so it takes the
 // replica role, which silences an ordinary rule and not this one. Every
-// statement of the rewrite is then replaced by nothing.
+// statement of the rewrite would be replaced by nothing, so nothing is written.
 func TestApply_ARowTheRewriteDidNotChangeStopsTheRun(t *testing.T) {
 	conn, _ := openLiveDatabase(t, `
 CREATE TABLE ledger (id integer PRIMARY KEY, full_name text NOT NULL);
@@ -89,10 +89,9 @@ ALTER TABLE ledger ENABLE ALWAYS RULE ledger_is_append_only;
 	_, err = exec.Apply(ctx, conn, plan)
 	back()
 
-	require.Error(t, err, "a run whose statements changed no row stops with an error")
+	require.Error(t, err, "a run whose statements would change no row stops with an error")
 	require.Contains(t, err.Error(), "public.ledger")
-	require.Contains(t, err.Error(), "changed no row")
-	require.Contains(t, err.Error(), "DROP RULE", "what to do about it")
+	require.Contains(t, err.Error(), "rules that act on UPDATE (ledger_is_append_only), which session_replication_role = replica does not hold back")
 	require.NotContains(t, err.Error(), "Real Name", "the refusal quotes a value")
 	require.EqualValues(t, 20, queryOne(t, conn, `SELECT count(*) FROM ledger WHERE full_name LIKE 'Real Name%'`))
 }

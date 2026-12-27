@@ -263,6 +263,10 @@ func (e *Executor) suspendGroupTriggers(
 			return nil, nil, fmt.Errorf("masking: reading the triggers of %s: %s", tp.Table, sqlState(err))
 		}
 		before[tp.Table.String()] = states
+	}
+	// Only once every state is read: two tables of the group can write to the same
+	// third one, whose triggers the first of them switches off.
+	for _, tp := range tables {
 		restore, err := e.suspendTriggers(ctx, tx, tp)
 		if err != nil {
 			return nil, nil, err
