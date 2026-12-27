@@ -9,6 +9,7 @@ import type { Page as PWPage, Request } from 'playwright';
 import { destructive } from '../explore.ts';
 import { freshIdentity, identityValueFor } from '../workflow.ts';
 import { controls, find, waiting } from './control.ts';
+import { offline } from './kept.ts';
 import { unlessSilent } from './limit.ts';
 import type { OpenedPage, Reading, UIObservation } from './types.ts';
 import { newLines, saysEmpty, saysFailure, saysLoading, saysRefused, saysSuccess } from './words.ts';
@@ -150,7 +151,7 @@ interface Doable { readonly name: string; readonly form: boolean }
 const isCall = (r: Request) => /^(?:fetch|xhr)$/.test(r.resourceType());
 
 /** fail puts the condition on a page and records what it broke. */
-async function fail(page: Watched, condition: NetworkCondition): Promise<{ calls: { method: string; path: string }[]; lift: () => Promise<void> }> {
+export async function fail(page: Watched, condition: NetworkCondition): Promise<{ calls: { method: string; path: string }[]; lift: () => Promise<void> }> {
   const { pw, watch } = page;
   const calls: { method: string; path: string }[] = [];
   const note = (r: Request) => { watch.owns(r); calls.push({ method: r.method(), path: new URL(r.url()).pathname }); };
@@ -158,8 +159,8 @@ async function fail(page: Watched, condition: NetworkCondition): Promise<{ calls
   if (condition === 'offline') {
     const seen = (r: Request) => { if (isCall(r)) note(r); };
     pw.on('requestfailed', seen);
-    await pw.context().setOffline(true);
-    return { calls, lift: async () => { pw.off('requestfailed', seen); await pw.context().setOffline(false); watch.injecting = false; } };
+    offline.add(pw.context()); await pw.context().setOffline(true);
+    return { calls, lift: async () => { pw.off('requestfailed', seen); await pw.context().setOffline(false); offline.delete(pw.context()); watch.injecting = false; } };
   }
   await pw.route('**/*', async (route) => {
     if (!isCall(route.request())) { await route.fallback(); return; }
