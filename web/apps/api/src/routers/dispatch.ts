@@ -128,7 +128,7 @@ export async function installationFor(c: Acting): Promise<Installation> {
       code: 'PRECONDITION_FAILED',
       message:
         'This organization has no active GitHub App installation, so there is no repository ' +
-        'to dispatch a workflow in. Install the App on the organization first.',
+        'to start a GitHub workflow in. Install the App on the organization first.',
     })
   }
   return installation
@@ -163,8 +163,8 @@ export async function refuseWhileFrozen(c: Acting): Promise<void> {
     throw new TRPCError({
       code: 'PRECONDITION_FAILED',
       message:
-        `New runs and environments are paused on this installation: ${reason}. ` +
-        `Environments that are already running are untouched and can still be read.`,
+        `New runs and app copies are paused on this installation: ${reason}. ` +
+        `App copies that are already running are untouched and can still be read.`,
     })
   }
 }
@@ -182,7 +182,7 @@ export async function refuseWhileSuspended(c: Acting): Promise<void> {
       code: 'PRECONDITION_FAILED',
       message:
         `This organization is suspended, so it cannot start new work: ${reason}. ` +
-        `Environments that are already running are untouched.`,
+        `App copies that are already running are untouched.`,
     })
   }
 }
@@ -297,7 +297,7 @@ export async function targetFor(db: Db, envId: string): Promise<Target> {
   if (!env) {
     throw new TRPCError({
       code: 'NOT_FOUND',
-      message: `No environment named ${envId} in this organization.`,
+      message: `No app copy named ${envId} in this organization.`,
     })
   }
   if (env.state === 'torn_down') {
@@ -531,7 +531,7 @@ export const createEnvironment = orgProcedure('environments.create')
       // Said out loud in the response, because the console shows it and
       // because "created" would be a lie: what exists after this call is a
       // queued GitHub Actions run, not an environment.
-      pending: 'The environment appears here when the engine reports it.',
+      pending: 'The app copy appears here when it reports back.',
     }
   })
 

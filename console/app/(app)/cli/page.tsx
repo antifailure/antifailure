@@ -87,7 +87,7 @@ function useOrigin(): string | null {
 function Install() {
   return (
     <Card
-      title="Install the engine"
+      title="Install the af command"
       note="Install the af command line tool and the browser it tests with."
     >
       <div className="space-y-3 px-4 py-4">
@@ -99,7 +99,7 @@ function Install() {
         </p>
         <CommandBlock command="af runner install" said="Runner setup command copied to the clipboard" />
         <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
-          This sets up the browser that runs your workflows. It needs Node.js. Environments need
+          This sets up the browser that runs your tasks. It needs Node.js. App copies need
           Docker.
         </p>
       </div>
@@ -136,8 +136,8 @@ function SignIn({ origin }: { origin: string | null }) {
           The credential is stored securely on your machine, so there is no secret to copy.
         </p>
         <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
-          The terminal can then report environments and results to your organization. Managing
-          members, policy and provider keys needs separate permissions.
+          The terminal can then report app copies and results to your organization. Managing
+          members, policy and AI provider keys needs separate permissions.
         </p>
         <div className="flex flex-wrap gap-2 pt-1">
           <LinkButton href="/device" variant="secondary">
@@ -165,7 +165,7 @@ function FirstRun() {
     <div id="first-run" className="scroll-mt-6">
     <Card
       title="Run your first check"
-      note="Run these in your project folder. The environment runs on your machine, and a signed-in terminal reports its results here."
+      note="Run these in your project folder. The app copy runs on your machine, and a signed-in terminal reports its results here."
     >
       <div className="space-y-5 px-4 py-4">
         <div className="space-y-2">
@@ -178,8 +178,7 @@ function FirstRun() {
             needs. Run it again and it continues.
           </p>
           <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
-            If antifailure.yaml names a production database, setup also makes a masked copy of
-            it, with sensitive values replaced. Your source database is only read.
+            If antifailure.yaml names a production database, setup also makes a copy of it, with sensitive values replaced. Your source database is only read.
           </p>
           <LinkButton href="https://antifailure.dev/docs/concepts/masking" variant="secondary">
             Understand masking
@@ -189,22 +188,21 @@ function FirstRun() {
           <h3 className="text-[14px] font-medium text-ink">2. Test your next change</h3>
           <CommandBlock command="af test" said="af test copied to the clipboard" />
           <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
-            Runs the workflows in antifailure.yaml once. An agent uses your app in a browser and
-            reports each result with evidence. Open Runs to see them. A blocked or unverified
-            workflow did not pass, so look into it.
+            Runs the tasks in antifailure.yaml once. An agent uses your app in a browser and
+            reports each result with files that show what happened. Open Runs to see them. A blocked or unverified task did not pass, so look into it.
           </p>
           <LinkButton href="/runs" variant="secondary">View run results</LinkButton>
         </div>
         <div className="space-y-2">
-          <h3 className="text-[14px] font-medium text-ink">3. Delete the environment</h3>
+          <h3 className="text-[14px] font-medium text-ink">3. Delete the app copy</h3>
           <CommandBlock command="af down" said="af down copied to the clipboard" />
           <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
-            Stops and deletes everything created for this environment. Run it after you have
+            Stops and deletes everything created for this app copy. Run it after you have
             seen the results, and after a failed start.
           </p>
         </div>
         <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
-          Environments and runs from a signed-in terminal appear on the Environments and Runs
+          App copies and runs from a signed-in terminal appear on the App copies and Runs
           pages. Both pages stay empty until the first one.
         </p>
       </div>
@@ -266,7 +264,7 @@ function ForCI({ origin }: { origin: string | null }) {
           <p className="max-w-[74ch] text-[13px] leading-6 text-muted">
             Prints the token once, so save it now. Only its hash is stored. Put it in{" "}
             <code className="font-mono">AF_CONTROL_PLANE_TOKEN</code> where your CI runs af. It belongs to the organization, so it keeps working after you
-            leave. It can send events and read an environment. It cannot reach provider keys,
+            leave. It can send events and read an app copy. It cannot reach AI provider keys,
             members or other tokens.
           </p>
         </div>
@@ -472,7 +470,7 @@ function Tokens({ mayManage, csrf }: { mayManage: boolean; csrf: string }) {
                         thing that is not on their screen. */}
                     {shown.some((line) => line.kind === "oidc") ? (
                       <>
-                        A workflow identity belongs to one GitHub Actions run and expires after
+                        A GitHub workflow sign-in belongs to one GitHub Actions run and expires after
                         fifteen minutes. They are grouped by run here, and removed a day after
                         they expire. Revoked credentials are kept as a record.
                       </>
@@ -602,7 +600,7 @@ export default function CliPage() {
   return (
     <Page
       title="Command line"
-      lede="Install the af command line tool, connect your terminal, then test your app in an environment: a temporary copy of it."
+      lede="Install the af command line tool, connect your terminal, then test a change in an app copy, which is a temporary copy of your app."
     >
       <div className="space-y-6">
         <Install />

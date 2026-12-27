@@ -251,11 +251,11 @@ async function main() {
     await page.type("Time", "03:00");
     slowSave = 800;
     await page.press("Save");
-    await page.type("Workflows", "pay, late");
+    await page.type("Tasks", "pay, late");
     await page.until(`/Saved\\./.test(af.text())`, "the slow save did not end");
     slowSave = 0;
     await sleep(300);
-    check(await page.ask(`af.field("Workflows").value === "pay, late" && af.field("Time").value === "03:00"`), "what was typed during a save is gone");
+    check(await page.ask(`af.field("Tasks").value === "pay, late" && af.field("Time").value === "03:00"`), "what was typed during a save is gone");
     check(!/Somebody changed/.test(await page.ask("af.text()")), "what was typed during a save is taken for somebody else's change");
 
     // The save arrives and its answer does not, so the person presses it again.
@@ -297,12 +297,12 @@ async function main() {
     // Two people again, with a change in the form.
     page = await open();
     await add("slack", "Address of the incoming webhook", "https://hooks.slack.com/services/T0/B0/cccc");
-    await page.type("Workflows", "pay, refund");
+    await page.type("Tasks", "pay, refund");
     timer = { ...timer, time: "05:00" };
     await page.press("Save");
     await page.until(`/It now runs at 05:00/.test(af.text())`, "somebody else's change is not said");
     check(timer.time === "05:00" && saves.length === 0, "somebody else's change was written over");
-    check(await page.ask(`af.field("Workflows").value === "pay, refund"`), "what this person typed is gone");
+    check(await page.ask(`af.field("Tasks").value === "pay, refund"`), "what this person typed is gone");
     check(await page.ask(`af.button("Save").disabled`), "Save is offered before the person has chosen");
     await page.picture("changed");
     await page.press("Keep my changes");

@@ -146,8 +146,8 @@ export const infraRouter = router({
           unreachable,
           pending:
             unreachable > 0
-              ? `${unreachable} of these have no workflow run recorded, so no cancel can be sent for them. They will sit pending until the sweeper abandons them.`
-              : 'Each environment disappears here when its runtime confirms it is gone.',
+              ? `${unreachable} of these have no GitHub workflow run recorded, so nothing can be asked to stop. They stay pending until every attempt has failed.`
+              : 'Each app copy leaves this list when the machine that ran it confirms it is gone.',
         }
       })
     }),

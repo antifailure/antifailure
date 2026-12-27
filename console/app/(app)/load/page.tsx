@@ -18,7 +18,7 @@ import {
   Th,
   When,
 } from "@/components/ui";
-import { KindMark, StateBadge, VerdictBadge } from "@/components/load/primitives";
+import { KindMark, RunOutcome } from "@/components/load/primitives";
 import { NewWorkload, WorkloadDetailView } from "@/components/load/workload";
 import { RunView } from "@/components/load/run";
 import { Promote } from "@/components/load/exploration";
@@ -102,12 +102,12 @@ function Workloads({
 
   return (
     <Card
-      title="Workloads"
-      note="Tests you can run against an environment, and what each one last found."
+      title="Saved tests"
+      note="Tests you can run against an app copy, and what each one last found."
       actions={
         canEdit ? (
           <Button onClick={() => setMaking((m) => !m)}>
-            {making ? "Cancel" : "New workload"}
+            {making ? "Cancel" : "New saved test"}
           </Button>
         ) : undefined
       }
@@ -126,13 +126,11 @@ function Workloads({
         <TableSkeleton rows={5} cols={5} />
       ) : state.items.length === 0 ? (
         kind === null ? (
-          <Empty title="No workloads yet">
-            A workload is a test you run against an environment, such as a traffic mix, a
-            scenario, a browser workflow or an exploration. Create one, and its runs appear
-            here.
+          <Empty title="No saved tests yet">
+            A saved test is one you can run again on any app copy: web traffic, a task in a browser, an exploration or database load. Create one, and its runs appear here.
           </Empty>
         ) : (
-          <Empty title={`No ${KIND_FACTS[kind].noun.toLowerCase()} workloads`}>
+          <Empty title={`No saved tests of the kind: ${KIND_FACTS[kind].noun}`}>
             {KIND_FACTS[kind].what} Create one, or choose another kind above.
           </Empty>
         )
@@ -168,8 +166,7 @@ function Workloads({
                       {w.lastRunAt ? (
                         <span className="flex flex-wrap items-center gap-2">
                           <When value={w.lastRunAt} />
-                          <VerdictBadge verdict={w.lastVerdict} />
-                          {w.lastState ? <StateBadge state={w.lastState} /> : null}
+                          <RunOutcome verdict={w.lastVerdict} state={w.lastState} />
                         </span>
                       ) : (
                         <span className="text-dim">never</span>
@@ -182,7 +179,7 @@ function Workloads({
           </TableWrap>
           <WindowFooter
             count={state.items.length}
-            noun="workload"
+            noun="saved test"
             more={state.more}
             atCap={state.atCap}
             widening={state.widening}
@@ -202,14 +199,14 @@ function RecentRuns({ onOpen }: { onOpen: (runId: string) => void }) {
   // glance with a way to go further, not the run history.
   const state = useWindow<RunRow>((limit) => listRuns({ limit }), [], 20);
   return (
-    <Card title="Recent runs" note="Across every workload.">
+    <Card title="Recent runs" note="Across every saved test.">
       {state.status === "error" && state.error ? (
         <LoadError error={state.error} retry={state.reload} />
       ) : state.status === "loading" ? (
-        <TableSkeleton rows={4} cols={5} />
+        <TableSkeleton rows={4} cols={4} />
       ) : state.items.length === 0 ? (
         <Empty title="Nothing has run">
-          Start a workload, and its run appears here.
+          Start a saved test, and its run appears here.
         </Empty>
       ) : (
         <>
@@ -217,10 +214,9 @@ function RecentRuns({ onOpen }: { onOpen: (runId: string) => void }) {
             <Table>
               <thead>
                 <tr>
-                  <Th>Workload</Th>
+                  <Th>Saved test</Th>
                   <Th>Result</Th>
-                  <Th>State</Th>
-                  <Th>Environment</Th>
+                  <Th>App copy</Th>
                   <Th>Requested</Th>
                 </tr>
               </thead>
@@ -233,12 +229,9 @@ function RecentRuns({ onOpen }: { onOpen: (runId: string) => void }) {
                       </CellLink>
                     </Td>
                     <Td label="Result">
-                      <VerdictBadge verdict={r.verdict} />
+                      <RunOutcome verdict={r.verdict} state={r.state} />
                     </Td>
-                    <Td label="State">
-                      <StateBadge state={r.state} />
-                    </Td>
-                    <Td label="Environment" mono>
+                    <Td label="App copy" mono>
                       {r.envId ?? "--"}
                     </Td>
                     <Td label="Requested">
@@ -257,7 +250,7 @@ function RecentRuns({ onOpen }: { onOpen: (runId: string) => void }) {
             widening={state.widening}
             widenError={state.widenError}
             onWiden={state.widen}
-            narrow="Open a workload to see only its own."
+            narrow="Open a saved test to see only its own."
           />
         </>
       )}
@@ -281,11 +274,10 @@ function ExplorationCard({ onPromote }: { onPromote: () => void }) {
       <div className="px-4 py-4">
         <p className="max-w-[74ch] text-[12.5px] leading-6 text-muted">
           <code className="font-mono">af explore</code> uses your app in a real browser and
-          records the path it takes. It does not produce load. Turn that path into a workflow
-          here, and <code className="font-mono">af test</code> can run it every time.
+          records the path it takes. It does not produce load. Turn that path into a task here, and <code className="font-mono">af test</code> can run it every time.
         </p>
         <div className="mt-3">
-          <Button onClick={onPromote}>Promote an exploration</Button>
+          <Button onClick={onPromote}>Turn one into a task</Button>
         </div>
       </div>
     </Card>
@@ -337,9 +329,9 @@ function Load() {
   if (promoting !== null) {
     return (
       <Page
-        title="Promote an exploration"
-        lede="Turns what an agent found into a workflow, and lists anything it had to leave out."
-        actions={<Button onClick={() => router.push("/load")}>Back to Load</Button>}
+        title="Turn an exploration into a task"
+        lede="Turns the path an agent found into a task you can run again, and lists what it had to leave out."
+        actions={<Button onClick={() => router.push("/load")}>Back to saved tests</Button>}
       >
         <Promote
           fromWorkload={promoting === "1" ? null : promoting}
@@ -351,7 +343,7 @@ function Load() {
 
   if (slug) {
     return (
-      <Page title="Workload" lede="What it runs, every version of it, and every run.">
+      <Page title="Saved test" lede="What it runs, every version of it, and every run.">
         <WorkloadDetailView
           slug={slug}
           onClose={() => router.push("/load")}
@@ -364,8 +356,7 @@ function Load() {
 
   return (
     <Page
-      title="Load"
-      lede="See how your app holds up under traffic shaped like production's, sent to a temporary copy of it."
+      title="Saved tests" lede="See how your app holds up under traffic shaped like production's, sent to a temporary copy of it."
       actions={<KindFilter value={kind} onChange={setKind} />}
     >
       <div className="space-y-6">
@@ -381,8 +372,8 @@ export default function LoadPage() {
   return (
     <Suspense
       fallback={
-        <Page title="Load">
-          <Card title="Workloads">
+        <Page title="Saved tests">
+          <Card title="Saved tests">
             <TableSkeleton rows={5} cols={5} />
           </Card>
         </Page>

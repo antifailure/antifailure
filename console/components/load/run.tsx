@@ -9,8 +9,7 @@ import {
   Facts,
   KindMark,
   LatencyLadder,
-  StateBadge,
-  VerdictBadge,
+  RunOutcome,
   VerdictNote,
 } from "@/components/load/primitives";
 import {
@@ -28,6 +27,7 @@ import {
   COMMAND_FACTS,
   KIND_FACTS,
   STATE_FACTS,
+  endingBeside,
   cancelRun,
   duration,
   hasLatency,
@@ -125,7 +125,7 @@ function Timeline({ run }: { run: RunDetail["run"] }) {
 function Provenance({ run }: { run: RunDetail["run"] }) {
   return (
     <Facts columns={3}>
-      <Fact label="Environment">
+      <Fact label="App copy">
         {run.envId ? <code className="break-all font-mono text-[12.5px]">{run.envId}</code> : "--"}
       </Fact>
       <Fact label="Repository">{run.repository ?? "--"}</Fact>
@@ -296,7 +296,7 @@ export function RunView({
           <div className="flex flex-wrap items-center gap-2">
             {run.workloadSlug ? (
               <Button onClick={() => onOpenWorkload(run.workloadSlug as string)}>
-                Open the workload
+                Open the saved test
               </Button>
             ) : null}
             {canRun && isRunning(run.state) ? (
@@ -363,8 +363,7 @@ export function RunView({
       >
         <div className="border-b border-rule px-4 py-4">
           <div className="flex flex-wrap items-center gap-3">
-            <VerdictBadge verdict={run.verdict} />
-            <StateBadge state={run.state} />
+            <RunOutcome verdict={run.verdict} state={run.state} />
             {run.kind ? <KindMark kind={run.kind} /> : null}
           </div>
 
@@ -376,9 +375,8 @@ export function RunView({
               says, so printing both was a stutter: two paragraphs, one fact.
               The row's detail wins because it is specific, and it can also
               carry something the state cannot, such as a dispatch GitHub
-              refused. `succeeded` is the exception and keeps its sentence
-              either way, because there the point is that the state is not the
-              verdict, which no detail is going to say.
+              refused. A run whose result already says how it ended gets no
+              second sentence about it.
 
               text-pretty: these sit one under the other at one measure, and
               the last line of the second was a single word. */}
@@ -401,7 +399,7 @@ export function RunView({
               {decided}
             </p>
           ) : null}
-          {run.detail === null || run.state === "succeeded" ? (
+          {run.detail === null && endingBeside(run.verdict, run.state) !== null ? (
             <p className="mt-2 max-w-[70ch] text-pretty text-[12.5px] leading-6 text-muted">
               {STATE_FACTS[run.state].meaning}
             </p>
@@ -581,12 +579,12 @@ export function RunView({
             </Card>
           ) : null}
 
-          <Card title="Evidence" note="Files from this run, and whether you can still open them.">
+          <Card title="Files" note="Files from this run, and whether you can still open them.">
             <EvidenceList evidence={detail.evidence} />
           </Card>
 
           <Card
-            title="Reproduce this run"
+            title="Run it again yourself"
             note={
               result.durationMs === null
                 ? undefined

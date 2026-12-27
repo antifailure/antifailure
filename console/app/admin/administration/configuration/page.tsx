@@ -1,5 +1,6 @@
 "use client";
 
+import { Fragment } from "react";
 import Link from "next/link";
 import {
   Badge,
@@ -85,7 +86,7 @@ export default function AdministrationConfigurationPage() {
                     ),
                   },
                   {
-                    label: "Registered runtimes",
+                    label: "Places app copies run",
                     value: `${data.runtimes.registered} across ${data.runtimes.providers} ${
                       data.runtimes.providers === 1 ? "provider" : "providers"
                     }`,
@@ -176,8 +177,8 @@ function Controls({ controls }: { controls: AdminInstallation["controls"] }) {
       {engaged.length > 0 ? (
         <p role="status" className="border-b border-rule px-4 py-3 text-[13px] leading-6 text-fail">
           {engaged.length === 1
-            ? `${engaged[0]!.title} is engaged, so Antifailure is refusing some work.`
-            : `${engaged.length} switches are engaged, so Antifailure is refusing some work.`}
+            ? `${engaged[0]!.title} is on, so Antifailure is refusing some work.`
+            : `${engaged.length} switches are on, so Antifailure is refusing some work.`}
         </p>
       ) : null}
       <TableWrap>
@@ -202,7 +203,7 @@ function Controls({ controls }: { controls: AdminInstallation["controls"] }) {
                 <Td label="State">
                   {c.engaged ? (
                     <>
-                      <Badge tone="fail">engaged</Badge>
+                      <Badge tone="fail">on</Badge>
                       <span className="mt-1 block text-[12px] text-muted">
                         by {c.engagedBy ?? "somebody unrecorded"}
                         {c.engagedAt ? (
@@ -214,17 +215,24 @@ function Controls({ controls }: { controls: AdminInstallation["controls"] }) {
                       </span>
                     </>
                   ) : (
-                    <Badge tone="pass">released</Badge>
+                    <Badge tone="pass">off</Badge>
                   )}
                 </Td>
                 <Td label="Reason">
-                  {c.reason ?? <span className="text-dim">Not engaged</span>}
+                  {c.reason ?? <span className="text-dim">Not turned on</span>}
                 </Td>
                 <Td label="Enforced by" mono>
                   {/* The file and the symbol that actually refuses. A test opens
                       this exact file and greps for this exact symbol, so a
                       control cannot claim an enforcement it does not have. */}
-                  {c.enforcedBy}
+                  <span className="min-w-0 max-sm:[overflow-wrap:anywhere]">
+                    {c.enforcedBy.split(/(?<=:)/).map((part) => (
+                      <Fragment key={part}>
+                        {part}
+                        <wbr />
+                      </Fragment>
+                    ))}
+                  </span>
                 </Td>
               </tr>
             ))}

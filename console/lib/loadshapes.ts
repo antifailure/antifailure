@@ -30,8 +30,8 @@
  *
  * And state is not verdict. State says whether the work happened; verdict says
  * what it found. Neither implies the other, which is why they are two columns
- * on the run and two badges on the screen. A run that finishes cleanly and
- * fails every threshold is succeeded and fail.
+ * on the run. The screen shows the result, and says how the run ended beside it
+ * only when that adds something (`endingBeside`).
  */
 
 /* -------------------------------------------------------------------------
@@ -153,12 +153,12 @@ export const KIND_FACTS: Record<
   }
 > = {
   observed_load: {
-    noun: "Observed load",
+    noun: "Web traffic",
     command: "af load run",
-    what: "A traffic mix shaped like production's, built from an OTLP export or an access log.",
+    what: "Traffic shaped like production's, built from an access log or a trace export (OTLP).",
     reproducible:
       "In shape. Two runs send the same sequence at the same rate. The original production requests are not replayed.",
-    measures: "Requests, the rate reached against the rate asked for, and latency per route.",
+    measures: "Requests, the rate reached against the rate asked for, and the response time of each route.",
   },
   http_scenario: {
     noun: "Scenario",
@@ -166,15 +166,15 @@ export const KIND_FACTS: Record<
     what: "User journeys from antifailure.yaml. Each has steps in order, pauses between them, and pass criteria.",
     reproducible:
       "Exactly. The same scenarios and seed give the same requests in the same order.",
-    measures: "Requests and sessions, latency per route, and one row per assertion.",
+    measures: "Requests and sessions, the response time of each route, and one row for each limit.",
   },
   browser_workflow: {
-    noun: "Workflow",
+    noun: "Task",
     command: "af test",
-    what: "Workflows from antifailure.yaml, which an agent runs in a real browser. This checks that a task still works. It does not measure speed under load.",
+    what: "Tasks from antifailure.yaml, which an agent runs in a real browser. This checks that a task still works. It does not measure speed under load.",
     reproducible:
       "By result. An agent reads each page, so two runs can take different steps to the same result.",
-    measures: "One count per outcome across the workflows it selected, and the steps it took.",
+    measures: "One count per outcome across the tasks it selected, and the steps it took.",
   },
   exploration: {
     noun: "Exploration",
@@ -184,7 +184,7 @@ export const KIND_FACTS: Record<
     measures: "Which goals were reached, and what the agent found on the way.",
   },
   sql_workload: {
-    noun: "SQL workload",
+    noun: "Database load",
     command: "af load sql",
     what: "Clients that run whole transactions directly against the database. Use it to see what a change to an index, a lock or a query did.",
     reproducible:
@@ -242,12 +242,12 @@ export const VERDICT_FACTS: Record<
   { label: string; conclusive: boolean; meaning: string }
 > = {
   pass: {
-    label: "Pass",
+    label: "Passed",
     conclusive: true,
     meaning: "Everything that was checked held.",
   },
   fail: {
-    label: "Fail",
+    label: "Failed",
     conclusive: true,
     meaning: "At least one check did not hold.",
   },
@@ -258,7 +258,7 @@ export const VERDICT_FACTS: Record<
       "The same check gave different answers when repeated. Flaky is not a pass.",
   },
   warn: {
-    label: "Warn",
+    label: "Warning",
     conclusive: true,
     meaning:
       "A problem was found in this change, but it does not stop the merge. Warn is not a pass.",
@@ -267,7 +267,7 @@ export const VERDICT_FACTS: Record<
     label: "Blocked",
     conclusive: false,
     meaning:
-      "The run never reached your app, so this says nothing about it. Blocked is not a pass.",
+      "The app copy or the runner could not finish this test, so it says nothing about your change. Blocked is not a pass.",
   },
   unverified: {
     label: "Unverified",
@@ -325,13 +325,13 @@ export const STATE_FACTS: Record<RunState, { label: string; meaning: string }> =
   },
   accepted: {
     label: "Accepted",
-    meaning: "A runner picked this up and is starting the environment.",
+    meaning: "A runner picked this up and is starting the app copy.",
   },
   running: { label: "Running", meaning: "The run is in progress." },
   succeeded: {
     label: "Succeeded",
     meaning:
-      "The run finished and reported. Its result is shown separately, so a run can succeed and still fail every threshold.",
+      "The run finished.",
   },
   failed: {
     label: "Failed",
@@ -352,6 +352,37 @@ export const STATE_FACTS: Record<RunState, { label: string; meaning: string }> =
       "The deadline passed with no report. The run may still have happened. Abandoned is not a failure.",
   },
 };
+
+/**
+ * How the run ended, for the words beside its result, or null when the result
+ * already says it.
+ *
+ * A result and an ending that agree are one fact: "Passed" beside "Succeeded"
+ * and "Failed" beside "Failed" made a reader look for a difference that was not
+ * there. Every other pair is said. The sharpest is a pass on a run that did not
+ * finish, which must never stand alone, because the pass covers only the part
+ * that ran.
+ */
+export function endingBeside(verdict: Verdict | null, state: RunState): string | null {
+  switch (state) {
+    case "succeeded":
+      return verdict === null ? "finished without a result" : null;
+    case "failed":
+      return verdict === "fail" ? null : "the run itself failed";
+    case "cancelled":
+      return "cancelled before it finished";
+    case "timed_out":
+      return "ran out of time";
+    case "abandoned":
+      return "never reported back";
+    case "requested":
+      return "waiting to start";
+    case "accepted":
+      return "starting";
+    case "running":
+      return "still running";
+  }
+}
 
 /* -------------------------------------------------------------------------
  * Definitions
@@ -592,12 +623,12 @@ export const KNOBS: Record<Kind, Knobs> = {
     select: "optional",
     selects: "workflow",
     emptyMeans:
-      "Empty runs every workflow in antifailure.yaml, like af test with no --only.",
+      "Empty runs every task in antifailure.yaml, like af test with no --only.",
     refused: [
       {
         knob: "Duration, scale, seed and concurrency",
         because:
-          "af test has none of these. It runs named workflows in a browser.",
+          "af test has none of these. It runs named tasks in a browser.",
       },
     ],
   },
@@ -823,7 +854,7 @@ export const REASON_NOTES: Record<string, string> = {
   "serialization failure":
     "A transaction lost a race under a stricter isolation level than read committed. It is retried. Some of these are expected at that level.",
   "unique violation":
-    "A row the workload inserted was already there. Usually two clients wrote the same key.",
+    "A row the test inserted was already there. Usually two clients wrote the same key.",
   "cancelled by the server":
     "The server ended the statement: a statement timeout, an administrator, or a shutdown.",
   "too many connections":
@@ -1183,7 +1214,7 @@ export const AVAILABILITY_FACTS: Record<
       "It was saved on the CI runner and never uploaded, so you cannot download it.",
   },
   not_retained: {
-    label: "Dropped",
+    label: "Not kept",
     fetchable: false,
     meaning: "It existed but was not kept.",
   },
@@ -1252,9 +1283,9 @@ export const COMMAND_FACTS: Record<CommandState, { label: string; meaning: strin
     label: "Waiting",
     meaning: "The stop is recorded. No runner has picked it up yet.",
   },
-  claimed: { label: "Claimed", meaning: "A runner is acting on the stop." },
+  claimed: { label: "Picked up", meaning: "A runner is acting on the stop." },
   acknowledged: {
-    label: "Acknowledged",
+    label: "Confirmed",
     meaning: "The runner confirmed it acted. What it did is shown beside this.",
   },
   failed: {
@@ -1266,7 +1297,7 @@ export const COMMAND_FACTS: Record<CommandState, { label: string; meaning: strin
     meaning:
       "The deadline passed with no confirmation. The run may still be going.",
   },
-  superseded: { label: "Superseded", meaning: "A later request replaced this one." },
+  superseded: { label: "Replaced", meaning: "A later request replaced this one." },
 };
 
 export interface CancelCommand {
@@ -1509,8 +1540,8 @@ export function readExplorations(raw: unknown): Pasted {
     const blocked = num(o.blocked) ?? 0;
     return none(
       blocked > 0
-        ? `That run explored nothing: ${blocked} of its goals were blocked, so there is no path to turn into a workflow. The runner or the environment failed to start.`
-        : "That document has an explorations list with nothing usable in it. An exploration needs a name to become a workflow.",
+        ? `That run explored nothing: ${blocked} of its goals were blocked, so there is no path to turn into a task. The runner or the app copy failed to start.`
+        : "That document has an explorations list with nothing usable in it. An exploration needs a name to become a task.",
     );
   }
 

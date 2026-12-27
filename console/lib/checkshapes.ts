@@ -133,8 +133,8 @@ export function markTone(mark: Mark): Tone {
 }
 
 const KIND_WORDS: Record<CheckKind, string> = {
-  workflow: "Workflow",
-  invariant: "Invariant",
+  workflow: "Task",
+  invariant: "Data rule",
   check: "Command",
   finding: "Finding",
 };

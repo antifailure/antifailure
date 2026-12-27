@@ -147,11 +147,11 @@ export const ADMIN_NAV: AdminNavGroup[] = [
     slug: "product",
     items: [
       {
-        label: "Production Twins",
+        label: "App copies",
         href: "/admin/product/twins",
         Icon: IconTwins,
         permission: "admin.product.read",
-        summary: "Every twin, a temporary copy of a customer's app, who owns it, and what it costs to keep.",
+        summary: "Every app copy, a temporary copy of a customer's app, who owns it, and what it costs to keep.",
       },
       {
         label: "Runs & Jobs",
@@ -161,7 +161,7 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         summary: "Runs in progress and runs that failed, across every organization.",
       },
       {
-        label: "Safe State & Databases",
+        label: "Database copies & masking",
         href: "/admin/product/safe-state",
         Icon: IconDatabase,
         permission: "admin.product.data.read",
@@ -173,14 +173,14 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         // live database anywhere in the schema. This summary is the page's lede,
         // so a promise made here is a promise made on the page.
         summary:
-          "Masked database copies for each repository, their masking rules, and suggested rules that nobody has confirmed.",
+          "Copies of customer databases, whether each passed its scan for personal data, and their masking rules.",
       },
       {
-        label: "Branches & Environments",
+        label: "Branches & app copies",
         href: "/admin/product/branches",
         Icon: IconBranches,
         permission: "admin.product.read",
-        summary: "Environments for each branch, how long they have run, and what keeps them open.",
+        summary: "App copies for each branch, how long they have run, and what keeps them open.",
       },
       {
         label: "Experiments & Feature Flags",

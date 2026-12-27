@@ -813,7 +813,7 @@ describe('the timer and the alerts', {
     await pass()
     await send([report(mine()[0].inputs.run_id, { verdict: 'unverified' })])
     await pass()
-    assert.match(bodies()[0].started_failing[0].detail, /left a workflow or a data check without an answer/)
+    assert.match(bodies()[0].started_failing[0].detail, /left a task or a data rule without an answer/)
   })
 
   // A run says one word, and flaky or failed can hide that an answer is still missing.
@@ -893,7 +893,7 @@ describe('the timer and the alerts', {
     assert.equal(receiver.received.length, 0, 'the names may still be on their way')
     h.clock.advance(6 * MINUTE)
     await pass()
-    assert.match(bodies()[0].started_failing[0].detail, /did not say which workflow/)
+    assert.match(bodies()[0].started_failing[0].detail, /did not say which task/)
   })
 
   it('ORDER the timer finds a failure and a push mends it: good again, and nothing about the run', async () => {
@@ -922,7 +922,7 @@ describe('the timer and the alerts', {
     await send([report(mine()[0].inputs.run_id, { verdict: 'fail' })])
     h.clock.advance(6 * MINUTE)
     await pass()
-    assert.match(bodies()[1].started_failing[0].detail, /did not say which workflow/)
+    assert.match(bodies()[1].started_failing[0].detail, /did not say which task/)
   })
 
   // After an outage of days: the first pass of the timers notes the missed time, the

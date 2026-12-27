@@ -31,7 +31,7 @@ function Landing() {
   return (
     <div className="grid min-h-[50vh] place-items-center" role="status">
       <LogoMark className="h-7 w-7 opacity-40" />
-      <span className="sr-only">Opening the console</span>
+      <span className="sr-only">Opening the dashboard</span>
     </div>
   );
 }

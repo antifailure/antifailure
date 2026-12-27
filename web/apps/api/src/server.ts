@@ -1189,7 +1189,7 @@ export function createServer(options: ServerOptions) {
       error: refusal.message,
       title: 'You have not been invited yet',
       body: [
-        'This control plane is invitation only, and the GitHub account you just signed in ' +
+        'This installation is invitation only, and the GitHub account you just signed in ' +
           'with is not on the list of accounts it admits.',
         refusal.authorizationRevoked
           ? 'Nothing was created here, and the authorization you granted on GitHub a moment ' +
@@ -1262,7 +1262,7 @@ export function createServer(options: ServerOptions) {
         error:
           'This installation is not open for sign-ups. Ask an owner to add your GitHub ' +
           'account to the allowlist.',
-        title: 'This control plane is not open for sign-ups',
+        title: 'This installation is not open for sign-ups',
         body: [
           'Sign-in is closed on this installation. No GitHub account can sign in while it ' +
             'stays that way, so you have not been sent to GitHub and nothing has been asked ' +

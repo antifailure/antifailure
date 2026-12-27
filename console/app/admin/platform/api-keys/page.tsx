@@ -59,9 +59,9 @@ import {
  */
 
 const KIND_WORDS: Record<string, string> = {
-  engine: "engine",
+  engine: "access token",
   cli: "person",
-  oidc: "workflow",
+  oidc: "GitHub workflow",
   mcp: "MCP",
 };
 
@@ -176,6 +176,7 @@ function Credentials() {
     columns.push({
       key: "revoke",
       header: "Action",
+      action: true,
       cell: (r) =>
         // A button only where pressing it changes something observable.
         //
@@ -232,7 +233,7 @@ function Credentials() {
               { value: "", label: "Every kind" },
               { value: "engine", label: "Access token" },
               { value: "cli", label: "Person" },
-              { value: "oidc", label: "Workflow" },
+              { value: "oidc", label: "GitHub workflow" },
               { value: "mcp", label: "MCP" },
             ],
           },
@@ -263,7 +264,7 @@ function Credentials() {
               >
                 {search || kind || live
                   ? "Nothing on this installation matches those filters. Clearing them shows every credential, including revoked and expired ones."
-                  : "Access tokens, signed-in terminals and GitHub workflow identities appear here once a customer creates one."}
+                  : "Access tokens, signed-in terminals and GitHub workflow sign-ins appear here once a customer creates one."}
               </EmptyList>
             }
             footer={
@@ -453,6 +454,7 @@ function Bindings() {
     columns.push({
       key: "revoke",
       header: "Action",
+      action: true,
       cell: (r) =>
         r.revokedAt !== null ? (
           <span className="text-dim">Revoked</span>
@@ -470,7 +472,7 @@ function Bindings() {
 
   return (
     <Card
-      title="GitHub workflow identities"
+      title="GitHub workflow sign-in"
       note="A binding lets GitHub Actions in one repository get short lived tokens. Revoking a binding also revokes every token it created."
     >
       <FilterBar
@@ -494,11 +496,11 @@ function Bindings() {
             keyOf={(r) => r.id}
             empty={
               <EmptyList
-                title={search ? "No binding matches that" : "No workflow identities are bound"}
+                title={search ? "No repository matches that" : "No repository is connected"}
               >
                 {search
                   ? "No repository or organization on this installation matches that. Clear the search to see every binding."
-                  : "No customer has connected a GitHub workflow identity yet. Their workflows use an access token from the list above."}
+                  : "No customer has connected a repository this way yet. Their workflows use an access token from the list above."}
               </EmptyList>
             }
             footer={

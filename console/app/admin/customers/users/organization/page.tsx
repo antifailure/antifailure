@@ -52,7 +52,7 @@ import type { ApiError } from "@/lib/api";
  * than after, because the moment it changes somebody's mind is BEFORE.
  */
 const SUSPEND_EFFECT =
-  "No new environments, agent runs or events. Anything already running keeps running.";
+  "No new app copies, agent runs or events. Anything already running keeps running.";
 
 function SuspendControls({
   orgId,
@@ -227,7 +227,7 @@ function Detail() {
                 <dl className="grid gap-0">
                   <Fact label="Members" value={tenant.members.toLocaleString()} numeric />
                   <Fact
-                    label="Environments"
+                    label="App copies"
                     value={tenant.environments.toLocaleString()}
                     numeric
                     hint="Not deleted"
@@ -375,7 +375,7 @@ function Members({ orgId }: { orgId: string }) {
               keyOf={(m) => m.userId}
               empty={
                 <EmptyList title="Nobody is in this organization">
-                  Every member was removed, or nobody ever joined. It still has its environments
+                  Every member was removed, or nobody ever joined. It still has its app copies
                   and its billing.
                 </EmptyList>
               }

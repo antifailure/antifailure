@@ -8,7 +8,7 @@
 export type HostedRequiredPlan = 'enterprise'
 
 export const HOSTED_ACCESS_MESSAGE =
-  'This hosted control plane requires the enterprise plan. Open Plan to subscribe or manage billing.'
+  'This installation requires the enterprise plan. Open Plan to subscribe or manage billing.'
 
 export function hostedRequiredPlanFrom(value: string | undefined | null): HostedRequiredPlan | null {
   const plan = value?.trim().toLowerCase()
@@ -64,8 +64,8 @@ export function planSetRefusal(takesPayment: boolean): string {
   return takesPayment
     ? 'This installation derives paid plans from Stripe. Use checkout or the billing portal; ' +
         'the plan cannot be set directly.'
-    : 'This control plane does not grant plans by hand. Set AF_OPERATOR_SETS_PLAN=1 if you run ' +
-        'it yourself and decide the plan yourself; a plane that serves anybody else should take ' +
+    : 'This installation does not grant plans by hand. Set AF_OPERATOR_SETS_PLAN=1 if you run ' +
+        'it yourself and decide the plan yourself; an installation that serves anybody else should take ' +
         'payment instead.'
 }
 

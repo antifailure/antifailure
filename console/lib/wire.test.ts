@@ -39,7 +39,7 @@ describe("the reference a person can quote", () => {
   // the header is the fallback for a body that carries none.
   test("a tRPC error carries its request id onto the ApiError", () => {
     assert.throws(
-      () => trpcData({ error: { message: "Something went wrong on the control plane.", data: { code: "INTERNAL_SERVER_ERROR", requestId: "0f4c-quote-me" } } }, 500),
+      () => trpcData({ error: { message: "Something went wrong in Antifailure.", data: { code: "INTERNAL_SERVER_ERROR", requestId: "0f4c-quote-me" } } }, 500),
       (e: unknown) => e instanceof ApiError && e.requestId === "0f4c-quote-me",
     );
   });

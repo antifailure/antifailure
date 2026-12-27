@@ -62,28 +62,27 @@ export const CONTROLS: Record<ControlName, ControlDefinition> = {
     title: 'Maintenance mode',
     effect:
       'Every request that changes something is refused with 503 for every organization on this ' +
-      'installation. Reads keep working, engines can still send events so nothing is lost, and ' +
+      'installation. Reads keep working, the af command can still send results so nothing is lost, and ' +
       'the admin portal keeps working so this can be turned off again.',
     enforcedBy: 'server.ts:refuseDuringMaintenance',
-    release: 'Release maintenance from this same page. Nothing else has to be restarted.',
+    release: 'Turn it off on this page. Nothing else has to be restarted.',
   },
   signups: {
     name: 'signups',
-    title: 'New sign-ups',
+    title: 'Stop new sign-ups',
     effect:
       'Nobody new can create an account. Everybody who already has one signs in and works ' +
       'normally, and invitations to existing organizations are unaffected.',
     enforcedBy: 'auth/signin.ts:refuseNewAccounts',
-    release: 'Allow sign-ups again from this page. It takes effect on the next attempt.',
+    release: 'Turn it off on this page. It takes effect on the next attempt.',
   },
   new_runs: {
     name: 'new_runs',
-    title: 'New runs and environments',
+    title: 'Stop new runs and app copies',
     effect:
-      'No organization can bring up an environment or start an agent or load run. Environments ' +
-      'that are already running keep running and stay readable, and nothing is torn down.',
+      'No organization can start an app copy, an agent or a load test. App copies ' + 'that are already running keep running and can be read, and nothing is deleted.',
     enforcedBy: 'routers/dispatch.ts:refuseWhileFrozen',
-    release: 'Allow runs again from this page. Queued work is not lost; nothing was queued.',
+    release: 'Turn it off on this page. Queued work is not lost; nothing was queued.',
   },
 }
 

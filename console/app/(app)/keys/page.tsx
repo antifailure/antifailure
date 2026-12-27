@@ -278,6 +278,7 @@ function ProviderCard({
         )}
 
         {stored ? (
+          <div className="-mx-4 -mb-4 border-t border-rule">
           <TableWrap>
             <Table>
               <thead>
@@ -298,6 +299,7 @@ function ProviderCard({
               </tbody>
             </Table>
           </TableWrap>
+          </div>
         ) : null}
       </div>
       {/* Outside both forms. A dialog's own form is a form, and a form
@@ -348,7 +350,7 @@ function Keys() {
 
   return (
     <Page
-      title="Provider keys"
+      title="AI provider keys"
       lede="Your own Anthropic and OpenAI keys, encrypted and capped per month. A stored key is never shown again."
     >
       <NoticeBar notice={notice} />

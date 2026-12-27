@@ -219,7 +219,7 @@ function troubleOf(run: ScheduledRow): string | null {
     default:
       if (run.verdict === null) return `The checks due at ${due} stopped before they finished.`
       if (run.verdict === 'blocked' || run.verdict === 'unverified') {
-        return `The checks due at ${due} finished and left a workflow or a data check without an answer.`
+        return `The checks due at ${due} finished and left a task or a data rule without an answer.`
       }
       return null
   }
@@ -266,7 +266,7 @@ async function scheduledAnswers(
     if (!named) {
       if (now.getTime() - new Date(run.finished_at).getTime() < NAMING_MS) return answers
       trouble = `The checks due at ${iso(run.due_at).slice(0, 16).replace('T', ' ')} UTC failed, ` +
-        'and the run did not say which workflow.'
+        'and the run did not say which task.'
     }
   }
   // One word is all a run says, and failed and flaky come before a missing answer. So

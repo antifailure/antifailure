@@ -87,7 +87,7 @@ export const TIERS: readonly Tier[] = [
     name: "free",
     label: "Free",
     tag: "No card",
-    detail: "Every organization starts here. No card, and the limits apply from the first environment.",
+    detail: "Every organization starts here. No card, and the limits apply from the first app copy.",
     limits: { environments: 3, goldens: 2, artifactGigabytes: 1, seats: 5, retentionDays: 30, perRunHours: 24 },
   },
   {
@@ -120,9 +120,9 @@ export function tierFor(name: TierName): Tier {
 /** A limit as a person reads it, with its unit. The same words as the Plan
  *  page's limits table, so the two screens describe one thing one way. */
 export const LIMIT_LABELS: readonly { key: keyof Tier["limits"]; label: string; unit: string }[] = [
-  { key: "environments", label: "Live environments", unit: "" },
-  { key: "goldens", label: "Masked copies", unit: "" },
-  { key: "artifactGigabytes", label: "Artifact storage", unit: "GB" },
+  { key: "environments", label: "Live app copies", unit: "" },
+  { key: "goldens", label: "Database copies", unit: "" },
+  { key: "artifactGigabytes", label: "Space for recordings", unit: "GB" },
   { key: "seats", label: "Seats", unit: "" },
   { key: "retentionDays", label: "History kept", unit: "days" },
   { key: "perRunHours", label: "Longest single run", unit: "hours" },
@@ -299,7 +299,7 @@ export function connectionSummary(repositories: number, rows: readonly Repositor
   if (opened > 0) parts.push(`pull request open on ${opened}`);
   if (present > 0) parts.push(`workflow merged on ${present}`);
   if (opening > 0) parts.push(`opening a pull request on ${opening}`);
-  if (stuck > 0) parts.push(`${stuck} need${stuck === 1 ? "s" : ""} attention on the environments page`);
+  if (stuck > 0) parts.push(`${stuck} need${stuck === 1 ? "s" : ""} attention on the App copies page`);
   return parts.join(", ");
 }
 
@@ -331,21 +331,21 @@ export interface Benefit {
 export const BENEFITS: readonly Benefit[] = [
   {
     key: "outlives",
-    title: "Environments that stay up",
+    title: "App copies that stay up",
     detail:
-      "An environment stays up after the CI job that built it ends, so a reviewer can open it.",
+      "An app copy stays up after the CI job that built it ends, so a reviewer can open it.",
   },
   {
     key: "history",
     title: "History, a queue and limits",
     detail:
-      "Every environment and run is listed here, queued, and counted against your plan.",
+      "Every app copy and run is listed here, queued, and counted against your plan.",
   },
   {
     key: "degrades",
     title: "Nothing breaks without it",
     detail:
-      "If this site cannot be reached, environments keep running, and cleanup uses a local log. Events are saved and sent later.",
+      "If this site cannot be reached, app copies keep running, and cleanup uses a local log. Results are saved and sent later.",
   },
   {
     key: "audit",
@@ -408,7 +408,7 @@ export const COVER: Record<Step, CoverCopy> = {
   },
   benefits: {
     headline: "Antifailure runs without an account. Reporting here adds more.",
-    line: "Environments that stay up, a history, and an audit log nobody can edit.",
+    line: "App copies that stay up, a history, and an audit log nobody can edit.",
   },
 };
 

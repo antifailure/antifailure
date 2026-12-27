@@ -294,7 +294,7 @@ function OperatorTable({ rows }: { rows: Operator[] }) {
     {
       key: "signin",
       header: "Can sign in",
-      cell: (o) => (o.provisioned ? "Yes" : <span className="text-muted">Not provisioned</span>),
+      cell: (o) => (o.provisioned ? "Yes" : <span className="text-muted">No password yet</span>),
     },
     {
       key: "last",
@@ -786,7 +786,7 @@ type PasswordTarget = {
  * says "Set a password out of band before it is usable", and the only out of
  * band that existed was a command holding the admin database connection string.
  * So a person invited through this portal appeared in the directory reading
- * `Not provisioned` and `Never`, and finishing the invitation needed a shell.
+ * `No password yet` and `Never`, and finishing the invitation needed a shell.
  * The route behind this form is what makes the invitation completable by the
  * person who sent it.
  *

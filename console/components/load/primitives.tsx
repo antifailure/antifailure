@@ -4,7 +4,8 @@ import type { ReactNode } from "react";
 import { Badge, type Tone } from "@/components/ui";
 import {
   KIND_FACTS,
-  STATE_FACTS,
+  endingBeside,
+  isRunning,
   VERDICT_FACTS,
   ms,
   percentiles,
@@ -43,8 +44,8 @@ const MARKS: Record<Kind, string> = {
 
 export function KindMark({ kind, className = "" }: { kind: Kind; className?: string }) {
   return (
-    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap ${className}`}>
-      <svg viewBox="0 0 16 16" className="h-3.5 w-3.5 shrink-0 text-dim" fill="none" aria-hidden>
+    <span className={`inline-flex items-baseline gap-1.5 whitespace-nowrap ${className}`}>
+      <svg viewBox="0 0 16 16" className="h-3.5 w-3.5 shrink-0 self-center text-dim" fill="none" aria-hidden>
         <path
           d={MARKS[kind]}
           stroke="currentColor"
@@ -85,43 +86,31 @@ export function verdictTone(v: Verdict): Tone {
 }
 
 /**
- * What a run found, or that it has not found anything.
+ * What a run found, and how it ended when the result does not already say so.
  *
- * A run with no verdict does not get a blank cell. "No result" is a real
- * answer and it is the correct one for a run still going or one nothing ever
- * reported on, where a blank reads as a value that failed to load.
+ * One badge, for the result. A run with no result does not get a blank: "No
+ * result" is the correct answer for a run still going or one nothing ever
+ * reported on, where a blank reads as a value that failed to load. The ending
+ * is words and not a second badge, so nobody has to compare two chips to learn
+ * one fact. It is amber once a run is over, because it then limits what the
+ * result can say.
  */
-export function VerdictBadge({ verdict }: { verdict: Verdict | null }) {
-  if (verdict === null) return <Badge tone="neutral">No result</Badge>;
-  return <Badge tone={verdictTone(verdict)}>{VERDICT_FACTS[verdict].label}</Badge>;
-}
-
-/**
- * Where a run is.
- *
- * Static, with nothing that moves. A run that is genuinely in flight is the
- * most tempting place in this console for a throbbing dot, and it is still
- * wrong: the word "Running" says the same thing, holds still, and does not
- * compete with the numbers underneath it for a reader's eye.
- *
- * Three tones for eight values, and the split is the argument this whole
- * screen rests on. Amber for the three that are unsettled. Neutral for
- * `succeeded` and `cancelled`, because neither is a judgement: succeeding is
- * about the work happening and the verdict beside it says what it found. Red
- * for the two an engine reported as a failure of the work.
- *
- * `abandoned` is amber and NOT red, deliberately. Nothing failed; the control
- * plane never heard. Drawing it as a failure would tell a reader the change is
- * broken when what is broken is the reporting.
- */
-export function StateBadge({ state }: { state: RunState }) {
-  const tone: Tone =
-    state === "failed" || state === "timed_out"
-      ? "fail"
-      : state === "succeeded" || state === "cancelled"
-        ? "neutral"
-        : "warn";
-  return <Badge tone={tone}>{STATE_FACTS[state].label}</Badge>;
+export function RunOutcome({ verdict, state }: { verdict: Verdict | null; state: RunState | null }) {
+  const ending = state === null ? null : endingBeside(verdict, state);
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+      {verdict === null ? (
+        <Badge tone="neutral">No result</Badge>
+      ) : (
+        <Badge tone={verdictTone(verdict)}>{VERDICT_FACTS[verdict].label}</Badge>
+      )}
+      {ending ? (
+        <span className={`text-[12.5px] ${state && isRunning(state) ? "text-muted" : "text-warn"}`}>
+          {ending}
+        </span>
+      ) : null}
+    </span>
+  );
 }
 
 /** The sentence under a verdict, for the three that need one. A pass or a fail
@@ -194,7 +183,7 @@ export function Fact({ label, children }: { label: string; children: ReactNode }
 export function Facts({ children, columns = 2 }: { children: ReactNode; columns?: 2 | 3 }) {
   return (
     <dl
-      className={`grid gap-x-8 gap-y-4 px-4 py-4 ${columns === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}
+      className={`grid grid-cols-2 gap-x-8 gap-y-4 px-4 py-4 ${columns === 3 ? "sm:grid-cols-3" : ""}`}
     >
       {children}
     </dl>

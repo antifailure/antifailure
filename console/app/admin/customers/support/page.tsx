@@ -133,6 +133,7 @@ function FindOrganization({
     {
       key: "open",
       header: "Open",
+      action: true,
       // A button rather than a link, because this selects the record on THIS
       // page rather than navigating: the impersonation record below has to stay
       // where the reader can see it while they decide.

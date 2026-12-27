@@ -109,7 +109,7 @@ function Accept() {
             "This link is not valid. Ask whoever invited you to send a new one."}
         </Lede>
         <div className="mt-7">
-          <LinkButton href="/">Go to the console</LinkButton>
+          <LinkButton href="/">Go to the dashboard</LinkButton>
         </div>
       </Standalone>
     );
@@ -125,7 +125,7 @@ function Accept() {
         </Lede>
         <div className="mt-7">
           <LinkButton href="/environments" full>
-            Open the console
+            Open the dashboard
           </LinkButton>
         </div>
       </Standalone>
@@ -143,7 +143,7 @@ function Accept() {
       <Standalone title={`Invitation to ${invitation.organization}`} alert>
         <Lede>{said}</Lede>
         <div className="mt-7">
-          <LinkButton href="/">Go to the console</LinkButton>
+          <LinkButton href="/">Go to the dashboard</LinkButton>
         </div>
       </Standalone>
     );

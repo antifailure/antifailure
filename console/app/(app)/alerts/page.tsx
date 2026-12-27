@@ -155,7 +155,7 @@ function TimerCard({
   return (
     <Card
       title="Checks on a timer"
-      note={`Runs your workflows on ${settings.defaultBranch} once a day, in your own GitHub Actions.`}
+      note={`Runs your tasks on ${settings.defaultBranch} once a day, in your own GitHub Actions.`}
     >
       <div className="space-y-5 px-4 py-4">
         <dl className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -164,7 +164,7 @@ function TimerCard({
           </Fact>
           {timer && !mayEdit ? <Fact label="Time zone">{timer.timeZone.replaceAll("_", " ")}</Fact> : null}
           {timer && !mayEdit ? (
-            <Fact label="Workflows">
+            <Fact label="Tasks">
               <span className="whitespace-normal [overflow-wrap:anywhere]">
                 {timer.workflows.length === 0 ? "All of them" : timer.workflows.join(", ")}
               </span>
@@ -208,7 +208,7 @@ function TimerCard({
                 </select>
               </Field>
               <Field
-                label="Workflows"
+                label="Tasks"
                 error={refused.workflows}
                 hint={
                   settings.knownWorkflows.length > 0
@@ -555,7 +555,7 @@ function ChannelsCard({
   return (
     <Card
       title="Who is told"
-      note="One message when a check starts to fail, one when it is good again, and one when a run on the timer did not start, never reported, stopped early, or left a workflow or a data check without an answer."
+      note="One message when a check starts to fail, one when it is good again, and one when a run on the timer did not start, never reported, stopped early, or left a task or a data rule without an answer."
     >
       {settings.channels.length === 0 ? (
         <Empty title="Nobody is told yet">

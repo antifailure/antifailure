@@ -308,14 +308,14 @@ const environmentsRouter = router({
           envId: input.envId,
           teardown: 'acknowledged' as const,
           dispatched: false,
-          detail: 'This environment was already torn down.',
+          detail: 'This app copy was already deleted.',
         }
       }
 
       // Outside the transaction. See the note on this procedure: GitHub is
       // somebody else's service and a row lock must not span a call to it.
       let dispatched = false
-      let detail = 'no runtime was reached yet; the sweeper will keep trying'
+      let detail = 'nothing could be reached yet, and Antifailure keeps trying'
       try {
         const installation = await installationFor(c)
         await dispatch(
@@ -359,8 +359,8 @@ const environmentsRouter = router({
         // things and this endpoint used to report the second while doing the
         // first. The second press gets the sentence about already having asked.
         pending: prepared.fresh
-          ? 'The environment disappears here when the runtime confirms it is gone.'
-          : 'A teardown was already asked for and has not been confirmed yet.',
+          ? 'The app copy leaves this list when the machine that ran it confirms it is gone.'
+          : 'Its deletion was already asked for and is not confirmed yet.',
       }
     }),
 })
@@ -1521,7 +1521,7 @@ const orgRouter = router({
           targetId: c.actor.orgId,
           detail: { reason: input.reason },
         })
-        return { suspended: true, running: 'environments already running are untouched' }
+        return { suspended: true, running: 'app copies already running are untouched' }
       })
     }),
 

@@ -262,6 +262,7 @@ function FlagTable({
     {
       key: "manage",
       header: "Manage",
+      action: true,
       cell: (f) => (
         // A real button rather than a clickable row: a row that opens a panel on
         // click has no keyboard equivalent and is never announced as opening
@@ -1115,6 +1116,7 @@ function entitlementColumns(
     {
       key: "revoke",
       header: "Revoke",
+      action: true,
       cell: (e) =>
         e.override && mayWrite ? (
           <Button variant="danger" onClick={() => onRevoke(e)}>

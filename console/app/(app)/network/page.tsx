@@ -253,7 +253,7 @@ function Propose({
           <input className={inputClass} value={note} onChange={(e) => setNote(e.target.value)} />
         </Field>
         <Button type="submit" busy={busy}>
-          {busy ? "Proposing" : "Propose"}
+          {busy ? "Suggesting" : "Suggest"}
         </Button>
       </div>
       {error ? (
@@ -262,7 +262,7 @@ function Propose({
         </p>
       ) : (
         <p className="mt-2.5 text-[12px] leading-5 text-dim">
-          A proposed rule has no effect until somebody approves it.
+          A suggested rule has no effect until an owner or an admin approves it.
         </p>
       )}
     </form>
@@ -317,8 +317,8 @@ function Queue({
       title="Waiting for approval"
       note={
         mayApprove
-          ? "Proposed and not yet in force. None of these is being enforced anywhere until it is approved."
-          : "Proposed and not yet in force. Approving an egress change needs owner or admin."
+          ? "Suggested and not used yet. A rule takes effect when you approve it."
+          : "Suggested and not used yet. Only an owner or an admin can approve one."
       }
       actions={
         error ? (
@@ -336,7 +336,7 @@ function Queue({
         {(rows) =>
           rows.length === 0 ? (
             <Empty title="Nothing waiting">
-              A proposed rule waits here until somebody approves it.
+              A suggested rule waits here until somebody approves it.
             </Empty>
           ) : (
             <TableWrap>
@@ -346,9 +346,9 @@ function Queue({
                     <Th>Host</Th>
                     <Th>Mode</Th>
                     <Th>Scope</Th>
-                    <Th>Proposed by</Th>
+                    <Th>Suggested by</Th>
                     <Th>When</Th>
-                    {mayApprove ? <Th>Approve</Th> : null}
+                    {mayApprove ? <Th action>Approve</Th> : null}
                   </tr>
                 </thead>
                 <tbody>
@@ -359,12 +359,12 @@ function Queue({
                         <Badge tone={modeTone(r.mode)}>{r.mode}</Badge>
                       </Td>
                       <Td label="Scope">{r.repository ?? "the whole organization"}</Td>
-                      <Td label="Proposed by">{r.proposed_by ?? "unknown"}</Td>
+                      <Td label="Suggested by">{r.proposed_by ?? "unknown"}</Td>
                       <Td label="When">
                         <span title={when(r.created_at)}>{ago(r.created_at)}</span>
                       </Td>
                       {mayApprove ? (
-                        <Td label="Approve">
+                        <Td label="Approve" action>
                           <Button
                             variant="primary"
                             busy={busy === r.id}
@@ -394,7 +394,7 @@ function Explain({ repository }: { repository: string }) {
   const [error, setError] = useState<string | null>(null);
 
   return (
-    <Card title="Explain a request" note="See what the policy does with one request, and which rules decide it.">
+    <Card title="Explain a request" note="See what happens to one request, and which rules decide it.">
       <form
         className="px-4 py-4"
         onSubmit={(e) => {
@@ -466,12 +466,11 @@ function Network({ repository }: { repository: string }) {
   return (
     <div className="space-y-6">
       <Card
-        title="Effective policy"
+        title="Rules in use"
         note={
           effective.status === "ready" && effective.data ? (
             <>
-              Rules apply in this order. A request that matches no rule gets the default, which
-              is{" "}
+              Rules apply in this order. A request that matches no rule gets the default, which is{" "}
               <Badge tone={modeTone(effective.data.default)}>{effective.data.default}</Badge>
             </>
           ) : (
@@ -483,8 +482,7 @@ function Network({ repository }: { repository: string }) {
           {(policy) =>
             policy.rules.length === 0 ? (
               <Empty title="No rules">
-                Every outside call gets the default. Propose a rule to treat one host
-                differently.
+                Every outside call gets the default. Suggest a rule to treat one host differently.
               </Empty>
             ) : (
               <TableWrap>
@@ -525,14 +523,14 @@ function Network({ repository }: { repository: string }) {
       <Explain repository={repository} />
 
       <Card
-        title="Decisions"
-        note="What happened to each outside call, across every environment in this organization."
+        title="Outside calls"
+        note="What happened to each outside call, across every app copy in this organization."
       >
         <Loaded state={decisions} skeleton={<TableSkeleton rows={5} cols={3} />}>
           {(rows) =>
             rows.length === 0 ? (
               <Empty title="No outside calls yet">
-                No environment has made an outside call yet. Each one is counted here.
+                No app copy has made an outside call yet. Each one is counted here.
               </Empty>
             ) : (
               <TableWrap>
@@ -570,7 +568,7 @@ export default function NetworkPage() {
     <Suspense
       fallback={
         <Page title="Network">
-          <Card title="Effective policy">
+          <Card title="Rules in use">
             <TableSkeleton rows={5} cols={6} />
           </Card>
         </Page>

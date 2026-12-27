@@ -164,7 +164,7 @@ describe('the health page can go red', { concurrency: 1 }, async () => {
     await insert(new Date(NOW.getTime() + 30_000), NOW)
     const skewed = await scoped(ingestionLag)
     assert.equal(skewed.verdict, 'degraded')
-    assert.match(skewed.detail, /clock is ahead/)
+    assert.match(skewed.detail, /clock on the sending machine is ahead/)
 
     await h.admin`DELETE FROM events WHERE org_id = ${org.orgId}`
   })

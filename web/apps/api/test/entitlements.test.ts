@@ -246,7 +246,7 @@ describe('the verdicts', () => {
     // has always said and the one a support macro would quote.
     assert.equal(
       plan.reason,
-      'This organization is holding 3 of 3 environments on the free plan. Tear one down, or ' +
+      'This organization is holding 3 of 3 app copies on the free plan. Delete one, or ' +
         'change the plan. Nothing that already exists was removed.',
     )
     assert.match(
@@ -260,7 +260,7 @@ describe('the verdicts', () => {
     assert.equal(granted.allowed, false)
     // The case that did not exist before gets its own shape, because "on an
     // organization override" does not read as English.
-    assert.match(granted.reason, /holding 5 of 5 environments, and 5 is what an organization override allows/)
+    assert.match(granted.reason, /holding 5 of 5 app copies, and 5 is what an organization override allows/)
   })
 
   it('a refusal names an expiry when the grant has one', () => {
@@ -367,7 +367,7 @@ describe('an override changes what a route answers', async () => {
     const refused = await create()
     assert.equal(errorCode(refused.body), 'PRECONDITION_FAILED')
     assert.match(
-      JSON.stringify(refused.body), /holding 3 of 3 environments/,
+      JSON.stringify(refused.body), /holding 3 of 3 app copies/,
       'the refusal did not come from the quota',
     )
   })

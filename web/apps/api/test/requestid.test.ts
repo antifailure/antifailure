@@ -109,7 +109,7 @@ describe('a tRPC error carries the request id', { skip: hasDatabase ? false : 'n
     // The redaction rule is unchanged: the fixed sentence and nothing of the
     // query. The id is the only thing added.
     const body = JSON.parse(text) as { error: { message: string; data: { code: string; requestId?: unknown; stack?: unknown } } }
-    assert.equal(body.error.message, 'Something went wrong on the control plane. Nothing was changed, and the reason is in its logs.')
+    assert.equal(body.error.message, 'Something went wrong in Antifailure. Nothing was changed, and the reason is in the server logs.')
     assert.equal(body.error.data.code, 'INTERNAL_SERVER_ERROR')
     assert.equal(body.error.data.requestId, header)
     assert.equal(body.error.data.stack, undefined)

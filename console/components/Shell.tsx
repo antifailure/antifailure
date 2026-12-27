@@ -54,16 +54,16 @@ function returnTo(): string | null {
 }
 
 const NAV = [
-  { href: "/environments", label: "Environments", Icon: IconEnvironments },
+  { href: "/environments", label: "App copies", Icon: IconEnvironments },
   { href: "/runs", label: "Runs", Icon: IconRuns },
-  { href: "/load", label: "Load", Icon: IconLoad },
+  { href: "/load", label: "Saved tests", Icon: IconLoad },
   { href: "/alerts", label: "Alerts", Icon: IconAlerts },
   { href: "/masking", label: "Masking", Icon: IconMasking },
   { href: "/network", label: "Network", Icon: IconNetwork },
   { href: "/audit", label: "Audit", Icon: IconAudit },
   { href: "/members", label: "Members", Icon: IconMembers },
   { href: "/plan", label: "Plan", Icon: IconPlan },
-  { href: "/keys", label: "Provider keys", Icon: IconKeys },
+  { href: "/keys", label: "AI provider keys", Icon: IconKeys },
   { href: "/cli", label: "Command line", Icon: IconTerminal },
   { href: "/settings", label: "Settings", Icon: IconSettings },
 ];
@@ -613,7 +613,7 @@ function MenuDrawer({
             </svg>
           </button>
         </div>
-        <nav aria-label="Console" className="mt-5 flex-1">
+        <nav aria-label="Dashboard" className="mt-5 flex-1">
           <NavList onNavigate={onClose} />
         </nav>
         <Who session={session} />
@@ -722,7 +722,7 @@ export function Shell({ children }: { children: ReactNode }) {
     return (
       <Standalone title="Enterprise access required" width={460}>
         <Lede>
-          This installation is for organizations on the enterprise plan. Environments, runs,
+          This installation is for organizations on the enterprise plan. App copies, runs,
           masking, network rules and the audit log are closed until you subscribe.
         </Lede>
         <Lede>
@@ -822,7 +822,7 @@ export function Shell({ children }: { children: ReactNode }) {
         className="sticky top-0 hidden h-dvh flex-col overflow-y-auto border-r border-rule bg-ink px-3 py-4 lg:flex"
       >
         <Wordmark href="/environments" />
-        <nav aria-label="Console" className="mt-6 flex-1">
+        <nav aria-label="Dashboard" className="mt-6 flex-1">
           <NavList />
         </nav>
         <Who session={me} />

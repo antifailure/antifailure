@@ -90,18 +90,18 @@ export async function leakedEnvironments(db: Db, now: Date): Promise<Check> {
   const n = Number(rows[0]?.n ?? 0)
   return {
     id: 'leaked-environments',
-    title: 'Environments past their expiry',
+    title: 'App copies that should be gone',
     verdict: verdictFor(n, 1, 10),
     value: n,
-    unit: n === 1 ? 'environment' : 'environments',
+    unit: n === 1 ? 'app copy' : 'app copies',
     detail:
       n === 0
-        ? 'Every environment that has an expiry is inside it.'
-        : `${n} ${n === 1 ? 'environment is' : 'environments are'} past the lifetime they were created with and have not been torn down. Each one is still holding a database branch, a network and its containers.`,
+        ? 'No app copy has outlived its time limit.'
+        : `${n} ${n === 1 ? 'app copy is' : 'app copies are'} past their time limit and still not deleted. Each one still uses a copy of the database, a network and its containers.`,
     remedy:
       n === 0
         ? null
-        : 'Check that the reaper is running on the runtime holding these. Tearing one down from here records a request; it does not reach the containers by itself.',
+        : 'Check that cleanup is running on the machine that holds them. Deleting one here only records a request. It does not reach the containers by itself.',
   }
 }
 
@@ -140,7 +140,7 @@ export async function teardownBacklog(db: Db, now: Date): Promise<Check[]> {
   return [
     {
       id: 'teardown-waiting',
-      title: 'Teardowns waiting for a runtime to confirm',
+      title: 'Cleanups waiting to be confirmed',
       // The count alone is not the signal. One request made a second ago and
       // one made yesterday are the same number and completely different
       // situations, so the age decides the verdict and the count is the value.
@@ -150,18 +150,18 @@ export async function teardownBacklog(db: Db, now: Date): Promise<Check[]> {
       unit: waiting === 1 ? 'request' : 'requests',
       detail:
         waiting === 0
-          ? 'Nothing is waiting. Every teardown asked for has been confirmed or abandoned.'
+          ? 'Nothing is waiting. Every cleanup was confirmed, or ran out of attempts.'
           : waitedMs >= TEARDOWN_STUCK_MS
-            ? `The oldest has been waiting ${Math.floor(waitedMs / 60000)} minutes. The sweeper leases for minutes and retries, so this has survived many passes and is not waiting, it is failing.`
-            : 'Asked for recently. A request is confirmed when the runtime says the environment is gone.',
+            ? `The oldest has been waiting ${Math.floor(waitedMs / 60000)} minutes. It was tried many times in that time, so it is failing.`
+            : 'Asked for recently. A request is confirmed when the machine that ran the app copy says it is gone.',
       remedy:
         waiting > 0 && waitedMs >= TEARDOWN_STUCK_MS
-          ? 'Open the teardown ledger and read last_error on the oldest rows. A request with no workflow run and no env id has nothing to reach.'
+          ? 'Open the cleanup list and read the last error of the oldest rows. A request with no GitHub workflow run and no app copy name has nothing to reach.'
           : null,
     },
     {
       id: 'teardown-abandoned',
-      title: 'Teardowns abandoned after every attempt failed',
+      title: 'Cleanups that ran out of attempts',
       // Any abandoned row is a failure by definition: the queue gave up, and
       // nothing else will try. There is no tolerable quantity of these, so the
       // degraded threshold is one.
@@ -170,12 +170,12 @@ export async function teardownBacklog(db: Db, now: Date): Promise<Check[]> {
       unit: abandoned === 1 ? 'request' : 'requests',
       detail:
         abandoned === 0
-          ? 'No teardown has run out of attempts.'
-          : `${abandoned} ${abandoned === 1 ? 'request' : 'requests'} ran out of attempts. Nothing will try again, and the environment each one names is still running as far as this control plane knows.`,
+          ? 'No cleanup has run out of attempts.'
+          : `${abandoned} ${abandoned === 1 ? 'request' : 'requests'} ran out of attempts. Nothing will try again, and as far as this site knows, each app copy is still running.`,
       remedy:
         abandoned === 0
           ? null
-          : 'Each of these is a possible leak. Confirm on the runtime whether the environment is actually gone, then tear it down by hand if it is not.',
+          : 'Look on the machine that ran it whether the app copy is gone. If it is not, delete it by hand.',
     },
   ]
 }
@@ -204,7 +204,7 @@ export async function ingestionLag(db: Db): Promise<Check> {
       verdict: 'ok',
       value: 0,
       unit: 'seconds',
-      detail: 'No events have been ingested yet, so there is no delay to measure.',
+      detail: 'No events have arrived yet, so there is no delay to measure.',
       remedy: null,
     }
   }
@@ -225,13 +225,13 @@ export async function ingestionLag(db: Db): Promise<Check> {
     unit: 'seconds',
     detail:
       lagMs < 0
-        ? `The newest event says it happened ${Math.abs(seconds)} seconds after it arrived. An engine's clock is ahead of this one, and every run view orders by a time that is wrong.`
+        ? `The newest event says it happened ${Math.abs(seconds)} seconds after it arrived. The clock on the sending machine is ahead of this one, so runs are listed in the wrong order.`
         : `The newest event took ${seconds} seconds to arrive. Above ${INGEST_LAG_DEGRADED_MS / 60000} minutes means events are landing for work that finished long ago.`,
     remedy:
       lagMs < 0
-        ? 'Check the clock on the engine that sent it. Ordering by occurred_at is wrong until it is fixed.'
+        ? 'Check the clock on the machine that sent it. The order stays wrong until it is fixed.'
         : lagMs >= INGEST_LAG_DEGRADED_MS
-          ? 'Check the engines for a backed up event buffer, and this control plane for ingestion rate limiting.'
+          ? 'Check whether the sending machines have events waiting, and whether this site is refusing events because too many arrive.'
           : null,
   }
 }
@@ -368,7 +368,7 @@ export async function stalledGenerations(db: Db, now: Date): Promise<Check> {
     remedy:
       n === 0
         ? null
-        : 'Open pull request generations and read the detail on each. A generation with no workflow run never dispatched; one with a run is waiting on the customer CI.',
+        : 'Open the pull request checks and read the detail of each. One with no GitHub workflow run never started. One with a run is waiting for the CI of the customer.',
   }
 }
 

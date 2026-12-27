@@ -2,7 +2,7 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { query, useApi } from "@/lib/api";
-import { Bar, Empty, ErrorState, LinkButton, selectClass } from "@/components/ui";
+import { Bar, Card, Empty, ErrorState, LinkButton, selectClass } from "@/components/ui";
 import type { ReactNode } from "react";
 
 export interface Repository {
@@ -52,10 +52,12 @@ export function WithRepository({
   const repos = state.data ?? [];
   if (repos.length === 0) {
     return (
-      <Empty title="Connect a repository first" action={<LinkButton href="/environments" variant="secondary">Set up an environment</LinkButton>}>
-        {why} Install the GitHub App on one, or start an environment for it from your terminal,
-        then come back here.
-      </Empty>
+      <Card>
+        <Empty title="Connect a repository first" action={<LinkButton href="/environments" variant="secondary">Set up an app copy</LinkButton>}>
+          {why} Install the GitHub App on one, or start an app copy for it from your terminal,
+          then come back here.
+        </Empty>
+      </Card>
     );
   }
 

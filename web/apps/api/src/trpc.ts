@@ -188,7 +188,7 @@ export interface Meta {
  * wrote, so whatever threw decides what the browser prints.
  */
 const BROKE_RATHER_THAN_REFUSED =
-  'Something went wrong on the control plane. Nothing was changed, and the reason is in its logs.'
+  'Something went wrong in Antifailure. Nothing was changed, and the reason is in the server logs.'
 
 const t = initTRPC.context<Context>().meta<Meta>().create({
   errorFormatter({ shape, ctx }) {

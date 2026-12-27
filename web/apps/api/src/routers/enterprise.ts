@@ -276,7 +276,7 @@ export const organizationSettings = {
           email,
           pushedToStripe: false,
           note: customerId
-            ? 'This control plane is not configured to talk to Stripe, so nothing was sent there.'
+            ? 'This installation is not configured to talk to Stripe, so nothing was sent there.'
             : 'This organization has no Stripe customer yet, so there is nothing to update there. ' +
               'The address will be used the first time one is created.',
         }
@@ -553,7 +553,7 @@ async function trySend(
   if (!c.mailer) {
     return {
       emailed: false,
-      note: 'This control plane cannot send email, so copy the link and send it yourself.',
+      note: 'This installation cannot send email, so copy the link and send it yourself.',
     }
   }
   const message = invitationMessage({

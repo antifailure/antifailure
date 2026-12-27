@@ -269,23 +269,23 @@ export async function organizationFunnel(
   return [
     {
       step: 'Organizations',
-      meaning: 'Reached the control plane for the first time in this window.',
+      meaning: 'Used this site for the first time in this period.',
       organizations: Number(r?.seen ?? 0),
     },
     {
-      step: 'Engine reported',
-      meaning: 'An engine of theirs sent at least one event.',
+      step: 'First report',
+      meaning: 'The af command sent at least one event for them.',
       organizations: Number(r?.reported ?? 0),
     },
     {
-      step: 'Environment up',
-      meaning: 'Brought at least one environment up.',
+      step: 'App copy started',
+      meaning: 'Started at least one app copy.',
       organizations: Number(r?.environment ?? 0),
     },
     {
-      step: 'Proven run',
+      step: 'First real result',
       meaning:
-        'Brought an environment up AND got a verdict that proved something, rather than ' +
+        'Started an app copy and got a result that says something, so not ' +
         'blocked or unverified.',
       organizations: Number(r?.proven ?? 0),
     },

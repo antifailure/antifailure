@@ -84,15 +84,15 @@ export function runNote(run: Pick<TimerRun, "state" | "verdict" | "detail" | "st
   }
   switch (run.verdict) {
     case "pass":
-      return "Every workflow passed.";
+      return "Every task passed.";
     case "fail":
-      return "At least one workflow or rule failed. Runs has the details.";
+      return "At least one task or data rule failed. Open Runs for the details.";
     case "flaky":
-      return "At least one workflow passed only on a second try.";
+      return "At least one task passed only sometimes.";
     case null:
-      return "It was cancelled, ran out of time, or never had an environment.";
+      return "It was cancelled, ran out of time, or never had an app copy.";
     default:
-      return "At least one workflow could not be judged.";
+      return "At least one task could not be judged.";
   }
 }
 
@@ -150,7 +150,7 @@ export function refusedFields(message: string): Record<string, string> | null {
     const [field, which] = Array.isArray(issue?.path) ? issue.path : [];
     if (field === "workflows") {
       said.workflows = which === undefined
-        ? "Name 50 workflows at most, or leave it empty for all."
+        ? "Name 50 tasks at most, or leave it empty for all."
         : `Name ${Number(which) + 1} is too long. A name has 200 characters at most.`;
     } else if (typeof field === "string" && Object.hasOwn(TAKES, field)) {
       said[field] = TAKES[field]!;

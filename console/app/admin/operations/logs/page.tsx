@@ -60,6 +60,7 @@
  * being a minute behind. It keeps its own Refresh.
  */
 
+import { KIND_FACTS, kindOf } from "@/lib/loadshapes";
 import { useCallback, useState } from "react";
 import {
   Badge,
@@ -213,9 +214,9 @@ export default function OperationsLogsPage() {
                         : `across ${o.failures.length} ${o.failures.length === 1 ? "group" : "groups"}`,
                     },
                     {
-                      label: "Workflows failing",
+                      label: "Tasks failing",
                       value: o.workflows.length,
-                      note: o.truncated.workflows ? `cut at ${o.limit}` : "distinct workflows",
+                      note: o.truncated.workflows ? `cut at ${o.limit}` : "distinct tasks",
                     },
                     {
                       label: "Events",
@@ -223,7 +224,7 @@ export default function OperationsLogsPage() {
                       note: `across ${o.eventTypes.length} ${o.eventTypes.length === 1 ? "type" : "types"}`,
                     },
                     {
-                      label: "Worst ingestion lag",
+                      label: "Slowest event delivery",
                       value:
                         o.eventTypes.length === 0
                           ? null
@@ -523,7 +524,7 @@ const FAILURE_COLUMNS: Column<FailureGroup>[] = [
           {f.failureCode ?? "no code recorded"}
         </span>
         <span className="mt-0.5 block text-[12px] text-dim">
-          {f.kind.replace(/_/g, " ")}
+          {kindWord(f.kind)}
         </span>
         {f.latestDetail ? (
           <span className="mt-1 block max-w-[56ch] break-words text-[12.5px] leading-5 text-muted">
@@ -549,7 +550,7 @@ function FailuresCard({ state }: { state: ReturnType<typeof useLogsOverview> }) 
   return (
     <Card
       title="Failures by code"
-      note="Workload runs that failed, timed out or were abandoned."
+      note="Saved test runs that failed, timed out or were abandoned."
     >
       <Loaded state={state} skeleton={<TableSkeleton rows={5} cols={6} />}>
         {(o) => (
@@ -559,7 +560,7 @@ function FailuresCard({ state }: { state: ReturnType<typeof useLogsOverview> }) 
             keyOf={(f) => `${f.failureCode ?? "none"}:${f.kind}:${f.state}`}
             empty={
               <EmptyList title="Nothing failed in this window">
-                No workload run failed, timed out or was abandoned in this window. Choose a
+                No saved test run failed, timed out or was abandoned in this window. Choose a
                 longer window to look further back.
               </EmptyList>
             }
@@ -578,7 +579,7 @@ function FailuresCard({ state }: { state: ReturnType<typeof useLogsOverview> }) 
 const WORKFLOW_COLUMNS: Column<WorkflowFailure>[] = [
   {
     key: "workflow",
-    header: "Workflow",
+    header: "Task",
     cell: (w) => (
       <>
         <span className="block truncate font-medium text-ink">{w.workflow}</span>
@@ -604,8 +605,8 @@ const WORKFLOW_COLUMNS: Column<WorkflowFailure>[] = [
 function WorkflowsCard({ state }: { state: ReturnType<typeof useLogsOverview> }) {
   return (
     <Card
-      title="Workflows failing"
-      note="A workflow that fails for several organizations at once is probably a fault in Antifailure."
+      title="Tasks failing"
+      note="A task that fails for several organizations at once is probably a fault in Antifailure."
     >
       <Loaded state={state} skeleton={<TableSkeleton rows={4} cols={5} />}>
         {(o) => (
@@ -614,12 +615,12 @@ function WorkflowsCard({ state }: { state: ReturnType<typeof useLogsOverview> })
             rows={o.workflows}
             keyOf={(w) => `${w.workflow}:${w.value}`}
             empty={
-              <EmptyList title="No workflow failed or was blocked">
+              <EmptyList title="No task failed or was blocked">
                 Every result in this window passed, was flaky or was unverified. Failed and
-                blocked workflows appear here.
+                blocked tasks appear here.
               </EmptyList>
             }
-            footer={<Cut shown={o.workflows.length} limit={o.limit} cut={o.truncated.workflows} noun={{ one: "workflow", many: "workflows" }} />}
+            footer={<Cut shown={o.workflows.length} limit={o.limit} cut={o.truncated.workflows} noun={{ one: "task", many: "tasks" }} />}
           />
         )}
       </Loaded>
@@ -700,7 +701,7 @@ function EventTypesCard({
             empty={
               <EmptyList title="No events arrived in this window">
                 No events have arrived in this window. On a busy installation, this usually
-                means a fault. Check ingestion lag on the Infrastructure page.
+                means a fault. Check event delivery on the Infrastructure page.
               </EmptyList>
             }
             footer={<Cut shown={o.eventTypes.length} limit={o.limit} cut={o.truncated.eventTypes} noun={{ one: "type", many: "types" }} />}
@@ -730,7 +731,7 @@ const EVENT_COLUMNS: Column<EventRow>[] = [
   { key: "received", header: "Received", cell: (e) => <When value={e.receivedAt} /> },
   {
     key: "env",
-    header: "Environment",
+    header: "App copy",
     mono: true,
     cell: (e) => e.envId ?? <span className="text-dim">none</span>,
   },
@@ -835,7 +836,7 @@ function WhatIsNotRecorded() {
         <p className="max-w-[70ch]">
           This page groups and counts this server&apos;s own failures. It does not record
           exceptions, stack traces or log lines from a run, because those happen in a
-          customer&apos;s environment. For runs, it counts only results and events.
+          customer&apos;s app copy. For runs, it counts only results and events.
         </p>
         <p className="max-w-[70ch]">
           Server failures are stored without the error message or stack trace, because a message
@@ -851,7 +852,7 @@ function WhatIsNotRecorded() {
           recorded with the operator&apos;s name.
         </p>
         <p className="max-w-[70ch] text-dim">
-          <Badge tone="neutral">what would change this</Badge> To group exceptions from runs, the af command would have to report them, and a new
+          <span className="font-medium text-ink">What would change this:</span> To group exceptions from runs, the af command would have to report them, and a new
           table would have to store them.
         </p>
       </div>
@@ -878,6 +879,7 @@ function Cut({
   cut: boolean;
   noun: { one: string; many: string };
 }) {
+  if (shown === 0) return null;
   const things = `${shown} ${shown === 1 ? noun.one : noun.many}`;
   return (
     <div className="border-t border-rule px-4 py-3">
@@ -888,4 +890,10 @@ function Cut({
       </span>
     </div>
   );
+}
+
+/** The kind of saved test that failed, named the way the customer sees it. */
+function kindWord(kind: string): string {
+  const known = kindOf(kind);
+  return known ? KIND_FACTS[known].noun : kind.replace(/_/g, " ");
 }
