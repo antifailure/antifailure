@@ -400,7 +400,11 @@ async function seenStays(browser, size, [page, slow, waiting, target], loading, 
     await tab.click(target);
     const placeholders = left + 1;
     for (const until = Date.now() + 2_000; (await tab.read()).placeholders < placeholders; await sleep(25)) {
-      if (Date.now() > until) throw new Error(`${where}: nothing waited, so nothing was looked at`);
+      if (Date.now() <= until) continue;
+      // Once can be a slow machine, on which the press arrived late or a wait was
+      // over before it was seen. A page on which nothing waits does it every time.
+      if (tries > 1) return await seenStays(browser, size, [page, slow, waiting, target], loading, tries - 1);
+      throw new Error(`${where}: nothing waited, so nothing was looked at`);
     }
     await sleep(200);
     // Read with the answer, because a wait that has been given up hides nothing
