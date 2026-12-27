@@ -17,7 +17,9 @@ var (
 		`(?-i:(?:DETAIL|CONTEXT|STATEMENT|LINE \d+):)|invalid input (?:syntax|value) for|value out of range:|` +
 		`value "|malformed [\w ]*literal:|\[SQL:|\bparam(?:eter)?s:|dup key:|` +
 		`Duplicate entry|Incorrect [\w ]*value:|Data truncated|Truncated incorrect`)
-	address = regexp.MustCompile(`[\p{L}\p{N}._%+'-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+`)
+	// The last part begins with a letter, which it does not in a version such as
+	// left-pad@1.3.0.
+	address = regexp.MustCompile(`[\p{L}\p{N}._%+'-]+@(?:[\p{L}\p{N}-]+\.)+\p{L}[\p{L}\p{N}-]*`)
 )
 
 // PlainText is Plain for text of more than one line.
@@ -37,5 +39,11 @@ func Log(s string) string {
 	if at := quotesValue.FindStringIndex(s); at != nil {
 		s = s[:at[1]] + " " + LeftOut
 	}
-	return address.ReplaceAllString(s, Marker)
+	return address.ReplaceAllStringFunc(s, func(found string) string {
+		// Every repository on a host has the user git, so that names nobody.
+		if strings.HasPrefix(strings.TrimLeft(found, "'"), "git@") {
+			return found
+		}
+		return Marker
+	})
 }

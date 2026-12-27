@@ -196,11 +196,7 @@ func stoppedExit(e *Env, upErr error, files []report.Finding) error {
 		if f.Level != report.LevelFail {
 			continue
 		}
-		if e.Out.Format == FormatJSON {
-			_ = e.Out.JSON(ErrorDocument(upErr))
-		} else {
-			e.Out.Error(upErr)
-		}
+		printError(e, upErr)
 		return silent(gateError(f))
 	}
 	return upErr

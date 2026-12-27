@@ -2508,7 +2508,7 @@ func (v *validator) load(m *schema.Manifest) {
 		if sc.StartAfter != "" {
 			if _, err := ParseDuration(sc.StartAfter); err != nil {
 				v.add(base+".start_after",
-					fmt.Sprintf("The value %q is not a duration.", sc.StartAfter), "")
+					fmt.Sprintf("%q is not a duration.", sc.StartAfter), "")
 			}
 		}
 		if sc.Sessions < 0 || sc.Iterations < 0 {
@@ -3018,14 +3018,14 @@ func (v *validator) github(m *schema.Manifest) {
 	case "", schema.GitHubActions, schema.GitHubApp, schema.GitHubOff:
 	default:
 		v.add("github.mode",
-			fmt.Sprintf("The value %q is not one of actions, app or off.", g.Mode),
+			fmt.Sprintf("%q is not one of actions, app or off.", g.Mode),
 			"actions runs everything inside the Actions file. app uses the GitHub App and a control plane. off disables the integration.")
 	}
 	switch g.ForkPolicy {
 	case "", schema.ForkNever, schema.ForkLabel, schema.ForkAlways:
 	default:
 		v.add("github.fork_policy",
-			fmt.Sprintf("The value %q is not one of never, label or always.", g.ForkPolicy),
+			fmt.Sprintf("%q is not one of never, label or always.", g.ForkPolicy),
 			"label is the default and the safe one: a fork's pull request runs only once a maintainer has added the antifailure:allow label. An unrecognised value would be treated as label, which is why this is refused rather than assumed.")
 	}
 	for i, on := range g.TeardownOn {
@@ -3033,7 +3033,7 @@ func (v *validator) github(m *schema.Manifest) {
 		case "close", "merge", "ttl":
 		default:
 			v.add(fmt.Sprintf("github.teardown_on[%d]", i),
-				fmt.Sprintf("The value %q is not one of close, merge or ttl.", on),
+				fmt.Sprintf("%q is not one of close, merge or ttl.", on),
 				"Cleanup is unconditional whatever this says, so the shortest fix is to remove the key.")
 		}
 	}
@@ -3145,7 +3145,7 @@ func (v *validator) insights(m *schema.Manifest) {
 	case "", "never", "risky", "always":
 	default:
 		v.add("insights.rolling_compatibility.when",
-			fmt.Sprintf("The value %q is not one of never, risky or always.", r.When),
+			fmt.Sprintf("%q is not one of never, risky or always.", r.When),
 			"risky, the default, runs the check only when the migration contains something the previous release could notice.")
 	}
 	if strings.ContainsAny(r.Against, " \t\n") {
@@ -3221,7 +3221,7 @@ func (v *validator) runtime(m *schema.Manifest) {
 		"ttl": r.TTL, "max_ttl": r.MaxTTL, "idle_sleep": r.IdleSleep,
 	} {
 		if _, err := ParseDuration(val); err != nil {
-			v.add("runtime."+field, fmt.Sprintf("The value %q is not a duration.", val), "")
+			v.add("runtime."+field, fmt.Sprintf("%q is not a duration.", val), "")
 		}
 	}
 	// A maximum below the default lifetime would mean every environment was

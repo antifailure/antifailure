@@ -796,6 +796,28 @@ func ErrorDocument(err error) ErrorJSON {
 	return doc
 }
 
+// printError prints why a command failed, in the form the command was asked for. A
+// database, a build or a container chose part of what an error says, so it is cleaned.
+func printError(e *Env, err error) {
+	if e.Out.Format == FormatJSON {
+		_ = e.Out.JSON(errorIn(e, err))
+		return
+	}
+	e.Out.Error(cleanError(err, reasonCleaner(e)))
+}
+
+// errorIn is ErrorDocument as it is printed. A command that prints a document of its
+// own and then ends silently puts it in there. It is cleaned as the reason of a
+// failure is, because a database can quote production data in its error.
+func errorIn(e *Env, err error) *ErrorJSON {
+	clean := reasonCleaner(e)
+	doc := ErrorDocument(cleanError(err, clean))
+	for i, d := range doc.Degraded {
+		doc.Degraded[i] = clean(d)
+	}
+	return &doc
+}
+
 func errorDocument(err error) ErrorJSON {
 	var coded *aferrors.Error
 	if !aferrors.As(err, &coded) {

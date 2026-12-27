@@ -1,6 +1,7 @@
 package redact_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -48,4 +49,19 @@ func TestLog_IsCutWhereADatabaseQuotesAValue(t *testing.T) {
 		require.Equal(t, "to [redacted]", redact.Log("to zed@"+c+"mail.shop.test"))
 	}
 	require.Equal(t, "hello [redacted]!", redact.Log("hello zed+1@mail.shop.test!"))
+}
+
+func TestLog_AVersionAndTheUserGitAreNobodysAddress(t *testing.T) {
+	for _, stays := range []string{
+		"left-pad@1.3.0", "react@1.3.0-beta", "react@19.0.0-rc.1", "@types/node@22.1.0-beta.2",
+		"git@github.com:org/repo.git", "ssh://git@github.com/org/repo", "fatal: 'git@github.com:org/repo.git' not found",
+	} {
+		require.Equal(t, stays, redact.Log(stays))
+	}
+	for _, goes := range []string{
+		"anna.b+x@example.co.uk", "a@münchen.example", "digit@example.com", "zed@163.com", "legit.git@example.com", "zed@example.com.",
+	} {
+		got := redact.Log("left-pad@1.3.0 asked " + goes + " about git@github.com:org/repo.git")
+		require.Equal(t, "left-pad@1.3.0 asked "+redact.Marker+strings.Repeat(".", strings.Count(goes, "com."))+" about git@github.com:org/repo.git", got)
+	}
 }

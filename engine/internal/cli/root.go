@@ -320,11 +320,7 @@ func Execute(ctx context.Context, args []string, opts Options) int {
 		renderUsageError(out, ran, namedUnknownCommand(ran, err))
 		return int(aferrors.ExitUsage)
 	}
-	if out.Format == FormatJSON {
-		_ = out.JSON(ErrorDocument(err))
-	} else {
-		out.Error(err)
-	}
+	printError(env, err)
 	return int(aferrors.ExitCodeOf(err))
 }
 

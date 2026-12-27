@@ -66,7 +66,7 @@ func TestParse_RejectsAScenarioWithNoPathAndABadStartAfter(t *testing.T) {
 		"    - path: a.yaml\n      start_after: soon\n"
 	msg := messages(problems(t, mustFail(t, body)))
 	require.Contains(t, msg, "The scenario has no path.")
-	require.Contains(t, msg, `The value "soon" is not a duration.`)
+	require.Contains(t, msg, `"soon" is not a duration.`)
 }
 
 func TestParse_AcceptsAScenarioTheEngineWouldRun(t *testing.T) {
