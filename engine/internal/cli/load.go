@@ -47,7 +47,7 @@ type LoadJSON struct {
 func newLoadCommand(e *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "load",
-		Short: "Send production-like traffic to the environment",
+		Short: "Send production-like traffic to the app copy",
 		Long: strings.TrimSpace(`
 Sends a mix of requests in the proportions your production traffic has, so you
 can see which routes slow down or fail.
@@ -215,7 +215,7 @@ func newLoadRunCommand(e *Env, smoke bool) *cobra.Command {
 	cmd.Flags().DurationVar(&duration, "duration", defaultDuration, "How long to send traffic")
 	cmd.Flags().Float64Var(&scale, "scale", defaultScale, "Multiplier on production's request rate")
 	cmd.Flags().Int64Var(&seed, "seed", 1, "Use the same number to send the same requests again")
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to test (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to test (default: the current branch)")
 	return cmd
 }
 

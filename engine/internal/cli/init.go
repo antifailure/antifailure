@@ -40,12 +40,13 @@ ports, your migration command, and network rules based on the SDKs you use. It
 never runs your code. Each setting names the file it came from.
 
 When it is not sure, it asks. A common question is whether a Dockerfile in a
-subdirectory builds from that directory or from the repository root.
+subfolder builds from that folder or from the repository root.
 
 Use --answer id=value to answer a question ahead of time, or to change a value
 it detected, such as a port. An unknown id is refused, with a list of the valid
-ones. Services that share one directory are treated as one service, unless a
-single file such as a compose file declares them separately.`),
+ones. Services that share one folder are treated as one service, unless a single
+file such as a compose file declares them separately.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runInit(cmd.Context(), env, initOptions{

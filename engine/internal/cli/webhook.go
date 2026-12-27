@@ -172,7 +172,7 @@ your app answers with a redirect or with a status of 400 or above.`),
 	cmd.Flags().StringVar(&path, "path", "", "Path to send to (default: the provider's webhook_path)")
 	cmd.Flags().StringVar(&secret, "secret", "", "Signing secret (default: the one your app received)")
 	cmd.Flags().StringArrayVar(&overrides, "set", nil, "Set a field in the event, as key=value")
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to use (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to use (default: the current branch)")
 	return cmd
 }
 

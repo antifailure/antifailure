@@ -46,7 +46,7 @@ func TestCatalog_ProseRules(t *testing.T) {
 func TestCoded_FillsPlaceholders(t *testing.T) {
 	t.Parallel()
 	err := errors.Coded(errors.AFDB006, "limit", "3")
-	require.Equal(t, "The provider's concurrent branch limit (3) is reached.", err.Message())
+	require.Equal(t, "The provider's branch limit (3) is reached.", err.Message())
 	require.Contains(t, err.Error(), "AF-DB-006")
 	require.Contains(t, err.Error(), "(3)")
 }

@@ -34,17 +34,18 @@ func newChangeCommand(e *Env) *cobra.Command {
 	var branch, base, head, diff, output string
 	cmd := &cobra.Command{
 		Use:   "change",
-		Short: "See which tests your change needs, from its diff",
+		Short: "Show which tests your change needs, from its diff",
 		Long: strings.TrimSpace(`
-Lists what your diff touches and which checks cover it. A check that is
-selected but unavailable means something changed and nothing will test it.
+Lists what your diff touches and which checks cover it. If a check is
+selected but cannot run, something changed and nothing will test it.
 
 It does not say whether a change is safe. A file it does not recognize selects
-every check. Without antifailure.yaml, it uses a draft made from your
-repository and does not save the draft.
+every check. Without antifailure.yaml, it makes a draft from your repository and
+does not save it.
 
-In a GitHub Actions job it writes one output per check, so a later step can
-skip work this change does not need.`),
+In a GitHub Actions job it writes one output per check, so a later step can skip
+work this change does not need.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			profile, m, drafted, err := changeProfile(cmd.Context(), e, branch,

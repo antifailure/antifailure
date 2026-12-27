@@ -68,14 +68,16 @@ type RefreshJSON struct {
 func newGoldenCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "golden",
-		Short: "Manage the masked copies of your production database",
+		Short: "Manage the safe copies of your production database",
 		Long: strings.TrimSpace(`
-A golden is a masked copy of your production database. Each environment gets
-its own database, branched from a golden.
+A safe database copy is a copy of your production database with personal details
+replaced. Each app copy gets its own database, branched from a safe database
+copy.
 
-'af golden refresh' copies production, masks the data, then scans a sample for
-personal data. If the scan finds any, the copy is not published and no
-environment can use it.`),
+'af golden refresh' copies production, replaces personal details, then scans a
+sample for personal data. If the scan finds any, the copy is not published and no
+app copy can use it.
+`),
 	}
 	cmd.AddCommand(newGoldenRefreshCommand(env))
 	cmd.AddCommand(newGoldenListCommand(env))
@@ -90,7 +92,7 @@ func newGoldenRefreshCommand(env *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "refresh",
-		Short: "Copy production, mask it, check it and publish the masked copy",
+		Short: "Copy production, replace personal details, scan it and publish the copy",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if asJSON {
@@ -145,7 +147,7 @@ func newGoldenRefreshCommand(env *Env) *cobra.Command {
 				res.Report.Columns, res.Report.Tables, res.Report.RowsSampled)
 			printVerifyCoverage(env, res.Report)
 			renderPhases(env, res.Phases)
-			env.Out.Hint("Bring an environment up from it with", "af up")
+			env.Out.Hint("Start an app copy from it with", "af up")
 			return nil
 		},
 	}
@@ -158,7 +160,7 @@ func newGoldenListCommand(env *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List the masked copies that exist",
+		Short: "List the database copies that exist, and if each one passed the scan",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(env, branch, false)
@@ -197,7 +199,7 @@ func newGoldenListCommand(env *Env) *cobra.Command {
 				return env.Out.JSON(docs)
 			}
 			if len(goldens) == 0 {
-				env.Out.Empty("No goldens yet. A golden is the masked copy every branch is made from.",
+				env.Out.Empty("No safe database copy yet. It is what the database of every app copy is made from.",
 					"Make one with", "af golden refresh")
 				return nil
 			}
@@ -406,20 +408,21 @@ func newGoldenGCCommand(env *Env) *cobra.Command {
 	var withEnvironments bool
 	cmd := &cobra.Command{
 		Use:   "gc",
-		Short: "Remove old masked copies. Lists them unless you add --yes",
+		Short: "Remove old safe database copies. Lists them unless you add --yes",
 		Long: strings.TrimSpace(`
-Lists which masked copies would be removed and which would stay. Without --yes
-it removes nothing. Every branch of this project on this machine shares these
-copies, so read the list first.
+Lists which safe database copies would be removed and which would stay. Without
+--yes it removes nothing. Every branch of this project on this machine shares
+these copies, so read the list first.
 
-It keeps the newest ones, as many as database.golden.retain says. --keep
-changes that number for one run. It never removes the newest verified copy, or a
-copy that an environment or a saved replay test case is using.
+It keeps the newest ones, as many as database.golden.retain says. --keep changes
+that number for one run. It never removes the newest verified copy, or a copy
+that an app copy or a saved replay test case is using.
 
 --all removes every copy of this project, including the newest verified one, and
-ignores the number to keep. If an environment still uses a copy, --all --yes
-stops and removes nothing. Add --with-environments to delete those environments'
-databases too. Their containers stay, so run 'af down' for them.`),
+ignores the number to keep. If an app copy still uses one, --all --yes stops
+and removes nothing. Add --with-environments to delete those app copies'
+databases too. Their containers stay, so run 'af down' for them.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// Usage error: --all and --keep are mutually exclusive
@@ -488,11 +491,11 @@ databases too. Their containers stay, so run 'af down' for them.`),
 		},
 	}
 	cmd.Flags().IntVar(&keep, "keep", 0,
-		"How many of the newest masked copies to keep, overriding database.golden.retain")
+		"How many of the newest safe database copies to keep, overriding database.golden.retain")
 	cmd.Flags().BoolVar(&all, "all", false,
-		"Remove every masked copy of this project, including the newest verified one. Without --yes it lists them and removes nothing")
+		"Remove every safe database copy of this project, including the newest verified one. Without --yes it lists them and removes nothing")
 	cmd.Flags().BoolVar(&withEnvironments, "with-environments", false,
-		"With --all, also delete the database of every environment that uses a masked copy. The containers stay, so run af down for them")
+		"With --all, also delete the database of every app copy that uses one. The containers stay, so run af down for them")
 	cmd.Flags().StringVar(&branch, "branch", "", "Git branch to use (default: the current branch)")
 	cmd.Flags().BoolVar(&yes, "yes", false,
 		"Remove what was listed. Without it nothing is removed")
@@ -676,15 +679,16 @@ func newGoldenPullCommand(env *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "pull [version]",
-		Short: "Download a published masked copy to this machine",
+		Short: "Download a published safe database copy to this machine",
 		Long: strings.TrimSpace(`
-Lets one machine read production and share the masked copy with the others. A
-machine that pulls never needs access to production. Set the shared store with
-database.golden.storage and storage_url in antifailure.yaml.
+Lets one machine read production and share the safe database copy with the
+others. A machine that pulls never needs access to production. Set the shared
+store with database.golden.storage and storage_url in antifailure.yaml.
 
 Without a version it takes the newest complete one. After the download it scans
 the data for personal data again on this machine. If the scan fails, the copy
-cannot be used.`),
+cannot be used.
+`),
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o, err := orchestrator(env, branch, false)
@@ -723,7 +727,7 @@ cannot be used.`),
 			env.Out.Printf("  Verified %d columns across %d tables, %d rows sampled.\n",
 				res.Report.Columns, res.Report.Tables, res.Report.RowsSampled)
 			printVerifyCoverage(env, res.Report)
-			env.Out.Println("  Bring an environment up from it with: af up")
+			env.Out.Println("  Start an app copy from it with: af up")
 			return nil
 		},
 	}
@@ -735,11 +739,12 @@ func newGoldenVerifyCommand(env *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "verify <version>",
-		Short: "Scan a masked copy for personal data again",
+		Short: "Scan a database copy for personal data again",
 		Long: strings.TrimSpace(`
-Makes a temporary database from the masked copy, scans it for personal data,
-then deletes the temporary database. Run it after you change your masking
-rules. Exits 7 when the scan finds personal data.`),
+Makes a temporary database from the database copy, scans it for personal
+data, then deletes the temporary database. Run it after you change the rules
+that replace personal details. Exits 7 when the scan finds personal data.
+`),
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o, err := orchestrator(env, branch, false)

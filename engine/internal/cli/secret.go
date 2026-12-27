@@ -37,15 +37,16 @@ func (e *Env) secretStore() *secrets.FileStore {
 func newSecretCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "secret",
-		Short: "Store secrets for your environments in an encrypted file",
+		Short: "Store secrets for your app copies in an encrypted file",
 		Long: strings.TrimSpace(`
 Stores values your services need, such as API keys, in an encrypted file under
 .antifailure. A run looks for a variable in your shell first, then in .env, then
 here. 'af init' adds .antifailure to .gitignore.
 
 Set AF_SECRET_PASSPHRASE before you use it. There is no default passphrase. The
-file is only as safe as the passphrase and your disk. It is meant for one
-machine and does not replace a secret manager for your team.`),
+file is only as safe as the passphrase and your disk. It is meant for one machine
+and does not replace a secret manager for your team.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()

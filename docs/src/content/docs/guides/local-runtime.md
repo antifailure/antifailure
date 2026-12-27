@@ -117,7 +117,7 @@ services:
 ## An emulator that never starts listening
 
 ```
-AF-RUN-049 The probe emulator started but did not accept connections at af-emu-probe:8080 within 3m0s, so the environment was removed.
+AF-RUN-049 The probe emulator started but did not accept connections at af-emu-probe:8080 within 3m0s, so the app copy was removed.
 ```
 
 An emulator is a third party container, and starting one is not the same thing
@@ -165,7 +165,7 @@ correct for your shell but not for the image's.
 
 ```
 AF-RUN-009 No free port was found in the range 46000-47999 to publish the
-environment on.
+app copy on.
 ```
 
 Usually environments that were never torn down. `af env list` shows them and
@@ -193,7 +193,7 @@ opens this environment.
 ## Networks
 
 ```
-AF-RUN-052 The environment's network could not be created, because Docker has
+AF-RUN-052 The app copy's network could not be created, because Docker has
 no free address range: Docker has handed out every address range it is allowed
 to. The daemon holds 30 networks, and 14 of them are Antifailure networks with
 no container attached
@@ -253,7 +253,7 @@ info` is where that number comes from.
 ```
 AF-RUN-010 Writing to /Users/you/.antifailure failed because the disk is full;
 the state directory is required.
-AF-RUN-020 Docker has no room left for the environment: no space left on device
+AF-RUN-020 Docker has no room left for the app copy: no space left on device
 ```
 
 `af golden gc` lists the goldens past the number you keep, and

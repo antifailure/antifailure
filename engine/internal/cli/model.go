@@ -126,12 +126,13 @@ func newModelCommand(e *Env) *cobra.Command {
 The agents use an AI model to decide what to do on a page. You bring your own
 key. It is stored on this machine, and calls go straight to the provider.
 
-Without a key, the agents follow fixed rules. Workflows still run in a real
-browser and still pass or fail. With a key, an agent can follow a workflow you
-wrote as a plain sentence.
+Without a key, the agents follow fixed rules. Tasks (workflows in antifailure.yaml)
+still run in a real browser and still pass or fail. With a key, an agent can
+follow a task you wrote as a plain sentence.
 
 If you use a control plane, store the key there with 'af provider'. It encrypts
-the key and limits what you spend on it each month.`),
+the key and limits what you spend on it each month.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
@@ -370,8 +371,9 @@ it fails, it tells you why: a revoked key, an empty balance, an unknown model, a
 rate limit, or a provider that is down or unreachable.
 
 Exits 5 when the provider is down, unreachable, too slow or limiting requests,
-and 4 for other failures. With no key stored it says so and exits 0. 'af model
-show' remembers a success until you change the key.`),
+and 4 for other failures. With no key stored it says so and exits 0.
+'af model show' remembers a success until you change the key.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := contextOf(cmd)

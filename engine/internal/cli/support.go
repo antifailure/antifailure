@@ -55,11 +55,12 @@ func newSupportBundleCommand(e *Env) *cobra.Command {
 		Short: "Write a zip of logs, settings and machine checks, with secrets removed",
 		Long: strings.TrimSpace(`
 Writes a zip to attach to a bug report. It holds your settings, the 'af doctor'
-result, the state of the environment, recent service logs and recent outside
-calls. Known secrets are removed first.
+result, the state of the app copy, recent service logs and recent outside calls.
+Known secrets are removed first.
 
 It lists every file it included, here and in contents.json inside the zip. Open
-the zip and read it before you send it.`),
+the zip and read it before you send it.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			r := redact.New()
@@ -176,7 +177,7 @@ the zip and read it before you send it.`),
 	// naming it after what it is beats matching a sibling's word for something
 	// else.
 	cmd.Flags().StringVar(&out, "archive", "", "Where to write the zip (default: af-support-<time>.zip in this directory)")
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to collect from (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to collect from (default: the current branch)")
 	return cmd
 }
 

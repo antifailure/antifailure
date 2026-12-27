@@ -34,18 +34,20 @@ func newMCPCommand(env *Env) *cobra.Command {
 		Use:   "mcp",
 		Short: "Let your coding agent test its own changes, over MCP",
 		Long: strings.TrimSpace(`
-Starts an MCP server for this repository on standard input and output. Your
-coding agent starts it. You do not run it yourself.
+Starts an MCP server for this repository on standard input and output. Your coding
+agent starts it. You do not run it yourself.
 
-The agent picks what to test. It cannot turn off masking, open the network,
-lower a limit or choose a database. Results use the same rules as 'af ci'.
+The agent picks what to test. It cannot turn off replacing personal details, open
+the network, lower a limit or choose a database. Results use the same rules as
+'af ci'.
 
 The server only works on the checkout it starts in. A call that names another
 project is refused. Progress, warnings and errors go to standard error.
 
-https://antifailure.dev/docs/reference/mcp shows how to set up each client.
-There is no hosted MCP URL. A browser client needs an authenticated Streamable
-HTTP bridge that you run yourself.`),
+https://antifailure.dev/docs/reference/mcp shows how to set up each client. There
+is no hosted MCP URL. A browser client needs an authenticated Streamable HTTP
+bridge that you run yourself.
+`),
 		Args: cobra.NoArgs,
 		// The protocol owns standard output, so cobra must not write a usage
 		// block onto it when something fails. Errors reach standard error

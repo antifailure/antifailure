@@ -501,14 +501,14 @@ func TestDescribeChaos_AFaultThatWasRefusedKeepsItsReason(t *testing.T) {
 	run := chaosRun()
 	run.Report.Faults = []report.ChaosFault{{
 		Name: "freeze the api", Kind: "pause", Target: "service api",
-		Error: "AF-CHS-001: A fault targets service api, which this environment does not have: " + hostileOrder,
+		Error: "AF-CHS-001: A fault targets service api, which this app copy does not have: " + hostileOrder,
 	}, {Name: "stop the queue", Error: hostileOrder + " AF-CHS-003: x"}}
 	doc := describeChaos(run, true, false)
 	require.False(t, doc.Faults[0].Injected)
 	// The code and the next step are what a caller can act on. The text after them
 	// is a container's or a command's.
 	require.Contains(t, doc.Faults[0].Error, "AF-CHS-001: A fault targets {target}")
-	require.Contains(t, doc.Faults[0].Error, "Next: Use a target the environment is running.")
+	require.Contains(t, doc.Faults[0].Error, "Next: Use a target the app copy is running.")
 	require.Contains(t, doc.Faults[1].Error, "has no error code", "a code inside somebody else's text is not ours")
 	rendered, err := json.Marshal(doc)
 	require.NoError(t, err)

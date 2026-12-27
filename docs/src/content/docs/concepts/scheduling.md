@@ -9,9 +9,9 @@ A busy repository asks for more environments than there is capacity for. The
 scheduler decides what runs now and what waits.
 
 ```
-AF-SCH-002 Your organization is at its limit of 10 environments at once. This
+AF-SCH-002 Your organization is at its limit of 10 app copies at once. This
 run is number 3 in the queue.
-  Next: It will start by itself. To start sooner, remove an environment you
+  Next: It will start by itself. To start sooner, remove an app copy you
         no longer need.
 ```
 

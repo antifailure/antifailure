@@ -7,8 +7,7 @@ const (
 	// Agents
 	// Antifailure's runner could not be started: {detail}
 	AFAGT001 Code = "AF-AGT-001"
-	// Workflow {workflow} failed: your app did not do what the workflow
-	// expected.
+	// Task {workflow} failed: your app did not do what the task expected.
 	AFAGT002 Code = "AF-AGT-002"
 	// Antifailure's runner returned no output that could be read: {detail}
 	AFAGT003 Code = "AF-AGT-003"
@@ -20,11 +19,11 @@ const (
 	AFAGT006 Code = "AF-AGT-006"
 	// Something that should have been checked was not: {detail}
 	AFAGT007 Code = "AF-AGT-007"
-	// Invariant {invariant} did not finish within {timeout}.
+	// Data rule {invariant} did not finish within {timeout}.
 	AFAGT010 Code = "AF-AGT-010"
-	// Invariant {invariant} is not read only.
+	// Data rule {invariant} is not read only.
 	AFAGT011 Code = "AF-AGT-011"
-	// Invariant {invariant} does not hold: {detail}
+	// Data rule {invariant} does not hold: {detail}
 	AFAGT012 Code = "AF-AGT-012"
 	// There is nothing to explore: {detail}
 	AFAGT020 Code = "AF-AGT-020"
@@ -35,7 +34,7 @@ const (
 	AFAGT022 Code = "AF-AGT-022"
 	// One of the options for this exploration is not valid: {detail}
 	AFAGT023 Code = "AF-AGT-023"
-	// Workflow {workflow} reached its limit before it finished: {detail}
+	// Task {workflow} reached its limit before it finished: {detail}
 	AFAGT024 Code = "AF-AGT-024"
 	// The browser for Antifailure's runner cannot start: {detail}
 	AFAGT025 Code = "AF-AGT-025"
@@ -74,7 +73,7 @@ const (
 	AFBLD014 Code = "AF-BLD-014"
 
 	// Fault injection and crash recovery
-	// A fault targets {target}, which this environment does not have:
+	// A fault targets {target}, which this app copy does not have:
 	// {detail}
 	AFCHS001 Code = "AF-CHS-001"
 	// The {kind} fault is not set up correctly: {detail}
@@ -109,9 +108,9 @@ const (
 	AFCP004 Code = "AF-CP-004"
 
 	// Control plane
-	// No token for the Antifailure control plane is configured.
+	// No token for the Antifailure control plane is set.
 	AFCPL001 Code = "AF-CPL-001"
-	// The Antifailure control plane has no environment called {env}.
+	// The Antifailure control plane has no app copy called {env}.
 	AFCPL002 Code = "AF-CPL-002"
 	// The Antifailure control plane could not be reached: {detail}
 	AFCPL003 Code = "AF-CPL-003"
@@ -126,7 +125,7 @@ const (
 	AFCPL007 Code = "AF-CPL-007"
 
 	// Database
-	// This build of Antifailure has no database provider called
+	// This version of Antifailure has no database provider called
 	// {provider}.
 	AFDB001 Code = "AF-DB-001"
 	// The source database at {host} could not be reached.
@@ -134,15 +133,15 @@ const (
 	// The source database is Postgres {found}, but this provider supports
 	// {supported}.
 	AFDB003 Code = "AF-DB-003"
-	// The masked copy {version} no longer exists.
+	// The safe database copy {version} no longer exists.
 	AFDB004 Code = "AF-DB-004"
-	// The masked copy {version} cannot be deleted, because {count}
-	// environments still use it.
+	// The safe database copy {version} cannot be deleted, because {count}
+	// app copies still use it.
 	AFDB005 Code = "AF-DB-005"
-	// The provider's concurrent branch limit ({limit}) is reached.
+	// The provider's branch limit ({limit}) is reached.
 	AFDB006 Code = "AF-DB-006"
 	// The source database uses the extension {extension}, but the Postgres
-	// image for the masked copy does not include it.
+	// image for the safe database copy does not include it.
 	AFDB007 Code = "AF-DB-007"
 	// The database provider {provider} at {endpoint} rejected your
 	// credential.
@@ -155,18 +154,18 @@ const (
 	// The related rows chosen by your subset settings could not be copied:
 	// {detail}
 	AFDB011 Code = "AF-DB-011"
-	// No masked copy here was made for this project. {count} were made for
-	// something else.
+	// No safe database copy here was made for this project. {count} were
+	// made for something else.
 	AFDB012 Code = "AF-DB-012"
 	// The database seed command failed: {detail}
 	AFDB013 Code = "AF-DB-013"
-	// The environment {env} has no database yet.
+	// The app copy {env} has no database yet.
 	AFDB014 Code = "AF-DB-014"
-	// The published masked copy {version} in {store} belongs to a
+	// The published safe database copy {version} in {store} belongs to a
 	// different project.
 	AFDB015 Code = "AF-DB-015"
 	// database.source_url_env names {variable}, but no configured source
-	// has a value for it.
+	// has its value.
 	AFDB016 Code = "AF-DB-016"
 	// The role in the connection string cannot read the whole source
 	// database: {detail}
@@ -177,7 +176,7 @@ const (
 	// {program} stopped while copying the source database: {detail}
 	AFDB019 Code = "AF-DB-019"
 	// Test users cannot be created, because {provider} only creates users
-	// through its own API and no sandbox tenant is configured.
+	// through its own API and no sandbox tenant is set.
 	AFDB020 Code = "AF-DB-020"
 	// {provider} rejected the admin token used to create test users.
 	AFDB021 Code = "AF-DB-021"
@@ -212,8 +211,9 @@ const (
 	// The role {role} on {host} is not allowed to create databases, and
 	// {vendor} does not let you grant it.
 	AFDB037 Code = "AF-DB-037"
-	// The image {image} cannot hold a masked copy, because it declares
-	// {volume} as a volume and the data directory {datadir} is inside it.
+	// The image {image} cannot hold a safe database copy, because it
+	// declares {volume} as a volume and the data folder {datadir} is
+	// inside it.
 	AFDB038 Code = "AF-DB-038"
 	// The image {image} runs Postgres {found}, but database.version is
 	// {declared}.
@@ -221,8 +221,8 @@ const (
 	// The extension {extension} from database.extensions could not be
 	// created in the image {image}.
 	AFDB040 Code = "AF-DB-040"
-	// The masked copy is empty: the check found 0 tables. Its data should
-	// come from {origin}.
+	// The database copy is empty: the check found 0 tables. Its data
+	// should come from {origin}.
 	AFDB041 Code = "AF-DB-041"
 	// database.data_filesystem.size_bytes asks for {declared} bytes, but
 	// Docker has {memory} bytes of memory.
@@ -231,11 +231,11 @@ const (
 	// database.data_filesystem.size_bytes: it has {used} bytes of data and
 	// the limit is {declared} bytes.
 	AFDB043 Code = "AF-DB-043"
-	// The database build {image} could not open the data in the masked
-	// copy {version}. The server said: {said}
+	// The database build {image} could not open the data in the safe
+	// database copy {version}. The server said: {said}
 	AFDB044 Code = "AF-DB-044"
-	// The environment {env} already runs its database on {running}, but
-	// this run asked for {asked}.
+	// The app copy {env} already runs its database on {running}, but this
+	// run asked for {asked}.
 	AFDB045 Code = "AF-DB-045"
 	// The MySQL server at {host} did not complete a verified TLS
 	// connection, which is required for a source on another machine:
@@ -252,23 +252,23 @@ const (
 	// A request to {action} a Supabase branch had no branch id, so it was
 	// not sent.
 	AFDB049 Code = "AF-DB-049"
-	// The environment was removed, because its Supabase branch could not
-	// be disconnected from your project's mail provider ({reason}).
+	// The app copy was removed, because its Supabase branch could not be
+	// disconnected from your project's mail provider ({reason}).
 	// Antifailure sent no mail.
 	AFDB050 Code = "AF-DB-050"
-	// This environment's database is in use by another checkout
-	// ({checkout}). Its lease expires at {expiry}.
+	// This app copy's database is in use by another checkout ({checkout}).
+	// Its lease expires at {expiry}.
 	AFDB051 Code = "AF-DB-051"
 
 	// Detection
-	// No application could be detected in {path}.
+	// No application could be found in {path}.
 	AFDET001 Code = "AF-DET-001"
 	// Detection stopped after {budget} with partial results.
 	AFDET002 Code = "AF-DET-002"
 	// af init could not work out {question}, and there is no default.
 	AFDET004 Code = "AF-DET-004"
-	// The antifailure.yaml that af init generated is not valid, so nothing
-	// was written to {path}: {detail}
+	// The antifailure.yaml that af init made is not valid, so nothing was
+	// written to {path}: {detail}
 	AFDET005 Code = "AF-DET-005"
 	// --answer {id}=... does not match any question about this repository.
 	AFDET006 Code = "AF-DET-006"
@@ -286,7 +286,7 @@ const (
 
 	// Dynamic security checks
 	// The security check {rule} found a vulnerability in your app and
-	// proved it in the test environment: {detail}
+	// proved it in the app copy: {detail}
 	AFDSC001 Code = "AF-DSC-001"
 	// The security check {rule} does not allow this change: {detail}
 	AFDSC002 Code = "AF-DSC-002"
@@ -302,10 +302,10 @@ const (
 	AFEE003 Code = "AF-EE-003"
 	// All {seats} seats on your license are in use.
 	AFEE004 Code = "AF-EE-004"
-	// Your organization's policy {policy} does not allow this environment:
+	// Your organization's policy {policy} does not allow this app copy:
 	// {detail}
 	AFEE010 Code = "AF-EE-010"
-	// antifailure.yaml lists {count} places to run environments, and your
+	// antifailure.yaml lists {count} places to run app copies, and your
 	// license does not include {feature}.
 	AFEE011 Code = "AF-EE-011"
 	// The provider {provider} needs a license with the {feature} feature:
@@ -320,7 +320,7 @@ const (
 	AFEXT002 Code = "AF-EXT-002"
 
 	// Fidelity
-	// The environment does not match production on {dimension}, which
+	// The app copy does not match production on {dimension}, which
 	// antifailure.yaml requires: {detail}
 	AFFID001 Code = "AF-FID-001"
 	// antifailure.yaml requires {dimension} to match production, but it
@@ -359,7 +359,7 @@ const (
 	AFLOD012 Code = "AF-LOD-012"
 	// The scenario at {path} could not be read: {detail}
 	AFLOD013 Code = "AF-LOD-013"
-	// {count} scenario assertions failed.
+	// {count} scenario checks failed.
 	AFLOD014 Code = "AF-LOD-014"
 	// The scenario {scenario} checked nothing: {detail}
 	AFLOD015 Code = "AF-LOD-015"
@@ -386,12 +386,12 @@ const (
 	AFLOD024 Code = "AF-LOD-024"
 
 	// Manifest
-	// No antifailure.yaml was found in {path} or any parent directory.
+	// No antifailure.yaml was found in {path} or any parent folder.
 	AFMAN001 Code = "AF-MAN-001"
 	// The antifailure.yaml at {path} is not valid: {detail}
 	AFMAN002 Code = "AF-MAN-002"
 	// The antifailure.yaml at {path} uses schema version {found}, which
-	// this build of Antifailure does not understand.
+	// this version of Antifailure does not understand.
 	AFMAN003 Code = "AF-MAN-003"
 	// The antifailure.yaml at {path} is larger than the {limit} limit.
 	AFMAN005 Code = "AF-MAN-005"
@@ -402,10 +402,10 @@ const (
 	AFMAN007 Code = "AF-MAN-007"
 
 	// Masking and verification
-	// The masked copy {version} has no valid report that it passed the
-	// scan for personal data, so no environment can use it.
+	// The database copy {version} has no valid report that it passed the
+	// scan for personal data, so no app copy can use it.
 	AFMSK001 Code = "AF-MSK-001"
-	// The scan of the masked copy found data matching {detector} in
+	// The scan of the database copy found data matching {detector} in
 	// {table}.{column}.
 	AFMSK002 Code = "AF-MSK-002"
 	// The masking rule for {table}.{column} names a column that does not
@@ -423,8 +423,8 @@ const (
 	AFMSK008 Code = "AF-MSK-008"
 	// Masking could not run: {detail}
 	AFMSK010 Code = "AF-MSK-010"
-	// The scan could not read {table}.{column}, so the masked copy cannot
-	// be used: {detail}
+	// The scan could not read {table}.{column}, so the database copy
+	// cannot be used: {detail}
 	AFMSK011 Code = "AF-MSK-011"
 	// A masking file already exists at {path}, and 'af mask init' would
 	// overwrite its rules.
@@ -457,13 +457,13 @@ const (
 	AFNET011 Code = "AF-NET-011"
 	// The webhook could not be delivered to {service}: {detail}
 	AFNET012 Code = "AF-NET-012"
-	// The environment tried to reach {hosts}, which antifailure.yaml does
-	// not mention.
+	// The app copy tried to reach {hosts}, which antifailure.yaml does not
+	// mention.
 	AFNET013 Code = "AF-NET-013"
-	// {host} rejected the environment's certificate. The client probably
+	// {host} rejected the app copy's certificate. The client probably
 	// accepts only its own certificate (certificate pinning).
 	AFNET020 Code = "AF-NET-020"
-	// {host} resolves only to IPv6 and the environment has IPv6 disabled.
+	// {host} resolves only to IPv6 and the app copy has IPv6 disabled.
 	AFNET021 Code = "AF-NET-021"
 	// The AI model did not return a usable response for {method} {path}.
 	AFNET030 Code = "AF-NET-030"
@@ -481,25 +481,25 @@ const (
 	// The version to compare against, {commit}, could not be checked out:
 	// {detail}
 	AFORC005 Code = "AF-ORC-005"
-	// The {side} environment has no web service to send requests to.
+	// The {side} app copy has no web service to send requests to.
 	AFORC006 Code = "AF-ORC-006"
-	// The environment for the version to compare against did not start:
+	// The app copy for the version to compare against did not start:
 	// {detail}
 	AFORC007 Code = "AF-ORC-007"
 	// The {side} database could not be read for the comparison: {detail}
 	AFORC008 Code = "AF-ORC-008"
-	// The masked copy {version} that this comparison needs is gone or no
+	// The database copy {version} that this comparison needs is gone or no
 	// longer verified.
 	AFORC009 Code = "AF-ORC-009"
 	// Your change behaves differently from the last version: {detail}
 	AFORC010 Code = "AF-ORC-010"
 
 	// Agent incident replay
-	// The evidence for this replay could not be prepared: {detail}
+	// The replay could not get its evidence ready: {detail}
 	AFRPL001 Code = "AF-RPL-001"
 	// The replay has no clear result: {detail}
 	AFRPL002 Code = "AF-RPL-002"
-	// Your changed agent did not produce the outcome the saved scenario
+	// Your changed agent did not produce the result the saved test
 	// expects.
 	AFRPL003 Code = "AF-RPL-003"
 
@@ -515,31 +515,31 @@ const (
 	AFRUN004 Code = "AF-RUN-004"
 	// Service {service} exited with code {code} during startup.
 	AFRUN005 Code = "AF-RUN-005"
-	// No free port was found in the range {range} to publish the
-	// environment on.
+	// No free port was found in the range {range} to publish the app copy
+	// on.
 	AFRUN009 Code = "AF-RUN-009"
 	// Writing to {path} failed because the disk is full; {needed} is
 	// required.
 	AFRUN010 Code = "AF-RUN-010"
 	// The cleanup log at {path} was damaged. Antifailure moved it to
-	// {backup} and started an empty one, which does not know about
-	// environments that are already running.
+	// {backup} and started an empty one, which does not know about app
+	// copies that are already running.
 	AFRUN011 Code = "AF-RUN-011"
-	// Docker has no room left for the environment: {detail}
+	// Docker has no room left for the app copy: {detail}
 	AFRUN020 Code = "AF-RUN-020"
-	// The environment was not completely removed. Resources left: {count}.
+	// The app copy was not completely removed. Resources left: {count}.
 	AFRUN030 Code = "AF-RUN-030"
-	// The environment could not be started: {detail}
+	// The app copy could not be started: {detail}
 	AFRUN040 Code = "AF-RUN-040"
 	// The services depend on each other in a cycle: {cycle}
 	AFRUN041 Code = "AF-RUN-041"
 	// Service {service} depends on {missing}, but antifailure.yaml has no
 	// service with that name.
 	AFRUN042 Code = "AF-RUN-042"
-	// This Kubernetes cluster could not be shown to block the
-	// environment's network traffic: {detail}
+	// This Kubernetes cluster could not be shown to block the app copy's
+	// network traffic: {detail}
 	AFRUN043 Code = "AF-RUN-043"
-	// The runtime this environment uses does not support that: {detail}
+	// The runtime this app copy uses does not support that: {detail}
 	AFRUN044 Code = "AF-RUN-044"
 	// Antifailure did not create the {kind} {name}, so it was left alone.
 	AFRUN045 Code = "AF-RUN-045"
@@ -552,7 +552,7 @@ const (
 	// {detail}
 	AFRUN048 Code = "AF-RUN-048"
 	// The {emulator} emulator started but did not accept connections at
-	// {address} within {timeout}, so the environment was removed: {detail}
+	// {address} within {timeout}, so the app copy was removed: {detail}
 	AFRUN049 Code = "AF-RUN-049"
 	// antifailure.yaml has no service called {service}. Its services are
 	// {declared}.
@@ -560,8 +560,8 @@ const (
 	// {service} is {what}, not a service, so 'af logs' has no output to
 	// show for it.
 	AFRUN051 Code = "AF-RUN-051"
-	// The environment's network could not be created, because Docker has
-	// no free address range: {detail}
+	// The app copy's network could not be created, because Docker has no
+	// free address range: {detail}
 	AFRUN052 Code = "AF-RUN-052"
 	// antifailure.yaml has no scheduled route called {service}. Its
 	// scheduled routes are {declared}.
@@ -573,13 +573,12 @@ const (
 	AFRUN055 Code = "AF-RUN-055"
 
 	// Scheduling
-	// No place to run this environment meets the requirement
-	// {requirement}.
+	// No place to run this app copy meets the requirement {requirement}.
 	AFSCH001 Code = "AF-SCH-001"
-	// Your organization is at its limit of {limit} environments at once.
+	// Your organization is at its limit of {limit} app copies at once.
 	// This run is number {position} in the queue.
 	AFSCH002 Code = "AF-SCH-002"
-	// None of the places in runtime.targets could run this environment:
+	// None of the places in runtime.targets could run this app copy:
 	// {detail}
 	AFSCH003 Code = "AF-SCH-003"
 
@@ -600,11 +599,11 @@ const (
 	// The credential stored in {location} is not in a format Antifailure
 	// can read: {detail}
 	AFSEC006 Code = "AF-SEC-006"
-	// The sandbox credential {name} would need more than one value,
-	// because {services} declare it with a scope or from different places.
-	// An environment can hold only one value per credential.
+	// The sandbox credential {name} needs more than one value, because
+	// {services} declare it with a scope or from different places. An app
+	// copy can hold only one value per credential.
 	AFSEC007 Code = "AF-SEC-007"
-	// The environment certificate could not be created: {detail}
+	// The certificate for the app copy could not be made: {detail}
 	AFSEC010 Code = "AF-SEC-010"
 
 	// Workloads
@@ -616,8 +615,8 @@ const (
 	AFWLD003 Code = "AF-WLD-003"
 	// The {kind} workload type must name what it runs: {detail}
 	AFWLD004 Code = "AF-WLD-004"
-	// The exploration {exploration} cannot be turned into a workflow:
-	// {detail}
+	// The exploration {exploration} cannot be turned into a task
+	// (workflows in antifailure.yaml): {detail}
 	AFWLD010 Code = "AF-WLD-010"
 	// These two workload results cannot be compared: {detail}
 	AFWLD011 Code = "AF-WLD-011"
@@ -643,8 +642,8 @@ var catalog = map[Code]Entry{
 	AFAGT002: {
 		Code:      AFAGT002,
 		Area:      "AGT",
-		Message:   "Workflow {workflow} failed: your app did not do what the workflow expected.",
-		NextStep:  "Read the workflow's steps and trace to see what the page showed. Then fix the app, or correct what the workflow expects.",
+		Message:   "Task {workflow} failed: your app did not do what the task expected.",
+		NextStep:  "Read the task's steps and trace to see what the page showed. Then fix the app, or correct what the task expects.",
 		Docs:      "guides/workflows",
 		Retryable: false,
 		ExitCode:  ExitTestFailure,
@@ -689,7 +688,7 @@ var catalog = map[Code]Entry{
 		Code:      AFAGT007,
 		Area:      "AGT",
 		Message:   "Something that should have been checked was not: {detail}",
-		NextStep:  "The rows above say what stopped each workflow, invariant or check. Fix those, then run again. To accept this, set 'policy.workflows_unverified: warn' if the project has no workflows yet, or 'policy.unevaluated: warn' for invariants and checks.",
+		NextStep:  "The rows above say what stopped each task, data rule (invariants in antifailure.yaml) or check. Fix those, then run again. To accept this, set 'policy.workflows_unverified: warn' if the project has no tasks yet, or 'policy.unevaluated: warn' for data rules and checks.",
 		Docs:      "concepts/verdicts",
 		Retryable: false,
 		ExitCode:  ExitInterruptedClean,
@@ -697,8 +696,8 @@ var catalog = map[Code]Entry{
 	AFAGT010: {
 		Code:      AFAGT010,
 		Area:      "AGT",
-		Message:   "Invariant {invariant} did not finish within {timeout}.",
-		NextStep:  "Make the invariant cheaper; it runs after every workflow and must be a quick read.",
+		Message:   "Data rule {invariant} did not finish within {timeout}.",
+		NextStep:  "Make the data rule cheaper; it is under invariants in antifailure.yaml, runs after every task and must be a quick read.",
 		Docs:      "guides/invariants",
 		Retryable: false,
 		ExitCode:  ExitTestFailure,
@@ -706,8 +705,8 @@ var catalog = map[Code]Entry{
 	AFAGT011: {
 		Code:      AFAGT011,
 		Area:      "AGT",
-		Message:   "Invariant {invariant} is not read only.",
-		NextStep:  "Rewrite it as a single SELECT; invariants run inside a read only transaction.",
+		Message:   "Data rule {invariant} is not read only.",
+		NextStep:  "Look under invariants in antifailure.yaml for the rule. Rewrite it as a single SELECT; data rules run inside a read only transaction.",
 		Docs:      "guides/invariants",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -715,8 +714,8 @@ var catalog = map[Code]Entry{
 	AFAGT012: {
 		Code:      AFAGT012,
 		Area:      "AGT",
-		Message:   "Invariant {invariant} does not hold: {detail}",
-		NextStep:  "Run the statement against the environment's database to see every row that breaks the rule.",
+		Message:   "Data rule {invariant} does not hold: {detail}",
+		NextStep:  "Look under invariants in antifailure.yaml for the rule. Run the statement against the app copy's database to see every row that breaks the data rule.",
 		Docs:      "guides/invariants",
 		Retryable: false,
 		ExitCode:  ExitTestFailure,
@@ -760,8 +759,8 @@ var catalog = map[Code]Entry{
 	AFAGT024: {
 		Code:      AFAGT024,
 		Area:      "AGT",
-		Message:   "Workflow {workflow} reached its limit before it finished: {detail}",
-		NextStep:  "If the flow really is that long, raise budget.steps or budget.duration for {workflow}. Otherwise read its trace to see where it waited or repeated itself. This counts as blocked. It is not a pass, and it does not mean your change failed.",
+		Message:   "Task {workflow} reached its limit before it finished: {detail}",
+		NextStep:  "If the task really is that long, raise budget.steps or budget.duration for {workflow}. Otherwise read its trace to see where it waited or repeated itself. This counts as blocked. It is not a pass, and it does not mean your change failed.",
 		Docs:      "guides/workflows",
 		Retryable: false,
 		ExitCode:  ExitInterruptedClean,
@@ -788,7 +787,7 @@ var catalog = map[Code]Entry{
 		Code:      AFBLD001,
 		Area:      "BLD",
 		Message:   "The build for service {service} failed after {duration}.",
-		NextStep:  "Read the build log above; the first error line names the step that failed.",
+		NextStep:  "Read the build log above. The first error line names the step that failed.",
 		Docs:      "guides/build",
 		Retryable: false,
 		ExitCode:  ExitFailure,
@@ -806,7 +805,7 @@ var catalog = map[Code]Entry{
 		Code:      AFBLD003,
 		Area:      "BLD",
 		Message:   "The build context for {service} is {size}, above the {limit} limit.",
-		NextStep:  "Add large directories to .dockerignore; the build does not need them.",
+		NextStep:  "Add large folders to .dockerignore; the build does not need them.",
 		Docs:      "guides/build",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -815,7 +814,7 @@ var catalog = map[Code]Entry{
 		Code:      AFBLD004,
 		Area:      "BLD",
 		Message:   "The build context for {service} has more than {count} files. The limit was reached at {path}.",
-		NextStep:  "Add generated directories to .dockerignore.",
+		NextStep:  "Add generated folders to .dockerignore.",
 		Docs:      "guides/build",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -824,7 +823,7 @@ var catalog = map[Code]Entry{
 		Code:      AFBLD005,
 		Area:      "BLD",
 		Message:   "The build for service {service} failed after {duration}. It used {dockerfile} with the repository root as the build context.",
-		NextStep:  "If the Dockerfile expects to be built from its own directory, as with 'docker build {dir}', set build.context to {dir} for this service. Otherwise read the build log above. The first error line names the step that failed.",
+		NextStep:  "If the Dockerfile expects to be built from its own folder, as with 'docker build {dir}', set build.context to {dir} for this service. Otherwise read the build log above. The first error line names the step that failed.",
 		Docs:      "reference/manifest",
 		Retryable: false,
 		ExitCode:  ExitFailure,
@@ -869,7 +868,7 @@ var catalog = map[Code]Entry{
 		Code:      AFBLD012,
 		Area:      "BLD",
 		Message:   "The Dockerfile {dockerfile} for {service} is outside the build context {context}.",
-		NextStep:  "Set build.context to a directory that contains the Dockerfile, or move the Dockerfile inside the current one.",
+		NextStep:  "Set build.context to a folder that contains the Dockerfile, or move the Dockerfile inside the current one.",
 		Docs:      "guides/build",
 		Retryable: false,
 		ExitCode:  ExitAuth,
@@ -878,7 +877,7 @@ var catalog = map[Code]Entry{
 		Code:      AFBLD013,
 		Area:      "BLD",
 		Message:   "The migrate command for service {service} runs {binary}, but {image} does not contain it.",
-		NextStep:  "Add a Dockerfile for {service} that installs {binary}, or set build.image to an image that has it. You can also remove migrate and take the tables from the masked copy. In that case, run af golden refresh to bring in newer migrations.",
+		NextStep:  "Add a Dockerfile for {service} that installs {binary}, or set build.image to an image that has it. You can also remove migrate and take the tables from the safe database copy. In that case, run 'af golden refresh' to bring in newer migrations.",
 		Docs:      "guides/build",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -895,8 +894,8 @@ var catalog = map[Code]Entry{
 	AFCHS001: {
 		Code:      AFCHS001,
 		Area:      "CHS",
-		Message:   "A fault targets {target}, which this environment does not have: {detail}",
-		NextStep:  "Use a target the environment is running. 'af status' lists them, and 'af chaos list' lists the ones a fault can reach.",
+		Message:   "A fault targets {target}, which this app copy does not have: {detail}",
+		NextStep:  "Use a target the app copy is running. 'af status' lists them, and 'af chaos list' lists the ones a fault can reach.",
 		Docs:      "guides/chaos",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -923,7 +922,7 @@ var catalog = map[Code]Entry{
 		Code:      AFCHS004,
 		Area:      "CHS",
 		Message:   "The fault {fault} had no effect on {target}: {detail}",
-		NextStep:  "Fix the fault, or the environment it targets, then run again. Recovery was not tested.",
+		NextStep:  "Fix the fault, or the app copy it targets, then run again. Recovery was not tested.",
 		Docs:      "guides/chaos",
 		Retryable: false,
 		ExitCode:  ExitVerification,
@@ -932,7 +931,7 @@ var catalog = map[Code]Entry{
 		Code:      AFCHS005,
 		Area:      "CHS",
 		Message:   "The fault {fault} was refused, because it would affect more than {target}: {detail}",
-		NextStep:  "Limit the fault to this environment. For disk_fill, set database.data_filesystem.size_bytes to a size that holds the database with room left to fill. The fault then fills that space and leaves your machine's disk alone. If the message says the fault is over a limit, make the fault smaller.",
+		NextStep:  "Limit the fault to this app copy. For disk_fill, set database.data_filesystem.size_bytes to a size that holds the database with room left to fill. The fault then fills that space and leaves your machine's disk alone. If the message says the fault is over a limit, make the fault smaller.",
 		Docs:      "guides/chaos",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -959,7 +958,7 @@ var catalog = map[Code]Entry{
 		Code:      AFCHS008,
 		Area:      "CHS",
 		Message:   "The database lost data after {fault}, although it had confirmed the data was saved: {detail}",
-		NextStep:  "Open the finding to see how many commits are missing. The cause is in the database or its configuration.",
+		NextStep:  "Open the finding to see how many commits are missing. The cause is in the database or its settings.",
 		Docs:      "guides/chaos",
 		Retryable: false,
 		ExitCode:  ExitVerification,
@@ -977,7 +976,7 @@ var catalog = map[Code]Entry{
 		Code:      AFCP001,
 		Area:      "CP",
 		Message:   "The Antifailure control plane at {url} could not be reached.",
-		NextStep:  "To work without it, run af logout or unset AF_CONTROL_PLANE_URL. Antifailure still runs locally.",
+		NextStep:  "To work without it, run 'af logout' or unset AF_CONTROL_PLANE_URL. Antifailure still runs locally.",
 		Docs:      "self-hosting/control-plane",
 		Retryable: true,
 		ExitCode:  ExitProvider,
@@ -1012,7 +1011,7 @@ var catalog = map[Code]Entry{
 	AFCPL001: {
 		Code:      AFCPL001,
 		Area:      "CPL",
-		Message:   "No token for the Antifailure control plane is configured.",
+		Message:   "No token for the Antifailure control plane is set.",
 		NextStep:  "Run 'af login' then 'af token create ci', and set AF_CONTROL_PLANE_TOKEN to what it prints. Everything except this command works without one.",
 		Docs:      "self-hosting/control-plane",
 		Retryable: false,
@@ -1021,7 +1020,7 @@ var catalog = map[Code]Entry{
 	AFCPL002: {
 		Code:      AFCPL002,
 		Area:      "CPL",
-		Message:   "The Antifailure control plane has no environment called {env}.",
+		Message:   "The Antifailure control plane has no app copy called {env}.",
 		NextStep:  "Check the name with 'af env list'. If it is right, check that the machine that created it was sending events to this control plane.",
 		Docs:      "self-hosting/control-plane",
 		Retryable: false,
@@ -1031,7 +1030,7 @@ var catalog = map[Code]Entry{
 		Code:      AFCPL003,
 		Area:      "CPL",
 		Message:   "The Antifailure control plane could not be reached: {detail}",
-		NextStep:  "Check AF_CONTROL_PLANE_URL and your network. Environments keep working. Events are held and sent when the control plane returns.",
+		NextStep:  "Check AF_CONTROL_PLANE_URL and your network. App copies keep working. Events are held and sent when the control plane returns.",
 		Docs:      "self-hosting/control-plane",
 		Retryable: true,
 		ExitCode:  ExitProvider,
@@ -1075,7 +1074,7 @@ var catalog = map[Code]Entry{
 	AFDB001: {
 		Code:      AFDB001,
 		Area:      "DB",
-		Message:   "This build of Antifailure has no database provider called {provider}.",
+		Message:   "This version of Antifailure has no database provider called {provider}.",
 		NextStep:  "Set database.provider to one of: {available}.",
 		Docs:      "providers/databases",
 		Retryable: false,
@@ -1085,7 +1084,7 @@ var catalog = map[Code]Entry{
 		Code:      AFDB002,
 		Area:      "DB",
 		Message:   "The source database at {host} could not be reached.",
-		NextStep:  "Check that the host is reachable from this machine and that the connection string names the right port.",
+		NextStep:  "Check that this machine can reach the host and that the connection string names the right port.",
 		Docs:      "providers/databases",
 		Retryable: true,
 		ExitCode:  ExitProvider,
@@ -1102,8 +1101,8 @@ var catalog = map[Code]Entry{
 	AFDB004: {
 		Code:      AFDB004,
 		Area:      "DB",
-		Message:   "The masked copy {version} no longer exists.",
-		NextStep:  "Run 'af golden list' to see the masked copies you have, or 'af golden refresh' to make one. 'af up' picks a version for you.",
+		Message:   "The safe database copy {version} no longer exists.",
+		NextStep:  "Run 'af golden list' to see the safe database copies you have, or 'af golden refresh' to make one. 'af up' picks a version for you.",
 		Docs:      "concepts/goldens",
 		Retryable: false,
 		ExitCode:  ExitProvider,
@@ -1111,8 +1110,8 @@ var catalog = map[Code]Entry{
 	AFDB005: {
 		Code:      AFDB005,
 		Area:      "DB",
-		Message:   "The masked copy {version} cannot be deleted, because {count} environments still use it.",
-		NextStep:  "Run 'af down' on those environments first, or keep this version.",
+		Message:   "The safe database copy {version} cannot be deleted, because {count} app copies still use it.",
+		NextStep:  "Run 'af down' on those app copies first, or keep this version.",
 		Docs:      "concepts/goldens",
 		Retryable: false,
 		ExitCode:  ExitPolicyDenied,
@@ -1120,8 +1119,8 @@ var catalog = map[Code]Entry{
 	AFDB006: {
 		Code:      AFDB006,
 		Area:      "DB",
-		Message:   "The provider's concurrent branch limit ({limit}) is reached.",
-		NextStep:  "Run 'af down' on unused environments or raise the limit in the provider settings.",
+		Message:   "The provider's branch limit ({limit}) is reached.",
+		NextStep:  "Run 'af down' on unused app copies or raise the limit in the provider settings.",
 		Docs:      "providers/limits",
 		Retryable: false,
 		ExitCode:  ExitProvider,
@@ -1129,7 +1128,7 @@ var catalog = map[Code]Entry{
 	AFDB007: {
 		Code:      AFDB007,
 		Area:      "DB",
-		Message:   "The source database uses the extension {extension}, but the Postgres image for the masked copy does not include it.",
+		Message:   "The source database uses the extension {extension}, but the Postgres image for the safe database copy does not include it.",
 		NextStep:  "Set database.image to an image that includes {extension}, such as pgvector/pgvector:pg17 or postgis/postgis:17-3.5, and add {extension} to database.extensions. If the extension loads when the server starts, such as timescaledb, citus or pg_cron, also add it to database.preload_libraries. You can also use a hosted provider whose Postgres already has {extension}.",
 		Docs:      "concepts/goldens",
 		Retryable: false,
@@ -1148,7 +1147,7 @@ var catalog = map[Code]Entry{
 		Code:      AFDB009,
 		Area:      "DB",
 		Message:   "The Database Lab Engine at {endpoint} has no snapshot to copy from: {detail}",
-		NextStep:  "Wait for the engine to finish retrieving its data, then refresh again. GET /instance/retrieval shows its progress.",
+		NextStep:  "Wait for the engine to finish getting its data, then refresh again. GET /instance/retrieval shows its progress.",
 		Docs:      "providers/dblab",
 		Retryable: true,
 		ExitCode:  ExitProvider,
@@ -1157,7 +1156,7 @@ var catalog = map[Code]Entry{
 		Code:      AFDB010,
 		Area:      "DB",
 		Message:   "The storage pool has {available} free, but this needs {needed}.",
-		NextStep:  "Run 'af golden gc' to list masked copies that nothing uses, then 'af golden gc --yes' to delete them. You can also grow the pool.",
+		NextStep:  "Run 'af golden gc' to list safe database copies that nothing uses, then 'af golden gc --yes' to delete them. You can also grow the pool.",
 		Docs:      "concepts/goldens",
 		Retryable: false,
 		ExitCode:  ExitProvider,
@@ -1166,7 +1165,7 @@ var catalog = map[Code]Entry{
 		Code:      AFDB011,
 		Area:      "DB",
 		Message:   "The related rows chosen by your subset settings could not be copied: {detail}",
-		NextStep:  "Run 'af explain' to see the subset settings in use. Check that the seed table and the columns in its predicate exist in this database.",
+		NextStep:  "Run 'af explain' to see the subset settings in use. Check that the seed table and the columns in its condition exist in this database.",
 		Docs:      "concepts/subsetting",
 		Retryable: false,
 		ExitCode:  ExitAuth,
@@ -1174,8 +1173,8 @@ var catalog = map[Code]Entry{
 	AFDB012: {
 		Code:      AFDB012,
 		Area:      "DB",
-		Message:   "No masked copy here was made for this project. {count} were made for something else.",
-		NextStep:  "Run 'af golden refresh' to make one from the source in antifailure.yaml. A masked copy only matches if the project, source database, masking rules, subset and Postgres version are all the same.",
+		Message:   "No safe database copy here was made for this project. {count} were made for something else.",
+		NextStep:  "Run 'af golden refresh' to make one from the source in antifailure.yaml. A safe database copy only matches if the project, source database, masking rules, subset and Postgres version are all the same.",
 		Docs:      "concepts/goldens",
 		Retryable: false,
 		ExitCode:  ExitProvider,
@@ -1192,7 +1191,7 @@ var catalog = map[Code]Entry{
 	AFDB014: {
 		Code:      AFDB014,
 		Area:      "DB",
-		Message:   "The environment {env} has no database yet.",
+		Message:   "The app copy {env} has no database yet.",
 		NextStep:  "Run 'af up' to create one.",
 		Docs:      "concepts/goldens",
 		Retryable: false,
@@ -1201,7 +1200,7 @@ var catalog = map[Code]Entry{
 	AFDB015: {
 		Code:      AFDB015,
 		Area:      "DB",
-		Message:   "The published masked copy {version} in {store} belongs to a different project.",
+		Message:   "The published safe database copy {version} in {store} belongs to a different project.",
 		NextStep:  "Run 'af golden pull <version>' with a version this project published. Or run 'af golden refresh' on a machine that can reach the source database.",
 		Docs:      "concepts/goldens",
 		Retryable: false,
@@ -1210,7 +1209,7 @@ var catalog = map[Code]Entry{
 	AFDB016: {
 		Code:      AFDB016,
 		Area:      "DB",
-		Message:   "database.source_url_env names {variable}, but no configured source has a value for it.",
+		Message:   "database.source_url_env names {variable}, but no configured source has its value.",
 		NextStep:  "Set {variable} to a read only connection string for the database to copy. Export it in this shell, add it to .env, or run 'af secret set {variable}'. To work without a production database, remove database.source_url_env and set database.seed.",
 		Docs:      "concepts/goldens",
 		Retryable: false,
@@ -1238,7 +1237,7 @@ var catalog = map[Code]Entry{
 		Code:      AFDB019,
 		Area:      "DB",
 		Message:   "{program} stopped while copying the source database: {detail}",
-		NextStep:  "Run this command again with -v, or run {program} yourself with the same connection string, to see the full output. Your source database was only read, so nothing in it changed.",
+		NextStep:  "Run 'af golden refresh -v', or run {program} yourself with the same connection string, to see the full output. Your source database was only read, so nothing in it changed.",
 		Docs:      "concepts/goldens",
 		Retryable: false,
 		ExitCode:  ExitProvider,
@@ -1246,7 +1245,7 @@ var catalog = map[Code]Entry{
 	AFDB020: {
 		Code:      AFDB020,
 		Area:      "DB",
-		Message:   "Test users cannot be created, because {provider} only creates users through its own API and no sandbox tenant is configured.",
+		Message:   "Test users cannot be created, because {provider} only creates users through its own API and no sandbox tenant is set.",
 		NextStep:  "Set auth.url or auth.domain to a sandbox, development or staging tenant, and set auth.sandbox: true. Never use your production tenant.",
 		Docs:      "guides/personas",
 		Retryable: false,
@@ -1337,7 +1336,7 @@ var catalog = map[Code]Entry{
 		Code:      AFDB034,
 		Area:      "DB",
 		Message:   "The Postgres server named by {variable}, at {host}, could not be reached: {detail}",
-		NextStep:  "Check that {variable} holds a connection string for a server this machine can reach. The pgurl provider keeps masked copies and environment databases on this server. It is separate from your source database.",
+		NextStep:  "Check that {variable} holds a connection string for a server this machine can reach. The pgurl provider keeps safe database copies and app copy databases on this server. It is separate from your source database.",
 		Docs:      "providers/pgurl",
 		Retryable: true,
 		ExitCode:  ExitProvider,
@@ -1346,7 +1345,7 @@ var catalog = map[Code]Entry{
 		Code:      AFDB035,
 		Area:      "DB",
 		Message:   "The role {role} on {host} is not allowed to create databases.",
-		NextStep:  "Run: ALTER ROLE {role} CREATEDB, as a role that may grant it. The pgurl provider needs this for the role in {variable}, because it creates a database for each masked copy and each environment. If your managed Postgres does not allow it, point {variable} at a Postgres you administer. You can still use the managed one as database.source_url_env, which only needs read access.",
+		NextStep:  "Run 'ALTER ROLE {role} CREATEDB' as a role that may grant it. The pgurl provider needs this for the role in {variable}, because it creates a database for each safe database copy and each app copy. If your managed Postgres does not allow it, point {variable} at a Postgres you administer. You can still use the managed one as database.source_url_env, which only needs read access.",
 		Docs:      "providers/pgurl",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -1364,7 +1363,7 @@ var catalog = map[Code]Entry{
 		Code:      AFDB037,
 		Area:      "DB",
 		Message:   "The role {role} on {host} is not allowed to create databases, and {vendor} does not let you grant it.",
-		NextStep:  "Point {variable} at a Postgres you administer, where the masked copies and environment databases can be created. The fix in AF-DB-035 does not work on {vendor}: {reason}. You can still use {vendor} as database.source_url_env, which only needs read access. Source: {citation}.",
+		NextStep:  "Point {variable} at a Postgres you administer, where safe database copies and app copy databases can be created. The fix in AF-DB-035 does not work on {vendor}: {reason}. You can still use {vendor} as database.source_url_env, which only needs read access. Source: {citation}.",
 		Docs:      "providers/managed-postgres",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -1372,8 +1371,8 @@ var catalog = map[Code]Entry{
 	AFDB038: {
 		Code:      AFDB038,
 		Area:      "DB",
-		Message:   "The image {image} cannot hold a masked copy, because it declares {volume} as a volume and the data directory {datadir} is inside it.",
-		NextStep:  "Use an image that does not declare a volume over that path, or rebuild yours without it. Data in a declared volume is not saved with the image, so the masked copy would be empty.",
+		Message:   "The image {image} cannot hold a safe database copy, because it declares {volume} as a volume and the data folder {datadir} is inside it.",
+		NextStep:  "Use an image that does not declare a volume over that path, or rebuild yours without it. Data in a declared volume is not saved with the image, so the safe database copy would be empty.",
 		Docs:      "providers/databases",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -1399,8 +1398,8 @@ var catalog = map[Code]Entry{
 	AFDB041: {
 		Code:      AFDB041,
 		Area:      "DB",
-		Message:   "The masked copy is empty: the check found 0 tables. Its data should come from {origin}.",
-		NextStep:  "Check {origin}, then refresh again. The seed command may exit 0 without writing anything, or the source database may be empty. This copy was not published, so no environment can use it. If you want a database with no data, remove both database.source_url_env and database.seed. You then get the tables your migrations create and no rows.",
+		Message:   "The database copy is empty: the check found 0 tables. Its data should come from {origin}.",
+		NextStep:  "Check {origin}, then refresh again. The seed command may exit 0 without writing anything, or the source database may be empty. This copy was not published, so no app copy can use it. If you want a database with no data, remove both database.source_url_env and database.seed. You then get the tables your migrations create and no rows.",
 		Docs:      "concepts/goldens",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -1409,7 +1408,7 @@ var catalog = map[Code]Entry{
 		Code:      AFDB042,
 		Area:      "DB",
 		Message:   "database.data_filesystem.size_bytes asks for {declared} bytes, but Docker has {memory} bytes of memory.",
-		NextStep:  "Lower database.data_filesystem.size_bytes to under half of Docker's memory, or give Docker more memory. This filesystem is held in memory, so one that is too large can crash Docker and every environment on it.",
+		NextStep:  "Lower database.data_filesystem.size_bytes to under half of Docker's memory, or give Docker more memory. This filesystem is held in memory, so one that is too large can crash Docker and every app copy on it.",
 		Docs:      "guides/chaos",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -1418,7 +1417,7 @@ var catalog = map[Code]Entry{
 		Code:      AFDB043,
 		Area:      "DB",
 		Message:   "The database does not fit in the size set by database.data_filesystem.size_bytes: it has {used} bytes of data and the limit is {declared} bytes.",
-		NextStep:  "Raise database.data_filesystem.size_bytes above the size of the data directory, and leave room for the fault to fill.",
+		NextStep:  "Raise database.data_filesystem.size_bytes above the size of the data folder, and leave room for the fault to fill.",
 		Docs:      "guides/chaos",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -1426,8 +1425,8 @@ var catalog = map[Code]Entry{
 	AFDB044: {
 		Code:      AFDB044,
 		Area:      "DB",
-		Message:   "The database build {image} could not open the data in the masked copy {version}. The server said: {said}",
-		NextStep:  "Read the server's message above first, because it names the cause. If it reports a format problem, compare the pg_controldata output of the two builds, or set database.image to the build you are comparing against and make the masked copy again. If it reports a permission or access error, use a build whose entrypoint can chown the data directory, as the published images do. Nothing was measured.",
+		Message:   "The database build {image} could not open the data in the safe database copy {version}. The server said: {said}",
+		NextStep:  "Read the server's message above first, because it names the cause. If it reports a format problem, compare the pg_controldata output of the two builds, or set database.image to the build you are comparing against and make the safe database copy again. If it reports a permission or access error, use a build whose entrypoint can chown the data folder, as the published images do. Nothing was measured.",
 		Docs:      "providers/databases",
 		Retryable: false,
 		ExitCode:  ExitVerification,
@@ -1435,8 +1434,8 @@ var catalog = map[Code]Entry{
 	AFDB045: {
 		Code:      AFDB045,
 		Area:      "DB",
-		Message:   "The environment {env} already runs its database on {running}, but this run asked for {asked}.",
-		NextStep:  "Run 'af down' and then run the comparison again. This deletes anything written to the environment's database. To keep it, remove the image flag and measure the build it already uses.",
+		Message:   "The app copy {env} already runs its database on {running}, but this run asked for {asked}.",
+		NextStep:  "Run 'af down' and then run the comparison again. This deletes anything written to the app copy's database. To keep it, remove the image flag and measure the build it already uses.",
 		Docs:      "concepts/load",
 		Retryable: false,
 		ExitCode:  ExitVerification,
@@ -1463,7 +1462,7 @@ var catalog = map[Code]Entry{
 		Code:      AFDB048,
 		Area:      "DB",
 		Message:   "The Supabase branch {branch} is the default branch of project {project}, which is your production database. The request to {action} it was refused and nothing was sent.",
-		NextStep:  "Check which branch this environment or masked copy uses, with 'af env list' and the Branches page of the Supabase dashboard. If your default branch has a name that starts with af-, rename it back there. Antifailure never changes it.",
+		NextStep:  "Check which branch this app copy or safe database copy uses, with 'af env list' and the Branches page of the Supabase dashboard. If your default branch has a name that starts with af-, rename it back there. Antifailure never changes it.",
 		Docs:      "providers/supabase",
 		Retryable: false,
 		ExitCode:  ExitPolicyDenied,
@@ -1472,7 +1471,7 @@ var catalog = map[Code]Entry{
 		Code:      AFDB049,
 		Area:      "DB",
 		Message:   "A request to {action} a Supabase branch had no branch id, so it was not sent.",
-		NextStep:  "This is a bug in Antifailure, and your configuration is fine. Run 'af env list' to see whether the environment has a database branch, then report the command you ran.",
+		NextStep:  "This is a bug in Antifailure, and your configuration is fine. Run 'af env list' to see whether the app copy has a database branch, then report the command you ran.",
 		Docs:      "providers/supabase",
 		Retryable: false,
 		ExitCode:  ExitFailure,
@@ -1480,7 +1479,7 @@ var catalog = map[Code]Entry{
 	AFDB050: {
 		Code:      AFDB050,
 		Area:      "DB",
-		Message:   "The environment was removed, because its Supabase branch could not be disconnected from your project's mail provider ({reason}). Antifailure sent no mail.",
+		Message:   "The app copy was removed, because its Supabase branch could not be disconnected from your project's mail provider ({reason}). Antifailure sent no mail.",
 		NextStep:  "Run 'af up' again. If it fails the same way, check that your Supabase access token may edit auth settings of branch projects. Run 'af env list' to confirm nothing was left behind.",
 		Docs:      "providers/supabase",
 		Retryable: true,
@@ -1489,7 +1488,7 @@ var catalog = map[Code]Entry{
 	AFDB051: {
 		Code:      AFDB051,
 		Area:      "DB",
-		Message:   "This environment's database is in use by another checkout ({checkout}). Its lease expires at {expiry}.",
+		Message:   "This app copy's database is in use by another checkout ({checkout}). Its lease expires at {expiry}.",
 		NextStep:  "Run 'af down' in the other checkout, or wait until the lease expires. If the other checkout is on another machine, you must wait.",
 		Docs:      "providers/supabase",
 		Retryable: false,
@@ -1498,7 +1497,7 @@ var catalog = map[Code]Entry{
 	AFDET001: {
 		Code:      AFDET001,
 		Area:      "DET",
-		Message:   "No application could be detected in {path}.",
+		Message:   "No application could be found in {path}.",
 		NextStep:  "Add your services to antifailure.yaml by hand. The antifailure.yaml reference lists the minimum fields.",
 		Docs:      "concepts/detection",
 		Retryable: false,
@@ -1508,7 +1507,7 @@ var catalog = map[Code]Entry{
 		Code:      AFDET002,
 		Area:      "DET",
 		Message:   "Detection stopped after {budget} with partial results.",
-		NextStep:  "Add large directories to .gitignore or .dockerignore, or pass --detect-timeout to raise the budget.",
+		NextStep:  "Add large folders to .gitignore or .dockerignore, or pass --detect-timeout to raise the budget.",
 		Docs:      "concepts/detection",
 		Retryable: true,
 		ExitCode:  ExitConfiguration,
@@ -1517,7 +1516,7 @@ var catalog = map[Code]Entry{
 		Code:      AFDET004,
 		Area:      "DET",
 		Message:   "af init could not work out {question}, and there is no default.",
-		NextStep:  "Answer it with --answer {id}=<value>, or run 'af init' in a terminal so it can ask you.",
+		NextStep:  "Answer it with '--answer {id}=<value>', or run 'af init' in a terminal so it can ask you.",
 		Docs:      "concepts/detection",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -1525,8 +1524,8 @@ var catalog = map[Code]Entry{
 	AFDET005: {
 		Code:      AFDET005,
 		Area:      "DET",
-		Message:   "The antifailure.yaml that af init generated is not valid, so nothing was written to {path}: {detail}",
-		NextStep:  "The message names the field and the reason. Correct that value in the project file it came from, then run af init again. If your project is correct, report this as a bug in Antifailure and include the message.",
+		Message:   "The antifailure.yaml that af init made is not valid, so nothing was written to {path}: {detail}",
+		NextStep:  "The message names the field and the reason. Fix that value in the project file it came from, then run af init again. If your project is correct, report this as a bug in Antifailure and include the message.",
 		Docs:      "concepts/detection",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -1553,7 +1552,7 @@ var catalog = map[Code]Entry{
 		Code:      AFDET010,
 		Area:      "DET",
 		Message:   "The changed files between {base} and {head} could not be read: {detail}",
-		NextStep:  "Pass the branch this change is going into with 'af change --base <branch>'. In a GitHub Actions job, fetch that branch first by setting 'fetch-depth: 0' on the checkout step.",
+		NextStep:  "Pass the branch this change goes into with 'af change --base <branch>'. In a GitHub Actions job, fetch that branch first by setting 'fetch-depth: 0' on the checkout step.",
 		Docs:      "concepts/change-analysis",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -1562,7 +1561,7 @@ var catalog = map[Code]Entry{
 		Code:      AFDET011,
 		Area:      "DET",
 		Message:   "The diff at {path} could not be read: {detail}",
-		NextStep:  "Create the file with 'git diff --unified=0 base...head'. Only git's unified diff format is supported.",
+		NextStep:  "Create the file with 'git diff --unified=0 base...head'. Only this unified diff format is supported.",
 		Docs:      "concepts/change-analysis",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -1571,7 +1570,7 @@ var catalog = map[Code]Entry{
 		Code:      AFDET012,
 		Area:      "DET",
 		Message:   "The changed files could not be read: {dir} is not inside a Git repository.",
-		NextStep:  "Run 'af change' from inside the repository's checkout, or pass a diff you already have with 'af change --diff <file>'.",
+		NextStep:  "Run 'af change' from inside the repository checkout, or pass a diff you already have with 'af change --diff <file>'.",
 		Docs:      "concepts/change-analysis",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -1579,7 +1578,7 @@ var catalog = map[Code]Entry{
 	AFDSC001: {
 		Code:      AFDSC001,
 		Area:      "DSC",
-		Message:   "The security check {rule} found a vulnerability in your app and proved it in the test environment: {detail}",
+		Message:   "The security check {rule} found a vulnerability in your app and proved it in the app copy: {detail}",
 		NextStep:  "Open the finding to see where it is and how to fix it, then run the test again. The exposed value is never shown.",
 		Docs:      "concepts/security",
 		Retryable: false,
@@ -1633,7 +1632,7 @@ var catalog = map[Code]Entry{
 	AFEE010: {
 		Code:      AFEE010,
 		Area:      "EE",
-		Message:   "Your organization's policy {policy} does not allow this environment: {detail}",
+		Message:   "Your organization's policy {policy} does not allow this app copy: {detail}",
 		NextStep:  "Change the repository to follow the policy, or ask an organization administrator to review {policy}.",
 		Docs:      "enterprise/policy",
 		Retryable: false,
@@ -1642,7 +1641,7 @@ var catalog = map[Code]Entry{
 	AFEE011: {
 		Code:      AFEE011,
 		Area:      "EE",
-		Message:   "antifailure.yaml lists {count} places to run environments, and your license does not include {feature}.",
+		Message:   "antifailure.yaml lists {count} places to run app copies, and your license does not include {feature}.",
 		NextStep:  "Reduce runtime.targets to one, or install a license that includes {feature}. Nothing was created, and antifailure.yaml was not changed.",
 		Docs:      "enterprise/runtimes",
 		Retryable: false,
@@ -1678,7 +1677,7 @@ var catalog = map[Code]Entry{
 	AFFID001: {
 		Code:      AFFID001,
 		Area:      "FID",
-		Message:   "The environment does not match production on {dimension}, which antifailure.yaml requires: {detail}",
+		Message:   "The app copy does not match production on {dimension}, which antifailure.yaml requires: {detail}",
 		NextStep:  "Fix what the message names, or remove {dimension} from fidelity.require.",
 		Docs:      "concepts/inventory",
 		Retryable: false,
@@ -1751,7 +1750,7 @@ var catalog = map[Code]Entry{
 		Code:      AFLOD001,
 		Area:      "LOD",
 		Message:   "Antifailure did not create {target}, so it will not send load to it.",
-		NextStep:  "Use an environment from 'af status'. Load is never sent to an outside host.",
+		NextStep:  "Use an app copy from 'af status'. Load is never sent to an outside host.",
 		Docs:      "concepts/load",
 		Retryable: false,
 		ExitCode:  ExitPolicyDenied,
@@ -1769,7 +1768,7 @@ var catalog = map[Code]Entry{
 		Code:      AFLOD010,
 		Area:      "LOD",
 		Message:   "The load test could not run: {detail}",
-		NextStep:  "Start the environment with 'af up', then check the load section of antifailure.yaml.",
+		NextStep:  "Start the app copy with 'af up', then check the load section of antifailure.yaml.",
 		Docs:      "concepts/load",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -1804,7 +1803,7 @@ var catalog = map[Code]Entry{
 	AFLOD014: {
 		Code:      AFLOD014,
 		Area:      "LOD",
-		Message:   "{count} scenario assertions failed.",
+		Message:   "{count} scenario checks failed.",
 		NextStep:  "Each one is listed above with its measured value. Fix the regression, or change what the scenario expects.",
 		Docs:      "concepts/load",
 		Retryable: false,
@@ -1814,7 +1813,7 @@ var catalog = map[Code]Entry{
 		Code:      AFLOD015,
 		Area:      "LOD",
 		Message:   "The scenario {scenario} checked nothing: {detail}",
-		NextStep:  "If the scenario was blocked, add the routes it sends to load.safe_routes. If an assertion could not be measured, correct the step name it uses in the scenario file.",
+		NextStep:  "If the scenario was blocked, add the routes it sends to load.safe_routes. If a check could not be measured, correct the step name it uses in the scenario file.",
 		Docs:      "concepts/load",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -1832,7 +1831,7 @@ var catalog = map[Code]Entry{
 		Code:      AFLOD017,
 		Area:      "LOD",
 		Message:   "The SQL workload could not be run: {detail}",
-		NextStep:  "Start the environment with 'af up'. Then check the load.sql section of antifailure.yaml and the workload file it names.",
+		NextStep:  "Start the app copy with 'af up'. Then check the load.sql section of antifailure.yaml and the workload file it names.",
 		Docs:      "concepts/sql-workloads",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -1859,7 +1858,7 @@ var catalog = map[Code]Entry{
 		Code:      AFLOD020,
 		Area:      "LOD",
 		Message:   "No query to run was found in the database's statistics: {detail}",
-		NextStep:  "Send some traffic to the environment first, so the database records queries. You can also allow writes with load.sql.writes, or list the queries yourself.",
+		NextStep:  "Send some traffic to the app copy first, so the database records queries. You can also allow writes with load.sql.writes, or list the queries yourself.",
 		Docs:      "concepts/sql-workloads",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -1903,7 +1902,7 @@ var catalog = map[Code]Entry{
 	AFMAN001: {
 		Code:      AFMAN001,
 		Area:      "MAN",
-		Message:   "No antifailure.yaml was found in {path} or any parent directory.",
+		Message:   "No antifailure.yaml was found in {path} or any parent folder.",
 		NextStep:  "Run 'af setup' in the repository root. It creates one and does the rest of the first run.",
 		Docs:      "reference/manifest",
 		Retryable: false,
@@ -1921,8 +1920,8 @@ var catalog = map[Code]Entry{
 	AFMAN003: {
 		Code:      AFMAN003,
 		Area:      "MAN",
-		Message:   "The antifailure.yaml at {path} uses schema version {found}, which this build of Antifailure does not understand.",
-		NextStep:  "Run 'af version' to see your build, then install one that supports version {found}.",
+		Message:   "The antifailure.yaml at {path} uses schema version {found}, which this version of Antifailure does not understand.",
+		NextStep:  "Run 'af version' to see your version, then install one that supports version {found}.",
 		Docs:      "reference/manifest",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -1957,7 +1956,7 @@ var catalog = map[Code]Entry{
 	AFMSK001: {
 		Code:      AFMSK001,
 		Area:      "MSK",
-		Message:   "The masked copy {version} has no valid report that it passed the scan for personal data, so no environment can use it.",
+		Message:   "The database copy {version} has no valid report that it passed the scan for personal data, so no app copy can use it.",
 		NextStep:  "Run 'af golden verify {version}' to scan it.",
 		Docs:      "concepts/verification",
 		Retryable: false,
@@ -1966,7 +1965,7 @@ var catalog = map[Code]Entry{
 	AFMSK002: {
 		Code:      AFMSK002,
 		Area:      "MSK",
-		Message:   "The scan of the masked copy found data matching {detector} in {table}.{column}.",
+		Message:   "The scan of the database copy found data matching {detector} in {table}.{column}.",
 		NextStep:  "Add a masking rule for {table}.{column}, then run 'af golden refresh'. The value itself is never printed.",
 		Docs:      "concepts/verification",
 		Retryable: false,
@@ -2021,7 +2020,7 @@ var catalog = map[Code]Entry{
 		Code:      AFMSK010,
 		Area:      "MSK",
 		Message:   "Masking could not run: {detail}",
-		NextStep:  "Fix each problem listed above. Give the column a rule that preserves it, or change the table so masking can address a row in it. Once 'af up' has created an environment, 'af mask plan' shows what happens to every column.",
+		NextStep:  "Fix each problem listed above. Give the column a rule that preserves it, or change the table so masking can address a row in it. Once 'af up' has created an app copy, 'af mask plan' shows what happens to every column.",
 		Docs:      "concepts/masking",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -2029,7 +2028,7 @@ var catalog = map[Code]Entry{
 	AFMSK011: {
 		Code:      AFMSK011,
 		Area:      "MSK",
-		Message:   "The scan could not read {table}.{column}, so the masked copy cannot be used: {detail}",
+		Message:   "The scan could not read {table}.{column}, so the database copy cannot be used: {detail}",
 		NextStep:  "Give the scanner read access to {table}.{column}, then run 'af golden refresh'.",
 		Docs:      "concepts/verification",
 		Retryable: false,
@@ -2075,7 +2074,7 @@ var catalog = map[Code]Entry{
 		Code:      AFMSK016,
 		Area:      "MSK",
 		Message:   "Masking was interrupted before it finished: {detail}",
-		NextStep:  "Start again from a fresh copy. For a masked copy, run 'af golden refresh'. For an environment, run 'af down' and then 'af up'. Do not mask the same data twice, because that changes values that are already masked.",
+		NextStep:  "Start again from a fresh copy. For a safe database copy, run 'af golden refresh'. For an app copy, run 'af down' and then 'af up'. Do not mask the same data twice, because that changes values that are already masked.",
 		Docs:      "concepts/masking",
 		Retryable: true,
 		ExitCode:  ExitInterruptedClean,
@@ -2102,7 +2101,7 @@ var catalog = map[Code]Entry{
 		Code:      AFNET004,
 		Area:      "NET",
 		Message:   "A request to {host} was blocked, because its {header} header held a live credential.",
-		NextStep:  "Use a sandbox key. Never put a live key in an environment.",
+		NextStep:  "Use a sandbox key. Never put a live key in an app copy.",
 		Docs:      "concepts/egress",
 		Retryable: false,
 		ExitCode:  ExitPolicyDenied,
@@ -2146,7 +2145,7 @@ var catalog = map[Code]Entry{
 	AFNET013: {
 		Code:      AFNET013,
 		Area:      "NET",
-		Message:   "The environment tried to reach {hosts}, which antifailure.yaml does not mention.",
+		Message:   "The app copy tried to reach {hosts}, which antifailure.yaml does not mention.",
 		NextStep:  "Add a rule for it under egress. To let the check pass without one, set policy.egress_surprise to 'warn'.",
 		Docs:      "concepts/verdicts",
 		Retryable: false,
@@ -2155,8 +2154,8 @@ var catalog = map[Code]Entry{
 	AFNET020: {
 		Code:      AFNET020,
 		Area:      "NET",
-		Message:   "{host} rejected the environment's certificate. The client probably accepts only its own certificate (certificate pinning).",
-		NextStep:  "Set the host to ALLOW so its traffic is not intercepted, or turn off certificate pinning in the client for test environments.",
+		Message:   "{host} rejected the app copy's certificate. The client probably accepts only its own certificate (certificate pinning).",
+		NextStep:  "Set the host to ALLOW so its traffic is not intercepted, or turn off certificate pinning in the client for test app copies.",
 		Docs:      "concepts/egress",
 		Retryable: false,
 		ExitCode:  ExitPolicyDenied,
@@ -2164,8 +2163,8 @@ var catalog = map[Code]Entry{
 	AFNET021: {
 		Code:      AFNET021,
 		Area:      "NET",
-		Message:   "{host} resolves only to IPv6 and the environment has IPv6 disabled.",
-		NextStep:  "Set egress.allow_ipv6 for this environment, or use a host with an IPv4 address.",
+		Message:   "{host} resolves only to IPv6 and the app copy has IPv6 disabled.",
+		NextStep:  "Set egress.allow_ipv6 for this app copy, or use a host with an IPv4 address.",
 		Docs:      "concepts/egress",
 		Retryable: false,
 		ExitCode:  ExitPolicyDenied,
@@ -2227,7 +2226,7 @@ var catalog = map[Code]Entry{
 	AFORC006: {
 		Code:      AFORC006,
 		Area:      "ORC",
-		Message:   "The {side} environment has no web service to send requests to.",
+		Message:   "The {side} app copy has no web service to send requests to.",
 		NextStep:  "Add a service with kind web to antifailure.yaml. The comparison sends it HTTP requests.",
 		Docs:      "concepts/oracle",
 		Retryable: false,
@@ -2236,7 +2235,7 @@ var catalog = map[Code]Entry{
 	AFORC007: {
 		Code:      AFORC007,
 		Area:      "ORC",
-		Message:   "The environment for the version to compare against did not start: {detail}",
+		Message:   "The app copy for the version to compare against did not start: {detail}",
 		NextStep:  "Check out that version and run 'af up' there to see the full build or migration error.",
 		Docs:      "concepts/oracle",
 		Retryable: true,
@@ -2254,8 +2253,8 @@ var catalog = map[Code]Entry{
 	AFORC009: {
 		Code:      AFORC009,
 		Area:      "ORC",
-		Message:   "The masked copy {version} that this comparison needs is gone or no longer verified.",
-		NextStep:  "Run the comparison again. Both versions must use the same masked copy.",
+		Message:   "The database copy {version} that this comparison needs is gone or no longer verified.",
+		NextStep:  "Run the comparison again. Both versions must use the same safe database copy.",
 		Docs:      "concepts/oracle",
 		Retryable: true,
 		ExitCode:  ExitProvider,
@@ -2272,7 +2271,7 @@ var catalog = map[Code]Entry{
 	AFRPL001: {
 		Code:      AFRPL001,
 		Area:      "RPL",
-		Message:   "The evidence for this replay could not be prepared: {detail}",
+		Message:   "The replay could not get its evidence ready: {detail}",
 		NextStep:  "Fix what the message names, then run the replay again. There is no replay result yet.",
 		Docs:      "guides/agent-replay",
 		Retryable: false,
@@ -2282,7 +2281,7 @@ var catalog = map[Code]Entry{
 		Code:      AFRPL002,
 		Area:      "RPL",
 		Message:   "The replay has no clear result: {detail}",
-		NextStep:  "Read the replay report and clean up any environments it lists as pending. Then run the replay again.",
+		NextStep:  "Read the replay report and clean up any app copies it lists as pending. Then run the replay again.",
 		Docs:      "guides/agent-replay",
 		Retryable: false,
 		ExitCode:  ExitVerification,
@@ -2290,8 +2289,8 @@ var catalog = map[Code]Entry{
 	AFRPL003: {
 		Code:      AFRPL003,
 		Area:      "RPL",
-		Message:   "Your changed agent did not produce the outcome the saved scenario expects.",
-		NextStep:  "Read the agent's outcome in the report and fix the agent. Then run the same scenario again.",
+		Message:   "Your changed agent did not produce the result the saved test expects.",
+		NextStep:  "Read the agent's result in the report and fix the agent. Then run 'af replay' again with the same test case.",
 		Docs:      "guides/agent-replay",
 		Retryable: false,
 		ExitCode:  ExitTestFailure,
@@ -2344,7 +2343,7 @@ var catalog = map[Code]Entry{
 	AFRUN009: {
 		Code:      AFRUN009,
 		Area:      "RUN",
-		Message:   "No free port was found in the range {range} to publish the environment on.",
+		Message:   "No free port was found in the range {range} to publish the app copy on.",
 		NextStep:  "Free a port in that range, or set AF_PORT_RANGE_START to the first port of a range that is clear.",
 		Docs:      "guides/local-runtime",
 		Retryable: true,
@@ -2362,8 +2361,8 @@ var catalog = map[Code]Entry{
 	AFRUN011: {
 		Code:      AFRUN011,
 		Area:      "RUN",
-		Message:   "The cleanup log at {path} was damaged. Antifailure moved it to {backup} and started an empty one, which does not know about environments that are already running.",
-		NextStep:  "Run 'af env list' to see what is still running, and remove an environment with 'af down --branch your-branch'. Then check your database provider for leftover branches.",
+		Message:   "The cleanup log at {path} was damaged. Antifailure moved it to {backup} and started an empty one, which does not know about app copies that are already running.",
+		NextStep:  "Run 'af env list' to see what is still running, and remove an app copy with 'af down --branch your-branch'. Then check your database provider for leftover branches.",
 		Docs:      "concepts/journal",
 		Retryable: false,
 		ExitCode:  ExitSuccess,
@@ -2371,7 +2370,7 @@ var catalog = map[Code]Entry{
 	AFRUN020: {
 		Code:      AFRUN020,
 		Area:      "RUN",
-		Message:   "Docker has no room left for the environment: {detail}",
+		Message:   "Docker has no room left for the app copy: {detail}",
 		NextStep:  "Run 'docker system prune' or raise the disk limit in Docker's settings.",
 		Docs:      "guides/local-runtime",
 		Retryable: true,
@@ -2380,7 +2379,7 @@ var catalog = map[Code]Entry{
 	AFRUN030: {
 		Code:      AFRUN030,
 		Area:      "RUN",
-		Message:   "The environment was not completely removed. Resources left: {count}.",
+		Message:   "The app copy was not completely removed. Resources left: {count}.",
 		NextStep:  "Run 'af down' again once the provider is reachable. The cleanup log remembers what is left.",
 		Docs:      "concepts/journal",
 		Retryable: true,
@@ -2389,7 +2388,7 @@ var catalog = map[Code]Entry{
 	AFRUN040: {
 		Code:      AFRUN040,
 		Area:      "RUN",
-		Message:   "The environment could not be started: {detail}",
+		Message:   "The app copy could not be started: {detail}",
 		NextStep:  "Run 'af doctor' to check your setup, then 'af down' to remove anything left behind.",
 		Docs:      "guides/local-runtime",
 		Retryable: true,
@@ -2416,7 +2415,7 @@ var catalog = map[Code]Entry{
 	AFRUN043: {
 		Code:      AFRUN043,
 		Area:      "RUN",
-		Message:   "This Kubernetes cluster could not be shown to block the environment's network traffic: {detail}",
+		Message:   "This Kubernetes cluster could not be shown to block the app copy's network traffic: {detail}",
 		NextStep:  "Use a cluster whose network plugin (CNI) enforces NetworkPolicy, then run 'af up' again. Some plugins accept a policy and do not enforce it.",
 		Docs:      "guides/kubernetes-runtime",
 		Retryable: false,
@@ -2425,8 +2424,8 @@ var catalog = map[Code]Entry{
 	AFRUN044: {
 		Code:      AFRUN044,
 		Area:      "RUN",
-		Message:   "The runtime this environment uses does not support that: {detail}",
-		NextStep:  "Use a runtime that supports it, or run the command on an environment started by one that does.",
+		Message:   "The runtime this app copy uses does not support that: {detail}",
+		NextStep:  "Use a runtime that supports it, or run the command on an app copy started by one that does.",
 		Docs:      "guides/kubernetes-runtime",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -2435,7 +2434,7 @@ var catalog = map[Code]Entry{
 		Code:      AFRUN045,
 		Area:      "RUN",
 		Message:   "Antifailure did not create the {kind} {name}, so it was left alone.",
-		NextStep:  "Remove it yourself if you do not need it, or use a different environment id. 'af env list' shows the environments Antifailure created.",
+		NextStep:  "Remove it yourself if you do not need it, or use a different app copy id. 'af env list' shows the app copies Antifailure created.",
 		Docs:      "guides/kubernetes-runtime",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -2453,7 +2452,7 @@ var catalog = map[Code]Entry{
 		Code:      AFRUN047,
 		Area:      "RUN",
 		Message:   "There is not enough room for the CPU or memory that antifailure.yaml asks for: {detail}",
-		NextStep:  "Lower resources.cpu or resources.memory for the services named, run fewer environments on this machine, or use a larger machine.",
+		NextStep:  "Lower resources.cpu or resources.memory for the services named, run fewer app copies on this machine, or use a larger machine.",
 		Docs:      "reference/manifest",
 		Retryable: true,
 		ExitCode:  ExitFailure,
@@ -2470,7 +2469,7 @@ var catalog = map[Code]Entry{
 	AFRUN049: {
 		Code:      AFRUN049,
 		Area:      "RUN",
-		Message:   "The {emulator} emulator started but did not accept connections at {address} within {timeout}, so the environment was removed: {detail}",
+		Message:   "The {emulator} emulator started but did not accept connections at {address} within {timeout}, so the app copy was removed: {detail}",
 		NextStep:  "Run the image yourself and time how long it takes to listen on {address}. If it needs longer than the default, raise AF_EMULATOR_READY_TIMEOUT. If the container exits, check its command and whether it needs another container.",
 		Docs:      "guides/local-runtime",
 		Retryable: true,
@@ -2497,8 +2496,8 @@ var catalog = map[Code]Entry{
 	AFRUN052: {
 		Code:      AFRUN052,
 		Area:      "RUN",
-		Message:   "The environment's network could not be created, because Docker has no free address range: {detail}",
-		NextStep:  "Run 'af env prune --orphaned' to list Antifailure environments that nothing uses, then 'af env prune --orphaned --yes' to remove them. 'af doctor' counts them too. This never touches networks from other tools. If those use up the ranges, list them with 'docker network ls', or widen default-address-pools in Docker's daemon settings.",
+		Message:   "The app copy's network could not be created, because Docker has no free address range: {detail}",
+		NextStep:  "Run 'af env prune --orphaned' to list Antifailure app copies that nothing uses, then 'af env prune --orphaned --yes' to remove them. 'af doctor' counts them too. This never touches networks from other tools. If those use up the ranges, list them with 'docker network ls', or widen default-address-pools in Docker's daemon settings.",
 		Docs:      "guides/local-runtime",
 		Retryable: true,
 		ExitCode:  ExitFailure,
@@ -2533,7 +2532,7 @@ var catalog = map[Code]Entry{
 	AFSCH001: {
 		Code:      AFSCH001,
 		Area:      "SCH",
-		Message:   "No place to run this environment meets the requirement {requirement}.",
+		Message:   "No place to run this app copy meets the requirement {requirement}.",
 		NextStep:  "Add a target with that tag under runtime.targets, or relax runtime.requires. Nothing was created.",
 		Docs:      "enterprise/runtimes",
 		Retryable: false,
@@ -2542,8 +2541,8 @@ var catalog = map[Code]Entry{
 	AFSCH002: {
 		Code:      AFSCH002,
 		Area:      "SCH",
-		Message:   "Your organization is at its limit of {limit} environments at once. This run is number {position} in the queue.",
-		NextStep:  "It will start by itself. To start sooner, remove an environment you no longer need.",
+		Message:   "Your organization is at its limit of {limit} app copies at once. This run is number {position} in the queue.",
+		NextStep:  "It will start by itself. To start sooner, remove an app copy you no longer need.",
 		Docs:      "concepts/scheduling",
 		Retryable: true,
 		ExitCode:  ExitProvider,
@@ -2551,7 +2550,7 @@ var catalog = map[Code]Entry{
 	AFSCH003: {
 		Code:      AFSCH003,
 		Area:      "SCH",
-		Message:   "None of the places in runtime.targets could run this environment: {detail}",
+		Message:   "None of the places in runtime.targets could run this app copy: {detail}",
 		NextStep:  "The message says why each target was refused. Fix the one you expect to work, or add another. Nothing was created.",
 		Docs:      "enterprise/runtimes",
 		Retryable: true,
@@ -2579,7 +2578,7 @@ var catalog = map[Code]Entry{
 		Code:      AFSEC003,
 		Area:      "SEC",
 		Message:   "The value of {name} looks like a live credential, but {name} is set up for sandbox use.",
-		NextStep:  "Set {name} to a sandbox credential. Never put a live key in an environment.",
+		NextStep:  "Set {name} to a sandbox credential. Never put a live key in an app copy.",
 		Docs:      "guides/secrets",
 		Retryable: false,
 		ExitCode:  ExitPolicyDenied,
@@ -2614,8 +2613,8 @@ var catalog = map[Code]Entry{
 	AFSEC007: {
 		Code:      AFSEC007,
 		Area:      "SEC",
-		Message:   "The sandbox credential {name} would need more than one value, because {services} declare it with a scope or from different places. An environment can hold only one value per credential.",
-		NextStep:  "Give every service that declares {name} the same source and no scope. All services in the environment share this value when they call that provider.",
+		Message:   "The sandbox credential {name} needs more than one value, because {services} declare it with a scope or from different places. An app copy can hold only one value per credential.",
+		NextStep:  "Give every service that declares {name} the same source and no scope. All services in the app copy share this value when they call that provider.",
 		Docs:      "guides/secrets",
 		Retryable: false,
 		ExitCode:  ExitConfiguration,
@@ -2623,8 +2622,8 @@ var catalog = map[Code]Entry{
 	AFSEC010: {
 		Code:      AFSEC010,
 		Area:      "SEC",
-		Message:   "The environment certificate could not be created: {detail}",
-		NextStep:  "Run 'af doctor' to check the runtime, then bring the environment up again.",
+		Message:   "The certificate for the app copy could not be made: {detail}",
+		NextStep:  "Run 'af doctor' to check the runtime, then start the app copy again.",
 		Docs:      "concepts/egress",
 		Retryable: true,
 		ExitCode:  ExitFailure,
@@ -2668,7 +2667,7 @@ var catalog = map[Code]Entry{
 	AFWLD010: {
 		Code:      AFWLD010,
 		Area:      "WLD",
-		Message:   "The exploration {exploration} cannot be turned into a workflow: {detail}",
+		Message:   "The exploration {exploration} cannot be turned into a task (workflows in antifailure.yaml): {detail}",
 		NextStep:  "Choose an exploration that reached its goal. A blocked one has no steps to save.",
 		Docs:      "concepts/workloads",
 		Retryable: false,
@@ -2705,7 +2704,7 @@ var catalog = map[Code]Entry{
 		Code:      AFWLD014,
 		Area:      "WLD",
 		Message:   "The workload did not finish: {detail}",
-		NextStep:  "Run it again, or raise the deadline. If you asked for the environment to be removed after the run, it was.",
+		NextStep:  "Run it again, or raise the deadline. If you asked for the app copy to be removed after the run, it was.",
 		Docs:      "concepts/workloads",
 		Retryable: true,
 		ExitCode:  ExitInterruptedClean,

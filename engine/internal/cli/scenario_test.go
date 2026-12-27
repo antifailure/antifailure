@@ -115,7 +115,7 @@ func TestScenarioExit_AFailureAndABlockAreDifferentCodes(t *testing.T) {
 		},
 	}})
 	require.Equal(t, aferrors.AFLOD014, codeOfErr(t, failed))
-	require.Contains(t, failed.Error(), "2 scenario assertions")
+	require.Contains(t, failed.Error(), "2 scenario checks")
 
 	blocked := scenarioExit([]load.ScenarioResult{{
 		Scenario: "b", Verdict: load.VerdictBlocked, Detail: "POST /pay is not in safe_routes",

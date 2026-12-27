@@ -44,7 +44,7 @@ with `prefixed_id`, which the scan accepts.
 ## When it finds something
 
 ```
-AF-MSK-002 The scan of the masked copy found data matching payment-card in
+AF-MSK-002 The scan of the database copy found data matching payment-card in
 public.orders.notes.
   Next: Add a masking rule for public.orders.notes, then run 'af golden
   refresh'. The value itself is never printed.
@@ -120,8 +120,8 @@ too, and so is an extension that can act outside the database, such as `pg_net` 
 a copy that was never scanned fails:
 
 ```
-AF-MSK-001 The masked copy gv_20260826120000_a1b2c3d4 has no valid report that
-it passed the scan for personal data, so no environment can use it.
+AF-MSK-001 The database copy gv_20260826120000_a1b2c3d4 has no valid report that
+it passed the scan for personal data, so no app copy can use it.
   Next: Run 'af golden verify gv_20260826120000_a1b2c3d4' to scan it.
 ```
 
