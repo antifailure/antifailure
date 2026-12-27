@@ -9,11 +9,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/journal"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
+	"github.com/antifailure/antifailure/engine/pkg/airgap"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
 
@@ -122,16 +122,8 @@ func (o *Orchestrator) notYet(ctx context.Context, running []provider.RunningSer
 }
 
 // hungUp reports whether nothing listens, or what listens ended the connection.
-// Windows has its own numbers for a reset and a refusal, and the names in package
-// syscall do not match them.
 func hungUp(err error) bool {
-	const windowsReset, windowsRefused = syscall.Errno(10054), syscall.Errno(10061)
-	for _, one := range []error{io.EOF, syscall.ECONNRESET, syscall.ECONNREFUSED, windowsReset, windowsRefused} {
-		if errors.Is(err, one) {
-			return true
-		}
-	}
-	return false
+	return errors.Is(err, io.EOF) || airgap.WasRefused(err) || airgap.WasReset(err)
 }
 
 // errFound ends an Up because somebody else was faster.

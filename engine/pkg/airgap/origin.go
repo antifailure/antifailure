@@ -85,8 +85,6 @@ func NoAnswer(err error) error {
 	}
 	var late net.Error
 	var name *net.DNSError
-	var code syscall.Errno
-	known := errors.As(err, &code)
 	text := err.Error()
 	switch {
 	case errors.Is(err, ErrSealed):
@@ -100,10 +98,9 @@ func NoAnswer(err error) error {
 		return errors.New("no answer in time")
 	case errors.As(err, &name):
 		return errors.New("the host name was not found")
-	// The numbers are the same two failures on Windows.
-	case known && (code == syscall.ECONNREFUSED || code == 10061):
+	case WasRefused(err):
 		return errors.New("connection refused")
-	case known && (code == syscall.ECONNRESET || code == 10054):
+	case WasReset(err):
 		return errors.New("the connection was reset")
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		return errors.New("the connection ended before the answer did")
@@ -115,4 +112,18 @@ func NoAnswer(err error) error {
 		return errors.New("the answer was not valid HTTP")
 	}
 	return errors.New("the request got no answer that could be read")
+}
+
+// WasRefused reports whether nothing listens at the address that was asked.
+func WasRefused(err error) bool { return hasNumber(err, syscall.ECONNREFUSED, 10061) }
+
+// WasReset reports whether the other side cut the connection.
+func WasReset(err error) bool { return hasNumber(err, syscall.ECONNRESET, 10054) }
+
+// hasNumber looks for a failure by the number that Unix gives it and the one that
+// Windows gives it. On Windows, package syscall has the Unix names with numbers that
+// the system never returns, so errors.Is does not find them there.
+func hasNumber(err error, unix, windows syscall.Errno) bool {
+	var code syscall.Errno
+	return errors.As(err, &code) && (code == unix || code == windows)
 }

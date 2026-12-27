@@ -97,7 +97,6 @@ func shortWait(t *testing.T) {
 
 // Docker calls a container running before the program in it listens.
 func TestFind_AsksTheServiceThatARunOpens(t *testing.T) {
-	shortWait(t)
 	serve := func(h http.HandlerFunc) string {
 		s := httptest.NewServer(h)
 		t.Cleanup(s.Close)
@@ -130,6 +129,9 @@ func TestFind_AsksTheServiceThatARunOpens(t *testing.T) {
 		"the environment opens no address": {"", false},
 	} {
 		t.Run(name, func(t *testing.T) {
+			if tc.want {
+				shortWait(t)
+			}
 			c := newLiveCopy(t, fourManifest)
 			c.up()
 			c.rt.url = tc.url
