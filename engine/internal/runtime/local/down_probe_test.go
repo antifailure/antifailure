@@ -182,3 +182,25 @@ func TestDown_ReportsANetworkHelperItCouldNotRemove(t *testing.T) {
 	require.Equal(t, "helper-id", td.Pending[0].ID)
 	require.Contains(t, td.Pending[0].Reason, "the helper would not stop")
 }
+
+func TestReaderLog(t *testing.T) {
+	fakes.NewFakeDocker(t, map[string]http.HandlerFunc{
+		"GET /containers/json*": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode([]any{map[string]any{"Id": "testweb", "Labels": map[string]string{dockerutil.LabelKind: dockerutil.KindService, dockerutil.LabelService: "web"}}})
+		},
+		"GET /containers/testweb/json*": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"Id":"testweb","Config":{"Env":["DATABASE_URL=postgres://user:fictional-only@db/app"]}}`))
+		},
+		"GET /containers/testweb/logs*": func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("started fictional-only\n")) },
+	}, fakes.BehaviorAnswer)
+	r, err := New(Options{Clock: clock.New()})
+	require.NoError(t, err)
+	defer r.Close()
+	lines, err := r.Logs(t.Context(), "test-env", "web", 1)
+	require.NoError(t, err)
+	require.Len(t, lines, 1)
+	require.Contains(t, lines[0].Text, "started")
+	require.NotContains(t, lines[0].Text, "fictional-only")
+}

@@ -34,6 +34,29 @@ web   node   package.json and pnpm-lock.yaml put this on Node 22 with pnpm.
 `af up --only web` builds and starts one service and everything it depends on. Name several
 with commas, or repeat the flag. `af up --rebuild` builds every image again.
 
+## Applications without a Dockerfile
+
+For Node, Antifailure reads the package scripts and lockfile. For Python it
+looks for the project dependencies and web server. For Go it compiles the
+main package. For Ruby it uses the `Gemfile` and the application command.
+
+A PHP checkout with an `index.php` file at the root, a `composer.json` file and
+the installed dependencies in `vendor/autoload.php` runs under Apache on
+port 80. The image uses PHP 8.3. An application that needs extensions or
+a separate document root needs its own Dockerfile.
+
+## Release builds
+
+If Compose refers to an image the repository publishes, `af init` can use
+the Dockerfile and target that the publishing workflow names. Check the
+file and stage in the summary. Without a publishing target the build
+uses the final stage. Antifailure does not insert a frontend build into a
+production Dockerfile. When a Makefile passes a numeric Go version
+from `GO_VERSION` to the build, the draft can include that argument.
+
+If a Compose command carries a password or a key, the draft leaves the whole
+command out and says so. Add it back with the value in a variable.
+
 ## Published images
 
 `strategy: image` runs an image from a registry and builds nothing. Use it for

@@ -508,3 +508,20 @@ func TestIgnore_GeneratedBuildDefaultsLeaveOutGitAndEveryNodeModules(t *testing.
 	// The user's later exception still wins over the default before it.
 	require.Equal(t, []string{"apps/web/page.tsx", "package.json", "vendor/node_modules/keep/index.js"}, c.Files)
 }
+
+func TestReaderDetached(t *testing.T) {
+	dir := tree(t, map[string]string{".git/HEAD": "detached\n", ".git/objects/pack/a": "data"})
+	require.NoError(t, os.Mkdir(filepath.Join(dir, ".git", "refs"), 0700))
+	r := tar.NewReader(build(t, dir, "").Tar())
+	for {
+		h, err := r.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		require.NoError(t, err)
+		if h.Typeflag == tar.TypeDir && strings.TrimSuffix(h.Name, "/") == ".git/refs" {
+			return
+		}
+	}
+	t.Fatal("a detached checkout needs its empty refs directory")
+}

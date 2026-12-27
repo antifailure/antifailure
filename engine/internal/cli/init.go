@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -103,6 +104,7 @@ type InitReport struct {
 	Created          bool              `json:"created"`
 	Services         []string          `json:"services"`
 	EgressRules      int               `json:"egress_rules"`
+	Unapplied        []string          `json:"unapplied,omitempty"`
 	Questions        []detect.Question `json:"questions,omitempty"`
 	Assumed          map[string]string `json:"assumed,omitempty"`
 	Findings         int               `json:"findings"`
@@ -295,7 +297,6 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 	if len(res.Draft.Services) == 0 && len(res.Draft.Checks) == 0 {
 		return aferrors.Coded(aferrors.AFDET001, "path", env.WorkDir)
 	}
-
 	// assumed was fed only by resolveQuestions, so a guess that never became a
 	// question could not be disclosed at all. That is why the one thing this
 	// command admitted to guessing was database.present: personas and workflows
@@ -325,6 +326,16 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 		return err
 	}
 
+	for i := range res.Draft.Services {
+		svc := &res.Draft.Services[i]
+		svc.DependsOn = slices.DeleteFunc(svc.DependsOn, func(dep string) bool {
+			if slices.ContainsFunc(res.Draft.Services, func(s schema.Service) bool { return s.Name == dep }) {
+				return false
+			}
+			res.Unapplied = append(res.Unapplied, "Add "+dep+" to antifailure.yaml before listing it in "+svc.Name+".depends_on.")
+			return true
+		})
+	}
 	// The workflow, when the checkout is on GitHub. Decided before the draft
 	// is rendered, because the manifest carries the block the workflow reads.
 	onGitHub := githubRemote(env.WorkDir)
@@ -353,6 +364,7 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 
 	// The draft is normalized and validated before it is written, so af init
 	// can never produce a file that af up then refuses.
+	optionalTests(res)
 	migrateNotes := append(dropUnrunnableMigrations(checkout.FS(), res.Draft), res.Unapplied...)
 	for _, n := range migrateNotes {
 		env.Out.Note(StyleWarn, n)
@@ -389,12 +401,19 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 		return err
 	}
 
+	var made []string
+	if !opts.forAgent {
+		made, err = makeSecrets(env, env.WorkDir, res.Env)
+		if err != nil {
+			return err
+		}
+	}
 	names := make([]string, 0, len(res.Draft.Services))
 	for _, s := range res.Draft.Services {
 		names = append(names, s.Name)
 	}
 	report := InitReport{
-		ManifestPath: manifestPath, Created: true, Services: names,
+		ManifestPath: manifestPath, Created: true, Services: names, Unapplied: migrateNotes,
 		EgressRules: len(egressRulesOf(res.Draft)), Questions: res.Questions,
 		UnassignedImages: res.UnassignedImages,
 		Datastores:       initDatastores(res.Datastores),
@@ -409,6 +428,9 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 		Written: []string{manifestPath}, Workflow: "none", NoTerminal: noTerminal, IgnoreChanged: ignored,
 	}
 	var extra []initExtra
+	if len(made) > 0 {
+		extra = append(extra, initExtra{StyleDim, "Generated in .antifailure/generated.env: " + strings.Join(made, ", ")})
+	}
 	if onGitHub {
 		wfPath, outcome, wErr := writeWorkflow(gitWorkTree(env.WorkDir), false)
 		if wErr != nil {
@@ -616,6 +638,7 @@ func resolveQuestions(env *Env, res *detect.Result, opts initOptions, assumed ma
 	// run with no terminal into a non interactive one. So by here either
 	// there is a terminal or nothing will be asked, and a read that would
 	// block forever cannot be reached.
+	asked := 0
 	for i := range res.Questions {
 		q := &res.Questions[i]
 		answer, given := opts.answers[q.ID]
@@ -628,7 +651,7 @@ func resolveQuestions(env *Env, res *detect.Result, opts initOptions, assumed ma
 			answer = q.Default
 			assumed[q.ID] = answer
 		case given:
-		case opts.nonInteractive:
+		case opts.nonInteractive || asked >= 3:
 			answer = q.Default
 			if answer != "" {
 				assumed[q.ID] = answer
@@ -642,23 +665,26 @@ func resolveQuestions(env *Env, res *detect.Result, opts initOptions, assumed ma
 			assumed[q.ID] = answer
 		default:
 			var err error
+			asked++
 			answer, err = ask(env, *q)
 			if err != nil {
 				return err
 			}
 		}
-		// One refusal for every way a question can arrive unanswered: a
-		// non interactive run with no default, an --answer with nothing after
-		// the equals sign, and a prompt somebody pressed return on when there
-		// was no default to take.
-		//
-		// Letting any of them through applied no answer, which left a web
-		// service with no port, which failed validation and told the user it
-		// was a defect in Antifailure. Two of these used to return AF-MAN-004,
-		// whose next step is "pass --non-interactive", which the run that hit
-		// it had already done. AF-DET-004 names the question and the flag that
-		// answers it instead.
+		// An explicit empty answer still needs correction. Without an
+		// answer, keep the rest of the application usable.
 		if answer == "" && q.Default == "" {
+			if !given {
+				if q.Migration != "" {
+					res.Unapplied = append(res.Unapplied, "Add "+detect.ShortCommand(q.Migration)+" to migrate on the service that runs it in antifailure.yaml.")
+					continue
+				}
+				if name, ok := strings.CutSuffix(strings.TrimPrefix(q.ID, "service."), ".command"); ok && slices.ContainsFunc(res.Draft.Services, func(s schema.Service) bool { return s.Kind == schema.ServiceWeb && s.Name != name }) {
+					res.Draft.Services = slices.DeleteFunc(res.Draft.Services, func(s schema.Service) bool { return s.Name == name })
+					res.Unapplied = append(res.Unapplied, "Add "+name+" with its start command to antifailure.yaml to include it.")
+					continue
+				}
+			}
 			prompt := q.Prompt
 			if len(q.Options) > 0 {
 				prompt = q.Prompt + " (one of: " + strings.Join(q.Options, ", ") + ")"
@@ -1134,6 +1160,7 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 	// A checks-only manifest has nothing to bring up, so the next command is the
 	// one that runs its checks.
 	if res.Draft.ChecksOnly() {
+		env.Out.Note(StyleWarn, "No app to start was found, so the file only runs the checks. If this is an app, add it under services.")
 		env.Out.Hint("Read it, edit anything that looks wrong, then run", "af test")
 		return
 	}
@@ -1415,7 +1442,8 @@ It holds the journal, which records every external resource an environment
 created before it was created, so that a crash at any point leaves something
 'af down' can clean up. It also holds environment records and the event log.
 
-It never holds a secret, and it never holds customer data.
+The file generated.env holds keys that were made for your application, so
+keep this directory private. It never holds customer data.
 
 Deleting it is safe but not free: the journal is how teardown knows what to
 remove. If you delete it while an environment is running, run

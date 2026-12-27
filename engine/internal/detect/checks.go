@@ -163,6 +163,7 @@ func nodeScriptArgv(mgr, script string) (string, []string) {
 // nodeCheckFindings reports each package.json that declares a test, typecheck or
 // lint script. The placeholder test script npm writes is not reported.
 func nodeCheckFindings(r *Repo, n *checkNamer) []Finding {
+	jobs := readCI(r)
 	var out []Finding
 	for _, p := range checkFiles(r, "package.json") {
 		b, ok := r.Read(p)
@@ -195,6 +196,9 @@ func nodeCheckFindings(r *Repo, n *checkNamer) []Finding {
 			f := checkFinding(n, dir, script, p, cmd, args, High,
 				fmt.Sprintf("%s has a %q script.", p, script))
 			f.Extra["image"] = image
+			if note := jobs.omission(dir, script, pkg.Scripts); note != "" {
+				f.Extra["ci_skip"] = note
+			}
 			if locked && image == "" {
 				f.Extra["note"] = "not in the draft because no supported image could be selected for engines.node. Set image to a Node version the project accepts"
 			}
@@ -423,6 +427,8 @@ func mergeChecks(findings []Finding, services []schema.Service) ([]schema.Check,
 			Reason:     f.Detail,
 		}
 		switch {
+		case hasWeb && f.Extra["ci_skip"] != "":
+			p.Note = f.Extra["ci_skip"]
 		case hasWeb && f.Extra["note"] != "":
 			p.Note = f.Extra["note"]
 		case hasWeb && p.Command == "go":

@@ -875,6 +875,16 @@ func (r *Runtime) Logs(ctx context.Context, envID, service string, tail int) ([]
 		if service != "" && name != service {
 			continue
 		}
+		if !sidecarByName {
+			inspected, inspectErr := r.cli.ContainerInspect(ctx, c.ID, client.ContainerInspectOptions{})
+			if inspectErr != nil {
+				return nil, fmt.Errorf("reading service configuration for log redaction: %w", inspectErr)
+			}
+			if inspected.Container.Config == nil {
+				return nil, fmt.Errorf("missing service configuration for log redaction")
+			}
+			r.hideDatabasePassword(inspected.Container.Config.Env)
+		}
 		rc, logErr := r.cli.ContainerLogs(ctx, c.ID, client.ContainerLogsOptions{
 			ShowStdout: true, ShowStderr: true, Tail: strconv.Itoa(tail),
 		})

@@ -6,8 +6,12 @@ sidebar:
 ---
 
 `af init` reads what is already in the repository and writes a manifest from it.
-Every value it writes came from a file: a package manifest, a Dockerfile, a
-compose file, a dependency list.
+It reads the names of environment variables in Compose. It does not copy their values into the manifest.
+For secrets that only the application checks, it can generate a random value in
+`.antifailure/generated.env`. Keep that file private.
+If one local authentication module reads the application's own username,
+password and signing key, the draft can generate those missing values too.
+The Variables table names them.
 
 ```sh
 af init
@@ -28,8 +32,21 @@ describes itself, in the files you use to run it.
 | `*.tf` files | The Terraform root modules, which become [`infrastructure.stacks`](/docs/reference/manifest#infrastructure) |
 | Test scripts, `go.mod` with tests, pytest configuration, `Cargo.toml` | [Checks](/docs/guides/cli-or-library). Beside a web service, Node and Python tests run in a container, and the rest are listed and not drafted |
 
+A Node workspace member with a start script can be a service without a
+framework. The workspace can be inside another folder. A library without
+a start script or a server dependency stays out of the service list.
+
+For a web service, detection follows package scripts in GitHub Actions.
+If a check needs earlier scripts, the summary names those steps and
+leaves the check out. Run the full job to include its setup. Missing CI
+information alone does not exclude a check.
+
+If detection finds only checks, the file holds those checks and init says that
+it found no app to start.
+
 The dependency list is the one that surprises people. A `stripe` dependency
-produces an egress rule for `api.stripe.com` in sandbox mode, a `resend`
+can produce a sandbox rule for `api.stripe.com`. Without a test key, the draft
+blocks calls and reports the integration as untested. A `resend`
 dependency produces one for `api.resend.com` in capture mode, and a `sentry`
 dependency produces a block with a sentence saying why.
 
@@ -76,30 +93,17 @@ Not added, in a folder for examples, docs or tests: examples/shop, docs.
 
 A Go program becomes a service when its own code, or a package of the repository
 it imports, starts a server. Command line tools do not, so they are named here
-and left out. A program with its own Dockerfile, compose entry or Procfile line is
-always kept. Programs in folders named `examples`, `docs` or `tests` are left out
-when the repository has an application outside them. If one of them is part of
-your application, add it under `services`.
-
-Every question has a default, so a run with nobody at the terminal still
-finishes. A port with no evidence defaults per language: 3000 for node and
-ruby, 8000 for python, 8080 for go. A start command with no evidence defaults
-to the conventional one where the language has one, such as `npm start` or
-`go run .`, and a service where nothing can be guessed is dropped from the
-draft with a note rather than failing the command. When standard input is not
-a terminal, `af init` behaves as `--non-interactive` does: it takes every
-default and lists each one under **Assumed**, which is also what `af ci` does
-when it drafts a manifest for a repository that has none.
+and left out. A service directory excluded by the root `.dockerignore` is listed
+under **Not added** unless the service has its own build context or uses a
+published image. Programs in folders named `examples`, `docs` or `tests` are
+left out when the repository has an application outside them.
 
 ## When it cannot decide
 
-```
-AF-DET-001 More than one service could be the web service: web, api, frontend.
-```
-
-Rather than picking one, it says which candidates it found. Editing the
-manifest once is faster than discovering next week that previews have been
-building the wrong thing.
+`af init` asks at most three questions. With no terminal or after the third
+question it uses the remaining defaults. If a required answer has no default,
+it stops and names the question. Check whether a service also runs migrations
+on startup before running a separate migration command.
 
 ## Re-running it
 

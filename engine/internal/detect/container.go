@@ -3,8 +3,11 @@ package detect
 import (
 	"context"
 	"fmt"
+	"io/fs"
+	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -30,15 +33,23 @@ var (
 )
 
 // dockerfileNames are the spellings that appear in real repositories.
+var helperFolder = regexp.MustCompile(`^(?:scripts?|tools|[.]github|[.]devcontainer)/`)
 var dockerfileNames = []string{"Dockerfile", "dockerfile", "Dockerfile.prod", "Dockerfile.production"}
 
 // Analyze reports what each Dockerfile says about its service.
 func (a *DockerAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) {
 	var out []Finding
+	if readyPHP(r) {
+		name := sanitizeServiceName(r.RootName())
+		out = append(out,
+			Finding{Kind: KindService, Subject: name, Value: "web", Confidence: High, Evidence: "index.php"},
+			Finding{Kind: KindCommand, Subject: name, Value: "apache2-foreground", Confidence: High, Evidence: "index.php"},
+			Finding{Kind: KindPort, Subject: name, Value: "80", Confidence: High, Evidence: "index.php"})
+	}
 	for _, p := range r.Glob(dockerfileNames...) {
 		// A Dockerfile inside a test or example directory describes something
 		// other than the application.
-		if isExamplePath(p) {
+		if isExamplePath(p) || helperFolder.MatchString(p) {
 			continue
 		}
 		body, ok := r.ReadString(p)
@@ -55,6 +66,9 @@ func (a *DockerAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) 
 			"dockerfile": p,
 			"target":     df.finalStage,
 			"base":       df.finalBase,
+		}
+		if version := goBuildVersion(r, p, body); version != "" {
+			extra["go_version"] = version
 		}
 		switch {
 		case ambiguous:
@@ -94,6 +108,9 @@ func (a *DockerAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) 
 			})
 		}
 		for _, port := range df.ports {
+			if port == 443 && slices.Contains(df.ports, 80) {
+				continue
+			}
 			out = append(out, Finding{
 				Kind: KindPort, Subject: name, Value: strconv.Itoa(port),
 				Confidence: High, Evidence: p,
@@ -101,8 +118,12 @@ func (a *DockerAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) 
 			})
 		}
 		if df.command != "" {
+			var commandInfo map[string]string
+			if df.nativeCommand {
+				commandInfo = map[string]string{"native": "yes"}
+			}
 			out = append(out, Finding{
-				Kind: KindCommand, Subject: name, Value: df.command,
+				Kind: KindCommand, Subject: name, Value: df.command, Extra: commandInfo,
 				Confidence: High, Evidence: p,
 			})
 		}
@@ -111,12 +132,13 @@ func (a *DockerAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) 
 }
 
 type dockerfileInfo struct {
-	stages     []string
-	finalStage string
-	finalBase  string
-	ports      []int
-	command    string
-	workdir    string
+	stages        []string
+	finalStage    string
+	finalBase     string
+	ports         []int
+	command       string
+	nativeCommand bool
+	workdir       string
 	// copySources are the paths COPY and ADD read out of the build context.
 	// They are the only statement a Dockerfile makes about which directory it
 	// expects to be built from. A copy from an earlier stage is excluded,
@@ -131,9 +153,21 @@ func parseDockerfile(body string) dockerfileInfo {
 	var info dockerfileInfo
 	seenPorts := map[int]bool{}
 	var entrypoint, cmd string
+	type start struct {
+		entry, cmd string
+		native     bool
+	}
+	stages := map[string]start{}
+	var ports = map[string]string{}
 
 	for _, raw := range logicalLines(body) {
 		if m := dockerFromRe.FindStringSubmatch(raw); m != nil {
+			if info.finalStage != "" {
+				stages[strings.ToLower(info.finalStage)] = start{entrypoint, cmd, info.nativeCommand}
+			}
+			base := stages[strings.ToLower(m[1])]
+			entrypoint, cmd, info.nativeCommand = base.entry, base.cmd, base.native
+			clear(ports)
 			info.finalBase = m[1]
 			// The canonical multi-stage build names its builder and leaves the
 			// runtime stage unnamed. Only assigning on a named stage therefore
@@ -147,10 +181,19 @@ func parseDockerfile(body string) dockerfileInfo {
 			}
 			continue
 		}
+		if strings.HasPrefix(raw, "ENV ") || strings.HasPrefix(raw, "ARG ") {
+			key, v, _ := strings.Cut(strings.TrimSpace(raw[4:]), "=")
+			if strings.HasSuffix(key, "PORT") {
+				ports[key] = strings.Trim(v, `"'`)
+			}
+		}
 		if m := dockerExposeRe.FindStringSubmatch(raw); m != nil {
 			for _, f := range strings.Fields(m[1]) {
 				// EXPOSE accepts 8080 and 8080/tcp alike.
 				numText := strings.SplitN(f, "/", 2)[0]
+				if strings.HasPrefix(numText, "$") {
+					numText = ports[strings.Trim(numText, "${}")]
+				}
 				if n, err := strconv.Atoi(numText); err == nil && n > 0 && n < 65536 && !seenPorts[n] {
 					seenPorts[n] = true
 					info.ports = append(info.ports, n)
@@ -172,6 +215,7 @@ func parseDockerfile(body string) dockerfileInfo {
 				entrypoint = text
 			} else {
 				cmd = text
+				info.nativeCommand = strings.HasPrefix(strings.TrimSpace(m[2]), "(")
 			}
 		}
 	}
@@ -213,23 +257,46 @@ func logicalLines(body string) []string {
 	return out
 }
 
-// normalizeDockerArgs turns the JSON array form into a plain command line, and
+// normalizeDockerArgs turns the array form into a command line for a shell, and
 // leaves the shell form as it is.
 func normalizeDockerArgs(s string) string {
-	s = strings.TrimSpace(s)
-	if !strings.HasPrefix(s, "[") {
-		return s
+	parts, ok := dockerArray(s)
+	if !ok {
+		return strings.TrimSpace(s)
 	}
-	inner := strings.TrimSuffix(strings.TrimPrefix(s, "["), "]")
-	var parts []string
-	for _, f := range strings.Split(inner, ",") {
-		f = strings.TrimSpace(f)
-		f = strings.Trim(f, `"'`)
-		if f != "" {
-			parts = append(parts, f)
+	for i, p := range parts {
+		if p == "" || strings.ContainsAny(p, " \t\n\"'`$&|;<>()*?[]{}#~!\\") {
+			parts[i] = "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
 		}
 	}
 	return strings.Join(parts, " ")
+}
+
+// composeArgs is the same for Compose, which fills in $NAME and writes $$ for a
+// dollar sign.
+func composeArgs(s string) string {
+	parts, ok := dockerArray(s)
+	if !ok {
+		return strings.TrimSpace(s)
+	}
+	for i, p := range parts {
+		if p == "" || strings.ContainsAny(p, " \t\n\"'`&|;<>()*?[]#~!\\") || strings.Contains(p, "$$") {
+			parts[i] = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", "$$", `\$`).Replace(p) + `"`
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func dockerArray(s string) ([]string, bool) {
+	s = strings.TrimSpace(s)
+	if !strings.HasPrefix(s, "[") {
+		return nil, false
+	}
+	var parts []string
+	if yaml.Unmarshal([]byte(s), &parts) != nil {
+		return nil, false
+	}
+	return parts, true
 }
 
 // copySourcesOf returns the context paths one COPY or ADD instruction reads.
@@ -239,7 +306,10 @@ func normalizeDockerArgs(s string) string {
 // context is and is dropped whole. Every other flag is dropped individually,
 // and the last remaining field is the destination inside the image.
 func copySourcesOf(args string) []string {
-	fields := strings.Fields(normalizeDockerArgs(args))
+	fields, ok := dockerArray(args)
+	if !ok {
+		fields = strings.Fields(args)
+	}
 	var kept []string
 	for _, f := range fields {
 		if strings.HasPrefix(f, "--") {
@@ -486,7 +556,7 @@ func (a *ComposeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error)
 					kind = "web"
 				}
 				if own, ok := publishedHere(r, svc.image); ok {
-					out = append(out, own.findings(name, kind, p, svc.image, detail)...)
+					out = append(out, own.publishedBuild(r, name, kind, p, svc.image, detail)...)
 					out = append(out, svc.details(name, p, declared, provided)...)
 					continue
 				}
@@ -503,6 +573,24 @@ func (a *ComposeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error)
 						Extra:  map[string]string{"image": composeDefault(svc.image)},
 					})
 			} else {
+				if svc.hasBuild && svc.dockerfile == "" && helperFolder.MatchString(path.Join(dirOf(p), svc.buildContext, "Dockerfile")) {
+					svc.dockerfile = "Dockerfile"
+				}
+				if svc.dockerfile != "" && showable(svc.dockerfile) {
+					context := normalizeDir(path.Join(dirOf(p), svc.buildContext))
+					file := path.Join(context, svc.dockerfile)
+					if r.Exists(file) && !strings.HasPrefix(file, "../") && !strings.HasPrefix(context, "..") {
+						svc.buildContext = dirOf(file)
+						out = append(out, Finding{Kind: KindBuild, Subject: name, Value: "dockerfile", Confidence: High, Evidence: p, Extra: map[string]string{"dockerfile": file, "dir": svc.buildContext, "context": context}})
+						if svc.port == 0 {
+							body, _ := r.ReadString(file)
+							df := parseDockerfile(body)
+							if len(df.ports) == 1 {
+								svc.port = df.ports[0]
+							}
+						}
+					}
+				}
 				out = append(out, Finding{
 					Kind: KindService, Subject: name, Value: "web",
 					Confidence: conf, Evidence: p, Detail: detail,
@@ -519,20 +607,55 @@ type composeService struct {
 	name         string
 	image        string
 	buildContext string
+	dockerfile   string
 	// hasBuild records that the service declares build at all. buildContext
 	// cannot say so, because `build: .` leaves it empty exactly as a service
 	// with no build key does.
-	hasBuild  bool
-	port      int
-	command   string
-	dependsOn []string
-	envNames  []string
+	hasBuild   bool
+	port       int
+	inlinePort int
+	command    string
+	dependsOn  []string
+	envNames   []string
 	// envValues holds the values as well as the names, for the handful of
 	// variables whose value is the finding. LocalStack's SERVICES is the
 	// case this exists for: it names the AWS services the application uses,
 	// declared by the developer, and it is better evidence than a dependency
 	// list because it is what they configured rather than what they installed.
 	envValues map[string]string
+}
+
+// Compose commands are committed with the draft. Do not repeat login flags.
+var loginArgument = regexp.MustCompile(`(?i)authorization:\s*|--proxy-user\b|\bcurl\s+-[a-z]*u|[?&](?:password|token)=`)
+var scopedPackage = regexp.MustCompile(`(^|\s)@[\w.-]+/[\w.-]+\b`)
+
+const secretName = `(?:[a-z0-9]+[-_])*(?:password|passwd|token|secret|api[-_]?key|private[-_]?key|access[-_]?key|requirepass)`
+
+// secretArgument is a named login followed by a value. A plain variable is no
+// value, but a variable with a default carries one.
+var secretArgument = regexp.MustCompile(`(?i)(?:(?:--|(?:^|[\s"'])-)(` + secretName + `)["']?[=\s]|(?:^|[\s"'])(` + secretName + `)=)["'\s]*(?:[^\s"'$]|\$\{\w+:?-[^}])`)
+
+// safeCommand returns the command, or the name of the login that it carries. It
+// is left out whole. Cutting the value out needs a shell's reading of quotes,
+// and a mistake there puts the value in a file that people commit.
+func safeCommand(cmd string) (string, string) {
+	decoded, err := url.QueryUnescape(cmd)
+	if err != nil {
+		decoded = cmd
+	}
+	// A quote inside a quoted word is written with a backslash.
+	for _, c := range []string{decoded, strings.ReplaceAll(decoded, `\`, "")} {
+		if m := secretArgument.FindStringSubmatch(c); m != nil {
+			return "", m[1] + m[2]
+		}
+		if loginArgument.MatchString(c) {
+			return "", "login"
+		}
+	}
+	if !showable(scopedPackage.ReplaceAllString(cmd, " pkg")) {
+		return "", "login"
+	}
+	return cmd, ""
 }
 
 // details are the findings about one service that do not depend on where its
@@ -546,9 +669,13 @@ func (svc *composeService) details(name, p string, declared, provided map[string
 			Detail: fmt.Sprintf("%s publishes container port %d.", p, svc.port),
 		})
 	}
-	if svc.command != "" {
+	command, omitted := safeCommand(svc.command)
+	if omitted != "" {
+		out = append(out, Finding{Kind: KindNote, Subject: name + ".withheld", Evidence: p, Detail: fmt.Sprintf("%s: omitted %s from the command in %s because it can contain a credential.", name, omitted, p)})
+	}
+	if command != "" {
 		out = append(out, Finding{
-			Kind: KindCommand, Subject: name, Value: svc.command,
+			Kind: KindCommand, Subject: name, Value: command,
 			Confidence: High, Evidence: p,
 		})
 	}
@@ -646,18 +773,31 @@ func parseCompose(body string) []composeService {
 			cur.image = plainText(value)
 			section = ""
 		case key == "command":
-			cur.command = normalizeDockerArgs(plainText(value))
+			cur.command = composeArgs(plainText(value))
+
 			section = ""
 		case key == "build":
 			cur.hasBuild = true
-			if value != "" && value != "." {
+			if strings.HasPrefix(value, "{") {
+				var spec struct{ Context, Dockerfile string }
+				if yaml.Unmarshal([]byte(value), &spec) == nil {
+					cur.buildContext = normalizeDir(spec.Context)
+					cur.dockerfile = spec.Dockerfile
+				}
+			} else if value != "" && value != "." {
 				cur.buildContext = strings.Trim(value, `"'`)
 			}
 			section = "build"
+		case key == "dockerfile" && section == "build":
+			cur.dockerfile = plainText(value)
 		case key == "context" && section == "build":
 			cur.buildContext = strings.Trim(value, `"'`)
 		case key == "ports":
 			section = "ports"
+			var ports []string
+			if strings.HasPrefix(value, "[") && yaml.Unmarshal([]byte(value), &ports) == nil && len(ports) > 0 {
+				cur.inlinePort = containerPort(ports[0])
+			}
 		case key == "depends_on":
 			section = "depends_on"
 		case key == "environment":
@@ -666,7 +806,7 @@ func parseCompose(body string) []composeService {
 			item := strings.Trim(strings.TrimSpace(strings.TrimPrefix(trimmed, "-")), `"'`)
 			switch section {
 			case "ports":
-				if p := containerPort(item); p != 0 && cur.port == 0 {
+				if p := containerPort(withoutComment(item)); p != 0 && cur.port == 0 {
 					cur.port = p
 				}
 			case "depends_on":
@@ -686,6 +826,11 @@ func parseCompose(body string) []composeService {
 	}
 	if cur != nil {
 		out = append(out, *cur)
+	}
+	for i := range out {
+		if out[i].hasBuild && out[i].port == 0 {
+			out[i].port = out[i].inlinePort
+		}
 	}
 	return out
 }
@@ -910,6 +1055,9 @@ func (a *ProcfileAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error
 			if command == "" {
 				continue
 			}
+			if command == "vendor/bin/heroku-php-apache2" && dir == "" && readyPHP(r) {
+				command = "apache2-foreground"
+			}
 			name := sanitizeServiceName(procName)
 			// Heroku's convention: the process named web receives traffic and
 			// everything else does not.
@@ -955,3 +1103,11 @@ func portFromCommand(cmd string) int {
 
 // unusedPathHelper keeps the path import honest if the analyzer set changes.
 var _ = path.Base
+
+func readyPHP(r *Repo) bool {
+	if !r.Exists("index.php") || !r.Exists("composer.json") || r.Exists("package.json") || r.Exists("Dockerfile") {
+		return false
+	}
+	st, err := fs.Stat(r.fsys, "vendor/autoload.php")
+	return err == nil && st.Mode().IsRegular()
+}

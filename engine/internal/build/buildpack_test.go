@@ -463,7 +463,7 @@ func TestShellForm_QuotesArgumentsThatNeedIt(t *testing.T) {
 
 func TestBuildpackNames_ListsEveryOne(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, []string{"go", "node", "python", "ruby"}, BuildpackNames())
+	require.Equal(t, []string{"go", "node", "php", "python", "ruby"}, BuildpackNames())
 	require.Len(t, buildpacks, len(BuildpackNames()),
 		"a buildpack that is not listed cannot be discovered by anybody")
 }
@@ -506,5 +506,49 @@ func TestNodeBuildpack_ThePackageManagerIsInTheImageForTheUserThatStarts(t *test
 			require.Greater(t, strings.Index(df, "COPY --from=deps /opt/corepack /opt/corepack"), runtime,
 				"%s: the runtime stage carries the copy\n%s", name, df)
 		}
+	}
+}
+
+func TestReaderPHP(t *testing.T) {
+	bp, ok := DetectBuildpack(mapFS{"index.php": "<?php", "composer.json": "{}", "vendor/autoload.php": "<?php"}, "", "", 80)
+	require.True(t, ok)
+	require.Contains(t, bp.Dockerfile, "php:8.3-apache")
+}
+
+func TestStartNodeWithPHP(t *testing.T) {
+	bp := detect(t, mapFS{"index.php": "<?php", "composer.json": "{}", "vendor/autoload.php": "<?php", "package.json": "{}"}, "", "node server.js", 3000)
+	require.Equal(t, "node", bp.Name)
+}
+
+func TestReliableManager(t *testing.T) {
+	bp := detect(t, mapFS{"package.json": `{"packageManager":"pnpm@10.7.0","engines":{"node":"26"}}`}, "", "", 3000)
+	require.Contains(t, bp.Dockerfile, "npm install -g pnpm@10.7.0")
+}
+func TestReliableInstall(t *testing.T) {
+	bp := detect(t, mapFS{"package.json": `{"scripts":{"postinstall":"build/helper.sh ci"}}`, "build/helper.sh": "true", "package-lock.json": "{}"}, "", "", 3000)
+	require.Less(t, strings.Index(bp.Dockerfile, "COPY . ."), strings.Index(bp.Dockerfile, "npm ci"))
+}
+func TestReliablePython(t *testing.T) {
+	bp := detect(t, mapFS{"pyproject.toml": "[project]\ndynamic=['version']", "pkg/__init__.py": "x=1"}, "", "", 8000)
+	require.Less(t, strings.Index(bp.Dockerfile, "COPY . ."), strings.Index(bp.Dockerfile, "pip install"))
+}
+
+func TestLastPython(t *testing.T) {
+	bp := detect(t, mapFS{"api/main.py": "", "api/requirements.txt": "", "api/pyproject.toml": "[project]"}, "api", "python api/main.py", 8000)
+	require.NotContains(t, bp.Dockerfile, "WORKDIR /app/api")
+	require.Contains(t, bp.Dockerfile, `CMD ["python", "api/main.py"]`)
+}
+func TestLastVersion(t *testing.T) {
+	member := detect(t, mapFS{"package.json": `{"workspaces":["app"],"engines":{"node":"26"},"packageManager":"pnpm@12.4.1"}`, "app/package.json": "{}", "pnpm-lock.yaml": ""}, "app", "", 3000)
+	require.Contains(t, member.Dockerfile, "FROM node:26-")
+	require.Contains(t, member.Dockerfile, "npm install -g pnpm@12.4.1")
+
+	for _, files := range []mapFS{
+		{"package.json": `{"engines":{"node":">22 <25"},"packageManager":"pnpm@10.7.0"}`, ".nvmrc": "18"},
+		{"package.json": "{}", ".node-version": "24.1.0"},
+		{"package.json": "{}", ".tool-versions": "python 3.11\nnodejs 24.1.0\n"},
+		{"package.json": `{"volta":{"node":"24.2.0"}}`},
+	} {
+		require.Contains(t, detect(t, files, "", "", 3000).Dockerfile, "FROM node:24-")
 	}
 }
