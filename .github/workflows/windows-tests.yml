@@ -45,6 +45,12 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Git gives up on a crawling download and checkout tries again. The reason and
+  # the numbers are at the top of ci.yml.
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+  GIT_HTTP_LOW_SPEED_TIME: '30'
+
 jobs:
   # What this pull request changes. One that holds nothing but the website does not
   # wait for the engine's tests, which no file under www/ can reach. Those jobs are
