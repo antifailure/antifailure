@@ -97,6 +97,8 @@ type checked struct {
 	Started, Up bool
 	// Replaced are the services of a copy that was up which this run restarted.
 	Replaced []string
+	// Degraded is what is wrong with the copy and changes no answer.
+	Degraded []string
 	// LeftOut names the calls in the copy's log that were not judged, and why.
 	LeftOut []skippedPart
 	Took    time.Duration
@@ -665,6 +667,12 @@ func runPhases(
 		if up != nil {
 			run.URL, run.Golden, run.EmptySource = up.URL, up.Golden, up.EmptySource
 			out.services = up.Services
+			// Only this one: a check that failed for another entry of Degraded
+			// says so itself, and a note would count as a check that did not run.
+			if up.OpenDatabase != "" {
+				out.Degraded = []string{up.OpenDatabase}
+				run.Notes = append(run.Notes, up.OpenDatabase)
+			}
 		}
 		if upErr != nil {
 			// The environment did not come up, which is not evidence about the change.

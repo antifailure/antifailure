@@ -3470,7 +3470,7 @@ export function createServer(options: ServerOptions) {
     if (!engine) return c.json({ error: 'This token is not valid.' }, 401)
     const runId = c.req.param('runId')
     const beat = await options.pool.withTenant({ orgId: engine.orgId }, (db) =>
-      heartbeat(db, { runId, holder: engine.tokenId, now: clock.now() }),
+      heartbeat(db, { runId, holder: engine.tokenId, engine, now: clock.now() }),
     )
     if (!beat.held) {
       // Named rather than answered with a bare 404. An engine that has lost its
@@ -3775,6 +3775,7 @@ export function createServer(options: ServerOptions) {
           // misconfigured.
           mailer: options.emailSignIn?.mailer ?? null,
           productName: options.emailSignIn?.productName ?? 'Antifailure',
+          keyring: options.keyring ?? null,
           analytics,
           analyticsOperatorOrgSlug: options.analyticsOperatorOrgSlug ?? null,
           hostedRequiredPlan,

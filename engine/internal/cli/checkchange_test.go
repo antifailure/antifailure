@@ -89,6 +89,8 @@ type fakeCopy struct {
 	browserNotes, unwatched []string
 	// maskedNote names the columns that were replaced only because no rule names them.
 	maskedNote string
+	// openDatabase is the warning about a database that others can open.
+	openDatabase string
 }
 
 // fails is an error that quotes a secret, or nil when the copy keeps none.
@@ -150,6 +152,10 @@ func (f *fakeCopy) Up(ctx context.Context) (*env.Result, error) {
 	}
 	res := f.result()
 	res.Services[0].ContainerID = f.after
+	if f.openDatabase != "" {
+		res.OpenDatabase = f.openDatabase
+		res.Degraded = []string{f.openDatabase, "the personas could not be created"}
+	}
 	return res, nil
 }
 
@@ -600,6 +606,28 @@ func TestBothCommandsSayWhatTheBrowserHadToSay(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, out.Run.Egress)
 	require.Subset(t, out.Run.Notes, []string{"a page was refused a host", "the runner is older"}, "no counts to say it with")
+}
+
+// Both commands bring the copy up themselves, so nobody sees af up say it. It is
+// no check that did not run, so it leaves the answer as it is.
+func TestBothCommandsSayThatTheDatabaseIsOpen(t *testing.T) {
+	const open = "the database af-db-shop was started by an older af, with a password that is public. Other containers can open it."
+	forTest, forCI, sound := newFakeCopy("app.js"), newFakeCopy("app.js"), newFakeCopy("app.js")
+	forTest.up, forTest.openDatabase, forCI.openDatabase = true, open, open
+	e := checkEnv(t, &bytes.Buffer{})
+	out, err := testCopy(context.Background(), e, forTest, forTest.m, e.WorkDir, CheckOptions{})
+	require.NoError(t, err)
+	doc, err := json.Marshal(documentOf(&env.TestReport{}, out, cleanerFor(e)))
+	require.NoError(t, err)
+	require.Contains(t, string(doc), `"degraded":["`+open+`"]`)
+
+	ci, err := afCI(t, context.Background(), forCI)
+	require.NoError(t, err)
+	require.Contains(t, ci.Run.Markdown(), open)
+	require.NotContains(t, ci.Run.Markdown(), "personas")
+	without, err := afCI(t, context.Background(), sound)
+	require.NoError(t, err)
+	require.Equal(t, without.Run.Answer(), ci.Run.Answer())
 }
 
 // An application that does not start may miss what the masked copy replaced, so both

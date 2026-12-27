@@ -89,7 +89,7 @@ func TestReportChecksStarted_SaysWhatStartedTheRunAndWhatWasCheckedOut(t *testin
 	}
 	git("init", "-q", "-b", "main")
 	git("commit", "-q", "--allow-empty", "-m", "x")
-	head := checkedOut(root)
+	head := CheckedOut(root)
 	require.Len(t, head, 40)
 	fields := func(branch string, env map[string]string) map[string]any {
 		o := &Orchestrator{opts: Options{Root: root, Branch: branch, Repository: "a/b", Clock: clock.Real{},
@@ -110,4 +110,23 @@ func TestReportChecksStarted_SaysWhatStartedTheRunAndWhatWasCheckedOut(t *testin
 	require.Equal(t, []any{"push", "main"}, []any{got["trigger"], got["branch"]})
 	got = fields("chosen", gitlab)
 	require.Equal(t, "chosen", got["branch"], "a branch somebody named is kept")
+}
+
+func TestRunFields_SayWhichCommitWasCheckedOutOnEveryEvent(t *testing.T) {
+	root := t.TempDir()
+	fields := func() map[string]any {
+		o := &Orchestrator{opts: Options{Root: root, Branch: "main", Repository: "a/b", Clock: clock.Real{}, Manifest: &schema.Manifest{}}}
+		got := map[string]any{}
+		for _, f := range o.runFields("run_1", "workflows") {
+			got[f.Key] = f.Value
+		}
+		return got
+	}
+	require.NotContains(t, fields(), "checked_out", "a folder that is no checkout has no commit to name")
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"commit", "-q", "--allow-empty", "-m", "x"}} {
+		out, err := exec.Command("git", append([]string{"-C", root, "-c", "user.name=t", "-c", "user.email=t@example.test"}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	require.Equal(t, CheckedOut(root), fields()["checked_out"])
+	require.Len(t, fields()["checked_out"], 40)
 }

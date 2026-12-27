@@ -40,6 +40,7 @@ func TestEveryGapHasARow(t *testing.T) {
 		{gapNoWorkflow, couldNotTell, Run{}, "the application, because no workflow ran"},
 		{gapWorkflow, couldNotTell, with(func(r *Run) { r.Workflows = append(r.Workflows, Workflow{Name: "b", Verdict: "blocked"}) }), "1 workflow that did not reach an answer"},
 		{gapFlaky, couldNotTell, Run{Workflows: []Workflow{{Name: "b", Verdict: "flaky"}}}, "whether any workflow passes every time"},
+		{gapFlaky, couldNotTell, with(func(r *Run) { r.Workflows = append(r.Workflows, Workflow{Name: "b", Verdict: "flaky"}) }), "whether 1 workflow passes every time"},
 		{gapCheck, couldNotTell, with(func(r *Run) { r.Checks = []Check{{Name: "types", Verdict: "blocked"}} }), "1 check that could not be run"},
 		{gapInvariant, couldNotTell, with(func(r *Run) { r.Invariants = []Invariant{{Name: "i", Error: "refused"}} }), "1 invariant that could not be asked"},
 		{gapLoad, couldNotTell, with(func(r *Run) { r.Load = &Load{Sent: 4, Unavailable: "interrupted"} }), "behaviour under load"},
@@ -159,6 +160,7 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"Antifailure has no supply chain rules for these files yet: go.mod changed", "../supply/files.go", "Antifailure has no supply chain rules for these files yet: "},
 		{"Keys marked as made up for a test: 2, at a.ts:1", "../credentials/credentials.go", "Keys marked as made up for a test: "},
 		{"Git LFS pointers read: 3. The files", "../credentials/credentials.go", "Git LFS pointers read: "},
+		{"the database af-db-shop was started by an older af, with a password that is public. Other", "../db/docker/password.go", " was started by an older af, "},
 		{"the side-effect base environment is still up; run", "../cli/security.go", "the side-effect base environment is still up"},
 	}
 	used := map[int]bool{}

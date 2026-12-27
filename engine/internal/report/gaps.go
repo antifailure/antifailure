@@ -154,6 +154,7 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^Antifailure has no supply chain rules for these files yet: `), "the check has rules for npm and Python files, and says which other ones the change touches"},
 	{regexp.MustCompile(`^Keys marked as made up for a test: \d+, at `), "the files were searched, and these keys were already marked"},
 	{regexp.MustCompile(`^Git LFS pointers read: \d+\. `), "the files they stand for are not in git"},
+	{regexp.MustCompile(`^the database \S+ was started by an older af, with a password that is public\. `), "every check ran, and this says how to close the database"},
 	{regexp.MustCompile(`^the side-effect base environment is still up`), "the comparison ran, and something was left behind"},
 }
 
@@ -281,8 +282,15 @@ func (r Run) gaps() []gap {
 		out = append(out, gap{kind: gapNoWorkflow, one: "the application, because no workflow ran", line: "No workflow ran, because antifailure.yaml has none."})
 	}
 	out = append(out, r.unfinishedWorkflows()...)
-	if len(r.workflowsWith(VerdictFlaky)) > 0 && len(r.workflowsWith(VerdictPass)) == 0 {
-		out = append(out, gap{kind: gapFlaky, one: "whether any workflow passes every time", line: "No workflow passed every time it was tried."})
+	if n := len(r.workflowsWith(VerdictFlaky)); n > 0 {
+		g := gap{kind: gapFlaky, one: "whether any workflow passes every time", line: "No workflow passed every time it was tried."}
+		if len(r.workflowsWith(VerdictPass)) > 0 {
+			// Beside one that passed this said ready to merge, and the check on the
+			// same pull request said no. Nobody knows which of its tries is right.
+			g.one = "whether " + plural(n, "workflow passes", "workflows pass") + " every time"
+			g.line = plural(n, "workflow", "workflows") + " passed on one try and failed on another."
+		}
+		out = append(out, g)
 	}
 
 	// A check has two answers. Any other word is no answer.

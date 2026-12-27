@@ -64,6 +64,9 @@ type Options struct {
 	// because "it did not finish in time" is a finding and losing it would be
 	// the same silence the hosted teardown used to produce.
 	Timeout time.Duration
+	// BringUp brings the environment up before the work, when it is set. A run
+	// that started on a machine of its own has none to find.
+	BringUp func(context.Context) error
 	// Teardown removes the environment when the work ends, however it ends.
 	//
 	// Off by default. A hosted run against a long lived environment must not
@@ -138,6 +141,14 @@ func Execute(ctx context.Context, opts Options) (*Result, error) {
 		finish(res, opts, stateFor(err), VerdictBlocked, "", stopped(err))
 		tearDown(ctx, opts, res)
 		return res, nil
+	}
+
+	if opts.BringUp != nil {
+		if err := opts.BringUp(work); err != nil {
+			settle(res, opts, err, "", "")
+			tearDown(ctx, opts, res)
+			return res, nil
+		}
 	}
 
 	status, err := opts.Runner.Status(work)

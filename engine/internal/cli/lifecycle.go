@@ -480,6 +480,7 @@ It ends with a table of how long each phase took.`),
 				// that had just been diagnosed correctly.
 				if res != nil {
 					renderServices(e, res.Services)
+					upErr = withDegraded(e, res.Degraded, upErr)
 					// The time is most useful exactly here: a run that failed
 					// in one phase still says how long each earlier phase took.
 					renderPhases(e, res.Phases)
@@ -502,9 +503,7 @@ It ends with a table of how long each phase took.`),
 
 			e.Out.Println("")
 			renderServices(e, res.Services)
-			for _, d := range res.Degraded {
-				e.Out.Printf("  %s %s\n", e.Out.S(StyleBold, "Degraded"), e.Out.Wrap(d, 11))
-			}
+			renderDegraded(e, res.Degraded)
 			e.Out.Println("")
 			if res.URL != "" {
 				e.Out.Printf("  %s  %s\n", e.Out.S(StyleBold, "Open"), e.Out.S(StyleAccent, res.URL))
@@ -958,6 +957,30 @@ func phasesOrEmpty(p []phasetime.Timing) []phasetime.Timing {
 		return []phasetime.Timing{}
 	}
 	return p
+}
+
+func renderDegraded(e *Env, degraded []string) {
+	for _, d := range degraded {
+		e.Out.Printf("  %s %s\n", e.Out.S(StyleBold, "Degraded"), e.Out.Wrap(d, 11))
+	}
+}
+
+// degradedError is a failed af up that left something else wrong as well.
+type degradedError struct {
+	error
+	degraded []string
+}
+
+func (e *degradedError) Unwrap() error { return e.error }
+
+// withDegraded says what is wrong besides err: here in the text form, and in the
+// error itself for the JSON form.
+func withDegraded(e *Env, degraded []string, err error) error {
+	if len(degraded) == 0 {
+		return err
+	}
+	renderDegraded(e, degraded)
+	return &degradedError{err, degraded}
 }
 
 // degradedOrEmpty keeps the JSON field an array, never null.

@@ -504,6 +504,9 @@ type Result struct {
 	// succeeds, but "ok" must not be the only thing it says when nobody can
 	// sign in.
 	Degraded []string
+	// OpenDatabase is the one entry of Degraded that says that other containers
+	// can open the database. Nothing that was measured is wrong because of it.
+	OpenDatabase string
 	// EmptySource reports that the golden this environment branched holds no
 	// production data, because database.source_url_env names nothing and no
 	// seed command was run. The report says so at the top, because an
@@ -2788,14 +2791,18 @@ func sameNames(a, b []string) bool {
 // same three places as recordPersonaFailure.
 func (o *Orchestrator) recordBranchWarning(ctx context.Context, s *session, result *Result, b provider.Branch) {
 	p, ok := s.dbProv.(interface {
-		BranchWarning(context.Context, provider.Branch) string
+		BranchWarning(context.Context, provider.Branch) (said string, open bool)
 	})
 	if !ok || b.ProviderRef == "" {
 		return
 	}
-	msg := o.opts.Redactor.String(p.BranchWarning(ctx, b))
+	msg, open := p.BranchWarning(ctx, b)
+	msg = o.opts.Redactor.String(msg)
 	if msg == "" {
 		return
+	}
+	if open {
+		result.OpenDatabase = msg
 	}
 	o.progress(msg)
 	o.emit(s, events.LevelWarn, events.Warning, msg)

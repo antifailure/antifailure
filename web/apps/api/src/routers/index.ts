@@ -40,6 +40,7 @@ import {
 } from './dispatch.ts'
 import { runtimesRouter } from './runtimes.ts'
 import { workloadsRouter } from './workloads.ts'
+import { alertsRouter } from './alerts.ts'
 import { expireOverdueCommands } from '../workloads/commands.ts'
 import { billingRouter } from './billing.ts'
 import { subscriptionsRouter } from './subscriptions.ts'
@@ -1640,6 +1641,7 @@ export const appRouter = router({
   members: membersRouter,
   runtimes: runtimesRouter,
   workloads: workloadsRouter,
+  alerts: alertsRouter,
   billing: billingRouter,
   tokens: tokensRouter,
   org: orgRouter,
