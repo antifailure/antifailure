@@ -1,20 +1,20 @@
 The page for marketplaces moved to another address, and every link to it now leads to a page that does not exist.
 
 diff --git a/www/components/pages/solutions/data.js b/www/components/pages/solutions/data.js
-index b03b58f03..56ca1c987 100644
+index b6c669b47..bde51a1dc 100644
 --- a/www/components/pages/solutions/data.js
 +++ b/www/components/pages/solutions/data.js
-@@ -206,7 +206,7 @@ export const VERTICALS = [
+@@ -97,7 +97,7 @@ export const VERTICALS = [
      ],
    },
    {
 -    slug: 'marketplaces',
 +    slug: 'marketplace',
      name: 'Marketplaces',
-     icon: 'marketplaces',
-     card: 'Test matching, notifications, and settlement with services and workers running together.',
+     card: 'Test buyers, sellers and orders together.',
+     cardShot: 'mktStall',
 diff --git a/www/lib/routes.ts b/www/lib/routes.ts
-index 9893ac1db..69543bebb 100644
+index 14df67de6..df254608e 100644
 --- a/www/lib/routes.ts
 +++ b/www/lib/routes.ts
 @@ -100,7 +100,7 @@ export const ROUTES: readonly Route[] = [
@@ -24,5 +24,5 @@ index 9893ac1db..69543bebb 100644
 -    path: "/solutions/marketplaces",
 +    path: "/solutions/marketplace",
      title: pageTitle("Marketplaces"),
-     description: "Queues, workers and dual-writes, exercised where the ordering actually varies.",
-     summary: "Testing the orderings a marketplace hits: queues, workers, dual-writes.",
+     description: "Test buyers, sellers, orders and background work together on a copy of your marketplace, before an order goes wrong.",
+     summary: "How a marketplace tests orders placed twice, stuck orders and busy days.",

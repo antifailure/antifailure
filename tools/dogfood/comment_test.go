@@ -272,3 +272,24 @@ func TestTheDogfoodReportIsWrittenIntoTheJobsOwnCommentAndNobodyElses(t *testing
 		})
 	}
 }
+
+// The suites run on a machine of their own, and one comment says what both found.
+// A suite job that reported nothing has to be said, because the rest of the
+// comment can read as if everything passed.
+func TestTheCommentSaysWhatOurOwnSuitesDid(t *testing.T) {
+	step := commentStep(t)
+	const report = "mkdir -p report suites\necho 'the environment is fine' > report/dogfood-report.md\n"
+
+	step.Run = report + "echo 'runner-tests failed' > suites/dogfood-report.md\n" + commentStep(t).Run
+	_, body := commentWrites(t, step, nil)
+	for _, want := range []string{"the environment is fine", "# Our own test suites", "runner-tests failed"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the comment does not say %q:\n%s", want, body)
+		}
+	}
+
+	step.Run = report + commentStep(t).Run
+	if _, body = commentWrites(t, step, nil); !strings.Contains(body, "They did not get far enough to report") {
+		t.Errorf("the suites reported nothing and the comment does not say so:\n%s", body)
+	}
+}
