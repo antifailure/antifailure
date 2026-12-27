@@ -55,8 +55,8 @@ func TestRenderMaskPlan_CountsReviewedColumnsApartAndSaysATableGetsNoStatement(t
 	require.Contains(t, text, "  1 columns across 1 tables, about 400 rows.\n",
 		"a preserved column or a table with nothing to rewrite is counted as a rewrite")
 	require.Contains(t, text,
-		"  4 columns reviewed and found safe, which are not written; "+
-			"1 tables have nothing else and get no statement.\n",
+		"  4 columns were reviewed and found safe, so nothing is written to them. "+
+			"1 tables have only such columns and are not changed.\n",
 		"the reviewed columns are not counted apart from the rewrites")
 
 	_, currencies, found := strings.Cut(text, "public.currencies\n")

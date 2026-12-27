@@ -195,14 +195,19 @@ func TestClearMailWiring_EveryBranchMakerIsKnownAndClears(t *testing.T) {
 	fset, files := parsePackage(t)
 	// Branch is reached through one choke point, guardedBranch, which decides
 	// whether a found branch may be reset before it calls the provider. No
-	// other function may call s.dbProv.Branch, and the makers are the callers
-	// of that choke point.
+	// other function may call s.dbProv.Branch. The makers are branchFrom, which
+	// calls that choke point, and the callers of scratchBranch, which calls it
+	// for a copy that one command makes and removes.
 	if got := sortedKeys(funcsCalling(fset, files, "Branch", "dbProv")); !sameSet(got, []string{"guardedBranch"}) {
 		t.Fatalf("s.dbProv.Branch is called from %v; it must be called only by guardedBranch", got)
 	}
-	makers := funcsCalling(fset, files, "guardedBranch", "")
+	if got := sortedKeys(funcsCalling(fset, files, "guardedBranch", "")); !sameSet(got, []string{"branchFrom", "scratchBranch"}) {
+		t.Fatalf("guardedBranch is called from %v; it must be called only by branchFrom and scratchBranch", got)
+	}
+	makers := funcsCalling(fset, files, "scratchBranch", "")
+	makers["branchFrom"] = nil
 	if !sameSet(sortedKeys(makers), branchMakers) {
-		t.Fatalf("guardedBranch is called from %v; the known makers are %v", sortedKeys(makers), branchMakers)
+		t.Fatalf("a branch is made by %v; the known makers are %v", sortedKeys(makers), branchMakers)
 	}
 	clears := funcsCalling(fset, files, "clearMailOnBranch", "")
 	for _, m := range branchMakers {

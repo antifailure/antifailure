@@ -79,5 +79,5 @@ func TestSeparateJSON(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &doc))
 	require.Len(t, doc.Skipped, 1)
 	require.NotContains(t, doc.Rehearsal, "skipped")
-	require.Contains(t, full.Explain(), "Migrations rehearsed: 1 pending")
+	require.Contains(t, full.Explain(), "Migrations tested: 1 pending")
 }

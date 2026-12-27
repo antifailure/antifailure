@@ -111,7 +111,7 @@ func TestTheSQLNotesSayWhatIsTrueOfASQLComparison(t *testing.T) {
 	})
 	require.Contains(t, notes, "copy on write")
 	require.Contains(t, notes, "autovacuum, the checkpointer and the background writer")
-	require.Contains(t, notes, "the two databases diverge as the comparison runs")
+	require.Contains(t, notes, "databases drift apart as the comparison runs")
 	require.Contains(t, notes, "built once on this build from pg_stat_statements")
 	require.Contains(t, notes, "8 clients")
 	require.Contains(t, notes, "no think time between transactions")
@@ -154,7 +154,7 @@ func TestTheNotesAreChosenByWhichWorkloadRan(t *testing.T) {
 		Rounds: 16, RoundDuration: time.Second, Warmup: time.Second, Golden: "g",
 	})
 	require.Contains(t, http[0], "each side was sent 16 rounds")
-	require.Contains(t, http[len(http)-1], "both sides branched the same golden")
+	require.Contains(t, http[len(http)-1], "both sides started from the same database copy")
 
 	sql := loadCompareNotes(&LoadCompareResult{
 		SQL: true, Rounds: 16, RoundDuration: time.Second, Warmup: time.Second, Golden: "g",

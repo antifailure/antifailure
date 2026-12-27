@@ -69,7 +69,7 @@ func (o *Orchestrator) publishGolden(
 	o.progress("publishing " + gv.ID + " to " + store.Name())
 
 	pubEnv := o.envID + "-publish"
-	branch, _, err := o.guardedBranch(ctx, s, gv.ID, pubEnv, false, nil)
+	branch, err := o.scratchBranch(ctx, s, gv.ID, pubEnv, nil)
 	if err != nil {
 		return err
 	}

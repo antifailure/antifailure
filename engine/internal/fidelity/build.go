@@ -301,7 +301,7 @@ func services(obs Observation) Dimension {
 	d := Dimension{Name: schema.FidelityServices}
 	declared := obs.Manifest.Services
 	if len(declared) == 0 {
-		d.NotApplicable = "the manifest declares no services"
+		d.NotApplicable = "antifailure.yaml lists no services"
 		return d
 	}
 	if obs.ServicesReason != "" {
@@ -375,7 +375,7 @@ func describeService(s schema.Service, r provider.RunningService) string {
 func database(obs Observation) Dimension {
 	d := Dimension{Name: schema.FidelityDatabase}
 	if obs.Manifest.Database == nil {
-		d.NotApplicable = "the manifest declares no database"
+		d.NotApplicable = "antifailure.yaml lists no database"
 		return d
 	}
 	d.Components = append(d.Components, dataComponent(obs), provenanceComponent(obs))
@@ -425,7 +425,7 @@ func dataComponent(obs Observation) Component {
 			describeSize(obs))
 	default:
 		c.State = Reproduced
-		c.Detail = describeSize(obs) + ", branched from " + orUnknown(obs.Golden)
+		c.Detail = describeSize(obs) + ", made from database copy " + orUnknown(obs.Golden)
 	}
 	return againstProduction(c, obs)
 }
@@ -529,7 +529,7 @@ func thirdParty(obs Observation) Dimension {
 		// Not scored as a failure and not as a pass. The environment reaches
 		// nothing by default, and nothing in the repository says which hosts
 		// production reaches, so there is no inventory to take.
-		d.NotApplicable = "the manifest names no third party hosts, and everything else is in " +
+		d.NotApplicable = "antifailure.yaml names no third party hosts, and everything else is in " +
 			string(mode) + " mode"
 		return d
 	}
@@ -555,7 +555,7 @@ func hostComponent(h Host) Component {
 		}
 	case schema.ModeSandbox:
 		c.State = Substituted
-		c.Detail = "the provider's own sandbox, with test credentials substituted at the sidecar"
+		c.Detail = "the provider's own sandbox, with test credentials swapped in at the gateway"
 		if covers := manifest.EgressReach(h.Name); covers != "" {
 			c.Detail += ", by a rule that names no host and covers " + covers
 		}
@@ -628,7 +628,7 @@ func hostComponent(h Host) Component {
 func auth(obs Observation) Dimension {
 	d := Dimension{Name: schema.FidelityAuth}
 	if len(obs.Manifest.Personas) == 0 {
-		d.NotApplicable = "the manifest declares no personas"
+		d.NotApplicable = "antifailure.yaml lists no test users"
 		return d
 	}
 	if obs.PersonasReason != "" {
@@ -700,8 +700,8 @@ func runtime(obs Observation) Dimension {
 	}
 	return Dimension{
 		Name: schema.FidelityRuntime,
-		NotApplicable: "the environment runs on " + where +
-			", and nothing in the manifest says what production runs on, so there is nothing to compare it against",
+		NotApplicable: "the app copy runs on " + where +
+			", and nothing in antifailure.yaml says what production runs on, so there is nothing to compare it against",
 	}
 }
 

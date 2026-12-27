@@ -247,11 +247,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflow reached a verdict about the application.",
-     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
-     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No task got a result for your app.",
+     "Detail": "Every task was blocked or proved nothing either way, so this run says nothing about whether your app works.",
+     "Fix": "Read the task rows to see what stopped each one. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 1,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -497,11 +497,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflow reached a verdict about the application.",
-     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
-     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No task got a result for your app.",
+     "Detail": "Every task was blocked or proved nothing either way, so this run says nothing about whether your app works.",
+     "Fix": "Read the task rows to see what stopped each one. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 1,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -614,8 +614,8 @@
      "Rule": "workflows_unverified",
      "Level": "fail",
      "Title": "No check could be run, so nothing about the change was checked.",
-     "Detail": "Every check was blocked, so this run says nothing about whether the change is sound. The first one said: no such program.",
-     "Fix": "Read the check rows for what stopped each one, usually a program that is not installed on the machine running the check. If the project is not meant to have checks yet, set policy.workflows_unverified to warn so the choice is recorded.",
+     "Detail": "Every check was blocked, so this run says nothing about whether the change is good. The first one said: no such program.",
+     "Fix": "Read the check rows to see what stopped each one. It is usually a program that is not installed on the machine running the check. If the project should not have checks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 1,
      "Where": "the checks"
     },
@@ -623,8 +623,8 @@
      "Rule": "unevaluated",
      "Level": "fail",
      "Title": "Something could not be checked, so the change is not proven.",
-     "Detail": "0 invariants could not be evaluated and 1 check could not run. The first reason given: no such program.",
-     "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
+     "Detail": "0 data rules could not be checked and 1 check could not run. The first reason given: no such program.",
+     "Fix": "Read the rows to see what stopped each one. To accept work that was not checked, set policy.unevaluated to warn.",
      "Count": 1,
      "Where": "types"
     }
@@ -696,8 +696,8 @@
      "Rule": "unevaluated",
      "Level": "fail",
      "Title": "Something could not be checked, so the change is not proven.",
-     "Detail": "0 invariants could not be evaluated and 1 check could not run. The first reason given: no such program.",
-     "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
+     "Detail": "0 data rules could not be checked and 1 check could not run. The first reason given: no such program.",
+     "Fix": "Read the rows to see what stopped each one. To accept work that was not checked, set policy.unevaluated to warn.",
      "Count": 1,
      "Where": "types"
     }
@@ -770,7 +770,7 @@
      "Level": "fail",
      "Title": "1 check failed.",
      "Detail": "The check \"lint\" exited with status 1.",
-     "Fix": "Read the output of the failing check in the checks section of the report. Run the same command locally with the same arguments; set policy.check_failed to warn only to record that a failing check is accepted.",
+     "Fix": "Read the output of the failing check in the checks section of the report. Run the same command on your machine with the same arguments. To accept a failing check and only record it, set policy.check_failed to warn.",
      "Count": 1,
      "Where": "lint"
     }
@@ -854,8 +854,8 @@
      "Rule": "unevaluated",
      "Level": "fail",
      "Title": "Something could not be checked, so the change is not proven.",
-     "Detail": "0 invariants could not be evaluated and 1 check could not run. The first reason given: no such program.",
-     "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
+     "Detail": "0 data rules could not be checked and 1 check could not run. The first reason given: no such program.",
+     "Fix": "Read the rows to see what stopped each one. To accept work that was not checked, set policy.unevaluated to warn.",
      "Count": 1,
      "Where": "types"
     },
@@ -864,7 +864,7 @@
      "Level": "fail",
      "Title": "1 check failed.",
      "Detail": "The check \"lint\" exited with status 1.",
-     "Fix": "Read the output of the failing check in the checks section of the report. Run the same command locally with the same arguments; set policy.check_failed to warn only to record that a failing check is accepted.",
+     "Fix": "Read the output of the failing check in the checks section of the report. Run the same command on your machine with the same arguments. To accept a failing check and only record it, set policy.check_failed to warn.",
      "Count": 1,
      "Where": "lint"
     }
@@ -925,7 +925,7 @@
      "Level": "fail",
      "Title": "1 check failed.",
      "Detail": "The check \"lint\" exited with status 1.",
-     "Fix": "Read the output of the failing check in the checks section of the report. Run the same command locally with the same arguments; set policy.check_failed to warn only to record that a failing check is accepted.",
+     "Fix": "Read the output of the failing check in the checks section of the report. Run the same command on your machine with the same arguments. To accept a failing check and only record it, set policy.check_failed to warn.",
      "Count": 1,
      "Where": "lint"
     }
@@ -1022,11 +1022,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
-     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -1088,11 +1088,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares 2 workflows and none of them produced a result, so the run stopped before the application was reached. The manifest is not the thing to change.",
-     "Fix": "Read the errors above this line for what stopped the run before the workflows. An environment that did not come up and a runner that could not be found both land here.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists 2 tasks and none of them gave a result, so the run stopped before it reached your app. Do not change antifailure.yaml to fix this.",
+     "Fix": "Read the errors above this line to see what stopped the run before the tasks. An app copy that did not start and a runner that could not be found both end up here.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -1345,11 +1345,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
-     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -1407,11 +1407,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
-     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -1469,18 +1469,18 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
-     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     },
     {
      "Rule": "unevaluated",
      "Level": "fail",
      "Title": "Something could not be checked, so the change is not proven.",
      "Detail": "Run af ci locally on this commit to see the database message.",
-     "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
+     "Fix": "Read the rows to see what stopped each one. To accept work that was not checked, set policy.unevaluated to warn.",
      "Count": 1,
      "Where": "paid"
     }
@@ -1674,7 +1674,7 @@
      "Level": "fail",
      "Title": "Something could not be checked, so the change is not proven.",
      "Detail": "Run af ci locally on this commit to see the database message.",
-     "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
+     "Fix": "Read the rows to see what stopped each one. To accept work that was not checked, set policy.unevaluated to warn.",
      "Count": 1,
      "Where": "paid"
     }
@@ -1887,11 +1887,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
-     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -2158,11 +2158,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
-     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -2215,11 +2215,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
-     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -2263,11 +2263,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares 1 workflow and none of them produced a result, so the run stopped before the application was reached. The manifest is not the thing to change.",
-     "Fix": "Read the errors above this line for what stopped the run before the workflows. An environment that did not come up and a runner that could not be found both land here.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists 1 task and none of them gave a result, so the run stopped before it reached your app. Do not change antifailure.yaml to fix this.",
+     "Fix": "Read the errors above this line to see what stopped the run before the tasks. An app copy that did not start and a runner that could not be found both end up here.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -2325,11 +2325,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares 1 workflow and none of them produced a result, so the run stopped before the application was reached. The manifest is not the thing to change.",
-     "Fix": "Read the errors above this line for what stopped the run before the workflows. An environment that did not come up and a runner that could not be found both land here.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists 1 task and none of them gave a result, so the run stopped before it reached your app. Do not change antifailure.yaml to fix this.",
+     "Fix": "Read the errors above this line to see what stopped the run before the tasks. An app copy that did not start and a runner that could not be found both end up here.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -2383,11 +2383,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflow reached a verdict about the application.",
-     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
-     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No task got a result for your app.",
+     "Detail": "Every task was blocked or proved nothing either way, so this run says nothing about whether your app works.",
+     "Fix": "Read the task rows to see what stopped each one. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 1,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -2581,11 +2581,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflow reached a verdict about the application.",
-     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
-     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No task got a result for your app.",
+     "Detail": "Every task was blocked or proved nothing either way, so this run says nothing about whether your app works.",
+     "Fix": "Read the task rows to see what stopped each one. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 1,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -2857,11 +2857,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflow reached a verdict about the application.",
-     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
-     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No task got a result for your app.",
+     "Detail": "Every task was blocked or proved nothing either way, so this run says nothing about whether your app works.",
+     "Fix": "Read the task rows to see what stopped each one. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 1,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -3107,11 +3107,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflow reached a verdict about the application.",
-     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
-     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No task got a result for your app.",
+     "Detail": "Every task was blocked or proved nothing either way, so this run says nothing about whether your app works.",
+     "Fix": "Read the task rows to see what stopped each one. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 1,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -3224,8 +3224,8 @@
      "Rule": "workflows_unverified",
      "Level": "fail",
      "Title": "No check could be run, so nothing about the change was checked.",
-     "Detail": "Every check was blocked, so this run says nothing about whether the change is sound. The first one said: no such program.",
-     "Fix": "Read the check rows for what stopped each one, usually a program that is not installed on the machine running the check. If the project is not meant to have checks yet, set policy.workflows_unverified to warn so the choice is recorded.",
+     "Detail": "Every check was blocked, so this run says nothing about whether the change is good. The first one said: no such program.",
+     "Fix": "Read the check rows to see what stopped each one. It is usually a program that is not installed on the machine running the check. If the project should not have checks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 1,
      "Where": "the checks"
     },
@@ -3233,8 +3233,8 @@
      "Rule": "unevaluated",
      "Level": "warn",
      "Title": "Something could not be checked, so the change is not proven.",
-     "Detail": "0 invariants could not be evaluated and 1 check could not run. The first reason given: no such program.",
-     "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
+     "Detail": "0 data rules could not be checked and 1 check could not run. The first reason given: no such program.",
+     "Fix": "Read the rows to see what stopped each one. To accept work that was not checked, set policy.unevaluated to warn.",
      "Count": 1,
      "Where": "types"
     }
@@ -3306,8 +3306,8 @@
      "Rule": "unevaluated",
      "Level": "warn",
      "Title": "Something could not be checked, so the change is not proven.",
-     "Detail": "0 invariants could not be evaluated and 1 check could not run. The first reason given: no such program.",
-     "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
+     "Detail": "0 data rules could not be checked and 1 check could not run. The first reason given: no such program.",
+     "Fix": "Read the rows to see what stopped each one. To accept work that was not checked, set policy.unevaluated to warn.",
      "Count": 1,
      "Where": "types"
     }
@@ -3381,7 +3381,7 @@
      "Level": "warn",
      "Title": "1 check failed.",
      "Detail": "The check \"lint\" exited with status 1.",
-     "Fix": "Read the output of the failing check in the checks section of the report. Run the same command locally with the same arguments; set policy.check_failed to warn only to record that a failing check is accepted.",
+     "Fix": "Read the output of the failing check in the checks section of the report. Run the same command on your machine with the same arguments. To accept a failing check and only record it, set policy.check_failed to warn.",
      "Count": 1,
      "Where": "lint"
     }
@@ -3465,8 +3465,8 @@
      "Rule": "unevaluated",
      "Level": "warn",
      "Title": "Something could not be checked, so the change is not proven.",
-     "Detail": "0 invariants could not be evaluated and 1 check could not run. The first reason given: no such program.",
-     "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
+     "Detail": "0 data rules could not be checked and 1 check could not run. The first reason given: no such program.",
+     "Fix": "Read the rows to see what stopped each one. To accept work that was not checked, set policy.unevaluated to warn.",
      "Count": 1,
      "Where": "types"
     },
@@ -3475,7 +3475,7 @@
      "Level": "warn",
      "Title": "1 check failed.",
      "Detail": "The check \"lint\" exited with status 1.",
-     "Fix": "Read the output of the failing check in the checks section of the report. Run the same command locally with the same arguments; set policy.check_failed to warn only to record that a failing check is accepted.",
+     "Fix": "Read the output of the failing check in the checks section of the report. Run the same command on your machine with the same arguments. To accept a failing check and only record it, set policy.check_failed to warn.",
      "Count": 1,
      "Where": "lint"
     }
@@ -3537,7 +3537,7 @@
      "Level": "warn",
      "Title": "1 check failed.",
      "Detail": "The check \"lint\" exited with status 1.",
-     "Fix": "Read the output of the failing check in the checks section of the report. Run the same command locally with the same arguments; set policy.check_failed to warn only to record that a failing check is accepted.",
+     "Fix": "Read the output of the failing check in the checks section of the report. Run the same command on your machine with the same arguments. To accept a failing check and only record it, set policy.check_failed to warn.",
      "Count": 1,
      "Where": "lint"
     }
@@ -3634,11 +3634,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
-     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -3700,11 +3700,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares 2 workflows and none of them produced a result, so the run stopped before the application was reached. The manifest is not the thing to change.",
-     "Fix": "Read the errors above this line for what stopped the run before the workflows. An environment that did not come up and a runner that could not be found both land here.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists 2 tasks and none of them gave a result, so the run stopped before it reached your app. Do not change antifailure.yaml to fix this.",
+     "Fix": "Read the errors above this line to see what stopped the run before the tasks. An app copy that did not start and a runner that could not be found both end up here.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -3957,11 +3957,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
-     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -4019,11 +4019,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
-     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -4081,18 +4081,18 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
-     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     },
     {
      "Rule": "unevaluated",
      "Level": "warn",
      "Title": "Something could not be checked, so the change is not proven.",
      "Detail": "Run af ci locally on this commit to see the database message.",
-     "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
+     "Fix": "Read the rows to see what stopped each one. To accept work that was not checked, set policy.unevaluated to warn.",
      "Count": 1,
      "Where": "paid"
     }
@@ -4286,7 +4286,7 @@
      "Level": "warn",
      "Title": "Something could not be checked, so the change is not proven.",
      "Detail": "Run af ci locally on this commit to see the database message.",
-     "Fix": "Read the rows for what stopped each one. To record that unchecked work is accepted, set policy.unevaluated to warn.",
+     "Fix": "Read the rows to see what stopped each one. To accept work that was not checked, set policy.unevaluated to warn.",
      "Count": 1,
      "Where": "paid"
     }
@@ -4500,11 +4500,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
-     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -4771,11 +4771,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
-     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -4828,11 +4828,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
-     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -4876,11 +4876,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares 1 workflow and none of them produced a result, so the run stopped before the application was reached. The manifest is not the thing to change.",
-     "Fix": "Read the errors above this line for what stopped the run before the workflows. An environment that did not come up and a runner that could not be found both land here.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists 1 task and none of them gave a result, so the run stopped before it reached your app. Do not change antifailure.yaml to fix this.",
+     "Fix": "Read the errors above this line to see what stopped the run before the tasks. An app copy that did not start and a runner that could not be found both end up here.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -4938,11 +4938,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares 1 workflow and none of them produced a result, so the run stopped before the application was reached. The manifest is not the thing to change.",
-     "Fix": "Read the errors above this line for what stopped the run before the workflows. An environment that did not come up and a runner that could not be found both land here.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists 1 task and none of them gave a result, so the run stopped before it reached your app. Do not change antifailure.yaml to fix this.",
+     "Fix": "Read the errors above this line to see what stopped the run before the tasks. An app copy that did not start and a runner that could not be found both end up here.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -4996,11 +4996,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflow reached a verdict about the application.",
-     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
-     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No task got a result for your app.",
+     "Detail": "Every task was blocked or proved nothing either way, so this run says nothing about whether your app works.",
+     "Fix": "Read the task rows to see what stopped each one. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 1,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -5194,11 +5194,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflow reached a verdict about the application.",
-     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
-     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No task got a result for your app.",
+     "Detail": "Every task was blocked or proved nothing either way, so this run says nothing about whether your app works.",
+     "Fix": "Read the task rows to see what stopped each one. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 1,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -5470,11 +5470,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflow reached a verdict about the application.",
-     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
-     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No task got a result for your app.",
+     "Detail": "Every task was blocked or proved nothing either way, so this run says nothing about whether your app works.",
+     "Fix": "Read the task rows to see what stopped each one. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 1,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -5720,11 +5720,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflow reached a verdict about the application.",
-     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
-     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No task got a result for your app.",
+     "Detail": "Every task was blocked or proved nothing either way, so this run says nothing about whether your app works.",
+     "Fix": "Read the task rows to see what stopped each one. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 1,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -5837,8 +5837,8 @@
      "Rule": "workflows_unverified",
      "Level": "fail",
      "Title": "No check could be run, so nothing about the change was checked.",
-     "Detail": "Every check was blocked, so this run says nothing about whether the change is sound. The first one said: no such program.",
-     "Fix": "Read the check rows for what stopped each one, usually a program that is not installed on the machine running the check. If the project is not meant to have checks yet, set policy.workflows_unverified to warn so the choice is recorded.",
+     "Detail": "Every check was blocked, so this run says nothing about whether the change is good. The first one said: no such program.",
+     "Fix": "Read the check rows to see what stopped each one. It is usually a program that is not installed on the machine running the check. If the project should not have checks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 1,
      "Where": "the checks"
     }
@@ -6189,11 +6189,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
-     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -6255,11 +6255,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares 2 workflows and none of them produced a result, so the run stopped before the application was reached. The manifest is not the thing to change.",
-     "Fix": "Read the errors above this line for what stopped the run before the workflows. An environment that did not come up and a runner that could not be found both land here.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists 2 tasks and none of them gave a result, so the run stopped before it reached your app. Do not change antifailure.yaml to fix this.",
+     "Fix": "Read the errors above this line to see what stopped the run before the tasks. An app copy that did not start and a runner that could not be found both end up here.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -6512,11 +6512,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
-     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -6574,11 +6574,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
-     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -6636,11 +6636,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
-     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -7036,11 +7036,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
-     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -7307,11 +7307,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
-     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -7364,11 +7364,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares no workflows, so there was nothing to carry through.",
-     "Fix": "Add a workflow to the manifest. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists no tasks, so there was nothing to run.",
+     "Fix": "Add a task under workflows in antifailure.yaml. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -7412,11 +7412,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares 1 workflow and none of them produced a result, so the run stopped before the application was reached. The manifest is not the thing to change.",
-     "Fix": "Read the errors above this line for what stopped the run before the workflows. An environment that did not come up and a runner that could not be found both land here.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists 1 task and none of them gave a result, so the run stopped before it reached your app. Do not change antifailure.yaml to fix this.",
+     "Fix": "Read the errors above this line to see what stopped the run before the tasks. An app copy that did not start and a runner that could not be found both end up here.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -7474,11 +7474,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflows ran, so nothing about the application was checked.",
-     "Detail": "The manifest declares 1 workflow and none of them produced a result, so the run stopped before the application was reached. The manifest is not the thing to change.",
-     "Fix": "Read the errors above this line for what stopped the run before the workflows. An environment that did not come up and a runner that could not be found both land here.",
+     "Title": "No tasks ran, so nothing about your app was checked.",
+     "Detail": "antifailure.yaml lists 1 task and none of them gave a result, so the run stopped before it reached your app. Do not change antifailure.yaml to fix this.",
+     "Fix": "Read the errors above this line to see what stopped the run before the tasks. An app copy that did not start and a runner that could not be found both end up here.",
      "Count": 0,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -7532,11 +7532,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflow reached a verdict about the application.",
-     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
-     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No task got a result for your app.",
+     "Detail": "Every task was blocked or proved nothing either way, so this run says nothing about whether your app works.",
+     "Fix": "Read the task rows to see what stopped each one. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 1,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,
@@ -7730,11 +7730,11 @@
     {
      "Rule": "workflows_unverified",
      "Level": "fail",
-     "Title": "No workflow reached a verdict about the application.",
-     "Detail": "Every workflow was blocked or proved nothing either way, so this run says nothing about whether the application works.",
-     "Fix": "Read the workflow rows for what stopped each one. If the project has no workflows yet, set policy.workflows_unverified to warn so the choice is recorded rather than assumed.",
+     "Title": "No task got a result for your app.",
+     "Detail": "Every task was blocked or proved nothing either way, so this run says nothing about whether your app works.",
+     "Fix": "Read the task rows to see what stopped each one. If the project has no tasks yet, set policy.workflows_unverified to warn so that choice is written down.",
      "Count": 1,
-     "Where": "the workflows"
+     "Where": "the tasks"
     }
    ],
    "Migration": null,

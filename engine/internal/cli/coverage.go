@@ -59,7 +59,7 @@ const coverageDraftsName = "coverage-drafts.yaml"
 
 // draftHeader opens the drafts, on the terminal and in the file. It says what
 // the stubs are and what a person does with them, before the YAML starts.
-const draftHeader = "# DRAFT workflows for routes no run has reached. Review each one, write its expect list, then copy it into the workflows: list of antifailure.yaml."
+const draftHeader = "# DRAFT tasks for routes no run has reached. Review each one, write its expect list, then copy it into the workflows: list of antifailure.yaml."
 
 // storedCoverage is the report as it is written to disk. It keeps the raw
 // visits next to the computed report, so af coverage --refresh can recompute
@@ -290,7 +290,7 @@ func buildCoverage(e *Env, m *schema.Manifest, run *report.Run, since time.Time,
 
 	var extra []string
 	if !anyObserved(visits) && (run == nil || (len(run.Workflows) == 0 && run.Declared > 0)) {
-		extra = append(extra, "the environment did not run, so no route was exercised")
+		extra = append(extra, "the app copy did not run, so no route was visited")
 	}
 	return computeCoverage(e, m, root, visits, command, extra)
 }
@@ -536,7 +536,7 @@ func draftCoverage(e *Env, root string, rep coverage.Report, limit int) error {
 		existing = m.Workflows
 		persona = draftPersonaName(m.Personas)
 	} else {
-		manifestNote = "no antifailure.yaml was found, so the drafts could not be checked against the workflows you already have"
+		manifestNote = "no antifailure.yaml was found, so the drafts could not be compared with the tasks you already have"
 	}
 
 	prefixes, protectedNote := coverage.ProtectedPrefixes(root)
@@ -561,7 +561,7 @@ func draftCoverage(e *Env, root string, rep coverage.Report, limit int) error {
 		return e.Out.JSON(result)
 	}
 	if len(result.Drafts) == 0 {
-		e.Out.Println("No workflow was drafted. The notes say why.")
+		e.Out.Println("No task was drafted. The notes say why.")
 		for _, n := range result.Notes {
 			e.Out.Println("  " + coverage.Sanitize(n))
 		}

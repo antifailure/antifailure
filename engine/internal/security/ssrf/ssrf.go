@@ -207,7 +207,7 @@ func Detect(decisions []local.Decision, targets []change.Target, pol report.Poli
 			Rule:  string(s.rule),
 			Level: level,
 			Title: title,
-			Detail: fmt.Sprintf("the firewall refused %s to %s, an internal target, during the workflows",
+			Detail: fmt.Sprintf("the firewall refused %s to %s, an internal address, during the tasks",
 				plural(s.count, "outbound request", "outbound requests"), internalLabel(s.host)),
 			Fix:   fix,
 			Count: s.count,

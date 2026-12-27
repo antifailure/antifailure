@@ -18,9 +18,9 @@ func olderCopy(ctx context.Context, o codeComparer) string {
 	older, err := o.OlderThanCode(ctx)
 	switch {
 	case err != nil:
-		return "Nobody can say if the copy that is up has the code on disk. To be sure, run af up first."
+		return "Cannot tell if the running app copy has the code on disk. To be sure, run af up first."
 	case len(older) > 0:
-		return fmt.Sprintf("The copy that is up is older than the code on disk (%s changed since), and this "+
+		return fmt.Sprintf("The running app copy is older than the code on disk (%s changed since), so this "+
 			"answer is about the older code. Run af up to update it.", englishAnd(older))
 	}
 	return ""

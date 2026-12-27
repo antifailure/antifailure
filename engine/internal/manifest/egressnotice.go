@@ -43,7 +43,7 @@ func EgressNoticeFor(m *schema.Manifest, r schema.EgressRule) string {
 			return ""
 		}
 		return fmt.Sprintf(
-			"Egress allows %s, a Supabase project, and this environment's database is not a Supabase branch, "+
+			"Egress allows %s, a Supabase project, and this app copy's database is not a Supabase branch, "+
 				"so the application's own key for that project is sent to the real service.", r.Host)
 	case schema.ModeSandbox:
 		platform, ok := policy.PlatformProjectHost(r.Host)
@@ -51,7 +51,7 @@ func EgressNoticeFor(m *schema.Manifest, r schema.EgressRule) string {
 			return ""
 		}
 		return fmt.Sprintf(
-			"Egress sends sandbox requests to %s, a Supabase project, and this environment's database is not a Supabase branch, "+
+			"Egress sends sandbox requests to %s, a Supabase project, and this app copy's database is not a Supabase branch, "+
 				"so the application's own key for that project is still sent to the real service in the apikey header.", r.Host)
 	default:
 		return ""

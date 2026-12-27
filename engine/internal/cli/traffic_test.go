@@ -197,7 +197,7 @@ services:
 
 	got := runCLI(t, dir, nil, "traffic", "record")
 	require.NotZero(t, got.code)
-	require.Contains(t, prose(got.stderr), "declares no load.traffic.profile")
+	require.Contains(t, prose(got.stderr), "sets no load.traffic.profile")
 }
 
 // Recording writes the profile the manifest names, from the file the command

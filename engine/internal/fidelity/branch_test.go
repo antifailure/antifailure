@@ -49,7 +49,7 @@ func TestABranchedGoldenStoreReportsWhatTheBranchHolds(t *testing.T) {
 	data := componentState(t, inv, schema.FidelityDatastores, "events data")
 	require.Contains(t, data.Detail, "4 tables over 1000000 rows",
 		"the environment holds a masked copy of production's events and the report does not say what it holds")
-	require.Contains(t, data.Detail, "branched from gv_20260907101500_9f3c2b71")
+	require.Contains(t, data.Detail, "made from database copy gv_20260907101500_9f3c2b71")
 	// Unmeasured rather than reproduced, and this is the primary database's
 	// own rule arriving for the second store: a branch nothing was compared
 	// against production has not been shown to reproduce it. The report says
@@ -120,7 +120,7 @@ func TestABranchWhoseGoldenLostItsAttestationFailsProvenanceAndNotData(t *testin
 	require.Contains(t,
 		componentState(t, inv, schema.FidelityDatastores, "events provenance").Detail,
 		"no longer marked verified")
-	require.Equal(t, "4 tables over 1000000 rows, branched from gv_20260907101500_9f3c2b71"+
+	require.Equal(t, "4 tables over 1000000 rows, made from database copy gv_20260907101500_9f3c2b71"+
 		", and nothing here says what production's events holds, so whether this branch "+
 		"reproduces it is unknown. The volume profile that answers that for the primary "+
 		"database, under database.volume, has no equivalent for a second store yet",

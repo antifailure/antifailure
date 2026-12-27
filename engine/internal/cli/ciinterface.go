@@ -44,7 +44,7 @@ func startInterface(
 			// In a goroutine a panic would end the process with three
 			// environments up.
 			if v := recover(); v != nil {
-				i.err = fmt.Errorf("the inspection panicked: %v", v)
+				i.err = fmt.Errorf("the screen check crashed: %v", v)
 			}
 		}()
 		_ = record(func() error {
@@ -101,12 +101,12 @@ func (i *earlyInterface) result(ctx context.Context, o interfaceInspector, runne
 	var leftover []string
 	if i.twin != nil && len(i.twin.Leftover) > 0 {
 		leftover = i.twin.Leftover
-		notes = append(notes, "the environment the interface was inspected in was not wholly removed; "+
+		notes = append(notes, "the app copy used to check the screens was not fully removed. "+
 			"run this where it ran: "+i.twin.Finish)
 	}
 	if i.err != nil {
 		r := inPlace(append(notes,
-			"the interface was inspected after the other checks, because it could not have an environment of its own: "+
+			"the screens were checked after the other checks, because they could not have an app copy of their own: "+
 				i.err.Error())...)
 		r.leftover = leftover
 		return r

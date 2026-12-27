@@ -20,7 +20,7 @@ func runWithInvariants(invs ...report.Invariant) report.Run {
 // polling fields must not change a byte of it.
 func TestMarkdown_APlainHeldInvariantIsOneUnchangedLine(t *testing.T) {
 	md := runWithInvariants(report.Invariant{Name: "no-orphan-orders", Held: true}).Markdown()
-	require.Contains(t, md, "Invariants: 1 invariant held.\n\n")
+	require.Contains(t, md, "Data rules: 1 data rule held.\n\n")
 	require.NotContains(t, md, "after")
 }
 
@@ -28,7 +28,7 @@ func TestMarkdown_APlainHeldInvariantIsOneUnchangedLine(t *testing.T) {
 // nothing to wait for, so there is nothing to say about waiting.
 func TestMarkdown_APolledInvariantThatHeldOnItsFirstCheckIsPlain(t *testing.T) {
 	md := runWithInvariants(report.Invariant{Name: "jobs-finish", Held: true, Attempts: 1}).Markdown()
-	require.Contains(t, md, "Invariants: 1 invariant held.\n\n")
+	require.Contains(t, md, "Data rules: 1 data rule held.\n\n")
 	require.NotContains(t, md, "checks")
 }
 
@@ -38,8 +38,8 @@ func TestMarkdown_APolledInvariantThatHeldNamesTheChecksAndTheTime(t *testing.T)
 	md := runWithInvariants(report.Invariant{
 		Name: "jobs-finish", Held: true, Attempts: 3, Waited: 2430 * time.Millisecond,
 	}).Markdown()
-	require.Contains(t, md, "Invariants: 1 invariant held.\n\n"+
-		"Invariant `jobs-finish` held after 3 checks in 2.4s.\n\n")
+	require.Contains(t, md, "Data rules: 1 data rule held.\n\n"+
+		"Data rule `jobs-finish` held after 3 checks in 2.4s.\n\n")
 }
 
 // Never held names the timeout it was given and how many times it was read,
@@ -50,10 +50,10 @@ func TestMarkdown_ANeverHeldInvariantSaysItWasGivenTheTimeoutAndHowOftenItWasRea
 		Columns: []string{"id"}, Rows: [][]string{{"7"}},
 		Attempts: 31, Waited: 30*time.Second + 4*time.Millisecond, TimedOut: true,
 	}).Markdown()
-	require.Contains(t, md, "**Invariant `jobs-finish` does not hold after 30s (31 checks).** Every job reaches done.")
+	require.Contains(t, md, "**Data rule `jobs-finish` does not hold after 30s (31 checks).** Every job reaches done.")
 	require.Contains(t, md, "| id |")
 	require.Contains(t, md, "| 7 |")
-	require.NotContains(t, md, "Invariants: ")
+	require.NotContains(t, md, "Data rules: ")
 }
 
 // An invariant that could not be checked after several polls says how many were
@@ -62,7 +62,7 @@ func TestMarkdown_AnErrorDuringPollingSaysHowManyChecksWereMade(t *testing.T) {
 	md := runWithInvariants(report.Invariant{
 		Name: "jobs-finish", Error: "AF-AGT-010 Data rule jobs-finish did not finish.", Attempts: 4,
 	}).Markdown()
-	require.Contains(t, md, "Invariant `jobs-finish` could not be checked (after 4 checks): AF-AGT-010")
+	require.Contains(t, md, "Data rule `jobs-finish` could not be checked (after 4 checks): AF-AGT-010")
 	require.Contains(t, md, "The policy.unevaluated setting in antifailure.yaml decides whether this fails the check.")
 }
 
@@ -72,7 +72,7 @@ func TestMarkdown_AViolationWithoutPollingKeepsItsOldHeading(t *testing.T) {
 		Name: "no-orphan-orders", Description: "Every order belongs to a user.",
 		Columns: []string{"order_id"}, Rows: [][]string{{"900"}},
 	}).Markdown()
-	require.Contains(t, md, "**Invariant `no-orphan-orders` does not hold.** Every order belongs to a user.")
+	require.Contains(t, md, "**Data rule `no-orphan-orders` does not hold.** Every order belongs to a user.")
 	require.NotContains(t, md, "after")
 }
 

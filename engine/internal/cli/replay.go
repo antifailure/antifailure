@@ -163,10 +163,10 @@ func renderReplay(e *Env, report *replay.Report) error {
 		return e.Out.JSON(report)
 	}
 	e.Out.Printf("%s  %s\n", report.Verdict, report.Scenario)
-	e.Out.Printf("  Attempt: %s\n  Fidelity: %s\n", report.ID, report.Fidelity)
+	e.Out.Printf("  Attempt: %s\n  How closely it matches: %s\n", report.ID, report.Fidelity)
 	e.Out.Printf("  Baseline reproduced: %t\n  Candidate assertion: %t\n", report.Baseline.Assertion, report.Candidate.Assertion)
-	e.Out.Printf("  Declared database tables unchanged: %t\n", report.DatabaseUnchanged)
-	e.Out.Printf("  Teardown: baseline %t, candidate %t\n", report.Baseline.TornDown, report.Candidate.TornDown)
+	e.Out.Printf("  Listed database tables unchanged: %t\n", report.DatabaseUnchanged)
+	e.Out.Printf("  Cleaned up: baseline %t, candidate %t\n", report.Baseline.TornDown, report.Candidate.TornDown)
 	for _, issue := range report.Issues {
 		e.Out.Printf("  %s\n", e.Out.Wrap(issue, 2))
 	}

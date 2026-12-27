@@ -93,9 +93,9 @@ func TestHistory_AProblemWithSeveralHostsNamesTheOneItIsAbout(t *testing.T) {
 		title   string
 	}{
 		{"the browser", report.Finding{Rule: "egress_surprise", Setup: true},
-			"A page asked the test browser for a.example, which nothing in the manifest mentions."},
+			"A page asked the test browser for a.example, which antifailure.yaml does not mention."},
 		{"the environment", report.Finding{Rule: "egress_surprise"},
-			"The environment tried to reach a.example, which nothing in the manifest mentions."},
+			"The app copy tried to reach a.example, which antifailure.yaml does not mention."},
 		{"a credential", report.Finding{Rule: "egress_unsubstituted_credential"},
 			"A request to a.example left under a sandbox rule without the credential being replaced."},
 	} {
@@ -228,7 +228,7 @@ func TestHistory_EachColumnIsAProblemOfItsOwn(t *testing.T) {
 	h := r.History(limits)
 	require.Len(t, h.Checks, 3)
 	require.Equal(t, "fail", byKey(h)["finding|masking|public.orders.note"].Result, "open is an answer, read or not")
-	require.Equal(t, "public.users.email still holds what parses as real data.", byKey(h)["finding|masking|public.users.email"].Title)
+	require.Equal(t, "public.users.email still holds what looks like real data.", byKey(h)["finding|masking|public.users.email"].Title)
 	photo := byKey(h)["finding|masking|public.users.photo"]
 	require.Equal(t, "none", photo.Result)
 	require.Equal(t, "masking", photo.GoneScope)
@@ -330,8 +330,8 @@ func TestCompare_EachProblemSaysWhetherTheBaseHasIt(t *testing.T) {
 		"finding|migration_lock|users": "new", "finding|security.injection.sql|/find": "unknown",
 	}, report.NamedCheck{Kind: "finding", Name: "ui.server_error", Title: "Server error on /orders @team"},
 		report.NamedCheck{Kind: "workflow", Name: "join"})
-	require.Contains(t, md, "**Workflow `pay` failed.** New: `main` does not have it.")
-	require.Contains(t, md, "**Invariant `paid-once` does not hold.** Back again: not on `main`, and there before.")
+	require.Contains(t, md, "**Task `pay` failed.** New: `main` does not have it.")
+	require.Contains(t, md, "**Data rule `paid-once` does not hold.** Back again: not on `main`, and there before.")
 	require.Contains(t, md, "**Real data is in the copy.** `masking`. Already on `main`.")
 	require.Contains(t, md, "A lock was held. `migration_lock` on `users`. New: `main` does not have it.")
 	require.Contains(t, md, "A query was built from input. `security.injection.sql` on `/find`\n",
@@ -404,7 +404,7 @@ func TestCompare_ABranchWithNoRunIsNeverSaidToHaveAnything(t *testing.T) {
 			Fixed:     []report.NamedCheck{{Key: "workflow|join", Kind: "workflow", Name: "join"}},
 		})
 		md := r.Markdown()
-		require.Contains(t, md, "**Workflow `pay` failed.** "+want)
+		require.Contains(t, md, "**Task `pay` failed.** "+want)
 		require.Contains(t, md, "**Gone now, and there in pull request #41, the last one merged into `main`**\n\n- Workflow `join`\n")
 		require.NotContains(t, md, "`main` does not have it")
 		require.NotContains(t, md, "Already on")
@@ -485,7 +485,7 @@ func TestCompare_WhatADataCheckReadStaysOnTheMachine(t *testing.T) {
 	run.Compare(h, &report.Comparison{Base: &report.ComparisonBase{Branch: "main"}, Relations: relations})
 	body := run.Comment()
 	require.NotContains(t, body, row)
-	require.Contains(t, body, "**Invariant `broken` does not hold.** New: `main` does not have it.")
+	require.Contains(t, body, "**Data rule `broken` does not hold.** New: `main` does not have it.")
 	require.Contains(t, body, "Our own words.", "a note is ours, and what the database said stands in WatchError")
 	require.Contains(t, body, "on `fault kill`. New: `main` does not have it.")
 	kept, err := json.Marshal(run.ForSharing())
@@ -496,6 +496,6 @@ func TestCompare_WhatADataCheckReadStaysOnTheMachine(t *testing.T) {
 func TestCompare_OnlyFlakyOnMainAndFailingEveryTimeHereIsNotAlreadyThere(t *testing.T) {
 	r := report.Run{Workflows: []report.Workflow{{Name: "pay", Verdict: "fail"}}}
 	md := compared(r, map[string]string{"workflow|pay": "worse"})
-	require.Contains(t, md, "**Workflow `pay` failed.** Comes and goes on `main`, fails every time here.")
+	require.Contains(t, md, "**Task `pay` failed.** Comes and goes on `main`, fails every time here.")
 	require.NotContains(t, md, "Already on")
 }

@@ -31,8 +31,9 @@ neither can be discovered from the other, so a manifest with one of them is
 refused when it is validated rather than left to fail at the first refresh.
 
 `database.api_key_env` names the variable holding an API key with the
-`branch:read`, `branch:write` and `credentials:read` scopes. The third is the
-one that returns a branch's connection string. It defaults to `XATA_API_KEY`.
+`branch:read`, `branch:write`, `credentials:read` and `credentials:write`
+scopes. The third is the one that returns a branch's connection string, and the
+fourth gives a copy a password of its own. It defaults to `XATA_API_KEY`.
 
 `database.version` has to be the major your project's root branch runs. A
 candidate inherits its parent's image, so a refresh asks the candidate's server
@@ -64,6 +65,22 @@ so whoever holds an environment can read what was scanned and what was found.
 Xata's branch object has no annotation map, and its one free text field holds a
 golden version identifier and cannot hold an attestation.
 
+## What keeps an environment away from production
+
+Xata does not say whether a child branch starts with its parent's password. So
+every golden and every environment gets a new one, on that branch only, before
+it is used. A key without `credentials:write` is refused at that point. If a run
+stops between making an environment's branch and changing its password, the next
+`af up` first opens that branch with the password it has, to look for a receipt.
+It finds none and then changes the password.
+The provider then opens the environment with the new password and leaves a
+receipt for that login in its `_antifailure.copy_login` table. It checks both
+again before it gives out a connection string. In an environment that `af up`
+starts, the relay checks the server name on a TLS connection and records
+refusals in the egress log. Connect by host name with a client that sends the
+server name. The previous release in a rolling migration check connects
+directly, without the relay.
+
 ## What is declared, and why
 
 - **Branching: yes.** Copy on write branches are the product.
@@ -82,10 +99,11 @@ golden version identifier and cannot hold an attestation.
 - **Provider masking: no.** The engine's rules are the single implementation of
   masking.
 
-A refusal from Xata reaches you with Xata's own code and message. The API
-documents a precondition failure on creating a branch without saying which
-precondition, so the provider does not guess that it means a branch limit.
-`database.max_branches` is the ceiling it enforces itself, with `AF-DB-006`.
+A refusal from Xata reaches you with its HTTP status. Xata's own text is left
+out, because an answer from outside can hold anything and this one would go into
+a report. The API documents a precondition failure on creating a branch without
+saying which precondition, so the provider does not guess that it means a branch
+limit. `database.max_branches` is the ceiling it enforces itself, with `AF-DB-006`.
 
 ## What has not been measured
 

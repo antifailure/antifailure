@@ -131,7 +131,7 @@ func (o *Orchestrator) runFields(id, kind string) []events.Field {
 // reportRunStarted says an agent run began.
 func (o *Orchestrator) reportRunStarted(s *session, id, kind string, at time.Time, workflows int) {
 	o.event(s, events.AgentStarted,
-		fmt.Sprintf("running %d workflow(s)", workflows),
+		fmt.Sprintf("running %d task(s)", workflows),
 		append(o.runFields(id, kind),
 			events.F("started_at", at.UTC().Format(time.RFC3339Nano)),
 			events.F("workflows", workflows))...)
@@ -229,8 +229,8 @@ func (o *Orchestrator) ReportDecisions(ctx context.Context, s *session) {
 		return rt.OwnDecisions(ctx, o.envID, MaxReportedDecisions)
 	})
 	if err != nil {
-		o.progress("the egress decisions could not be read, so the console will not show " +
-			"what this environment reached for: " + err.Error())
+		o.progress("the log of outside calls could not be read, so the console will not show " +
+			"what this app copy tried to reach: " + err.Error())
 		return
 	}
 	for _, d := range decisions {

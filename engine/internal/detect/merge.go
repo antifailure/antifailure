@@ -1433,7 +1433,7 @@ func supabaseStorageRule() schema.EgressRule {
 		Emulator: "supabase-storage",
 		Paths:    []string{"/storage/v1"},
 		Note: "The database is not a Supabase branch, so this Supabase project is not the " +
-			"environment's own. Its storage is answered by Antifailure's emulator, which " +
+			"app copy's own. Its storage is answered by Antifailure's local stand-in, which " +
 			"holds the objects in memory. Its database, auth and REST routes are blocked.",
 	}
 }

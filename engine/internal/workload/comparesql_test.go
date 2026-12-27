@@ -306,7 +306,7 @@ func TestTheSQLComparisonOpensWithItsOwnHonesty(t *testing.T) {
 	h, err := workload.Compare(http, http)
 	require.NoError(t, err)
 	require.Equal(t,
-		"two runs against two environments are not a controlled experiment: the seed "+
+		"two runs against two app copies are not a controlled experiment: the seed "+
 			"makes the request sequence the same and does not make the machine, the "+
 			"database contents or the load on the host the same",
 		h.Notes[0])

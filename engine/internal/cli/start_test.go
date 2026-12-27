@@ -395,7 +395,7 @@ func TestAManifestWithWorkflowsCountsThem(t *testing.T) {
 	if w.state != StageDone {
 		t.Fatalf("a manifest with one workflow is %q, want done: %s", w.state, w.detail)
 	}
-	if !strings.Contains(w.detail, "1 workflow") || !strings.Contains(w.detail, "1 persona") {
+	if !strings.Contains(w.detail, "1 task") || !strings.Contains(w.detail, "1 test user") {
 		t.Errorf("the detail %q does not count the workflows and personas", w.detail)
 	}
 }
@@ -762,7 +762,7 @@ func TestNoModelKeyIsDoneAndOptionalAndNeverTheNextStep(t *testing.T) {
 	if !k.optional {
 		t.Error("the model key rung is not marked optional, so it reads as an unfinished step forever")
 	}
-	if !strings.Contains(k.detail, "deterministic planner") {
+	if !strings.Contains(k.detail, "built-in planner") {
 		t.Errorf("the detail %q does not say what happens without a key", k.detail)
 	}
 	if next, _ := nextStep(stages); next != nil && next.name == "a model key" {

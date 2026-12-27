@@ -286,7 +286,7 @@ func DraftWorkflows(routes []RouteStatus, existing []schema.Workflow, protectedP
 
 		startPath := shortestStaticRoute(g.routes)
 		if startPath == "" {
-			notes = append(notes, "page group "+g.name+" has only dynamic routes, which need an example id to open. Add a workflow for it by hand: "+strings.Join(patterns, ", "))
+			notes = append(notes, "page group "+g.name+" has only dynamic routes, which need an example id to open. Add a task for it by hand: "+strings.Join(patterns, ", "))
 			continue
 		}
 
@@ -297,13 +297,13 @@ func DraftWorkflows(routes []RouteStatus, existing []schema.Workflow, protectedP
 		if existingNames[base] {
 			// A person's workflow already has the name. It is never overwritten,
 			// and the stub is not given a suffix to sit beside it.
-			notes = append(notes, "page group "+g.name+" not drafted: a workflow named "+base+" already exists")
+			notes = append(notes, "page group "+g.name+" not drafted: a task named "+base+" already exists")
 			continue
 		}
 
 		normStart := normalizeStartPath(startPath)
 		if covering, ok := coveredPaths[normStart]; ok {
-			notes = append(notes, "page group "+g.name+" already covered by workflow "+covering)
+			notes = append(notes, "page group "+g.name+" already covered by task "+covering)
 			continue
 		}
 
@@ -339,7 +339,7 @@ func DraftWorkflows(routes []RouteStatus, existing []schema.Workflow, protectedP
 	}
 
 	if skipped > 0 {
-		notes = append(notes, strconv.Itoa(skipped)+" more page groups have no workflow yet and were not drafted because of the limit")
+		notes = append(notes, strconv.Itoa(skipped)+" more page groups have no task yet and were not drafted because of the limit")
 	}
 
 	return DraftResult{Drafts: drafts, Notes: notes, Skipped: skipped}
@@ -353,7 +353,7 @@ const stubDescriptionPatterns = 6
 // nobody can mistake the stub for a tested workflow, names the start path and
 // the other static pages of its group, and leaves the rest to the person.
 func stubDescription(startPath string, others []string) string {
-	const marker = "DRAFT for review, not a tested workflow. "
+	const marker = "DRAFT for review, not a tested task. "
 	const tail = " Check that each loads without an error and shows what a visitor would expect. Edit this text to say what a person should be able to do here, and fill in expect before relying on it."
 	if len(others) == 0 {
 		return marker + "Open " + startPath + ". Check that it loads without an error and shows what a visitor would expect. Edit this text to say what a person should be able to do here, and fill in expect before relying on it."

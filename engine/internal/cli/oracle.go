@@ -50,7 +50,7 @@ The other one is deleted unless you add --keep.
 			// block at all: it is somebody who wrote a probe plan and turned
 			// the check off, and failing their pipeline for it would be wrong.
 			if m.Oracle.Enabled != nil && !*m.Oracle.Enabled {
-				e.Out.Status(e.Out.S(StyleDim, SymbolSkip), "the manifest turns the oracle off",
+				e.Out.Status(e.Out.S(StyleDim, SymbolSkip), "antifailure.yaml turns this comparison off",
 					"set oracle.enabled to true to run it")
 				return nil
 			}
@@ -62,7 +62,7 @@ The other one is deleted unless you add --keep.
 					"detail", "use none, minor, major, or critical")
 			}
 
-			e.Out.Section("Comparing against the baseline")
+			e.Out.Section("Comparing the two versions")
 			res, err := o.Oracle(cmd.Context(), env.OracleOptions{
 				BaseRef: baseRef, Keep: keep,
 				Progress: func(name string, index, total int) {
@@ -79,7 +79,7 @@ The other one is deleted unless you add --keep.
 			}
 			if err != nil {
 				if res != nil && !res.BaselineTornDown && !keep {
-					e.Out.Printf("  the baseline environment may still be up. Remove it with: "+
+					e.Out.Printf("  the app copy of the old version may still be up. Remove it with: "+
 						"af down --branch %q\n", res.BaselineBranch)
 				}
 				return err

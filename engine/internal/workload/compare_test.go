@@ -219,7 +219,7 @@ func TestAComparisonNamesTheThingsThatMakeItMeaningless(t *testing.T) {
 	c, err := workload.Compare(baseline, candidate)
 	require.NoError(t, err)
 	joined := strings.Join(c.Notes, "\n")
-	require.Contains(t, joined, "different manifests")
+	require.Contains(t, joined, "different antifailure.yaml files")
 	require.Contains(t, joined, "not asked for the same thing")
 	require.Contains(t, joined, "did not complete")
 }

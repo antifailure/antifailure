@@ -26,7 +26,7 @@ func TestChecksOnly_NoChecksAndNoServicesIsStillRefused(t *testing.T) {
 	t.Parallel()
 	_, err := manifest.Parse([]byte("version: 1\nname: worker\n"), "antifailure.yaml", "")
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "declares no services")
+	require.Contains(t, err.Error(), "lists no services")
 }
 
 // A checks-only manifest that also declares a database is not checks-only: the
@@ -38,5 +38,5 @@ func TestChecksOnly_ADeclaredDatabaseTakesTheManifestOutOfChecksOnly(t *testing.
 	_, err := manifest.Parse([]byte("version: 1\nname: worker\nchecks:\n"+validCheck+
 		"database:\n  provider: docker\n"), "antifailure.yaml", "")
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "declares no services")
+	require.Contains(t, err.Error(), "lists no services")
 }

@@ -35,7 +35,7 @@ func (a AccessNotTested) line(drafted bool) string {
 		}
 		b.WriteString("  " + fence + "\n\n ")
 	}
-	fenced("The check needs a second account. Add it to the `personas` list in antifailure.yaml:", a.Persona)
+	fenced("The check needs a second account. Add a test user to the `personas` list in antifailure.yaml:", a.Persona)
 	fenced("The check needs one object that belongs to one account, with a text that is nowhere else. "+
 		"Add this to antifailure.yaml and put in the values of a real object from your test data:", a.Block)
 	return strings.TrimRight(b.String(), " \n")

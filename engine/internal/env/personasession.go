@@ -64,12 +64,12 @@ func (o *Orchestrator) personaSession(ctx context.Context, s *session, deps sess
 		}
 	}
 	if !found {
-		return personas.SessionBundle{}, fmt.Errorf("no persona named %q is declared", name)
+		return personas.SessionBundle{}, fmt.Errorf("no test user named %s is declared", name)
 	}
 
 	// The persona must use login: session.
 	if persona.Login != schema.LoginSession {
-		return personas.SessionBundle{}, fmt.Errorf("the persona %q does not sign in with a session the environment makes (its login is %s)", name, persona.Login)
+		return personas.SessionBundle{}, fmt.Errorf("the test user %q does not sign in with a session the app copy makes (its login is %s)", name, persona.Login)
 	}
 
 	// b) Open a reading session if not provided; the database provider must
@@ -87,7 +87,7 @@ func (o *Orchestrator) personaSession(ctx context.Context, s *session, deps sess
 	_, okAdmin := s.dbProv.(authAdminer)
 	_, okPublic := s.dbProv.(publicKeyer)
 	if !okAdmin || !okPublic {
-		return personas.SessionBundle{}, errors.New("this environment's database cannot make a session for a persona: only a hosted Supabase branch can")
+		return personas.SessionBundle{}, errors.New("this app copy's database cannot make a session for a test user: only a hosted Supabase branch can")
 	}
 
 	// c) Get the environment's own address (used only for the "is the
@@ -135,7 +135,7 @@ func (o *Orchestrator) personaSession(ctx context.Context, s *session, deps sess
 		return personas.SessionBundle{}, err
 	}
 	if msg.Code == "" && msg.Link() == "" {
-		return personas.SessionBundle{}, errors.New("the branch's auth made neither a code nor a link for the persona")
+		return personas.SessionBundle{}, errors.New("the branch's sign-in service made neither a code nor a link for the test user")
 	}
 
 	// e) Verify the code using the branch's publishable key.
@@ -161,7 +161,7 @@ func (o *Orchestrator) personaSession(ctx context.Context, s *session, deps sess
 	// the httptest server).
 	sessionBytes, err := personas.VerifyCode(ctx, nil, adminBase, publicKey, persona.Email, msg.Code)
 	if err != nil {
-		return personas.SessionBundle{}, fmt.Errorf("verifying the sign in code for persona %q: %w", name, err)
+		return personas.SessionBundle{}, fmt.Errorf("verifying the sign in code for test user %q: %w", name, err)
 	}
 
 	// Register the session bytes and the code so they never appear in errors.
@@ -187,7 +187,7 @@ func (o *Orchestrator) personaSession(ctx context.Context, s *session, deps sess
 	// which is what the application's auth library reads.
 	bundle, err := personas.BuildSessionBundle(publicBase, storage, sessionBytes)
 	if err != nil {
-		return personas.SessionBundle{}, fmt.Errorf("building the session bundle for persona %q: %w", name, err)
+		return personas.SessionBundle{}, fmt.Errorf("building the session bundle for test user %q: %w", name, err)
 	}
 
 	// h) The session bytes and code are already registered with the redactor above.

@@ -469,7 +469,7 @@ func (g grouped) finding(level report.Level) report.Finding {
 	switch g.key {
 	case KeyPublic:
 		f.Detail = fmt.Sprintf("%s, %s: %s. The provider treats it as public, and it points at your live account.", path, on, g.provider)
-		f.Fix = "Load it from the environment, so a preview does not use the live account."
+		f.Fix = "Load it from an environment variable, so a preview does not use the live account."
 	case KeyInOldTest:
 		f.Detail = fmt.Sprintf("%s, %s: %s. It was there before this change. The value is not shown.", path, on, g.provider)
 		f.Fix = "If it was ever real, revoke it: anyone who can read the repository can use it." + testKey
@@ -478,7 +478,7 @@ func (g grouped) finding(level report.Level) report.Finding {
 		f.Fix = "If anything real trusts this key, replace it and take it out of the repository." + testKey
 	default:
 		f.Detail = fmt.Sprintf("%s, %s: %s. Anyone who can read the repository can use it. The value is not shown.", path, on, g.provider)
-		f.Fix = "Revoke the key first: deleting the line leaves it in the git history. Then load the new one from the environment." + testKey
+		f.Fix = "Revoke the key first: deleting the line leaves it in the git history. Then load the new one from an environment variable." + testKey
 	}
 	return f
 }

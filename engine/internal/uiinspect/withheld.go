@@ -21,7 +21,7 @@ import (
 func withheld(r *Report, f Finding) string {
 	if r.RefusedUnread && f.Kind == "server_error" && handled(f) {
 		return " It could not be told whether this is the application's: the answer says somebody else did not answer, " +
-			"and the log of the calls this environment refused could not be read."
+			"and the log of the calls this app copy refused could not be read."
 	}
 	without, _ := f.Measured["without"].(string)
 	var hosts []string
@@ -33,6 +33,6 @@ func withheld(r *Report, f Finding) string {
 	if len(hosts) == 0 {
 		return ""
 	}
-	return " It could not be told whether this is the application's: no egress rule mentions " + strings.Join(hosts, ", ") +
+	return " It could not be told whether this is the application's: no rule for outside calls mentions " + strings.Join(hosts, ", ") +
 		", so the page did not get what it asked for there. Add a rule with mode allow, or with mode block if the page has to work without it."
 }

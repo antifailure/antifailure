@@ -116,7 +116,7 @@ func TestLeftoverVerdict(t *testing.T) {
 		// reading, including on the day it is right.
 		status, detail := leftoverVerdict([]environment{ago(time.Minute), ago(3 * time.Hour)}, now)
 		require.Equal(t, CheckPass, status)
-		require.Contains(t, detail, "2 environments")
+		require.Contains(t, detail, "2 app copies")
 	})
 
 	t.Run("the boundary belongs to the side that does not warn", func(t *testing.T) {
@@ -137,7 +137,7 @@ func TestLeftoverVerdict(t *testing.T) {
 		}
 		status, detail := leftoverVerdict(envs, now)
 		require.Equal(t, CheckWarn, status)
-		require.Contains(t, detail, "4 environments older than a day")
+		require.Contains(t, detail, "4 app copies older than a day")
 		require.Contains(t, detail, "out of 7")
 		require.Contains(t, detail, "41h")
 	})
@@ -151,7 +151,7 @@ func TestLeftoverCheck_CarriesARemediationWhenItCannotLook(t *testing.T) {
 	dir := t.TempDir()
 	e := &Env{WorkDir: dir, Getenv: func(string) string { return "" }, Clock: clock.New()}
 	r := checkLeftoverEnvironments(context.Background(), e, systemProber{getenv: e.Getenv})
-	require.Equal(t, "Leftover environments", r.Name)
+	require.Equal(t, "Leftover app copies", r.Name)
 	require.NotEmpty(t, r.Detail)
 	require.Contains(t, r.Remediation, "af env prune")
 }

@@ -163,13 +163,15 @@ reported.
 Reports written to a file leave out private rows returned by data checks.
 Run 'af ci -o json' on your own computer to see those rows.
 
-Load runs when antifailure.yaml turns it on. If there is no traffic source, the
-test sends only read requests, to the exact pages listed under load.safe_routes,
-or to the home page if none are listed. This does not measure production traffic.
+Web services get a short traffic test after all other checks. It uses the pages
+that tasks opened in this run. Set load.enabled to false to skip it, or to true
+for the full load run. If there is no traffic source, the full load run sends
+only read requests, to the exact pages listed under load.safe_routes, or to the
+home page if none are listed. This does not measure production traffic.
 
-With load.during_agents or --load-during-agents, the load phase runs at the same
-time as the agents, so speed is measured under agent traffic and the agents run
-under load. The database insights then include the queries the load run made.
+The short test always runs last and needs 90 seconds left. Only the full load run
+can run at the same time as the agents, with load.during_agents or
+--load-during-agents. The database insights then include the queries it made.
 
 A change to code is compared with the commit it is based on, in a second app
 copy driven the same way. With eight processors free the two run side by side,
@@ -210,7 +212,7 @@ af ci --report report.md --report-json report.json --keep
 | `--docs` | - | Where documentation links point. |
 | `--keep` | `false` | Leave the app copy up, for debugging a failure. |
 | `--load` | `false` | Generate load even when the manifest's load block is off. |
-| `--load-during-agents` | `false` | Run the load phase at the same time as the agents, so each is measured under the other's traffic. Applies when load runs. |
+| `--load-during-agents` | `false` | Overlap only the full load run with the agents. The short test runs last. |
 | `--no-cache` | `false` | Run every check again, even when nothing it reads has changed since its last run. |
 | `--report` | - | Write the report here as well as to the terminal. |
 | `--report-json` | - | Write the same report here as JSON, for a program to read. |
@@ -700,7 +702,7 @@ af github init --force
 
 ### `af golden`
 
-Manage the safe copies of your production database.
+Manage the copies of your production database.
 
 A safe database copy is a copy of your production database with personal details
 replaced. Each app copy gets its own database, branched from a safe database
@@ -720,7 +722,7 @@ af golden list
 
 Subcommands:
 
-- [`af golden gc`](#af-golden-gc) Remove old safe database copies. Lists them unless you add --yes.
+- [`af golden gc`](#af-golden-gc) Remove old database copies. Lists them unless you add --yes.
 - [`af golden list`](#af-golden-list) List the database copies that exist, and if each one passed the scan.
 - [`af golden pull`](#af-golden-pull) Download a published safe database copy to this machine.
 - [`af golden refresh`](#af-golden-refresh) Copy production, replace personal details, scan it and publish the copy.
@@ -728,9 +730,9 @@ Subcommands:
 
 ### `af golden gc`
 
-Remove old safe database copies. Lists them unless you add --yes.
+Remove old database copies. Lists them unless you add --yes.
 
-Lists which safe database copies would be removed and which would stay. Without
+Lists which database copies would be removed and which would stay. Without
 --yes it removes nothing. Every branch of this project on this machine shares
 these copies, so read the list first.
 
@@ -760,9 +762,9 @@ af golden gc --all --yes --with-environments
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| `--all` | `false` | Remove every safe database copy of this project, including the newest verified one. Without --yes it lists them and removes nothing. |
+| `--all` | `false` | Remove every database copy of this project, including the newest verified one. Without --yes it lists them and removes nothing. |
 | `--branch` | - | Git branch to use (default: the current branch). |
-| `--keep` | `0` | How many of the newest safe database copies to keep, overriding database.golden.retain. |
+| `--keep` | `0` | How many of the newest database copies to keep, overriding database.golden.retain. |
 | `--with-environments` | `false` | With --all, also delete the database of every app copy that uses one. The containers stay, so run af down for them. |
 | `--yes` | `false` | Remove what was listed. Without it nothing is removed. |
 
@@ -2472,9 +2474,10 @@ It checks:
   calls to internal addresses
 
 The change decides which of these run. A change to your app runs your tasks, your
-data rules, the screens and the security checks. A migration is also
-applied to a second copy of your data. Load and declared faults run only when
-antifailure.yaml turns them on and the change calls for them. One line names what
+data rules, the screens and the security checks. A migration is also applied to
+a second copy of your data. Web services get a short traffic test unless
+load.enabled is false. With load.enabled set to true the full load run follows
+the change, as do faults you turned on. One line names what
 was left out and why. A change to your tests, or to a file it cannot classify,
 runs everything. A change to nothing but documentation that no check reads starts
 nothing.

@@ -140,7 +140,7 @@ func TestCoverage_StartPathOnlyTargetsAndDoesNotExercise(t *testing.T) {
 	require.Equal(t, coverage.StatusTargeted, about.Status)
 	require.Equal(t, 0, rep.Exercised)
 	require.Equal(t, 1, rep.Targeted)
-	require.NotContains(t, rep.Notes, "the environment did not run, so no route was exercised",
+	require.NotContains(t, rep.Notes, "the app copy did not run, so no route was visited",
 		"a workflow ran, so the environment did run")
 }
 
@@ -360,7 +360,7 @@ func TestCoverage_NoEnvironmentStillReportsTheInventory(t *testing.T) {
 	// an observation. Everything else is untouched.
 	require.Equal(t, 1, rep.Targeted)
 	require.Equal(t, 5, rep.Untouched)
-	require.True(t, containsNote(rep.Notes, "the environment did not run, so no route was exercised"), "notes: %v", rep.Notes)
+	require.True(t, containsNote(rep.Notes, "the app copy did not run, so no route was visited"), "notes: %v", rep.Notes)
 }
 
 func TestCoverage_TestRunCarriesWorkflowObservations(t *testing.T) {

@@ -34,7 +34,10 @@ not written into a file that gets committed.
 **That server is not your production server.** This provider creates one
 database per golden and one database per environment on it. A spare box, a
 second instance beside production, or a container on the machine running `af`
-are all fine. Production is not.
+are all fine. Production is not: an environment connects with the login in
+`PGURL_ADMIN_URL`, which opens every database that login may open on that
+server. Keeping production on another server, with another password, is what
+protects it.
 
 Use a dedicated server with password authentication for every client. Give
 the admin login a strong, unique password in the URL. Keep the server free

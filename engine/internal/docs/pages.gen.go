@@ -212,12 +212,12 @@ af change --diff pr.patch          against a diff you already have
 ` + "`" + "`" + "`" + `
 4 files changed, touching the schema, the api service and an outbound host. 5 checks will run, and 1 more is selected and not configured.
 
-  run   environment  api/billing.ts: the manifest declares the service api at the repository root, so every file in the repository is part of it (and 7 more)
+  run   environment  api/billing.ts: antifailure.yaml declares the service api at the repository root, so every file in the repository is part of it (and 7 more)
   run   migration    migrations/20260824_add_billing_status.sql: the path is inside a migrations directory
   run   invariants   migrations/20260824_add_billing_status.sql: the path is inside a migrations directory
-  run   workflows    api/billing.ts: the manifest declares the service api at the repository root, so every file in the repository is part of it (and 6 more)
-  gap   load         load is off in the manifest, so af ci runs it only when it is handed --load
-  run   egress       api/billing.ts: an added line names api.stripe.com, which the manifest routes to mode mock (and 1 more)
+  run   workflows    api/billing.ts: antifailure.yaml declares the service api at the repository root, so every file in the repository is part of it (and 6 more)
+  gap   load         load is off in antifailure.yaml, so af ci runs it only when it is handed --load
+  run   egress       api/billing.ts: an added line names api.stripe.com, which antifailure.yaml routes to mode mock (and 1 more)
   skip  masking      nothing this change touches is exercised by it
 ` + "`" + "`" + "`" + `
 
@@ -307,11 +307,11 @@ application inside it, and the added lines are read for what they actually say.
 4 files changed, touching infrastructure, the database's configuration, capacity and a network rule. 4 checks will run, and 1 more is selected and not configured.
 
   run   environment  infra/ecs.tf: an added line sets desired_count, which is how much of the application is there to serve traffic, and load is the check that puts production shaped traffic through it (and 9 more)
-  run   migration    infra/rds.tf: an added line sets a database engine version of 16 and the manifest declares 15, so the migration rehearsal applies this change's migrations to 15 and not to 16. Whether this is the database the manifest means is not visible from a diff (and 1 more)
+  run   migration    infra/rds.tf: an added line sets a database engine version of 16 and antifailure.yaml declares 15, so the migration test applies this change's migrations to 15 and not to 16. Whether this is the database antifailure.yaml means is not visible from a diff (and 1 more)
   skip  invariants   nothing this change touches is exercised by it
   run   workflows    infra/ecs.tf: it is infrastructure as code (and 3 more)
-  gap   load         load is off in the manifest, so af ci runs it only when it is handed --load
-  run   egress       infra/security.tf: an added line declares the network rule aws_security_group_rule, which decides what this application may reach and what may reach it, and the egress check is where an outbound request meets the policy and gets a decision (and 2 more)
+  gap   load         load is off in antifailure.yaml, so af ci runs it only when it is handed --load
+  run   egress       infra/security.tf: an added line declares the network rule aws_security_group_rule, which decides what this application may reach and what may reach it, and the check of outside calls is where an outbound request meets the policy and gets a decision (and 2 more)
   skip  masking      nothing this change touches is exercised by it
 ` + "`" + "`" + "`" + `
 
@@ -356,7 +356,7 @@ selected and unavailable, because it means something changed and nothing is
 going to look at it.
 
 ` + "`" + "`" + "`" + `
-gap   invariants   the manifest declares no invariants, so nothing is asked of the data after the workflows
+gap   invariants   antifailure.yaml lists no data rules, so nothing is asked of the data after the tasks
 ` + "`" + "`" + "`" + `
 
 A report that showed only "invariants: not run" would read the same whether the
@@ -369,8 +369,8 @@ policy, using the same code that decides real traffic in the sidecar. So a
 pull request that starts calling something new says so before the run:
 
 ` + "`" + "`" + "`" + `
-egress hooks.slack.com: an added line names hooks.slack.com, which no egress
-rule matches, so the default of block applies
+egress hooks.slack.com: an added line names hooks.slack.com, which no rule for
+outside calls matches, so the default of block applies
 ` + "`" + "`" + "`" + `
 
 Only added lines are read, and only in source, configuration and the manifest.
@@ -1878,7 +1878,7 @@ as something nobody could check, and does not say ready to merge. A failure look
 Rolling deploy compatibility:
   the previous release is ac5f6d8912ab, the merge base with origin/main
   FAIL        browse-customers
-              It passes against a branch of the same golden carrying
+              It passes against a branch of the same database copy carrying
               the schema that release was deployed against, so this
               branch's migrations are the difference.
               ac5f6d8912ab still reads customers.email, which this migration
@@ -2689,6 +2689,34 @@ af load sql       # queries sent straight to the database
 Load only goes to an environment that Antifailure created. You cannot point it at
 another address.
 
+## The short test
+
+On web projects, ` + "`" + `af ci` + "`" + ` and a full ` + "`" + `af test` + "`" + ` try up to four pages after all
+other checks. The test sends two requests at the same time. It uses only
+GET and cookies from the last attempt of a workflow. It skips sign-in pages,
+links with a query and common actions such as signing out. Put any other
+GET that changes data in ` + "`" + `unsafe_routes` + "`" + `.
+
+If the workflow ran on both copies, each gets the same requests. The first
+four rounds measure normal variation. Of the next ten rounds, a page needs
+six that finished on both copies. The total includes calibration. Only successful
+requests contribute to the times. Without a base reading it says "not compared".
+
+The test compares p95 times from at least six pairs with no failed requests.
+The report lists how many pairs it left out. A slowdown must hold in
+every such pair and clear twice the variation, 10 milliseconds and 25 percent.
+An error finding needs two failures and a rise of five percentage points
+in the failure rate. Higher limits still apply.
+
+A redirect, rate limit or access refusal stops that page. Six good pairs
+still count if a later request fails. The test needs 90 seconds left and
+uses at most 45. A run that injects faults skips it, because they hit only the
+new copy. Windows skips it because it cannot capture the session.
+
+Set ` + "`" + `load.enabled: false` + "`" + ` to turn it off. Set ` + "`" + `load.enabled: true` + "`" + ` to use
+the full test described below instead. Only the full test can run alongside
+the agents.
+
 ## Settings
 
 ` + "`" + "`" + "`" + `yaml
@@ -2708,7 +2736,7 @@ load:
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `enabled` + "`" + ` | ` + "`" + `false` + "`" + ` | Run load in ` + "`" + `af ci` + "`" + `. ` + "`" + `af ci --load` + "`" + ` also turns it on. |
+| ` + "`" + `enabled` + "`" + ` | short test on web projects | Choose the full test with ` + "`" + `true` + "`" + ` or skip both with ` + "`" + `false` + "`" + `. ` + "`" + `af ci --load` + "`" + ` forces the full test. |
 | ` + "`" + `source` + "`" + ` | ` + "`" + `none` + "`" + ` | Where the mix of requests comes from. |
 | ` + "`" + `scale` + "`" + ` | ` + "`" + `0.05` + "`" + ` | The fraction of production's request rate to send, from 0.001 to 1. |
 | ` + "`" + `duration` + "`" + ` | ` + "`" + `2m` + "`" + ` | How long to run, up to 15 minutes. |
@@ -4017,7 +4045,7 @@ This starts a second environment from your base branch with the same data, and r
 same transactions on both:
 
 ` + "`" + "`" + "`" + `
-  Latency is p50 / p95 / p99. The change and the verdict are on the p95.
+  Latency is p50 / p95 / p99. The change and the result are on the p95.
   UNIT                     BASE       THIS BUILD  P95 CHANGE  MOVED     CAN SEE
   checkout       10 / 44 / 98ms  13 / 61 / 210ms      +38.6%  worse         19%
     insert item   4 / 12 / 30ms   5 / 44 / 180ms     +266.0%  worse         22%
@@ -5071,6 +5099,11 @@ Four things in it are worth copying rather than inventing.
 not claim ` + "`" + `Reset` + "`" + `, and it has no pooler, so it does not claim pooled
 endpoints. The suite skips those behaviours and says which capability was
 missing as it skips them.
+
+Set ` + "`" + `SharedAddress` + "`" + ` when your service answers for many databases at one address
+and picks one from what the client says. The environment is then held to its own
+branch by name as well. And give each copy a password of its own: a branch that
+opens with the password of the database it came from is a way back to it.
 
 **It refuses rather than pretends.** Branching from a version that does not
 exist, or from one that failed verification, returns an error. A provider that
@@ -10645,11 +10678,11 @@ would turn it on for every check that reads it.
 ` + "`" + "`" + "`" + `
   46f132cbf2b8 against 46f132cbf2b8
   the base was resolved the merge base with HEAD
-  the axis that differed is the database build, pgvector/pgvector:pg17 against
-  the stock Postgres image for the declared major version, on one application
-  revision
-  the golden was made on the stock Postgres image for the declared major
-  version, so a side on another build opened a data directory it did not write
+  only the database image was different: pgvector/pgvector:pg17 against the
+  stock Postgres image for the declared major version, with the same app
+  version
+  the database copy was made on the stock Postgres image for the declared major
+  version, so a side on another image opened data files it did not write
 
   declared statements, the reads this API serves, and the order it writes, 8
   clients on each side.
@@ -10674,7 +10707,7 @@ would turn it on for every check that reads it.
 Then the same numbers per transaction, and per statement inside it:
 
 ` + "`" + "`" + "`" + `
-  Latency is p50 / p95 / p99. The change and the verdict are on the p95.
+  Latency is p50 / p95 / p99. The change and the result are on the p95.
   a customer's orders
     BASE        8.29 / 23.9 / 43.4ms
     THIS BUILD  7.99 / 27.2 / 88.3ms
@@ -10718,16 +10751,16 @@ headline.
 The report then states which axis differed and which build wrote the pages:
 
 ` + "`" + "`" + "`" + `
-  both sides ran the same application revision 46f132cb, built from the same
-  tree, and differed only in the database build, pgvector/pgvector:pg17 against
-  the stock Postgres image for the declared major version, so a difference in
-  these numbers is the database's and not the application's
-  the golden's data directory was written by the stock Postgres image for the
-  declared major version and opened by pgvector/pgvector:pg17, so the base
-  branch read pages another build laid out; a build that could not open it at
-  all would have been reported as a finding rather than as a slow round, and one
-  that opened it is being measured partly on how well it reads another build's
-  layout
+  both sides ran the same app version 46f132cb, built from the same files.
+  Only the database image was different, pgvector/pgvector:pg17 against the
+  stock Postgres image for the declared major version, so a difference in
+  these numbers comes from the database and not the app
+  the database copy's data files were written by the stock Postgres image for
+  the declared major version and opened by pgvector/pgvector:pg17, so the
+  base branch read pages another image laid out. An image that could not open
+  them at all would have been reported as a finding and not as a slow round.
+  One that opened them is measured partly on how well it reads another
+  image's layout
 ` + "`" + "`" + "`" + `
 
 Both sentences are in the JSON report as well, under ` + "`" + `notes` + "`" + `, beside
@@ -13843,7 +13876,7 @@ words of your workflow. A model copes better with a task written as a sentence. 
 shows which one you have:
 
 ` + "`" + "`" + "`" + `
-ok    Model key    none set, so agents use the deterministic planner
+ok    Model key    none set, so agents use the built-in planner, with no model
 ` + "`" + "`" + "`" + `
 
 ## Add a key
@@ -17307,6 +17340,14 @@ provider has an Aurora account, and its benchmark prints every wall clock cell
 as unmeasured rather than guessing one, so the table's "flat" is an
 expectation, and the [provider page](/docs/providers/aurora) says the same.
 
+### What keeps an environment away from production
+
+With ` + "`" + `docker` + "`" + ` the copy is a container inside the environment's own network.
+For a remote database the relay connects to a fixed address and checks
+the server name in TLS. It cannot read the database name inside an
+encrypted connection. The login determines which databases on that server
+the application can open. Check the provider's page before choosing a server.
+
 ### What is proved, and what is not
 
 The table mixes providers that have answered their real service with one that
@@ -17809,7 +17850,8 @@ a clone answers with an empty one. Keeping the password in memory would work
 until the process exited, and ` + "`" + `af up` + "`" + ` and ` + "`" + `af test` + "`" + ` are separate processes. So
 the password is derived instead, as an HMAC of the engine's verification token
 and the clone's identifier. It is stable across processes, unique per clone,
-written nowhere, and grants nothing the token did not already grant.
+written nowhere, and grants nothing the token did not already grant. An
+environment can only connect to its own clone's port, and with that password.
 
 **A loopback host is rewritten.** The engine reports a clone's host from its own
 point of view, and its default configuration binds clones to ` + "`" + `127.0.0.1` + "`" + `. An
@@ -18596,6 +18638,35 @@ a pooled connection to something that needed a direct one, and the failure
 looks like a restore that half worked. This provider sends it explicitly in
 both directions.
 
+## What keeps an environment away from production
+
+A Neon branch can start with the roles and passwords of its parent. Neon
+answers for many databases at one address. So two things stand between the code
+under test and the database it was copied from:
+
+- **The copy has a password of its own.** A golden gets a new password as soon
+  as its branch exists, and so does every environment. The provider resets it
+  on that branch only, after reading the branch back by its identifier. For an
+  environment it then opens the copy with the new password and writes a receipt
+  for that login into the copy's ` + "`" + `_antifailure.copy_login` + "`" + ` table. A golden gets
+  no receipt. The provider checks the login and the receipt before giving out
+  a direct or pooled connection string for an environment. It also
+  withholds the string when the password is the one Neon reports for a branch
+  above the copy or for the default branch. It never connects to those branches
+  and never changes their passwords.
+- **The environment can only ask for its own copy.** The database connections
+  of an environment that ` + "`" + `af up` + "`" + ` starts go through a relay. With TLS the relay
+  checks the server name and leaves the encrypted data alone. Connect by host
+  name with a client that sends the server name, such as psql 14 or later.
+  Without TLS the relay requires one clear endpoint in the startup options. A
+  refusal appears in the egress log. The previous release in a rolling
+  migration check connects directly, without the relay.
+
+Goldens made by an earlier version keep working, because each new environment
+gets its own password. An environment made by an earlier version may still open
+with production's password. The engine then gives out no connection string for
+it, and says to run ` + "`" + `af down` + "`" + ` and ` + "`" + `af up` + "`" + `.
+
 ## Limits
 
 Neon's branch ceiling is a property of your plan and the API does not report it
@@ -18829,7 +18900,10 @@ not written into a file that gets committed.
 **That server is not your production server.** This provider creates one
 database per golden and one database per environment on it. A spare box, a
 second instance beside production, or a container on the machine running ` + "`" + `af` + "`" + `
-are all fine. Production is not.
+are all fine. Production is not: an environment connects with the login in
+` + "`" + `PGURL_ADMIN_URL` + "`" + `, which opens every database that login may open on that
+server. Keeping production on another server, with another password, is what
+protects it.
 
 Use a dedicated server with password authentication for every client. Give
 the admin login a strong, unique password in the URL. Keep the server free
@@ -19521,6 +19595,11 @@ other and from production, and it makes them empty. Supabase creates a branch
 with no data on purpose, so this provider copies the golden's rows into it.
 Branch time is therefore the time to copy your data, not a constant.
 
+An environment connects with the password Supabase reports for its own branch,
+and its connection can only go to that branch's address. The pooler's address
+serves other projects too and tells them apart by the user name, so there the
+branch's password is what protects production.
+
 That is the trade against [Neon](/docs/providers/neon), where branches share storage
 with their parent and branch time is flat. Choose Supabase when your application
 already lives there, because an environment that is a real Supabase project has
@@ -20060,8 +20139,9 @@ neither can be discovered from the other, so a manifest with one of them is
 refused when it is validated rather than left to fail at the first refresh.
 
 ` + "`" + `database.api_key_env` + "`" + ` names the variable holding an API key with the
-` + "`" + `branch:read` + "`" + `, ` + "`" + `branch:write` + "`" + ` and ` + "`" + `credentials:read` + "`" + ` scopes. The third is the
-one that returns a branch's connection string. It defaults to ` + "`" + `XATA_API_KEY` + "`" + `.
+` + "`" + `branch:read` + "`" + `, ` + "`" + `branch:write` + "`" + `, ` + "`" + `credentials:read` + "`" + ` and ` + "`" + `credentials:write` + "`" + `
+scopes. The third is the one that returns a branch's connection string, and the
+fourth gives a copy a password of its own. It defaults to ` + "`" + `XATA_API_KEY` + "`" + `.
 
 ` + "`" + `database.version` + "`" + ` has to be the major your project's root branch runs. A
 candidate inherits its parent's image, so a refresh asks the candidate's server
@@ -20093,6 +20173,22 @@ so whoever holds an environment can read what was scanned and what was found.
 Xata's branch object has no annotation map, and its one free text field holds a
 golden version identifier and cannot hold an attestation.
 
+## What keeps an environment away from production
+
+Xata does not say whether a child branch starts with its parent's password. So
+every golden and every environment gets a new one, on that branch only, before
+it is used. A key without ` + "`" + `credentials:write` + "`" + ` is refused at that point. If a run
+stops between making an environment's branch and changing its password, the next
+` + "`" + `af up` + "`" + ` first opens that branch with the password it has, to look for a receipt.
+It finds none and then changes the password.
+The provider then opens the environment with the new password and leaves a
+receipt for that login in its ` + "`" + `_antifailure.copy_login` + "`" + ` table. It checks both
+again before it gives out a connection string. In an environment that ` + "`" + `af up` + "`" + `
+starts, the relay checks the server name on a TLS connection and records
+refusals in the egress log. Connect by host name with a client that sends the
+server name. The previous release in a rolling migration check connects
+directly, without the relay.
+
 ## What is declared, and why
 
 - **Branching: yes.** Copy on write branches are the product.
@@ -20111,10 +20207,11 @@ golden version identifier and cannot hold an attestation.
 - **Provider masking: no.** The engine's rules are the single implementation of
   masking.
 
-A refusal from Xata reaches you with Xata's own code and message. The API
-documents a precondition failure on creating a branch without saying which
-precondition, so the provider does not guess that it means a branch limit.
-` + "`" + `database.max_branches` + "`" + ` is the ceiling it enforces itself, with ` + "`" + `AF-DB-006` + "`" + `.
+A refusal from Xata reaches you with its HTTP status. Xata's own text is left
+out, because an answer from outside can hold anything and this one would go into
+a report. The API documents a precondition failure on creating a branch without
+saying which precondition, so the provider does not guess that it means a branch
+limit. ` + "`" + `database.max_branches` + "`" + ` is the ceiling it enforces itself, with ` + "`" + `AF-DB-006` + "`" + `.
 
 ## What has not been measured
 
@@ -20729,13 +20826,15 @@ reported.
 Reports written to a file leave out private rows returned by data checks.
 Run 'af ci -o json' on your own computer to see those rows.
 
-Load runs when antifailure.yaml turns it on. If there is no traffic source, the
-test sends only read requests, to the exact pages listed under load.safe_routes,
-or to the home page if none are listed. This does not measure production traffic.
+Web services get a short traffic test after all other checks. It uses the pages
+that tasks opened in this run. Set load.enabled to false to skip it, or to true
+for the full load run. If there is no traffic source, the full load run sends
+only read requests, to the exact pages listed under load.safe_routes, or to the
+home page if none are listed. This does not measure production traffic.
 
-With load.during_agents or --load-during-agents, the load phase runs at the same
-time as the agents, so speed is measured under agent traffic and the agents run
-under load. The database insights then include the queries the load run made.
+The short test always runs last and needs 90 seconds left. Only the full load run
+can run at the same time as the agents, with load.during_agents or
+--load-during-agents. The database insights then include the queries it made.
 
 A change to code is compared with the commit it is based on, in a second app
 copy driven the same way. With eight processors free the two run side by side,
@@ -20776,7 +20875,7 @@ af ci --report report.md --report-json report.json --keep
 | ` + "`" + `--docs` + "`" + ` | - | Where documentation links point. |
 | ` + "`" + `--keep` + "`" + ` | ` + "`" + `false` + "`" + ` | Leave the app copy up, for debugging a failure. |
 | ` + "`" + `--load` + "`" + ` | ` + "`" + `false` + "`" + ` | Generate load even when the manifest's load block is off. |
-| ` + "`" + `--load-during-agents` + "`" + ` | ` + "`" + `false` + "`" + ` | Run the load phase at the same time as the agents, so each is measured under the other's traffic. Applies when load runs. |
+| ` + "`" + `--load-during-agents` + "`" + ` | ` + "`" + `false` + "`" + ` | Overlap only the full load run with the agents. The short test runs last. |
 | ` + "`" + `--no-cache` + "`" + ` | ` + "`" + `false` + "`" + ` | Run every check again, even when nothing it reads has changed since its last run. |
 | ` + "`" + `--report` + "`" + ` | - | Write the report here as well as to the terminal. |
 | ` + "`" + `--report-json` + "`" + ` | - | Write the same report here as JSON, for a program to read. |
@@ -21266,7 +21365,7 @@ af github init --force
 
 ### ` + "`" + `af golden` + "`" + `
 
-Manage the safe copies of your production database.
+Manage the copies of your production database.
 
 A safe database copy is a copy of your production database with personal details
 replaced. Each app copy gets its own database, branched from a safe database
@@ -21286,7 +21385,7 @@ af golden list
 
 Subcommands:
 
-- [` + "`" + `af golden gc` + "`" + `](#af-golden-gc) Remove old safe database copies. Lists them unless you add --yes.
+- [` + "`" + `af golden gc` + "`" + `](#af-golden-gc) Remove old database copies. Lists them unless you add --yes.
 - [` + "`" + `af golden list` + "`" + `](#af-golden-list) List the database copies that exist, and if each one passed the scan.
 - [` + "`" + `af golden pull` + "`" + `](#af-golden-pull) Download a published safe database copy to this machine.
 - [` + "`" + `af golden refresh` + "`" + `](#af-golden-refresh) Copy production, replace personal details, scan it and publish the copy.
@@ -21294,9 +21393,9 @@ Subcommands:
 
 ### ` + "`" + `af golden gc` + "`" + `
 
-Remove old safe database copies. Lists them unless you add --yes.
+Remove old database copies. Lists them unless you add --yes.
 
-Lists which safe database copies would be removed and which would stay. Without
+Lists which database copies would be removed and which would stay. Without
 --yes it removes nothing. Every branch of this project on this machine shares
 these copies, so read the list first.
 
@@ -21326,9 +21425,9 @@ af golden gc --all --yes --with-environments
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--all` + "`" + ` | ` + "`" + `false` + "`" + ` | Remove every safe database copy of this project, including the newest verified one. Without --yes it lists them and removes nothing. |
+| ` + "`" + `--all` + "`" + ` | ` + "`" + `false` + "`" + ` | Remove every database copy of this project, including the newest verified one. Without --yes it lists them and removes nothing. |
 | ` + "`" + `--branch` + "`" + ` | - | Git branch to use (default: the current branch). |
-| ` + "`" + `--keep` + "`" + ` | ` + "`" + `0` + "`" + ` | How many of the newest safe database copies to keep, overriding database.golden.retain. |
+| ` + "`" + `--keep` + "`" + ` | ` + "`" + `0` + "`" + ` | How many of the newest database copies to keep, overriding database.golden.retain. |
 | ` + "`" + `--with-environments` + "`" + ` | ` + "`" + `false` + "`" + ` | With --all, also delete the database of every app copy that uses one. The containers stay, so run af down for them. |
 | ` + "`" + `--yes` + "`" + ` | ` + "`" + `false` + "`" + ` | Remove what was listed. Without it nothing is removed. |
 
@@ -23038,9 +23137,10 @@ It checks:
   calls to internal addresses
 
 The change decides which of these run. A change to your app runs your tasks, your
-data rules, the screens and the security checks. A migration is also
-applied to a second copy of your data. Load and declared faults run only when
-antifailure.yaml turns them on and the change calls for them. One line names what
+data rules, the screens and the security checks. A migration is also applied to
+a second copy of your data. Web services get a short traffic test unless
+load.enabled is false. With load.enabled set to true the full load run follows
+the change, as do faults you turned on. One line names what
 was left out and why. A change to your tests, or to a file it cannot classify,
 runs everything. A change to nothing but documentation that no check reads starts
 nothing.
@@ -25126,7 +25226,7 @@ The source database is Postgres {found}, but this provider supports {supported}.
 
 The safe database copy {version} no longer exists.
 
-**What to do.** Run 'af golden list' to see the safe database copies you have, or 'af golden refresh' to make one. 'af up' picks a version for you.
+**What to do.** Run 'af golden list' to see the database copies you have, or 'af golden refresh' to make one. 'af up' picks a version for you.
 
 | | |
 | --- | --- |
@@ -27248,7 +27348,7 @@ accounts, or does anything else that would be dangerous against production, can
 refuse to run when it is absent.
 
 ` + "`" + "`" + "`" + `
-AF-RUN-042 Service web depends on cache, which the manifest does not declare.
+AF-RUN-042 Service web depends on cache, but antifailure.yaml has no service with that name.
 AF-RUN-041 The services depend on each other in a cycle: web -> worker -> web
 ` + "`" + "`" + "`" + `
 
@@ -30382,7 +30482,7 @@ Problems
   fail public.orders.status: the rule's transform string_fpe writes values the CHECK constraint orders_status_known (CHECK ((status = ANY (ARRAY['new'::text, 'paid'::text, 'shipped'::text])))) rejects (1 of 1 sampled values). Change the transform, or keep the column with preserve.
 
 This plan will not be run. A masking run that fails partway leaves a table
-neither real nor safe, with nothing to say which rows are which.
+neither real nor safe, and you cannot tell which rows are which.
 AF-MSK-010 Masking could not run: public.orders.status: the rule's transform
            string_fpe writes values the CHECK constraint orders_status_known
            (CHECK ((status = ANY (ARRAY['new'::text,
@@ -30435,7 +30535,7 @@ Problems
   fail public.users.email: name does not preserve uniqueness and this column has a unique constraint, so the update would fail partway through and leave the table half masked
 
 This plan will not be run. A masking run that fails partway leaves a table
-neither real nor safe, with nothing to say which rows are which.
+neither real nor safe, and you cannot tell which rows are which.
 AF-MSK-010 Masking could not run: public.users.email: name does not preserve
            uniqueness and this column has a unique constraint, so the update
            would fail partway through and leave the table half masked

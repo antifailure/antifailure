@@ -41,8 +41,8 @@ func TestPassHeadline_CountsOnlyTheInvariantsThatHeld(t *testing.T) {
 		},
 	}
 
-	require.Contains(t, r.passHeadline(), "and 1 invariant held.")
-	require.NotContains(t, r.passHeadline(), "2 invariants")
+	require.Contains(t, r.passHeadline(), "and 1 data rule held.")
+	require.NotContains(t, r.passHeadline(), "2 data rules")
 }
 
 // A violation outranks the error, so a real finding is never softened into

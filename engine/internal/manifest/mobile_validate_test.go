@@ -37,7 +37,7 @@ func TestParse_APhoneWorkflowWithNoApplicationIsRefused(t *testing.T) {
 	t.Parallel()
 	_, err := parse(t, withPersonas+aPhoneWorkflow)
 	msg := messages(problems(t, err))
-	require.Contains(t, msg, "A workflow drives a phone and no mobile application is declared.")
+	require.Contains(t, msg, "A task drives a phone and no mobile application is declared.")
 	require.Contains(t, msg, "Add a `mobile` block")
 }
 
@@ -52,7 +52,7 @@ func TestParse_AMobileApplicationNoWorkflowDrivesIsRefused(t *testing.T) {
     expect: ["The order is confirmed."]
 `)
 	msg := messages(problems(t, err))
-	require.Contains(t, msg, "A mobile application is declared and no workflow drives it.")
+	require.Contains(t, msg, "A mobile application is declared and no task drives it.")
 }
 
 // The liveness arm: a manifest with no phone at all is caught by neither rule,
@@ -93,6 +93,6 @@ func TestParse_AnAndroidWorkflowWithNoApplicationIsRefusedForThatToo(t *testing.
     expect: ["transfer.posted"]
 `)
 	msg := messages(problems(t, err))
-	require.Contains(t, msg, "A workflow drives a phone and no mobile application is declared.")
+	require.Contains(t, msg, "A task drives a phone and no mobile application is declared.")
 	require.Contains(t, msg, `drives "android", and this build has no driver for it`)
 }

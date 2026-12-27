@@ -123,7 +123,7 @@ ORDER BY TABLE_NAME`, []any{database}, func(r *sql.Rows) error {
 			// where a golden lives. Said rather than dropped.
 			skips = append(skips, skipped{Name: name, Kind: strings.ToLower(kind),
 				Reason: "a view is not copied: its definition names the source's database and " +
-					"definer, so the golden holds the tables it reads and not the view"})
+					"definer, so the database copy holds the tables it reads and not the view"})
 			return nil
 		}
 		byName[name] = &table{name: name, engine: engine, rows: rows}

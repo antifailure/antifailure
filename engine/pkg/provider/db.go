@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -160,6 +161,11 @@ type Caps struct {
 	// itself. The engine still runs its own verification scan afterwards,
 	// because a provider's masking is a claim and verification is a check.
 	ProviderMasking bool
+	// SharedAddress reports that the provider answers for many databases at
+	// one network address and picks one from what the client says, as Neon does
+	// from the server name in TLS. An environment's traffic then goes through
+	// only when it names the environment's own branch.
+	SharedAddress bool
 	// PooledEndpoints reports whether ConnPooled is available.
 	PooledEndpoints bool
 	// Subsetting reports whether the provider can start a refresh from an
@@ -405,6 +411,12 @@ func NewGoldenVersionID(at time.Time, hash string) string {
 	at = at.UTC()
 	return fmt.Sprintf("gv_%s%06d_%s", at.Format("20060102150405"), at.Nanosecond()/1000, hash)
 }
+
+var versionName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+
+// ValidVersion reports whether a golden version read from a database service
+// may be shown. Anyone with access to the service can edit it there.
+func ValidVersion(version string) bool { return versionName.MatchString(version) }
 
 // OwnerRecord identifies the owner of a branch.
 // It carries only hashes and opaque identifiers, never a path, user name, or raw host name.

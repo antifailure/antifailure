@@ -99,10 +99,10 @@ func (w *browserWatch) answered(surface string, gated bool, stdout []byte) {
 	defer w.mu.Unlock()
 	switch surface {
 	case "ios", "android":
-		w.say(&w.unwatched, "What the app on the phone reached is not known: a phone does not follow the egress rules.")
+		w.say(&w.unwatched, "What the app on the phone reached is not known: a phone does not follow the rules for outside calls.")
 		return
 	case "desktop":
-		w.say(&w.unwatched, "What the desktop application reached is not known: it does not follow the egress rules.")
+		w.say(&w.unwatched, "What the desktop application reached is not known: it does not follow the rules for outside calls.")
 		return
 	}
 	if !gated {
@@ -120,7 +120,7 @@ func (w *browserWatch) answered(surface string, gated bool, stdout []byte) {
 	}
 	if doc.Gate == nil || !doc.Gate.Used {
 		w.say(&w.unwatched, "What the test browser reached is not known: the runner is older than this version and does not "+
-			"follow the egress rules. Run af runner install.")
+			"follow the rules for outside calls. Run af runner install.")
 		return
 	}
 	w.refused = map[string][]RefusedRequest{}

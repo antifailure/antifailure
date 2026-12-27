@@ -56,7 +56,7 @@ type Result struct {
 
 // ErrNoRecordings is returned when the environment held nothing for the host.
 // The command explains what to check, so the error only needs to say that.
-var ErrNoRecordings = errors.New("the environment holds no recorded responses for this host")
+var ErrNoRecordings = errors.New("the app copy holds no recorded responses for this host")
 
 // buildPack turns the merged recordings into a pack. It is a variable only so a
 // test can plant a pack the sanitizer would never produce, and check that the

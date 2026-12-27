@@ -356,7 +356,7 @@ func TestCI_ADocumentationChangeIsReadyToMerge(t *testing.T) {
 	require.Zero(t, code, said)
 	require.Contains(t, said, "### Antifailure: Ready to merge Nothing was run, because this change touches only documentation, which no check reads.")
 	require.NotContains(t, said, "not a pass")
-	require.NotContains(t, said, "No workflow ran")
+	require.NotContains(t, said, "No task ran")
 	require.Empty(t, run.Skipped)
 	require.NotEmpty(t, run.NothingToCheck)
 	require.Equal(t, report.VerdictPass, run.Verdict())

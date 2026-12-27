@@ -74,7 +74,7 @@ func TestTwoWebServicesKeepTheirOwnPages(t *testing.T) {
 	require.Equal(t, 1, rep.Exercised)
 	require.InDelta(t, 1.0/3, rep.Ratio, 0.001)
 	require.Equal(t, 3, rep.ByKind[0].Total)
-	require.Contains(t, rep.Notes, "The 3 routes of site are not counted, because the workflows open shop")
+	require.Contains(t, rep.Notes, "The 3 routes of site are not counted, because the tasks open shop")
 	for _, r := range rep.Routes {
 		require.Equal(t, r.Service == "shop" && r.Pattern == "/pricing", r.Status == StatusExercised, "%s %s", r.Service, r.Pattern)
 	}
@@ -203,14 +203,14 @@ func TestAnotherServiceDoesNotLowerTheShare(t *testing.T) {
 	require.Equal(t, 5, other.Total)
 	require.Equal(t, 2, other.Exercised)
 	require.True(t, other.BelowMinimum)
-	require.Contains(t, other.Notes, "The 2 routes of shop are not counted, because the workflows open site")
+	require.Contains(t, other.Notes, "The 2 routes of shop are not counted, because the tasks open site")
 	require.Equal(t, 4, compute(shop, web("site", "site", nil), nightly).Total)
 
 	none := compute(web("api", "api", nil), shop, web("site", "site", nil), web("lab", "lab", nil))
 	require.Zero(t, none.Total)
 	require.False(t, none.BelowMinimum)
-	require.Contains(t, none.Notes, "The 1 route of lab is not counted, because the workflows open api")
-	require.Contains(t, none.Notes, "no route was found in the service the workflows open, so no coverage ratio can be stated")
+	require.Contains(t, none.Notes, "The 1 route of lab is not counted, because the tasks open api")
+	require.Contains(t, none.Notes, "no route was found in the service the tasks open, so no coverage ratio can be stated")
 }
 
 // Whoever opens a pull request writes the Dockerfile, .dockerignore and what they link

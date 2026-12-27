@@ -110,7 +110,7 @@ func TestAnalyze_SaysWhichDatabaseVersionTheRehearsalWillActuallyRunAgainst(t *t
 		f := find(t, infraManifest())
 		assert.Equal(t, "16", f.Subject, "the major, read out of 16.1")
 		assert.Equal(t, 7, f.Line, "the line number in the new file, so a reviewer can open it")
-		assert.Contains(t, f.Evidence, "the manifest declares 15")
+		assert.Contains(t, f.Evidence, "antifailure.yaml declares 15")
 		assert.Contains(t, f.Evidence, "applies this change's migrations to 15 and not to 16")
 		assert.Contains(t, f.Evidence, "not visible from a diff",
 			"whether this is the database the manifest means is a guess, and has to read as one")
@@ -120,7 +120,7 @@ func TestAnalyze_SaysWhichDatabaseVersionTheRehearsalWillActuallyRunAgainst(t *t
 		m := infraManifest()
 		m.Database.Version = 16
 		f := find(t, m)
-		assert.Contains(t, f.Evidence, "which is the version the manifest declares")
+		assert.Contains(t, f.Evidence, "which is the version antifailure.yaml declares")
 		assert.NotContains(t, f.Evidence, "and not to",
 			"there is no disagreement to report, and reporting one would be a false alarm")
 	})
@@ -129,7 +129,7 @@ func TestAnalyze_SaysWhichDatabaseVersionTheRehearsalWillActuallyRunAgainst(t *t
 		m := infraManifest()
 		m.Database.Version = 0
 		f := find(t, m)
-		assert.Contains(t, f.Evidence, "the manifest declares no database version")
+		assert.Contains(t, f.Evidence, "antifailure.yaml lists no database version")
 		// Which version an unset manifest actually gets is decided by
 		// databaseVersion in internal/env. Naming a number here would be a
 		// second copy of that constant, and the second copy is always the one
@@ -140,7 +140,7 @@ func TestAnalyze_SaysWhichDatabaseVersionTheRehearsalWillActuallyRunAgainst(t *t
 
 	t.Run("there is no manifest at all", func(t *testing.T) {
 		f := find(t, nil)
-		assert.Contains(t, f.Evidence, "the manifest declares no database version")
+		assert.Contains(t, f.Evidence, "antifailure.yaml lists no database version")
 	})
 }
 

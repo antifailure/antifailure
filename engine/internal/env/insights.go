@@ -345,9 +345,9 @@ func (o *Orchestrator) rehearsalBranch(
 			"that were never the same", nil
 	}
 
-	o.progress("branching " + version + " to rehearse the migrations against")
+	o.progress("branching " + version + " to test the migrations against")
 	rehearsalEnv := o.envID + "-rehearsal"
-	branch, _, err := o.guardedBranch(ctx, s, version, rehearsalEnv, false, nil)
+	branch, err := o.scratchBranch(ctx, s, version, rehearsalEnv, nil)
 	if err != nil {
 		return nil, nil, "", err
 	}

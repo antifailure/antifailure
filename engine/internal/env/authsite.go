@@ -145,7 +145,7 @@ func (o *Orchestrator) configureAuthSite(ctx context.Context, s *session, siteUR
 // recordPersonaFailure. The error is redacted so no secret leaks into logs
 // or artifacts.
 func (o *Orchestrator) recordAuthSiteFailure(s *session, result *Result, err error) {
-	msg := "the branch's sign in site address could not be set to the environment's own, so a sign in link may lead to the production site: " +
+	msg := "the branch's sign in site address could not be set to the app copy's own, so a sign in link may lead to the production site: " +
 		o.opts.Redactor.String(err.Error())
 	o.progress(msg)
 	o.emit(s, events.LevelWarn, events.Warning, msg)
@@ -165,7 +165,7 @@ func (o *Orchestrator) applyAuthSite(ctx context.Context, s *session, result *Re
 	done, aerr := o.configureAuthSite(ctx, s, siteURL)
 	switch {
 	case aerr == nil && done:
-		o.progress("the branch's sign in site address is the environment's own; the production mail provider was cleared before the services started (Supabase's built-in mailer, team addresses only, remains)")
+		o.progress("the database's sign in site address is the app copy's own; the production mail provider was cleared before the services started (Supabase's built-in mailer, team addresses only, remains)")
 	case aerr != nil && codeOf(aerr) == aferrors.AFDB050:
 		return o.removeAfterMailRefusal(ctx, s, aerr)
 	case aerr != nil:
@@ -179,7 +179,7 @@ func (o *Orchestrator) applyAuthSite(ctx context.Context, s *session, result *Re
 // environment down and returns the original coded error so the exit code and
 // the next step come from the catalog.
 func (o *Orchestrator) removeAfterMailRefusal(ctx context.Context, s *session, cause error) error {
-	msg := "the branch's mail could not be switched away from production's provider, so the environment is being removed: " +
+	msg := "the branch's mail could not be switched away from production's provider, so the app copy is being removed: " +
 		o.opts.Redactor.String(cause.Error())
 	o.progress(msg)
 	o.emit(s, events.LevelWarn, events.Warning, msg)
@@ -189,7 +189,7 @@ func (o *Orchestrator) removeAfterMailRefusal(ctx context.Context, s *session, c
 		finish += " --branch " + shellQuote(branch)
 	}
 	td := o.teardown(ctx, s, o.envID, finish)
-	o.progress(fmt.Sprintf("removed %d resources for this environment", td.Removed))
+	o.progress(fmt.Sprintf("removed %d resources for this app copy", td.Removed))
 	if len(td.Pending) > 0 {
 		o.progress(fmt.Sprintf("%d resources were not removed and are still recorded; run: %s", len(td.Pending), finish))
 	}

@@ -348,13 +348,13 @@ func (p *Provider) loadSource(
 		return nil, err
 	}
 	for _, t := range tables {
-		p.progress(fmt.Sprintf("copying %s (%d rows) into the golden candidate", t.name, t.rows))
+		p.progress(fmt.Sprintf("copying %s (%d rows) into the new database copy", t.name, t.rows))
 		if err := copyTable(ctx, src, cand, t); err != nil {
 			return skips, err
 		}
 	}
 	for _, s := range skips {
-		p.progress(fmt.Sprintf("the golden does not hold %s: %s", s.Name, s.Reason))
+		p.progress(fmt.Sprintf("the database copy does not hold %s: %s", s.Name, s.Reason))
 	}
 	return skips, nil
 }

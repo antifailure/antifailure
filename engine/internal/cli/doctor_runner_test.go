@@ -33,7 +33,7 @@ func TestDoctorAgentRunner(t *testing.T) {
 	t.Run("none anywhere warns with the remedy for a build from source", func(t *testing.T) {
 		r := checkAgentRunner(context.Background(), env, nil)
 		require.Equal(t, CheckWarn, r.Status)
-		require.Contains(t, r.Detail, "no runner was found")
+		require.Contains(t, r.Detail, "no runner")
 		require.Contains(t, r.Remediation, "--from <your antifailure checkout>/runner")
 	})
 

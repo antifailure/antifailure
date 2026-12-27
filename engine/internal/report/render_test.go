@@ -58,7 +58,7 @@ func TestTheFirstLineSaysWhetherThisMayMerge(t *testing.T) {
 		{"nothing ran", report.Run{}, saysUnknown},
 		{"nothing ran and the policy only warns", report.Run{Findings: []report.Finding{warning("workflows_unverified")}}, saysUnknown},
 		{"nothing ran and the policy fails it", report.Run{Findings: []report.Finding{fails("workflows_unverified")}}, saysUnknown},
-		{"the environment did not start", report.Run{Stopped: "boom", Workflows: []report.Workflow{pass("a")}}, saysUnknown},
+		{"the app copy did not start", report.Run{Stopped: "boom", Workflows: []report.Workflow{pass("a")}}, saysUnknown},
 		{"refused before it started", report.Run{Skipped: "a fork", Workflows: []report.Workflow{pass("a")}}, saysUnknown},
 		{"one workflow blocked", run(pass("a"), report.Workflow{Name: "b", Verdict: "blocked"}), saysUnknown},
 		{"one blocked beside a warning", report.Run{
@@ -169,9 +169,9 @@ func TestTheProblemsAreAboveOneFoldAndEverythingElseIsUnderIt(t *testing.T) {
 	require.Less(t, strings.Count(above, "\n"), 30, "one screen")
 
 	order = []string{"**Warnings**", "Layout shift on /members", "- See it again: Open /members.", "`policy` block",
-		"| `open-a-run` | passed |", "| `unit` | passed |", "Invariants: 1 invariant held.", "**Normal limits of this run**", "and its last word",
-		"no volume profile", "1 migration rehearsed", "env-1", "Masking verified", "Insights:", "Outbound: 0 allowed, 3 refused",
-		"Torn down: 13", "Load: 11 requests", "\n\n- GET /: 11 requests, 0 errors.\n\n", "Goal `g`", "## Route coverage", "GET /about"}
+		"| `open-a-run` | passed |", "| `unit` | passed |", "Data rules: 1 data rule held.", "**Normal limits of this run**", "and its last word",
+		"no volume profile", "1 migration tried", "env-1", "The app copy's database passed the scan", "Insights:", "Outbound: 0 allowed, 3 refused",
+		"Cleaned up: 13", "Load: 11 requests", "\n\n- GET /: 11 requests, 0 errors.\n\n", "Goal `g`", "## Route coverage", "GET /about"}
 	at = -1
 	for _, want := range order {
 		require.NotContains(t, above, want)
@@ -185,7 +185,7 @@ func TestTheProblemsAreAboveOneFoldAndEverythingElseIsUnderIt(t *testing.T) {
 func TestTheCountsSayInWordsWhatWasNotChecked(t *testing.T) {
 	t.Parallel()
 	body := fullReport().Markdown()
-	require.Contains(t, body, "**Checked:** 1 workflow passed, 1 check passed, 1 invariant held, 2 problems found, 1 warning. "+
+	require.Contains(t, body, "**Checked:** 1 task passed, 1 check passed, 1 data rule held, 2 problems found, 1 warning. "+
 		"Every check that was meant to run has an answer. "+
 		"**Normal limits:** 1 of 2 routes were not opened, and 2 more are listed below.\n")
 
@@ -199,16 +199,16 @@ func TestTheCountsSayInWordsWhatWasNotChecked(t *testing.T) {
 		Verification: &report.Verification{Unavailable: "no branch"},
 		Chaos:        &report.Chaos{Skipped: "no docker"},
 	}.Markdown()
-	require.Contains(t, gaps, "**Checked:** 1 workflow passed. **Not checked:** "+
-		"1 workflow that never ran; 2 workflows that did not reach an answer; 1 check that could not be run; "+
-		"1 invariant that could not be asked; behaviour under load; all of the exploration; "+
-		"whether the data is masked; recovery from a fault.\n")
+	require.Contains(t, gaps, "**Checked:** 1 task passed. **Not checked:** "+
+		"1 task that never ran; 2 tasks that did not reach an answer; 1 check that could not be run; "+
+		"1 data rule that could not be checked; how your app behaves under load; all of the exploration; "+
+		"whether personal data was replaced; recovery from a fault.\n")
 
-	require.Contains(t, run(pass("a")).Markdown(), "**Checked:** 1 workflow passed. Every check that was meant to run has an answer.\n")
-	require.Contains(t, report.Run{}.Markdown(), "**Checked:** nothing. **Not checked:** the application, because no workflow ran.\n")
+	require.Contains(t, run(pass("a")).Markdown(), "**Checked:** 1 task passed. Every check that was meant to run has an answer.\n")
+	require.Contains(t, report.Run{}.Markdown(), "**Checked:** nothing. **Not checked:** your app, because no task ran.\n")
 	require.NotContains(t, report.Run{}.Markdown(), "has an answer")
-	require.Contains(t, report.Run{}.Markdown(), "- No workflow ran, because antifailure.yaml has none.\n")
-	require.Contains(t, report.Run{Declared: 3}.Markdown(), "- 3 workflows in antifailure.yaml never ran.\n")
+	require.Contains(t, report.Run{}.Markdown(), "- No task ran, because antifailure.yaml has none.\n")
+	require.Contains(t, report.Run{Declared: 3}.Markdown(), "- 3 tasks in antifailure.yaml never ran.\n")
 }
 
 // A reader has to be able to tell what failed from what never ran, so the second
@@ -226,11 +226,11 @@ func TestWhatFailedAndWhatNeverRanAreToldApart(t *testing.T) {
 	above, under, _ := strings.Cut(r.Markdown(), "<details>")
 	failed, never, found := strings.Cut(above, "**Could not be checked.** These checks have no answer. They are separate from the problems above.\n\n")
 	require.True(t, found, above)
-	require.Contains(t, failed, "1 workflow failed.\n")
-	require.Contains(t, failed, "**Workflow `buy` failed.** the page shows an error")
+	require.Contains(t, failed, "1 task failed.\n")
+	require.Contains(t, failed, "**Task `buy` failed.** the page shows an error")
 	require.NotContains(t, failed, "`one`")
-	require.Contains(t, never, "- Workflows `one` and `two` did not finish: "+timeout+"\n")
-	require.Contains(t, never, "- Workflow `three` ran and proved nothing either way.\n")
+	require.Contains(t, never, "- Tasks `one` and `two` did not finish: "+timeout+"\n")
+	require.Contains(t, never, "- Task `three` ran and proved nothing either way.\n")
 	require.Contains(t, never, "**title of unevaluated** `unevaluated`")
 	require.NotContains(t, never, "`buy`")
 	require.Less(t, strings.Index(never, "title of unevaluated"), strings.Index(never, "**Checked:**"))
@@ -241,12 +241,12 @@ func TestWhatFailedAndWhatNeverRanAreToldApart(t *testing.T) {
 		many[i] = report.Workflow{Name: "w" + strings.Repeat("x", i), Verdict: "blocked", Detail: timeout}
 	}
 	above, under, _ = strings.Cut(run(many...).Markdown(), "<details>")
-	require.Contains(t, above, "- 19 workflows, named in the table below, did not finish: "+timeout+"\n")
+	require.Contains(t, above, "- 19 tasks, named in the table below, did not finish: "+timeout+"\n")
 	for _, w := range many {
 		require.Contains(t, under, "| `"+w.Name+"` | blocked |")
 	}
 
-	require.Contains(t, run(report.Workflow{Name: "one", Verdict: "blocked"}).Markdown(), "**Could not be checked**\n\n- Workflow `one` did not finish.\n")
+	require.Contains(t, run(report.Workflow{Name: "one", Verdict: "blocked"}).Markdown(), "**Could not be checked**\n\n- Task `one` did not finish.\n")
 }
 
 // The runner's last step repeats the detail that is already printed. The copy

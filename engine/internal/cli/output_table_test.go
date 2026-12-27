@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const tableReason = "Stripe credential: environment calls to it are blocked, so the application gets no key"
+const tableReason = "Stripe credential: app copy calls to it are blocked, so the application gets no key"
 
 func renderTable(width int, cols []Column, rows [][]string) string {
 	var buf bytes.Buffer

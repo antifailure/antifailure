@@ -53,7 +53,7 @@ func TestParse_ADesktopWorkflowWithNoApplicationIsRefused(t *testing.T) {
 	t.Parallel()
 	_, err := parse(t, withPersonas+aDesktopWorkflow)
 	msg := messages(problems(t, err))
-	require.Contains(t, msg, "A workflow drives the desktop and no desktop application is declared.")
+	require.Contains(t, msg, "A task drives the desktop and no desktop application is declared.")
 	// The remedy, said in the message rather than left to the reference page,
 	// because the person reading this has already written the surface down
 	// and needs one more block and not a tour of the schema.
@@ -74,7 +74,7 @@ func TestParse_AnApplicationNoWorkflowDrivesIsRefused(t *testing.T) {
     expect: ["The order is confirmed."]
 `)
 	msg := messages(problems(t, err))
-	require.Contains(t, msg, "A desktop application is declared and no workflow drives it.")
+	require.Contains(t, msg, "A desktop application is declared and no task drives it.")
 	require.Contains(t, msg, "surface: desktop")
 }
 
@@ -167,7 +167,7 @@ func TestExplain_NamesTheDesktopApplicationAndTheSurfaceItsWorkflowsDrive(t *tes
 		"the arguments decide which application is opened and the output did not say them")
 	// Said once in the heading, because one run drives one surface: a manifest
 	// whose workflows disagree is refused at validation.
-	require.Contains(t, out, "Workflows, on the desktop")
+	require.Contains(t, out, "Tasks, on the desktop")
 
 	// A web manifest's heading is unchanged, so the line above is a statement
 	// about this run rather than noise added to every manifest ever written.

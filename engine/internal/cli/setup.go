@@ -287,7 +287,7 @@ func (r *setupRun) tearDown(ctx context.Context) error {
 		return err
 	}
 	r.downed = true
-	r.e.Out.Status(SymbolOK, "the environment", "removed (af down)")
+	r.e.Out.Status(SymbolOK, "the app copy", "removed (af down)")
 	return nil
 }
 
@@ -370,17 +370,17 @@ func (r *setupRun) renderScreen(s setupSummary, code aferrors.ExitCode, err erro
 func (r *setupRun) nextCommand(code aferrors.ExitCode, err error) (string, string) {
 	switch {
 	case r.downed:
-		return "The environment is removed. Bring it back with", "af up"
+		return "The app copy is removed. Start it again with", "af up"
 	case err != nil || len(r.needs) > 0:
-		return "Settle the item above, then run this again; it continues where it stopped", "af setup"
+		return "Fix the item above, then run this again. It continues where it stopped", "af setup"
 	case code == aferrors.ExitTestFailure:
-		return "Read the failing workflow's trace and steps to reproduce with", "af test"
+		return "To see the failed task's trace and the steps to repeat it, run", "af test"
 	case code != aferrors.ExitSuccess:
 		return "Read why the run stopped with", "af test"
 	case r.opts.down:
 		return "", ""
 	}
-	return "When you are finished with it, stop the environment with", "af down"
+	return "When you are finished with it, remove the app copy with", "af down"
 }
 
 // document is the JSON form of the run: the steps, what is needed, the three

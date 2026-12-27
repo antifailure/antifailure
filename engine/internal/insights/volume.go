@@ -91,21 +91,21 @@ func Extrapolate(r *Rehearsal, profile *volume.Profile, reason string) {
 			// dividing by an empty table would produce an infinity somebody
 			// would screenshot.
 			e.Sentence = fmt.Sprintf(
-				"This rehearsal held %s on %s for %s, and this branch holds no rows in it, so "+
+				"This migration test held %s on %s for %s, and this branch holds no rows in it, so "+
 					"there is no rate to extrapolate from. Production holds %s.",
 				l.Mode, l.Table, duration(l.HeldMS), volume.Rows(table.Rows))
 		case table.Rows <= branch:
 			e.Factor = 1
 			e.AtThisRateMS = l.HeldMS
 			e.Sentence = fmt.Sprintf(
-				"This rehearsal held %s on %s for %s over %s. Production holds %s, which is no "+
+				"This migration test held %s on %s for %s over %s. Production holds %s, which is no "+
 					"more than this branch, so this timing is a measurement rather than a lower bound.",
 				l.Mode, l.Table, duration(l.HeldMS), volume.Rows(branch), volume.Rows(table.Rows))
 		default:
 			e.Factor = float64(table.Rows) / float64(branch)
 			e.AtThisRateMS = l.HeldMS * e.Factor
 			e.Sentence = fmt.Sprintf(
-				"This rehearsal held %s on %s for %s over %s. Production holds %s in that table, "+
+				"This migration test held %s on %s for %s over %s. Production holds %s in that table, "+
 					"%s times as many. At this rate the lock would be held for roughly %s. That is "+
 					"an extrapolation from one measurement rather than a second measurement, and it "+
 					"assumes the cost grows with the row count, which a table rewrite does and an "+

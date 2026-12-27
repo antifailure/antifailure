@@ -40,10 +40,10 @@ func CoverageFindings(c *coverage.Report, p Policy) []Finding {
 		Level: p.Coverage,
 		Title: "Route coverage is below the minimum",
 		Detail: fmt.Sprintf(
-			"%d of %d routes were exercised (%s%%), under the %s%% the manifest asks for. "+
-				"%d routes were not reached by any workflow, exploration, load run or cron fire.",
+			"%d of %d routes were exercised (%s%%), under the %s%% antifailure.yaml asks for. "+
+				"%d routes were not reached by any task, exploration, load test or scheduled route.",
 			c.Exercised, c.Total, percentWord(c.Ratio), percentWord(p.CoverageMinRatio), c.Untouched),
-		Fix:   "Add a workflow for the routes listed under Not exercised, or run `af coverage --draft` to draft stubs for them.",
+		Fix:   "Add a task for the routes listed under Not exercised, or run `af coverage --draft` to draft stubs for them.",
 		Count: c.Untouched,
 	}}
 }
@@ -57,7 +57,7 @@ func CoverageUnfinished(c *coverage.Report, p Policy) []Unfinished {
 		return nil
 	}
 	return []Unfinished{{Check: fmt.Sprintf(
-		"The minimum share of routes (%s%%) could not be checked, because no route was found in the service the workflows open",
+		"The minimum share of routes (%s%%) could not be checked, because no route was found in the service the tasks open",
 		percentWord(p.CoverageMinRatio))}}
 }
 

@@ -29,7 +29,7 @@ import { concurrencyFor, schedule, type Task } from './pool.ts';
  *  Session and nothing more, so a test can hand in a fake browser that has these
  *  four members and nothing else. */
 export type SessionLike = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 'markSignedIn'>
-  & Partial<Pick<Session, 'filmed' | 'refused'>>;
+  & Partial<Pick<Session, 'filmed' | 'refused' | 'savePages'>>;
 
 /** Everything one run needs. */
 export interface Job {
@@ -291,6 +291,7 @@ async function runOne(
   // What the egress rules kept the last attempt from, which is the one judged.
   let refused: readonly RefusedRequest[] = [];
 
+  let publishPages: (() => void) | undefined;
   const total = job.attempts ?? 2;
   // The time budget covers the whole workflow, retries included, because it is
   // what the manifest says this workflow may cost somebody waiting on it. A
@@ -302,6 +303,7 @@ async function runOne(
     : undefined;
   for (let attempt = 1; attempt <= total; attempt++) {
     if (deadline !== undefined && Date.now() >= deadline) break;
+    publishPages = undefined;
     const at = Date.now();
     let session: SessionLike | undefined;
     let opening: Promise<SessionLike> | undefined;
@@ -322,7 +324,7 @@ async function runOne(
     const observed = new Observation(identity, secrets);
     // Whether the sign in has ended in this attempt. Set by attemptOnce; until it
     // is, nothing the session reached is reported.
-    const marks: SignInMarks = { at: [] };
+    const marks: SignInMarks = { at: [], forms: [] };
     stepsAt = [];
     // Whether this attempt is the one a failure is reported from, so its
     // evidence is kept once the session below has closed.
@@ -396,6 +398,7 @@ async function runOne(
       if (session) {
         refused = await session.refused?.().catch(() => []) ?? refused;
         // Collected before the close, while the session still holds what it reached.
+        if (marks.signedIn && !interrupted) publishPages = await session.savePages?.(workflow.name, marks.forms).catch(() => undefined);
         observed.reached(marks.signedIn ? session.reached() : []);
         evidence = await session.close(artifactName(workflow, assignment, attempt), { interrupted })
           .catch(() => {
@@ -422,6 +425,7 @@ async function runOne(
     }
   }
 
+  publishPages?.();
   const outcome = classify(attempts);
   // The agent has a verdict now, so the watcher's pane can settle from live to
   // ended and show it. This is the last event an agent sends.
@@ -470,6 +474,7 @@ type EmitStep = (text: string, url?: string, action?: string) => void;
  *  reported. Unset until the sign in is over, and an unset mark reports nothing:
  *  a sign in that threw never reports the requests it made. */
 interface SignInMarks {
+  readonly forms: string[];
   /** Set once the sign in has ended, with the session's reached list cleared at
    *  that moment. Nothing the session reached before it is reported. */
   signedIn?: boolean;
@@ -529,6 +534,7 @@ async function attemptOnce(
       for (const value of credentialsOf(persona)) job.complete?.typed?.(value);
     }
     const login = await signIn(page, persona, {
+      onForm: (address) => marks.forms.push(address),
       baseURL: job.baseURL,
       // Where this workflow was going anyway is the first place to look for
       // the form. An application that answers every protected route with its

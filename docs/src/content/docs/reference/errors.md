@@ -622,7 +622,7 @@ The source database is Postgres {found}, but this provider supports {supported}.
 
 The safe database copy {version} no longer exists.
 
-**What to do.** Run 'af golden list' to see the safe database copies you have, or 'af golden refresh' to make one. 'af up' picks a version for you.
+**What to do.** Run 'af golden list' to see the database copies you have, or 'af golden refresh' to make one. 'af up' picks a version for you.
 
 | | |
 | --- | --- |

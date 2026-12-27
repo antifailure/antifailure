@@ -110,7 +110,7 @@ set AF_CONTROL_PLANE_TOKEN to an engine token on a build machine.
 				e.Out.Printf("  runtime        %s\n", env.Runtime)
 			}
 			if env.GoldenVersion != "" {
-				e.Out.Printf("  golden         %s\n", env.GoldenVersion)
+				e.Out.Printf("  database copy  %s\n", env.GoldenVersion)
 			}
 			e.Out.Printf("  created        %s\n", env.CreatedAt.UTC().Format(time.RFC3339))
 			return nil
@@ -294,7 +294,7 @@ func newEnvListCommand(e *Env) *cobra.Command {
 				return e.Out.JSON(docs)
 			}
 			if len(envs) == 0 {
-				e.Out.Empty("Nothing is running on this machine.", "Bring one up with", "af up")
+				e.Out.Empty("Nothing is running on this machine.", "Start an app copy with", "af up")
 				return nil
 			}
 			rows := make([][]string, 0, len(envs))
@@ -306,7 +306,7 @@ func newEnvListCommand(e *Env) *cobra.Command {
 				})
 			}
 			e.Out.Table([]Column{
-				Col("ENVIRONMENT"), Num("RESOURCES"), Num("RUNNING"), Num("AGE"), Flex("SERVICES"),
+				Col("APP COPY"), Num("RESOURCES"), Num("RUNNING"), Num("AGE"), Flex("SERVICES"),
 			}, rows)
 			e.Out.Println("")
 			e.Out.Hint("Remove one with", "af down --branch <branch>")
@@ -495,8 +495,8 @@ func runPrune(ctx context.Context, e *Env, opts pruneOptions, p pruner) error {
 	heading := fmt.Sprintf("Older than %s on this machine, from every repository that has built here:\n\n", cutoff)
 	if opts.orphaned {
 		proceed = fmt.Sprintf("af env prune --orphaned --older-than %s --yes", cutoff)
-		nothing = fmt.Sprintf("Nothing on this machine has been orphaned for longer than %s. Nothing was removed.\n", cutoff)
-		heading = fmt.Sprintf("Orphaned on this machine for longer than %s, networks with nothing attached "+
+		nothing = fmt.Sprintf("Nothing on this machine has been left behind for longer than %s. Nothing was removed.\n", cutoff)
+		heading = fmt.Sprintf("Left behind on this machine for longer than %s: networks with nothing attached "+
 			"and nothing running, from every repository that has built here:\n\n", cutoff)
 	}
 
@@ -524,7 +524,7 @@ func runPrune(ctx context.Context, e *Env, opts pruneOptions, p pruner) error {
 		printPrunePlan(e, stale)
 		e.Out.Println("")
 		e.Out.Printf("  %s would be removed, %d resources. Nothing has been removed.\n",
-			plural(len(stale), "environment", "environments"), countResources(stale))
+			plural(len(stale), "app copy", "app copies"), countResources(stale))
 		e.Out.Hint("Remove exactly these with", proceed)
 		return nil
 	}
@@ -563,7 +563,7 @@ func runPrune(ctx context.Context, e *Env, opts pruneOptions, p pruner) error {
 		}
 	} else {
 		e.Out.Printf("\n  %s removed, %d resources.\n",
-			plural(len(stale), "environment", "environments"), doc.ResourcesRemoved)
+			plural(len(stale), "app copy", "app copies"), doc.ResourcesRemoved)
 	}
 	if pending > 0 {
 		return aferrors.Coded(aferrors.AFRUN030, "count", fmt.Sprint(pending))
@@ -594,7 +594,7 @@ func printPrunePlan(e *Env, envs []environment) {
 		})
 	}
 	e.Out.Table([]Column{
-		Col("ENVIRONMENT"), Num("RESOURCES"), Num("RUNNING"), Num("AGE"), Flex("SERVICES"),
+		Col("APP COPY"), Num("RESOURCES"), Num("RUNNING"), Num("AGE"), Flex("SERVICES"),
 	}, rows)
 }
 

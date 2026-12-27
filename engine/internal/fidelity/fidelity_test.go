@@ -198,7 +198,7 @@ func TestADimensionNobodyAskedForIsExcludedRatherThanCountedAsAPass(t *testing.T
 	d, ok := inv.Dimension(schema.FidelityAuth)
 	require.True(t, ok)
 	require.Empty(t, d.Components)
-	require.Contains(t, d.NotApplicable, "no personas")
+	require.Contains(t, d.NotApplicable, "no test users")
 	require.Equal(t, fidelity.Unmeasured, d.Verdict())
 
 	var excluded bool
@@ -274,7 +274,7 @@ func TestServices(t *testing.T) {
 	t.Run("a stopped environment is unmeasured rather than absent", func(t *testing.T) {
 		obs := full()
 		obs.Running = nil
-		obs.ServicesReason = "nothing is running for this environment"
+		obs.ServicesReason = "nothing is running for this app copy"
 		inv := fidelity.Build(obs)
 		for _, name := range []string{"web", "worker"} {
 			require.Equal(t, fidelity.Unmeasured,
@@ -639,7 +639,7 @@ func TestExplainCarriesTheDefinitionAndTheExclusions(t *testing.T) {
 	// about each whether or not it found anything.
 	require.Contains(t, text, "5 components and dimensions are excluded and named below.")
 
-	require.Contains(t, text, "A component is production's own when the environment reaches the real thing.")
+	require.Contains(t, text, "A component is production's own when the app copy reaches the real thing.")
 	require.Contains(t, text, "Nothing unmeasured is counted either way.")
 	require.Contains(t, text, "Not measured, and so not counted:")
 	require.Contains(t, text, "api.stripe.com")
@@ -658,12 +658,12 @@ func TestExplainRequirementsSaysWhichKindOfFailureItWas(t *testing.T) {
 	text := fidelity.ExplainRequirements([]fidelity.Requirement{
 		{Dimension: schema.FidelityDatabase, Met: true, Measurable: true},
 		{Dimension: schema.FidelityServices, Measurable: true, Because: "worker is absent"},
-		{Dimension: schema.FidelityTraffic, Because: "the manifest does not ask for traffic"},
+		{Dimension: schema.FidelityTraffic, Because: "antifailure.yaml does not ask for traffic"},
 	})
 	require.Contains(t, text, "database       reproduced")
 	require.Contains(t, text, "not reproduced: worker is absent")
 	require.Contains(t, text, "not measured, so neither met nor broken")
-	require.Equal(t, 1, strings.Count(text, "Required by the manifest:"))
+	require.Equal(t, 1, strings.Count(text, "Required by antifailure.yaml:"))
 	require.Empty(t, fidelity.ExplainRequirements(nil))
 }
 

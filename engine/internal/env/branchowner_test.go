@@ -508,7 +508,7 @@ func TestDecideExistingBranch_LegacyBranchWithJournalRecordResets(t *testing.T) 
 
 	dec := decideExistingBranch(ctx, input)
 	require.True(t, dec.Reset)
-	require.Contains(t, dec.Line, "A leftover database for this environment was found and reset")
+	require.Contains(t, dec.Line, "A leftover database for this app copy was found and reset")
 	require.NoError(t, dec.Err)
 }
 
@@ -552,7 +552,7 @@ func TestDecideExistingBranch_LegacyBranchAfterTTLResets(t *testing.T) {
 
 	dec := decideExistingBranch(ctx, input)
 	require.True(t, dec.Reset)
-	require.Contains(t, dec.Line, "A leftover database for this environment was found and reset")
+	require.Contains(t, dec.Line, "A leftover database for this app copy was found and reset")
 	require.NoError(t, dec.Err)
 }
 
@@ -965,7 +965,7 @@ func TestDecideLegacyZeroCreatedWithoutJournalRefuses(t *testing.T) {
 	withJournal.JournalHasCommittedBranch = true
 	reset := decideExistingBranch(ctx, withJournal)
 	require.True(t, reset.Reset)
-	require.Contains(t, reset.Line, "A leftover database for this environment was found and reset")
+	require.Contains(t, reset.Line, "A leftover database for this app copy was found and reset")
 	require.NoError(t, reset.Err)
 }
 

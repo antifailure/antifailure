@@ -55,7 +55,7 @@ func newCronListCommand(e *Env) *cobra.Command {
 				return e.Out.JSON(CronListJSON{Crons: jobs})
 			}
 			if len(jobs) == 0 {
-				e.Out.Println("The manifest declares no scheduled routes.")
+				e.Out.Println("antifailure.yaml lists no scheduled routes.")
 				return nil
 			}
 			rows := make([][]string, 0, len(jobs))

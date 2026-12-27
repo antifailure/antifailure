@@ -82,6 +82,11 @@ not claim `Reset`, and it has no pooler, so it does not claim pooled
 endpoints. The suite skips those behaviours and says which capability was
 missing as it skips them.
 
+Set `SharedAddress` when your service answers for many databases at one address
+and picks one from what the client says. The environment is then held to its own
+branch by name as well. And give each copy a password of its own: a branch that
+opens with the password of the database it came from is a way back to it.
+
 **It refuses rather than pretends.** Branching from a version that does not
 exist, or from one that failed verification, returns an error. A provider that
 invents a branch for a golden it does not have will pass a shallow test and

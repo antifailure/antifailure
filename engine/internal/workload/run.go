@@ -106,7 +106,7 @@ func Execute(ctx context.Context, opts Options) (*Result, error) {
 			Argv:           p.Argv(),
 			Command:        p.Command(),
 			ManifestDigest: opts.ManifestDigest,
-			Note: "run this from the repository root, against an environment that is " +
+			Note: "run this from the repository root, against an app copy that is " +
 				"already up for the same branch",
 		},
 		Refusals:   p.Refusals,
@@ -233,10 +233,10 @@ func tearDown(ctx context.Context, opts Options, res *Result) {
 	res.Teardown = TearDownResultOf(td, err)
 	switch {
 	case err != nil:
-		res.Detail = appendDetail(res.Detail, "the environment could not be torn down: "+err.Error())
+		res.Detail = appendDetail(res.Detail, "the app copy could not be removed: "+err.Error())
 	case len(res.Teardown.Pending) > 0:
 		res.Detail = appendDetail(res.Detail,
-			"the environment was torn down with resources still pending; run 'af down' to finish it")
+			"the app copy was removed, but some resources are still left. Run 'af down' to finish it")
 	}
 }
 

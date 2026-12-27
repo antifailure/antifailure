@@ -127,7 +127,7 @@ func TestBothAxesMovingSaysTheDifferenceCannotBeAttributed(t *testing.T) {
 		GoldenImage: "pg:a", BaselineImage: "pg:b", CandidateImage: "pg:c",
 	})
 	require.NotEmpty(t, notes)
-	require.Contains(t, notes[0], "cannot be attributed to either one")
+	require.Contains(t, notes[0], "cannot be blamed on either one")
 	require.Contains(t, notes[0], "pg:b")
 	require.Contains(t, notes[0], "pg:c")
 	require.Contains(t, notes[0], "11111111", "short() abbreviates to eight")
@@ -143,8 +143,8 @@ func TestOneRevisionAndTwoBuildsSaysTheDifferenceIsTheDatabases(t *testing.T) {
 		GoldenImage: "pg:a", BaselineImage: "pg:a", CandidateImage: "pg:c",
 	})
 	require.NotEmpty(t, notes)
-	require.Contains(t, notes[0], "same application revision")
-	require.Contains(t, notes[0], "is the database's and not the application's")
+	require.Contains(t, notes[0], "same app version")
+	require.Contains(t, notes[0], "comes from the database and not the app")
 }
 
 // Who wrote the pages and who read them, which is the fact no latency in the
@@ -235,7 +235,7 @@ func TestTheImageNotesReachBothWorkloadsNotes(t *testing.T) {
 			GoldenImage:  "pg:a", BaselineImage: "pg:a", CandidateImage: "pg:c",
 		}
 		notes := strings.Join(loadCompareNotes(r), "\n")
-		require.Contains(t, notes, "differed only in the database build",
+		require.Contains(t, notes, "Only the database image was different",
 			"sql=%v must carry the image note", sql)
 	}
 }

@@ -144,7 +144,7 @@ func (r Run) History(opts HistoryOptions) History {
 	case r.Skipped != "":
 		h.Complete, h.Reason = false, "the run was refused before it started"
 	case r.Stopped != "":
-		h.Complete, h.Reason = false, "the environment did not start"
+		h.Complete, h.Reason = false, "the app copy did not start"
 	}
 
 	at := map[string]int{}
@@ -320,19 +320,19 @@ func titleAt(f Finding, place string) string {
 	switch {
 	case place == "":
 	case f.Rule == "masking":
-		return place + " still holds what parses as real data."
+		return place + " still holds what looks like real data."
 	case f.Rule == "cleanup" && place == teardownFailed:
-		return "Teardown failed."
+		return "Cleanup failed."
 	case f.Rule == "cleanup":
-		return "Teardown left something behind: " + place + "."
+		return "Cleanup left something behind: " + place + "."
 	case f.Rule == "load_regression" && place == loadErrorRate:
 		return "Too many requests failed under load."
 	case f.Rule == "load_regression":
 		return place + " is slower under load than the limit allows."
 	case f.Rule == "egress_surprise" && f.Setup:
-		return "A page asked the test browser for " + place + ", which nothing in the manifest mentions."
+		return "A page asked the test browser for " + place + ", which antifailure.yaml does not mention."
 	case f.Rule == "egress_surprise":
-		return "The environment tried to reach " + place + ", which nothing in the manifest mentions."
+		return "The app copy tried to reach " + place + ", which antifailure.yaml does not mention."
 	case f.Rule == "egress_unsubstituted_credential":
 		return "A request to " + place + " left under a sandbox rule without the credential being replaced."
 	}

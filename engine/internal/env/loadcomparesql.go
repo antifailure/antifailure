@@ -176,9 +176,9 @@ func sqlCompareNotes(r *LoadCompareResult) []string {
 		"generated parameter values the same as well",
 		sqlSourceWords(r.SQLSource), plural(r.Clients, "client", "clients"),
 		sqlThinkTimeWords(r.ThinkTime)))
-	notes = append(notes, "both sides branched the same golden "+short(r.Golden)+", so they "+
-		"started over identical rows; a mix that WRITES changes them from there, so the two "+
-		"databases diverge as the comparison runs and each side's later rounds meet a table, "+
+	notes = append(notes, "both sides started from the same database copy "+short(r.Golden)+", so they "+
+		"began with identical rows. A mix that WRITES changes them from there, so the two "+
+		"databases drift apart as the comparison runs. Each side's later rounds meet a table, "+
 		"an index and a dead tuple count that its own earlier rounds produced")
 	notes = append(notes, "a branch is copy on write, so the first write to a page pays for "+
 		"copying it and a later write to the same page does not; a write heavy round therefore "+

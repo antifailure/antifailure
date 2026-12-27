@@ -54,35 +54,35 @@ var authSchemes = []authScheme{
 		Adapter: schema.AuthClerk, Hosted: true, TokenEnv: "CLERK_SECRET_KEY",
 		Packages: []string{"@clerk/nextjs", "@clerk/clerk-sdk-node", "@clerk/backend",
 			"@clerk/clerk-js", "@clerk/express", "@clerk/fastify"},
-		Why: "Clerk owns the user table, so personas are created through its API " +
+		Why: "Clerk owns the user table, so test users are created through its API " +
 			"against a development instance.",
 	},
 	{
 		Adapter: schema.AuthAuth0, Hosted: true, TokenEnv: "AUTH0_MANAGEMENT_TOKEN",
 		Packages: []string{"auth0", "@auth0/nextjs-auth0", "express-openid-connect",
 			"@auth0/auth0-react", "@auth0/auth0-spa-js"},
-		Why: "Auth0 owns the user table, so personas are created through the " +
+		Why: "Auth0 owns the user table, so test users are created through the " +
 			"Management API against a development tenant.",
 	},
 	{
 		Adapter: schema.AuthWorkOS, Hosted: true, TokenEnv: "WORKOS_API_KEY",
 		Packages: []string{"@workos-inc/node", "@workos-inc/authkit-nextjs", "workos"},
-		Why: "WorkOS owns the user table, so personas are created through User " +
+		Why: "WorkOS owns the user table, so test users are created through User " +
 			"Management against the staging environment.",
 	},
 	{
 		Adapter: schema.AuthSupabase,
 		Packages: []string{"@supabase/supabase-js", "@supabase/ssr",
 			"@supabase/auth-helpers-nextjs", "@supabase/auth-js", "@supabase/gotrue-js"},
-		Why: "Supabase keeps users in its auth schema, so personas are created " +
+		Why: "Supabase keeps users in its auth schema, so test users are created " +
 			"there rather than in a table of the application's own.",
 	},
 	{
 		Adapter: schema.AuthNextAuth,
 		Packages: []string{"next-auth", "@auth/core", "@auth/pg-adapter",
 			"@auth/prisma-adapter", "@auth/drizzle-adapter", "@next-auth/prisma-adapter"},
-		Why: "NextAuth keeps users in its own tables, so personas are created " +
-			"there. It has no password column, so personas sign in by magic link.",
+		Why: "NextAuth keeps users in its own tables, so test users are created " +
+			"there. It has no password column, so test users sign in by magic link.",
 	},
 }
 

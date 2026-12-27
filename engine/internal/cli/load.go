@@ -301,7 +301,7 @@ func loadSummaryLine(res *load.Result) string {
 // cancelled run sent less than the default would have.
 func printLoadSourceNotes(o *Output, res *load.Result) {
 	if res.Source == "default" {
-		o.Printf("  No safe_routes, load source or traffic profile is configured, so this only exercised %s. Add safe_routes to the manifest to cover more.\n",
+		o.Printf("  No safe_routes, load source or traffic profile is configured, so this only exercised %s. Add safe_routes to antifailure.yaml to cover more.\n",
 			strings.Join(res.Exercised, ", "))
 	}
 	if len(res.Unsent) > 0 {

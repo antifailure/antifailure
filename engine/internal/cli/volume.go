@@ -99,7 +99,7 @@ statistics and never a row. A read-only role on a replica is enough.`),
 				declared, ok := o.VolumeProfilePath()
 				if !ok {
 					return errors.New(
-						"the manifest declares no database.volume.profile, so there is nowhere " +
+						"antifailure.yaml sets no database.volume.profile, so there is nowhere " +
 							"to write this. Add the path, or pass --out")
 				}
 				path = declared

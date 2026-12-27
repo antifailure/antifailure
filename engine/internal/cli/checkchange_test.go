@@ -163,6 +163,10 @@ func (f *fakeCopy) ReadChange(_ context.Context, onDisk bool) {
 	f.changeRead = append(f.changeRead, fmt.Sprintf("%s, after %d steps", what, len(f.calls)))
 }
 
+func (f *fakeCopy) CheckPages(context.Context, env.PageCheck) (env.PageSample, error) {
+	return env.PageSample{Skipped: "no safe read-only page was available"}, nil
+}
+
 func (f *fakeCopy) Thresholds() (float64, float64)             { return 0, 0 }
 func (f *fakeCopy) MaskedByDefaultNote(context.Context) string { return f.maskedNote }
 func (f *fakeCopy) BrowserNotes() []string                     { return f.browserNotes }
@@ -526,7 +530,7 @@ func TestAfTest_WithNoCopyUpStartsOneAndLeavesIt(t *testing.T) {
 	require.True(t, out.Started)
 	require.False(t, f.fresh)
 	require.Zero(t, f.ephemeral, "a copy somebody keeps has the lifetime the manifest gives it")
-	require.Contains(t, printed, "No copy is up, so starting one")
+	require.Contains(t, printed, "No app copy is up, so starting one")
 }
 
 func TestAfTest_UsesTheCopyThatIsUpWithTheCodeAsItIs(t *testing.T) {
@@ -588,7 +592,7 @@ func TestAfTest_InterruptedDuringTheWorkflows(t *testing.T) {
 	require.NoError(t, err)
 	require.ErrorIs(t, finishTest(e, f.m, out), context.Canceled)
 	require.NotContains(t, printed.String(), "eady to merge", "a run cut short has no answer")
-	require.Contains(t, unwrapped(printed.String()), "The copy is still up at http://127.0.0.1:1. af down removes it.")
+	require.Contains(t, unwrapped(printed.String()), "The app copy is still up at http://127.0.0.1:1. af down removes it.")
 }
 
 // An interrupt that lands after every workflow passed is still an interrupt, and
@@ -723,7 +727,7 @@ func TestBothCommandsSayThatTheDatabaseIsOpen(t *testing.T) {
 	ci, err := afCI(t, context.Background(), forCI)
 	require.NoError(t, err)
 	require.Contains(t, ci.Run.Markdown(), open)
-	require.NotContains(t, ci.Run.Markdown(), "personas")
+	require.NotContains(t, ci.Run.Markdown(), "test user")
 	without, err := afCI(t, context.Background(), sound)
 	require.NoError(t, err)
 	require.Equal(t, without.Run.Answer(), ci.Run.Answer())
@@ -1001,7 +1005,7 @@ func TestAfTest_CodeWithNoMigrationSkipsTheRehearsalAndSaysSo(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, f.didIt("workflows"))
 	require.False(t, f.didIt("migrations"))
-	require.Contains(t, printed, "the migration rehearsal, because this change has no migration")
+	require.Contains(t, printed, "the migration test, because this change has no migration")
 }
 
 // The quick path.
@@ -1194,7 +1198,7 @@ func TestAfTest_NoCallInTheLogVanishes(t *testing.T) {
 				require.Empty(t, out.LeftOut)
 			}
 			if c.unknown {
-				require.Contains(t, strings.Join(out.Run.Notes, " "), "with what earlier runs did")
+				require.Contains(t, strings.Join(out.Run.Notes, " "), "including what earlier runs did")
 			}
 		})
 	}
@@ -1626,7 +1630,7 @@ func TestAfTest_OnlySaysWhenTheCopyIsOlderThanTheCode(t *testing.T) {
 	require.Equal(t, []string{"status", "workflows"}, calls, "nothing is rebuilt")
 
 	printed, _, _ = run(nil, errors.New("no label"))
-	require.Contains(t, printed, "Nobody can say")
+	require.Contains(t, printed, "Cannot tell")
 	printed, out, _ = run(nil, nil)
 	require.NotContains(t, printed, "on disk")
 	require.Empty(t, out.Run.Notes)

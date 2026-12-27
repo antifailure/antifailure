@@ -104,7 +104,7 @@ func TestChaos_RefusesAFaultThatCouldNotBeRunAsWritten(t *testing.T) {
 		"a service this manifest does not declare": {
 			block: "\nchaos:\n  enabled: true\n  faults:\n    - name: kill-the-worker\n      kind: container_kill\n      target: service\n      service: worker\n",
 			path:  "chaos.faults[0].service",
-			says:  "which this manifest does not declare",
+			says:  "which antifailure.yaml does not declare",
 		},
 		"a service target that names none": {
 			block: "\nchaos:\n  enabled: true\n  faults:\n    - name: kill-a-service\n      kind: container_kill\n      target: service\n",

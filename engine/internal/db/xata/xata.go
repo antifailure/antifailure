@@ -98,6 +98,7 @@ const candidateMaxAge = 2 * time.Hour
 
 // Provider is the Xata implementation of provider.Database.
 type Provider struct {
+	proof       func(context.Context, secrets.Value, string, secrets.Value, bool) (bool, error)
 	client      *Client
 	clock       clock.Clock
 	seedSQL     string
@@ -161,7 +162,7 @@ func New(opts Options) (*Provider, error) {
 	if c == nil {
 		c = clock.New()
 	}
-	return &Provider{
+	return &Provider{proof: pgcopy.LoginProof,
 		client: &Client{
 			BaseURL:       opts.BaseURL,
 			Key:           opts.APIKey,
@@ -220,7 +221,10 @@ func (p *Provider) Capabilities() provider.Caps {
 		// could only be made by rewriting that hostname by a convention, and a
 		// provider that built addresses from a convention nobody here could
 		// check against an account would be handing out guesses as endpoints.
-		PooledEndpoints:       false,
+		PooledEndpoints: false,
+		// Xata puts the branch into the host name and does not say whether two
+		// branches share an address, so the careful answer is given.
+		SharedAddress:         true,
 		MaxConcurrentBranches: p.maxBranches,
 		// Generous, because it crosses the public internet to a branch that may
 		// be waking from scale to zero, and Xata's own figure is "seconds".
@@ -281,8 +285,9 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 
 	version := provider.NewGoldenVersionID(p.clock.Now(), spec.RulesHash)
 	created := p.clock.Now().UTC()
+	candidateName := PrefixCandidate + branchSafe(version)
 	candidate, err := p.client.CreateBranch(ctx, CreateBranchRequest{
-		Name:        PrefixCandidate + branchSafe(version),
+		Name:        candidateName,
 		ParentID:    parent.ID,
 		Description: version,
 	})
@@ -296,14 +301,17 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 	published := false
 	defer func() {
 		if !published {
-			_ = p.client.DeleteBranch(context.WithoutCancel(ctx), candidate.ID)
+			p.discard(context.WithoutCancel(ctx), candidate.ID, candidateName, parent.ID)
 		}
 	}()
 
-	if _, err := p.client.AwaitReady(ctx, candidate.ID); err != nil {
+	if err := p.checkCopy(ctx, candidate.ID, candidateName, parent.ID); err != nil {
 		return provider.GoldenVersion{}, err
 	}
-	conn, err := p.client.ConnectionString(ctx, candidate.ID)
+	if err := p.rotateLogin(ctx, candidate.ID, false); err != nil {
+		return provider.GoldenVersion{}, err
+	}
+	conn, err := p.checkedURI(ctx, candidate.ID, candidateName, "")
 	if err != nil {
 		return provider.GoldenVersion{}, err
 	}
@@ -373,10 +381,16 @@ func (p *Provider) ListGoldens(ctx context.Context) ([]provider.GoldenVersion, e
 	}
 	out := make([]provider.GoldenVersion, 0, len(branches))
 	for _, b := range branches {
-		if !strings.HasPrefix(b.Name, PrefixGolden) {
+		if !published(b) {
 			continue
 		}
-		out = append(out, p.goldenFrom(ctx, b))
+		gv := p.goldenFrom(ctx, b)
+		if !provider.ValidVersion(gv.ID) {
+			gv.ID = strings.TrimPrefix(b.Name, PrefixGolden)
+		}
+		if provider.ValidVersion(gv.ID) {
+			out = append(out, gv)
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
 	return out, nil
@@ -453,16 +467,30 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		return provider.Branch{}, &provider.NotAskedError{Err: err}
 	}
 
-	// Idempotent by environment. The engine retries after a timeout, and a
-	// retry that creates a second branch is how an orphan is made.
+	// A refresh changes the version for new environments. A running
+	// environment still belongs to the golden it was copied from.
 	want := PrefixEnv + branchSafe(envID)
 	for _, b := range branches {
-		if b.Name == want {
-			return provider.Branch{
-				EnvID: envID, From: b.Description,
-				ProviderRef: b.ID, CreatedAt: b.CreatedAt,
-			}, nil
+		if b.Name != want {
+			continue
 		}
+		parent, ok := publishedParent(branches, b.Parent())
+		if !ok {
+			return provider.Branch{}, fmt.Errorf("db.xata: environment %q has the wrong parent. Its copy does not come from a published golden. Run af down and then af up", envID)
+		}
+		if err := p.checkCopy(ctx, b.ID, want, parent.ID); err != nil {
+			return provider.Branch{}, err
+		}
+		// Only the golden's own record names it. Anyone in the project can edit
+		// the description, and the branch name has lost the underscores.
+		meta, err := p.readMeta(ctx, parent.ID)
+		if err != nil || !provider.ValidVersion(meta.version) {
+			return provider.Branch{}, fmt.Errorf("db.xata: could not read which golden environment %q came from. Try again, or run af down and then af up", envID)
+		}
+		return provider.Branch{
+			EnvID: envID, From: meta.version,
+			ProviderRef: b.ID, CreatedAt: b.CreatedAt,
+		}, p.ownLogin(ctx, b.ID)
 	}
 
 	golden, ok := findGolden(branches, version)
@@ -492,27 +520,31 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		// Xata's own ceiling, which is the real one: the configured limit above
 		// is what this provider was told, and the plan is what actually
 		// decides. Both arrive as AF-DB-006 so an operator gets one answer.
-		// Passed through with Xata's own code and message. The document lists
+		// Reported by HTTP status without the response body. The document lists
 		// 412 for this call and says only that it is a precondition failure,
 		// not which precondition, so mapping it to AF-DB-006 would be guessing
 		// that it means a branch limit. The configured limit above is the
 		// coded one; a refusal from the vendor says in its own words why.
 		return provider.Branch{}, err
 	}
-	if _, err := p.client.AwaitReady(ctx, created.ID); err != nil {
-		// The branch exists whether or not it ever becomes ready, and it is
-		// billed either way. Its id goes back with the error, which is how the
-		// engine records it beside the failure and af down removes it.
+	if err := p.checkCopy(ctx, created.ID, want, golden.ID); err != nil {
+		// It exists and is billed, so its id goes back with the error and af down
+		// can remove it. A branch that is not this copy is never handed over.
+		if errors.Is(err, errNotThisCopy) {
+			return provider.Branch{}, err
+		}
 		return provider.Branch{
 			EnvID: envID, From: version, ProviderRef: created.ID,
 			CreatedAt: created.CreatedAt,
 		}, err
 	}
 
+	// Returned with the branch on a failure, so that teardown can remove it.
+	// No connection string is handed out for it: see checkedURI.
 	return provider.Branch{
 		EnvID: envID, From: version, ProviderRef: created.ID,
 		CreatedAt: created.CreatedAt,
-	}, nil
+	}, p.rotateLogin(ctx, created.ID, true)
 }
 
 // Reset is unsupported, and Caps.Reset says so.
@@ -590,7 +622,7 @@ func (p *Provider) ConnString(ctx context.Context, b provider.Branch, _ provider
 	if b.ProviderRef == "" {
 		return secrets.Value{}, aferrors.Coded(aferrors.AFDB014, "env", b.EnvID)
 	}
-	return p.client.ConnectionString(ctx, b.ProviderRef)
+	return p.checkedURI(ctx, b.ProviderRef, PrefixEnv+branchSafe(b.EnvID), b.From)
 }
 
 // Inventory lists everything this provider holds, which the leak detector
@@ -833,7 +865,7 @@ func (p *Provider) sweepCandidates(ctx context.Context) {
 	}
 	cutoff := p.clock.Now().Add(-candidateMaxAge)
 	for _, b := range branches {
-		if !strings.HasPrefix(b.Name, PrefixCandidate) {
+		if !ours(b) || !strings.HasPrefix(b.Name, PrefixCandidate) {
 			continue
 		}
 		if b.CreatedAt.After(cutoff) {
@@ -861,6 +893,9 @@ func findCandidate(branches []Branch, version string) (Branch, bool) {
 func findPrefixed(branches []Branch, prefix, version string) (Branch, bool) {
 	want := prefix + branchSafe(version)
 	for _, b := range branches {
+		if !ours(b) {
+			continue
+		}
 		if b.Name == want {
 			return b, true
 		}

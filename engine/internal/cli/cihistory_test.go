@@ -131,7 +131,7 @@ func TestRunChangeCheck_TellsTheHistoryOnceThatItBeganAndHowItEnded(t *testing.T
 		reason  string
 	}{
 		"to its end":                      {func(*fakeCopy, context.CancelFunc) {}, ""},
-		"no copy":                         {func(f *fakeCopy, _ context.CancelFunc) { f.upErr = errors.New("no") }, "the environment did not start"},
+		"no copy":                         {func(f *fakeCopy, _ context.CancelFunc) { f.upErr = errors.New("no") }, "the app copy did not start"},
 		"stopped in the workflows":        {func(f *fakeCopy, stop context.CancelFunc) { f.during = stop }, "the run was cancelled"},
 		"stopped while it is cleaning up": {func(f *fakeCopy, stop context.CancelFunc) { f.stopping = stop }, ""},
 	} {

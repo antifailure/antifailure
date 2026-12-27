@@ -189,8 +189,8 @@ that it is the key you expect.`),
 					})
 				}
 				e.Out.Section("Model")
-				e.Out.Println("  No key is configured, so runs use the deterministic planner.")
-				e.Out.Println("  That is a supported mode: workflows still run and still produce a verdict.")
+				e.Out.Println("  No key is set, so runs use the built-in planner, with no model.")
+				e.Out.Println("  That is fine. Tasks still run and still give a result.")
 				e.Out.Println("")
 				// Considered rather than Sources: the place a key most often
 				// belongs is the .env that does not exist yet, and a list of
@@ -392,7 +392,7 @@ and 4 for other failures. With no key stored it says so and exits 0.
 				}
 				e.Out.Section("Model")
 				e.Out.Println("  No key is configured, so there is nothing to test.")
-				e.Out.Println("  Runs use the deterministic planner, which needs no key.")
+				e.Out.Println("  Runs use the built-in planner, which needs no key.")
 				e.Out.Println("")
 				e.Out.Printf("  Store one with: af model set %s\n", model.Providers[0].Name)
 				return nil

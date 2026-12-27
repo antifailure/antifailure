@@ -182,12 +182,12 @@ antifailure.yaml does not matter.
 
 			env.Out.Section("Network policy")
 			env.Out.Println(env.Out.Wrap(fmt.Sprintf(
-				"Everything the environment sends goes through the proxy. Anything not listed below is %s.",
+				"Everything the app copy sends goes through the gateway. Anything not listed below is %s.",
 				modeVerb(eng.Default())), 0))
 			if !eng.AllowsIPv6() {
 				env.Out.Println(env.Out.Wrap(
 					"IPv6 is off, so a host that resolves only to an IPv6 address is refused rather than "+
-						"connected to directly, which is the usual way an egress control is defeated.", 0))
+						"connected to directly, which is the usual way a block on outside calls is got around.", 0))
 			}
 			// Before the rules and before the empty case, because it holds
 			// with no rule at all and outranks every rule there is.
@@ -206,7 +206,7 @@ antifailure.yaml does not matter.
 			env.Out.Println(env.Out.Wrap(
 				"Rules are listed in the order that decides. An exact host beats a wildcard and a "+
 					"longer path beats a shorter one, so this is the order they are evaluated in, "+
-					"whatever order the manifest lists them.", 0))
+					"whatever order antifailure.yaml lists them.", 0))
 			env.Out.Println("")
 
 			// A block per rule rather than a table. The note is the whole
@@ -313,7 +313,7 @@ func modeVerb(m schema.Mode) string {
 	case schema.ModeMock:
 		return "answered from a mock"
 	case schema.ModeEmulate:
-		return "answered by an emulator inside the environment"
+		return "answered by a local stand-in inside the app copy"
 	case schema.ModeSandbox:
 		return "sent to the provider's sandbox"
 	case schema.ModeSynth:
@@ -398,7 +398,7 @@ It does not send the request.`),
 			var detail [][2]string
 			if d.Credential != "" {
 				detail = append(detail, [2]string{"Credential",
-					d.Credential + " is substituted before the request leaves the environment."})
+					d.Credential + " is swapped in before the request leaves the app copy."})
 			}
 			if d.RateLimit != "" {
 				detail = append(detail, [2]string{"Rate limit", d.RateLimit})
@@ -408,8 +408,8 @@ It does not send the request.`),
 			}
 			if d.Emulator != "" {
 				detail = append(detail, [2]string{"Emulator",
-					d.Emulator + " answers inside the environment, at the provider's own hostname, " +
-						"so the application reaches it with no endpoint override."})
+					d.Emulator + " answers inside the app copy, at the provider's own hostname, " +
+						"so your app reaches it without changing any address."})
 			}
 			if d.Record {
 				detail = append(detail, [2]string{"Recording",
@@ -637,8 +637,8 @@ Use it to check whether anything reached a service such as Stripe.`),
 
 			if len(decisions) == 0 {
 				env.Out.Empty("Nothing has been decided yet. The log records every request the "+
-					"environment tried to make and what the policy did with it.",
-					"Bring the environment up with", "af up")
+					"app copy tried to make and what happened to it.",
+					"Start the app copy with", "af up")
 				return nil
 			}
 			rows := make([][]string, 0, len(decisions))

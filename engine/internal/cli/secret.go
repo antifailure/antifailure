@@ -117,7 +117,7 @@ Prints names only. No command prints a stored value.`),
 			}
 			if len(names) == 0 {
 				e.Out.Empty(
-					"The store is empty. It holds the values the manifest names but "+
+					"The store is empty. It holds the values antifailure.yaml names but "+
 						"cannot carry, encrypted with a passphrase this machine holds.",
 					"Put one in with", "af secret set <name>")
 				return nil

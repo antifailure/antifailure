@@ -77,7 +77,7 @@ type TestOptions struct {
 // attribution is by time window, so a decision inside a window may have been
 // made for a load request, and the note says the verdict errs toward unverified
 // for that reason.
-const loadOverlapNote = "load ran at the same time as the agents, so an invented response in a workflow's time window may have been caused by the load traffic; attribution is by time window only and errs toward unverified."
+const loadOverlapNote = "load ran at the same time as the agents, so an invented response in a task's time window may have been caused by the load traffic; attribution is by time window only and errs toward unverified."
 
 // TestReport is what a run produced.
 type TestReport struct {
@@ -798,7 +798,7 @@ func (o *Orchestrator) markSynthesized(ctx context.Context, report *TestReport, 
 	case err != nil:
 		o.markEvidenceUnchecked(report, err.Error())
 	case decisions == nil:
-		o.markEvidenceUnchecked(report, "the sidecar returned no decision log")
+		o.markEvidenceUnchecked(report, "the gateway returned no log of its decisions")
 	default:
 		attributeSynthesized(report, decisions)
 		o.noteSkippedNames(report, decisions)
@@ -827,15 +827,15 @@ func (o *Orchestrator) markEvidenceUnchecked(report *TestReport, cause string) {
 		report.Unverified++
 		r.Outcome.Verdict = "unverified"
 		r.Outcome.Cause = "synthesized-response-unchecked"
-		r.Outcome.Detail = "This workflow passed, but the egress log could not be read, so whether " +
+		r.Outcome.Detail = "This task passed, but the log of outside calls could not be read, so whether " +
 			"it touched a response a model invented is unknown. Nothing it showed is evidence " +
 			"either way until the log can be read and the run is repeated."
 		r.Outcome.Reproduction = nil
 	}
-	note := fmt.Sprintf("the egress log could not be read (%s), so the run cannot tell whether a workflow "+
-		"touched a response a model invented. Every workflow that passed is reported as unverified. "+
+	note := fmt.Sprintf("the log of outside calls could not be read (%s), so the run cannot tell whether a task "+
+		"touched a response a model invented. Every task that passed is reported as unverified. "+
 		"If the log is too large to read (the limit is 64 MiB), repeat the run with a shorter load "+
-		"duration or fewer workflows; otherwise check that the egress sidecar is running with af doctor.", cause)
+		"duration or fewer tasks. Otherwise check that the gateway is running with af doctor.", cause)
 	if o.opts.Redactor != nil {
 		note = o.hide(note)
 	}
@@ -909,7 +909,7 @@ func attributeSynthesized(report *TestReport, decisions []local.Decision) {
 		r.Outcome.Verdict = "unverified"
 		r.Outcome.Cause = "synthesized-response"
 		r.Outcome.Detail = fmt.Sprintf(
-			"This workflow passed, and it touched a response a model invented rather than one "+
+			"This task passed, and it touched a response a model invented rather than one "+
 				"%s returned, so nothing it showed is evidence either way. Give %s a sandbox "+
 				"credential or a mock fixture and run it again.",
 			strings.Join(hosts, " and "), pick(len(hosts) == 1, "that host", "those hosts"))
@@ -933,8 +933,8 @@ func attributeSynthesized(report *TestReport, decisions []local.Decision) {
 		}
 		sort.Strings(hosts)
 		report.Notes = append(report.Notes, fmt.Sprintf(
-			"a model invented %d responses outside any workflow's run, for %s. They belong to "+
-				"no verdict here; see 'af net log'.",
+			"a model invented %d responses outside any workflow's run, for %s. They count "+
+				"toward no result here. See 'af net log'.",
 			countOutside(synthesized, attributed), strings.Join(hosts, ", ")))
 	}
 }

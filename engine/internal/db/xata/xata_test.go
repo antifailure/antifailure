@@ -158,6 +158,8 @@ func TestTheRequestShapesAreTheOnesXataDocuments(t *testing.T) {
 	require.Contains(t, paths, "GET "+base+"/"+b.ProviderRef+"/credentials",
 		"and a connection string comes from the branch's credentials endpoint, which is "+
 			"the one path in this provider that returns a secret")
+	require.Contains(t, paths, "POST "+base+"/"+b.ProviderRef+"/credentials/rotate",
+		"and a copy that opens with its parent's password is given one of its own")
 	require.Contains(t, paths, "PATCH "+base+"/",
 		"and publishing a golden is a rename, which is a PATCH")
 
@@ -194,7 +196,7 @@ func TestTheRequestShapesAreTheOnesXataDocuments(t *testing.T) {
 // The error mapping, which a happy path cannot show
 // ---------------------------------------------------------------------------
 
-func TestAPreconditionRefusalCarriesXatasOwnWordsRatherThanAGuessedCode(t *testing.T) {
+func TestAPreconditionRefusalKeepsDetailsOutOfReports(t *testing.T) {
 	admin := requirePostgres(t)
 	f := newFakeXata(t, admin)
 	p := providerOver(t, f)
@@ -212,11 +214,13 @@ func TestAPreconditionRefusalCarriesXatasOwnWordsRatherThanAGuessedCode(t *testi
 	require.False(t, errors.Is(err, aferrors.Coded(aferrors.AFDB006)),
 		"a 412 was reported as the branch ceiling, which is a guess about a status the "+
 			"document leaves unexplained. Got: %v", err)
-	require.Contains(t, err.Error(), "the project is suspended",
-		"the refusal has to carry Xata's own message, because it is the only thing that "+
-			"says which precondition failed")
-	require.Contains(t, err.Error(), "fake_error",
-		"and Xata's own code, decoded from the document's ErrorResponse shape")
+	var api *APIError
+	require.ErrorAs(t, err, &api)
+	require.Equal(t, "the project is suspended", api.Message)
+	require.Equal(t, "fake_error", api.Code)
+	require.ErrorContains(t, err, "412")
+	require.NotContains(t, err.Error(), api.Message)
+	require.NotContains(t, err.Error(), api.Code)
 }
 
 func TestTheConfiguredCeilingIsTheCodedOne(t *testing.T) {

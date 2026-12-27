@@ -75,7 +75,7 @@ func TestInitVariables_TheSummaryExplainsEachDecisionAndCollapsesTheUnsetRows(t 
 
 	require.Contains(t, got.stdout, "Variables")
 	for name, what := range map[string]string{
-		"NEXT_PUBLIC_SUPABASE_URL": "supplied by the environment",
+		"NEXT_PUBLIC_SUPABASE_URL": "supplied by the app copy",
 		"TOKEN_SEAL_KEY":           "random secret, made for you",
 		"STRIPE_SECRET_KEY":        "test mode key",
 		"ADMIN_EMAIL":              "set by af init",
@@ -163,7 +163,7 @@ func TestInitVariables_TheReasonIsShownWholeAtEightyColumns(t *testing.T) {
 	require.NotEmpty(t, block, "no Variables row for AZURE_TOKEN_01:\n%s", got.stdout)
 	require.NotContains(t, block, "...", "the reason was cut short:\n%s", block)
 	require.Contains(t, prose(block),
-		"Azure credential: environment calls to it are blocked, so the application gets no key",
+		"Azure credential: app copy calls to it are blocked, so the application gets no key",
 		"the reason is not shown whole:\n%s", block)
 	for _, line := range strings.Split(block, "\n") {
 		require.LessOrEqual(t, len(line), 80, "a line overran eighty columns:\n%s", block)
