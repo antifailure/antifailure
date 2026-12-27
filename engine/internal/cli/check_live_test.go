@@ -2,7 +2,6 @@ package cli_test
 
 import (
 	"archive/zip"
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -157,7 +156,8 @@ func (s *shop) af(ctx context.Context, args ...string) (int, string, string) {
 	s.t.Helper()
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
 	defer cancel()
-	var out, errs bytes.Buffer
+	// af ci starts the environment of the base beside its phases, and both write.
+	var out, errs syncBuffer
 	code := cli.Execute(ctx, args, cli.Options{
 		Stdout: &out, Stderr: &errs, Stdin: strings.NewReader(""),
 		Getenv: func(k string) string {
