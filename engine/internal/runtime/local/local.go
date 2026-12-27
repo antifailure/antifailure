@@ -221,6 +221,14 @@ func (r *Runtime) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, 
 	if err := r.checkCapacity(ctx, spec); err != nil {
 		return provider.Env{}, err
 	}
+	// The daemon does not fetch an image when it creates a container. What a
+	// build made is here already. A ready made one, a mail catcher for example,
+	// has to be downloaded on a computer that has never run it.
+	for _, s := range spec.Services {
+		if err := r.ensureImageByRef(ctx, s.Image, s.Name, progress); err != nil {
+			return provider.Env{}, err
+		}
+	}
 
 	nets, err := r.ensureNetworks(ctx, spec.EnvID, journal)
 	if err != nil {
