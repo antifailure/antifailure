@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/antifailure/antifailure/engine/internal/runnerpath"
 )
 
 // Unfinished is one check that was meant to run and has no answer, from any part
@@ -56,6 +58,7 @@ const (
 	gapFault          gapKind = "fault"
 	gapFinding        gapKind = "finding"
 	gapNote           gapKind = "note"
+	gapOldRunner      gapKind = "old runner"
 	gapExpectedNote   gapKind = "expected note"
 	gapExpectedChecks gapKind = "checksums off"
 	gapRoutes         gapKind = "routes"
@@ -88,6 +91,7 @@ var gapRules = map[gapKind]gapRule{
 	gapChaos:       {why: "the manifest asks for faults and none was injected"},
 	gapFault:       {why: "a declared fault did not happen, so the recovery was not seen"},
 	gapFinding:     {why: "the finding itself says that something could not be looked at"},
+	gapOldRunner:   {why: "the checks of this af did not run, only the ones of the copy"},
 	gapNote:        {why: "nobody has said that this note is expected, and a check that did not run is reported as a note"},
 
 	gapExpectedNote: {expected: true, why: "expectedNotes says why, note by note"},
@@ -164,6 +168,9 @@ var expectedNotes = []struct {
 
 func noteKind(note string) gapKind {
 	note = plainNote(note)
+	if strings.HasPrefix(note, runnerpath.OldNote) {
+		return gapOldRunner
+	}
 	for _, e := range expectedNotes {
 		if e.starts.MatchString(note) {
 			return gapExpectedNote
@@ -366,9 +373,12 @@ func (r Run) gaps() []gap {
 	}
 	for _, note := range r.allNotes() {
 		kind := noteKind(note)
-		if kind == gapNote {
+		switch kind {
+		case gapNote:
 			add(kind, 1, "other check that did not run", "other checks that did not run", prose(plainNote(note)), subject{reason: note})
-		} else {
+		case gapOldRunner:
+			out = append(out, gap{kind: kind, one: "the browser checks of this af, because another runner was used", line: prose(plainNote(note)), about: because(note)})
+		default:
 			add(kind, 1, "normal limit", "normal limits", prose(plainNote(note)))
 		}
 	}

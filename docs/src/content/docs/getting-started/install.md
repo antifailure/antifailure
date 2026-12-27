@@ -89,12 +89,14 @@ You need permission to write to the folder without `sudo`. Build ids are on the
 
 ```bash
 af update
-af runner install
 ```
 
-The first command installs the newest build after checking its checksum. The
-second updates the test browser's runner. To look without changing anything, run
-`af update --check`.
+This installs the newest build after checking its checksum. If you installed the
+test browser's runner, it installs the new runner too, and ends with an error if
+that fails. To look without changing anything, run `af update --check`.
+
+If you update with the install command, run `af runner install` after it. Until you
+do, the browser checks of the old version run, and the report says so.
 
 If a package manager installed `af`, update it there. The enterprise edition has
 its own download, and `af update` does not replace it.

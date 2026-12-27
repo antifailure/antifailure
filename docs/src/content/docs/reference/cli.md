@@ -2729,8 +2729,9 @@ af up --rebuild --hud
 Update af to the newest version.
 
 Downloads the newest community build and checks its SHA256 checksum. It replaces
-this program and the runner source that ships with it. Your shell profile and
-project files are not changed.
+this program and the runner source that ships with it. If you installed the
+browser runner, it installs the new one too, and exits with an error when that
+fails. Your shell profile and project files are not changed.
 
 If you installed af with a package manager, update it there. Enterprise builds are updated through their own distribution. Use --check to see the newest version without changing anything. Use --prefix only for an old install that keeps the program in a separate directory.
 

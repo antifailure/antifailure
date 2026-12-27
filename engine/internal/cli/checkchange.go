@@ -155,6 +155,7 @@ type copyTarget interface {
 	BrowserNotes() []string
 	BrowserUnwatched() []string
 	MaskedByDefaultNote(context.Context) string
+	OldRunnerNote(override string) string
 	Thresholds() (float64, float64)
 	CheckPages(context.Context, env.PageCheck) (env.PageSample, error)
 	ReportPhases(context.Context, string, []phasetime.Timing)
@@ -849,6 +850,13 @@ func runPhases(
 			}
 			return out.TestErr
 		})
+	}
+	if plan.App && out.Test == nil {
+		// Test gives the note with its results. Without them an exploration and the
+		// pages were still looked at with this runner.
+		if note := o.OldRunnerNote(opts.runner); note != "" {
+			run.Notes = append(run.Notes, note)
+		}
 	}
 	if out.TestErr != nil && !opts.quietRows {
 		e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), reasonCleaner(e)(out.TestErr.Error()))

@@ -1098,6 +1098,12 @@ func checkAgentRunner(ctx context.Context, env *Env, _ Prober) CheckResult {
 	r := CheckResult{Name: "Agent runner"}
 	choice := runnerpath.Choose(env.WorkDir)
 	if choice.Runner.Exists() {
+		if old := choice.Runner.Old(); old != "" {
+			r.Status = CheckWarn
+			r.Detail = "af test does not run with the runner that came with this af. " + old
+			r.Remediation = "Run 'af runner install'."
+			return r
+		}
 		// Prove the browser can actually launch.
 		proof := probeBrowser(ctx, choice.Runner.Dir)
 		switch proof.State {

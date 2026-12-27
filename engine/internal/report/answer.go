@@ -37,6 +37,7 @@ const (
 	GapFault       = string(gapFault)
 	GapFinding     = string(gapFinding)
 	GapNote        = string(gapNote)
+	GapOldRunner   = string(gapOldRunner)
 )
 
 // Answer is the opening of the pull request comment as data, for a caller that
@@ -89,6 +90,7 @@ var gapSays = map[gapKind]string{
 	gapFault:       "A fault did not finish.",
 	gapFinding:     "A finding says that something could not be checked.",
 	gapNote:        "Another check did not run.",
+	gapOldRunner:   "The browser runner is not the one of this af.",
 }
 
 // Answer reads the same readiness the comment prints, so the two cannot

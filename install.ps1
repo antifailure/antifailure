@@ -600,6 +600,30 @@
       Say 'node was not found, and af runner install needs node 22.6 or newer.'
       Say 'Get it from https://nodejs.org, or with: winget install OpenJS.NodeJS.LTS'
     }
+
+    # af runner install made a copy for this user, and af test runs that copy. An
+    # install of a new af leaves it as it was, so this says when the two differ.
+    $copy = Join-Path $UserHome '.antifailure\runner'
+    if (Test-Path -LiteralPath (Join-Path $copy 'src\main.ts')) {
+      $old = $false
+      foreach ($part in 'src', 'package.json', 'package-lock.json', 'tsconfig.json') {
+        $from = Join-Path $runner $part
+        if (-not (Test-Path -LiteralPath $from)) { continue }
+        foreach ($file in @(Get-ChildItem -LiteralPath $from -Recurse -File -Force)) {
+          $twin = $copy + $file.FullName.Substring((Get-Item -LiteralPath $runner).FullName.Length)
+          if (-not (Test-Path -LiteralPath $twin) -or
+              [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($file.FullName)) -cne
+              [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($twin))) { $old = $true }
+        }
+      }
+      if ($old) {
+        Say ''
+        Say 'Browser checks still use the old runner in .antifailure\runner in your profile.'
+        Say 'Replace it with:'
+        Say ''
+        Say '  af runner install'
+      }
+    }
   } finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     [Net.ServicePointManager]::SecurityProtocol = $savedProtocols

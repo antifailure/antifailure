@@ -863,6 +863,20 @@ node_note() {
   fi
 }
 
+# af runner install made a copy for this user, and af test runs that copy. An
+# install of a new af leaves it as it was, so this says when the two differ.
+runner_note() {
+  copy="${HOME:-}/.antifailure/runner"
+  [ -n "${HOME:-}" ] && [ -f "$copy/src/main.ts" ] || return 0
+  old=$(cd "$runner_dir" && find src package.json package-lock.json tsconfig.json -type f 2>/dev/null \
+    | while IFS= read -r f; do cmp -s "$f" "$copy/$f" || { echo old; break; }; done)
+  [ -n "$old" ] || return 0
+  say ""
+  say "Browser checks still use the old runner in ~/.antifailure/runner. Replace it with:"
+  say ""
+  say "  af runner install"
+}
+
 wrote=""
 reason=""
 if [ -n "${GITHUB_PATH:-}" ]; then
@@ -995,6 +1009,7 @@ else
   next_steps_full "$(display_path "$BIN_DIR")"
 fi
 node_note
+runner_note
 # The brace opened on the second line closes on the line below, and nothing may
 # follow it, on that line or after it. Whatever did would be outside the brace,
 # so a download that stopped just before it would run the whole installer and

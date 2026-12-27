@@ -111,6 +111,10 @@ func besideTheBinary() []string {
 	if err != nil {
 		return nil
 	}
+	return beside(self)
+}
+
+func beside(self string) []string {
 	dir := filepath.Dir(self)
 	return []string{
 		filepath.Join(dir, "runner"),

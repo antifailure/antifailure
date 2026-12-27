@@ -11,5 +11,5 @@ func TestAnswer_EveryGapThatStopsAYesHasASentence(t *testing.T) {
 	for kind, rule := range gapRules {
 		require.Equal(t, !rule.expected, gapSays[kind] != "", string(kind))
 	}
-	require.Len(t, gapSays, 16)
+	require.Len(t, gapSays, 17)
 }

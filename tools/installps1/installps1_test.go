@@ -269,6 +269,43 @@ func TestACustomBinDirKeepsTheRunnerWhereAFLooks(t *testing.T) {
 	})
 }
 
+// A new af leaves the copy that af runner install made as it was, and af test runs
+// that copy, so the installer says when the two differ.
+func TestAnOldInstalledRunnerIsNamedAtTheEnd(t *testing.T) {
+	eachHost(t, func(t *testing.T, host string) {
+		const says = "still use the old runner"
+		s := newSession(t, host)
+		profile := t.TempDir()
+		s.env["USERPROFILE"] = profile
+		if out := s.succeeds().out; strings.Contains(out, says) {
+			t.Errorf("no copy is installed, and it says one is old:\n%s", out)
+		}
+		copied := filepath.Join(profile, ".antifailure", "runner")
+		for _, e := range defaultEntries(t) {
+			rel, ok := strings.CutPrefix(e.rel, "runner/")
+			if !ok {
+				continue
+			}
+			path := filepath.Join(copied, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, e.body, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if out := s.succeeds().out; strings.Contains(out, says) {
+			t.Errorf("the copy is the same, and it is called old:\n%s", out)
+		}
+		if err := os.WriteFile(filepath.Join(copied, "src", "main.ts"), []byte("// old\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if out := s.succeeds().out; !strings.Contains(out, says) || !strings.Contains(out, "af runner install") {
+			t.Errorf("an old copy is not named:\n%s", out)
+		}
+	})
+}
+
 // An upgrade that cannot replace the runner leaves the old installation as it
 // was: the old runner, and the old af.exe beside it. It used to replace af.exe
 // first and then delete the old runner before copying the new one, so a failure
