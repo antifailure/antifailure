@@ -8,6 +8,7 @@ import (
 	"time"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/lock"
 	"github.com/antifailure/antifailure/engine/internal/projectgit"
 )
 
@@ -236,10 +237,15 @@ func describeCause(err error) *causeDocument {
 	for name, value := range coded.Fields {
 		told.Fields[name] = causeValue(value)
 	}
+	message, next := told.Message(), told.NextStep()
+	if lock.HeldHere(err) {
+		// The catalog says to stop the holder, which is the server the caller talks to.
+		message, next = "Another tool of this server is using the app copy.", "Wait until it has ended, then ask again."
+	}
 	return &causeDocument{
 		Code:      string(coded.Code()),
-		Message:   safeText(told.Message(), 600),
-		Next:      safeText(told.NextStep(), 600),
+		Message:   safeText(message, 600),
+		Next:      safeText(next, 600),
 		More:      coded.DocsURL(),
 		Retryable: coded.Retryable(),
 	}

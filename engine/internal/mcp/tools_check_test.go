@@ -294,5 +294,5 @@ func TestWorkflowEvidence_NamesTheCommandThatShowsTheRowsOfAHealedBreak(t *testi
 	t.Parallel()
 	rep := &env.TestReport{Invariants: []env.InvariantResult{{Name: "paid", Held: true, Healed: &env.HealedBreak{Rows: 1}}}}
 	found := workflowEvidence(rep)
-	require.Contains(t, found[len(found)-1].Note, "1 invariant was asked of the data. Run af test to see the rows")
+	require.Contains(t, found[len(found)-1].Note, "1 data rule was checked. Run af test to see the rows")
 }

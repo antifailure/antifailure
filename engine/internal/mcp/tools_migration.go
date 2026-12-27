@@ -25,17 +25,19 @@ type rehearseMigrations func(ctx context.Context, runID string) (insights.Full, 
 func newRehearseMigrationTool(p *Project, eng *Engine, run rehearseMigrations) *Tool {
 	return &Tool{
 		Name:  "rehearse_migration_safety",
-		Title: "Test your migrations on masked production data",
-		Description: "Run this branch's pending migrations on a temporary copy of masked " +
-			"production data and report what they would do. Call it when your change " +
-			"adds or edits a migration. It returns which statements were slow, which " +
-			"tables Postgres rewrote, which locks were held and for how long, and which " +
-			"queries of the application got a slower plan, such as one that no longer uses an index. It " +
-			"also returns lint warnings based on production's table sizes. If a " +
-			"migration removes or narrows something, it runs your previous release on " +
-			"the migrated database and reports the workflows that break. It never " +
-			"touches a real database and uses no production credential. The limits " +
-			"come from antifailure.yaml and cannot be set from here. It takes " +
+		Title: "Test your migrations on a copy of your data",
+		Description: "Run this branch's pending migrations on a temporary database made from " +
+			"your safe database copy, and report what they would do. A safe database copy " +
+			"(golden) is a copy of production with personal details replaced, which " +
+			"passed a scan for personal data. Call it when your change adds or edits a " +
+			"migration. It returns which statements were slow, which tables Postgres " +
+			"rewrote, which locks were held and for how long, and which queries of the " +
+			"application got a slower plan, such as one that no longer uses an index. It " +
+			"also returns lint warnings based on production's table sizes. If a migration " +
+			"removes or narrows something, it runs your previous release on the migrated " +
+			"database and reports the tasks (workflows in antifailure.yaml) that break. " +
+			"It never touches a real database and uses no production credential. The " +
+			"limits come from antifailure.yaml and cannot be set from here. It takes " +
 			"minutes, so it returns a run_id at once. Poll it with get_rehearsal_run. " +
 			"INCONCLUSIVE means the test did not finish, so it says nothing about the " +
 			"migration.",
@@ -91,7 +93,8 @@ func runMigrationRehearsal(
 	if eng.Cancelled(ctx, runID) {
 		return "", nil, faultf(FaultRunNotCancellable, "This run was cancelled before it started.")
 	}
-	eng.Phase(ctx, runID, "rehearsing the migrations against a branch of the golden")
+	eng.Phase(ctx, runID, "testing the migrations on a temporary database made from your safe "+
+		"copy")
 
 	at := checkedOut(ctx, p.Root)
 	full, err := run(ctx, runID)
@@ -105,16 +108,15 @@ func runMigrationRehearsal(
 		// monitoring failure this system exists to refuse.
 		return "", nil, &Fault{
 			Code: FaultSafetyUnavailable,
-			Detail: "The rehearsal could not be run, so this says nothing about the " +
-				"migration. A rehearsal needs a running environment, brought up with " +
-				"af up, a verified golden to branch from and a database provider to " +
-				"branch it with.",
+			Detail: "The migrations could not be tested, so this says nothing about them. The " +
+				"test needs a running app copy, started with af up, and a safe database " +
+				"copy to make the temporary database from.",
 			Retryable: true,
 			wrapped:   err,
 		}
 	}
 
-	eng.Phase(ctx, runID, "ranking what the rehearsal found")
+	eng.Phase(ctx, runID, "checking what the test found")
 
 	// The deterministic evaluator, with the project's own thresholds. This is
 	// the same call af ci makes, so a verdict here and a verdict in CI cannot
@@ -336,25 +338,25 @@ func migrationEvidence(full insights.Full, m *report.Migration, file *CheckedFil
 		out = append(out, Evidence{
 			URI: "repo://" + file.Rel, Kind: "migration_file",
 			Note: fmt.Sprintf(
-				"The file this run was submitted about, sha256 %s. Its contents are not "+
-					"reproduced in this result.", file.SHA256),
+				"The file this run was submitted about, sha256 %s. Its contents are not shown "+
+					"in this result.", file.SHA256),
 		})
 	}
 	out = append(out, Evidence{
 		URI: "af://insights", Kind: "command",
-		Note: "Run af insights for the full rehearsal, including the statement text this " +
-			"result withholds.",
+		Note: "Run af insights for the full test, with the text of the statements, which this " +
+			"result leaves out.",
 	})
 	if m != nil && len(m.Locks) > 0 {
 		out = append(out, Evidence{
 			URI: "af://insights#locks", Kind: "command",
-			Note: fmt.Sprintf("%d tables were locked during the rehearsal.", len(m.Locks)),
+			Note: fmt.Sprintf("%d tables were locked during the test.", len(m.Locks)),
 		})
 	}
 	if full.Rehearsal != nil && len(full.Rehearsal.Statements) > 0 {
 		out = append(out, Evidence{
 			URI: "af://insights#statements", Kind: "command",
-			Note: fmt.Sprintf("%d statements ran, timed individually.",
+			Note: fmt.Sprintf("%d statements ran, and each one was timed.",
 				len(full.Rehearsal.Statements)),
 		})
 	}
@@ -371,12 +373,12 @@ func migrationSummary(
 		fmt.Fprintf(&b, "%d migration %s not checked. ", m.Skipped, plural(m.Skipped, "file was", "files were"))
 	}
 	if full.Rehearsal == nil {
-		b.WriteString("The migrations were not rehearsed, so this says nothing about them. ")
+		b.WriteString("The migrations were not tested, so this says nothing about them. ")
 		for _, note := range full.Missing {
 			fmt.Fprintf(&b, "%s ", neutralize(note, 300))
 		}
 		if len(full.Off) > 0 {
-			fmt.Fprintf(&b, "Turned off in the manifest: %s. ",
+			fmt.Fprintf(&b, "Turned off in antifailure.yaml: %s. ",
 				neutralize(strings.Join(full.Off, ", "), 200))
 		}
 		return strings.TrimSpace(b.String())
@@ -385,8 +387,8 @@ func migrationSummary(
 	if full.Rehearsal.External {
 		b.WriteString("The number of pending files was unknown. ")
 	} else {
-		fmt.Fprintf(&b, "Rehearsed %d pending %s against a throwaway branch of the golden, "+
-			"taking %.0fms in total. ",
+		fmt.Fprintf(&b, "Tested %d pending %s on a temporary database made from your safe "+
+			"database copy. They took %.0fms in total. ",
 			m.Pending, plural(m.Pending, "migration", "migrations"), m.TotalMS)
 	}
 	if !full.Rehearsal.External {
@@ -403,10 +405,10 @@ func migrationSummary(
 		table, _ := safeIdentifier(worstTable)
 		fmt.Fprintf(&b, "The longest lock was held on %s for at least %.0fms. ", table, worst)
 	} else if n := len(full.Rehearsal.Locks); n > 0 {
-		fmt.Fprintf(&b, "%d %s locked, too briefly to time. ", n, plural(n, "table was", "tables were"))
+		fmt.Fprintf(&b, "%d %s locked, for too short a time to measure. ", n, plural(n, "table was", "tables were"))
 	} else if full.Rehearsal.LocksNotObserved {
-		b.WriteString("No lock was observed, which is not the same as none being taken: " +
-			"the lock sampler did not see these migrations run, and the notes say why. ")
+		b.WriteString("No lock was seen. That does not mean that there was none, because " +
+			"nothing could watch these migrations run. The notes say why. ")
 	}
 
 	fail, warn := report.Run{Findings: findings}.Counts()
@@ -418,7 +420,7 @@ func migrationSummary(
 		fmt.Fprintf(&b, "Nothing stops a merge. %d %s reported for attention. ",
 			warn, plural(warn, "finding is", "findings are"))
 	default:
-		b.WriteString("Nothing the project's policy treats as a problem. ")
+		b.WriteString("Nothing that the project's policy counts as a problem. ")
 	}
 
 	for _, f := range findings {
@@ -433,17 +435,17 @@ func migrationSummary(
 
 	if withheld > 0 {
 		fmt.Fprintf(&b,
-			"%d %s had their detail withheld because it can quote the candidate branch, "+
-				"which is untrusted input; read those with af insights. ",
+			"The details of %d %s are left out, because they can quote text from the branch, "+
+				"and that text is not trusted. Read them with af insights. ",
 			withheld, plural(withheld, "finding", "findings"))
 	}
 	if file != nil && matching(migrationFile, file.Rel) != "" {
-		fmt.Fprintf(&b, "Submitted about %s at sha256 %s. ", file.Rel, short(file.SHA256))
+		fmt.Fprintf(&b, "This run is about %s at sha256 %s. ", file.Rel, short(file.SHA256))
 	}
 	if hypothesis != "" {
 		// Echoed back neutralised, and labelled as the caller's own words so
 		// that nothing in it reads as a finding this server made.
-		fmt.Fprintf(&b, "Your stated hypothesis, unevaluated: %q.",
+		fmt.Fprintf(&b, "What you said you expected, which nothing checked: %q.",
 			neutralize(hypothesis, 500))
 	}
 	return strings.TrimSpace(b.String())

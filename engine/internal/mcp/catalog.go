@@ -65,7 +65,7 @@ var toolWords = map[string]string{
 	"run_load_test":                   "performance slow latency throughput stress traffic scale rps",
 	"run_sql_workload":                "query performance slow concurrent deadlock contention database load",
 	"inject_declared_faults":          "chaos outage crash kill failure resilience recover restart",
-	"run_browser_workflows":           "e2e end-to-end click ui test screen playwright login form page",
+	"run_browser_workflows":           "e2e end-to-end click ui test screen playwright login form page task",
 	"explore_for_friction":            "ux usability confusing user persona try",
 	"start_environment":               "run launch boot bring up preview copy app start",
 	"teardown_environment":            "stop delete destroy remove down clean up copy",
@@ -74,9 +74,9 @@ var toolWords = map[string]string{
 	"inspect_egress_firewall":         "network outside calls blocked host allow third party api outbound",
 	"inspect_data_masking":            "pii personal private data anonymize leak masked",
 	"apply_data_masking":              "pii personal private data anonymize",
-	"prepare_golden":                  "masked copy production data refresh snapshot",
-	"inspect_goldens":                 "masked copy production data snapshot versions",
-	"remove_old_goldens":              "delete prune disk space masked copy",
+	"prepare_golden":                  "masked safe database copy production data refresh snapshot",
+	"inspect_goldens":                 "masked safe database copy production data snapshot versions",
+	"remove_old_goldens":              "delete prune disk space masked database copy",
 	"remove_expired_environments":     "delete prune disk space clean old",
 	"read_captured_messages":          "email mail sms inbox verification code magic link sent",
 	"send_webhook_event":              "stripe github callback simulate post",
@@ -84,7 +84,7 @@ var toolWords = map[string]string{
 	"list_scheduled_routes":           "cron jobs schedules",
 	"read_security_findings":          "vulnerability auth injection access secrets",
 	"check_prerequisites":             "doctor docker machine ready installed requirements node",
-	"check_data_invariants":           "consistency sql rule rows wrong corrupt",
+	"check_data_invariants":           "consistency sql data rule rows wrong corrupt",
 	"compare_with_previous_release":   "regression behavior changed difference old version",
 	"plan_checks_for_change":          "diff which checks affected impact",
 	"review_change":                   "code review bugs diff",
@@ -129,12 +129,12 @@ func newFindToolsTool(p *Project, s *Server) *Tool {
 	return &Tool{
 		Name: "find_tools", Title: "Find and open specialist tools", ReadOnly: true,
 		Description: "Find a specialist tool by asking a plain question, and add it to your " +
-			"tool list. There are tools to rehearse one migration, send load, drive the " +
-			"application in a browser, start and remove the running copy, read its logs, " +
-			"captured email and network calls, prepare the masked copy of production data, " +
-			"inject faults, and more. Use check_change first: it already runs every check a " +
-			"change needs. This tool only opens tools. Call an opened tool by its own name. " +
-			"Without a question it lists every specialist.",
+			"tool list. There are tools to test one migration, send load, use the app in " +
+			"a browser, start and remove the app copy, read its logs, captured email and " +
+			"outside calls, make the safe database copy, cause failures on purpose, and " +
+			"more. Use check_change first: it already runs every check a change needs. " +
+			"This tool only opens tools. Call an opened tool by its own name. Without a " +
+			"question it lists every specialist.",
 		Input: &Schema{Type: "object", Properties: map[string]*Schema{
 			"project_id": projectIDSchema(),
 			"question": {
@@ -239,7 +239,7 @@ func (s *Server) matchTools(question string) []string {
 	}
 
 	// Rare words decide. Each word counts once for each tool, at the weight of the best
-	// place it appears.
+	// place it appears. The words people use rank above a title and below a name.
 	weights := map[string]map[string]float64{}
 	holders := map[string]int{}
 	for _, name := range specialists {
@@ -248,7 +248,7 @@ func (s *Server) matchTools(question string) []string {
 		for _, place := range []struct {
 			text   string
 			weight float64
-		}{{t.Description, 1}, {toolWords[name], 3}, {t.Title, 3}, {strings.ReplaceAll(name, "_", " "), 4}} {
+		}{{t.Description, 1}, {toolWords[name], 3.5}, {t.Title, 3}, {strings.ReplaceAll(name, "_", " "), 4}} {
 			for _, word := range questionWords(place.text) {
 				w[word] = math.Max(w[word], place.weight)
 			}

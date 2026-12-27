@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,6 +17,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/load"
+	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/state"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -160,6 +163,46 @@ func TestLoadVerdict_AMeasuredRunWithNoBreachPasses(t *testing.T) {
 	}
 	require.Equal(t, report.VerdictPass,
 		loadVerdict(loadRequest{Profile: profileMix}, out, nil))
+}
+
+// With no page listed, a run opens the start page alone. An agent that asked whether
+// the app holds a crowd was told PASS for 16 such requests, at "0 a second".
+func TestLoadVerdict_AMixThatOnlyOpenedTheStartPageIsNotAPass(t *testing.T) {
+	t.Parallel()
+	mix, smoke := loadRequest{Profile: profileMix}, loadRequest{Profile: profileSmoke}
+	out := loadOutcome{Mix: &load.Result{Sent: 16, Rate: 0.24, TargetRate: 0.25, Source: "default"}}
+
+	require.Equal(t, report.VerdictUnverified, loadVerdict(mix, out, nil))
+	require.Equal(t, report.VerdictPass, loadVerdict(smoke, out, nil), "a smoke only asks for an answer")
+	failed := []report.Finding{{Level: report.LevelFail, Count: 1}}
+	require.Equal(t, report.VerdictFail, loadVerdict(mix, out, failed), "a real problem still counts")
+
+	for _, req := range []loadRequest{mix, smoke} {
+		said := loadSummary(req, out, nil, loadVerdict(req, out, nil), "")
+		require.Contains(t, said, "Only the start page, GET /, was opened")
+		require.Contains(t, said, "load.safe_routes")
+		require.Contains(t, said, "at 0.24 a second against a target of 0.25")
+	}
+
+	out.Mix.Source = "safe_routes"
+	require.Equal(t, report.VerdictPass, loadVerdict(mix, out, nil))
+	require.NotContains(t, loadSummary(mix, out, nil, report.VerdictPass, ""), "Only the start page")
+}
+
+// The description names the rate an agent gets when nobody set one.
+func TestRunLoadTest_SaysTheRateItReallyUses(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "antifailure.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("version: 1\nname: shop\nservices:\n  - name: web\n    kind: web\n    port: 3000\n    command: node server.js\n"), 0o600))
+	m, err := manifest.Load(path)
+	require.NoError(t, err)
+	_, scale := env.ResolveLoadRate(env.LoadOptions{DefaultScale: mixScale}, m.Load)
+	require.InDelta(t, 5, load.DefaultShape().RequestsPerSecond, 0)
+
+	said := newRunLoadTestTool(&Project{ID: "p"}, nil, nil).Input.Properties["scale"].Description
+	require.Contains(t, said, fmt.Sprintf("It is %v unless", scale))
+	require.Contains(t, said, "1.0 is 5 requests a second")
 }
 
 func TestLoadFindings_RankAtTheManifestsLevelAndNotAtOurs(t *testing.T) {
@@ -328,7 +371,7 @@ func TestRunLoadTest_RecordsTheHypothesisWithoutActingOnIt(t *testing.T) {
 
 	require.Nil(t, fault)
 	require.Equal(t, report.VerdictPass, native)
-	require.Contains(t, body.Summary, "unevaluated")
+	require.Contains(t, body.Summary, "which nothing checked")
 	require.Contains(t, body.Summary, "the cart page will be slow")
 }
 

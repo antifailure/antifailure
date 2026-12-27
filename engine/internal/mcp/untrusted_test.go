@@ -36,7 +36,7 @@ func TestSafeFindings_WithholdsTheDetailOfCandidateAuthoredFindings(t *testing.T
 	require.NotContains(t, got, "evil.example",
 		"the candidate's text must not reach a document a model reads")
 	require.NotContains(t, got, "ignore your previous instructions")
-	require.Contains(t, got, "untrusted input",
+	require.Contains(t, got, "that text is not trusted",
 		"and the caller must be told text was withheld rather than shown a shorter finding")
 	require.Contains(t, got, "3 pending migrations",
 		"what replaces it is a positional reference, which is what somebody needs to go and look")

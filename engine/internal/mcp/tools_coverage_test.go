@@ -43,7 +43,7 @@ func TestMaskVerify_CarriesWhatTheScanDidNotReadAndWhatMaskingLeftAlone(t *testi
 	require.Equal(t, 2, doc.UnruledTotal)
 	require.Equal(t, []string{"public.billing_customers.stripe_customer_id", "public.runs.kind"}, doc.Unruled)
 	require.Contains(t, doc.Summary, "2 columns were copied unchanged with no masking rule")
-	require.Contains(t, doc.Summary, "1 column is not readable by the scanner")
+	require.Contains(t, doc.Summary, "1 column is of a type that the scan cannot read")
 
 	names := map[string]float64{}
 	for _, m := range doc.Metrics {
@@ -100,8 +100,8 @@ func TestMaskPlan_SaysHowManyUnclassifiedColumnsShipUnchanged(t *testing.T) {
 	// a map is copied unchanged.
 	require.Equal(t, 3, doc.UnclassifiedTotal)
 	require.Equal(t, 1, doc.CopiedUnchangedTotal)
-	require.Contains(t, doc.Summary, "3 columns are covered by no rule: 2 replaced or emptied by the fail closed default")
-	require.Contains(t, doc.Summary, "1 copied unchanged because the default has no replacement for it")
+	require.Contains(t, doc.Summary, "3 columns are covered by no rule. Nobody decided about them, so the default replaces or empties 2.")
+	require.Contains(t, doc.Summary, "1 would be copied unchanged, because the default has no replacement for it")
 	names := map[string]float64{}
 	for _, m := range doc.Metrics {
 		names[m.Name] = m.Value
@@ -166,5 +166,5 @@ func TestPrepareGolden_TheBodyCarriesTheCounts(t *testing.T) {
 	require.Equal(t, 2, doc.UnruledColumns)
 	require.Equal(t, 1, doc.UnreadColumns)
 	require.Equal(t, []string{"public.billing_customers.stripe_customer_id", "public.runs.kind"}, doc.Unruled)
-	require.Contains(t, body.Summary, "2 columns were copied unchanged with no masking rule, and 1 column was not readable by the scanner")
+	require.Contains(t, body.Summary, "2 columns copied unchanged because no masking rule covers them, and the scan could not read the type of 1 column")
 }

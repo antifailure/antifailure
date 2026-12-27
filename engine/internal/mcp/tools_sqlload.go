@@ -123,23 +123,21 @@ func newRunSQLWorkloadTool(p *Project, eng *Engine, send sendSQLWorkload) *Tool 
 		Name:  "run_sql_workload",
 		Title: "Load test the database with SQL",
 		Description: "Run many clients at once against this branch's database, each sending " +
-			"whole SQL transactions. Use it for a change to an index, a lock, a " +
-			"database setting or a query. Use run_load_test to test the app over " +
-			"HTTP. It returns transactions per second, response times, deadlocks, " +
-			"serialization failures, retries and rows touched. It also returns how " +
-			"many transactions were open at once, and which statement blocked which. " +
-			"Those numbers are sampled, so they are minimums. If nothing was sampled, " +
-			"the result says so and does not report zero. The statements come from " +
-			"load.sql in antifailure.yaml, or from pg_stat_statements, which records " +
-			"queries that ran in this environment. Recorded queries have no values, " +
-			"so it generates values of the right type. Writes are refused unless " +
-			"antifailure.yaml allows them. It never touches production. Needs a " +
-			"running environment and a load.sql block. Without them it reports " +
-			"INCONCLUSIVE, which says nothing about your change. If you edited the " +
-			"code, it first rebuilds the services that changed and keeps the " +
-			"database. It runs for the " +
-			"duration you choose, so it returns a run_id at once. Poll it with " +
-			"get_rehearsal_run.",
+			"whole SQL transactions. Use it for a change to an index, a lock, a database " +
+			"setting or a query. Use run_load_test to test the app over HTTP. It returns " +
+			"transactions per second, response times, deadlocks, serialization failures, " +
+			"retries and rows touched. It also returns how many transactions were open at " +
+			"once, and which statement blocked which. Those numbers are sampled, so they " +
+			"are minimums. If nothing was sampled, the result says so and does not report " +
+			"zero. The statements come from load.sql in antifailure.yaml, or from " +
+			"pg_stat_statements, which records queries that ran in this app copy. " +
+			"Recorded queries have no values, so it generates values of the right type. " +
+			"Writes are refused unless antifailure.yaml allows them. It never touches " +
+			"production. Needs a running app copy and a load.sql block. Without them it " +
+			"reports INCONCLUSIVE, which says nothing about your change. If you edited " +
+			"the code, it first rebuilds the services that changed and keeps the " +
+			"database. It runs for the duration you choose, so it returns a run_id at " +
+			"once. Poll it with get_rehearsal_run.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -275,16 +273,16 @@ func runSQLWorkload(
 	// experiment that examined nothing has not passed.
 	if p.Manifest == nil || p.Manifest.Load == nil || p.Manifest.Load.SQL == nil {
 		return report.VerdictUnverified, &ResultBody{
-			Summary: "This project declares no load.sql block, so there is no workload to " +
-				"run and this says nothing about the database. Add one to " +
-				"antifailure.yaml: either a source of pg_stat_statements, which " +
-				"derives the mix from the traffic production really ran, or a " +
-				"declared document of named transactions.",
+			Summary: "antifailure.yaml has no load.sql block, so there is nothing to run and " +
+				"this says nothing about the database. Add one. With source: " +
+				"statement_statistics it sends the queries that pg_stat_statements " +
+				"recorded, and with source: declared it sends the named transactions in a " +
+				"file.",
 			Detail: &sqlWorkloadDoc{
 				Declared: false,
 				Notes: []string{
-					"Nothing was run. The manifest's load.sql block is what says which " +
-						"transactions a workload is made of, and this manifest has none.",
+					"Nothing was run. load.sql in antifailure.yaml says which transactions to " +
+						"send, and this project has none.",
 				},
 				ByTransaction: []sqlTransactionDoc{},
 				ByStatement:   []sqlStatementDoc{},
@@ -292,7 +290,7 @@ func runSQLWorkload(
 		}, nil
 	}
 
-	eng.Phase(ctx, runID, "running the SQL workload against the branch's database")
+	eng.Phase(ctx, runID, "sending SQL to the app copy's database")
 
 	out, err := send(ctx, req)
 	if err != nil {
@@ -302,17 +300,17 @@ func runSQLWorkload(
 		// that found nothing, which is the failure this whole server refuses.
 		return "", nil, &Fault{
 			Code: FaultSafetyUnavailable,
-			Detail: "The workload could not be run, so this says nothing about the " +
-				"database under concurrency. It runs against an environment rather " +
-				"than creating one, so the usual cause is that nothing is running for " +
-				"this branch: bring one up with start_environment. The other cause is " +
-				"a server with no connections left for the client count asked for.",
+			Detail: "The SQL load could not be run, so this says nothing about how the " +
+				"database handles many clients at once. The usual cause is that no app " +
+				"copy is running for this branch. Start one with start_environment. The " +
+				"other cause is that the database has too few connections for the number " +
+				"of clients.",
 			Retryable: true,
 			wrapped:   err,
 		}
 	}
 
-	eng.Phase(ctx, runID, "ranking what the workload showed")
+	eng.Phase(ctx, runID, "comparing the SQL load with the limits")
 
 	breaches := out.Result.Breaches(out.MeanIncrease, out.ErrorRate)
 	inert := out.Result.InertMeanIncrease(out.MeanIncrease)
@@ -397,24 +395,25 @@ func sqlWorkloadFindings(
 		findings = append(findings, report.Finding{
 			Rule: ruleSQLWorkload, Level: report.LevelFail, Count: len(breaches),
 			Where: strings.Join(where, ", "),
-			Title: fmt.Sprintf("The SQL workload crossed %s the manifest sets.",
-				plural(len(breaches), "a threshold", "thresholds")),
+			Title: fmt.Sprintf("The SQL load crossed %s that antifailure.yaml sets.",
+				plural(len(breaches), "a limit", "thresholds")),
 			Detail: strings.Join(detail, ". "),
-			Fix: "Raise the threshold in load.sql.thresholds, or fix the regression the " +
-				"transactions measured.",
+			Fix: "Fix what made the transactions slower or less reliable, or raise the limit " +
+				"in load.sql.thresholds.",
 		})
 	}
 	if inert {
 		findings = append(findings, report.Finding{
 			Rule: ruleSQLWorkload, Level: report.LevelFail, Count: 1,
 			Where: "mean_increase",
-			Title: "A threshold was in force and measured nothing.",
+			Title: "A limit was set and checked nothing.",
 			Detail: fmt.Sprintf(
-				"load.sql.thresholds sets mean_increase %.2f and no transaction in this "+
-					"run carried a baseline, so nothing was compared against it.",
+				"load.sql.thresholds sets mean_increase %.2f, and no transaction in this run "+
+					"has an earlier number to compare with. So nothing was compared with "+
+					"that limit.",
 				out.MeanIncrease),
-			Fix: "Derive the mix from pg_stat_statements, which carries the baseline, or " +
-				"remove the mean_increase threshold so it is not reported as in force.",
+			Fix: "Set load.sql.source to statement_statistics, which has the earlier numbers, " +
+				"or remove mean_increase from load.sql.thresholds.",
 		})
 	}
 	return findings
@@ -525,16 +524,16 @@ func sqlWorkloadMetrics(out sqlWorkloadOutcome, breaches []sqlload.Breach) []Met
 func sqlWorkloadEvidence(out sqlWorkloadOutcome) []Evidence {
 	evidence := []Evidence{{
 		URI: "af://sqlload/" + sqlSourceName(out.Result.Source), Kind: "command",
-		Note: "Run af load sql -o json for the full per statement measurement, " +
-			"including the rows this result truncated.",
+		Note: "Run af load sql -o json for the numbers of every statement, with the rows this " +
+			"result leaves out.",
 	}}
 	if len(out.Result.Refused) > 0 {
 		evidence = append(evidence, Evidence{
 			URI: "af://sqlload/refused", Kind: "refused_statements",
 			Note: fmt.Sprintf(
-				"%d statements were read out of the mix and not run, usually because "+
-					"they write and the manifest's load.sql does not allow a write. They "+
-					"are listed in the detail with the reason.", len(out.Result.Refused)),
+				"%d statements were left out and not run, usually because they write and "+
+					"load.sql in antifailure.yaml does not allow that. The detail lists "+
+					"them with the reason.", len(out.Result.Refused)),
 		})
 	}
 	return evidence
@@ -753,9 +752,9 @@ func describeSQLWorkload(
 		RefusedTotal:          len(res.Refused),
 		Thresholds: sqlThresholdsDoc{
 			MeanIncrease: out.MeanIncrease, ErrorRate: out.ErrorRate,
-			Note: "These come from the manifest's load.sql.thresholds and cannot be set " +
-				"from a tool call. Zero means the manifest sets none, so nothing was " +
-				"judged against it.",
+			Note: "These limits come from load.sql.thresholds in antifailure.yaml and cannot " +
+				"be set from a tool call. Zero means that no limit is set, so nothing was " +
+				"judged by it.",
 		},
 		ByTransaction: []sqlTransactionDoc{},
 		ByStatement:   []sqlStatementDoc{},
@@ -824,20 +823,20 @@ func describeSQLWorkload(
 		BackendsSeen:         res.BackendsSeen,
 	}
 	if res.BackendsSeen == nil {
-		doc.Observation.Note = "The run's own backends were never sampled, so this result " +
-			"does not say whether any two transactions were ever in flight together: " +
+		doc.Observation.Note = "The run's own database connections were never sampled, so " +
+			"this result does not say whether two transactions ever ran at the same time: " +
 			neutralize(res.ObserverNote, 200)
 	} else {
-		doc.Observation.Note = "Read from pg_stat_activity while the run was going. This is " +
-			"how many of this run's own backends the server had inside a transaction at " +
-			"one instant, which is the evidence that the clients really overlapped."
+		doc.Observation.Note = "Read from pg_stat_activity during the run. It is how many of " +
+			"this run's own connections were inside a transaction at the same moment. It " +
+			"shows that the clients really ran at the same time."
 	}
 
 	doc.Contention = describeSQLContention(res)
 	if doc.Contention.PairsTotal > len(doc.Contention.Pairs) {
 		doc.Notes = append(doc.Notes, fmt.Sprintf(
-			"%d distinct blocking pairs were seen and the %d that cost the most waiting "+
-				"are shown. Read the rest with af load sql -o json.",
+			"%d different pairs of blocking statements were seen and the %d that caused the "+
+				"most waiting are shown. Read the rest with af load sql -o json.",
 			doc.Contention.PairsTotal, len(doc.Contention.Pairs)))
 	}
 
@@ -848,14 +847,14 @@ func describeSQLWorkload(
 	}
 	if res.Unverified() {
 		doc.Notes = append(doc.Notes,
-			"This run committed no transaction, so it measured neither a throughput nor "+
-				"a latency and every threshold in it passed over nothing: "+
+			"This run finished no transaction, so it measured no speed, and no limit was "+
+				"checked: "+
 				res.UnverifiedDetail()+".")
 	}
 	if inert {
 		doc.Notes = append(doc.Notes,
-			"load.sql.thresholds sets mean_increase and no transaction carried a baseline "+
-				"to compare against, so that threshold was in force and measured nothing.")
+			"load.sql.thresholds sets mean_increase, and no transaction has an earlier number "+
+				"to compare with. So that limit was set and checked nothing.")
 	}
 	return doc
 }
@@ -876,7 +875,7 @@ func sqlWorkloadSummary(
 			res.Transactions, res.Duration.Round(time.Millisecond), res.TPS,
 			res.TransactionsFailed, res.Retries,
 			res.Overall.P95Ms, res.Overall.P99Ms, res.Statements, res.Rows)
-		fmt.Fprintf(&b, "The mix came from %s. ", sqlSourceName(res.Source))
+		fmt.Fprintf(&b, "The transactions came from %s. ", sqlSourceName(res.Source))
 	}
 
 	if res.Deadlocks > 0 || res.SerializationFailures > 0 {
@@ -887,41 +886,40 @@ func sqlWorkloadSummary(
 	// that overlapped nothing and a result nobody watched both read as a
 	// concurrent run from the numbers above.
 	if res.BackendsSeen == nil {
-		b.WriteString("The run's own backends were never sampled, so nothing here says " +
-			"the clients really overlapped. ")
+		b.WriteString("The run's own database connections were never sampled, so nothing here " +
+			"says that the clients really ran at the same time. ")
 	} else {
 		fmt.Fprintf(&b,
-			"%d clients held %d separate sessions and the server had %d of them inside a "+
-				"transaction at once. ",
+			"%d clients had %d separate connections, and at most %d of them were inside a "+
+				"transaction at the same time in the samples. ",
 			res.Clients, *res.BackendsSeen, derefInt(res.PeakOpenTransactions))
 	}
 	if res.ClientsStopped > 0 {
 		fmt.Fprintf(&b,
-			"%d of %d clients stopped before the run ended, so the rate above is at a "+
-				"concurrency nobody chose. ", res.ClientsStopped, res.Clients)
+			"%d of %d clients stopped before the run ended, so the rate above is for fewer "+
+				"clients than you asked for. ", res.ClientsStopped, res.Clients)
 	}
 	if len(res.Refused) > 0 {
 		fmt.Fprintf(&b,
-			"%d %s read out of the mix and not run, so less was exercised than these "+
-				"numbers suggest. ",
+			"%d %s left out and not run, so less was tested than these numbers suggest. ",
 			len(res.Refused), plural(len(res.Refused), "statement was", "statements were"))
 	}
 
 	switch {
 	case native == report.VerdictUnverified && inert:
-		b.WriteString("A threshold was in force and evaluated nothing, so this is not a pass. ")
+		b.WriteString("A limit was set and checked nothing, so this is not a pass. ")
 	case native == report.VerdictUnverified:
-		b.WriteString("Nothing was measured against a threshold, so this is not a pass. ")
+		b.WriteString("Nothing was compared with a limit, so this is not a pass. ")
 	case len(breaches) > 0:
 		fmt.Fprintf(&b, "%d %s in load.sql.thresholds %s crossed. ",
-			len(breaches), plural(len(breaches), "threshold", "thresholds"),
+			len(breaches), plural(len(breaches), "limit", "limits"),
 			plural(len(breaches), "was", "were"))
 	default:
-		b.WriteString("No threshold in load.sql.thresholds was crossed. ")
+		b.WriteString("No limit in load.sql.thresholds was crossed. ")
 	}
 
 	if hypothesis != "" {
-		fmt.Fprintf(&b, "Your stated hypothesis, unevaluated: %q.", neutralize(hypothesis, 500))
+		fmt.Fprintf(&b, "What you said you expected, which nothing checked: %q.", neutralize(hypothesis, 500))
 	}
 	return strings.TrimSpace(b.String())
 }
@@ -977,7 +975,7 @@ func (f *orchestratorFactory) sendSQLWorkload(
 	// the same way, and so does engine/internal/workload.
 	if res == nil {
 		if err == nil {
-			err = fmt.Errorf("the workload returned neither a result nor an error")
+			err = fmt.Errorf("the SQL load returned neither a result nor an error")
 		}
 		return sqlWorkloadOutcome{}, err
 	}

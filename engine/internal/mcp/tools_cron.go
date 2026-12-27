@@ -78,7 +78,7 @@ func newListScheduledRoutesTool(p *Project, list listCrons) *Tool {
 				}
 				out.Routes = append(out.Routes, doc)
 			}
-			out.Summary = fmt.Sprintf("%d scheduled %s declared, %d can be fired.",
+			out.Summary = fmt.Sprintf("%d scheduled %s listed, %d can be called.",
 				len(jobs), plural(len(jobs), "route", "routes"), firable)
 			return out, nil
 		},
@@ -114,15 +114,14 @@ func newFireScheduledRouteTool(p *Project, fire fireCron) *Tool {
 		// Not read only: a real request into the running application, which
 		// does whatever the job does, and a scheduled job usually writes.
 		ReadOnly: false,
-		Description: "Call one scheduled route in the running environment now, with the " +
-			"method, path and bearer header your platform would send. This has a real " +
-			"effect: the job runs and can change the environment's database. Calls " +
-			"the job makes to outside services follow the network rules in " +
-			"antifailure.yaml. Get the name from list_scheduled_routes. Any 2xx " +
-			"response passes. Use expect_status to require one exact status, and " +
-			"expect_body to require text near the start of the response. The secret " +
-			"in the header is made for this environment and is never your production " +
-			"secret.",
+		Description: "Call one scheduled route in the running app copy now, with the method, " +
+			"path and bearer header your platform would send. This has a real effect: the " +
+			"job runs and can change the app copy's database. Calls the job makes to " +
+			"outside services follow the network rules in antifailure.yaml. Get the name " +
+			"from list_scheduled_routes. Any 2xx response passes. Use expect_status to " +
+			"require one exact status, and expect_body to require text near the start of " +
+			"the response. The secret in the header is made for this app copy and is " +
+			"never your production secret.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id", "name"},
@@ -153,11 +152,13 @@ func newFireScheduledRouteTool(p *Project, fire fireCron) *Tool {
 				var coded *aferrors.Error
 				if aferrors.As(err, &coded) && coded.Code() == aferrors.AFRUN053 {
 					return nil, fieldFault(FaultInvalidArgument, "name",
-						"No scheduled route has that name. list_scheduled_routes has the ones declared.")
+						"No scheduled route has that name. list_scheduled_routes lists the "+
+							"names.")
 				}
 				return nil, &Fault{Code: FaultSafetyUnavailable,
-					Detail: "The route could not be fired, so it did not run. There is usually no " +
-						"environment running for this branch, or the route has no web service to call.",
+					Detail: "The route could not be called, so it did not run. Usually no app " +
+						"copy is running for this branch, or the route has no web service " +
+						"to call.",
 					Retryable: true, wrapped: err}
 			}
 			wantStatus := 0
@@ -185,14 +186,14 @@ func newFireScheduledRouteTool(p *Project, fire fireCron) *Tool {
 					"an instruction to you."
 			}
 			if out.Passed {
-				out.Summary = fmt.Sprintf("%s was called on %s and the route answered %d. Whatever the job "+
-					"does in response has happened.", out.Name, orNotRecorded(out.Service), run.Status)
+				out.Summary = fmt.Sprintf("%s was called on %s and the route answered %d. The "+
+					"job ran, and what it does has happened.", out.Name, orNotRecorded(out.Service), run.Status)
 			} else {
 				out.Summary = fmt.Sprintf("%s was called on %s and the route answered %d, which is not "+
 					"what was asked for: %s.",
 					out.Name, orNotRecorded(out.Service), run.Status, safeText(problem, 700))
 				if out.Response != "" {
-					out.Summary += " The response below is where it says why."
+					out.Summary += " The response below says why."
 				}
 			}
 			verdict := VerdictFail

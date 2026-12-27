@@ -353,6 +353,45 @@ func TestFindTools_AnswersPlainQuestions(t *testing.T) {
 	}
 }
 
+// The texts call things by plain names. An agent that knows the names the settings
+// and the tools use still has to find the same tool with them.
+func TestFindTools_TheNamesInTheSettingsStillFindTheSameTool(t *testing.T) {
+	t.Parallel()
+	for question, want := range map[string]string{
+		"golden":               "inspect_goldens",
+		"refresh the golden":   "prepare_golden",
+		"old goldens":          "remove_old_goldens",
+		"masked copy":          "inspect_goldens",
+		"masking":              "apply_data_masking",
+		"sanitized data":       "apply_data_masking",
+		"workflow":             "run_browser_workflows",
+		"egress":               "inspect_egress_firewall",
+		"oracle":               "explain_effective_configuration",
+		"fidelity":             "assess_environment_fidelity",
+		"manifest":             "explain_effective_configuration",
+		"environment":          "assess_environment_fidelity",
+		"start an environment": "start_environment",
+		"extend environment":   "extend_environment_lifetime",
+		"invariant":            "check_data_invariants",
+		"persona":              "explore_for_friction",
+		"rehearse":             "rehearse_migration_safety",
+		"fault":                "inject_declared_faults",
+		"task":                 "run_browser_workflows",
+		"data rule":            "check_data_invariants",
+		"app copy":             "start_environment",
+		"safe database copy":   "inspect_goldens",
+		"outside calls":        "inspect_egress_firewall",
+		"compare two versions": "compare_with_previous_release",
+		"expired environments": "remove_expired_environments",
+	} {
+		s := connect(t, "tester", Config{WorkDir: repoAt(t, shopManifest)})
+		doc, _ := s.call("find_tools", map[string]any{"question": question})
+		opened := doc["opened"].([]any)
+		require.NotEmpty(t, opened, question)
+		require.Equal(t, want, opened[0].(map[string]any)["name"], question)
+	}
+}
+
 func TestToolWords_NameToolsThatExist(t *testing.T) {
 	t.Parallel()
 	s := connect(t, "tester", Config{WorkDir: repoAt(t, shopManifest), AllTools: true})

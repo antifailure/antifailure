@@ -117,7 +117,7 @@ func TestMigrationMetrics_LocksNothingCouldSeeAreNotReportedAsNone(t *testing.T)
 	require.False(t, metricNamed(t, metrics, "lint_findings").NotObserved)
 
 	summary := migrationSummary(full, m, nil, report.VerdictPass, 0, nil, "")
-	require.Contains(t, summary, "No lock was observed, which is not the same as none being taken")
+	require.Contains(t, summary, "No lock was seen. That does not mean that there was none")
 	require.Contains(t, safeMigration(m).Notes[0], "were not observed",
 		"the reason reaches the caller in the detail's notes")
 
@@ -252,5 +252,5 @@ func TestMigrationMetrics_ALockTooShortToTimeIsNotZeroMilliseconds(t *testing.T)
 	require.False(t, metricNamed(t, metrics, "tables_locked").NotObserved)
 	require.InDelta(t, 1.0, metricNamed(t, metrics, "tables_locked").Value, 0)
 	summary := migrationSummary(full, m, findings, report.VerdictPass, 0, nil, "")
-	require.Contains(t, summary, "1 table was locked, too briefly to time.")
+	require.Contains(t, summary, "1 table was locked, for too short a time to measure.")
 }

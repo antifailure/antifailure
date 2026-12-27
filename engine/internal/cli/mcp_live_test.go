@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -97,6 +98,27 @@ type agentAnswer struct {
 		Decisions int `json:"decisions_read"`
 	}
 	Error *struct{ Code, Detail string }
+
+	raw string
+}
+
+// An answer has only the parts it can speak for. A run that was refused names no copy,
+// so a part that is missing stops the test with the whole answer, which has the reason.
+func part[T any](t require.TestingT, got agentAnswer, name string, p *T) T {
+	if p == nil {
+		require.FailNow(t, "the answer has no "+name, got.raw)
+	}
+	return *p
+}
+
+func (got agentAnswer) copied(t require.TestingT) agentCopy { return part(t, got, "copy", got.Copy) }
+
+func (got agentAnswer) decisions(t require.TestingT) int {
+	return part(t, got, "containment", got.Containment).Decisions
+}
+
+func (got agentAnswer) detail(t require.TestingT) string {
+	return part(t, got, "error", got.Error).Detail
 }
 
 func startAgent(s *shop, af string) *agent {
@@ -179,6 +201,7 @@ func (a *agent) ask(tool string, args map[string]any) agentAnswer {
 	require.NoError(a.t, json.Unmarshal(raw, &body), string(raw))
 	var got agentAnswer
 	require.NoError(a.t, json.Unmarshal(body.StructuredContent, &got), string(raw))
+	got.raw = string(body.StructuredContent)
 	if got.Error == nil && got.Verdict == "" && got.Copy == nil && got.RunID == "" {
 		a.t.Logf("%s answered %s", tool, raw)
 	}
@@ -240,6 +263,35 @@ func (s *shop) lasting() map[string]string {
 	return out
 }
 
+type stopped struct{ said string }
+
+func (s *stopped) Errorf(format string, args ...any) { s.said += fmt.Sprintf(format, args...) }
+func (s *stopped) FailNow()                          { runtime.Goexit() }
+
+// The second of two tools was refused because the first held the branch. Its answer has
+// no copy, and the test died of a nil pointer before it could say so.
+func TestAgentAnswer_AMissingPartStopsWithTheReason(t *testing.T) {
+	const refused = `{"status":"failed","verdict":"INCONCLUSIVE","error":{"code":"BRANCH_LOCKED","detail":"AF-RUN-003"}}`
+	for name, read := range map[string]func(require.TestingT, agentAnswer){
+		"copy":        func(t require.TestingT, got agentAnswer) { got.copied(t) },
+		"containment": func(t require.TestingT, got agentAnswer) { got.decisions(t) },
+		"error":       func(t require.TestingT, got agentAnswer) { got.Error = nil; got.detail(t) },
+	} {
+		got := agentAnswer{raw: refused}
+		require.NoError(t, json.Unmarshal([]byte(refused), &got))
+		s, done, panicked := &stopped{}, make(chan struct{}), any(nil)
+		go func() {
+			defer close(done)
+			defer func() { panicked = recover() }()
+			read(s, got)
+		}()
+		<-done
+		require.Nil(t, panicked, name)
+		require.Contains(t, s.said, "the answer has no "+name)
+		require.Contains(t, s.said, "BRANCH_LOCKED", "the reason")
+	}
+}
+
 // The agent edits the code and asks a specialist again. Only check_change used to bring
 // the copy up to date, so every other tool gave a verdict about the code before the edit.
 func TestLive_EveryToolTestsTheCodeAsItIsNow(t *testing.T) {
@@ -293,43 +345,43 @@ func TestLive_EveryToolTestsTheCodeAsItIsNow(t *testing.T) {
 		// A tool that only reads says it and changes nothing.
 		was := s.containers()
 		seen := a.ask("describe_environment", nil)
-		require.Equal(t, "older", seen.Copy.Code, "%+v", seen)
+		require.Equal(t, "older", seen.copied(t).Code, "%+v", seen)
 		require.Contains(t, seen.Summary, "api changed")
 		require.Equal(t, was, s.containers())
 
 		got := a.run(one.tool, one.args)
 		require.Equal(t, "finished", got.Status, one.tool)
-		require.Equal(t, []string{"api"}, got.Copy.Rebuilt, one.tool)
-		require.Equal(t, "current", got.Copy.Code, one.tool)
+		require.Equal(t, []string{"api"}, got.copied(t).Rebuilt, one.tool)
+		require.Equal(t, "current", got.copied(t).Code, one.tool)
 		require.Contains(t, s.page("/index.html"), words, one.tool)
 		require.Equal(t, lasting, s.lasting(), "the database and the sidecar stay: "+one.tool)
 	}
-	require.Equal(t, "current", a.ask("describe_environment", nil).Copy.Code)
+	require.Equal(t, "current", a.ask("describe_environment", nil).copied(t).Code)
 
 	// The two that answer at once.
 	edit()
 	got := a.ask("check_data_invariants", nil)
-	require.Equal(t, []string{"api"}, got.Copy.Rebuilt)
+	require.Equal(t, []string{"api"}, got.copied(t).Rebuilt)
 	require.Equal(t, "INCONCLUSIVE", got.Verdict, "the new code has written nothing: "+got.Summary)
 	got = a.ask("check_data_invariants", nil)
 	require.Equal(t, "PASS", got.Verdict, got.Summary)
 
 	require.Contains(t, s.page("/cgi-bin/call"), "called")
 	before := a.ask("inspect_egress_firewall", nil)
-	require.Empty(t, before.Copy.Rebuilt)
-	require.NotZero(t, before.Containment.Decisions, before.Summary)
+	require.Empty(t, before.copied(t).Rebuilt)
+	require.NotZero(t, before.decisions(t), before.Summary)
 	// A call in the two seconds before the update still counts, for clocks that differ.
 	time.Sleep(3 * time.Second)
 	edit()
 	got = a.ask("inspect_egress_firewall", nil)
-	require.Equal(t, []string{"api"}, got.Copy.Rebuilt)
+	require.Equal(t, []string{"api"}, got.copied(t).Rebuilt)
 	require.Equal(t, "INCONCLUSIVE", got.Verdict, got.Summary)
 	require.Contains(t, got.Summary, "has not been used yet")
 	require.Contains(t, s.page("/cgi-bin/call"), "called")
 	got = a.ask("inspect_egress_firewall", nil)
 	require.NotContains(t, got.Summary, "has not been used yet")
-	require.NotZero(t, got.Containment.Decisions, got.Summary)
-	require.LessOrEqual(t, got.Containment.Decisions, before.Containment.Decisions, "calls of the old code are left out")
+	require.NotZero(t, got.decisions(t), got.Summary)
+	require.LessOrEqual(t, got.decisions(t), before.decisions(t), "calls of the old code are left out")
 	require.Equal(t, lasting, s.lasting())
 
 	// The verdict itself is about the edit: a page that no longer says it is open fails.
@@ -347,7 +399,7 @@ func TestLive_EveryToolTestsTheCodeAsItIsNow(t *testing.T) {
 	took := time.Since(start)
 	t.Logf("nothing changed: check_data_invariants took %s", took)
 	require.Equal(t, "PASS", got.Verdict)
-	require.Empty(t, got.Copy.Rebuilt)
+	require.Empty(t, got.copied(t).Rebuilt)
 	require.Equal(t, was, s.containers())
 	require.Less(t, took, 3*time.Second)
 
@@ -356,13 +408,23 @@ func TestLive_EveryToolTestsTheCodeAsItIsNow(t *testing.T) {
 	first := a.ask("run_browser_workflows", nil)
 	second := a.ask("run_load_test", nil)
 	one, two := a.wait(first.RunID), a.wait(second.RunID)
+	// A tool waits 15 seconds for the branch. On a slow machine the rebuild takes longer,
+	// and the tool that waited is refused and says to ask again.
+	again := func(tool string, got agentAnswer) agentAnswer {
+		if got.Error == nil || got.Error.Code != "BRANCH_LOCKED" {
+			return got
+		}
+		require.Equal(t, "INCONCLUSIVE", got.Verdict, got.raw)
+		return a.run(tool, nil)
+	}
+	one, two = again("run_browser_workflows", one), again("run_load_test", two)
 	require.Contains(t, s.page("/index.html"), words)
 	for _, r := range []agentAnswer{one, two} {
 		if r.Verdict == "PASS" {
-			require.Equal(t, "current", r.Copy.Code)
+			require.Equal(t, "current", r.copied(t).Code)
 		}
 	}
-	require.Equal(t, 1, len(one.Copy.Rebuilt)+len(two.Copy.Rebuilt), "it is rebuilt once")
+	require.Equal(t, 1, len(one.copied(t).Rebuilt)+len(two.copied(t).Rebuilt), "it is rebuilt once")
 
 	// An edit while a tool runs.
 	during := a.ask("run_load_test", map[string]any{"duration_seconds": 15})
@@ -370,7 +432,7 @@ func TestLive_EveryToolTestsTheCodeAsItIsNow(t *testing.T) {
 	edit()
 	got = a.wait(during.RunID)
 	require.Equal(t, "INCONCLUSIVE", got.Verdict, got.Summary)
-	require.Equal(t, "older", got.Copy.Code)
+	require.Equal(t, "older", got.copied(t).Code)
 	require.Contains(t, got.Summary, "was edited while this ran")
 
 	// A build that fails tests nothing, and the old copy keeps running.
@@ -380,7 +442,7 @@ func TestLive_EveryToolTestsTheCodeAsItIsNow(t *testing.T) {
 	got = a.run("run_browser_workflows", nil)
 	require.Equal(t, "failed", got.Status)
 	require.Equal(t, "INCONCLUSIVE", got.Verdict)
-	require.Contains(t, got.Error.Detail, "nothing was tested")
+	require.Contains(t, got.detail(t), "nothing was tested")
 	require.Equal(t, was, s.containers())
 
 	// So does code that builds and does not start, and the next edit mends it.
@@ -396,5 +458,5 @@ func TestLive_EveryToolTestsTheCodeAsItIsNow(t *testing.T) {
 	s.write("antifailure.yaml", manifest+agentAdds+"# changed\n")
 	got = a.run("run_browser_workflows", nil)
 	require.Equal(t, "failed", got.Status)
-	require.Contains(t, got.Error.Detail, "Restart the server")
+	require.Contains(t, got.detail(t), "Restart the server")
 }

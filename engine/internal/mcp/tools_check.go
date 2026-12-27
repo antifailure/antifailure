@@ -92,15 +92,15 @@ func newCheckChangeTool(p *Project, eng *Engine, check checkChange) *Tool {
 		Name: "check_change", Title: "Check my change",
 		// It starts a copy of the application and leaves it up.
 		ReadOnly: false,
-		Description: "Check the change on this branch before it merges. This is the tool to use " +
-			"after you edit code. It reads the diff and runs every check the change calls for: " +
-			"the project's own tests, the migrations against a masked copy of production data, " +
-			"the application in a real browser, the data rules, and the security checks, such as " +
-			"whether one customer can see another customer's data. It is " +
-			"the same check as af test. It returns a run_id at once and takes minutes. Poll " +
-			"get_rehearsal_run with it. The finished run says whether the change may merge, " +
-			"what is wrong, where, and what to do next. It starts a copy of the application if " +
-			"none is running and leaves it running.",
+		Description: "Check the change on this branch before it merges. This is the tool to " +
+			"use after you edit code. It reads the diff and runs every check the change " +
+			"calls for: the project's own tests, the migrations on a copy of your data, " +
+			"the app in a real browser, the data rules, and the security checks, such as " +
+			"whether one customer can see another customer's data. It is the same check " +
+			"as af test. It returns a run_id at once and takes minutes. Poll " +
+			"get_rehearsal_run with it. The finished run says whether the change may " +
+			"merge, what is wrong, where, and what to do next. It starts a temporary copy " +
+			"of your app, called an app copy, if none is running, and leaves it running.",
 		Input: &Schema{Type: "object", Properties: map[string]*Schema{
 			"project_id":      projectIDSchema(),
 			"idempotency_key": idempotencyKeySchema(),
@@ -202,7 +202,7 @@ func describeChange(run report.Run, stopped error) (string, *ResultBody) {
 		// does not say yes.
 		said.MayMerge = report.MayMergeUnknown
 		said.Says = "Could not tell if this is ready to merge"
-		said.Because = "A workflow passed only sometimes. This is not a pass."
+		said.Because = "A task passed only sometimes. This is not a pass."
 	}
 
 	findings := changeFindings(run)
@@ -309,7 +309,8 @@ func nextAfterCheck(a changeAnswer, findings FindingPage) []string {
 		next = append(next, "Some checks have no answer. Read not_checked too.")
 	}
 	if a.CopyLeftRunning {
-		next = append(next, "A copy of the application is still running. Call find_tools with teardown_environment to remove it, or let the person run 'af down'.")
+		next = append(next, "An app copy is still running. Call find_tools with "+
+			"teardown_environment to remove it, or let the person run 'af down'.")
 	}
 	return next
 }
@@ -319,11 +320,11 @@ func nextAfterCheck(a changeAnswer, findings FindingPage) []string {
 func changeFindings(run report.Run) FindingPage {
 	var in []report.Finding
 	for _, w := range run.Workflows {
-		level, says := report.LevelFail, "This workflow failed."
+		level, says := report.LevelFail, "This task failed."
 		switch w.Verdict {
 		case report.VerdictFail:
 		case report.VerdictFlaky:
-			level, says = report.LevelWarn, "This workflow passed only sometimes."
+			level, says = report.LevelWarn, "This task passed only sometimes."
 		default:
 			continue
 		}

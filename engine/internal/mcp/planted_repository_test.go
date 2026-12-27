@@ -27,7 +27,7 @@ func TestServe_APlantedRepositoryNeitherRunsNorAnswers(t *testing.T) {
 			call("3", "plan_checks_for_change", `,"base":"HEAD^"`) + call("4", "describe_environment", "") +
 			call("5", "read_security_findings", "")),
 	}))
-	require.Contains(t, out.String(), "that branch's environment", out.String())
+	require.Contains(t, out.String(), "that branch's app copy", out.String())
 	require.Contains(t, out.String(), "app/config", "the change of the clone, which the planted one does not have: %s", out.String())
 	r.NothingRan()
 

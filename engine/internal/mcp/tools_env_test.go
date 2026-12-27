@@ -144,7 +144,7 @@ func TestInspectEnvironments_ReportsAnEnvironmentWithNoRouteOut(t *testing.T) {
 
 	out := mustInvoke(t, tool, `{"project_id":"test-project"}`).(environmentsResult)
 
-	require.Contains(t, out.Summary, "no route out")
+	require.Contains(t, out.Summary, "can reach nothing outside")
 	require.False(t, out.Branch.Proxied)
 }
 

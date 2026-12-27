@@ -219,9 +219,8 @@ func boundFindings(in []report.Finding) FindingPage {
 	if len(items) > maxFindings {
 		page.Truncated = true
 		page.Note = fmt.Sprintf(
-			"%d findings were produced and the %d most serious are shown. "+
-				"They are ordered worst first, so everything withheld is at or below "+
-				"the level of the last one here.", len(items), maxFindings)
+			"%d findings were produced and the %d most serious are shown. They are ordered "+
+				"worst first, so the ones left out are not worse than the last one here.", len(items), maxFindings)
 		items = items[:maxFindings]
 	}
 	page.Items, page.Shown = items, len(items)

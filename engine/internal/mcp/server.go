@@ -373,15 +373,19 @@ func (s *Server) instructions() string {
 	if s.missing != nil {
 		where = "This server has no project yet. " + noProjectFault(s.missing).document().Detail
 	}
-	return "Antifailure checks a change against a masked copy of production before it merges.\n\n" +
-		where + " project_id is optional. If you pass another project's name, the call is refused.\n\n" +
-		"After you edit code, call check_change. It returns a run_id. Poll get_rehearsal_run with it. " +
-		"The finished run says whether the change may merge, what is wrong and what to do next. " +
-		"INCONCLUSIVE means there is no answer, and NOT CHECKED means that nothing looked. Neither is ever a pass.\n\n" +
-		"Your tool list is short on purpose. Call find_tools with a plain question to open a " +
-		"specialist tool, for example to read captured email, send load or prepare the masked copy.\n\n" +
-		"No tool here can turn off masking, open the network rules, lower a pass mark or reach the " +
-		"production database. The project's own antifailure.yaml decides those."
+	return "Antifailure tests a change on an app copy before you merge it. An app copy is a " +
+		"temporary copy of your app, with a copy of your database in which personal " +
+		"details are replaced.\n\n" +
+		where + " project_id is optional. If you pass another project's name, the call is " +
+		"refused.\n\nAfter you edit code, call check_change. It returns a run_id. Poll " +
+		"get_rehearsal_run with it. The finished run says whether the change may " +
+		"merge, what is wrong and what to do next. INCONCLUSIVE means there is no " +
+		"answer, and NOT CHECKED means that nothing looked. Neither is ever a " +
+		"pass.\n\nYour tool list is short on purpose. Call find_tools with a plain " +
+		"question to open a specialist tool, for example to read captured email, send " +
+		"load or make a new safe database copy.\n\nNo tool here can turn off replacing " +
+		"personal details, open the network rules, lower a pass mark or choose " +
+		"another database. The project's own antifailure.yaml decides those."
 }
 
 // projectNote ends every description with the project it serves.

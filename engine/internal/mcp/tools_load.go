@@ -107,20 +107,19 @@ func newRunLoadTestTool(p *Project, eng *Engine, send sendLoad) *Tool {
 	return &Tool{
 		Name:  "run_load_test",
 		Title: "Load test your app",
-		Description: "Send production-like traffic to this branch's environment and report " +
+		Description: "Send production-like traffic to this branch's app copy and report " +
 			"response times, error rate and which routes crossed the limits in " +
-			"antifailure.yaml. Use it to learn whether your change makes the app slow " +
-			"or unreliable under load. For a change to an index or a query, " +
-			"run_sql_workload is more direct. A route is sent only if " +
-			"antifailure.yaml lists it as safe. The rest are refused and listed in " +
-			"the result, so a route that charges a card is not called by accident. " +
-			"Nothing is sent to production. Needs a running environment, so call " +
-			"start_environment first. Without one it reports INCONCLUSIVE, which says " +
-			"nothing about your change. The compare profile says whether your change " +
-			"made a route slower than on the base branch. If you edited the code, it " +
-			"first rebuilds the services that changed and keeps the database. It " +
-			"runs for the duration you choose, so it " +
-			"returns a run_id at once. Poll it with get_rehearsal_run.",
+			"antifailure.yaml. Use it to learn whether your change makes the app slow or " +
+			"unreliable under load. For a change to an index or a query, run_sql_workload " +
+			"is more direct. A route is sent only if antifailure.yaml lists it as safe. " +
+			"The rest are refused and listed in the result, so a route that charges a " +
+			"card is not called by accident. Nothing is sent to production. Needs a " +
+			"running app copy, so call start_environment first. Without one it reports " +
+			"INCONCLUSIVE, which says nothing about your change. The compare profile says " +
+			"whether your change made a route slower than on the base branch. If you " +
+			"edited the code, it first rebuilds the services that changed and keeps the " +
+			"database. It runs for the duration you choose, so it returns a run_id at " +
+			"once. Poll it with get_rehearsal_run.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -133,14 +132,15 @@ func newRunLoadTestTool(p *Project, eng *Engine, send sendLoad) *Tool {
 					// argument budget on a value that was never going to match.
 					Type: "string", MinLength: 1, MaxLength: 16,
 					Enum: []string{profileSmoke, profileMix, profileScenarios, profileCompare},
-					Description: "Which traffic to send. Default \"smoke\": a 10 second burst at a tenth of " +
-						"production's rate, to check that the app answers. \"mix\": the full mix of " +
-						"routes at production's rate, for real response times. It takes a minute " +
-						"by default. \"scenarios\": the ordered requests declared in " +
-						"antifailure.yaml. Only this one checks the responses. \"compare\": the mix, sent " +
-						"to this branch and to its base branch in turns. It starts what is not " +
-						"running, and deletes the base environment again. Allow several minutes. It " +
-						"needs load.comparison in antifailure.yaml.",
+					Description: "Which traffic to send. Default \"smoke\": a 10 second burst " +
+						"with few requests, to check that the app answers. " +
+						"\"mix\": the full mix of routes at the rate that scale sets, for real " +
+						"response times. It takes a minute by default. \"scenarios\": the " +
+						"ordered requests declared in antifailure.yaml. Only this one " +
+						"checks the responses. \"compare\": the mix, sent to this branch " +
+						"and to its base branch in turns. It starts what is not running, " +
+						"and deletes the base branch's app copy again. Allow several " +
+						"minutes. It needs load.comparison in antifailure.yaml.",
 				},
 				"duration_seconds": {
 					Type: "integer", HasMin: true, Minimum: 1, HasMax: true, Maximum: maxLoadSeconds,
@@ -151,9 +151,10 @@ func newRunLoadTestTool(p *Project, eng *Engine, send sendLoad) *Tool {
 				"scale": {
 					Type: "number", HasMin: true, Minimum: 0.01, HasMax: true, Maximum: maxLoadScale,
 					Description: "Optional. Multiplier on production's request rate, for smoke, mix and compare. " +
-						"1.0 is production's rate, and more than 1.0 is an overload. Without it, " +
-						"load.scale in antifailure.yaml decides, or else 0.1 for smoke and 1.0 " +
-						"for mix.",
+						"1.0 is production's rate, and more than 1.0 is an overload. If " +
+						"antifailure.yaml names no traffic data, 1.0 is 5 requests a second. Without " +
+						"scale, load.scale in antifailure.yaml decides. It is 0.05 unless somebody " +
+						"set it, so set scale here to see many visitors.",
 				},
 				"scenarios": {
 					Type: "array", MaxItems: maxNamedScenarios,
@@ -311,7 +312,7 @@ func runLoadTest(
 	if eng.Cancelled(ctx, runID) {
 		return "", nil, faultf(FaultRunNotCancellable, "This run was cancelled before it started.")
 	}
-	eng.Phase(ctx, runID, "sending "+req.Profile+" traffic at the environment")
+	eng.Phase(ctx, runID, "sending "+req.Profile+" traffic to the app copy")
 
 	out, err := send(ctx, req)
 	if err != nil {
@@ -324,10 +325,9 @@ func runLoadTest(
 		// nothing, which is the failure this whole server refuses.
 		return "", nil, &Fault{
 			Code: FaultSafetyUnavailable,
-			Detail: "The traffic could not be sent, so this says nothing about how the " +
-				"branch performs. Load is sent at an environment rather than creating " +
-				"one, so the usual cause is that nothing is running for this branch: " +
-				"bring one up with start_environment.",
+			Detail: "The traffic could not be sent, so this says nothing about how the branch " +
+				"performs. The usual cause is that no app copy is running for this " +
+				"branch. Start one with start_environment.",
 			Retryable: true,
 			wrapped:   err,
 		}
@@ -338,7 +338,7 @@ func runLoadTest(
 		return native, body, nil
 	}
 
-	eng.Phase(ctx, runID, "ranking what the traffic showed")
+	eng.Phase(ctx, runID, "comparing the traffic with the limits")
 
 	findings := loadFindings(out, p.Gate)
 	body := &ResultBody{
@@ -386,11 +386,11 @@ func loadFindings(out loadOutcome, p report.Policy) []report.Finding {
 	return []report.Finding{{
 		Rule: ruleLoadRegression, Level: p.LoadRegression, Count: len(breaches),
 		Where: strings.Join(where, ", "),
-		Title: fmt.Sprintf("Load crossed %s the manifest sets.",
-			plural(len(breaches), "a threshold", "thresholds")),
-		Detail: fmt.Sprintf("%d requests at %.0f a second, p95 %.0fms, %.1f%% failed.",
+		Title: fmt.Sprintf("Load crossed %s that antifailure.yaml sets.",
+			plural(len(breaches), "a limit", "thresholds")),
+		Detail: fmt.Sprintf("%d requests at %.2f a second, p95 %.0fms, %.1f%% failed.",
 			out.Mix.Sent, out.Mix.Rate, out.Mix.Overall.P95Ms, out.Mix.ErrorRate*100),
-		Fix: "Raise the threshold in load.thresholds, or fix the regression.",
+		Fix: "Fix what made it slower or less reliable, or raise the limit in load.thresholds.",
 	}}
 }
 
@@ -449,6 +449,10 @@ func loadVerdict(req loadRequest, out loadOutcome, findings []report.Finding) st
 	switch {
 	case fail > 0:
 		return report.VerdictFail
+	case req.Profile == profileMix && out.Mix.Source == "default":
+		// Only the start page was opened, because no page is listed. A smoke
+		// promises no more than an answer, and a mix is asked about load.
+		return report.VerdictUnverified
 	case warn > 0:
 		return report.VerdictWarn
 	default:
@@ -513,15 +517,15 @@ func loadEvidence(req loadRequest, out loadOutcome) []Evidence {
 	}
 	evidence := []Evidence{{
 		URI: "af://load/" + req.Profile, Kind: "command",
-		Note: "Run " + command + " for the full per route measurement, including the " +
-			"routes this result truncated.",
+		Note: "Run " + command + " for the numbers of every route, with the routes this " +
+			"result leaves out.",
 	}}
 	if len(out.Refused) > 0 {
 		evidence = append(evidence, Evidence{
 			URI: "af://load/refused", Kind: "safe_routes",
 			Note: fmt.Sprintf(
-				"%d routes were not sent because nothing in the manifest's "+
-					"load.safe_routes names them safe. They are listed in the detail.",
+				"%d routes were not sent, because load.safe_routes in antifailure.yaml does "+
+					"not list them. The detail names them.",
 				len(out.Refused)),
 		})
 	}
@@ -620,9 +624,9 @@ func describeLoad(req loadRequest, out loadOutcome) *loadDoc {
 		RefusedTotal: len(out.Refused),
 		Thresholds: loadThresholds{
 			P95Increase: out.P95Increase, ErrorRate: out.ErrorRate,
-			Note: "These come from the manifest's load.thresholds and cannot be set " +
-				"from a tool call. Zero means the manifest sets none, so nothing was " +
-				"judged against it.",
+			Note: "These limits come from load.thresholds in antifailure.yaml and cannot be " +
+				"set from a tool call. Zero means that no limit is set, so nothing was " +
+				"judged by it.",
 		},
 	}
 	if req.Duration > 0 {
@@ -643,8 +647,8 @@ func describeLoad(req loadRequest, out loadOutcome) *loadDoc {
 			routes = routes[:maxRoutesReported]
 			doc.Truncated = true
 			doc.Notes = append(doc.Notes, fmt.Sprintf(
-				"%d routes were exercised and the first %d are shown. Read the rest "+
-					"with af load run -o json.", doc.RoutesTotal, maxRoutesReported))
+				"%d routes got requests and the first %d are shown. Read the rest with af "+
+					"load run -o json.", doc.RoutesTotal, maxRoutesReported))
 		}
 		for _, r := range routes {
 			l := latency(r.Latency)
@@ -656,13 +660,13 @@ func describeLoad(req loadRequest, out loadOutcome) *loadDoc {
 		}
 		if out.Mix.InertP95(out.P95Increase) {
 			doc.Notes = append(doc.Notes,
-				"load.thresholds sets p95_increase and no route carried a baseline to "+
-					"compare against, so that threshold was in force and measured nothing.")
+				"load.thresholds sets p95_increase, and no route has a production number to "+
+					"compare with. So that limit was set and checked nothing.")
 		}
 		if out.Mix.Sent == 0 {
 			doc.Notes = append(doc.Notes,
-				"The run completed without sending a single request, so no measurement "+
-					"here is evidence about the branch.")
+				"The run ended without sending a single request, so nothing here says "+
+					"anything about the branch.")
 		}
 	}
 	if doc.Routes == nil {
@@ -783,26 +787,32 @@ func loadSummary(
 				blocked++
 			}
 		}
-		fmt.Fprintf(&b, "Walked %d declared %s. %d failed and %d produced no verdict. ",
+		fmt.Fprintf(&b, "Ran %d listed %s. %d failed and %d gave no verdict. ",
 			len(out.Runs), plural(len(out.Runs), "journey", "journeys"), failed, blocked)
 	case out.Mix == nil || out.Mix.Sent == 0:
 		b.WriteString("No request was sent, so this says nothing about how the branch " +
-			"serves its traffic. ")
+			"performs. ")
 	default:
 		fmt.Fprintf(&b,
-			"Sent %d requests at %.0f a second against a target of %.0f, p95 %.0fms, "+
+			"Sent %d requests at %.2f a second against a target of %.2f, p95 %.0fms, "+
 				"p99 %.0fms, %.1f%% failed. ",
 			out.Mix.Sent, out.Mix.Rate, out.Mix.TargetRate,
 			out.Mix.Overall.P95Ms, out.Mix.Overall.P99Ms, out.Mix.ErrorRate*100)
-		if out.Mix.Source != "" {
-			fmt.Fprintf(&b, "The mix came from %s. ", neutralize(out.Mix.Source, 120))
+		switch out.Mix.Source {
+		case "":
+		case "default":
+			b.WriteString("Only the start page, GET /, was opened, because antifailure.yaml lists no " +
+				"pages. So this says nothing about any other page. To test them, list them under " +
+				"load.safe_routes, such as \"GET /orders\", and ask again. ")
+		default:
+			fmt.Fprintf(&b, "The mix of requests came from %s. ", neutralize(out.Mix.Source, 120))
 		}
 	}
 
 	if len(out.Refused) > 0 {
 		fmt.Fprintf(&b,
-			"%d %s not sent because the manifest's load.safe_routes does not name "+
-				"%s safe, so the application was exercised less than these numbers suggest. ",
+			"%d %s not sent, because load.safe_routes in antifailure.yaml does not list %s. "+
+				"So less of the application was tested than these numbers suggest. ",
 			len(out.Refused), plural(len(out.Refused), "route was", "routes were"),
 			plural(len(out.Refused), "it", "them"))
 	}
@@ -810,7 +820,7 @@ func loadSummary(
 	fail, warn := report.Run{Findings: findings}.Counts()
 	switch {
 	case native == report.VerdictUnverified:
-		b.WriteString("Nothing was measured against a threshold, so this is not a pass. ")
+		b.WriteString("Nothing was compared with a limit, so this is not a pass. ")
 	case fail > 0:
 		fmt.Fprintf(&b, "%d %s stop a merge under this project's policy and %d %s reported only. ",
 			fail, plural(fail, "finding", "findings"), warn, plural(warn, "is", "are"))
@@ -818,11 +828,11 @@ func loadSummary(
 		fmt.Fprintf(&b, "Nothing stops a merge. %d %s reported for attention. ",
 			warn, plural(warn, "finding is", "findings are"))
 	default:
-		b.WriteString("Nothing the project's policy treats as a problem. ")
+		b.WriteString("Nothing that the project's policy counts as a problem. ")
 	}
 
 	if hypothesis != "" {
-		fmt.Fprintf(&b, "Your stated hypothesis, unevaluated: %q.", neutralize(hypothesis, 500))
+		fmt.Fprintf(&b, "What you said you expected, which nothing checked: %q.", neutralize(hypothesis, 500))
 	}
 	return strings.TrimSpace(b.String())
 }

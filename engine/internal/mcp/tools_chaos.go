@@ -72,24 +72,23 @@ const (
 func newInjectFaultsTool(p *Project, eng *Engine, run runChaos) *Tool {
 	return &Tool{
 		Name:  "inject_declared_faults",
-		Title: "Break the environment and check that it recovers",
-		Description: "Cause the failures listed under chaos in antifailure.yaml, one at a " +
-			"time, and report how the environment recovered. Use it to learn whether " +
-			"your change survives a crash or an outage. The failures are real. A " +
-			"process is killed, a container is stopped, frozen or cut off from the " +
-			"network, or a data directory becomes read-only. They only reach " +
-			"containers this environment created, and never the network proxy. When a " +
-			"failure hits the database, writers keep committing. Afterwards every " +
-			"confirmed commit must still be there, and no unknown row may appear. The " +
-			"result has two answers. held means nothing was found wrong. verified " +
-			"means the run checked what it set out to check. A run that is held but " +
-			"not verified has not passed. It is INCONCLUSIVE and says nothing about " +
-			"your change. A failure that changed nothing is refused. You cannot " +
-			"choose, weaken or skip a failure from here. Needs a running environment, " +
-			"so call start_environment first. If you edited the code, it first " +
-			"rebuilds the services that changed and keeps the database. It can take " +
-			"minutes, so it returns a " +
-			"run_id at once. Poll it with get_rehearsal_run.",
+		Title: "Break the app on purpose and check that it recovers",
+		Description: "Cause the failures (faults) listed under chaos in antifailure.yaml, one " +
+			"at a time, and report how the app copy recovered. Use it to learn whether " +
+			"your change survives a crash or an outage. The failures are real. A process " +
+			"is killed, a container is stopped, frozen or cut off from the network, or a " +
+			"data directory becomes read-only. They only reach containers this app copy " +
+			"created, and never the network proxy that blocks outside calls. When a " +
+			"failure hits the database, writers keep saving rows. Afterwards every " +
+			"confirmed save must still be there, and no unknown row may appear. The " +
+			"result has two answers. held means nothing was found wrong. verified means " +
+			"the run checked what it set out to check. A run that is held but not " +
+			"verified has not passed. It is INCONCLUSIVE and says nothing about your " +
+			"change. A failure that changed nothing is refused. You cannot choose, weaken " +
+			"or skip a failure from here. Needs a running app copy, so call " +
+			"start_environment first. If you edited the code, it first rebuilds the " +
+			"services that changed and keeps the database. It can take minutes, so it " +
+			"returns a run_id at once. Poll it with get_rehearsal_run.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -138,7 +137,7 @@ func injectFaults(
 		}, nil
 	}
 
-	eng.Phase(ctx, runID, "breaking the environment on purpose")
+	eng.Phase(ctx, runID, "breaking the app copy on purpose")
 
 	out, err := run(ctx)
 	if err != nil {
@@ -147,11 +146,10 @@ func injectFaults(
 		// experiment that did not happen as one that found nothing.
 		return "", nil, &Fault{
 			Code: FaultSafetyUnavailable,
-			Detail: "The faults could not be injected, so this says nothing about how the " +
-				"change survives them. They are injected into an environment rather than " +
-				"creating one, so the usual cause is that nothing is running for this " +
-				"branch: bring one up with start_environment. The other cause is a " +
-				"container runtime this machine cannot reach.",
+			Detail: "The failures could not be caused, so this says nothing about how the " +
+				"change survives them. The usual cause is that no app copy is running for " +
+				"this branch. Start one with start_environment. The other cause is that " +
+				"this machine cannot reach Docker.",
 			Retryable: true,
 			wrapped:   err,
 		}
@@ -161,12 +159,12 @@ func injectFaults(
 		// check above should have caught it, so this is the belt rather than
 		// the braces, and it must not read as a pass.
 		return report.VerdictUnverified, &ResultBody{
-			Summary: "No fault was injected, so nothing was proved about the recovery.",
+			Summary: "No failure was caused, so nothing was proved about the recovery.",
 			Detail:  &chaosDoc{Faults: []chaosFaultDoc{}},
 		}, nil
 	}
 
-	eng.Phase(ctx, runID, "reading what the recovery did")
+	eng.Phase(ctx, runID, "reading how the app copy recovered")
 
 	held, verified := gate.ChaosHolds(out.Run.Findings)
 	native := chaosVerdict(out.Run, held, verified)
@@ -187,22 +185,21 @@ func injectFaults(
 // are answered as a finished INCONCLUSIVE run and not as a retryable failure.
 func chaosCannotRun(m *schema.Manifest) string {
 	if m == nil || m.Chaos == nil || !m.Chaos.Enabled {
-		return "This project declares no chaos block, or declares one that is off, so no " +
-			"fault was injected and this says nothing about how the change survives one. " +
-			"Add a chaos block to antifailure.yaml naming the failures this system is " +
-			"expected to survive."
+		return "antifailure.yaml has no chaos block, or the block is off. So no failure was " +
+			"caused, and this says nothing about how the change survives one. Add a chaos " +
+			"block that lists the failures your app should survive."
 	}
 	if len(m.Chaos.Faults) == 0 {
-		return "This project's chaos block is on and declares no faults, so there was " +
-			"nothing to inject. A block with no faults is not a system that survives " +
-			"everything; it is a check that examined nothing."
+		return "The chaos block in antifailure.yaml is on and lists no faults, so no failure " +
+			"was caused. That does not mean your app survives everything. Nothing was " +
+			"checked."
 	}
 	if m.Runtime != nil && m.Runtime.Provider != "" && m.Runtime.Provider != schema.RuntimeLocal {
 		return fmt.Sprintf(
-			"Fault injection runs only against the local container runtime and this project "+
-				"declares %s, so nothing was broken and nothing was proved. The faults act on "+
-				"containers this environment created, proved from the labels the runtime "+
-				"stamped on them, and no such proof exists for another runtime.",
+			"Failures can only be caused in containers on this machine, and this project runs "+
+				"on %s. So nothing was broken and nothing was proved. On this machine, "+
+				"the labels on a container prove that this app copy created it. Elsewhere "+
+				"there is no such proof.",
 			neutralize(string(m.Runtime.Provider), 64))
 	}
 	return ""
@@ -330,16 +327,16 @@ func chaosMetrics(run *env.ChaosRun) []Metric {
 func chaosEvidence(run *env.ChaosRun) []Evidence {
 	evidence := []Evidence{{
 		URI: "af://chaos/faults", Kind: "command",
-		Note: "Run af chaos -o json for every fault's full evidence, including the control " +
-			"file positions and the log window this result summarises.",
+		Note: "Run af chaos -o json for the full evidence of every failure, with the parts of " +
+			"the database log that this result only sums up.",
 	}}
 	for _, f := range run.Report.Faults {
 		if f.Injected && !f.Undone {
 			evidence = append(evidence, Evidence{
 				URI: "af://chaos/left-in-place", Kind: "environment_state",
-				Note: "A fault was injected and its undo did not run, so this environment is " +
-					"still broken. Tear it down with teardown_environment and build it again: " +
-					"anything measured after that fault was measured against a broken system.",
+				Note: "A failure was caused and not undone, so this app copy is still broken. " +
+					"Remove it with teardown_environment and start it again. Anything " +
+					"measured after that failure was measured in a broken app copy.",
 			})
 			break
 		}
@@ -486,7 +483,8 @@ func describeChaos(run *env.ChaosRun, held, verified bool) *chaosDoc {
 	if len(faults) > maxFaultsReported {
 		faults = faults[:maxFaultsReported]
 		doc.Notes = append(doc.Notes, fmt.Sprintf(
-			"%d faults ran and the first %d are shown. Read the rest with af chaos -o json.",
+			"%d failures were tried and the first %d are shown. Read the rest with af chaos "+
+				"-o json.",
 			doc.FaultsTotal, maxFaultsReported))
 	}
 	for _, f := range faults {
@@ -507,7 +505,8 @@ func describeChaos(run *env.ChaosRun, held, verified bool) *chaosDoc {
 		entry.Invariants, omitted = describeInvariants(f.Invariants)
 		if omitted != "" {
 			doc.Notes = append(doc.Notes, fmt.Sprintf(
-				"Fault %s asked %d invariants and the first %d are shown, broken rules first. %s Read the rest with af chaos -o json.",
+				"For the failure %s, %d data rules were checked and the first %d are shown, "+
+					"broken rules first. %s Read the rest with af chaos -o json.",
 				neutralize(f.Name, 128), len(f.Invariants), maxChaosInvariantsReported, omitted))
 		}
 		doc.Faults = append(doc.Faults, entry)
@@ -515,17 +514,15 @@ func describeChaos(run *env.ChaosRun, held, verified bool) *chaosDoc {
 
 	if !verified {
 		doc.Notes = append(doc.Notes,
-			"Something in this run could not be established, so it is reported as "+
-				"inconclusive rather than as a pass. Read the findings: a rule that means "+
-				"the run could not look is a different fact from one that means the system "+
-				"was wrong.")
+			"Something in this run could not be checked, so it is INCONCLUSIVE and not a "+
+				"pass. Read the findings. Some say that your app was wrong, and others "+
+				"only say that the run could not look.")
 	}
 	for _, f := range run.Report.Faults {
 		if f.Injected && !f.Undone {
 			doc.Notes = append(doc.Notes,
-				"A fault was injected and its undo did not run, so this environment is "+
-					"still broken and anything measured after it was measured against a "+
-					"broken system.")
+				"A failure was caused and not undone, so this app copy is still broken. "+
+					"Anything measured after it was measured in a broken app copy.")
 			break
 		}
 	}
@@ -587,7 +584,7 @@ func chaosSummary(
 	var b strings.Builder
 
 	if run.Report.Skipped != "" {
-		fmt.Fprintf(&b, "No fault was injected: %s. ", neutralize(run.Report.Skipped, 200))
+		fmt.Fprintf(&b, "No failure was caused: %s. ", neutralize(run.Report.Skipped, 200))
 	} else {
 		injected, unsafe, failed, leftInPlace := 0, 0, 0, 0
 		for _, f := range run.Report.Faults {
@@ -602,25 +599,24 @@ func chaosSummary(
 				failed++
 			}
 		}
-		fmt.Fprintf(&b, "%d declared %s: %d injected and undone, %d refused. ",
-			len(run.Report.Faults), plural(len(run.Report.Faults), "fault", "faults"),
+		fmt.Fprintf(&b, "%d %s listed under chaos: %d caused and undone, %d refused. ",
+			len(run.Report.Faults), plural(len(run.Report.Faults), "failure", "failures"),
 			injected, unsafe+failed)
 		// Two different sentences for two different facts. A refusal as
 		// unsafe is decided before the fault acts, so the environment was
 		// never touched and the other faults' results stand; saying otherwise
 		// told a model to discard a durability proof that ran after it.
 		if unsafe > 0 {
-			fmt.Fprintf(&b, "%d %s refused as unsafe before touching anything, so what it was "+
-				"declared to establish was not established, and it changed nothing the other faults "+
-				"measured. ", unsafe, plural(unsafe, "fault was", "faults were"))
+			fmt.Fprintf(&b, "%d %s refused as unsafe before anything was touched. Recovery "+
+				"from that is not checked, and what the other failures measured still "+
+				"counts. ", unsafe, plural(unsafe, "failure was", "failures were"))
 		}
 		if failed > 0 {
-			b.WriteString("A fault that would not go in means nothing measured after it " +
-				"says anything, because the system never broke. ")
+			b.WriteString("At least one failure could not be caused. The app copy did not " +
+				"break, so nothing measured after that says anything. ")
 		}
 		if leftInPlace > 0 {
-			fmt.Fprintf(&b, "%d %s injected and not undone, so this environment is still "+
-				"broken. ", leftInPlace, plural(leftInPlace, "fault was", "faults were"))
+			fmt.Fprintf(&b, "%d %s caused and not undone, so this app copy is still broken. ", leftInPlace, plural(leftInPlace, "failure was", "failures were"))
 		}
 		b.WriteString(describeDurability(run))
 	}
@@ -629,18 +625,18 @@ func chaosSummary(
 	case native == report.VerdictFail:
 		b.WriteString("Something was found to be wrong. ")
 	case !verified:
-		b.WriteString("Nothing was found to be wrong AND the run did not establish what it " +
-			"set out to, so this is inconclusive rather than a pass: held is true and " +
-			"verified is false. ")
+		b.WriteString("Nothing was found to be wrong, but the run did NOT check everything it " +
+			"should. So this is INCONCLUSIVE and not a pass: held is true and verified is " +
+			"false. ")
 	case native == report.VerdictUnverified:
 		b.WriteString("Nothing ran, so nothing was proved. ")
 	default:
-		b.WriteString("Every declared fault landed, every one was undone, and the recovery " +
-			"proved what it set out to. ")
+		b.WriteString("Every listed failure was caused and undone, and the recovery passed " +
+			"every check. ")
 	}
 
 	if hypothesis != "" {
-		fmt.Fprintf(&b, "Your stated hypothesis, unevaluated: %q.", neutralize(hypothesis, 500))
+		fmt.Fprintf(&b, "What you said you expected, which nothing checked: %q.", neutralize(hypothesis, 500))
 	}
 	return strings.TrimSpace(b.String())
 }
@@ -658,13 +654,13 @@ func describeDurability(run *env.ChaosRun) string {
 		phantom += f.Recovery.Phantom
 	}
 	if proofs == 0 {
-		return "No durability proof ran, so this says nothing about whether a commit " +
-			"survived. "
+		return "Nothing checked whether saved rows survive a crash, so this says nothing " +
+			"about that. "
 	}
 	return fmt.Sprintf(
-		"Across %d %s, %d commits were acknowledged, %d of them are gone and %d rows are "+
-			"present that no client wrote. ",
-		proofs, plural(proofs, "durability proof", "durability proofs"),
+		"In %d %s, the database confirmed %d saves, %d of them are gone and %d rows are there "+
+			"that no client wrote. ",
+		proofs, plural(proofs, "check of saved rows", "checks of saved rows"),
 		acknowledged, lost, phantom)
 }
 

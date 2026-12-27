@@ -59,7 +59,7 @@ func TestInspectGoldens_AnotherProjectsVersionIsNotBranchable(t *testing.T) {
 	require.False(t, out.Versions[0].Mine)
 	require.Empty(t, out.Branchable,
 		"a version made for another project must never be offered as branchable")
-	require.Contains(t, out.Summary, "NONE of them can be branched")
+	require.Contains(t, out.Summary, "NONE of them can be used by this project")
 }
 
 func TestInspectGoldens_AnUnverifiedVersionIsNotBranchable(t *testing.T) {
@@ -147,7 +147,7 @@ func TestInspectGoldens_SaysNothingCanBeBroughtUpWhenThereAreNoGoldens(t *testin
 
 	out := mustInvoke(t, tool, `{"project_id":"test-project"}`).(goldensResult)
 
-	require.Contains(t, out.Summary, "no goldens at all")
+	require.Contains(t, out.Summary, "There is no database copy")
 	require.Empty(t, out.Branchable)
 }
 
@@ -236,7 +236,7 @@ func TestGoldenBody_TreatsAColumnNobodyCouldReadAsNotAPass(t *testing.T) {
 	})
 
 	require.Contains(t, body.Summary, "could not read")
-	require.Contains(t, body.Summary, "not branchable")
+	require.Contains(t, body.Summary, "did not pass, so no app copy can use this copy")
 
 	var skipped bool
 	for _, m := range body.Metrics {
@@ -255,8 +255,8 @@ func TestGoldenBody_SaysAVerifiedVersionIsBranchable(t *testing.T) {
 		Report: verify.Report{Tables: 12, Columns: 40, RowsSampled: 4000},
 	})
 
-	require.Contains(t, body.Summary, "verified")
-	require.Contains(t, body.Summary, "can branch environments from it")
+	require.Contains(t, body.Summary, "gv_20260830044013_74234e98 passed")
+	require.Contains(t, body.Summary, "app copies of this project can be made from it")
 }
 
 // ---------------------------------------------------------------------------

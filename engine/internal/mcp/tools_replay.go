@@ -206,12 +206,12 @@ func newInspectAgentIncidentTool(p *Project, build func() (*env.Orchestrator, er
 
 func newReplayAgentIncidentTool(p *Project, engine *Engine, build func() (*env.Orchestrator, error)) *Tool {
 	return &Tool{Name: "replay_agent_incident", Title: "Test a fix for a saved agent failure",
-		Description: "Repeat a saved agent failure, then check whether a code change fixes it. " +
-			"Call it after you change the agent. It first repeats the failure on the " +
-			"original version, then runs your version on its own copy of the same " +
-			"masked data. The saved test case decides what counts as fixed, and you " +
-			"cannot change that from here. No live outside calls are made. It starts " +
-			"two temporary environments and deletes them. It can take up to 20 " +
+		Description: "Repeat a saved agent failure, then check whether a code change fixes " +
+			"it. Call it after you change the agent. It first repeats the failure on the " +
+			"original version, then runs your version on its own copy of the same data, " +
+			"with personal details replaced. The saved test case decides what counts as " +
+			"fixed, and you cannot change that from here. No live outside calls are made. " +
+			"It starts two temporary app copies and deletes them. It can take up to 20 " +
 			"minutes, so it returns a run_id at once. Poll it with get_rehearsal_run. " +
 			"INCONCLUSIVE means evidence was missing or cleanup did not finish, so it " +
 			"says nothing about your fix.",
@@ -245,11 +245,11 @@ func newReplayAgentIncidentTool(p *Project, engine *Engine, build func() (*env.O
 
 func newRecoverAgentReplayTool(p *Project, build func() (*env.Orchestrator, error)) *Tool {
 	return &Tool{Name: "recover_agent_replay", Title: "Clean up an interrupted agent replay",
-		Description: "Delete the two environments left by an interrupted agent replay, and " +
-			"nothing else. Call it when a replay stopped before it cleaned up. A " +
-			"replay that is still running is refused. It returns whether each " +
-			"environment was deleted. It can take up to five minutes. It never turns " +
-			"an unfinished replay into a PASS, so run the replay again afterwards.",
+		Description: "Delete the two app copies left by an interrupted agent replay, and " +
+			"nothing else. Call it when a replay stopped before it cleaned up. A replay " +
+			"that is still running is refused. It returns whether each app copy was " +
+			"deleted. It can take up to five minutes. It never turns an unfinished replay " +
+			"into a PASS, so run the replay again afterwards.",
 		Input: &Schema{Type: "object", Required: []string{"project_id", "attempt_id"}, Properties: map[string]*Schema{"project_id": projectIDSchema(), "attempt_id": {Type: "string", MinLength: 1, MaxLength: 128, Pattern: `^rpl_[a-f0-9]+$`, Description: "Required. The id of the interrupted replay. It begins with rpl_."}}},
 		Handler: func(ctx context.Context, call *Call, args map[string]any) (any, *Fault) {
 			if fault := p.checkAssertion(args); fault != nil {

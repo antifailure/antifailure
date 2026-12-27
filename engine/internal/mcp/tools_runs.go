@@ -97,10 +97,10 @@ func newCancelRunTool(p *Project, store *Store) *Tool {
 		// environment it made and touches nothing the caller owns.
 		ReadOnly: false,
 		Description: "Ask a running test to stop. It stops at the next safe point and deletes " +
-			"the environment it created, so it may not stop at once. A cancelled run " +
-			"is INCONCLUSIVE, because a test that did not finish says nothing about " +
-			"your change. A run that has already finished cannot be cancelled and " +
-			"keeps its result.",
+			"the app copy it created, so it may not stop at once. A cancelled run is " +
+			"INCONCLUSIVE, because a test that did not finish says nothing about your " +
+			"change. A run that has already finished cannot be cancelled and keeps its " +
+			"result.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id", "run_id"},
@@ -109,8 +109,8 @@ func newCancelRunTool(p *Project, store *Store) *Tool {
 				"project_id": projectIDSchema(),
 				"reason": {
 					Type: "string", MaxLength: 500,
-					Description: "Optional. Why the run is being cancelled. It is written once to " +
-						"this server's own log, on standard error, and is never returned by any tool.",
+					Description: "Optional. Why you stop the run. It is written once to this " +
+						"server's own log, on standard error, and no tool ever returns it.",
 				},
 			},
 		},
@@ -141,11 +141,11 @@ func newCancelRunTool(p *Project, store *Store) *Tool {
 				"run_id": run.ID,
 				"status": run.Status,
 				"phase":  run.Phase,
-				"note": "The run was asked to stop. It tears down its environment before " +
-					"settling, so poll get_rehearsal_run until the status is no longer " +
-					"queued or running. It settles as cancelled, or as finished or failed " +
-					"if it got there first. Until then it reads cancel_requested true, " +
-					"which means this request was received.",
+				"note": "The run was asked to stop. It removes its app copy before it ends, " +
+					"so call get_rehearsal_run until the status is no longer queued or " +
+					"running. It ends as cancelled, or as finished or failed if it got " +
+					"there first. Until then cancel_requested is true, which means that " +
+					"this request arrived.",
 			}, nil
 		},
 	}

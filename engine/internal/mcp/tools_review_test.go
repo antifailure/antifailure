@@ -139,8 +139,8 @@ func TestReviewChange_NoModelKeyIsSkippedNotClean(t *testing.T) {
 
 	notes := doc["notes"].([]string)
 	require.Contains(t, notes,
-		"code review skipped: no model key configured. Set one with 'af model set' to "+
-			"review the change's added lines for correctness defects.",
+		"code review skipped: no model key is set. Set one with 'af model set' to "+
+			"look for bugs in the lines that the change adds.",
 		"the honest no-key skip note appears")
 }
 
@@ -156,7 +156,7 @@ func TestReviewChange_NotCodeChangeIsNothingToReview(t *testing.T) {
 	require.Equal(t, false, doc["reviewed"])
 	require.Empty(t, doc["findings"].([]reviewFinding))
 	require.Equal(t, 0, doc["files_reviewed"])
-	require.Contains(t, doc["summary"].(string), "no code surfaces",
+	require.Contains(t, doc["summary"].(string), "touches no code",
 		"a docs-only change is reported as nothing to review, not a clean pass")
 }
 
@@ -221,7 +221,7 @@ func TestReviewChange_AModelThatDidNotFinishIsNoVerdictNotClean(t *testing.T) {
 	require.Empty(t, doc["findings"].([]reviewFinding))
 	summary := doc["summary"].(string)
 	require.NotContains(t, summary, cleanSummary, "a failed review must never say no defects")
-	require.Contains(t, summary, "could not complete")
+	require.Contains(t, summary, "could not finish")
 	require.Contains(t, summary, "says nothing about the change")
 	require.Contains(t, doc["notes"].([]string), failure)
 	require.Equal(t, 4, doc["files_reviewed"])

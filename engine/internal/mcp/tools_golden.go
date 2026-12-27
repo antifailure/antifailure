@@ -178,15 +178,16 @@ func newInspectGoldensTool(
 ) *Tool {
 	return &Tool{
 		Name:     "inspect_goldens",
-		Title:    "See the masked copies of production",
+		Title:    "See your database copies and which passed the scan",
 		ReadOnly: true,
-		Description: "List the masked copies of production, called goldens, that this project " +
-			"can start an environment from. It shows which exist, which passed the " +
-			"personal data scan, how old the newest is, and what is in the project's " +
-			"shared store. Call it when an environment will not start, when a test is " +
-			"refused because there is no golden, or before you refresh one. A golden " +
-			"that failed the scan, or that belongs to another project, is listed but " +
-			"cannot be used. It changes nothing.",
+		Description: "List the copies of your production database that this machine can see. " +
+			"A copy with personal details replaced that passed the scan for personal data " +
+			"is a safe database copy (golden). App copies are made from it. The list " +
+			"shows which copies exist, which passed the scan, how old the newest is, and " +
+			"what is in the project's shared store. Call it when an app copy will not " +
+			"start, when a test is refused because there is no safe database copy, or " +
+			"before you refresh one. A copy that failed the scan, or that belongs to " +
+			"another project, is listed but cannot be used. It changes nothing.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -194,9 +195,9 @@ func newInspectGoldensTool(
 				"project_id": projectIDSchema(),
 				"include_published": {
 					Type: "boolean",
-					Description: "Optional, default true. Also list the goldens in the project's shared " +
-						"store, which needs a network call. Set it to false to list only the ones " +
-						"on this machine.",
+					Description: "Optional, default true. Also list the database copies in " +
+						"the project's shared store, which needs a network call. Set it " +
+						"to false to list only the ones on this machine.",
 				},
 			},
 		},
@@ -217,9 +218,9 @@ func inspectGoldens(
 	if err != nil {
 		return nil, &Fault{
 			Code: FaultSafetyUnavailable,
-			Detail: "The golden versions could not be listed, so this says nothing about " +
-				"what this project can branch. The database provider has to be reachable " +
-				"for that.",
+			Detail: "The database copies could not be listed, so this says nothing about " +
+				"which one an app copy can start from. This server has to reach the " +
+				"database provider for that.",
 			Retryable: true, wrapped: err,
 		}
 	}
@@ -230,8 +231,8 @@ func inspectGoldens(
 	if len(docs) > maxGoldensReported {
 		out.Truncated = true
 		out.Note = fmt.Sprintf(
-			"%d versions exist and the %d newest are shown, newest first. Everything "+
-				"withheld is older than the last one here.", len(docs), maxGoldensReported)
+			"%d database copies exist and the %d newest are shown, newest first. The ones "+
+				"left out are older than the last one here.", len(docs), maxGoldensReported)
 		docs = docs[:maxGoldensReported]
 	}
 	out.Versions, out.Shown, out.Branchable = docs, len(docs), branchable
@@ -253,8 +254,8 @@ func inspectGoldens(
 			// an unreachable store look identical and mean opposite things,
 			// and reporting the second as the first is how "nothing has been
 			// published" gets said about a store nobody could read.
-			out.PublishedUnavailable = withCause("This project's golden store could not be "+
-				"listed, so nothing here says whether anything is published.", err)
+			out.PublishedUnavailable = withCause("This project's shared store could not be "+
+				"listed, so nothing here says whether a database copy is published.", err)
 		case store != "":
 			out.PublishedStore = store
 			out.Published = describePublished(objects)
@@ -348,9 +349,9 @@ func describeGoldenPolicy(p env.GoldenPolicy, newest time.Time) goldenPolicyDoc 
 
 func goldensSummary(out goldensResult, total int) string {
 	if total == 0 {
-		return "There are no goldens at all, so no environment can be brought up and no " +
-			"migration can be rehearsed. Make one with prepare_golden, or pull one this " +
-			"project has already published."
+		return "There is no database copy, so no app copy can start and no migration can be " +
+			"tested. Make a safe database copy with prepare_golden, or use it to download " +
+			"one that this project already published."
 	}
 	mine, verified := 0, 0
 	for _, v := range out.Versions {
@@ -362,24 +363,25 @@ func goldensSummary(out goldensResult, total int) string {
 		}
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d %s here, %d made for this project and %d of those verified. ",
-		total, plural(total, "golden version is", "golden versions are"), mine, verified)
+	fmt.Fprintf(&b, "%d %s here, %d made for this project and %d of those passed the scan for "+
+		"personal data. ",
+		total, plural(total, "database copy is", "database copies are"), mine, verified)
 	switch out.Branchable {
 	case "":
-		b.WriteString("NONE of them can be branched by this project, so nothing can be " +
-			"brought up: a version another project made, or one that failed verification, " +
-			"is refused by the engine rather than used. Make one with prepare_golden. ")
+		b.WriteString("NONE of them can be used by this project, so no app copy can start. A " +
+			"copy that another project made, or that did not pass the scan, is always " +
+			"refused. Make a safe database copy with prepare_golden. ")
 	default:
-		fmt.Fprintf(&b, "The newest this project can branch is %s. ", out.Branchable)
+		fmt.Fprintf(&b, "The newest safe database copy that this project can use is %s. ", out.Branchable)
 	}
 	if out.Policy != nil && out.Policy.Stale {
-		fmt.Fprintf(&b, "It is older than the %.0f hours this project treats as fresh, so "+
-			"an environment made from it is that far behind production's shape. ",
+		fmt.Fprintf(&b, "It is older than the %.0f hours that this project allows, so an app "+
+			"copy made from it can be behind production. ",
 			out.Policy.MaxAgeHours)
 	}
 	if out.PublishedUnavailable != "" {
-		b.WriteString("The published store could not be read, so this says nothing about " +
-			"what other machines could pull.")
+		b.WriteString("The shared store could not be read, so this says nothing about what " +
+			"other machines could download.")
 	}
 	return strings.TrimSpace(b.String())
 }
@@ -391,20 +393,22 @@ func goldensSummary(out goldensResult, total int) string {
 func newPrepareGoldenTool(p *Project, eng *Engine, run prepareGolden) *Tool {
 	return &Tool{
 		Name:  "prepare_golden",
-		Title: "Make or check a masked copy of production",
+		Title: "Make or check a safe database copy",
 		// Not read only: it creates a version, and a refresh reads production.
 		// Not destructive: nothing existing is removed by any of the three.
 		ReadOnly: false,
-		Description: "Get a masked copy of production, called a golden, that environments can " +
-			"start from. pull downloads one this project already published and scans " +
-			"it here. Use pull on most machines. refresh READS PRODUCTION, masks the " +
-			"data, scans it for personal data, and publishes it only if the scan " +
-			"passes. It needs the production credential, so run it only on the " +
-			"machine that has it. verify scans an existing golden again. Use verify " +
-			"after the masking rules change. The scan can never be skipped, and a " +
-			"golden that fails it is never published. It takes minutes, so it returns " +
-			"a run_id at once. Poll it with get_rehearsal_run. INCONCLUSIVE means it " +
-			"did not finish, so it says nothing about the golden.",
+		Description: "Get a safe database copy (golden): a copy of your production database " +
+			"with personal details replaced, which passed a scan for personal data. App " +
+			"copies are made from it. pull downloads one this project already published " +
+			"and scans it here. Use pull on most machines. refresh READS PRODUCTION, " +
+			"replaces personal details, scans the copy for personal data, and publishes " +
+			"it only if the scan passes. It needs the production credential, so run it " +
+			"only on the machine that has it. verify scans an existing database copy " +
+			"again. Use verify after you change the masking rules, which say how each " +
+			"column is replaced. The scan can never be skipped, and a copy that fails it " +
+			"is never published. It takes minutes, so it returns a run_id at once. Poll " +
+			"it with get_rehearsal_run. INCONCLUSIVE means it did not finish, so it says " +
+			"nothing about the copy.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id", "action"},
@@ -414,10 +418,11 @@ func newPrepareGoldenTool(p *Project, eng *Engine, run prepareGolden) *Tool {
 				"action": {
 					Type: "string",
 					Enum: []string{"pull", "refresh", "verify"},
-					Description: "What to do. pull: download a published golden and scan it here. Prefer " +
-						"this. refresh: read production, mask it and publish a new golden. This " +
-						"is slow and needs the production credential. verify: scan an existing " +
-						"golden again. It needs version.",
+					Description: "What to do. pull: download a published copy and scan it " +
+						"here. Prefer this. refresh: read production, replace personal " +
+						"details, scan the result and publish it if it passes. This is " +
+						"slow and needs the production credential. verify: scan an " +
+						"existing copy again. It needs version.",
 				},
 				"version": goldenVersionSchema(
 					"Required for verify. Optional for pull, which takes the newest published " +
@@ -436,13 +441,14 @@ func newPrepareGoldenTool(p *Project, eng *Engine, run prepareGolden) *Tool {
 				// field required by only one value of another cannot be
 				// expressed in the published document.
 				return nil, fieldFault(FaultInvalidArgument, "version",
-					"This field is required when action is verify: verify re-checks one "+
-						"existing version. inspect_goldens lists the versions that exist.")
+					"This field is required when action is verify, because verify scans one "+
+						"existing copy again. inspect_goldens lists the versions that "+
+						"exist.")
 			}
 			if action == "refresh" && version != "" {
 				return nil, fieldFault(FaultInvalidArgument, "version",
-					"A refresh makes a new version and cannot be pointed at an existing "+
-						"one. Use verify to re-check a version that already exists.")
+					"A refresh makes a new version, so it takes no existing one. Use verify "+
+						"to scan a version that already exists.")
 			}
 
 			return eng.Submit(call, "prepare_golden", args,
@@ -474,15 +480,15 @@ func runPrepareGolden(
 		}
 		return "", nil, &Fault{
 			Code: FaultSafetyUnavailable,
-			Detail: "The operation could not be carried out, so this says nothing about " +
-				"whether a golden is available. A refresh needs the production credential " +
-				"and a database provider, a pull needs a configured store, and a verify " +
-				"needs the version to exist.",
+			Detail: "This could not be done, so it says nothing about whether a safe database " +
+				"copy is available. refresh needs the production credential and a " +
+				"database provider. pull needs a shared store in antifailure.yaml. verify " +
+				"needs a version that exists.",
 			Retryable: true, wrapped: err,
 		}
 	}
 
-	eng.Phase(ctx, runID, "reading the verification scan")
+	eng.Phase(ctx, runID, "reading the result of the scan")
 	body := goldenBody(outcome)
 	if outcome.Verified {
 		return report.VerdictPass, body, nil
@@ -493,11 +499,11 @@ func runPrepareGolden(
 func goldenPhase(action string) string {
 	switch action {
 	case "refresh":
-		return "copying production, masking it, and reading it back to check the masking"
+		return "copying production, replacing personal details, and scanning the copy"
 	case "pull":
-		return "bringing the published golden onto this machine and verifying what arrived"
+		return "downloading the published copy and scanning what arrived"
 	default:
-		return "branching the golden and reading it back with the detectors"
+		return "making a temporary database from the copy and scanning it"
 	}
 }
 
@@ -567,10 +573,9 @@ func goldenBody(outcome goldenOutcome) *ResultBody {
 		UnruledColumns: len(outcome.Report.Unruled),
 		Unruled:        boundIdentifiers(outcome.Report.Unruled, maxUnclassifiedColumns),
 		Findings:       []goldenFindingDoc{},
-		ValuesNote: "The values the detectors matched are not reproduced anywhere in this " +
-			"result. They are unmasked production data, which is the exact thing this " +
-			"check exists to keep out of a copy, and a report is not a way around that. " +
-			"Read them with af golden verify on the machine itself.",
+		ValuesNote: "This result never shows the values that the scan found, because they can " +
+			"be real personal data from production. Run af golden verify on that machine " +
+			"to read about them.",
 	}
 	doc.Version, _ = safeIdentifier(outcome.Version)
 	if outcome.Version == "" {
@@ -615,8 +620,8 @@ func goldenBody(outcome goldenOutcome) *ResultBody {
 		},
 		Evidence: []Evidence{{
 			URI: "af://golden", Kind: "command",
-			Note: "Run af golden list on the machine for the full inventory, and " +
-				"af golden verify for the detector matches this result withholds.",
+			Note: "Run af golden list on that machine for the full list, and af golden verify " +
+				"for what the scan found, which this result leaves out.",
 		}},
 	}
 	body.Metrics = boundMetrics(body.Metrics)
@@ -628,44 +633,47 @@ func goldenSummary(outcome goldenOutcome, doc goldenDoc) string {
 	var b strings.Builder
 	switch outcome.Action {
 	case "refresh":
-		fmt.Fprintf(&b, "Copied production and masked %d rows across %d tables. ",
+		fmt.Fprintf(&b, "Copied production and replaced personal details in %d rows across %d "+
+			"tables. ",
 			outcome.Rows, outcome.Tables)
 	case "pull":
-		fmt.Fprintf(&b, "Brought %s onto this machine as %s. ",
+		fmt.Fprintf(&b, "Downloaded %s to this machine as %s. ",
 			orNotRecorded(doc.From), orNotRecorded(doc.Version))
 	default:
-		fmt.Fprintf(&b, "Re-checked %s by branching it and reading it back. ",
+		fmt.Fprintf(&b, "Scanned %s again in a temporary database. ",
 			orNotRecorded(doc.Version))
 	}
-	fmt.Fprintf(&b, "The verification scan read %d columns across %d tables, sampling %d rows. ",
+	fmt.Fprintf(&b, "The scan for personal data read %d columns across %d tables, from a "+
+		"sample of %d rows. ",
 		outcome.Report.Columns, outcome.Report.Tables, outcome.Report.RowsSampled)
 
 	switch {
 	case len(outcome.Report.Findings) > 0:
-		fmt.Fprintf(&b, "It found %d %s still holding something that looks like real data, "+
-			"so this version was NOT published and nothing can branch it. Add a masking "+
-			"rule for each column named below and run this again. ",
+		fmt.Fprintf(&b, "It found %d %s that still hold something that looks like real "+
+			"personal data. So this copy is NOT safe, it was NOT published and no app "+
+			"copy can use it. Add a masking rule for each column named below and run this "+
+			"again. ",
 			len(outcome.Report.Findings),
 			plural(len(outcome.Report.Findings), "column", "columns"))
 	case len(outcome.Report.Skipped) > 0:
-		fmt.Fprintf(&b, "It could not read %d %s, and a column nobody could read is not a "+
-			"column that passed, so this version is not branchable. ",
+		fmt.Fprintf(&b, "It could not read %d %s. A column that nobody could read did not "+
+			"pass, so no app copy can use this copy. ",
 			len(outcome.Report.Skipped),
 			plural(len(outcome.Report.Skipped), "column", "columns"))
 	case outcome.Verified:
-		fmt.Fprintf(&b, "Nothing that looks like real data survived, so %s is verified and "+
-			"this project can branch environments from it. ", orNotRecorded(doc.Version))
-		fmt.Fprintf(&b, "%d %s copied unchanged with no masking rule, and %d %s not "+
-			"readable by the scanner. ",
-			len(outcome.Report.Unruled), plural(len(outcome.Report.Unruled), "column was", "columns were"),
-			len(outcome.Report.Unread), plural(len(outcome.Report.Unread), "column was", "columns were"))
+		fmt.Fprintf(&b, "The scan found nothing that looks like real personal data, so %s "+
+			"passed and app copies of this project can be made from it. ", orNotRecorded(doc.Version))
+		fmt.Fprintf(&b, "%d %s copied unchanged because no masking rule covers them, and the "+
+			"scan could not read the type of %d %s. ",
+			len(outcome.Report.Unruled), plural(len(outcome.Report.Unruled), "column", "columns"),
+			len(outcome.Report.Unread), plural(len(outcome.Report.Unread), "column", "columns"))
 	default:
-		b.WriteString("It did not pass, so this version is not published and cannot be " +
-			"branched. ")
+		b.WriteString("It did not pass, so this copy is not published and no app copy can use " +
+			"it. ")
 	}
 	if outcome.Published != "" {
-		fmt.Fprintf(&b, "It was published to %s, so other machines can pull it rather than "+
-			"reading production themselves.", doc.PublishedTo)
+		fmt.Fprintf(&b, "It was published to %s, so other machines can download it and do not "+
+			"have to read production.", doc.PublishedTo)
 	}
 	return strings.TrimSpace(b.String())
 }
@@ -703,19 +711,19 @@ func newRemoveOldGoldensTool(
 ) *Tool {
 	return &Tool{
 		Name:  "remove_old_goldens",
-		Title: "Delete old masked copies",
+		Title: "Delete old database copies",
 		// Not read only and genuinely destructive: a removed golden is gone,
 		// and a refresh to make another one reads production.
 		ReadOnly:    false,
 		Destructive: true,
-		Description: "PERMANENTLY DELETES old masked copies of production, called goldens, and " +
-			"keeps the newest. Making another one means reading production again. " +
-			"Call it first with no confirmation. It then only lists what it would " +
-			"delete and what it would keep, and changes nothing. To delete, call it " +
-			"again with confirm_versions naming every version it marked would-remove. " +
-			"If the list has changed since, the call is refused. It never deletes the " +
-			"newest verified golden, or one that an environment is using. It never " +
-			"touches another project's goldens. There is no wildcard.",
+		Description: "PERMANENTLY DELETES old copies of your production database (goldens) " +
+			"and keeps the newest. Making another one means reading production again. " +
+			"Call it first with no confirmation. It then only lists what it would delete " +
+			"and what it would keep, and changes nothing. To delete, call it again with " +
+			"confirm_versions naming every version it marked would-remove. If the list " +
+			"has changed since, the call is refused. It never deletes the newest copy " +
+			"that passed the scan for personal data, or one that an app copy is using. It " +
+			"never touches another project's copies. There is no wildcard.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -723,8 +731,9 @@ func newRemoveOldGoldensTool(
 				"project_id": projectIDSchema(),
 				"keep": {
 					Type: "integer", HasMin: true, Minimum: 1, HasMax: true, Maximum: 100,
-					Description: "Optional. How many of the newest goldens to keep, for this call only. " +
-						"Leave it out to use database.golden.retain from antifailure.yaml.",
+					Description: "Optional. How many of the newest database copies to keep, " +
+						"for this call only. Leave it out to use database.golden.retain " +
+						"from antifailure.yaml.",
 				},
 				"confirm_versions": {
 					Type: "array", MaxItems: 100,
@@ -756,8 +765,9 @@ func removeOldGoldens(
 	settings, err := policy()
 	if err != nil {
 		return nil, &Fault{
-			Code:    FaultSafetyUnavailable,
-			Detail:  "The project's golden retention setting could not be read, so nothing was planned.",
+			Code: FaultSafetyUnavailable,
+			Detail: "database.golden.retain, the number of copies to keep, could not be " +
+				"read, so nothing was planned.",
 			wrapped: err,
 		}
 	}
@@ -775,7 +785,7 @@ func removeOldGoldens(
 	if err != nil {
 		return nil, &Fault{
 			Code: FaultSafetyUnavailable,
-			Detail: "The golden versions could not be listed, so nothing was planned and " +
+			Detail: "The database copies could not be listed, so nothing was planned and " +
 				"nothing was deleted.",
 			Retryable: true, wrapped: err,
 		}
@@ -820,21 +830,22 @@ func removeOldGoldens(
 		switch len(planned) {
 		case 0:
 			out.Summary = fmt.Sprintf(
-				"Nothing would be removed. %d %s made for this project, keeping %d from %s, "+
-					"and the newest verified one is never removed whatever the count says.",
-				len(own), plural(len(own), "version is", "versions are"), keep, keepFrom)
+				"Nothing would be removed. This project has %d %s and keeps %d, as %s says. "+
+					"The newest one that passed the scan for personal data is never "+
+					"removed, whatever that number says.",
+				len(own), plural(len(own), "database copy", "database copies"), keep, keepFrom)
 		default:
 			out.Summary = fmt.Sprintf(
-				"%d of this project's %d versions would be PERMANENTLY DELETED, keeping %d "+
-					"from %s. Nothing has been deleted. Each one costs a read of production "+
-					"to replace. Call again with confirm_versions set to exactly the list in "+
-					"confirm_with to carry this out.",
+				"%d of this project's %d database copies would be PERMANENTLY DELETED, "+
+					"keeping %d, as %s says. Nothing has been deleted. To replace one, "+
+					"production has to be read again. Call again with confirm_versions "+
+					"set to exactly the list in confirm_with to carry this out.",
 				len(planned), len(own), keep, keepFrom)
 		}
 		if skipped > 0 {
 			out.Note = fmt.Sprintf(
-				"%d versions on this machine were made for another project and were not "+
-					"considered. They are not this project's to remove.", skipped)
+				"%d database copies on this machine were made for another project and were "+
+					"left alone. This project may not remove them.", skipped)
 		}
 		return out, nil
 	}
@@ -864,8 +875,8 @@ func removeOldGoldens(
 		out.Removed++
 	}
 	out.Summary = fmt.Sprintf(
-		"%d versions deleted for good and %d refused. A refusal is almost always an "+
-			"environment still branched from that version; tear it down and call again.",
+		"%d database copies deleted for good and %d refused. A copy is almost always refused "+
+			"because an app copy still uses it. Remove that app copy and call this again.",
 		out.Removed, out.Refused)
 	return out, nil
 }

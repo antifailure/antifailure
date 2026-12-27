@@ -86,18 +86,18 @@ func newReviewChangeTool(p *Project, run reviewRunner) *Tool {
 		// plan_checks_for_change, which also reads the change and starts nothing.
 		ReadOnly: true,
 		Description: "Have an AI model review your current diff and return the bugs it found " +
-			"in the lines you added. Call it while you edit, because it needs no " +
-			"environment and builds nothing. It uses your AI model key, so each call " +
-			"sends your changed files to that provider. It looks for mistakes such as " +
-			"an off-by-one, a nil value, a dropped error, a missed edge case, or new " +
-			"code that nothing calls. Each finding has a rule, a category, a level, a " +
-			"description, a fix and a file:line. An empty review is normal for a " +
-			"small, correct change. A change to only docs or settings is reported as " +
-			"nothing to review. If no model key is set, the review is SKIPPED, which " +
-			"does not mean the code is clean. describe_model_key says how to set one. " +
-			"If the model call fails or its answer cannot be read, the result says " +
-			"reviewed false and that no verdict was reached, never that the code is clean. " +
-			"Findings are warnings unless the project raised their level.",
+			"in the lines you added. Call it while you edit, because it needs no app copy " +
+			"and builds nothing. It uses your AI model key, so each call sends your " +
+			"changed files to that provider. It looks for mistakes such as an off-by-one, " +
+			"a nil value, a dropped error, a missed edge case, or new code that nothing " +
+			"calls. Each finding has a rule, a category, a level, a description, a fix " +
+			"and a file:line. An empty review is normal for a small, correct change. A " +
+			"change to only docs or settings is reported as nothing to review. If no " +
+			"model key is set, the review is SKIPPED, which does not mean the code is " +
+			"clean. describe_model_key says how to set one. If the model call fails or " +
+			"its answer cannot be read, the result says reviewed false and that no " +
+			"verdict was reached, never that the code is clean. Findings are warnings " +
+			"unless the project raised their level.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -123,7 +123,7 @@ func newReviewChangeTool(p *Project, run reviewRunner) *Tool {
 					Code: FaultSafetyUnavailable,
 					Detail: "The change could not be read, so no review ran and this says " +
 						"nothing about the change. The usual cause is a base ref this " +
-						"checkout does not have, which happens in a shallow clone.",
+						"checkout does not have, which happens when the clone is shallow.",
 					Retryable: true,
 					wrapped:   err,
 				}
@@ -143,10 +143,10 @@ func newReviewChangeTool(p *Project, run reviewRunner) *Tool {
 // produced rides along in all of them, because a cap or a file it could not
 // read is a fact about what was looked at and true whatever the verdict.
 func reviewProjection(res review.Result, meta reviewMeta) any {
-	const boundaryNote = "This reads the diff, not a copy of production: it shows a model the " +
-		"changed files and reports on the lines the change added. A location is a file:line " +
-		"into your own changed code. No captured request body, response or row is read or " +
-		"returned, because a diff carries none."
+	const boundaryNote = "This reads the diff and not a copy of production. It shows an AI " +
+		"model the changed files and reports on the lines that the change added. A " +
+		"location is a file and line in your own changed code. No request body, response " +
+		"or row is read or returned, because a diff has none."
 
 	notes := make([]string, 0, len(res.Notes)+1)
 	for _, n := range res.Notes {
@@ -158,8 +158,9 @@ func reviewProjection(res review.Result, meta reviewMeta) any {
 		// clean pass and not a fault: there was simply no code for a line
 		// reviewer to read, and saying so is different from saying nothing found.
 		return map[string]any{
-			"kind":           "review_findings",
-			"summary":        "This change touches no code surfaces, so there was nothing for the code reviewer to read.",
+			"kind": "review_findings",
+			"summary": "This change touches no code, so there was nothing for the code " +
+				"reviewer to read.",
 			"findings":       []reviewFinding{},
 			"totals":         map[string]int{"fail": 0, "warn": 0},
 			"by_category":    map[string]map[string]int{},
@@ -175,11 +176,13 @@ func reviewProjection(res review.Result, meta reviewMeta) any {
 		// than silent, because "skipped, no key" and "ran, found nothing" are
 		// different facts and only one of them is a clean bill. The wording
 		// matches the CLI's so the fix a caller is told is the same one.
-		notes = append(notes, "code review skipped: no model key configured. Set one with "+
-			"'af model set' to review the change's added lines for correctness defects.")
+		notes = append(notes, "code review skipped: no model key is set. Set one with 'af "+
+			"model set' to look for bugs in the lines that the change adds.")
 		return map[string]any{
-			"kind":           "review_findings",
-			"summary":        "There is code in this change, but no model key is configured, so the code review was skipped. Set a key with 'af model set'; describe_model_key says where one can go.",
+			"kind": "review_findings",
+			"summary": "There is code in this change, but no model key is set, so the " +
+				"code review was skipped. Set a key with 'af model set'; " +
+				"describe_model_key says where one can go.",
 			"findings":       []reviewFinding{},
 			"totals":         map[string]int{"fail": 0, "warn": 0},
 			"by_category":    map[string]map[string]int{},
@@ -197,7 +200,7 @@ func reviewProjection(res review.Result, meta reviewMeta) any {
 		// the false clean bill that can lead straight to a merge. Any finding is
 		// dropped too: a review that did not finish cannot vouch for a partial
 		// list. The reviewer's notes ride along and say which it was.
-		summary := "The code reviewer could not complete, so it reached no verdict and this " +
+		summary := "The code reviewer could not finish, so it reached no verdict and this " +
 			"says nothing about the change. Retry review_change; describe_model_key and " +
 			"verify_model_key check the model key."
 		if !res.Incomplete {

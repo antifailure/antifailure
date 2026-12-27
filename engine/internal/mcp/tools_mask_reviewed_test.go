@@ -48,7 +48,7 @@ func TestMaskPlan_ReportsReviewedColumnsAndTablesThatGetNoStatement(t *testing.T
 	require.Len(t, doc.TablesNotWritten, 1,
 		"a table whose every column is preserved vanished from the document")
 	require.Equal(t, "public.currencies", doc.TablesNotWritten[0].Table)
-	require.Contains(t, doc.TablesNotWritten[0].Skipped, "no statement")
+	require.Contains(t, doc.TablesNotWritten[0].Skipped, "nothing is written")
 	require.Len(t, doc.TablesNotWritten[0].Reviewed, 1,
 		"a table reported as reviewed does not carry the columns that were reviewed")
 }

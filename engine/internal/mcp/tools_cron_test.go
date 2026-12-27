@@ -28,7 +28,7 @@ func TestListScheduledRoutes_SaysWhichCanBeFired(t *testing.T) {
 	require.Equal(t, "/api/cron/tick", out.Routes[0].Path)
 	require.False(t, out.Routes[1].Fireable)
 	require.Contains(t, out.Routes[1].Why, "command")
-	require.Contains(t, out.Summary, "2 scheduled routes declared, 1 can be fired")
+	require.Contains(t, out.Summary, "2 scheduled routes listed, 1 can be called")
 }
 
 func TestFireScheduledRoute_IsNotReadOnly(t *testing.T) {
