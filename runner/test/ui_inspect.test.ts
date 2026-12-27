@@ -158,6 +158,7 @@ test('a page that jumps because the inspection held its answer back is not blame
 test('a page that jumps by itself is reported', { timeout: 90_000 }, async () => assert.deepEqual((await jumps(() => false, 1_000)).seen, [true, 0]));
 test('and also when only its first load was held', { timeout: 90_000 }, async () => {
   const r = await jumps((n) => n === 1, 1_000); assert.equal(r.refused, 1, 'the control'); assert.deepEqual(r.seen, [true, 0]);
+});
 
 test('a page counts as inspected only when nothing on it was left out', { timeout: 600_000 }, async () => {
   // Time is what this is not about: a page the time ran out on is not inspected
