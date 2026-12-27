@@ -300,7 +300,7 @@ func TestHints_ADestructiveToolIsNeverADefaultAndKeepsItsHint(t *testing.T) {
 
 func TestClientsThatIgnoreListChanged_GetEveryToolAtFirst(t *testing.T) {
 	t.Parallel()
-	for client, all := range map[string]bool{"codex-mcp-client": true, "Cursor": false, "": false, "claude-code": false, "a-new-client": false} {
+	for client, all := range map[string]bool{"codex-mcp-client": true, "Cursor": true, "cursor-vscode": false, "": false, "claude-code": false, "a-new-client": false} {
 		s := connect(t, client, Config{WorkDir: repoAt(t, shopManifest)})
 		got := s.list()
 		if !all {
