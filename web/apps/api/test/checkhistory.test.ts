@@ -427,6 +427,42 @@ describe('the history of each check', {
     assert.equal(commitOf(page, page.checks[0].firstFailed.run), 'c1')
   })
 
+  it('ORDER an older engine, then one that words a title differently: the same checks, still there since then', async () => {
+    const repo = repository('retitled')
+    const hosts = ['a.example', 'b.example']
+    const at = (name: string, result: string, title: (host: string) => string): Sent[] => hosts.map((host) => ({
+      key: `finding|${name}|${host}`, kind: 'finding', name, place: host, title: title(host), result, new_scope: 'egress',
+    }))
+    const older = [
+      ...at('egress_surprise', 'warn', () => 'A page asked for 2 hosts.'), ...at('egress_other', 'pass', () => '2 hosts.')]
+    const newer = [
+      ...at('egress_surprise', 'warn', (host) => `A page asked for ${host}.`), ...at('egress_other', 'pass', (host) => `${host}.`)]
+    await run(repo, { minute: 1, checks: older, looked: ['egress'] })
+    await run(repo, { minute: 2, checks: older, looked: ['egress'] })
+    await run(repo, { minute: 3, checks: newer, looked: ['egress'] })
+
+    const page = await checks(repo)
+    assert.equal(page.checks.length, 4, 'a new title is not a new check')
+    for (const c of page.checks) {
+      const bad = c.name === 'egress_surprise'
+      assert.deepEqual(c.strip, Array(3).fill(bad ? 'warn' : 'pass'), c.key)
+      assert.equal(c.changed, false, c.key)
+      assert.equal(commitOf(page, c.failingSince?.run), bad ? 'c1' : undefined, c.key)
+      assert.ok(c.title.includes(c.place), `${c.key} is shown with the newest title: ${c.title}`)
+    }
+    const of = await changes({ runId: page.runs[0].id })
+    assert.deepEqual(of.problems.map((p: any) => [p.key, p.relation]),
+      hosts.map((host) => [`finding|egress_surprise|${host}`, 'known']))
+    assert.deepEqual([of.fixed, of.quiet], [[], []])
+
+    // A pull request with the newer engine, and a base branch that has only the older one.
+    const base = repository('retitled-base')
+    await run(base, { minute: 1, checks: older, looked: ['egress'] })
+    const asked = (await compare({ repository: base, branch: 'pr', checks: newer, looked: ['egress'] })).body
+    assert.deepEqual(asked.relations, Object.fromEntries(hosts.map((host) => [`finding|egress_surprise|${host}`, 'known'])))
+    assert.deepEqual(asked.fixed, [])
+  })
+
   it('a pull request is compared with the branch it merges into, as that was at the time', async () => {
     const repo = repository('pull')
     await run(repo, { minute: 1, checks: [workflow('pass'), workflow('fail', 'pay')] })

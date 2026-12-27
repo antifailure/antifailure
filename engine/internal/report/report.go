@@ -192,6 +192,9 @@ type Workflow struct {
 	Detail string
 	Steps  []string
 	Trace  string
+	// Watch opens the workflow's recording, printed for a failed one only. Empty
+	// when no recording was stored.
+	Watch string `json:"watch,omitempty"`
 	// Visited and Requests are what the workflow's browser reached, carried into
 	// route coverage. Empty means the runner did not say, not that it reached
 	// nothing.
@@ -1195,6 +1198,8 @@ func SharedSettings(m *schema.Manifest) *schema.Manifest {
 	return &out
 }
 
+const seeQuoted = "Run af ci locally on this commit to see what it wrote or answered."
+
 const retryInvariant = "Run af ci locally on this commit to see the database message."
 
 // RowCount is the sample size, including after sharing removed the rows.
@@ -1294,6 +1299,10 @@ func (r Run) ForSharing() Run {
 		}
 		if before, said, ok := strings.Cut(f.Detail, NotApplied); ok && f.Rule == "rolling_compatibility_unverified" {
 			f.Detail = before + NotApplied + SharedMigrationError(said)
+		}
+		if f.Quoted != "" {
+			// Detail stays, because it is how a finding is recognized.
+			f.Quoted = seeQuoted
 		}
 		if f.Rule == pgcrash.RuleInvariantUnevaluated || (blocked && f.Rule == "unevaluated") {
 			f.Detail = retryInvariant

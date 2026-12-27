@@ -66,6 +66,10 @@ func (r Run) Markdown() string {
 	return b.String()
 }
 
+// watchLink is an address that stays a link: nothing in it can end the link and
+// begin something else in the comment.
+var watchLink = regexp.MustCompile(`^https?://[A-Za-z0-9.-]+(?::[0-9]+)?/[A-Za-z0-9/._~%?&=#-]*$`)
+
 // problemSection is everything that stops the merge: what a person would see,
 // and how to see it again.
 func (r Run) problemSection() string {
@@ -80,6 +84,9 @@ func (r Run) problemSection() string {
 			b.WriteString(stepList(w, true))
 		} else {
 			fmt.Fprintf(&b, "- See it again: %s\n", r.rerun())
+		}
+		if watchLink.MatchString(w.Watch) {
+			fmt.Fprintf(&b, "\n[Watch it happen](%s)\n", w.Watch)
 		}
 		b.WriteString(traceLine(w.Trace))
 		b.WriteString("\n")
@@ -259,8 +266,10 @@ const toSeeIt = " To see it: "
 // base branch says about it, or empty. A finding that stops the
 // merge or could not look is bold and a warning is not.
 func findingBlock(f Finding, again, since string) string {
-	detail := f.Detail
-	if i := strings.LastIndex(detail, toSeeIt); i >= 0 {
+	detail := f.Says()
+	// Only the inspection writes its steps this way. Any other finding can quote
+	// the application, and the application can write anything.
+	if i := strings.LastIndex(detail, toSeeIt); i >= 0 && strings.HasPrefix(f.Rule, "ui.") {
 		steps := prose(detail[i+len(toSeeIt):])
 		if again != "" {
 			steps += " Or " + again

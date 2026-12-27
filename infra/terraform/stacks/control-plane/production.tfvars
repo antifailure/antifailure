@@ -509,3 +509,16 @@ agentrail_enabled = true
 # The same signing key as staging: one key, hosted-2026-09, issues both
 # installations' licences. A public key, not a secret.
 license_public_keys = "hosted-2026-09=FoNrZRWV4hQhMKtPYwCHHvvtpjmOyYb5MEg6C4LBkoA"
+
+# FOR ONE RELEASE. 0 counts the deliveries that failed and asks GitHub for none.
+#
+# Why: a rollback moves the traffic back and leaves the newer revision running.
+# What that one asks for GitHub delivers to the older one, and the release before
+# #1056 believes a late event as if it had just happened. An approval of a fork
+# whose label is off again would count again.
+#
+# When it goes: only when the commit on /readyz of production contains #1056, so
+# that a rollback goes to a release that has it too, and within three days of that
+# deploy. What failed since then is asked for once this line is out, and GitHub
+# keeps a failed delivery no longer than three days.
+github_redeliver = "0"

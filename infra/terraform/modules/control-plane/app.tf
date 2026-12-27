@@ -990,6 +990,14 @@ resource "azurerm_container_app" "this" {
         }
       }
 
+      dynamic "env" {
+        for_each = var.github_redeliver == "" ? [] : [var.github_redeliver]
+        content {
+          name  = "AF_GITHUB_REDELIVER"
+          value = env.value
+        }
+      }
+
       # Model prices, added to the built-in defaults rather than replacing them.
       # Dynamic; the application treats blank as "use the defaults", so an empty
       # block would say the same thing at more length.

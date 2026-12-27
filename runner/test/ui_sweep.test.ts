@@ -75,7 +75,8 @@ test('a request sent after the answer is a new one, and one sent before it is no
       if (q.url !== '/api/save') { r.writeHead(200, { 'content-type': 'text/html' }); r.end(`<!doctype html><title>x</title><link rel="icon" href="data:,"><button>Save</button>`); return; }
       if (++saves === 2) second();
       const first = saves === 1; if (first && !waits) await came;
-      r.writeHead(200, { 'content-type': 'text/plain' }); r.write('o'); if (first) await came; r.end('k');
+      // A moment after it, because both in one millisecond are not one during the other.
+      r.writeHead(200, { 'content-type': 'text/plain' }); r.write('o'); if (first) { await came; await new Promise((ok) => setTimeout(ok, 50)); } r.end('k');
     })(); });
     await new Promise<void>((ok) => shop.listen(0, '127.0.0.1', ok));
     const p = await open();

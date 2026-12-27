@@ -211,8 +211,14 @@ func (r Run) History(opts HistoryOptions) History {
 		}
 		for _, place := range r.places(*f) {
 			newScope, goneScope := r.scopes(f.Rule, place, opts)
+			key := HistoryKey(historyFinding, f.Rule, place)
+			if f.NewHere {
+				// Not the old one with the same rule and place. The branch keeps it one
+				// row over the runs of a pull request, and apart from the next one's.
+				key = HistoryKey(historyFinding, f.Rule, place, "new here", r.Branch)
+			}
 			add(HistoryCheck{
-				Key: HistoryKey(historyFinding, f.Rule, place), Kind: historyFinding, Name: f.Rule,
+				Key: key, Kind: historyFinding, Name: f.Rule,
 				Place: place, Title: clipped(titleAt(*f, place)), Result: result,
 				NewScope: newScope, GoneScope: goneScope, Of: f,
 			})
@@ -323,6 +329,12 @@ func titleAt(f Finding, place string) string {
 		return "Too many requests failed under load."
 	case f.Rule == "load_regression":
 		return place + " is slower under load than the limit allows."
+	case f.Rule == "egress_surprise" && f.Setup:
+		return "A page asked the test browser for " + place + ", which nothing in the manifest mentions."
+	case f.Rule == "egress_surprise":
+		return "The environment tried to reach " + place + ", which nothing in the manifest mentions."
+	case f.Rule == "egress_unsubstituted_credential":
+		return "A request to " + place + " left under a sandbox rule without the credential being replaced."
 	}
 	return f.Title
 }
@@ -481,6 +493,15 @@ func (c *Comparison) sentences(checks []HistoryCheck) string {
 	places := map[string][]string{}
 	for _, check := range checks {
 		said := c.sentence(check.Key)
+		if check.Of.NewHere {
+			said = ""
+		} else if check.Of.Uncompared && c.Relations[check.Key] == "known" {
+			did := " This service already crashed "
+			if check.Name == "service.stopped" {
+				did = " This service already stopped "
+			}
+			said = strings.Replace(said, " Already ", did, 1) + " Whether for the same reason was not compared."
+		}
 		if _, seen := places[said]; !seen {
 			order = append(order, said)
 		}

@@ -31,6 +31,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/datastore/broker` turns a topics_only datastore's declared shape into the command that creates it inside the environment.
 - `engine/internal/datastore/clickhouse` is the ClickHouse datastore, which is the second store an environment can hold and the first one that is not the primary Postgres.
 - `engine/internal/datastore/mysql` is the MySQL datastore, where masked copies and branches are databases on one server.
+- `engine/internal/datastore` holds what the local stores have in common: who may open them.
 - `engine/internal/db/dblab` implements the database provider backed by a Database Lab Engine, the self hosted thin cloning server from Postgres.ai.
 - `engine/internal/db/docker` is the local database provider, and the reference implementation of the provider interface.
 - `engine/internal/db/managed` answers one question per managed Postgres vendor: what, if anything, this repository has to build for it.
@@ -93,6 +94,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/runnerpath` answers one question in one place: where the agent runner might be.
 - `engine/internal/runtime/k8s` runs an environment as a namespace on a Kubernetes cluster.
 - `engine/internal/runtime/local` runs an environment as a set of Docker containers.
+- `engine/internal/runtime/logline` splits a container's log into lines with their times.
 - `engine/internal/scheduler` decides which queued run starts next.
 - `engine/internal/secrets` holds the engine's secret material: where a credential is loaded from, how it is resolved, and the keyring it can be kept in.
 - `engine/internal/security/authz` is the authorization security check family: it decides whether a change let an identity reach a thing that only another identity should reach, by exercising the sanitized twin and reading the outcome.
@@ -100,6 +102,8 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/security/sideeffect` counts the dangerous external effects a change causes and blocks on an unexplained increase over the base branch.
 - `engine/internal/security/ssrf` reads the egress decision log for requests the application was coaxed into making against an address it should never reach.
 - `engine/internal/security` is the contract every dynamic security check family plugs into, and nothing more.
+- `engine/internal/servicehealth/healthtest` holds the one test that both runtimes run against real containers: a service that fails in each way, beside two that must not be blamed.
+- `engine/internal/servicehealth` follows the services of an environment and says which ones crashed while it was in use.
 - `engine/internal/sqlload` rehearses a concurrent SQL workload against the branch.
 - `engine/internal/state` is the engine's crash safe local store.
 - `engine/internal/subset` takes a slice of a database rather than all of it.

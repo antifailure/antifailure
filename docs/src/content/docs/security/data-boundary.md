@@ -145,6 +145,10 @@ console, and every change goes to the audit log with what it was before.
 machine whose recordings must never leave it, whoever administers the
 organization.
 
+**A fork sends nothing.** The code of a pull request from a fork decides what its
+pages show, so its recordings stay on the machine that ran them, also when a
+maintainer let it run.
+
 **Only files the run made are sent.** The paths come from the runner's report,
 and a report is a file on disk. `collectEvidence` sends a path only if it
 resolves, symlinks and all, to a regular file inside this environment's
@@ -168,7 +172,8 @@ applies to files stored after it. Once it passes the file is not served, and a s
 lists the recording as dropped rather than as never made.
 
 **Who can open one.** A signed-in member of the organization who can view
-environments. A request for another organization's artifact is answered as if
+environments. The link in a pull request comment, **Watch it happen**, leads to the
+same check, and the comment itself holds no picture and no video. A request for another organization's artifact is answered as if
 it did not exist. The file is served with `Content-Security-Policy: default-src
 'none'; sandbox`, `X-Content-Type-Options: nosniff` and `Cache-Control: private,
 no-store`, so a recording cannot run script on the console's origin and is not
@@ -283,6 +288,8 @@ five rows locally. It leaves the rows, descriptions, column names and database m
 out of both report files, the job summary and the result a coding agent
 receives. A query that could not run still carries a message from the
 engine, so the control plane can tell it apart from a broken rule.
+For a service that [crashed](/docs/concepts/crashes), the report gives the rule, the
+service, the exit code and a count. It leaves out the lines that the service wrote.
 The [CI markers](/docs/guides/invariants#what-ci-prints) also turn on these limits for job logs.
 
 To see the rows, check out the commit and run `af ci` locally. To save

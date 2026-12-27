@@ -422,7 +422,7 @@ func documentOf(rep *env.TestReport, out *checked, clean func(string) string) te
 	}
 	for _, f := range ownFindings(out.Run) {
 		doc.Findings = append(doc.Findings, findingJSON{
-			Rule: f.Rule, Level: string(f.Level), Title: f.Title, Where: f.Where, Detail: f.Detail, Fix: f.Fix,
+			Rule: f.Rule, Level: string(f.Level), Title: f.Title, Where: f.Where, Detail: f.Says(), Fix: f.Fix,
 		})
 	}
 	if answered(out) {
@@ -533,8 +533,8 @@ func printFindings(e *Env, findings []report.Finding) {
 			if f.Where != "" {
 				e.Out.Printf("      %s\n", e.Out.S(StyleDim, f.Where))
 			}
-			if f.Detail != "" {
-				e.Out.Printf("      %s\n", e.Out.Wrap(f.Detail, 6))
+			if says := f.Says(); says != "" {
+				e.Out.Printf("      %s\n", e.Out.Wrap(says, 6))
 			}
 			if f.Fix != "" {
 				e.Out.Printf("      %s\n", e.Out.S(StyleDim, e.Out.Wrap(f.Fix, 6)))

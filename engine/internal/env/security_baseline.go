@@ -8,6 +8,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
+	"github.com/antifailure/antifailure/engine/internal/servicehealth"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -75,6 +76,9 @@ type BaselineTwin struct {
 	// Workflows are the results of the workflows, so that a retry on one side
 	// only is seen before the two are compared.
 	Workflows []WorkflowResult
+	// Services is what became of the base's own services under the same drive,
+	// so a crash that was there before is not blamed on the change.
+	Services servicehealth.Reading
 	// Rev is the base revision the twin was built from, and How is how that ref
 	// was resolved, for the note the collector writes.
 	Rev string
@@ -173,7 +177,12 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 		return result, errors.New("the base twin came up with no URL, so nothing could be driven against it")
 	}
 
+	services := baseline.WatchServices(ctx)
+	defer services.Close()
+
 	workflows, driveErr := driveBaseline(ctx, baseline, o.opts.Manifest, opts.RunnerPath)
+
+	services.Look(ctx, servicehealth.Repeated)
 
 	limit := opts.Limit
 	if limit <= 0 {
@@ -187,6 +196,7 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 		return result, measureErr
 	}
 	result.Decisions, result.Messages, result.Workflows = decisions, messages, workflows
+	result.Services = services.Reading()
 	return result, nil
 }
 

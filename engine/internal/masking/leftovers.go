@@ -42,13 +42,15 @@ type Leftovers struct {
 // is disabled and separated from its slot first: dropping it otherwise connects to
 // the server it follows and drops the slot there. Postgres does the same for each
 // table whose first copy is not finished, slot or no slot, so those are forgotten too.
+// Its number is asked for only then: before Postgres 14 no role but a superuser may
+// read that column, and this list is made for every role.
 const waysOut = `
 SELECT 1, 'the subscription ' || s.subname,
        format('ALTER SUBSCRIPTION %1$I DISABLE; ALTER SUBSCRIPTION %1$I SET (slot_name = NONE); DO $do$ BEGIN
-         IF EXISTS (SELECT 1 FROM pg_catalog.pg_subscription_rel WHERE srsubid = %2$s AND srsubstate <> ''r'') THEN
-           DELETE FROM pg_catalog.pg_subscription_rel WHERE srsubid = %2$s;
+         IF EXISTS (SELECT 1 FROM pg_catalog.pg_subscription_rel r JOIN pg_catalog.pg_subscription s ON s.oid = r.srsubid WHERE s.subname = %1$L AND s.subdbid = %2$s AND r.srsubstate <> ''r'') THEN
+           DELETE FROM pg_catalog.pg_subscription_rel r USING pg_catalog.pg_subscription s WHERE s.oid = r.srsubid AND s.subname = %1$L AND s.subdbid = %2$s;
          END IF;
-       END $do$; DROP SUBSCRIPTION %1$I', s.subname, s.oid)
+       END $do$; DROP SUBSCRIPTION %1$I', s.subname, s.subdbid)
 FROM pg_subscription s WHERE s.subdbid = (SELECT oid FROM pg_database WHERE datname = current_database())
 UNION ALL
 SELECT 2, 'the foreign server ' || s.srvname, format('DROP SERVER %I CASCADE', s.srvname) FROM pg_foreign_server s

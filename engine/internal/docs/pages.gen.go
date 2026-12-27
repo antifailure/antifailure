@@ -620,6 +620,134 @@ The limits are part of the feature:
   no ` + "`" + `member` + "`" + `; the others get the persona every
   workflow without one gets.
 `,
+	"concepts/crashes.md": `---
+title: Crashes
+description: A service that dies or logs a crash while your change is tested is a finding, even when every page still answered.
+sidebar:
+  order: 24
+---
+
+A background worker can die while every page still works. An API can log a crash
+and answer 200. ` + "`" + `af ci` + "`" + ` and ` + "`" + `af test` + "`" + ` look for both, and you have nothing to turn
+on.
+
+It follows every service in the environment while your workflows and checks run,
+while load runs and while the security checks run.
+
+## What it finds
+
+| Rule | What happened |
+| --- | --- |
+| ` + "`" + `service.crashed` + "`" + ` | A service ended with an exit code other than 0. On Kubernetes, where it is started again, the report says how many times. |
+| ` + "`" + `service.out_of_memory` + "`" + ` | A service was ended because it used more memory than it may. |
+| ` + "`" + `service.stopped` + "`" + ` | A web service or a worker ended with exit code 0, and it was meant to keep running. Or something outside killed it, with exit code 137 or 143, and it did not come back. |
+| ` + "`" + `service.logged_crash` + "`" + ` | A service kept running and logged a crash: a Go or Rust panic, an unhandled exception in Node, Python, Java, .NET, PHP or Ruby, or a line at the level fatal. |
+| ` + "`" + `service.not_checked` + "`" + ` | Nobody could look: a log could not be read or was too big, or a copy of a service was gone before anybody saw how it ended. |
+
+On your own computer each finding shows the line that says why, and the last lines
+the service wrote. In CI, and in the pull request comment and both report files
+everywhere, it leaves these lines out, and the error of a runtime that could not
+be asked. A row of your database can stand in them. Check out the commit and run
+` + "`" + `af ci` + "`" + ` to see them.
+
+Secrets are removed first, also when a colour code or a line break divides them.
+From a private key no line is kept. When the value of a name in your manifest
+could not be read, no line of any service is shown, and the finding names it.
+
+Everything else in these lines is shown as the service wrote it. That can be:
+
+- a value that is neither in your manifest nor recognised by its form
+- a declared value of fewer than 4 characters, or one that is an ordinary word
+  such as ` + "`" + `admin` + "`" + `
+- a declared value of fewer than 12 characters inside a longer word
+- a value marked ` + "`" + `required: false` + "`" + ` that was there when the environment started
+  and was gone, without an error, when the report was written
+- an email address, or what stands in a row of the database
+
+An agent that asks with ` + "`" + `check_change` + "`" + ` gets the rule and the name of the service,
+and none of these lines. A crash that happens many times is one finding with a
+count.
+
+## What fails the check
+
+A crash that your change brings fails the check. When the environment of the
+base branch crashes in the same way, the report says it was already there and
+the finding is a warning. The same way means the same service, the same exit
+code and the same message. A service that already crashed and now crashes for
+another reason fails the check. The history of your checks on the control plane
+gives such a new crash a row of its own, apart from the old one. It keeps the
+service and not the message, so it says "cannot tell" about where else the new
+crash was seen.
+
+The base branch is not always measured. A change that touches no code has no
+second environment, for example. A crash then fails the check, and the report
+says that nothing was compared. When the last run of the base branch had a crash
+of that service, the report says so, and says that nobody compared the reasons.
+
+A worker that ended with exit code 0 may be meant to finish. It is only a note
+when it ended on the base branch too, however it ended there, when the base
+branch does not have it, or when there was nothing to compare it with. It fails
+the check when the base branch keeps it running.
+
+When a workflow did not finish on the base branch, the base never reached what
+came after. A new crash is then a warning, and the report opens with "Could not
+tell if this is ready to merge".
+
+The base environment is explored and probed for access like yours, and runs your
+workflows. It gets nothing else. A service that ends during your ` + "`" + `checks` + "`" + `, the
+load or the security checks is a warning, because the base was never driven
+through that part.
+The same goes for the workflows when load runs beside them. Nobody can say then
+whether your change is the reason, so the report opens with "Could not tell if
+this is ready to merge". The exit code is 0 in that case, unless
+something else fails the check. A crash that is only logged in such a part is a
+warning and nothing more.
+
+` + "`" + `policy.service_crash: warn` + "`" + ` reports without failing, and ` + "`" + `ignore` + "`" + ` turns it off.
+What nobody could look at follows ` + "`" + `policy.unevaluated` + "`" + `, which also fails by
+default. With ` + "`" + `ignore` + "`" + ` the report still names it, in the folded part.
+
+A service that wrote more than 256 MB between two looks was read in part. So was
+one whose log could not be read to its end in the minute that all services share
+at each look. That is a warning at most, and the report says that nobody could
+tell. A crash in the part that was read still counts.
+
+## What it does not count
+
+- A cron service that ends with exit code 0.
+- Exit codes 137 and 143 when the service is running again. They mean that
+  something outside stopped it. Running out of memory is always counted.
+- The word error in ordinary text, or an exception that the application caught
+  and logged. A Python traceback by itself is not counted for this reason.
+
+## What it does not see
+
+These can still pass:
+
+- A new crash behind a workflow for a new feature. That workflow fails on the base
+  branch, which does not have the feature, so the crash is only a warning.
+- A crash that is only logged while load or the security checks run. It is a
+  warning.
+- Nothing watches the services after the security checks. The interface
+  inspection and the declared faults come next, and they stop services on
+  purpose. A crash after that is not seen.
+- A crash in a log format it does not know.
+- A child process that died and was replaced while the service itself kept
+  running, unless the service logged it as a crash.
+- Lines written before the environment was ready.
+- On Kubernetes, restarts before the environment was ready, and the logs of any
+  run but the last two. A service that ended again too soon is reported without
+  its last lines, and compared with the base branch by its exit code.
+- ` + "`" + `af test` + "`" + ` with ` + "`" + `--only` + "`" + ` does not do this, because it runs only what you named.
+
+When a log could not be read, the report says which one. Nobody having looked is
+never shown as nothing having crashed.
+
+## See also
+
+- [Background workers](/docs/guides/background-workers)
+- [Fault injection](/docs/guides/chaos), for services stopped on purpose
+`,
 	"concepts/detection.md": `---
 title: Detection
 description: How af init reads a repository, and what it does when it is not sure.
@@ -14698,6 +14826,14 @@ read. The engine sends the file's size and SHA-256 with it, and the control
 plane refuses a body that matches neither, or one whose first bytes are not
 the type it claims.
 
+The files of workflows that did not pass are sent first, the video of a failed
+one before anything else and the traces after the pictures. The files of
+workflows that passed come last. When there is no room for a file, smaller ones
+after it are still tried.
+
+A run for a pull request from a fork sends nothing, because the fork's code
+decides what its pages show.
+
 The run's report says what happened:
 
 ` + "`" + "`" + "`" + `text
@@ -14718,6 +14854,17 @@ AF_ARTIFACTS=local af test
 
 Use it on a machine whose recordings must never leave it. The run's report says
 the recordings stayed there and why.
+
+## From the pull request
+
+Under each failed workflow the comment has a link, **Watch it happen**. It opens
+the page of the run in the console with the video three seconds before the last
+step. It opens at its start when the step came sooner than that, or when its
+second is not known. Somebody who is not signed in signs in first and then lands
+on the same second. Only a member who can see the environment can open it.
+
+There is a link only when the video was stored. A failed upload leaves the
+comment without one and changes nothing about the result.
 
 ## Opening one
 
@@ -14748,9 +14895,11 @@ and leaves the files that are already kept until they expire.
 
 ## Limits
 
-An organization keeps at most 256 MiB of recordings. An upload that would pass
-that is refused, and the report says how much the organization holds. Space
-comes back as kept files expire. The check and the write happen under one lock
+An organization keeps at most 256 MiB of recordings. Recordings of workflows
+that passed may take half of that, so that there is room for the ones that fail.
+An upload that would go past either is refused, and the report says how much is
+held and how many files stayed on the machine. Nothing is deleted to make room.
+Space comes back as kept files expire. The check and the write happen under one lock
 per organization, so uploads from several runs at once cannot together keep
 more than the quota. A self-hosted installation can change the quota with
 ` + "`" + `AF_ARTIFACT_ORG_QUOTA_MIB` + "`" + `; see the
@@ -17233,6 +17382,36 @@ server's storage policy: with a multi disk policy, or a source and a
 destination on different volumes, ClickHouse copies the parts instead and
 branch time becomes proportional to size. So the capability is declared false
 and the fast case is a bonus rather than a promise.
+
+### Who can open a store
+
+All environments of a machine share one server for each engine. Its admin
+password is random and stays with ` + "`" + `af` + "`" + `. Each environment gets a user of its own,
+and that user is in the address your services receive. It can do everything
+inside its own database: tables, views, triggers, routines and events, and in
+ClickHouse dictionaries and materialized views too. It cannot read or change
+the rows of another environment or of a golden, make further databases or
+users, or change settings of the server.
+
+It can learn a little about the others. MySQL shows every user the names of the
+databases and tables on the server. ClickHouse tells a user who knows the names
+of another database and table what columns it has and how many rows.
+
+In ClickHouse two more things differ from a server of your own:
+
+- The user cannot drop its own database. An application that starts over by
+  dropping its database has to drop the tables instead.
+- The user can make tables of the MergeTree family, ` + "`" + `Memory` + "`" + `, ` + "`" + `Log` + "`" + `, ` + "`" + `TinyLog` + "`" + `,
+  ` + "`" + `StripeLog` + "`" + `, ` + "`" + `Null` + "`" + `, ` + "`" + `Set` + "`" + ` and ` + "`" + `Join` + "`" + `, and views of both kinds. Every other
+  engine is refused, among them ` + "`" + `Buffer` + "`" + `, ` + "`" + `Merge` + "`" + ` and ` + "`" + `Distributed` + "`" + `. A golden
+  does not hold such tables either, and ` + "`" + `af golden refresh` + "`" + ` names each one it
+  left out.
+
+A server that an older ` + "`" + `af` + "`" + ` started keeps its old password, which is public, and
+other containers can open it until you replace it. The limit on the engines is
+missing there as well. ` + "`" + `af up` + "`" + ` names such a server and gives the commands. They
+remove every store and every golden on that server, for every project on the
+machine.
 
 ### MySQL
 
@@ -23223,6 +23402,7 @@ has the order for the four features whose credential Terraform must not hold.
 | ` + "`" + `AF_STRIPE_API_BASE` + "`" + ` | ` + "`" + `https://api.stripe.com` + "`" + ` | Where the Stripe API lives. For tests, which point it at the engine's own Stripe mock pack, and for nothing else. |
 | ` + "`" + `AF_HOSTED_REQUIRED_PLAN` + "`" + ` | unset | Set to ` + "`" + `enterprise` + "`" + ` on a hosted control plane that is sold only to enterprise organizations. Authentication, sign-out and the exits remain reachable; browser procedures, CLI provider operations, model proxy requests and engine ingestion are refused until Stripe grants the enterprise plan. The exits are billing, exporting the organization's data, deleting the organization, closing an account, and listing and revoking sessions: a plan gate may restrict what the product does for a customer and may never restrict their ability to leave, to retrieve what is theirs, or to secure their account. Any other value stops the process. Setting this while billing is off also stops the process, because otherwise no customer could satisfy the gate, and so does setting it to a plan that has no Stripe price, which is the same contradiction reached the other way: billing can be on while the gated plan itself is not sold self-serve. Leave it unset when self-hosting. |
 | ` + "`" + `AF_OPERATOR_SETS_PLAN` + "`" + ` | unset | Set to ` + "`" + `1` + "`" + ` on an installation where whoever runs the control plane also decides each organization's plan. Unset, ` + "`" + `billing.set` + "`" + ` is refused and the plan can only come from a signed Stripe delivery, which is the right answer anywhere the people signing in are not the operator: the first person into an organization becomes its owner, an owner holds ` + "`" + `billing.manage` + "`" + `, and on a plane that takes no payment that would be a signed-in stranger granting themselves the largest plan. It is off by default rather than on because the dangerous configuration is the one where nothing has been configured yet, and a flag that has to be remembered would be forgotten by exactly that operator. Set it when you run the control plane for yourself; you can already write the column with ` + "`" + `psql` + "`" + `, and this is the same act with an audit entry. Setting it together with any Stripe variable or with ` + "`" + `AF_HOSTED_REQUIRED_PLAN` + "`" + ` stops the process, because a plan that can be granted by hand is not a plan anybody has to buy. Any value other than ` + "`" + `1` + "`" + `, ` + "`" + `0` + "`" + `, ` + "`" + `true` + "`" + `, ` + "`" + `false` + "`" + ` or unset stops the process. |
+| ` + "`" + `AF_GITHUB_REDELIVER` + "`" + ` | unset | Which failed webhook deliveries GitHub is asked to send again, because it does not do that by itself. Unset, those that failed since this control plane began to ask, which is when the release that added this set up its database. Older ones are only counted on the health page. Set to ` + "`" + `1` + "`" + ` to ask for those as well. Look at their number first: it can be everything that failed in the last three days, and it is sent the oldest first, at most three a minute for one installation. Set to ` + "`" + `0` + "`" + ` to ask for nothing and only count. Any other value stops the process at startup. |
 | ` + "`" + `AF_CONSOLE_DIR` + "`" + ` | ` + "`" + `/app/console-out` + "`" + ` | Where the console's build is. The published image carries it at the default and nothing needs setting. Point it elsewhere only if you build ` + "`" + `console/` + "`" + ` yourself. A directory that is not there is not fatal: the API serves normally, the start-up log says the console is missing, and every page answers with that sentence rather than a blank 404 that reads like a routing bug. |
 
 ## Read by the enterprise edition
@@ -27442,6 +27622,7 @@ refused at the line rather than treated as the weakest one.
 | ` + "`" + `chaos_failure` + "`" + ` | ` + "`" + `fail` + "`" + ` | A fault's recovery was wrong: a commit the client was told was committed is gone, a row is present that no client wrote, a replay stopped short, a heap and an index disagree, or one of this project's own ` + "`" + `invariants` + "`" + ` held before the fault and does not hold after the recovery. |
 | ` + "`" + `chaos_unverified` + "`" + ` | ` + "`" + `warn` + "`" + ` | A fault run could not establish what it set out to: nothing crashed, no replay is recorded, the control file would not parse, ` + "`" + `amcheck` + "`" + ` is absent, an invariant could not be asked, or an invariant was already violated before the fault so nothing after it is attributable to the fault. A separate key because a check that found a problem and a check that could not look are different facts. |
 | ` + "`" + `ui` + "`" + ` | ` + "`" + `fail` + "`" + ` | A defect in the interface on a page the change reaches. One on a page it does not reach is a warning at most, and so is anything smaller than a defect. |
+| ` + "`" + `service_crash` + "`" + ` | ` + "`" + `fail` + "`" + ` | A service ended by itself, ran out of memory or logged a crash while the environment was in use. One the base branch has as well is a warning at most. See [Crashes](/docs/concepts/crashes). |
 
 See [verdicts](/docs/concepts/verdicts) for what each level does to the run
 and to the exit code.
@@ -29456,6 +29637,7 @@ What each class of finding does to the pull request check. A finding at 'fail' f
 | ` + "`" + `review` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A finding from the static code reviewer, the model-backed lane that reads the change's added lines and reports the correctness defects a diff introduces: an off-by-one, a nil dereference, an unhandled error, a boundary the new code does not hold, a new code path with no caller. It defaults to warn rather than fail because the reviewer is an LLM reading a diff and its findings are probabilistic, so it advises without blocking a merge on a model's say-so. Raise it to fail once the project trusts it, or set it to ignore to drop the findings. The reviewer runs only when the change touched code and only when a model key is configured; with no key it is skipped and the run says so. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `rolling_compatibility` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | The previous release breaks on the migrated database. During a deploy both versions use that database. A workflow counts only when it passes without the migrations. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `security` + "`" + ` | object | no | What each dynamic security check finding does to the pull request check, keyed by the finding's rule such as security.authz.idor or security.headers.cookie_not_secure. A finding at fail stops the merge, one at warn is reported and the check still passes, and one at ignore is dropped. The keys are open on purpose: the legal ones are the keys the security check families declare, which the engine knows and this document does not, so a key set here that no family reads is carried until the family that reads it lands. Only the level is constrained, the same three values every other policy key takes. |
+| ` + "`" + `service_crash` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A service that ended by itself, ran out of memory or logged a crash while the environment was in use. A crash the base branch has as well is a warning at most. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `ui` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A defect in the interface that the change can reach. A defect on a page the change does not reach is a warning at most, and so is anything smaller than a defect. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `unevaluated` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | An invariant that could not be evaluated, or a check that could not run, counts against the change at this level, which defaults to fail; warn records it and exits zero, and ignore drops it. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `workflows_unverified` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A run in which no workflow reached a verdict about the application, because every one was blocked or unverified or because none was declared. Distinct from a single blocked workflow, which is never counted against the application: one gap in the tooling is not evidence, and a run where every workflow was a gap has tested nothing at all, so reporting it as a pass says the application was checked when it was not. Set it to warn if the project has no workflows yet and you would rather record that choice than be told about it. Defaults to ` + "`" + `fail` + "`" + `. |
@@ -30223,6 +30405,10 @@ console, and every change goes to the audit log with what it was before.
 machine whose recordings must never leave it, whoever administers the
 organization.
 
+**A fork sends nothing.** The code of a pull request from a fork decides what its
+pages show, so its recordings stay on the machine that ran them, also when a
+maintainer let it run.
+
 **Only files the run made are sent.** The paths come from the runner's report,
 and a report is a file on disk. ` + "`" + `collectEvidence` + "`" + ` sends a path only if it
 resolves, symlinks and all, to a regular file inside this environment's
@@ -30246,7 +30432,8 @@ applies to files stored after it. Once it passes the file is not served, and a s
 lists the recording as dropped rather than as never made.
 
 **Who can open one.** A signed-in member of the organization who can view
-environments. A request for another organization's artifact is answered as if
+environments. The link in a pull request comment, **Watch it happen**, leads to the
+same check, and the comment itself holds no picture and no video. A request for another organization's artifact is answered as if
 it did not exist. The file is served with ` + "`" + `Content-Security-Policy: default-src
 'none'; sandbox` + "`" + `, ` + "`" + `X-Content-Type-Options: nosniff` + "`" + ` and ` + "`" + `Cache-Control: private,
 no-store` + "`" + `, so a recording cannot run script on the console's origin and is not
@@ -30361,6 +30548,8 @@ five rows locally. It leaves the rows, descriptions, column names and database m
 out of both report files, the job summary and the result a coding agent
 receives. A query that could not run still carries a message from the
 engine, so the control plane can tell it apart from a broken rule.
+For a service that [crashed](/docs/concepts/crashes), the report gives the rule, the
+service, the exit code and a count. It leaves out the lines that the service wrote.
 The [CI markers](/docs/guides/invariants#what-ci-prints) also turn on these limits for job logs.
 
 To see the rows, check out the commit and run ` + "`" + `af ci` + "`" + ` locally. To save
@@ -31357,6 +31546,18 @@ az containerapp ingress traffic set -n afcp-app -g af-cp-centralus \
 This is the exact command step 5 of ` + "`" + `deploy.sh` + "`" + ` runs when its own gate catches
 the failure.
 
+If the good revision is from before ` + "`" + `AF_GITHUB_REDELIVER` + "`" + ` existed, deactivate the
+newer one now that it has no traffic:
+
+` + "`" + "`" + "`" + `sh
+az containerapp revision deactivate -n afcp-app -g af-cp-centralus \
+  --revision <newer-revision>
+` + "`" + "`" + "`" + `
+
+Otherwise it goes on asking GitHub for failed webhooks, and the older one takes them
+for events that happened just now. Setting the variable to ` + "`" + `0` + "`" + ` does not help here,
+because that makes another revision and leaves this one running.
+
 **3. Verify it took, the same way the pipeline does.**
 
 ` + "`" + `az` + "`" + ` can say the weight moved while the origin still answers from a cache or a
@@ -32125,7 +32326,7 @@ plane records about its own failures](#what-the-control-plane-records-about-its-
 
 ## What the alerts mean
 
-Six of the ten rules in ` + "`" + `observability/alerts/antifailure.rules.yml` + "`" + ` have a
+Nine of the thirteen rules in ` + "`" + `observability/alerts/antifailure.rules.yml` + "`" + ` have a
 section here. ` + "`" + `ControlPlaneAvailabilityBudgetBurningSlowly` + "`" + `, ` + "`" + `ControlPlaneIsSlow` + "`" + `,
 ` + "`" + `TheFailureStoreIsLosingFailures` + "`" + ` and ` + "`" + `TheFailureStoreCannotWrite` + "`" + ` do not; read
 their annotations. They read the counters the control plane keeps itself, so they
@@ -32168,6 +32369,55 @@ The one to act on immediately. An engine treats a rejection as delivery and does
 not send that event again, so every rejected event is permanently lost and the
 environment it described may never advance again in the dashboard. The reason is
 on the ingestion response and in the API log for that batch.
+
+### GitHubDeliveriesAreNotGettingThrough, GitHubDeliveriesWereLost
+
+GitHub sends a webhook delivery once. When this control plane could not take it,
+because the database was away, a handler failed, or a deploy ended the process,
+GitHub writes the failure into its own log and does nothing more. The control
+plane reads that log every minute and counts the failures on the **System health**
+page. It asks for each one again: within about a minute, then after 5 and 15
+minutes, then 1, 4 and 12 hours, six times in all and within the three days
+GitHub keeps it. A delivery the ledger has as handled is never asked for.
+
+A delivery that failed before the control plane began to do this is only counted.
+The page says how many there are. To ask for those as well, set
+` + "`" + `AF_GITHUB_REDELIVER=1` + "`" + `. With ` + "`" + `AF_GITHUB_REDELIVER=0` + "`" + ` it asks for nothing and only
+counts. The moment it began is ` + "`" + `asks_from` + "`" + ` in ` + "`" + `github_redelivery_sweep` + "`" + `, and a
+restart does not change it.
+
+Set it to ` + "`" + `0` + "`" + ` while a release from before this setting can still receive
+webhooks, which is during the first rolling upgrade. Before you roll back to such a
+release, set it to ` + "`" + `0` + "`" + ` or stop the newer one. The older one takes an event that
+comes late for one that happened just now, and could count an approval that was
+withdrawn since.
+
+The first alert means something has been waiting for an hour. The second means a
+delivery was given up on, and what it asked for did not happen, usually a pull
+request's check. The rows say which:
+
+` + "`" + "`" + "`" + `sql
+SELECT event, action, first_failed_at, asks, last_status, state, reason
+FROM github_redeliveries
+WHERE state <> 'recovered' ORDER BY first_failed_at;
+` + "`" + "`" + "`" + `
+
+For a pull request, pushing a commit or pressing **Re-run** on the check brings it
+back. After an outage that lost the event a workflow run was waiting for, the
+control plane starts that run again once, because the first one ended with nobody
+to report to.
+
+You can press **Redeliver** in the App's advanced settings yourself. Wait a
+minute after the failure. Within the first minute the control plane may not know
+yet that the event failed, and then it can take an old removal, suspension or
+**Re-run** for one that happened just now. An event that gives access is safe at
+any time, because GitHub is asked first.
+
+### FailedGitHubDeliveriesAreNotBeingRead
+
+No pass has finished for fifteen minutes, so a delivery that fails now is not
+counted anywhere. The log line is ` + "`" + `github redelivery sweep` + "`" + `. A wrong
+` + "`" + `AF_GITHUB_APP_ID` + "`" + ` or ` + "`" + `AF_GITHUB_APP_PRIVATE_KEY` + "`" + ` is the usual cause.
 
 ### IngestionHasStopped
 
@@ -32553,8 +32803,9 @@ own, and would need the engine to report them. ` + "`" + `af logs web` + "`" + `
 outcomes on the same page are what you have for that side.
 
 ` + "`" + `GET /metrics` + "`" + ` on the control plane, in the Prometheus text format. It reads no
-tables: everything exposed is a counter the process kept itself, and several
-replicas each expose their own for Prometheus to sum.
+tables: everything exposed is a number the process kept itself. Several replicas
+each expose their own counters for Prometheus to sum. The two gauges about GitHub
+deliveries are the same number on every replica, so take their maximum.
 
 The dashboard is ` + "`" + `observability/dashboards/control-plane.json` + "`" + `, importable as it
 is. Its panels and the alert rules are both checked against the exporter by a
@@ -33021,12 +33272,18 @@ Nothing has a tenant until an installation exists.
 
 **Installing is not the same as being installed, and the difference is a webhook
 this control plane may have refused.** Installing sends one ` + "`" + `installation` + "`" + `
-delivery, once. GitHub does not retry a webhook. So if the App was installed
+delivery, once. GitHub does not send a failed delivery again by itself, and this
+control plane can ask for it only once it holds the App's private key, and for no
+longer than the three days GitHub keeps it. So if the App was installed
 before step 11, which is the order the App's own setup page encourages, because
 Install App is on the page you are already looking at, then the delivery arrived
 at a control plane whose ` + "`" + `AF_GITHUB_APP_WEBHOOK_SECRET` + "`" + ` was unset, was answered
-**503**, and is gone. ` + "`" + `github_installations` + "`" + ` stays empty, every sign-in
-lands with no organization, and nothing anywhere says why.
+**503**. Once all three App settings are in place, the control plane asks for it
+again within about a minute, if it is not older than three days. There are two
+exceptions. A delivery that failed before the control plane first set up its
+database is asked for only with ` + "`" + `AF_GITHUB_REDELIVER=1` + "`" + `, and with
+` + "`" + `AF_GITHUB_REDELIVER=0` + "`" + ` nothing is asked for. If it does not come back,
+` + "`" + `github_installations` + "`" + ` stays empty and every sign-in lands with no organization.
 
 So check it. The App's **Advanced** tab lists every delivery with the status
 code this control plane returned, and each row has a **Redeliver** button. Use
@@ -34318,8 +34575,10 @@ starts.
 a valid signature the endpoint refuses the delivery.
 
 **What breaks.** Every delivery between the change in GitHub and the new
-revision serving. GitHub records each one as a failed delivery and they can be
-redelivered by hand from the App's advanced settings.
+revision serving. GitHub records each one as a failed delivery and does not send
+it again by itself. The control plane asks for each one again, up to six times
+within three days, unless ` + "`" + `AF_GITHUB_REDELIVER` + "`" + ` is ` + "`" + `0` + "`" + `. You can also redeliver one
+by hand from the App's advanced settings.
 
 **Steps.**
 
@@ -35294,9 +35553,11 @@ behind a traffic shift to the previous revision.
 ` + "`" + `/readyz` + "`" + ` first, because a 503 there names the reason.
 
 **Only ` + "`" + `/webhooks/github` + "`" + ` failing** is the GitHub App. A missing private key or
-webhook secret makes that endpoint refuse every delivery, and GitHub retries,
-which is why one broken credential produces a steady stream rather than a
-spike.
+webhook secret makes that endpoint refuse every delivery. GitHub does not send a
+failed one again by itself. The control plane asks for it again, up to six times
+within three days, so what failed comes back once the cause is gone, unless
+` + "`" + `AF_GITHUB_REDELIVER` + "`" + ` is ` + "`" + `0` + "`" + `. **System health** in the operator portal counts what
+is still waiting and what was given up on.
 
 Split the Azure metric by status code when the application's own counters
 disagree with it, because a 5xx produced by the ingress never reaches the

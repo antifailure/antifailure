@@ -2,6 +2,7 @@ package report
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/pgcrash"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -131,6 +132,9 @@ type Policy struct {
 	// UI is what a defect in the interface does to the check when the change can
 	// reach it. One it cannot reach was there before, and is a warning.
 	UI Level
+	// ServiceCrash is a service that ended by itself or logged a crash while
+	// the environment was in use. What the base does as well is a warning.
+	ServiceCrash Level
 
 	// Security is the resolved level for each security policy key, keyed by the
 	// full "security.<family>.<rule>" name.
@@ -198,6 +202,9 @@ func Configure(in *schema.Policy) Policy {
 		// Fail by default. The finding was measured on a page this change
 		// reaches, which is the thing a rehearsal is run to learn.
 		UI: LevelFail,
+		// Fail by default. A worker that died is a broken change even when
+		// every page still answered.
+		ServiceCrash: LevelFail,
 	}
 	if in == nil {
 		return p
@@ -236,6 +243,7 @@ func Configure(in *schema.Policy) Policy {
 	set(&p.ChaosFailure, in.ChaosFailure)
 	set(&p.ChaosUnverified, in.ChaosUnverified)
 	set(&p.UI, in.UI)
+	set(&p.ServiceCrash, in.ServiceCrash)
 
 	// The security overrides. Each is a "security.<family>.<rule>" key mapped to
 	// a level. A value the manifest validator already refused never reaches
@@ -326,10 +334,24 @@ type Finding struct {
 	// and not something that was looked at and is wrong. The report then never
 	// says ready to merge, at any level.
 	NotChecked bool `json:"not_checked,omitempty"`
+	// NewHere says that this run measured the base branch too, and that the base did
+	// not do this. The history of the checks knows a finding by its rule and place
+	// only, so it takes another crash of the same service for this one. Such a
+	// finding has a key of its own there, and the report never asks the history about
+	// it: the comparison in this run is the better answer.
+	NewHere bool `json:"new_here,omitempty"`
+	// Uncompared says that nobody could compare this with the base branch in this
+	// run. The history can then say that main has one, and not that it is the same.
+	Uncompared bool `json:"uncompared,omitempty"`
 	Rule       string
 	Level      Level
 	Title      string
 	Detail     string
+	// Quoted is what somebody else wrote and Detail does not repeat: the lines of a
+	// service, the message of a runtime. ForSharing puts a sentence of ours in its
+	// place, which says where to read it, and leaves Detail as it is. A place that
+	// forgets this field shows too little and never too much.
+	Quoted string `json:",omitempty"`
 	// Fix is what to write instead, when there is something to write.
 	Fix string
 	// Count is how many things this finding covers: hosts, resources,
@@ -340,6 +362,9 @@ type Finding struct {
 	// Where locates it: a table, a host, a migration file.
 	Where string
 }
+
+// Says is the detail and what it quotes, for the machine the run was on.
+func (f Finding) Says() string { return strings.TrimSpace(f.Detail + " " + f.Quoted) }
 
 // findingRank orders findings for display. Failures first, because somebody
 // scrolling to find the failure is the same as somebody not seeing it.

@@ -7,7 +7,9 @@ class RuntimeProofTests(unittest.TestCase):
     def events(self, action='pass'):
         package = 'github.com/antifailure/antifailure/engine/internal/runtime/k8s'
         return [json.dumps({'Package': package, 'Test': name, 'Action': action})
-                for name in ['TestConformance/A', 'TestConformance/B', 'TestConformance', 'TestImmediateStartupCannotBypassContainment', 'TestTheBrowserIsAnsweredByTheClustersSidecar', None]]
+                for name in ['TestConformance/A', 'TestConformance/B', 'TestConformance', 'TestImmediateStartupCannotBypassContainment',
+                             'TestTheBrowserIsAnsweredByTheClustersSidecar',
+                             'TestAServiceThatFailsIsToldFromOneThatWasStopped', None]]
 
     def test_complete_run_is_accepted(self):
         self.assertEqual(verify(self.events(), ['A', 'B']), 2)
@@ -31,6 +33,11 @@ class RuntimeProofTests(unittest.TestCase):
 
     def test_missing_browser_proof_is_refused(self):
         events = [line for line in self.events() if json.loads(line).get('Test') != 'TestTheBrowserIsAnsweredByTheClustersSidecar']
+        with self.assertRaises(ValueError):
+            verify(events, ['A', 'B'])
+
+    def test_missing_service_failure_proof_is_refused(self):
+        events = [line for line in self.events() if json.loads(line).get('Test') != 'TestAServiceThatFailsIsToldFromOneThatWasStopped']
         with self.assertRaises(ValueError):
             verify(events, ['A', 'B'])
 

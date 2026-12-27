@@ -218,7 +218,10 @@ type Orchestrator struct {
 	// short are secrets the redactor refuses, and unhidden is what was said
 	// about those that nothing can recognise.
 	short, unhidden []string
-	learning        sync.Mutex
+	// unreadSecrets are the declared names whose value could not be read, so
+	// nothing can recognise it in what a service wrote.
+	unreadSecrets []string
+	learning      sync.Mutex
 
 	opts     Options
 	envID    string
@@ -504,9 +507,9 @@ type Result struct {
 	// succeeds, but "ok" must not be the only thing it says when nobody can
 	// sign in.
 	Degraded []string
-	// OpenDatabase is the one entry of Degraded that says that other containers
-	// can open the database. Nothing that was measured is wrong because of it.
-	OpenDatabase string
+	// OpenDatabases are the entries of Degraded that say that other containers
+	// can open a database. Nothing that was measured is wrong because of them.
+	OpenDatabases []string
 	// EmptySource reports that the golden this environment branched holds no
 	// production data, because database.source_url_env names nothing and no
 	// seed command was run. The report says so at the top, because an
@@ -2186,6 +2189,7 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool) (result *Result, r
 		// Before the error is looked at: the database is there either way.
 		o.recordBranchWarning(ctx, s, result, p.branch)
 	}
+	o.recordStoreWarnings(s, result)
 	if err != nil {
 		// The mail clear is the one failure prepare can return that removes the
 		// environment itself. It is refused inside the database phase, before any
@@ -2797,12 +2801,26 @@ func (o *Orchestrator) recordBranchWarning(ctx context.Context, s *session, resu
 		return
 	}
 	msg, open := p.BranchWarning(ctx, b)
+	o.recordWarning(s, result, msg, open)
+}
+
+// recordStoreWarnings does the same for the servers of the other stores. Two
+// stores can be on one server, which is then named once.
+func (o *Orchestrator) recordStoreWarnings(s *session, result *Result) {
+	for _, h := range s.stores {
+		if !slices.Contains(result.OpenDatabases, h.warning) {
+			o.recordWarning(s, result, h.warning, true)
+		}
+	}
+}
+
+func (o *Orchestrator) recordWarning(s *session, result *Result, msg string, open bool) {
 	msg = o.opts.Redactor.String(msg)
 	if msg == "" {
 		return
 	}
 	if open {
-		result.OpenDatabase = msg
+		result.OpenDatabases = append(result.OpenDatabases, msg)
 	}
 	o.progress(msg)
 	o.emit(s, events.LevelWarn, events.Warning, msg)
