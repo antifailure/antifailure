@@ -766,7 +766,7 @@ func (r Run) LoadSection() string {
 			}
 		}
 		if route.Unjudged {
-			b.WriteString(" Too few clean readings to say if it got slower.")
+			b.WriteString(" These readings cannot tell if it got slower.")
 		}
 		if route.Stopped != "" {
 			fmt.Fprintf(&b, " Stopped because %s.", cell(route.Stopped))

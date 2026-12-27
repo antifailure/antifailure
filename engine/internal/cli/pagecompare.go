@@ -92,12 +92,11 @@ func comparePages(l *report.Load, sample env.PageSample, limit float64) {
 	}
 	rounds, failed := goodPageRounds(pair)
 	control, _ := goodPageRounds(&sample.Control)
-	// Without enough clean readings nobody can say what is normal, and the
-	// report has to say that beside the times it prints.
+	// Every page with times is unjudged until the comparison below judges it, so
+	// no way out of this function can leave the report silent about one.
 	for i := range l.Routes {
 		row := &l.Routes[i]
-		row.Unjudged = row.NotMeasured == "" && row.BeforeSent > 0 &&
-			(pairsOf(row.Route, control) < 2 || pairsOf(row.Route, rounds) < env.MinimumPairs)
+		row.Unjudged = row.NotMeasured == "" && row.BeforeSent > 0
 	}
 	base, candidate := workload.LoadSides(pair, workload.ProjectLoadOptions{})
 	comparison, _, err := workload.JudgeSides(base, candidate, rounds, nil, workload.ComparisonThresholds{})
@@ -118,7 +117,9 @@ func comparePages(l *report.Load, sample env.PageSample, limit float64) {
 				continue
 			}
 
-			if clearDelay(row.Route, control, rounds, limit, *r.Resolution.ChangeLow) {
+			slower := clearDelay(row.Route, control, rounds, limit, *r.Resolution.ChangeLow)
+			row.Unjudged = !slower && (pairsOf(row.Route, control) < 2 || mostlySlower(row.Route, rounds, limit))
+			if slower {
 				row.Slower = true
 				row.PairedBeforeP95Ms, row.PairedAfterP95Ms = *r.P95Baseline, *r.P95Candidate
 				l.Regressed = append(l.Regressed, row.Route)
@@ -161,19 +162,56 @@ func pairsOf(route string, rounds []workload.RoundP95) int {
 	return n
 }
 
+// A difference under ten milliseconds or a quarter of the time before is not
+// worth a word, whatever the project's own limit.
+const leastDelay = 10.0
+
+func leastRise(limit float64) float64 { return math.Max(limit, .25) }
+
+// mostlySlower reports a page that was slower in at least half of the pairs. When
+// clearDelay does not call it slower, the report has to say that it is not sure.
+func mostlySlower(route string, rounds []workload.RoundP95, limit float64) bool {
+	n := 0
+	for _, p := range rounds {
+		a, b := p.Base[route], p.Candidate[route]
+		if a > 0 && b > 0 && b-a > math.Max(leastDelay, a*leastRise(limit)) {
+			n++
+		}
+	}
+	return 2*n >= pairsOf(route, rounds)
+}
+
+// farApart reports that the fastest reading after the change took more than
+// twice as long as the slowest one before it.
+func farApart(route string, rounds []workload.RoundP95) bool {
+	slowest, fastest := 0.0, math.Inf(1)
+	for _, p := range rounds {
+		if a, b := p.Base[route], p.Candidate[route]; a > 0 && b > 0 {
+			slowest, fastest = math.Max(slowest, a), math.Min(fastest, b)
+		}
+	}
+	return fastest > 2*slowest
+}
+
 // Demand a practical difference in every pair and a confidence interval
 // above the relative limit. Double the largest same-build swing to allow
 // for noise the short control sample missed.
+//
+// The first pair of each copy holds its first, cold read. For a slow page that
+// extra time can be larger than the whole delay, so the page would hide itself:
+// it is not counted when the readings are far apart. The second pair always is,
+// because a copy that is still settling is slow in every pair as well.
 func clearDelay(route string, control, rounds []workload.RoundP95, limit, lower float64) bool {
-	noise := 10.0
-	for _, p := range control {
+	noise := leastDelay
+	apart := farApart(route, rounds)
+	for i, p := range control {
 		a, b := p.Base[route], p.Candidate[route]
-		if a <= 0 || b <= 0 {
+		if apart && i < 2 || a <= 0 || b <= 0 {
 			continue
 		}
 		noise = math.Max(noise, 2*math.Abs(a-b))
 	}
-	limit = math.Max(limit, .25)
+	limit = leastRise(limit)
 	if pairsOf(route, control) < 2 || lower <= limit {
 		return false
 	}

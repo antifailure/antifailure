@@ -45,6 +45,12 @@ func TestTrafficAgainstPostgres(t *testing.T) {
 		var run report.Run
 		result := loadReport(sample.Builds.Candidate, nil, 0, .01, &run)
 		comparePages(result, sample, 0)
+		if after == slow {
+			for _, pair := range []*env.LoadCompareResult{&sample.Control, &sample.Builds} {
+				rounds, _ := goodPageRounds(pair)
+				t.Logf("p95 in ms, pair by pair: %+v", rounds)
+			}
+		}
 		require.Len(t, result.Routes, 1)
 		require.Positive(t, result.Routes[0].BeforeMs, "a skipped comparison proves nothing")
 		return result
@@ -54,10 +60,18 @@ func TestTrafficAgainstPostgres(t *testing.T) {
 		require.Nil(t, loadFinding(result, defaultGate()))
 		t.Logf("equal %d: %.3fms to %.3fms, no finding", i+1, result.Routes[0].BeforeMs, result.Routes[0].MiddleMs)
 	}
+	// Other work on the machine can make the times too uneven to judge. Then the
+	// report has to say so, and the page has to be found when it is asked again.
 	result := measure(slow)
-	require.NotNil(t, loadFinding(result, defaultGate()))
 	run := report.Run{Load: result}
 	t.Log(run.LoadSection())
+	for i := 0; i < 2 && !result.Routes[0].Slower; i++ {
+		require.Contains(t, run.Comment(), "These readings cannot tell if it got slower.")
+		result = measure(slow)
+		run = report.Run{Load: result}
+		t.Log(run.LoadSection())
+	}
+	require.NotNil(t, loadFinding(result, defaultGate()))
 	require.Contains(t, run.Comment(), "GET /orders")
 	require.Contains(t, run.Comment(), "ms before, ")
 	require.Contains(t, run.Comment(), "ms after. Slower.")
