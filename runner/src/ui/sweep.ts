@@ -37,11 +37,12 @@ export function posted(r: Request): Posted | undefined {
 }
 /** trackPosts notes when each one began and ended, because the same order sent
  *  after the first was answered is a second order somebody asked for. */
-export interface Posts { sent: Posted[]; readonly reading: Set<Promise<void>> }
-export function trackPosts(pw: PWPage): Posts {
-  const box: Posts = { sent: [], reading: new Set() };
+export interface Posts { sent: Posted[]; readonly reading: Set<Promise<void>>; readonly asThePageSawIt: () => Promise<readonly Posted[]> }
+export async function trackPosts(pw: PWPage): Promise<Posts> {
+  const clock = await clockOf(pw);
+  const box: Posts = { sent: [], reading: new Set(), asThePageSawIt: () => clock.times(box.sent) };
   const by = new WeakMap<Request, Posted>();
-  pw.on('request', (r) => { const p = posted(r); if (p) { by.set(r, p); box.sent.push(p); } });
+  pw.on('request', (r) => { const p = posted(r); clock.note(r, p); if (p) { by.set(r, p); box.sent.push(p); } });
   const over = (r: Request) => { const p = by.get(r); if (p) p.ended = Date.now(); };
   pw.on('requestfinished', over); pw.on('requestfailed', over);
   pw.on('response', (r) => {
@@ -52,6 +53,33 @@ export function trackPosts(pw: PWPage): Posts {
     box.reading.add(read); void read.finally(() => box.reading.delete(read));
   });
   return box;
+}
+/** clockOf gives requests the times at which the page sent them and was answered, by the
+ *  browser's own clock. What is noted here is when we heard of it, and a busy machine
+ *  hears late: a page that was answered, and then sent again because somebody pressed
+ *  again, looked as if it had sent twice at once. Where the browser and this list do not
+ *  hold the same requests, the times noted here stand. */
+async function clockOf(pw: PWPage): Promise<{ note: (r: Request, p: Posted | undefined) => void; times: (all: readonly Posted[]) => Promise<readonly Posted[]> }> {
+  const name = (method: string, url: string) => `${method} ${url.split('#')[0]}`;
+  const heard = new Map<string, number>(); const place = new WeakMap<Posted, readonly [string, number]>();
+  const times = new Map<string, { sent: number; told?: number }[]>(); const open = new Map<string, { sent: number; told?: number }>();
+  const note = (r: Request, p: Posted | undefined) => { const k = name(r.method(), r.url()); const n = heard.get(k) ?? 0; heard.set(k, n + 1); if (p) place.set(p, [k, n]); };
+  try {
+    const cdp = await pw.context().newCDPSession(pw);
+    const told = (e: { requestId: string; timestamp: number }) => { const t = open.get(e.requestId); if (t) t.told ??= e.timestamp * 1_000; };
+    cdp.on('Network.requestWillBeSent', (e) => {
+      told(e); const t = { sent: e.timestamp * 1_000 }; open.set(e.requestId, t);
+      const k = name(e.request.method, e.request.url); times.set(k, [...(times.get(k) ?? []), t]);
+    });
+    cdp.on('Network.responseReceived', told); cdp.on('Network.loadingFailed', told);
+    await cdp.send('Network.enable');
+  } catch { /* Without the browser's clock ours has to do. */ }
+  const seen = (p: Posted) => { const [k, n] = place.get(p) ?? ['', 0]; const all = times.get(k); return all && all.length === heard.get(k) ? all[n] : undefined; };
+  return { note, times: async (all) => {
+    for (const until = Date.now() + 2_000; !all.every(seen) && Date.now() < until;) await new Promise((r) => setTimeout(r, 20));
+    if (!all.every(seen)) return all;
+    return all.map((p) => { const { ended: _, ...rest } = p; const t = seen(p)!; return { ...rest, began: t.sent, ...(t.told === undefined ? {} : { ended: t.told }) }; });
+  } };
 }
 /** idIn is the id of the thing an answer is about, on the answer itself or on the
  *  one thing in it. An id deeper down belongs to something that was only listed. */
@@ -65,7 +93,7 @@ function idIn(body: unknown): string | undefined {
  *  A tab may ask the same question again and nothing has happened, so for a tab
  *  it counts only when the answers show that something was made. */
 export async function sentTwice(posts: Posts, as: Control['role']): Promise<ReturnType<typeof repeated>> {
-  const hit = repeated(posts.sent);
+  const hit = repeated(posts.sent) && repeated(await posts.asThePageSawIt());
   if (!hit || as !== 'tab') return hit;
   const same = posts.sent.filter((p) => p.method === hit.request.method && p.path === hit.request.path && meant(p.body) === meant(hit.request.body));
   // A slow server answers the second one late, and what it says decides.
@@ -244,7 +272,7 @@ export async function sweep(o: SweepRun): Promise<Reading> {
       // a second press says nothing about a second Enter.
       for (const how of c.form ? ['press', 'enter'] as const : ['press'] as const) if (await visit(async ({ pw }) => {
         if (c.form) await fillForm(pw, o.seed);
-        const posts = trackPosts(pw);
+        const posts = await trackPosts(pw);
         // The answer is held back for the length of an ordinary slow one. On a
         // local machine it comes back between the two presses and hides this.
         await pw.route('**/*', async (route) => {
