@@ -11,7 +11,7 @@ import type { FlowState } from '../src/ui/map.ts';
 
 // A server that renders from its database, in three tempers: one that copes,
 // one that prints its insides, and one that never comes back.
-type Temper = 'copes' | 'leaks' | 'dies' | 'lies' | 'patient' | 'stays away' | 'slow back' | 'hangs back' | 'listens' | 'slow before' | 'one address' | 'asked twice' | 'other number';
+type Temper = 'copes' | 'leaks' | 'dies' | 'lies' | 'patient' | 'stays away' | 'slow back' | 'hangs back' | 'listens' | 'slow before' | 'one address' | 'asked twice' | 'other number' | 'signs in' | 'blank';
 async function site(temper: Temper) {
   let down = false; let dead = false; let back = false; let nth = 0; const asked: string[] = [];
   const server: Server = createServer((q, r) => {
@@ -22,10 +22,16 @@ async function site(temper: Temper) {
       down = path === '/break'; back = !down; if (down && temper === 'dies') dead = true; r.end('ok'); return;
     }
     const failing = down || dead; const html = (b: string, code = 200) => { r.writeHead(code, { 'content-type': 'text/html' }); r.end(`<!doctype html><html lang="en"><body>${b}</body></html>`); };
+    // It asks to sign in when the server cannot say who is there, and is empty on the way.
+    if (path === '/login') { html(`<main id="o"></main><script>setTimeout(()=>{o.innerHTML='<label>Username <input name="u"></label><label>Password <input type="password" name="p"></label><button>Login</button>'},4_000)</script>`); return; }
+    if (temper === 'signs in' || temper === 'blank') {
+      if (path === '/api/me') { r.writeHead(failing ? 500 : 200).end('{}'); return; }
+      html(`<main id="o">Loading</main><script>fetch('/api/me').then((r)=>{if(r.ok)o.innerHTML='<h1>Orders</h1><p>You have 3 orders on the way to you this week, and 2 that arrived.</p><p>The last one was sent on Monday, from the shop in the high street.</p>';else{o.textContent='';${temper === 'blank' ? '' : "location.href='/login'"}}})</script>`); return;
+    }
     if (path === '/api/save') { q.resume(); r.writeHead(failing ? 500 : 200).end(); return; }
     // Its first answer is slow, or it asks one address for everything, once for
-    // news and once for the orders, or twice for the same. After the
-    // outage the answer that people wait for never comes, and nothing says so.
+    // news and once for the orders, or twice for the same. After the outage the
+    // answer that people wait for never comes, and nothing says so.
     if (temper === 'slow before' || temper === 'one address' || temper === 'asked twice' || temper === 'other number') {
       if (path === '/api/me' || path === '/graphql') {
         let body = ''; q.on('data', (c) => { body += c; }); q.on('end', () => { if (temper === 'other number' ? (body === 'item 1') !== back : body === 'alike' ? nth++ % 2 === 0 || back : body.startsWith('news') ? !back : back) return; setTimeout(() => r.writeHead(failing ? 500 : 200).end('{}'), temper === 'slow before' && !failing ? 9_000 : 0); }); return;
@@ -67,7 +73,7 @@ const run = async (temper: Temper, token = 't') => {
 };
 
 test('an outage is told apart by how the application takes it', { concurrency: true }, async (t) => {
-  await Promise.all(([['copes', []], ['leaks', ['raw_error']], ['dies', ['no_recovery']], ['lies', ['false_success']], ['patient', []], ['slow back', []], ['hangs back', ['no_recovery']], ['listens', []], ['slow before', ['no_recovery']], ['one address', ['no_recovery']], ['asked twice', ['no_recovery']], ['other number', ['no_recovery']]] as const).map(([temper, want]) => t.test(temper, async () => {
+  await Promise.all(([['copes', []], ['leaks', ['raw_error']], ['dies', ['no_recovery']], ['lies', ['false_success']], ['patient', []], ['slow back', []], ['hangs back', ['no_recovery']], ['listens', []], ['slow before', ['no_recovery']], ['one address', ['no_recovery']], ['asked twice', ['no_recovery']], ['other number', ['no_recovery']], ['blank', ['blank_page']], ['signs in', ['silent_failure']]] as const).map(([temper, want]) => t.test(temper, async () => {
     const r = await run(temper);
     // Together, so that a page nobody could watch says why.
     assert.deepEqual({ kinds: r.kinds, missing: r.missing }, { kinds: want, missing: temper === 'listens' ? ['POST /events on / had no answer after the database came back. A request like it had none before either, so it was taken for one that waits for news.'] : [] });

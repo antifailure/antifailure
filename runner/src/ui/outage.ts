@@ -12,7 +12,7 @@ import type { Page as PWPage, Request } from 'playwright';
 import { destructive } from '../explore.ts';
 import { find } from './control.ts';
 import { PageSilent } from './limit.ts';
-import { fillForm, judgeUnderFailure, readState, settle, type PageState } from './conditions.ts';
+import { fillForm, judgeUnderFailure, loaded, readState, settle, type PageState } from './conditions.ts';
 import type { FlowState } from './map.ts';
 import { inBatches, listControls, type Watched } from './sweep.ts';
 import type { Reading, UIObservation } from './types.ts';
@@ -128,10 +128,11 @@ export async function duringOutage(o: OutageRun): Promise<OutageReading> {
         try {
           const heard = listen(p.pw);
           await p.pw.goto(s.url, { waitUntil: 'commit', timeout: waitMs }).catch(() => undefined);
-          const after = await waitFor(p.pw, heard, waitMs);
+          let after = await waitFor(p.pw, heard, waitMs);
           if (heard.failed.length === 0 && heard.open.size === 0) return;
           touched++;
           const hung = heard.failed.length === 0;
+          if (!hung) after = await loaded(p.pw, after, healthy);
           const failed = hung ? [...heard.open].map((r) => ({ method: r.method(), path: new URL(r.url()).pathname })) : heard.failed;
           observations.push(...judgeUnderFailure(healthy, { before: healthy, after: { ...after, url: s.url }, failed, hung }, WHAT));
           await leaks(p.pw);
@@ -141,10 +142,11 @@ export async function duringOutage(o: OutageRun): Promise<OutageReading> {
         p.watch.injecting = true;
         const before = await readState(p.pw); const heard = listen(p.pw);
         await (await find(p.pw, { name })).click({ timeout: 4_000, noWaitAfter: true });
-        const after = await waitFor(p.pw, heard, waitMs);
+        let after = await waitFor(p.pw, heard, waitMs);
         if (heard.failed.length === 0 && heard.open.size === 0) return;
         touched++;
         const hung = heard.failed.length === 0;
+        if (!hung) after = await loaded(p.pw, after, before);
         const failed = hung ? [...heard.open].map((r) => ({ method: r.method(), path: new URL(r.url()).pathname })) : heard.failed;
         observations.push(...judgeUnderFailure(before, { name, before, after: { ...after, url: s.url }, failed, hung }, WHAT));
         await leaks(p.pw);

@@ -123,6 +123,9 @@ test('almost nothing on the page, and whose doing that is', () => {
   assert.deepEqual(said(page('Loading'), true), ['no_timeout'], 'still waiting, with a word and a mark');
   assert.deepEqual(said(page(''), true), ['blank_page'], 'still waiting, with nothing at all');
   assert.deepEqual(said(page('Loading'), false), ['stuck_loading'], 'the answer came, and it still says so');
+  assert.deepEqual(said(page('Username\nPassword\nLogin', { fields: { Username: '', Password: '' } }), false), [], 'it asks to sign in, which is a page');
+  const search = { fields: { Search: '' } };
+  assert.deepEqual(judgeUnderFailure({ ...healthy, ...search }, { before: healthy, after: page('Invoices', search), failed, hung: false }, 'it failed').map((o) => o.kind), ['blank_page'], 'a field that is always there says nothing');
 });
 
 // A slow machine shows the word Loading for longer. The page has a message, and
@@ -138,4 +141,26 @@ test('a page that says it is loading is looked at until it says something else',
   };
   const [slow, never] = await Promise.all([kinds(6_000), kinds(undefined)]);
   assert.deepEqual([slow, never], [[], ['stuck_loading']]);
+});
+
+// Seen on a real application: with every request failing it sends its visitor to
+// the page to sign in, and in between there is nothing on the page.
+test('a page on its way to another is not a blank one', { timeout: 120_000 }, async () => {
+  const kinds = async (then: string) => {
+    const r = await runCondition({ url: 'http://app.test/', condition: 'api_error', seed: 's', open: async () => {
+      const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw);
+      const html = (body: string) => ({ contentType: 'text/html', body: `<!doctype html><title>x</title><link rel="icon" href="data:,">${body}` });
+      await pw.route('http://app.test/**', (x) => {
+        const { pathname } = new URL(x.request().url());
+        if (pathname.startsWith('/api')) return x.fulfill({ contentType: 'application/json', body: '{}' });
+        if (pathname === '/login') return x.fulfill(html(`<main id="m"></main><script>setTimeout(()=>{m.innerHTML='<label>Username <input></label><label>Password <input type="password"></label><button>Login</button>'},4000)</script>`));
+        return x.fulfill(html(`<main id="m">${'<p>Orders that are on their way to you.</p>'.repeat(9)}<button onclick="ask()">Links</button></main><script>const ask=()=>fetch('/api/links').then((r)=>{if(!r.ok){m.textContent='';${then}}})</script>`));
+      });
+      return { pw, watch: await Watch.attach(c, pw), close: () => c.close() };
+    } });
+    assert.ok(!r.missing.some((m) => m.startsWith('Pressing') || m.startsWith('Could not press')), r.missing.join('\n'));
+    return r.observations.map((o) => o.kind);
+  };
+  const [moves, says, stays] = await Promise.all([kinds("location.href='/login'"), kinds("setTimeout(()=>{m.textContent='We could not open your links. Try again.'},4000)"), kinds('')]);
+  assert.deepEqual([moves, says, stays], [[], [], ['blank_page']]);
 });
