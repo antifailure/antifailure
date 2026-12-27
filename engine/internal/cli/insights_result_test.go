@@ -146,3 +146,27 @@ func TestInsightsResult_ARollingCheckThatCouldNotRunIsNotABreak(t *testing.T) {
 		})
 	}
 }
+
+func TestInsights_ABuildLogHasNoValueFromAFailedMigration(t *testing.T) {
+	const said = `3_age.sql statement 2: ERROR: invalid input syntax for type integer: "canary" (SQLSTATE 22P02)`
+	full := insights.Full{Rehearsal: &insights.Rehearsal{Failed: true, Error: said}}
+	for _, ci := range []string{"", "1"} {
+		for _, format := range []Format{FormatText, FormatJSON} {
+			for _, brief := range []bool{true, false} {
+				e, out := jsonEnv()
+				e.Out.Format = format
+				e.Getenv = func(k string) string { return map[string]string{"CI": ci}[k] }
+				err := showInsights(e, full, brief, true)
+				require.Equal(t, aferrors.ExitProvider, aferrors.ExitCodeOf(err))
+				all := out.String() + err.Error()
+				if ci == "" {
+					require.Contains(t, all, "canary")
+				} else {
+					require.NotContains(t, all, "canary")
+					require.Contains(t, all, "SQLSTATE 22P02")
+				}
+			}
+		}
+	}
+	require.Equal(t, said, full.Rehearsal.Error)
+}

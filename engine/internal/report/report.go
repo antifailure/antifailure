@@ -1200,6 +1200,47 @@ const retryInvariant = "Run af ci locally on this commit to see the database mes
 // RowCount is the sample size, including after sharing removed the rows.
 func RowCount(rows [][]string, withheld int) int { return max(len(rows), withheld) }
 
+var (
+	failedStatement = regexp.MustCompile(`(?s)^([^:"'\n]* statement \d+): (?:.*\(SQLSTATE ([0-9A-Z]{5})\)$)?`)
+	alreadyShared   = regexp.MustCompile(`^(?:[^:"'\n]* statement \d+ failed(?: with SQLSTATE [0-9A-Z]{5})?\. |The migration command exited \d+\. )?` +
+		regexp.QuoteMeta(retryInvariant) + `$`)
+	// These sentences of Postgres hold only names of tables, columns and constraints.
+	brokenConstraint = regexp.MustCompile(strings.ReplaceAll(`^ERROR: (?:null value in column N of relation N violates not-null constraint|`+
+		`column N of relation N contains null values|duplicate key value violates unique constraint N|could not create unique index N|`+
+		`(?:insert or update|update or delete) on table N violates foreign key constraint N(?: on table N)?|`+
+		`new row for relation N violates check constraint N|check constraint N of relation N is violated by some row)`+
+		` \(SQLSTATE 23[0-9A-Z]{3}\)$`, "N", `"[^"]{1,63}"`))
+	failedCommand = regexp.MustCompile(`^the migration command exited \d+`)
+)
+
+// NotApplied stands before the database error of a migration that failed under
+// the previous release.
+const NotApplied = "the migrations did not apply to this branch, so there is no " +
+	"migrated schema to run the previous release against: "
+
+// SharedMigrationError says where a migration stopped. The database's own words
+// can quote a value from a row, so they stay only for a broken constraint.
+func SharedMigrationError(s string) string {
+	if alreadyShared.MatchString(s) {
+		return s
+	}
+	if m := failedStatement.FindStringSubmatch(s); m != nil {
+		if brokenConstraint.MatchString(strings.TrimPrefix(s, m[1]+": ")) {
+			return s
+		}
+		if m[2] != "" {
+			m[1] += " failed with SQLSTATE " + m[2]
+		} else {
+			m[1] += " failed"
+		}
+		return m[1] + ". " + retryInvariant
+	}
+	if m := failedCommand.FindString(s); m != "" {
+		return strings.ToUpper(m[:1]) + m[1:] + ". " + retryInvariant
+	}
+	return retryInvariant
+}
+
 // ForSharing keeps the verdict and the size of the sample. A polling note
 // can quote the last database error even when the query returned rows.
 func (i Invariant) ForSharing() Invariant {
@@ -1248,6 +1289,12 @@ func (r Run) ForSharing() Run {
 	r.Findings = slices.Clone(r.Findings)
 	for n := range r.Findings {
 		f := &r.Findings[n]
+		if f.Rule == "migration_failed" {
+			f.Detail = SharedMigrationError(f.Detail)
+		}
+		if before, said, ok := strings.Cut(f.Detail, NotApplied); ok && f.Rule == "rolling_compatibility_unverified" {
+			f.Detail = before + NotApplied + SharedMigrationError(said)
+		}
 		if f.Rule == pgcrash.RuleInvariantUnevaluated || (blocked && f.Rule == "unevaluated") {
 			f.Detail = retryInvariant
 			if f.Invariant != nil {
