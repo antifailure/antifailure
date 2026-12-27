@@ -81,8 +81,8 @@ type Rehearsal struct {
 	// migrations' locks, not because they took none. Missing says why.
 	LocksNotObserved bool `json:"locks_not_observed,omitempty"`
 	// LocksUnreadMS is the longest time in which nobody looked at the locks while
-	// migrations ran. A lock that long can have gone unseen. LocksCutOff says that
-	// the looks ended before the migrations did.
+	// migrations ran, and never more than the longest of them ran. A lock that long can
+	// have gone unseen. LocksCutOff says that the looks ended before the migrations did.
 	LocksUnreadMS float64 `json:"locks_unread_ms,omitempty"`
 	LocksCutOff   bool    `json:"locks_cut_off,omitempty"`
 	// LocksUnreadWhy is the error of the first look that failed.
@@ -332,9 +332,15 @@ func Rehearse(
 
 	// Looks that came late, were refused or stopped leave more of a lock unseen.
 	if ran || len(r.Locks) > 0 {
-		apart := locks.apart()
+		// No lock was held for longer than the migration ran, so a longer time without
+		// a look says nothing more. A project's own command is timed as a whole.
+		most := time.Duration(r.TotalMS * float64(time.Millisecond))
+		if runsTransactions {
+			most = locks.longestFile()
+		}
+		apart := min(locks.apart(), most)
 		r.LocksUnreadMS = float64(apart) / float64(time.Millisecond)
-		r.LocksCutOff = locks.cutOff
+		r.LocksCutOff = locks.cutOff && apart > WideGap
 		if sampleErr != nil {
 			r.LocksUnreadWhy = short(sampleErr)
 		}
@@ -545,9 +551,15 @@ func (a *SQLApplier) applyWatched(
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
 
 	var out []StatementTiming
+	if locks != nil {
+		defer locks.nextFile()
+	}
 	for i, m := range pending {
 		if a.Progress != nil {
 			a.Progress("rehearsing " + m.Name)
+		}
+		if locks != nil {
+			locks.nextFile()
 		}
 		// Only Drizzle's migrations carry a time, and Drizzle keeps every
 		// statement in a transaction.
