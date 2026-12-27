@@ -427,7 +427,11 @@ export async function sweep(o: SweepRun): Promise<Reading> {
   const pressed = named((n) => notTwice.has(n)); if (pressed.length > 0) missing.push(`Could not compare two quick presses of ${listed(pressed)} ${work(pressed)}`);
   // One that was compared all the same was still not tried here. Alone it has no other choice.
   const before = named((n) => notChosen.has(n) && !notTwice.has(n));
-  if (before.length > 0 && chosen.filter((c) => c.role === 'button' && !c.form).length > 1) missing.push(`Could not try ${listed(before)} before another choice ${work(before)}`);
+  if (before.length > 0 && chosen.filter((c) => c.role === 'button' && !c.form).length > 1) {
+    // Where others had been waited for already, nobody waited for these.
+    const not = `on ${o.url}: the page says that it is at work, and after it had sent nothing for ${LATE / 1_000} seconds for another control, ${before.length > 1 ? 'these were' : 'this one was'} not waited for that long.`;
+    missing.push(`Could not try ${listed(before)} before another choice ${notTwice.size > 0 ? not : work(before)}`);
+  }
 
   for (const index of found.searches) {
     try {

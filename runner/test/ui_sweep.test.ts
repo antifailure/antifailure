@@ -220,11 +220,19 @@ test('a page full of buttons that only say that they are at work is waited for o
 });
 const AT_WORK = 'the page says that it is at work, and what a press sends did not come within 10 seconds. After one of them the others were not waited for that long.';
 test('one that was compared is not said to be left out, and one that was left out is named', async () => {
-  const PAY = `<button onclick="o.textContent='Saving...';setTimeout(()=>fetch('/pay',{method:'POST',body:'x'}),3000)">Pay</button>`; const SAVE = ['a', 'b', 'c', 'd'].map((n) => `<button onclick="o.textContent='Saving...'">Save ${n}</button>`).join('');
-  const one = async (buttons: string) => { const r = await sweep({ seed: 's', url: 'http://app.test/', open: async () => { const p = await open(); await p.pw.route('http://app.test/**', (x) => x.fulfill({ contentType: 'text/html', body: `<!doctype html><title>x</title><link rel="icon" href="data:,">${buttons}<p id="o"></p>` })); return p; } }); return { found: kinds(r), missing: r.missing }; };
-  const [first, last] = await Promise.all([one(PAY + SAVE), one(SAVE + PAY)]); const not = (names: string) => `Could not compare two quick presses of ${names} on http://app.test/: ${AT_WORK}`;
-  assert.deepEqual(first, { found: ['double_submit'], missing: [not('"Save a", "Save b", "Save c" and "Save d"'), 'Could not try "Pay" before another choice on http://app.test/: the page says that it is at work, and what a press sends did not come within 10 seconds.'] });
+  const buttons = (names: readonly string[], then = '') => names.map((n) => `<button onclick="o.textContent='Saving...';${then}">${n}</button>`).join('');
+  const send = "fetch('/pay',{method:'POST',body:this.textContent})"; const LATER = `setTimeout(()=>${send},3000)`; const SAVE = buttons(['Save a', 'Save b', 'Save c', 'Save d']);
+  // One that sends with its second press was compared, and is waited for when it is pressed once.
+  const SECOND = `this.n=(this.n??0)+1;if(this.n===2)${send}`; const OTHER = `<button onclick="document.title='Open'">Other</button>`;
+  const one = async (html: string) => { const r = await sweep({ seed: 's', url: 'http://app.test/', open: async () => { const p = await open(); await p.pw.route('http://app.test/**', (x) => x.fulfill({ contentType: 'text/html', body: `<!doctype html><title>x</title><link rel="icon" href="data:,">${html}<p id="o"></p>` })); return p; } }); return { found: kinds(r), missing: r.missing }; };
+  const [first, two, last, alone, both] = await Promise.all([one(buttons(['Pay'], LATER) + SAVE), one(buttons(['Pay', 'Order'], LATER) + SAVE), one(SAVE + buttons(['Pay'], LATER)), one(buttons(['Pay'], SECOND) + OTHER), one(buttons(['Pay', 'Order'], SECOND))]);
+  const not = (names: string) => `Could not compare two quick presses of ${names} on http://app.test/: ${AT_WORK}`; const SAVES = '"Save a", "Save b", "Save c" and "Save d"';
+  const tried = (names: string, why: string) => `Could not try ${names} before another choice on http://app.test/: the page says that it is at work, and ${why}`;
+  assert.deepEqual(first, { found: ['double_submit'], missing: [not(SAVES), tried('"Pay"', 'after it had sent nothing for 10 seconds for another control, this one was not waited for that long.')] });
+  assert.deepEqual(two, { found: ['double_submit', 'double_submit'], missing: [not(SAVES), tried('"Pay" and "Order"', 'after it had sent nothing for 10 seconds for another control, these were not waited for that long.')] });
   assert.deepEqual(last, { found: [], missing: [not('"Save a", "Save b", "Save c", "Save d" and "Pay"')] });
+  assert.deepEqual(alone, { found: [], missing: [tried('"Pay"', 'what a press sends did not come within 10 seconds.')] });
+  assert.deepEqual(both, { found: [], missing: [tried('"Pay" and "Order"', 'what a press sends did not come within 10 seconds. After one of them the others were not waited for that long.')] });
 });
 
 // A link can ask for its page before it is pressed, and a press before the answer
