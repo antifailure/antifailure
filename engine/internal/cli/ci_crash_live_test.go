@@ -225,7 +225,7 @@ func TestCI_ACrashNobodyLookedAtIsAFinding(t *testing.T) {
 				rules = append(rules, f.Rule)
 				require.Equal(t, c.level, f.Level, out)
 				require.Contains(t, f.Title+" "+f.Detail, c.says)
-				require.Empty(t, f.Quoted)
+				require.Contains(t, []string{"", "Run af ci locally on this commit to see what it wrote or answered."}, f.Quoted)
 				require.Equal(t, c.answer == couldNotTell, f.NotChecked, out)
 			}
 			require.Contains(t, out, report.AsText(c.wrote))

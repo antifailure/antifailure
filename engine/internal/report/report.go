@@ -1298,7 +1298,8 @@ func (r Run) ForSharing() Run {
 			f.Detail = before + NotApplied + SharedMigrationError(said)
 		}
 		if f.Quoted != "" {
-			f.Detail, f.Quoted = strings.TrimSpace(f.Detail+" "+seeQuoted), ""
+			// Detail stays, because it is how a finding is recognized.
+			f.Quoted = seeQuoted
 		}
 		if f.Rule == pgcrash.RuleInvariantUnevaluated || (blocked && f.Rule == "unevaluated") {
 			f.Detail = retryInvariant

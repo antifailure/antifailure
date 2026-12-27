@@ -218,3 +218,32 @@ func TestWhatAServiceWroteStaysOnTheMachineOfTheRun(t *testing.T) {
 	require.Contains(t, notes, "more than 256 MB")
 	require.NotContains(t, notes, "private", "a note goes into every report")
 }
+
+// Whether the base branch has the same crash is asked before the run is shared, and
+// it is still said in every copy that leaves the machine.
+func TestACrashThatIsOnTheBaseBranchIsSaidToBeThereWhereverItIsRead(t *testing.T) {
+	e := &Env{Redactor: redact.New()}
+	var run report.Run
+	run.Findings = (&heldBaseline{}).serviceFindings(e, &run, servicehealth.Reading{Watched: time.Minute, Events: []servicehealth.Event{
+		{Service: "api", Kind: "web", Rule: servicehealth.RuleCrashed, ExitCode: 3, Count: 1, Signature: "a", Lines: []string{"privateline"}},
+	}}, report.Configure(nil))
+	h := run.History(report.HistoryOptions{Policy: report.Configure(nil)})
+	relations := map[string]string{}
+	for _, c := range h.Checks {
+		relations[c.Key] = "known"
+	}
+	run.Compare(h, &report.Comparison{Base: &report.ComparisonBase{Branch: "main"}, Relations: relations})
+
+	outputs := runOutputs(t, run)
+	outputs["comment of the run"] = run.Comment()
+	var log bytes.Buffer
+	ci := checkEnv(t, &log)
+	ci.Getenv = func(k string) string { return map[string]string{"CI": "1"}[k] }
+	writeReport(ci, run, "", "")
+	outputs["job log"] = log.String()
+	for _, name := range []string{"comment", "comment of the run", "job summary", "job log", "terminal, text"} {
+		require.Contains(t, outputs[name], "Already on `main`.", name)
+		require.Equal(t, name == "terminal, text", strings.Contains(outputs[name], "privateline"), name)
+	}
+	require.NotContains(t, outputs["report JSON"], "privateline", "the key of the sentence is written there too")
+}

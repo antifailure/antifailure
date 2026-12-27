@@ -339,7 +339,8 @@ type Finding struct {
 	Title      string
 	Detail     string
 	// Quoted is what somebody else wrote and Detail does not repeat: the lines of a
-	// service, the message of a runtime. ForSharing takes it out, so a place that
+	// service, the message of a runtime. ForSharing puts a sentence of ours in its
+	// place, which says where to read it, and leaves Detail as it is. A place that
 	// forgets this field shows too little and never too much.
 	Quoted string `json:",omitempty"`
 	// Fix is what to write instead, when there is something to write.
