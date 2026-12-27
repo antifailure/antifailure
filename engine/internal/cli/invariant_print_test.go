@@ -69,7 +69,7 @@ func TestPrintInvariants_AViolatedInvariantWithoutPollingIsUnchanged(t *testing.
 
 func TestPrintInvariants_AnErrorDuringPollingSaysHowManyChecksWereMade(t *testing.T) {
 	out := printedInvariants(t, env.InvariantResult{
-		Name: "jobs-finish", Error: "AF-AGT-011 Invariant jobs-finish is not read only.", Attempts: 4,
+		Name: "jobs-finish", Error: "AF-AGT-011 Data rule jobs-finish is not read only.", Attempts: 4,
 	})
 	require.Contains(t, out, "could not be checked (after 4 checks)")
 	require.Contains(t, out, "AF-AGT-011")

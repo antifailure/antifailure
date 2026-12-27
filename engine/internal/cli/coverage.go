@@ -438,18 +438,20 @@ func newCoverageCommand(e *Env) *cobra.Command {
 Shows the route coverage saved by the last 'af ci' or 'af test'. It finds the
 routes in your source code: pages, API handlers and scheduled routes. A route
 counts when a browser test, an exploration, a load run or a scheduled call
-reached it. Being a workflow's start path is not enough.
+reached it. Being the start path of a task (workflows in antifailure.yaml) is not
+enough.
 
 Reaching a route does not mean it was tested well. Routes from a framework
 Antifailure does not recognize are missing from the total.
 
-Use --refresh after you edit code or run 'af cron run'. It recounts against
+Use --refresh after you edit code or run 'af cron run'. It counts again against
 your current code without running the tests again.
 
-Use --draft to get a starter workflow for each group of pages no run has
-reached. The drafts are printed and written to
-.antifailure/coverage-drafts.yaml. Your antifailure.yaml is never changed. Each
-draft needs an expect before you rely on it. --limit caps how many are drafted.`),
+Use --draft to get a starter task for each group of pages no run has reached.
+The drafts are printed and written to .antifailure/coverage-drafts.yaml. Your
+antifailure.yaml is never changed. Each draft needs an expect before you rely on
+it. --limit caps how many are drafted.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if cmd.Flags().Changed("limit") && !draft {
@@ -510,9 +512,9 @@ draft needs an expect before you rely on it. --limit caps how many are drafted.`
 	cmd.Flags().IntVar(&perKind, "max", defaultCoverageMax,
 		"How many routes of each kind to list")
 	cmd.Flags().BoolVar(&draft, "draft", false,
-		"Draft a workflow for each group of pages no run has reached. Prints YAML and writes .antifailure/coverage-drafts.yaml")
+		"Draft a task for each group of pages no run has reached. Prints YAML and writes .antifailure/coverage-drafts.yaml")
 	cmd.Flags().IntVar(&limit, "limit", 0,
-		"With --draft, the most workflows to draft. 0 drafts one for every group")
+		"With --draft, the most tasks to draft. 0 drafts one for every group")
 	return cmd
 }
 

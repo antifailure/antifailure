@@ -125,11 +125,12 @@ func loadPolicy(env *Env) (*schema.Manifest, *policy.Engine, error) {
 func newNetCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "net",
-		Short: "See which outside hosts the environment can reach, and why",
+		Short: "See which outside hosts the app copy can reach, and why",
 		Long: strings.TrimSpace(`
-Outside calls are blocked by default. The egress block in antifailure.yaml
-chooses what happens to each host. 'af net policy' and 'af net explain' show
-those rules, and work without a running environment.`),
+Outside calls are blocked by default. The egress block in antifailure.yaml chooses
+what happens to each host. 'af net policy' and 'af net explain' show those rules,
+and work without a running app copy.
+`),
 	}
 	cmd.AddCommand(newNetPolicyCommand(env))
 	cmd.AddCommand(newNetExplainCommand(env))
@@ -141,11 +142,12 @@ those rules, and work without a running environment.`),
 func newNetPolicyCommand(env *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "policy",
-		Short: "Show the network rules, in the order they apply",
+		Short: "Show the outside call rules, in the order they apply",
 		Long: strings.TrimSpace(`
-Prints the most specific rule first. An exact host beats a wildcard, a longer
-path beats a shorter one, and a named method beats any method. The order in
-antifailure.yaml does not matter.`),
+Prints the most specific rule first. An exact host beats a wildcard, a longer path
+beats a shorter one, and a named method beats any method. The order in
+antifailure.yaml does not matter.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			m, eng, err := loadPolicy(env)
@@ -601,7 +603,7 @@ func newNetLogCommand(env *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "log",
-		Short: "Show every outside call the environment tried to make",
+		Short: "Show every outside call the app copy tried to make",
 		Long: strings.TrimSpace(`
 Lists each outgoing request, allowed or blocked, with the rule that decided it.
 Use it to check whether anything reached a service such as Stripe.`),
@@ -663,7 +665,7 @@ Use it to check whether anything reached a service such as Stripe.`),
 	}
 	cmd.Flags().IntVar(&limit, "limit", 200, "How many requests to show, most recent last")
 	cmd.Flags().BoolVar(&blockedOnly, "blocked", false, "Show only blocked requests")
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to read (default: the current branch)")
 	return cmd
 }
 

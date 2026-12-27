@@ -69,20 +69,23 @@ func newSetupCommand(e *Env) *cobra.Command {
 		Short: "Go from a new project to your first test run, step by step",
 		Long: strings.TrimSpace(`
 Does the whole first run. It checks this machine, installs the test runner,
-writes antifailure.yaml and asks about your database. It then chooses masking
-rules, makes the masked copy, starts an environment and runs your tests.
+writes antifailure.yaml and asks about your database. It then chooses rules to
+replace personal details, makes the safe database copy, starts an app copy and
+runs your tests.
 
 You can stop and run it again. It skips the steps that are already done. Secrets
 it makes for you are random and never printed. Secrets only you have, such as a
 provider key, are asked for without being shown.
 
 --yes accepts the default for every question that has one. If a question has no
-default, or a column needs a masking decision, it stops and prints the --answer
-line to use. You can also put answers in a file with --answers. Secrets are
-refused in answers, so set those as environment variables.
+default, or a column needs a decision about personal details, it stops and prints
+the --answer line to use. You can also put answers in a file with --answers.
+Secrets are refused in answers, so set those as environment variables.
 
-Exits 0 when every step is done and no workflow failed. Exits 3 when it needs
-something from you, and lists what. Exits 8 when a workflow failed.`),
+Exits 0 when every step is done and no task (workflows in antifailure.yaml)
+failed. Exits 3 when it needs something from you, and lists what. Exits 8 when
+a task failed.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runSetup(cmd.Context(), e, opts, realSetupDeps(e, opts.branch))
@@ -97,9 +100,9 @@ something from you, and lists what. Exits 8 when a workflow failed.`),
 	cmd.Flags().BoolVar(&opts.plan, "plan", false,
 		"Print the steps and what was found. Runs nothing and writes nothing")
 	cmd.Flags().BoolVar(&opts.skipTest, "skip-test", false,
-		"Stop once the environment is running, without running the tests")
+		"Stop once the app copy is running, without running the tests")
 	cmd.Flags().BoolVar(&opts.down, "down", false,
-		"Delete the environment at the end (default: leave it running)")
+		"Delete the app copy at the end (default: leave it running)")
 	cmd.Flags().StringVar(&opts.branch, "branch", "",
 		"Git branch to set up (default: the current branch)")
 	return cmd

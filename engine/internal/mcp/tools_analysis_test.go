@@ -616,7 +616,7 @@ func TestInvariants_AnInvariantThatErroredIsNeitherHeldNorViolated(t *testing.T)
 	// is INCONCLUSIVE. Reporting it as a pass would be a check that could not
 	// run reading as a check that found nothing.
 	res := callInvariants(t, oneDeclared(), []env.InvariantResult{{
-		Name: "sneaky", Error: "AF-AGT-011 Invariant sneaky is not read only",
+		Name: "sneaky", Error: "AF-AGT-011 Data rule sneaky is not read only",
 	}}, true, nil)
 
 	require.Equal(t, VerdictInconclusive, res.Verdict)

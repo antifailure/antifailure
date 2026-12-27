@@ -49,47 +49,47 @@ func newCICommand(e *Env) *cobra.Command {
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use:   "ci",
-		Short: "Bring an environment up, run everything, write a report, tear it down",
+		Short: "Start an app copy, run every check, write a report, clean up",
 		Long: strings.TrimSpace(`
 The whole check in one command, for a pull request. It checks:
 
 ` + checkedList() + `
 
-The agents drive the workflows, the invariants are asked of the data, the
-migrations are rehearsed against a throwaway branch of the golden, and what the
-environment reached for is summarised. Every finding is ranked by the manifest's
-policy block, which decides what fails the check and what is only reported.
+The agents drive the tasks, your data rules are checked against the data, the
+migrations are rehearsed against a temporary copy of the database, and what the
+app copy reached for is summed up. Every finding is ranked by the policy block
+in antifailure.yaml, which decides what fails the check and what is only
+reported.
 
 Reports written to a file leave out private rows returned by data checks.
 Run 'af ci -o json' on your own computer to see those rows.
 
-Load runs when the manifest enables it. A missing traffic source produces a
-read-only smoke from the literal safe routes, not a production benchmark.
+Load runs when antifailure.yaml turns it on. If there is no traffic source, the
+test sends only read requests, to the exact pages listed under load.safe_routes,
+or to the home page if none are listed. This does not measure production traffic.
 
 With load.during_agents or --load-during-agents, the load phase runs at the same
-time as the agents, so latency is measured under agent traffic and the agents
-run under load. The database insights then include the queries the load run
-made.
+time as the agents, so speed is measured under agent traffic and the agents run
+under load. The database insights then include the queries the load run made.
 
-A change to code is compared with the commit it is based on, in a second
-environment driven the same way. With eight processors free the two run side by
-side, and with sixteen the interface is inspected beside them in a third. The
-others are gone before load is measured. With fewer free they run one after
-another.
+A change to code is compared with the commit it is based on, in a second app
+copy driven the same way. With eight processors free the two run side by side,
+and with sixteen the pages are checked beside them in a third. The others are
+gone before load is measured. With fewer free they run one after another.
 
 Every phase is timed. The run ends with a table of where the time went, the JSON
 report carries the same list under phases, and each phase is on the event stream
 as phase.started and phase.finished.
 
-Teardown happens whatever the outcome, including a failure and including an
-interrupt, because an environment that outlives its pull request is the leak
-this product exists to prevent. It happens before the report is written, so a
-teardown that left something behind is in the report rather than after it.
+Cleanup happens whatever the outcome, including a failure and including an
+interrupt, because an app copy that outlives its pull request is the leak this
+product exists to prevent. It happens before the report is written, so a clean
+up that left something behind is in the report rather than after it.
 
-A real finding exits non zero, and so does a run that verified nothing, with a
-code of its own. One blocked workflow beside one that passed says what was
-missing and exits zero, so a gap in the environment does not read as a broken
-change.`),
+A real finding exits non zero, and so does a run that checked nothing, with a
+code of its own. One blocked task beside one that passed says what was missing
+and exits zero, so a gap in the app copy does not read as a broken change.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -176,7 +176,7 @@ change.`),
 	// Markdown would be a parser for prose.
 	cmd.Flags().StringVar(&jsonOutput, "report-json", "",
 		"Write the same report here as JSON, for a program to read")
-	cmd.Flags().BoolVar(&skipTeardown, "keep", false, "Leave the environment up, for debugging a failure")
+	cmd.Flags().BoolVar(&skipTeardown, "keep", false, "Leave the app copy up, for debugging a failure")
 	cmd.Flags().BoolVar(&noCache, "no-cache", false,
 		"Run every check again, even when nothing it reads has changed since its last run")
 	cmd.Flags().BoolVar(&withLoad, "load", false,
@@ -446,7 +446,7 @@ func ciExit(run report.Run) error {
 	// Unreachable while Verdict only says fail for these three, and a return
 	// rather than a panic because being wrong about that must not crash a
 	// check that has already written its report.
-	return silent(aferrors.Coded(aferrors.AFAGT002, "workflow", "a workflow"))
+	return silent(aferrors.Coded(aferrors.AFAGT002, "workflow", "(name unknown)"))
 }
 
 // verifyMasking reads the environment's own branch back.

@@ -66,20 +66,21 @@ func newMaskCrossStoreCommand(e *Env) *cobra.Command {
 		Use:   "crossstore",
 		Short: "Check that a person gets the same fake identity in every database",
 		Long: strings.TrimSpace(`
-If you use more than one database, the same person must get the same fake
-values in all of them. If they do not, joins between the databases return
-nothing or the wrong person. This command checks that.
+If you use more than one database, the same person must get the same fake values
+in all of them. If they do not, joins between the databases return nothing or the
+wrong person. This command checks that.
 
 It reads table definitions and no rows, so you can point it at production. It
-runs its own test values through each database's masking rules and compares the
-results.
+runs its own test values through each database's rules for replacing personal
+data and compares the results.
 
 Set source_url_env on each datastore in antifailure.yaml to the name of the
 variable that holds its connection string. The main database uses
 database.source_url_env.
 
-Exits 7 when the values do not match. Exits 1 when a database could not be
-read, or when there were not two to compare.`),
+Exits 7 when the values do not match. Exits 1 when a database could not be read,
+or when there were not two to compare.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(e, branch, false)

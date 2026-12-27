@@ -156,7 +156,7 @@ func newInboxListCommand(env *Env) *cobra.Command {
 	}
 	cmd.Flags().IntVar(&limit, "limit", 50, "How many messages to show")
 	cmd.Flags().StringVar(&to, "to", "", "Only messages sent to this address")
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to read (default: the current branch)")
 	cmd.Flags().BoolVar(&reveal, "reveal", false, revealHelp)
 	return cmd
 }
@@ -191,7 +191,7 @@ func newInboxGetCommand(env *Env) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to read (default: the current branch)")
 	cmd.Flags().BoolVar(&reveal, "reveal", false, revealHelp)
 	return cmd
 }
@@ -262,9 +262,10 @@ Waits for a message that matches. It looks at messages that already arrived
 first.
 
 Some test users sign in with an emailed code or link. For them, it returns the
-newest one sent after the wait began, or after --since. If there is none, it asks the
-environment's auth service for one. Use --no-mint to stop it asking. Auth
-services limit how often they send to one address, so allow enough --timeout.`),
+newest one sent after the wait began, or after --since. If there is none, it asks
+the app copy's auth service for one. Use --no-mint to stop it asking. Auth
+services limit how often they send to one address, so allow enough --timeout.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := ValidateWaitSelector(to, persona); err != nil {
@@ -303,7 +304,7 @@ services limit how often they send to one address, so allow enough --timeout.`),
 	cmd.Flags().Uint64Var(&since, "since", 0, "Only messages with a sequence number above this")
 	cmd.Flags().BoolVar(&noMint, "no-mint", false, "Do not ask for a new code. Only wait for messages your app sends")
 	cmd.Flags().DurationVar(&timeout, "timeout", 60*time.Second, "How long to wait")
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to read (default: the current branch)")
 	cmd.Flags().BoolVar(&reveal, "reveal", false, revealHelp)
 	return cmd
 }

@@ -242,10 +242,10 @@ func family(name string) func([]string, []string) bool {
 
 var checkedParts = []checkedPart{
 	{"migrations: if they apply to your data, what they lock, if a query of your app\n  now reads the whole table, and if the release that is still running can work\n  with them", step("migrations")},
-	{"access rules in migrations: a table left open to every tenant or every role", family("db_security")},
-	{"user flows: your workflows, in a real browser", step("workflows")},
+	{"access rules in migrations: a table left open to every customer or every role", family("db_security")},
+	{"user flows: your tasks (workflows in antifailure.yaml), in a real browser", step("workflows")},
 	{"screens: the pages your change can reach, on a phone and a laptop", step("interface")},
-	{"data: your invariants, and personal data left in the copy", step("masking")},
+	{"data: your data rules (invariants in antifailure.yaml), and personal data left in the copy", step("masking")},
 	{"customers: if one can read what belongs to another, for the objects you list\n  under security.access", func(s, f []string) bool {
 		return step("access")(s, f) && family("authz")(s, f)
 	}},

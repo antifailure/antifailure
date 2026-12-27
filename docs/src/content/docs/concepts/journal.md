@@ -27,7 +27,7 @@ add `--yes`. Without `--older-than`, it only covers environments older than a da
 `af down` tries every resource and names the ones that are left:
 
 ```
-AF-RUN-030 The environment was not completely removed. Resources left: 2.
+AF-RUN-030 The app copy was not completely removed. Resources left: 2.
   Next: Run 'af down' again once the provider is reachable. The cleanup log
   remembers what is left.
 ```
@@ -41,7 +41,7 @@ those can cost money. It then checks Docker for up to 10 seconds. If Docker does
 answer, the containers, networks and volumes stay in the log:
 
 ```
-AF-RUN-030 The environment was not completely removed. Resources left: 1.
+AF-RUN-030 The app copy was not completely removed. Resources left: 1.
   runtime test-env: the container runtime did not answer (AF-RUN-002: The Docker daemon at unix:///var/run/docker.sock could not be reached.), so this environment's containers, networks and volumes were not removed and are still recorded. Start Docker, then run: af down --branch feature-x
 ```
 

@@ -39,7 +39,7 @@ export STRIPE_SECRET_KEY=sk_test_...
 AF-SEC-003 The value of STRIPE_SECRET_KEY looks like a live credential, but
 STRIPE_SECRET_KEY is set up for sandbox use.
   Next: Set STRIPE_SECRET_KEY to a sandbox credential. Never put a live key
-  in an environment.
+  in an app copy.
 ```
 
 Checked before anything starts, by prefix, so a live key cannot be handed to a

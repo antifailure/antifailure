@@ -23,19 +23,20 @@ func newInvariantsCommand(e *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "invariants",
-		Short: "Run your data checks against this environment's database",
+		Short: "Run your data rules against this app copy's database",
 		Long: strings.TrimSpace(`
-An invariant is a SQL query that must return no rows, such as "orders with no
-customer". It catches a flow that looks fine on screen and saves bad data. List
-them under invariants in antifailure.yaml.
+A data rule (invariants in antifailure.yaml) is a SQL query that must return no
+rows, such as "orders with no customer". It catches a flow that looks fine on
+screen and saves bad data. List them under invariants in antifailure.yaml.
 
-'af test' and 'af ci' run them after your workflows. Use this command to run
-them on their own. Each query runs in a read-only transaction with its own time
-limit, so it cannot change data.
+'af test' and 'af ci' run them after your tasks (workflows in antifailure.yaml).
+Use this command to run them on their own. Each query runs in a read-only
+transaction with its own time limit, so it cannot change data.
 
-If a query returns rows, the command exits 8. It prints the rows locally
-and gives the rule name and count in CI. If a query could not run,
-policy.unevaluated decides whether the command fails.`),
+If a query returns rows, the command exits 8. It prints the rows on your own
+computer, and only the rule name and the count in CI. If a query could not run,
+policy.unevaluated decides whether the command fails.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, m, err := orchestratorWithManifest(e, branch)
@@ -94,7 +95,7 @@ policy.unevaluated decides whether the command fails.`),
 			return exit
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to check (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to check (default: the current branch)")
 	return cmd
 }
 

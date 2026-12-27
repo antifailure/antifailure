@@ -36,7 +36,9 @@ func newUpdateCommand(env *Env) *cobra.Command {
 		Use:   "update",
 		Short: "Update af to the newest version",
 		Long: strings.TrimSpace(`
-Downloads the newest community build, checks its SHA256 checksum, and replaces this program and the runner source that ships with it. Your shell profile and project files are not changed.
+Downloads the newest community build and checks its SHA256 checksum. It replaces
+this program and the runner source that ships with it. Your shell profile and
+project files are not changed.
 
 If you installed af with a package manager, update it there. Enterprise builds are updated through their own distribution. Use --check to see the newest version without changing anything. Use --prefix only for an old install that keeps the program in a separate directory.`),
 		Args: cobra.NoArgs,

@@ -25,17 +25,18 @@ func newOracleCommand(e *Env) *cobra.Command {
 		Use:   "oracle",
 		Short: "Compare how your change behaves with the last version",
 		Long: strings.TrimSpace(`
-Starts a second environment from the version you are replacing. It sends both
-the same requests in the same order, and reports every difference in the
-responses and in the database. Both start from the same masked data. List the
-requests under oracle in antifailure.yaml.
+Starts a second app copy from the version you are replacing. It sends both the same
+requests in the same order, and reports every difference in the responses and in
+the database. Both start from the same database copy with personal details
+replaced. List the requests under oracle in antifailure.yaml.
 
 Two UUIDs, two times within an hour of each other, or two very close numbers
 count as the same. The report lists everything it ignored. It does not compare
 events, outside calls, traces or query plans.
 
-Exits 8 when a difference is at or above --fail-on. Your environment keeps
-running. The other one is deleted unless you add --keep.`),
+Exits 8 when a difference is at or above --fail-on. Your app copy keeps running.
+The other one is deleted unless you add --keep.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, m, err := orchestratorWithManifest(e, branch)
@@ -110,7 +111,7 @@ running. The other one is deleted unless you add --keep.`),
 	cmd.Flags().StringVar(&output, "report", "", "Also write the report to this file")
 	cmd.Flags().StringVar(&failOn, "fail-on", "",
 		"Lowest severity that fails the command: none, minor, major, or critical")
-	cmd.Flags().BoolVar(&keep, "keep", false, "Keep the other environment running, so you can look into a difference")
+	cmd.Flags().BoolVar(&keep, "keep", false, "Keep the other app copy running, so you can look into a difference")
 	return cmd
 }
 

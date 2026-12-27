@@ -1581,10 +1581,10 @@ Antifailure tells them apart by what made them:
 If you change any of these, older copies no longer match and you need a refresh:
 
 ` + "`" + "`" + "`" + `
-AF-DB-012 No masked copy here was made for this project. 3 were made for
+AF-DB-012 No safe database copy here was made for this project. 3 were made for
 something else.
   Next: Run 'af golden refresh' to make one from the source in
-  antifailure.yaml. A masked copy only matches if the project, source
+  antifailure.yaml. A safe database copy only matches if the project, source
   database, masking rules, subset and Postgres version are all the same.
 ` + "`" + "`" + "`" + `
 
@@ -1630,7 +1630,7 @@ machine that pulled it, and gets a new version name there.
 A copy made for another project is refused before it is restored:
 
 ` + "`" + "`" + "`" + `
-AF-DB-015 The published masked copy gv_20260901033741_74234e98 in the local
+AF-DB-015 The published safe database copy gv_20260901033741_74234e98 in the local
 store at /srv/goldens belongs to a different project.
   Next: Run 'af golden pull <version>' with a version this project published.
   Or run 'af golden refresh' on a machine that can reach the source database.
@@ -1656,9 +1656,9 @@ It always keeps the newest scanned copy. A version that an environment still use
 is refused:
 
 ` + "`" + "`" + "`" + `
-AF-DB-005 The masked copy gv_20260826120000_a1b2c3d4 cannot be deleted,
-because 2 environments still use it.
-  Next: Run 'af down' on those environments first, or keep this version.
+AF-DB-005 The safe database copy gv_20260826120000_a1b2c3d4 cannot be deleted,
+because 2 app copies still use it.
+  Next: Run 'af down' on those app copies first, or keep this version.
 ` + "`" + "`" + "`" + `
 
 To remove every copy, including the newest:
@@ -2470,7 +2470,7 @@ add ` + "`" + `--yes` + "`" + `. Without ` + "`" + `--older-than` + "`" + `, it 
 ` + "`" + `af down` + "`" + ` tries every resource and names the ones that are left:
 
 ` + "`" + "`" + "`" + `
-AF-RUN-030 The environment was not completely removed. Resources left: 2.
+AF-RUN-030 The app copy was not completely removed. Resources left: 2.
   Next: Run 'af down' again once the provider is reachable. The cleanup log
   remembers what is left.
 ` + "`" + "`" + "`" + `
@@ -2484,7 +2484,7 @@ those can cost money. It then checks Docker for up to 10 seconds. If Docker does
 answer, the containers, networks and volumes stay in the log:
 
 ` + "`" + "`" + "`" + `
-AF-RUN-030 The environment was not completely removed. Resources left: 1.
+AF-RUN-030 The app copy was not completely removed. Resources left: 1.
   runtime test-env: the container runtime did not answer (AF-RUN-002: The Docker daemon at unix:///var/run/docker.sock could not be reached.), so this environment's containers, networks and volumes were not removed and are still recorded. Start Docker, then run: af down --branch feature-x
 ` + "`" + "`" + "`" + `
 
@@ -3467,9 +3467,9 @@ A busy repository asks for more environments than there is capacity for. The
 scheduler decides what runs now and what waits.
 
 ` + "`" + "`" + "`" + `
-AF-SCH-002 Your organization is at its limit of 10 environments at once. This
+AF-SCH-002 Your organization is at its limit of 10 app copies at once. This
 run is number 3 in the queue.
-  Next: It will start by itself. To start sooner, remove an environment you
+  Next: It will start by itself. To start sooner, remove an app copy you
         no longer need.
 ` + "`" + "`" + "`" + `
 
@@ -3991,7 +3991,7 @@ If the other image cannot open the data for another reason, you get its own mess
 
 ` + "`" + "`" + "`" + `
 AF-DB-044: The database build postgres:16-alpine could not open the data in
-the masked copy gv_20260927070738148927_rebase20. The server said: 2026-09-27
+the safe database copy gv_20260927070738148927_rebase20. The server said: 2026-09-27
 07:08:10.280 UTC [1] FATAL: database files are incompatible with server /
 2026-09-27 07:08:10.280 UTC [1] DETAIL: The data directory was initialized by
 PostgreSQL version 17, which is not compatible with this version 16.15.
@@ -4340,7 +4340,7 @@ the verdict.
 | ` + "`" + `plan_regression` + "`" + ` | A query plan got worse in one of three plan regressions: a table is now read end to end, an index is no longer used, or the planner's estimate grew. |
 | ` + "`" + `query_regression` + "`" + ` | A statement runs more often, or slower, than the saved baseline did. |
 | ` + "`" + `load_regression` + "`" + ` | A threshold from the ` + "`" + `load` + "`" + ` block was exceeded. |
-| ` + "`" + `egress_surprise` + "`" + ` | The environment tried to reach a host the manifest does not mention. The request was refused either way; this decides whether the attempt stops the merge. |
+| ` + "`" + `egress_surprise` + "`" + ` | The app copy tried to reach a host the manifest does not mention. The request was refused either way; this decides whether the attempt stops the merge. |
 | ` + "`" + `masking` + "`" + ` | The environment's own branch read back with something in it that still parses as real data. |
 | ` + "`" + `cleanup` + "`" + ` | Teardown left a resource behind. |
 | ` + "`" + `review` + "`" + ` | The static code reviewer read the change's added lines and flagged a correctness defect. It defaults to ` + "`" + `warn` + "`" + ` because the reviewer is model backed and its findings are probabilistic, and it runs only when a model key is configured. |
@@ -4421,7 +4421,7 @@ with ` + "`" + `prefixed_id` + "`" + `, which the scan accepts.
 ## When it finds something
 
 ` + "`" + "`" + "`" + `
-AF-MSK-002 The scan of the masked copy found data matching payment-card in
+AF-MSK-002 The scan of the database copy found data matching payment-card in
 public.orders.notes.
   Next: Add a masking rule for public.orders.notes, then run 'af golden
   refresh'. The value itself is never printed.
@@ -4497,8 +4497,8 @@ too, and so is an extension that can act outside the database, such as ` + "`" +
 a copy that was never scanned fails:
 
 ` + "`" + "`" + "`" + `
-AF-MSK-001 The masked copy gv_20260826120000_a1b2c3d4 has no valid report that
-it passed the scan for personal data, so no environment can use it.
+AF-MSK-001 The database copy gv_20260826120000_a1b2c3d4 has no valid report that
+it passed the scan for personal data, so no app copy can use it.
   Next: Run 'af golden verify gv_20260826120000_a1b2c3d4' to scan it.
 ` + "`" + "`" + "`" + `
 
@@ -6848,7 +6848,7 @@ can refuse.
 
 ` + "`" + "`" + "`" + `
 AF-EE-010 Your organization's policy no-unmasked-goldens does not allow this
-environment: the golden gv_20260826120000_a1b2c3d4 was published without a
+app copy: the golden gv_20260826120000_a1b2c3d4 was published without a
 verification attestation.
   Next: Change the repository to follow the policy, or ask an organization
   administrator to review no-unmasked-goldens.
@@ -6996,7 +6996,7 @@ That repository is placed in Frankfurt. Every command that has to find the
 environment afterwards works it out the same way, from the same file.
 
 ` + "`" + "`" + "`" + `
-AF-SCH-001 No place to run this environment meets the requirement
+AF-SCH-001 No place to run this app copy meets the requirement
 region=eu-west-2.
   Next: Add a target with that tag under runtime.targets, or relax
   runtime.requires. Nothing was created.
@@ -9580,7 +9580,7 @@ tool needs nothing.
 
 ` + "`" + "`" + "`" + `
 AF-BLD-001 The build for service web failed after 34s.
-  Next: Read the build log above; the first error line names the step that
+  Next: Read the build log above. The first error line names the step that
   failed.
 ` + "`" + "`" + "`" + `
 
@@ -10546,7 +10546,7 @@ whichever build it was started with. When ` + "`" + `--image` + "`" + ` names an
 comparison refuses:
 
 ` + "`" + "`" + "`" + `
-AF-DB-045: The environment orders-api-w-database-image-90c66a already runs its
+AF-DB-045: The app copy orders-api-w-database-image-90c66a already runs its
 database on the build the golden was made on, but this run asked for
 pgvector/pgvector:pg17.
 ` + "`" + "`" + "`" + `
@@ -10768,7 +10768,7 @@ would not start.
 
 ` + "`" + "`" + "`" + `
 AF-DB-044: The database build postgres:16-alpine could not open the data in
-the masked copy gv_20260927070738148927_rebase20. The server said: 2026-09-27
+the safe database copy gv_20260927070738148927_rebase20. The server said: 2026-09-27
 07:08:10.280 UTC [1] FATAL: database files are incompatible with server /
 2026-09-27 07:08:10.280 UTC [1] DETAIL: The data directory was initialized by
 PostgreSQL version 17, which is not compatible with this version 16.15.
@@ -12465,9 +12465,9 @@ query somebody can run again by hand.
 ## They must be read only
 
 ` + "`" + "`" + "`" + `
-AF-AGT-011 Invariant no-orphan-orders is not read only.
-  Next: Rewrite it as a single SELECT; invariants run inside a read only
-        transaction.
+AF-AGT-011 Data rule no-orphan-orders is not read only.
+  Next: Look under invariants in antifailure.yaml for the rule. Rewrite it as
+        a single SELECT; data rules run inside a read only transaction.
 ` + "`" + "`" + "`" + `
 
 Enforced rather than trusted. Every statement runs inside a transaction opened
@@ -12484,7 +12484,7 @@ and a run whose result depends on check order is not a result.
 ## Timeouts
 
 ` + "`" + "`" + "`" + `
-AF-AGT-010 Invariant no-orphan-orders did not finish within 30s.
+AF-AGT-010 Data rule no-orphan-orders did not finish within 30s.
 ` + "`" + "`" + "`" + `
 
 Usually a sequential scan on a table that is large even after subsetting. Add
@@ -13358,7 +13358,7 @@ services:
 ## An emulator that never starts listening
 
 ` + "`" + "`" + "`" + `
-AF-RUN-049 The probe emulator started but did not accept connections at af-emu-probe:8080 within 3m0s, so the environment was removed.
+AF-RUN-049 The probe emulator started but did not accept connections at af-emu-probe:8080 within 3m0s, so the app copy was removed.
 ` + "`" + "`" + "`" + `
 
 An emulator is a third party container, and starting one is not the same thing
@@ -13406,7 +13406,7 @@ correct for your shell but not for the image's.
 
 ` + "`" + "`" + "`" + `
 AF-RUN-009 No free port was found in the range 46000-47999 to publish the
-environment on.
+app copy on.
 ` + "`" + "`" + "`" + `
 
 Usually environments that were never torn down. ` + "`" + `af env list` + "`" + ` shows them and
@@ -13434,7 +13434,7 @@ opens this environment.
 ## Networks
 
 ` + "`" + "`" + "`" + `
-AF-RUN-052 The environment's network could not be created, because Docker has
+AF-RUN-052 The app copy's network could not be created, because Docker has
 no free address range: Docker has handed out every address range it is allowed
 to. The daemon holds 30 networks, and 14 of them are Antifailure networks with
 no container attached
@@ -13494,7 +13494,7 @@ info` + "`" + ` is where that number comes from.
 ` + "`" + "`" + "`" + `
 AF-RUN-010 Writing to /Users/you/.antifailure failed because the disk is full;
 the state directory is required.
-AF-RUN-020 Docker has no room left for the environment: no space left on device
+AF-RUN-020 Docker has no room left for the app copy: no space left on device
 ` + "`" + "`" + "`" + `
 
 ` + "`" + `af golden gc` + "`" + ` lists the goldens past the number you keep, and
@@ -14216,7 +14216,7 @@ refuses to create users:
 
 ` + "`" + "`" + "`" + `
 AF-DB-020 Test users cannot be created, because clerk only creates users
-through its own API and no sandbox tenant is configured.
+through its own API and no sandbox tenant is set.
 ` + "`" + "`" + "`" + `
 
 ` + "`" + `af init` + "`" + ` never sets it for you.
@@ -14980,7 +14980,7 @@ export STRIPE_SECRET_KEY=sk_test_...
 AF-SEC-003 The value of STRIPE_SECRET_KEY looks like a live credential, but
 STRIPE_SECRET_KEY is set up for sandbox use.
   Next: Set STRIPE_SECRET_KEY to a sandbox credential. Never put a live key
-  in an environment.
+  in an app copy.
 ` + "`" + "`" + "`" + `
 
 Checked before anything starts, by prefix, so a live key cannot be handed to a
@@ -18169,7 +18169,7 @@ an unexplained error from the provider.
 ## When you hit it
 
 ` + "`" + "`" + "`" + `
-AF-DB-006: The provider's concurrent branch limit (10) is reached.
+AF-DB-006: The provider's branch limit (10) is reached.
 ` + "`" + "`" + "`" + `
 
 Three things to try, in order:
@@ -20451,17 +20451,17 @@ treated the same way.
 
 ### ` + "`" + `af change` + "`" + `
 
-See which tests your change needs, from its diff.
+Show which tests your change needs, from its diff.
 
-Lists what your diff touches and which checks cover it. A check that is
-selected but unavailable means something changed and nothing will test it.
+Lists what your diff touches and which checks cover it. If a check is
+selected but cannot run, something changed and nothing will test it.
 
 It does not say whether a change is safe. A file it does not recognize selects
-every check. Without antifailure.yaml, it uses a draft made from your
-repository and does not save the draft.
+every check. Without antifailure.yaml, it makes a draft from your repository and
+does not save it.
 
-In a GitHub Actions job it writes one output per check, so a later step can
-skip work this change does not need.
+In a GitHub Actions job it writes one output per check, so a later step can skip
+work this change does not need.
 
 'af test' uses this to choose which checks to run.
 
@@ -20487,20 +20487,20 @@ af change --diff pr.patch
 
 ### ` + "`" + `af chaos` + "`" + `
 
-Break the environment on purpose and check that it recovers.
+Break the app copy on purpose and check that it recovers.
 
 Causes the failures listed under chaos in antifailure.yaml, one at a time, and
-reports how the environment recovered. Examples are killing a process, stopping
-or freezing a container, and cutting a container off from the network.
+reports how the app copy recovered. Examples are killing a process, stopping or
+freezing a container, and cutting a container off from the network.
 
-The failures are real, but they only reach containers this environment created.
+The failures are real, but they only reach containers this app copy created.
 The network proxy that blocks outside calls is never a target.
 
-When a failure hits the database, writers keep committing rows during it.
-Afterwards the command checks that every confirmed commit is still there and
-that no unknown row appeared.
+When a failure hits the database, writers keep saving rows during it.
+Afterwards the command checks that every confirmed save is still there and that
+no unknown row appeared.
 
-Anything it could not check is reported as unverified. A failure that changed
+Anything it could not check is reported as not checked. A failure that changed
 nothing is refused. The command exits non-zero when a finding is set to fail
 under policy in antifailure.yaml.
 
@@ -20514,7 +20514,7 @@ af chaos [flags]
 # Cause the failures in antifailure.yaml and check the recovery.
 af chaos
 
-# Use another branch's environment.
+# Use another branch's app copy.
 af chaos --branch fix-the-outbox
 
 # Print the full result as JSON.
@@ -20523,21 +20523,21 @@ af chaos -o json
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to break (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to break (default: the current branch). |
 
 ### ` + "`" + `af ci` + "`" + `
 
-Bring an environment up, run everything, write a report, tear it down.
+Start an app copy, run every check, write a report, clean up.
 
 The whole check in one command, for a pull request. It checks:
 
 - migrations: if they apply to your data, what they lock, if a query of your app
   now reads the whole table, and if the release that is still running can work
   with them
-- access rules in migrations: a table left open to every tenant or every role
-- user flows: your workflows, in a real browser
+- access rules in migrations: a table left open to every customer or every role
+- user flows: your tasks (workflows in antifailure.yaml), in a real browser
 - screens: the pages your change can reach, on a phone and a laptop
-- data: your invariants, and personal data left in the copy
+- data: your data rules (invariants in antifailure.yaml), and personal data left in the copy
 - customers: if one can read what belongs to another, for the objects you list
   under security.access
 - injection: if a value in an address runs as SQL, as a command or as a template
@@ -20548,41 +20548,40 @@ The whole check in one command, for a pull request. It checks:
 - outside calls: addresses your app called that antifailure.yaml does not name, and
   calls to internal addresses
 
-The agents drive the workflows, the invariants are asked of the data, the
-migrations are rehearsed against a throwaway branch of the golden, and what the
-environment reached for is summarised. Every finding is ranked by the manifest's
-policy block, which decides what fails the check and what is only reported.
+The agents drive the tasks, your data rules are checked against the data, the
+migrations are rehearsed against a temporary copy of the database, and what the
+app copy reached for is summed up. Every finding is ranked by the policy block
+in antifailure.yaml, which decides what fails the check and what is only
+reported.
 
 Reports written to a file leave out private rows returned by data checks.
 Run 'af ci -o json' on your own computer to see those rows.
 
-Load runs when the manifest enables it. A missing traffic source produces a
-read-only smoke from the literal safe routes, not a production benchmark.
+Load runs when antifailure.yaml turns it on. If there is no traffic source, the
+test sends only read requests, to the exact pages listed under load.safe_routes,
+or to the home page if none are listed. This does not measure production traffic.
 
 With load.during_agents or --load-during-agents, the load phase runs at the same
-time as the agents, so latency is measured under agent traffic and the agents
-run under load. The database insights then include the queries the load run
-made.
+time as the agents, so speed is measured under agent traffic and the agents run
+under load. The database insights then include the queries the load run made.
 
-A change to code is compared with the commit it is based on, in a second
-environment driven the same way. With eight processors free the two run side by
-side, and with sixteen the interface is inspected beside them in a third. The
-others are gone before load is measured. With fewer free they run one after
-another.
+A change to code is compared with the commit it is based on, in a second app
+copy driven the same way. With eight processors free the two run side by side,
+and with sixteen the pages are checked beside them in a third. The others are
+gone before load is measured. With fewer free they run one after another.
 
 Every phase is timed. The run ends with a table of where the time went, the JSON
 report carries the same list under phases, and each phase is on the event stream
 as phase.started and phase.finished.
 
-Teardown happens whatever the outcome, including a failure and including an
-interrupt, because an environment that outlives its pull request is the leak
-this product exists to prevent. It happens before the report is written, so a
-teardown that left something behind is in the report rather than after it.
+Cleanup happens whatever the outcome, including a failure and including an
+interrupt, because an app copy that outlives its pull request is the leak this
+product exists to prevent. It happens before the report is written, so a clean
+up that left something behind is in the report rather than after it.
 
-A real finding exits non zero, and so does a run that verified nothing, with a
-code of its own. One blocked workflow beside one that passed says what was
-missing and exits zero, so a gap in the environment does not read as a broken
-change.
+A real finding exits non zero, and so does a run that checked nothing, with a
+code of its own. One blocked task beside one that passed says what was missing
+and exits zero, so a gap in the app copy does not read as a broken change.
 
 'af test' runs the checks your change needs and leaves the environment up. 'af ci' runs every check, then deletes it.
 
@@ -20603,7 +20602,7 @@ af ci --report report.md --report-json report.json --keep
 | ` + "`" + `--baseline` + "`" + ` | - | Compare queries and plans against a report saved on the base branch. |
 | ` + "`" + `--branch` + "`" + ` | - | Branch to check, defaulting to the checked out one. |
 | ` + "`" + `--docs` + "`" + ` | - | Where documentation links point. |
-| ` + "`" + `--keep` + "`" + ` | ` + "`" + `false` + "`" + ` | Leave the environment up, for debugging a failure. |
+| ` + "`" + `--keep` + "`" + ` | ` + "`" + `false` + "`" + ` | Leave the app copy up, for debugging a failure. |
 | ` + "`" + `--load` + "`" + ` | ` + "`" + `false` + "`" + ` | Generate load even when the manifest's load block is off. |
 | ` + "`" + `--load-during-agents` + "`" + ` | ` + "`" + `false` + "`" + ` | Run the load phase at the same time as the agents, so each is measured under the other's traffic. Applies when load runs. |
 | ` + "`" + `--no-cache` + "`" + ` | ` + "`" + `false` + "`" + ` | Run every check again, even when nothing it reads has changed since its last run. |
@@ -20620,18 +20619,19 @@ Show how many of your app's routes the last run reached.
 Shows the route coverage saved by the last 'af ci' or 'af test'. It finds the
 routes in your source code: pages, API handlers and scheduled routes. A route
 counts when a browser test, an exploration, a load run or a scheduled call
-reached it. Being a workflow's start path is not enough.
+reached it. Being the start path of a task (workflows in antifailure.yaml) is not
+enough.
 
 Reaching a route does not mean it was tested well. Routes from a framework
 Antifailure does not recognize are missing from the total.
 
-Use --refresh after you edit code or run 'af cron run'. It recounts against
+Use --refresh after you edit code or run 'af cron run'. It counts again against
 your current code without running the tests again.
 
-Use --draft to get a starter workflow for each group of pages no run has
-reached. The drafts are printed and written to
-.antifailure/coverage-drafts.yaml. Your antifailure.yaml is never changed. Each
-draft needs an expect before you rely on it. --limit caps how many are drafted.
+Use --draft to get a starter task for each group of pages no run has reached.
+The drafts are printed and written to .antifailure/coverage-drafts.yaml. Your
+antifailure.yaml is never changed. Each draft needs an expect before you rely on
+it. --limit caps how many are drafted.
 
 ` + "`" + "`" + "`" + `
 af coverage [flags]
@@ -20645,8 +20645,8 @@ af coverage --refresh
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--draft` + "`" + ` | ` + "`" + `false` + "`" + ` | Draft a workflow for each group of pages no run has reached. Prints YAML and writes .antifailure/coverage-drafts.yaml. |
-| ` + "`" + `--limit` + "`" + ` | ` + "`" + `0` + "`" + ` | With --draft, the most workflows to draft. 0 drafts one for every group. |
+| ` + "`" + `--draft` + "`" + ` | ` + "`" + `false` + "`" + ` | Draft a task for each group of pages no run has reached. Prints YAML and writes .antifailure/coverage-drafts.yaml. |
+| ` + "`" + `--limit` + "`" + ` | ` + "`" + `0` + "`" + ` | With --draft, the most tasks to draft. 0 drafts one for every group. |
 | ` + "`" + `--max` + "`" + ` | ` + "`" + `25` + "`" + ` | How many routes of each kind to list. |
 | ` + "`" + `--refresh` + "`" + ` | ` + "`" + `false` + "`" + ` | Recount from the current code and antifailure.yaml, including scheduled calls made since the report. |
 
@@ -20655,11 +20655,11 @@ af coverage --refresh
 Call the routes your hosting platform runs on a schedule.
 
 A scheduled route is a URL your hosting platform calls on a timer, such as the
-crons in vercel.json. Nothing calls them on a timer in an environment, so use
-these commands to call one yourself.
+crons in vercel.json. Nothing calls them on a timer in an app copy, so use these
+commands to call one yourself.
 
-The call carries the bearer header your platform would send. The secret in it
-is made for the environment. It is never your production secret.
+The call carries the bearer header your platform would send. The secret in it is
+made for the app copy. It is never your production secret.
 
 ` + "`" + "`" + "`" + `
 af cron
@@ -20712,7 +20712,7 @@ af cron run tick --expect-status 200 --expect-body ok
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to call (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to call (default: the current branch). |
 | ` + "`" + `--expect-body` + "`" + ` | - | Require this text near the start of the response. |
 | ` + "`" + `--expect-status` + "`" + ` | ` + "`" + `0` + "`" + ` | Require this exact status. Without it, any 2xx passes. |
 | ` + "`" + `--timeout` + "`" + ` | ` + "`" + `0s` + "`" + ` | How long to wait for a response (default: the route's health_timeout, or 5 minutes). |
@@ -20739,11 +20739,11 @@ af doctor -o json
 
 ### ` + "`" + `af down` + "`" + `
 
-Delete the environment and everything it created.
+Delete the app copy and everything it created.
 
-Deletes the containers, networks and database this environment created. Each
-one was written to a cleanup log before it was made, so nothing is missed after
-a crash. To see what is running first, use 'af status'.
+Deletes the containers, networks and database this app copy created. Each one
+was written to a cleanup log before it was made, so nothing is missed after a
+crash. To see what is running first, use 'af status'.
 
 If one thing cannot be deleted, it still tries the rest. It then lists what is
 left and exits 10. Run it again to retry.
@@ -20759,15 +20759,15 @@ af down --branch feature/checkout
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to delete (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to delete (default: the current branch). |
 
 ### ` + "`" + `af env` + "`" + `
 
-List and clean up the environments on this machine.
+List and clean up the app copies on this machine.
 
-An environment is a temporary copy of your app. These commands work on every
-environment on this machine, whichever project created it. They read the
-containers that exist now, so the list is always current.
+An app copy is a temporary copy of your app. These commands work on every app
+copy on this machine, whichever project created it. They read the containers
+that exist now, so the list is always current.
 
 ` + "`" + "`" + "`" + `
 af env
@@ -20779,20 +20779,20 @@ af env list
 
 Subcommands:
 
-- [` + "`" + `af env extend` + "`" + `](#af-env-extend) Keep an environment longer, up to its maximum lifetime.
-- [` + "`" + `af env list` + "`" + `](#af-env-list) List the environments on this machine.
-- [` + "`" + `af env prune` + "`" + `](#af-env-prune) Remove environments older than a cutoff. Lists them unless you add --yes.
-- [` + "`" + `af env pull` + "`" + `](#af-env-pull) Show what the control plane has recorded about an environment.
-- [` + "`" + `af env reap` + "`" + `](#af-env-reap) Remove environments past their lifetime. Lists them unless you add --yes.
+- [` + "`" + `af env extend` + "`" + `](#af-env-extend) Keep an app copy longer, up to its maximum lifetime.
+- [` + "`" + `af env list` + "`" + `](#af-env-list) List the app copies on this machine.
+- [` + "`" + `af env prune` + "`" + `](#af-env-prune) Remove app copies older than a cutoff. Lists them unless you add --yes.
+- [` + "`" + `af env pull` + "`" + `](#af-env-pull) Show what the control plane has recorded about an app copy.
+- [` + "`" + `af env reap` + "`" + `](#af-env-reap) Remove app copies past their lifetime. Lists them unless you add --yes.
 
 ### ` + "`" + `af env extend` + "`" + `
 
-Keep an environment longer, up to its maximum lifetime.
+Keep an app copy longer, up to its maximum lifetime.
 
-Moves the time an environment expires, so 'af env reap' leaves it alone.
+Moves the time an app copy expires, so 'af env reap' leaves it alone.
 
-The limit is runtime.max_ttl, counted from when the environment was created. If
-you ask for more, you get the maximum and the command tells you.
+The limit is runtime.max_ttl, counted from when the app copy was created. If you
+ask for more, you get the maximum and the command tells you.
 
 ` + "`" + "`" + "`" + `
 af env extend <environment> [flags]
@@ -20811,7 +20811,7 @@ af env extend af-orders-feature-checkout-05ca6c --for 2h --reason 'debugging the
 
 ### ` + "`" + `af env list` + "`" + `
 
-List the environments on this machine.
+List the app copies on this machine.
 
 ` + "`" + "`" + "`" + `
 af env list
@@ -20824,30 +20824,30 @@ af env list -o json
 
 ### ` + "`" + `af env prune` + "`" + `
 
-Remove environments older than a cutoff. Lists them unless you add --yes.
+Remove app copies older than a cutoff. Lists them unless you add --yes.
 
-Lists the environments on this machine that are older than a day. Without --yes
-it removes nothing. Add --yes to remove what it listed. Use --older-than to
-change the cutoff.
+Lists the app copies on this machine that are older than a day. Without --yes it
+removes nothing. Add --yes to remove what it listed. Use --older-than to change
+the cutoff.
 
 This covers every project on the machine, not only the current one. To remove
-only environments past their own lifetime, use 'af env reap'.
+only app copies past their own lifetime, use 'af env reap'.
 
-Use --orphaned to find what a killed run left behind: environments with
-networks and nothing running. Docker has about thirty address ranges for
-networks, and no environment can start when they run out. With --orphaned the
-cutoff is one hour. Networks that Antifailure did not label are never touched.
+Use --orphaned to find what a killed run left behind: app copies with networks
+and nothing running. Docker has about thirty address ranges for networks, and no
+app copy can start when they run out. With --orphaned the cutoff is one hour.
+Networks that Antifailure did not label are never touched.
 
 ` + "`" + "`" + "`" + `
 af env prune [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# List environments older than a day. Removes nothing.
+# List app copies older than a day. Removes nothing.
 af env prune
 # Remove what was listed.
 af env prune --yes
-# List, then remove, every environment on this machine.
+# List, then remove, every app copy on this machine.
 af env prune --older-than 0s
 af env prune --older-than 0s --yes
 ` + "`" + "`" + "`" + `
@@ -20855,20 +20855,20 @@ af env prune --older-than 0s --yes
 | Flag | Default | What it does |
 | --- | --- | --- |
 | ` + "`" + `--dry-run` + "`" + ` | ` + "`" + `false` + "`" + ` | List what would be removed and stop. This is the default. |
-| ` + "`" + `--older-than` + "`" + ` | ` + "`" + `24h0m0s` + "`" + ` | Only environments older than this. |
-| ` + "`" + `--orphaned` + "`" + ` | ` + "`" + `false` + "`" + ` | Only environments that have networks and nothing attached or running. |
+| ` + "`" + `--older-than` + "`" + ` | ` + "`" + `24h0m0s` + "`" + ` | Only app copies older than this. |
+| ` + "`" + `--orphaned` + "`" + ` | ` + "`" + `false` + "`" + ` | Only app copies that have networks and nothing attached or running. |
 | ` + "`" + `--yes` + "`" + ` | ` + "`" + `false` + "`" + ` | Remove what was listed. Without it nothing is removed. |
 
 ### ` + "`" + `af env pull` + "`" + `
 
-Show what the control plane has recorded about an environment.
+Show what the control plane has recorded about an app copy.
 
-Prints an environment's branch, state, preview URL and masked copy version, as
-recorded by the control plane. The control plane is the hosted or self-hosted
+Prints an app copy's branch, state, preview URL and safe database copy version,
+as recorded by the control plane. The control plane is the hosted or self-hosted
 server behind the Antifailure console.
 
-It changes nothing on this machine. You need to be signed in: run 'af login',
-or set AF_CONTROL_PLANE_TOKEN to an engine token on a build machine.
+It changes nothing on this machine. You need to be signed in: run 'af login', or
+set AF_CONTROL_PLANE_TOKEN to an engine token on a build machine.
 
 ` + "`" + "`" + "`" + `
 af env pull <environment> [flags]
@@ -20884,25 +20884,25 @@ af env pull af-orders-feature-checkout-05ca6c
 
 ### ` + "`" + `af env reap` + "`" + `
 
-Remove environments past their lifetime. Lists them unless you add --yes.
+Remove app copies past their lifetime. Lists them unless you add --yes.
 
-Finds the environments on this machine that have outlived the lifetime they
-were created with. Without --yes it lists them and removes nothing. Use --yes in
-a scheduled job.
+Finds the app copies on this machine that have outlived the lifetime they were
+created with. Without --yes it lists them and removes nothing. Use --yes in a
+scheduled job.
 
-Each environment's lifetime comes from runtime.ttl in the project that created
-it. Another project's settings never apply to it.
+Each app copy's lifetime comes from runtime.ttl in the project that created it.
+Another project's settings never apply to it.
 
-It skips an environment that a command is using, and one with no recorded
-lifetime. For those, use 'af env prune --older-than'. To keep an environment
-longer, use 'af env extend'.
+It skips an app copy that a command is using, and one with no recorded lifetime.
+For those, use 'af env prune --older-than'. To keep an app copy longer, use
+'af env extend'.
 
 ` + "`" + "`" + "`" + `
 af env reap [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# List environments past their lifetime, then remove them.
+# List app copies past their lifetime, then remove them.
 af env reap
 af env reap --yes
 ` + "`" + "`" + "`" + `
@@ -20968,18 +20968,18 @@ af explain -o json
 
 Send an AI agent to use your app and note what is confusing.
 
-You give a goal, such as "upgrade to a paid plan", with no steps. An agent
-works toward it in a real browser and writes down each place your app made
-that hard. Goals are listed under explore in antifailure.yaml.
+You give a goal, such as "upgrade to a paid plan", with no steps. An agent works
+toward it in a real browser and writes down each place your app made that hard.
+Goals are listed under explore in antifailure.yaml.
 
-Findings are observations and never fail the command. A run that could not
-start is reported as blocked. Each finding comes with the command that repeats
-it, because the same seed makes the same choices.
+Findings are notes and never fail the command. A run that could not start is
+reported as blocked. Each finding comes with the command that repeats it, because
+the same seed makes the same choices.
 
 Flags change the goal for one run and write nothing. --viewport takes phone
 (390x844 with touch), tablet (768x1024), desktop (1440x900), or a size such as
-1024x600, from 320 to 3840 a side. --budget takes a number of steps such as 8,
-or a time such as 5m. --persona takes a test user from antifailure.yaml.
+1024x600, from 320 to 3840 a side. --budget takes a number of steps such as 8, or
+a time such as 5m. --persona takes a test user from antifailure.yaml.
 
 'af test' runs this for you when antifailure.yaml turns it on and your change needs it.
 
@@ -20992,15 +20992,15 @@ af explore [flags]
 af explore
 # One goal, as the owner, from the billing page, on a phone, in eight steps.
 af explore --only upgrade-a-plan --persona owner --start /settings/billing --viewport phone --budget 8
-# Print a workflow that repeats the exploration.
+# Print a task (workflows in antifailure.yaml) that repeats the exploration.
 af explore --emit-workflow
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to use (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to use (default: the current branch). |
 | ` + "`" + `--budget` + "`" + ` | - | The most this run may use: a number of steps such as 8, or a time such as 5m. |
-| ` + "`" + `--emit-workflow` + "`" + ` | ` + "`" + `false` + "`" + ` | Print a workflow that repeats what was explored, in place of the report. |
+| ` + "`" + `--emit-workflow` + "`" + ` | ` + "`" + `false` + "`" + ` | Print a task that repeats what was explored, in place of the report. |
 | ` + "`" + `--focus` + "`" + ` | - | A sentence about what to look at. Its words decide which controls the agent tries first. |
 | ` + "`" + `--headed` + "`" + ` | ` + "`" + `false` + "`" + ` | Show the browser window. |
 | ` + "`" + `--only` + "`" + ` | - | Explore only these goals, by name. |
@@ -21012,9 +21012,9 @@ af explore --emit-workflow
 
 ### ` + "`" + `af fidelity` + "`" + `
 
-Show how closely this environment matches production.
+Show how closely this app copy matches production.
 
-Lists each part of the environment and says whether it is the real thing, a
+Lists each part of the app copy and says whether it is the real thing, a
 stand-in, blocked or missing. The parts include your services, the data, the
 test users and the outside APIs.
 
@@ -21037,14 +21037,15 @@ af fidelity -o json
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to check (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to check (default: the current branch). |
 
 ### ` + "`" + `af github` + "`" + `
 
 Run Antifailure on this repository's pull requests.
 
-Pull request checks run in your own GitHub Actions, so the masked data stays on
-your runner. They need one workflow file, and 'af github init' writes it.
+Pull request checks run in your own GitHub Actions, so the data with personal
+details replaced stays on your runner. They need one Actions file, and
+'af github init' writes it.
 
 ` + "`" + "`" + "`" + `
 af github
@@ -21056,21 +21057,21 @@ af github init
 
 Subcommands:
 
-- [` + "`" + `af github init` + "`" + `](#af-github-init) Write the GitHub Actions workflow that checks every pull request.
+- [` + "`" + `af github init` + "`" + `](#af-github-init) Write the GitHub Actions file that checks every pull request.
 
 ### ` + "`" + `af github init` + "`" + `
 
-Write the GitHub Actions workflow that checks every pull request.
+Write the GitHub Actions file that checks every pull request.
 
 Writes .github/workflows/antifailure.yml. You need an antifailure.yaml first.
 'af init' writes the same file when the repository has a github.com remote.
 
-You can run it twice. It leaves a workflow file you edited alone unless you add
+You can run it twice. It leaves an Actions file you edited alone unless you add
 --force. If antifailure.yaml has no github block, it adds one with three
 settings: the mode, whether to leave a comment, and the policy for forks.
 
-It then prints the names of the secrets and the variable the check can use.
-Every secret is optional, and values are never printed.
+It then prints the names of the secrets and the variable the check can use. Every
+secret is optional, and values are never printed.
 
 ` + "`" + "`" + "`" + `
 af github init [flags]
@@ -21079,24 +21080,25 @@ af github init [flags]
 ` + "`" + "`" + "`" + `
 # Write .github/workflows/antifailure.yml and list the optional secrets.
 af github init
-# Replace a workflow file you edited with the template.
+# Replace an Actions file you edited with the template.
 af github init --force
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--force` + "`" + ` | ` + "`" + `false` + "`" + ` | Replace a workflow file that differs from the template. |
+| ` + "`" + `--force` + "`" + ` | ` + "`" + `false` + "`" + ` | Replace an Actions file that differs from the template. |
 
 ### ` + "`" + `af golden` + "`" + `
 
-Manage the masked copies of your production database.
+Manage the safe copies of your production database.
 
-A golden is a masked copy of your production database. Each environment gets
-its own database, branched from a golden.
+A safe database copy is a copy of your production database with personal details
+replaced. Each app copy gets its own database, branched from a safe database
+copy.
 
-'af golden refresh' copies production, masks the data, then scans a sample for
-personal data. If the scan finds any, the copy is not published and no
-environment can use it.
+'af golden refresh' copies production, replaces personal details, then scans a
+sample for personal data. If the scan finds any, the copy is not published and no
+app copy can use it.
 
 ` + "`" + "`" + "`" + `
 af golden
@@ -21108,27 +21110,27 @@ af golden list
 
 Subcommands:
 
-- [` + "`" + `af golden gc` + "`" + `](#af-golden-gc) Remove old masked copies. Lists them unless you add --yes.
-- [` + "`" + `af golden list` + "`" + `](#af-golden-list) List the masked copies that exist.
-- [` + "`" + `af golden pull` + "`" + `](#af-golden-pull) Download a published masked copy to this machine.
-- [` + "`" + `af golden refresh` + "`" + `](#af-golden-refresh) Copy production, mask it, check it and publish the masked copy.
-- [` + "`" + `af golden verify` + "`" + `](#af-golden-verify) Scan a masked copy for personal data again.
+- [` + "`" + `af golden gc` + "`" + `](#af-golden-gc) Remove old safe database copies. Lists them unless you add --yes.
+- [` + "`" + `af golden list` + "`" + `](#af-golden-list) List the database copies that exist, and if each one passed the scan.
+- [` + "`" + `af golden pull` + "`" + `](#af-golden-pull) Download a published safe database copy to this machine.
+- [` + "`" + `af golden refresh` + "`" + `](#af-golden-refresh) Copy production, replace personal details, scan it and publish the copy.
+- [` + "`" + `af golden verify` + "`" + `](#af-golden-verify) Scan a database copy for personal data again.
 
 ### ` + "`" + `af golden gc` + "`" + `
 
-Remove old masked copies. Lists them unless you add --yes.
+Remove old safe database copies. Lists them unless you add --yes.
 
-Lists which masked copies would be removed and which would stay. Without --yes
-it removes nothing. Every branch of this project on this machine shares these
-copies, so read the list first.
+Lists which safe database copies would be removed and which would stay. Without
+--yes it removes nothing. Every branch of this project on this machine shares
+these copies, so read the list first.
 
-It keeps the newest ones, as many as database.golden.retain says. --keep
-changes that number for one run. It never removes the newest verified copy, or a
-copy that an environment or a saved replay test case is using.
+It keeps the newest ones, as many as database.golden.retain says. --keep changes
+that number for one run. It never removes the newest verified copy, or a copy
+that an app copy or a saved replay test case is using.
 
 --all removes every copy of this project, including the newest verified one, and
-ignores the number to keep. If an environment still uses a copy, --all --yes
-stops and removes nothing. Add --with-environments to delete those environments'
+ignores the number to keep. If an app copy still uses one, --all --yes stops
+and removes nothing. Add --with-environments to delete those app copies'
 databases too. Their containers stay, so run 'af down' for them.
 
 ` + "`" + "`" + "`" + `
@@ -21148,15 +21150,15 @@ af golden gc --all --yes --with-environments
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--all` + "`" + ` | ` + "`" + `false` + "`" + ` | Remove every masked copy of this project, including the newest verified one. Without --yes it lists them and removes nothing. |
+| ` + "`" + `--all` + "`" + ` | ` + "`" + `false` + "`" + ` | Remove every safe database copy of this project, including the newest verified one. Without --yes it lists them and removes nothing. |
 | ` + "`" + `--branch` + "`" + ` | - | Git branch to use (default: the current branch). |
-| ` + "`" + `--keep` + "`" + ` | ` + "`" + `0` + "`" + ` | How many of the newest masked copies to keep, overriding database.golden.retain. |
-| ` + "`" + `--with-environments` + "`" + ` | ` + "`" + `false` + "`" + ` | With --all, also delete the database of every environment that uses a masked copy. The containers stay, so run af down for them. |
+| ` + "`" + `--keep` + "`" + ` | ` + "`" + `0` + "`" + ` | How many of the newest safe database copies to keep, overriding database.golden.retain. |
+| ` + "`" + `--with-environments` + "`" + ` | ` + "`" + `false` + "`" + ` | With --all, also delete the database of every app copy that uses one. The containers stay, so run af down for them. |
 | ` + "`" + `--yes` + "`" + ` | ` + "`" + `false` + "`" + ` | Remove what was listed. Without it nothing is removed. |
 
 ### ` + "`" + `af golden list` + "`" + `
 
-List the masked copies that exist.
+List the database copies that exist, and if each one passed the scan.
 
 ` + "`" + "`" + "`" + `
 af golden list [flags]
@@ -21172,11 +21174,11 @@ af golden list
 
 ### ` + "`" + `af golden pull` + "`" + `
 
-Download a published masked copy to this machine.
+Download a published safe database copy to this machine.
 
-Lets one machine read production and share the masked copy with the others. A
-machine that pulls never needs access to production. Set the shared store with
-database.golden.storage and storage_url in antifailure.yaml.
+Lets one machine read production and share the safe database copy with the
+others. A machine that pulls never needs access to production. Set the shared
+store with database.golden.storage and storage_url in antifailure.yaml.
 
 Without a version it takes the newest complete one. After the download it scans
 the data for personal data again on this machine. If the scan fails, the copy
@@ -21197,7 +21199,7 @@ af golden pull gv_20260830044013_74234e98
 
 ### ` + "`" + `af golden refresh` + "`" + `
 
-Copy production, mask it, check it and publish the masked copy.
+Copy production, replace personal details, scan it and publish the copy.
 
 ` + "`" + "`" + "`" + `
 af golden refresh [flags]
@@ -21214,11 +21216,11 @@ af golden refresh
 
 ### ` + "`" + `af golden verify` + "`" + `
 
-Scan a masked copy for personal data again.
+Scan a database copy for personal data again.
 
-Makes a temporary database from the masked copy, scans it for personal data,
-then deletes the temporary database. Run it after you change your masking
-rules. Exits 7 when the scan finds personal data.
+Makes a temporary database from the database copy, scans it for personal
+data, then deletes the temporary database. Run it after you change the rules
+that replace personal details. Exits 7 when the scan finds personal data.
 
 ` + "`" + "`" + "`" + `
 af golden verify <version> [flags]
@@ -21268,7 +21270,7 @@ af inbox get 1
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to read (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to read (default: the current branch). |
 | ` + "`" + `--reveal` + "`" + ` | ` + "`" + `false` + "`" + ` | Print codes, links and message bodies. Hidden by default, to keep them out of your logs. |
 
 ### ` + "`" + `af inbox list` + "`" + `
@@ -21286,7 +21288,7 @@ af inbox list --to ada@example.com --limit 5
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to read (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to read (default: the current branch). |
 | ` + "`" + `--limit` + "`" + ` | ` + "`" + `50` + "`" + ` | How many messages to show. |
 | ` + "`" + `--reveal` + "`" + ` | ` + "`" + `false` + "`" + ` | Print codes, links and message bodies. Hidden by default, to keep them out of your logs. |
 | ` + "`" + `--to` + "`" + ` | - | Only messages sent to this address. |
@@ -21299,8 +21301,8 @@ Waits for a message that matches. It looks at messages that already arrived
 first.
 
 Some test users sign in with an emailed code or link. For them, it returns the
-newest one sent after the wait began, or after --since. If there is none, it asks the
-environment's auth service for one. Use --no-mint to stop it asking. Auth
+newest one sent after the wait began, or after --since. If there is none, it asks
+the app copy's auth service for one. Use --no-mint to stop it asking. Auth
 services limit how often they send to one address, so allow enough --timeout.
 
 ` + "`" + "`" + "`" + `
@@ -21315,7 +21317,7 @@ af inbox wait --subject 'Verify your email' --timeout 60s
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to read (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to read (default: the current branch). |
 | ` + "`" + `--no-mint` + "`" + ` | ` + "`" + `false` + "`" + ` | Do not ask for a new code. Only wait for messages your app sends. |
 | ` + "`" + `--persona` + "`" + ` | - | Wait for a message to this test user, by name. |
 | ` + "`" + `--reveal` + "`" + ` | ` + "`" + `false` + "`" + ` | Print codes, links and message bodies. Hidden by default, to keep them out of your logs. |
@@ -21396,7 +21398,7 @@ af incident save billing-failure --scenario billing --pointer /recommendation --
 | --- | --- | --- |
 | ` + "`" + `--endpoint` + "`" + ` | ` + "`" + `/af-replay` + "`" + ` | Path in your app that handles the replay. Your app must turn it on. |
 | ` + "`" + `--expected` + "`" + ` | - | The right value, as JSON. The fix must produce it. |
-| ` + "`" + `--golden` + "`" + ` | - | Verified masked copy (golden) to use (default: the one named in the recording). |
+| ` + "`" + `--golden` + "`" + ` | - | Safe database copy (golden) to use (default: the one named in the recording). |
 | ` + "`" + `--original` + "`" + ` | - | The wrong value, as JSON. |
 | ` + "`" + `--owner` + "`" + ` | ` + "`" + `local` + "`" + ` | Who owns this test case. |
 | ` + "`" + `--pointer` + "`" + ` | - | JSON pointer to the value to check in the agent's result. |
@@ -21412,12 +21414,12 @@ ports, your migration command, and network rules based on the SDKs you use. It
 never runs your code. Each setting names the file it came from.
 
 When it is not sure, it asks. A common question is whether a Dockerfile in a
-subdirectory builds from that directory or from the repository root.
+subfolder builds from that folder or from the repository root.
 
 Use --answer id=value to answer a question ahead of time, or to change a value
 it detected, such as a port. An unknown id is refused, with a list of the valid
-ones. Services that share one directory are treated as one service, unless a
-single file such as a compose file declares them separately.
+ones. Services that share one folder are treated as one service, unless a single
+file such as a compose file declares them separately.
 
 New here? Run 'af setup'. It does this step and the rest of the first run.
 
@@ -21440,17 +21442,18 @@ af init --non-interactive --answer database.present=yes
 
 Check your migrations and queries against production-like data.
 
-Runs your migrations on a temporary copy of the masked database and times each
-statement, so you see a slow migration before you deploy. It also compares query
-plans before and after, and compares this environment's queries with a report
-you saved from your base branch.
+Runs your migrations on a temporary database made from your safe database copy
+and times each statement, so you see a slow migration before you deploy. It also compares query
+plans before and after, and compares this app copy's queries with a report you
+saved from your base branch.
 
 If a migration removes something, it also runs your previous release against the
 migrated database. During a rolling deploy, both releases use that database.
 
-Exits 5 when a migration fails. Exits 8 when the previous release breaks or
-record loss fails the project policy. Exits 7 when your migrations could not
-be tested. Checks you turned off are listed by name.
+Exits 5 when a migration fails. Exits 8 when the previous release breaks, or when
+a migration loses records, unless policy.migration_failed in antifailure.yaml is
+set to warn or ignore. Exits 7 when your migrations could not be tested. Checks
+you turned off are listed by name.
 
 'af test' runs this for you when your change needs it.
 
@@ -21459,7 +21462,7 @@ af insights [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Test your migrations on a temporary copy of the masked data.
+# Test your migrations on a temporary database made from your safe copy.
 af insights
 # Save a report on the base branch, then compare with it on yours.
 af insights --save baseline.json
@@ -21470,7 +21473,7 @@ af insights --baseline baseline.json
 | --- | --- | --- |
 | ` + "`" + `--against` + "`" + ` | - | Commit of the previous release, overriding antifailure.yaml. |
 | ` + "`" + `--baseline` + "`" + ` | - | Compare with a report you saved earlier. |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to read (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to read (default: the current branch). |
 | ` + "`" + `--limit` + "`" + ` | ` + "`" + `20` + "`" + ` | How many queries to show. |
 | ` + "`" + `--no-rehearsal` + "`" + ` | ` + "`" + `false` + "`" + ` | Skip running the migrations. No temporary database is made. |
 | ` + "`" + `--runner` + "`" + ` | - | Path to the runner's entry point. |
@@ -21478,18 +21481,18 @@ af insights --baseline baseline.json
 
 ### ` + "`" + `af invariants` + "`" + `
 
-Run your data checks against this environment's database.
+Run your data rules against this app copy's database.
 
-An invariant is a SQL query that must return no rows, such as "orders with no
-customer". It catches a flow that looks fine on screen and saves bad data. List
-them under invariants in antifailure.yaml.
+A data rule (invariants in antifailure.yaml) is a SQL query that must return no
+rows, such as "orders with no customer". It catches a flow that looks fine on
+screen and saves bad data. List them under invariants in antifailure.yaml.
 
-'af test' and 'af ci' run them after your workflows. Use this command to run
-them on their own. Each query runs in a read-only transaction with its own time
-limit, so it cannot change data.
+'af test' and 'af ci' run them after your tasks (workflows in antifailure.yaml).
+Use this command to run them on their own. Each query runs in a read-only
+transaction with its own time limit, so it cannot change data.
 
-If a query returns rows, the command exits 8. It prints the rows locally
-and gives the rule name and count in CI. If a query could not run,
+If a query returns rows, the command exits 8. It prints the rows on your own
+computer, and only the rule name and the count in CI. If a query could not run,
 policy.unevaluated decides whether the command fails.
 
 ` + "`" + "`" + "`" + `
@@ -21502,18 +21505,18 @@ af invariants
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to check (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to check (default: the current branch). |
 
 ### ` + "`" + `af license` + "`" + `
 
 Show the license status of this installation.
 
-The community edition has no license and needs none. It includes masked
-environments, blocked outside calls, captured email, agents, load tests,
-insights and cleanup. None of it expires.
+The community edition has no license and needs none. It includes app copies with
+personal details replaced, blocked outside calls, captured email, agents, load
+tests, insights and cleanup. None of it expires.
 
-The enterprise edition is a separate program, built from the ee directory of
-the same repository. It adds single sign on, SCIM, custom roles, SIEM streaming,
+The enterprise edition is a separate program, built from the ee folder of the
+same repository. It adds single sign on, SCIM, custom roles, SIEM streaming,
 organization wide policy, customer owned runtime clusters, enterprise secret
 managers and billing.
 
@@ -21569,7 +21572,7 @@ af license status
 
 ### ` + "`" + `af load` + "`" + `
 
-Send production-like traffic to the environment.
+Send production-like traffic to the app copy.
 
 Sends a mix of requests in the proportions your production traffic has, so you
 can see which routes slow down or fail.
@@ -21596,37 +21599,35 @@ Subcommands:
 - [` + "`" + `af load run` + "`" + `](#af-load-run) Send production-like traffic for a minute.
 - [` + "`" + `af load scenario` + "`" + `](#af-load-scenario) Send your scripted sequences of requests, many at once.
 - [` + "`" + `af load smoke` + "`" + `](#af-load-smoke) Send a short burst of requests to check that every route answers.
-- [` + "`" + `af load sql` + "`" + `](#af-load-sql) Load test the environment's database directly with SQL.
+- [` + "`" + `af load sql` + "`" + `](#af-load-sql) Load test the app copy's database directly with SQL.
 
 ### ` + "`" + `af load compare` + "`" + `
 
 Compare your change's speed with the base branch.
 
-Starts a second environment from your base branch, sends both the same requests
-and reports what got slower. Both start from the same masked data. Use this to
-learn whether your change made a route slower. 'af load run' compares with
-production instead.
+Starts a second app copy from your base branch, sends both the same requests and
+reports what got slower. Both start from the same database copy with personal
+details replaced. Use this to learn whether your change made a route slower.
+'af load run' compares with production instead.
 
 Each side gets a short warm-up that is not counted, then the two take turns in
-rounds. Each route's result comes with a margin of error at 90 percent
-confidence across all routes. If your limit falls inside that margin, the result
-is "too close to say". More rounds or a longer --duration makes the margin
-smaller.
+rounds. Each route's result comes with a margin of error at 90 percent confidence
+across all routes. If your limit falls inside that margin, the result is "too
+close to say". More rounds or a longer --duration makes the margin smaller.
 
-A difference fails the command only when load.comparison.thresholds sets a
-limit for it. It then exits 8. It exits 3 when none of your limits could be
-measured.
+A difference fails the command only when load.comparison.thresholds sets a limit
+for it. It then exits 8. It exits 3 when none of your limits could be measured.
 
-With --sql it compares transactions sent straight to each database. This needs
-a load.sql block. It reports p50, p95 and p99 for each transaction and
-statement, and committed transactions a second.
+With --sql it compares transactions sent straight to each database. This needs a
+load.sql block. It reports p50, p95 and p99 for each transaction and statement,
+and committed transactions a second.
 
 With --image and --baseline-image it compares two database images under the same
-app. Each defaults to database.image. Both use one masked copy, so an image that
-cannot open data written by the other is reported as a finding.
+app. Each defaults to database.image. Both use one safe database copy, so an
+image that cannot open data written by the other is reported as a finding.
 
-The base environment is deleted at the end unless you add --keep. Your own
-environment keeps running.
+The base app copy is deleted at the end unless you add --keep. Your own app copy
+keeps running.
 
 ` + "`" + "`" + "`" + `
 af load compare [flags]
@@ -21648,7 +21649,7 @@ af load compare --seed 7 --keep
 | ` + "`" + `--concurrency` + "`" + ` | ` + "`" + `8` + "`" + ` | How many clients each side runs at once, overriding load.sql.clients. Needs --sql. |
 | ` + "`" + `--duration` + "`" + ` | ` + "`" + `0s` + "`" + ` | How long to send traffic to each side, overriding antifailure.yaml. |
 | ` + "`" + `--image` + "`" + ` | - | Database image for your side, overriding database.image. Your app stays the same. |
-| ` + "`" + `--keep` + "`" + ` | ` + "`" + `false` + "`" + ` | Keep the base environment running, so you can look into a difference. |
+| ` + "`" + `--keep` + "`" + ` | ` + "`" + `false` + "`" + ` | Keep the base app copy running, so you can look into a difference. |
 | ` + "`" + `--report` + "`" + ` | - | Also write the comparison to this file. |
 | ` + "`" + `--rounds` + "`" + ` | ` + "`" + `0` + "`" + ` | Rounds per side, 16 when not set. 1 measures each side once, base first. |
 | ` + "`" + `--scale` + "`" + ` | ` + "`" + `0` + "`" + ` | Fraction of production's request rate to send to each side, overriding antifailure.yaml. |
@@ -21674,7 +21675,7 @@ af load run --duration 60s --scale 2
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to test (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to test (default: the current branch). |
 | ` + "`" + `--duration` + "`" + ` | ` + "`" + `1m0s` + "`" + ` | How long to send traffic. |
 | ` + "`" + `--scale` + "`" + ` | ` + "`" + `1` + "`" + ` | Multiplier on production's request rate. |
 | ` + "`" + `--seed` + "`" + ` | ` + "`" + `1` + "`" + ` | Use the same number to send the same requests again. |
@@ -21704,7 +21705,7 @@ af load scenario --only checkout --concurrency 20
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to test (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to test (default: the current branch). |
 | ` + "`" + `--concurrency` + "`" + ` | ` + "`" + `20` + "`" + ` | The most requests to have running at once. |
 | ` + "`" + `--only` + "`" + ` | - | Run only these scenarios, by name. |
 | ` + "`" + `--seed` + "`" + ` | ` + "`" + `1` + "`" + ` | Use the same number to send the same schedule again. |
@@ -21725,28 +21726,27 @@ af load smoke
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to test (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to test (default: the current branch). |
 | ` + "`" + `--duration` + "`" + ` | ` + "`" + `10s` + "`" + ` | How long to send traffic. |
 | ` + "`" + `--scale` + "`" + ` | ` + "`" + `0.1` + "`" + ` | Multiplier on production's request rate. |
 | ` + "`" + `--seed` + "`" + ` | ` + "`" + `1` + "`" + ` | Use the same number to send the same requests again. |
 
 ### ` + "`" + `af load sql` + "`" + `
 
-Load test the environment's database directly with SQL.
+Load test the app copy's database directly with SQL.
 
 Runs many clients at once, each sending whole transactions straight to the
 database. Use it to test a change to an index, a query or a database setting. To
 test your app, use 'af load run'.
 
 The statements come from a file in your repository, or from pg_stat_statements,
-which records the queries that ran in this environment. Those records do not
-include the original values, so it generates values of the right type. It
-refuses to write unless antifailure.yaml allows it.
+which records the queries that ran in this app copy. Those records do not include
+the original values, so it generates values of the right type. It refuses to
+write unless antifailure.yaml allows it.
 
-It reports transactions a second, statement times and how many rows were
-touched. It also samples how many clients were in a transaction at once and
-which ones waited for a lock. Short waits can be missed, so those counts are
-minimums.
+It reports transactions a second, statement times and how many rows were touched.
+It also samples how many clients were in a transaction at once and which ones
+waited for a lock. Short waits can be missed, so those counts are minimums.
 
 Exits 8 when a limit you set is exceeded, and 3 when the run proved nothing.
 
@@ -21763,7 +21763,7 @@ af load sql --only 'read one order' --transactions 500
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to test (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to test (default: the current branch). |
 | ` + "`" + `--concurrency` + "`" + ` | ` + "`" + `8` + "`" + ` | How many clients run at once, each with its own connection. |
 | ` + "`" + `--duration` + "`" + ` | ` + "`" + `1m0s` + "`" + ` | How long to run. |
 | ` + "`" + `--only` + "`" + ` | - | Run only these transactions, by name. Repeat the flag for several. |
@@ -21775,13 +21775,13 @@ af load sql --only 'read one order' --transactions 500
 
 Sign in to a control plane from this terminal.
 
-Connects this machine to a control plane, the hosted or self-hosted server
-behind the Antifailure console. It prints a short code and opens a browser.
-Approve the code there to finish.
+Connects this machine to a control plane, the hosted or self-hosted server behind
+the Antifailure console. It prints a short code and opens a browser. Approve the
+code there to finish.
 
 The token is saved in your operating system's credential store and is never
-printed. By default it can read environments and runs, and write events. It
-cannot manage members, change policy or use a provider key.
+printed. By default it can read app copies and runs, and write events. It cannot
+manage members, change policy or use a provider key.
 
 Use --scope to ask for more, such as providers.write or tokens.manage. The
 approval page shows what you asked for. No scope can read a stored key back.
@@ -21827,7 +21827,7 @@ af logout
 
 ### ` + "`" + `af logs` + "`" + `
 
-Show the logs of the environment's services.
+Show the logs of the app copy's services.
 
 Prints the output of every service, or of one if you name it. Known secrets are
 removed from the output. Read it before you share it.
@@ -21843,12 +21843,12 @@ af logs web --tail 100
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to read (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to read (default: the current branch). |
 | ` + "`" + `--tail` + "`" + ` | ` + "`" + `200` + "`" + ` | How many lines to show per service. |
 
 ### ` + "`" + `af mask` + "`" + `
 
-Replace personal data in the environment with fake values.
+Replace personal data in the app copy with fake values.
 
 Masking replaces personal data, such as names and email addresses, with fake
 values. It reads your current database schema each time, so it sees columns you
@@ -21867,7 +21867,7 @@ af mask plan
 
 Subcommands:
 
-- [` + "`" + `af mask apply` + "`" + `](#af-mask-apply) Mask the data in this environment's database.
+- [` + "`" + `af mask apply` + "`" + `](#af-mask-apply) Mask the data in this app copy's database.
 - [` + "`" + `af mask crossstore` + "`" + `](#af-mask-crossstore) Check that a person gets the same fake identity in every database.
 - [` + "`" + `af mask decide` + "`" + `](#af-mask-decide) Choose how to mask one column, and save it as a rule.
 - [` + "`" + `af mask init` + "`" + `](#af-mask-init) Write masking.yaml with a rule for every column that needs one.
@@ -21877,43 +21877,43 @@ Subcommands:
 
 ### ` + "`" + `af mask apply` + "`" + `
 
-Mask the data in this environment's database.
+Mask the data in this app copy's database.
 
-Overwrites the data in this environment's database with masked values. This
-cannot be undone. It only changes the environment's copy, so it is a good place
-to try your rules. Use 'af mask preview' to see the result without writing.
+Overwrites the data in this app copy's database with fake values. This cannot
+be undone. It only changes the app copy's database, so it is a good place to try
+your rules. Use 'af mask preview' to see the result without writing.
 
 ` + "`" + "`" + "`" + `
 af mask apply [flags]
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
-# Overwrite this environment's data. This cannot be undone.
+# Overwrite this app copy's data. This cannot be undone.
 af mask apply
 ` + "`" + "`" + "`" + `
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to mask (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to mask (default: the current branch). |
 
 ### ` + "`" + `af mask crossstore` + "`" + `
 
 Check that a person gets the same fake identity in every database.
 
-If you use more than one database, the same person must get the same fake
-values in all of them. If they do not, joins between the databases return
-nothing or the wrong person. This command checks that.
+If you use more than one database, the same person must get the same fake values
+in all of them. If they do not, joins between the databases return nothing or the
+wrong person. This command checks that.
 
 It reads table definitions and no rows, so you can point it at production. It
-runs its own test values through each database's masking rules and compares the
-results.
+runs its own test values through each database's rules for replacing personal
+data and compares the results.
 
 Set source_url_env on each datastore in antifailure.yaml to the name of the
 variable that holds its connection string. The main database uses
 database.source_url_env.
 
-Exits 7 when the values do not match. Exits 1 when a database could not be
-read, or when there were not two to compare.
+Exits 7 when the values do not match. Exits 1 when a database could not be read,
+or when there were not two to compare.
 
 ` + "`" + "`" + "`" + `
 af mask crossstore [flags]
@@ -21959,7 +21959,7 @@ af mask decide public.maker_accounts.id preserve --why 'an operator account id, 
 Write masking.yaml with a rule for every column that needs one.
 
 Reads your database schema and writes masking.yaml, with one rule per column. It
-uses this environment's database when one is running, and your source database
+uses this app copy's database when one is running, and your source database
 otherwise.
 
 A column it recognizes, such as an email address, gets a matching rule. A column
@@ -21980,7 +21980,7 @@ af mask init --force
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to read (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to read (default: the current branch). |
 | ` + "`" + `--force` + "`" + ` | ` + "`" + `false` + "`" + ` | Replace an existing masking file. Your edits to it are lost. |
 
 ### ` + "`" + `af mask plan` + "`" + `
@@ -21997,7 +21997,7 @@ af mask plan
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to read (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to read (default: the current branch). |
 
 ### ` + "`" + `af mask preview` + "`" + `
 
@@ -22016,7 +22016,7 @@ af mask preview --table users --rows 5
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to read (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to read (default: the current branch). |
 | ` + "`" + `--rows` + "`" + ` | ` + "`" + `3` + "`" + ` | How many rows to show. |
 | ` + "`" + `--table` + "`" + ` | - | Table to preview (default: the first one being masked). |
 
@@ -22043,24 +22043,25 @@ af mask verify
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to check (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to check (default: the current branch). |
 
 ### ` + "`" + `af mcp` + "`" + `
 
 Let your coding agent test its own changes, over MCP.
 
-Starts an MCP server for this repository on standard input and output. Your
-coding agent starts it. You do not run it yourself.
+Starts an MCP server for this repository on standard input and output. Your coding
+agent starts it. You do not run it yourself.
 
-The agent picks what to test. It cannot turn off masking, open the network,
-lower a limit or choose a database. Results use the same rules as 'af ci'.
+The agent picks what to test. It cannot turn off replacing personal details, open
+the network, lower a limit or choose a database. Results use the same rules as
+'af ci'.
 
 The server only works on the checkout it starts in. A call that names another
 project is refused. Progress, warnings and errors go to standard error.
 
-https://antifailure.dev/docs/reference/mcp shows how to set up each client.
-There is no hosted MCP URL. A browser client needs an authenticated Streamable
-HTTP bridge that you run yourself.
+https://antifailure.dev/docs/reference/mcp shows how to set up each client. There
+is no hosted MCP URL. A browser client needs an authenticated Streamable HTTP
+bridge that you run yourself.
 
 ` + "`" + "`" + "`" + `
 af mcp [flags]
@@ -22084,9 +22085,9 @@ Manage the AI model key the agents use on this machine.
 The agents use an AI model to decide what to do on a page. You bring your own
 key. It is stored on this machine, and calls go straight to the provider.
 
-Without a key, the agents follow fixed rules. Workflows still run in a real
-browser and still pass or fail. With a key, an agent can follow a workflow you
-wrote as a plain sentence.
+Without a key, the agents follow fixed rules. Tasks (workflows in antifailure.yaml)
+still run in a real browser and still pass or fail. With a key, an agent can
+follow a task you wrote as a plain sentence.
 
 If you use a control plane, store the key there with 'af provider'. It encrypts
 the key and limits what you spend on it each month.
@@ -22180,8 +22181,8 @@ it fails, it tells you why: a revoked key, an empty balance, an unknown model, a
 rate limit, or a provider that is down or unreachable.
 
 Exits 5 when the provider is down, unreachable, too slow or limiting requests,
-and 4 for other failures. With no key stored it says so and exits 0. 'af model
-show' remembers a success until you change the key.
+and 4 for other failures. With no key stored it says so and exits 0.
+'af model show' remembers a success until you change the key.
 
 ` + "`" + "`" + "`" + `
 af model test [flags]
@@ -22199,11 +22200,11 @@ af model test --timeout 10s
 
 ### ` + "`" + `af net` + "`" + `
 
-See which outside hosts the environment can reach, and why.
+See which outside hosts the app copy can reach, and why.
 
-Outside calls are blocked by default. The egress block in antifailure.yaml
-chooses what happens to each host. 'af net policy' and 'af net explain' show
-those rules, and work without a running environment.
+Outside calls are blocked by default. The egress block in antifailure.yaml chooses
+what happens to each host. 'af net policy' and 'af net explain' show those rules,
+and work without a running app copy.
 
 ` + "`" + "`" + "`" + `
 af net
@@ -22216,8 +22217,8 @@ af net policy
 Subcommands:
 
 - [` + "`" + `af net explain` + "`" + `](#af-net-explain) Show what would happen to one request, and which rule decides.
-- [` + "`" + `af net log` + "`" + `](#af-net-log) Show every outside call the environment tried to make.
-- [` + "`" + `af net policy` + "`" + `](#af-net-policy) Show the network rules, in the order they apply.
+- [` + "`" + `af net log` + "`" + `](#af-net-log) Show every outside call the app copy tried to make.
+- [` + "`" + `af net policy` + "`" + `](#af-net-policy) Show the outside call rules, in the order they apply.
 - [` + "`" + `af net record` + "`" + `](#af-net-record) Turn a real API's recorded responses into a mock.
 
 ### ` + "`" + `af net explain` + "`" + `
@@ -22238,7 +22239,7 @@ af net explain POST https://api.resend.com/emails
 
 ### ` + "`" + `af net log` + "`" + `
 
-Show every outside call the environment tried to make.
+Show every outside call the app copy tried to make.
 
 Lists each outgoing request, allowed or blocked, with the rule that decided it.
 Use it to check whether anything reached a service such as Stripe.
@@ -22255,15 +22256,15 @@ af net log --blocked --limit 20
 | Flag | Default | What it does |
 | --- | --- | --- |
 | ` + "`" + `--blocked` + "`" + ` | ` + "`" + `false` + "`" + ` | Show only blocked requests. |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to read (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to read (default: the current branch). |
 | ` + "`" + `--limit` + "`" + ` | ` + "`" + `200` + "`" + ` | How many requests to show, most recent last. |
 
 ### ` + "`" + `af net policy` + "`" + `
 
-Show the network rules, in the order they apply.
+Show the outside call rules, in the order they apply.
 
-Prints the most specific rule first. An exact host beats a wildcard, a longer
-path beats a shorter one, and a named method beats any method. The order in
+Prints the most specific rule first. An exact host beats a wildcard, a longer path
+beats a shorter one, and a named method beats any method. The order in
 antifailure.yaml does not matter.
 
 ` + "`" + "`" + "`" + `
@@ -22278,17 +22279,17 @@ af net policy
 
 Turn a real API's recorded responses into a mock.
 
-Set record: true on a network rule, and the environment saves the responses that
-API sends. This command turns them into a fixture pack, a file of saved
-responses. The next run can then answer from the file and not call the API.
+Set record: true on a network rule, and the app copy saves the responses that API
+sends. This command turns them into a fixture pack, a file of saved responses.
+The next run can then answer from the file and not call the API.
 
 It writes fixtures/<host>.json, or the path you give with --out. It also merges
-the responses into .antifailure/recordings/<host>.jsonl. An existing pack is
-kept unless you add --force.
+the responses into .antifailure/recordings/<host>.jsonl. An existing pack is kept
+unless you add --force.
 
-Only the method, path, status, media type and response body are kept.
-Credentials and personal data are removed from the body before it is saved. Query
-strings, request headers and request bodies are never recorded.
+Only the method, path, status, media type and response body are kept. Credentials
+and personal data are removed from the body before it is saved. Query strings,
+request headers and request bodies are never recorded.
 
 ` + "`" + "`" + "`" + `
 af net record [flags]
@@ -22301,7 +22302,7 @@ af net record --host api.example.com --dry-run
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to read (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to read (default: the current branch). |
 | ` + "`" + `--dry-run` + "`" + ` | ` + "`" + `false` + "`" + ` | Show what the pack would contain without writing anything. |
 | ` + "`" + `--force` + "`" + ` | ` + "`" + `false` + "`" + ` | Replace an existing pack. |
 | ` + "`" + `--host` + "`" + ` | - | Host whose recorded responses to use. |
@@ -22311,17 +22312,17 @@ af net record --host api.example.com --dry-run
 
 Compare how your change behaves with the last version.
 
-Starts a second environment from the version you are replacing. It sends both
-the same requests in the same order, and reports every difference in the
-responses and in the database. Both start from the same masked data. List the
-requests under oracle in antifailure.yaml.
+Starts a second app copy from the version you are replacing. It sends both the same
+requests in the same order, and reports every difference in the responses and in
+the database. Both start from the same database copy with personal details
+replaced. List the requests under oracle in antifailure.yaml.
 
 Two UUIDs, two times within an hour of each other, or two very close numbers
 count as the same. The report lists everything it ignored. It does not compare
 events, outside calls, traces or query plans.
 
-Exits 8 when a difference is at or above --fail-on. Your environment keeps
-running. The other one is deleted unless you add --keep.
+Exits 8 when a difference is at or above --fail-on. Your app copy keeps running.
+The other one is deleted unless you add --keep.
 
 ` + "`" + "`" + "`" + `
 af oracle [flags]
@@ -22338,7 +22339,7 @@ af oracle --baseline origin/main --fail-on minor
 | ` + "`" + `--baseline` + "`" + ` | - | Git ref to compare against, overriding oracle.base_ref. |
 | ` + "`" + `--branch` + "`" + ` | - | Git branch to compare (default: the current branch). |
 | ` + "`" + `--fail-on` + "`" + ` | - | Lowest severity that fails the command: none, minor, major, or critical. |
-| ` + "`" + `--keep` + "`" + ` | ` + "`" + `false` + "`" + ` | Keep the other environment running, so you can look into a difference. |
+| ` + "`" + `--keep` + "`" + ` | ` + "`" + `false` + "`" + ` | Keep the other app copy running, so you can look into a difference. |
 | ` + "`" + `--report` + "`" + ` | - | Also write the report to this file. |
 
 ### ` + "`" + `af personas` + "`" + `
@@ -22380,7 +22381,7 @@ af personas session owner -o json
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to use (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to use (default: the current branch). |
 | ` + "`" + `--timeout` + "`" + ` | ` + "`" + `1m30s` + "`" + ` | How long to wait for the session. |
 
 ### ` + "`" + `af provider` + "`" + `
@@ -22513,7 +22514,7 @@ af replay billing --candidate HEAD
 Subcommands:
 
 - [` + "`" + `af replay inspect` + "`" + `](#af-replay-inspect) Show one replay and the evidence it kept.
-- [` + "`" + `af replay recover` + "`" + `](#af-replay-recover) Clean up the two environments of an interrupted replay.
+- [` + "`" + `af replay recover` + "`" + `](#af-replay-recover) Clean up the two app copies of an interrupted replay.
 - [` + "`" + `af replay retire` + "`" + `](#af-replay-retire) Delete a test case's content and keep a record of why.
 
 | Flag | Default | What it does |
@@ -22535,7 +22536,7 @@ af replay inspect rpl_example
 
 ### ` + "`" + `af replay recover` + "`" + `
 
-Clean up the two environments of an interrupted replay.
+Clean up the two app copies of an interrupted replay.
 
 ` + "`" + "`" + "`" + `
 af replay recover <attempt>
@@ -22628,15 +22629,15 @@ af runner install --skip-browser
 
 ### ` + "`" + `af secret` + "`" + `
 
-Store secrets for your environments in an encrypted file.
+Store secrets for your app copies in an encrypted file.
 
 Stores values your services need, such as API keys, in an encrypted file under
 .antifailure. A run looks for a variable in your shell first, then in .env, then
 here. 'af init' adds .antifailure to .gitignore.
 
 Set AF_SECRET_PASSPHRASE before you use it. There is no default passphrase. The
-file is only as safe as the passphrase and your disk. It is meant for one
-machine and does not replace a secret manager for your team.
+file is only as safe as the passphrase and your disk. It is meant for one machine
+and does not replace a secret manager for your team.
 
 ` + "`" + "`" + "`" + `
 af secret
@@ -22705,20 +22706,22 @@ af secret set STRIPE_SECRET_KEY --stdin
 Go from a new project to your first test run, step by step.
 
 Does the whole first run. It checks this machine, installs the test runner,
-writes antifailure.yaml and asks about your database. It then chooses masking
-rules, makes the masked copy, starts an environment and runs your tests.
+writes antifailure.yaml and asks about your database. It then chooses rules to
+replace personal details, makes the safe database copy, starts an app copy and
+runs your tests.
 
 You can stop and run it again. It skips the steps that are already done. Secrets
 it makes for you are random and never printed. Secrets only you have, such as a
 provider key, are asked for without being shown.
 
 --yes accepts the default for every question that has one. If a question has no
-default, or a column needs a masking decision, it stops and prints the --answer
-line to use. You can also put answers in a file with --answers. Secrets are
-refused in answers, so set those as environment variables.
+default, or a column needs a decision about personal details, it stops and prints
+the --answer line to use. You can also put answers in a file with --answers.
+Secrets are refused in answers, so set those as environment variables.
 
-Exits 0 when every step is done and no workflow failed. Exits 3 when it needs
-something from you, and lists what. Exits 8 when a workflow failed.
+Exits 0 when every step is done and no task (workflows in antifailure.yaml)
+failed. Exits 3 when it needs something from you, and lists what. Exits 8 when
+a task failed.
 
 ` + "`" + "`" + "`" + `
 af setup [flags]
@@ -22734,9 +22737,9 @@ af setup --yes --answers answers.yaml
 | ` + "`" + `--answer` + "`" + ` | - | Answer one question as key=value. Repeatable. Wins over --answers. |
 | ` + "`" + `--answers` + "`" + ` | - | Read answers from a YAML or JSON file. |
 | ` + "`" + `--branch` + "`" + ` | - | Git branch to set up (default: the current branch). |
-| ` + "`" + `--down` + "`" + ` | ` + "`" + `false` + "`" + ` | Delete the environment at the end (default: leave it running). |
+| ` + "`" + `--down` + "`" + ` | ` + "`" + `false` + "`" + ` | Delete the app copy at the end (default: leave it running). |
 | ` + "`" + `--plan` + "`" + ` | ` + "`" + `false` + "`" + ` | Print the steps and what was found. Runs nothing and writes nothing. |
-| ` + "`" + `--skip-test` + "`" + ` | ` + "`" + `false` + "`" + ` | Stop once the environment is running, without running the tests. |
+| ` + "`" + `--skip-test` + "`" + ` | ` + "`" + `false` + "`" + ` | Stop once the app copy is running, without running the tests. |
 | ` + "`" + `--yes` + "`" + ` | ` + "`" + `false` + "`" + ` | Accept the default for every question that has one. A question with no default stops the run. |
 
 ### ` + "`" + `af start` + "`" + `
@@ -22780,7 +22783,7 @@ af status -o json
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to show (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to show (default: the current branch). |
 
 ### ` + "`" + `af support` + "`" + `
 
@@ -22803,8 +22806,8 @@ Subcommands:
 Write a zip of logs, settings and machine checks, with secrets removed.
 
 Writes a zip to attach to a bug report. It holds your settings, the 'af doctor'
-result, the state of the environment, recent service logs and recent outside
-calls. Known secrets are removed first.
+result, the state of the app copy, recent service logs and recent outside calls.
+Known secrets are removed first.
 
 It lists every file it included, here and in contents.json inside the zip. Open
 the zip and read it before you send it.
@@ -22822,7 +22825,7 @@ af support bundle --archive af-support.zip
 | Flag | Default | What it does |
 | --- | --- | --- |
 | ` + "`" + `--archive` + "`" + ` | - | Where to write the zip (default: af-support-<time>.zip in this directory). |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to collect from (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to collect from (default: the current branch). |
 
 ### ` + "`" + `af test` + "`" + `
 
@@ -22832,18 +22835,18 @@ Checks your change and gives one answer: ready to merge, not ready to merge, or
 could not tell.
 
 It reads what you changed since your branch left main, committed or not. It uses
-the environment that is up and restarts the services whose code changed. If none
-is up, it starts one. The environment stays up. Run af down to remove it.
+the app copy that is up and restarts the services whose code changed. If none is
+up, it starts one. The app copy stays up. Run af down to remove it.
 
 It checks:
 
 - migrations: if they apply to your data, what they lock, if a query of your app
   now reads the whole table, and if the release that is still running can work
   with them
-- access rules in migrations: a table left open to every tenant or every role
-- user flows: your workflows, in a real browser
+- access rules in migrations: a table left open to every customer or every role
+- user flows: your tasks (workflows in antifailure.yaml), in a real browser
 - screens: the pages your change can reach, on a phone and a laptop
-- data: your invariants, and personal data left in the copy
+- data: your data rules (invariants in antifailure.yaml), and personal data left in the copy
 - customers: if one can read what belongs to another, for the objects you list
   under security.access
 - injection: if a value in an address runs as SQL, as a command or as a template
@@ -22854,32 +22857,32 @@ It checks:
 - outside calls: addresses your app called that antifailure.yaml does not name, and
   calls to internal addresses
 
-The change decides which of these run. A change to your app runs your workflows,
-your invariants, the screens and the security checks. A migration is also applied
-to a second copy of your data. Load and declared faults run only when
+The change decides which of these run. A change to your app runs your tasks, your
+data rules, the screens and the security checks. A migration is also
+applied to a second copy of your data. Load and declared faults run only when
 antifailure.yaml turns them on and the change calls for them. One line names what
 was left out and why. A change to your tests, or to a file it cannot classify,
 runs everything. A change to nothing but documentation that no check reads starts
 nothing.
 
 Your checks run as well. A check is a command that passes or fails by its exit
-code. A project that has only checks needs no environment.
+code. A project that has only checks needs no app copy.
 
---only is the quick path. It runs the workflows and checks you name on the
-environment as it is, and it does not say if the change is ready to merge. If
-that environment is older than the code on disk, one line says so.
+--only is the quick path. It runs the tasks and checks you name on the app copy
+as it is, and it does not say if the change is ready to merge. If that copy is
+older than the code on disk, one line says so.
 
-af ci makes the same checks on an environment of its own, runs all of them, and
-removes the environment.
+af ci makes the same checks on an app copy of its own, runs all of them, and
+removes the app copy.
 
-A workflow is blocked when it could not be tested, for example because the
-browser crashed. Blocked does not count as a failure of your app, and it is
-never a pass. The command exits 8 when a workflow or an invariant fails, and 9
-when nothing could be tested. Any other problem exits as it does in af ci.
+A task is blocked when it could not be tested, for example because the browser
+crashed. Blocked does not count as a failure of your app, and it is never a pass.
+The command exits 8 when a task or a data rule fails, and 9 when nothing could be
+tested. Any other problem exits as it does in af ci.
 
-If you use a control plane and your organization turned on artifact storage,
-videos, traces and screenshots are uploaded to it. Set AF_ARTIFACTS=local to
-keep them on this machine.
+If you use a control plane and your organization turned on Artifact storage,
+videos, traces and screenshots are uploaded to it. Set AF_ARTIFACTS=local to keep
+them on this machine.
 
 ` + "`" + "`" + "`" + `
 af test [flags]
@@ -22892,13 +22895,13 @@ af test --only checkout --headed
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--attempts` + "`" + ` | ` + "`" + `2` + "`" + ` | How many times to try a workflow before deciding its result. |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to test (default: the current branch). |
+| ` + "`" + `--attempts` + "`" + ` | ` + "`" + `2` + "`" + ` | How many times to try a task before deciding its result. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to test (default: the current branch). |
 | ` + "`" + `--ci` + "`" + ` | ` + "`" + `false` + "`" + ` | Run in CI mode, which always uses a new database. |
-| ` + "`" + `--concurrency` + "`" + ` | ` + "`" + `0` + "`" + ` | The most workflows marked independent to run at once. 0 uses AF_CONCURRENCY when it is set, or else the smaller of 4 and your CPU count. |
+| ` + "`" + `--concurrency` + "`" + ` | ` + "`" + `0` + "`" + ` | The most tasks marked independent to run at once. 0 uses AF_CONCURRENCY when it is set, or else the smaller of 4 and your CPU count. |
 | ` + "`" + `--headed` + "`" + ` | ` + "`" + `false` + "`" + ` | Show the browser window. |
 | ` + "`" + `--no-cache` + "`" + ` | ` + "`" + `false` + "`" + ` | Run every check again, even when nothing it reads has changed. |
-| ` + "`" + `--only` + "`" + ` | - | Run only these workflows, by name. |
+| ` + "`" + `--only` + "`" + ` | - | Run only these tasks, by name. |
 | ` + "`" + `--runner` + "`" + ` | - | Path to the runner's entry point. |
 
 ### ` + "`" + `af token` + "`" + `
@@ -22907,8 +22910,8 @@ Manage the tokens your CI uses to reach the control plane.
 
 An engine token lets CI, or an engine you host, report to the control plane. Put
 it in AF_CONTROL_PLANE_TOKEN. It belongs to your organization, so it keeps
-working after you leave. It can send events and read environments. It cannot
-reach keys, members or other tokens.
+working after you leave. It can send events and read app copies. It cannot reach
+keys, members or other tokens.
 
 You need extra permission for these commands. Sign in with the tokens.manage
 scope: 'af login --scope tokens.manage'.
@@ -23070,13 +23073,14 @@ af traffic show
 
 ### ` + "`" + `af up` + "`" + `
 
-Start an environment for the current branch.
+Start an app copy for the current branch.
 
 Starts a temporary copy of your app. It builds your services, makes a database
-from the masked copy (the 'af golden' commands manage it), closes the network
-and starts everything. If it is interrupted, 'af down' cleans up what it made.
+from the safe database copy (the 'af golden' commands manage it), closes the
+network and starts everything. If it is interrupted, 'af down' cleans up what it
+made.
 
-An environment can start with a problem, such as a test user that could not be
+An app copy can start with a problem, such as a test user that could not be
 created. The command still exits 0. The text output prints a Degraded line for
 each problem and the JSON output lists them under degraded, so check there too.
 
@@ -23093,8 +23097,8 @@ af up --rebuild --hud
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch to start an environment for (default: the current branch). |
-| ` + "`" + `--fresh` + "`" + ` | ` + "`" + `false` + "`" + ` | Start with a new database and delete this environment's existing one. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch to start an app copy for (default: the current branch). |
+| ` + "`" + `--fresh` + "`" + ` | ` + "`" + `false` + "`" + ` | Start with a new database and delete the one this app copy has now. |
 | ` + "`" + `--hud` + "`" + ` | ` + "`" + `false` + "`" + ` | Show a live dashboard, or one line per event when there is no terminal. |
 | ` + "`" + `--only` + "`" + ` | - | Start only these services and what they depend on. Separate names with commas or repeat the flag. |
 | ` + "`" + `--rebuild` + "`" + ` | ` + "`" + `false` + "`" + ` | Build every image again, even when an identical one exists. |
@@ -23103,7 +23107,9 @@ af up --rebuild --hud
 
 Update af to the newest version.
 
-Downloads the newest community build, checks its SHA256 checksum, and replaces this program and the runner source that ships with it. Your shell profile and project files are not changed.
+Downloads the newest community build and checks its SHA256 checksum. It replaces
+this program and the runner source that ships with it. Your shell profile and
+project files are not changed.
 
 If you installed af with a package manager, update it there. Enterprise builds are updated through their own distribution. Use --check to see the newest version without changing anything. Use --prefix only for an old install that keeps the program in a separate directory.
 
@@ -23141,11 +23147,11 @@ af version --short
 
 ### ` + "`" + `af volume` + "`" + `
 
-See how much of your production data an environment has.
+See how much of your production data an app copy has.
 
 A volume profile records the size of your production database: row counts, table
 and index sizes, partitions, and how many distinct values the join columns have.
-'af fidelity' uses it to tell you how much of that an environment holds.
+'af fidelity' uses it to tell you how much of that an app copy holds.
 
 It holds no data. The numbers come from Postgres statistics, so no row is read.
 You can run it against production and commit the result. Pull request checks need
@@ -23213,18 +23219,18 @@ af volume show
 
 Watch the agents test your app live in the terminal.
 
-Runs your workflows and shows every agent on one screen. Each pane shows the
-agent's workflow, its test user, its current step and a picture of its browser,
-updated about once a second. It prints the result at the end. It does not run
-the extra checks of your pages that 'af test' runs.
+Runs your tasks (workflows in antifailure.yaml) and shows every agent on one
+screen. Each pane shows the agent's task, its test user, its current step and a
+picture of its browser, updated about once a second. It prints the result at the
+end. It does not run the extra checks of your pages that 'af test' runs.
 
 Move between panes with the number keys, the arrows or tab. Press f to make one
 fill the screen and q to quit.
 
 Pictures need a terminal that can draw them, such as iTerm2, kitty or one with
-sixel graphics. Other terminals show text. If detection fails, for example
-inside tmux, set AF_IMAGES to iterm2, kitty, sixel or off. The pictures are not
-sent to the control plane.
+sixel graphics. Other terminals show text. If detection fails, for example inside
+tmux, set AF_IMAGES to iterm2, kitty, sixel or off. The pictures are not sent to
+the control plane.
 
 ` + "`" + "`" + "`" + `
 af watch [flags]
@@ -23237,11 +23243,11 @@ af watch --only checkout
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--attempts` + "`" + ` | ` + "`" + `0` + "`" + ` | How many times to try a workflow. |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to test (default: the current branch). |
+| ` + "`" + `--attempts` + "`" + ` | ` + "`" + `0` + "`" + ` | How many times to try a task. |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to test (default: the current branch). |
 | ` + "`" + `--headed` + "`" + ` | ` + "`" + `false` + "`" + ` | Show the browser window as well. |
 | ` + "`" + `--no-images` + "`" + ` | ` + "`" + `false` + "`" + ` | Do not draw pictures. |
-| ` + "`" + `--only` + "`" + ` | - | Run only these workflows, by name. |
+| ` + "`" + `--only` + "`" + ` | - | Run only these tasks, by name. |
 | ` + "`" + `--runner` + "`" + ` | - | Path to the runner's entry point. |
 
 ### ` + "`" + `af webhook` + "`" + `
@@ -23296,7 +23302,7 @@ af webhook trigger stripe invoice.paid --set id=in_123 --set amount_paid=4900
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| ` + "`" + `--branch` + "`" + ` | - | Git branch whose environment to use (default: the current branch). |
+| ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to use (default: the current branch). |
 | ` + "`" + `--path` + "`" + ` | - | Path to send to (default: the provider's webhook_path). |
 | ` + "`" + `--secret` + "`" + ` | - | Signing secret (default: the one your app received). |
 | ` + "`" + `--service` + "`" + ` | - | Service to send to (default: the first reachable one). |
@@ -24364,9 +24370,9 @@ Antifailure's runner could not be started: {detail}
 
 ### AF-AGT-002
 
-Workflow {workflow} failed: your app did not do what the workflow expected.
+Task {workflow} failed: your app did not do what the task expected.
 
-**What to do.** Read the workflow's steps and trace to see what the page showed. Then fix the app, or correct what the workflow expects.
+**What to do.** Read the task's steps and trace to see what the page showed. Then fix the app, or correct what the task expects.
 
 | | |
 | --- | --- |
@@ -24426,7 +24432,7 @@ The {provider} endpoint could not be reached: {detail}
 
 Something that should have been checked was not: {detail}
 
-**What to do.** The rows above say what stopped each workflow, invariant or check. Fix those, then run again. To accept this, set 'policy.workflows_unverified: warn' if the project has no workflows yet, or 'policy.unevaluated: warn' for invariants and checks.
+**What to do.** The rows above say what stopped each task, data rule (invariants in antifailure.yaml) or check. Fix those, then run again. To accept this, set 'policy.workflows_unverified: warn' if the project has no tasks yet, or 'policy.unevaluated: warn' for data rules and checks.
 
 | | |
 | --- | --- |
@@ -24436,9 +24442,9 @@ Something that should have been checked was not: {detail}
 
 ### AF-AGT-010
 
-Invariant {invariant} did not finish within {timeout}.
+Data rule {invariant} did not finish within {timeout}.
 
-**What to do.** Make the invariant cheaper; it runs after every workflow and must be a quick read.
+**What to do.** Make the data rule cheaper; it is under invariants in antifailure.yaml, runs after every task and must be a quick read.
 
 | | |
 | --- | --- |
@@ -24448,9 +24454,9 @@ Invariant {invariant} did not finish within {timeout}.
 
 ### AF-AGT-011
 
-Invariant {invariant} is not read only.
+Data rule {invariant} is not read only.
 
-**What to do.** Rewrite it as a single SELECT; invariants run inside a read only transaction.
+**What to do.** Look under invariants in antifailure.yaml for the rule. Rewrite it as a single SELECT; data rules run inside a read only transaction.
 
 | | |
 | --- | --- |
@@ -24460,9 +24466,9 @@ Invariant {invariant} is not read only.
 
 ### AF-AGT-012
 
-Invariant {invariant} does not hold: {detail}
+Data rule {invariant} does not hold: {detail}
 
-**What to do.** Run the statement against the environment's database to see every row that breaks the rule.
+**What to do.** Look under invariants in antifailure.yaml for the rule. Run the statement against the app copy's database to see every row that breaks the data rule.
 
 | | |
 | --- | --- |
@@ -24520,9 +24526,9 @@ One of the options for this exploration is not valid: {detail}
 
 ### AF-AGT-024
 
-Workflow {workflow} reached its limit before it finished: {detail}
+Task {workflow} reached its limit before it finished: {detail}
 
-**What to do.** If the flow really is that long, raise budget.steps or budget.duration for {workflow}. Otherwise read its trace to see where it waited or repeated itself. This counts as blocked. It is not a pass, and it does not mean your change failed.
+**What to do.** If the task really is that long, raise budget.steps or budget.duration for {workflow}. Otherwise read its trace to see where it waited or repeated itself. This counts as blocked. It is not a pass, and it does not mean your change failed.
 
 | | |
 | --- | --- |
@@ -24560,7 +24566,7 @@ Check {check} failed: {detail}
 
 The build for service {service} failed after {duration}.
 
-**What to do.** Read the build log above; the first error line names the step that failed.
+**What to do.** Read the build log above. The first error line names the step that failed.
 
 | | |
 | --- | --- |
@@ -24584,7 +24590,7 @@ The Dockerfile for {service} is not valid at line {line}: {detail}
 
 The build context for {service} is {size}, above the {limit} limit.
 
-**What to do.** Add large directories to .dockerignore; the build does not need them.
+**What to do.** Add large folders to .dockerignore; the build does not need them.
 
 | | |
 | --- | --- |
@@ -24596,7 +24602,7 @@ The build context for {service} is {size}, above the {limit} limit.
 
 The build context for {service} has more than {count} files. The limit was reached at {path}.
 
-**What to do.** Add generated directories to .dockerignore.
+**What to do.** Add generated folders to .dockerignore.
 
 | | |
 | --- | --- |
@@ -24608,7 +24614,7 @@ The build context for {service} has more than {count} files. The limit was reach
 
 The build for service {service} failed after {duration}. It used {dockerfile} with the repository root as the build context.
 
-**What to do.** If the Dockerfile expects to be built from its own directory, as with 'docker build {dir}', set build.context to {dir} for this service. Otherwise read the build log above. The first error line names the step that failed.
+**What to do.** If the Dockerfile expects to be built from its own folder, as with 'docker build {dir}', set build.context to {dir} for this service. Otherwise read the build log above. The first error line names the step that failed.
 
 | | |
 | --- | --- |
@@ -24668,7 +24674,7 @@ No way to build {service} was found.
 
 The Dockerfile {dockerfile} for {service} is outside the build context {context}.
 
-**What to do.** Set build.context to a directory that contains the Dockerfile, or move the Dockerfile inside the current one.
+**What to do.** Set build.context to a folder that contains the Dockerfile, or move the Dockerfile inside the current one.
 
 | | |
 | --- | --- |
@@ -24680,7 +24686,7 @@ The Dockerfile {dockerfile} for {service} is outside the build context {context}
 
 The migrate command for service {service} runs {binary}, but {image} does not contain it.
 
-**What to do.** Add a Dockerfile for {service} that installs {binary}, or set build.image to an image that has it. You can also remove migrate and take the tables from the masked copy. In that case, run af golden refresh to bring in newer migrations.
+**What to do.** Add a Dockerfile for {service} that installs {binary}, or set build.image to an image that has it. You can also remove migrate and take the tables from the safe database copy. In that case, run 'af golden refresh' to bring in newer migrations.
 
 | | |
 | --- | --- |
@@ -24704,9 +24710,9 @@ The build cache setting {variable} is not usable: {detail}.
 
 ### AF-CHS-001
 
-A fault targets {target}, which this environment does not have: {detail}
+A fault targets {target}, which this app copy does not have: {detail}
 
-**What to do.** Use a target the environment is running. 'af status' lists them, and 'af chaos list' lists the ones a fault can reach.
+**What to do.** Use a target the app copy is running. 'af status' lists them, and 'af chaos list' lists the ones a fault can reach.
 
 | | |
 | --- | --- |
@@ -24742,7 +24748,7 @@ The fault {fault} could not be injected into {target}: {detail}
 
 The fault {fault} had no effect on {target}: {detail}
 
-**What to do.** Fix the fault, or the environment it targets, then run again. Recovery was not tested.
+**What to do.** Fix the fault, or the app copy it targets, then run again. Recovery was not tested.
 
 | | |
 | --- | --- |
@@ -24754,7 +24760,7 @@ The fault {fault} had no effect on {target}: {detail}
 
 The fault {fault} was refused, because it would affect more than {target}: {detail}
 
-**What to do.** Limit the fault to this environment. For disk_fill, set database.data_filesystem.size_bytes to a size that holds the database with room left to fill. The fault then fills that space and leaves your machine's disk alone. If the message says the fault is over a limit, make the fault smaller.
+**What to do.** Limit the fault to this app copy. For disk_fill, set database.data_filesystem.size_bytes to a size that holds the database with room left to fill. The fault then fills that space and leaves your machine's disk alone. If the message says the fault is over a limit, make the fault smaller.
 
 | | |
 | --- | --- |
@@ -24790,7 +24796,7 @@ Faults cannot be used on the {provider} runtime.
 
 The database lost data after {fault}, although it had confirmed the data was saved: {detail}
 
-**What to do.** Open the finding to see how many commits are missing. The cause is in the database or its configuration.
+**What to do.** Open the finding to see how many commits are missing. The cause is in the database or its settings.
 
 | | |
 | --- | --- |
@@ -24840,7 +24846,7 @@ The control plane refused this request as a possible cross-site request.
 
 ### AF-CPL-001
 
-No token for the Antifailure control plane is configured.
+No token for the Antifailure control plane is set.
 
 **What to do.** Run 'af login' then 'af token create ci', and set AF_CONTROL_PLANE_TOKEN to what it prints. Everything except this command works without one.
 
@@ -24852,7 +24858,7 @@ No token for the Antifailure control plane is configured.
 
 ### AF-CPL-002
 
-The Antifailure control plane has no environment called {env}.
+The Antifailure control plane has no app copy called {env}.
 
 **What to do.** Check the name with 'af env list'. If it is right, check that the machine that created it was sending events to this control plane.
 
@@ -24916,7 +24922,7 @@ Your sign in to {origin} does not include the permission this command needs: {de
 
 The source database at {host} could not be reached.
 
-**What to do.** Check that the host is reachable from this machine and that the connection string names the right port.
+**What to do.** Check that this machine can reach the host and that the connection string names the right port.
 
 | | |
 | --- | --- |
@@ -24938,9 +24944,9 @@ The source database is Postgres {found}, but this provider supports {supported}.
 
 ### AF-DB-004
 
-The masked copy {version} no longer exists.
+The safe database copy {version} no longer exists.
 
-**What to do.** Run 'af golden list' to see the masked copies you have, or 'af golden refresh' to make one. 'af up' picks a version for you.
+**What to do.** Run 'af golden list' to see the safe database copies you have, or 'af golden refresh' to make one. 'af up' picks a version for you.
 
 | | |
 | --- | --- |
@@ -24950,9 +24956,9 @@ The masked copy {version} no longer exists.
 
 ### AF-DB-005
 
-The masked copy {version} cannot be deleted, because {count} environments still use it.
+The safe database copy {version} cannot be deleted, because {count} app copies still use it.
 
-**What to do.** Run 'af down' on those environments first, or keep this version.
+**What to do.** Run 'af down' on those app copies first, or keep this version.
 
 | | |
 | --- | --- |
@@ -24962,9 +24968,9 @@ The masked copy {version} cannot be deleted, because {count} environments still 
 
 ### AF-DB-006
 
-The provider's concurrent branch limit ({limit}) is reached.
+The provider's branch limit ({limit}) is reached.
 
-**What to do.** Run 'af down' on unused environments or raise the limit in the provider settings.
+**What to do.** Run 'af down' on unused app copies or raise the limit in the provider settings.
 
 | | |
 | --- | --- |
@@ -24974,7 +24980,7 @@ The provider's concurrent branch limit ({limit}) is reached.
 
 ### AF-DB-007
 
-The source database uses the extension {extension}, but the Postgres image for the masked copy does not include it.
+The source database uses the extension {extension}, but the Postgres image for the safe database copy does not include it.
 
 **What to do.** Set database.image to an image that includes {extension}, such as pgvector/pgvector:pg17 or postgis/postgis:17-3.5, and add {extension} to database.extensions. If the extension loads when the server starts, such as timescaledb, citus or pg_cron, also add it to database.preload_libraries. You can also use a hosted provider whose Postgres already has {extension}.
 
@@ -25000,7 +25006,7 @@ The database provider {provider} at {endpoint} rejected your credential.
 
 The Database Lab Engine at {endpoint} has no snapshot to copy from: {detail}
 
-**What to do.** Wait for the engine to finish retrieving its data, then refresh again. GET /instance/retrieval shows its progress.
+**What to do.** Wait for the engine to finish getting its data, then refresh again. GET /instance/retrieval shows its progress.
 
 | | |
 | --- | --- |
@@ -25012,7 +25018,7 @@ The Database Lab Engine at {endpoint} has no snapshot to copy from: {detail}
 
 The related rows chosen by your subset settings could not be copied: {detail}
 
-**What to do.** Run 'af explain' to see the subset settings in use. Check that the seed table and the columns in its predicate exist in this database.
+**What to do.** Run 'af explain' to see the subset settings in use. Check that the seed table and the columns in its condition exist in this database.
 
 | | |
 | --- | --- |
@@ -25022,9 +25028,9 @@ The related rows chosen by your subset settings could not be copied: {detail}
 
 ### AF-DB-012
 
-No masked copy here was made for this project. {count} were made for something else.
+No safe database copy here was made for this project. {count} were made for something else.
 
-**What to do.** Run 'af golden refresh' to make one from the source in antifailure.yaml. A masked copy only matches if the project, source database, masking rules, subset and Postgres version are all the same.
+**What to do.** Run 'af golden refresh' to make one from the source in antifailure.yaml. A safe database copy only matches if the project, source database, masking rules, subset and Postgres version are all the same.
 
 | | |
 | --- | --- |
@@ -25046,7 +25052,7 @@ The database seed command failed: {detail}
 
 ### AF-DB-014
 
-The environment {env} has no database yet.
+The app copy {env} has no database yet.
 
 **What to do.** Run 'af up' to create one.
 
@@ -25058,7 +25064,7 @@ The environment {env} has no database yet.
 
 ### AF-DB-015
 
-The published masked copy {version} in {store} belongs to a different project.
+The published safe database copy {version} in {store} belongs to a different project.
 
 **What to do.** Run 'af golden pull <version>' with a version this project published. Or run 'af golden refresh' on a machine that can reach the source database.
 
@@ -25070,7 +25076,7 @@ The published masked copy {version} in {store} belongs to a different project.
 
 ### AF-DB-016
 
-database.source_url_env names {variable}, but no configured source has a value for it.
+database.source_url_env names {variable}, but no configured source has its value.
 
 **What to do.** Set {variable} to a read only connection string for the database to copy. Export it in this shell, add it to .env, or run 'af secret set {variable}'. To work without a production database, remove database.source_url_env and set database.seed.
 
@@ -25108,7 +25114,7 @@ Row level security stops pg_dump from reading the source database with this role
 
 {program} stopped while copying the source database: {detail}
 
-**What to do.** Run this command again with -v, or run {program} yourself with the same connection string, to see the full output. Your source database was only read, so nothing in it changed.
+**What to do.** Run 'af golden refresh -v', or run {program} yourself with the same connection string, to see the full output. Your source database was only read, so nothing in it changed.
 
 | | |
 | --- | --- |
@@ -25118,7 +25124,7 @@ Row level security stops pg_dump from reading the source database with this role
 
 ### AF-DB-020
 
-Test users cannot be created, because {provider} only creates users through its own API and no sandbox tenant is configured.
+Test users cannot be created, because {provider} only creates users through its own API and no sandbox tenant is set.
 
 **What to do.** Set auth.url or auth.domain to a sandbox, development or staging tenant, and set auth.sandbox: true. Never use your production tenant.
 
@@ -25240,7 +25246,7 @@ Your migrations were not tested in this run: {detail}
 
 The Postgres server named by {variable}, at {host}, could not be reached: {detail}
 
-**What to do.** Check that {variable} holds a connection string for a server this machine can reach. The pgurl provider keeps masked copies and environment databases on this server. It is separate from your source database.
+**What to do.** Check that {variable} holds a connection string for a server this machine can reach. The pgurl provider keeps safe database copies and app copy databases on this server. It is separate from your source database.
 
 | | |
 | --- | --- |
@@ -25252,7 +25258,7 @@ The Postgres server named by {variable}, at {host}, could not be reached: {detai
 
 The role {role} on {host} is not allowed to create databases.
 
-**What to do.** Run: ALTER ROLE {role} CREATEDB, as a role that may grant it. The pgurl provider needs this for the role in {variable}, because it creates a database for each masked copy and each environment. If your managed Postgres does not allow it, point {variable} at a Postgres you administer. You can still use the managed one as database.source_url_env, which only needs read access.
+**What to do.** Run 'ALTER ROLE {role} CREATEDB' as a role that may grant it. The pgurl provider needs this for the role in {variable}, because it creates a database for each safe database copy and each app copy. If your managed Postgres does not allow it, point {variable} at a Postgres you administer. You can still use the managed one as database.source_url_env, which only needs read access.
 
 | | |
 | --- | --- |
@@ -25276,7 +25282,7 @@ Antifailure did not create the database {database} on {host}, so it will not wri
 
 The role {role} on {host} is not allowed to create databases, and {vendor} does not let you grant it.
 
-**What to do.** Point {variable} at a Postgres you administer, where the masked copies and environment databases can be created. The fix in AF-DB-035 does not work on {vendor}: {reason}. You can still use {vendor} as database.source_url_env, which only needs read access. Source: {citation}.
+**What to do.** Point {variable} at a Postgres you administer, where safe database copies and app copy databases can be created. The fix in AF-DB-035 does not work on {vendor}: {reason}. You can still use {vendor} as database.source_url_env, which only needs read access. Source: {citation}.
 
 | | |
 | --- | --- |
@@ -25286,9 +25292,9 @@ The role {role} on {host} is not allowed to create databases, and {vendor} does 
 
 ### AF-DB-038
 
-The image {image} cannot hold a masked copy, because it declares {volume} as a volume and the data directory {datadir} is inside it.
+The image {image} cannot hold a safe database copy, because it declares {volume} as a volume and the data folder {datadir} is inside it.
 
-**What to do.** Use an image that does not declare a volume over that path, or rebuild yours without it. Data in a declared volume is not saved with the image, so the masked copy would be empty.
+**What to do.** Use an image that does not declare a volume over that path, or rebuild yours without it. Data in a declared volume is not saved with the image, so the safe database copy would be empty.
 
 | | |
 | --- | --- |
@@ -25322,9 +25328,9 @@ The extension {extension} from database.extensions could not be created in the i
 
 ### AF-DB-041
 
-The masked copy is empty: the check found 0 tables. Its data should come from {origin}.
+The database copy is empty: the check found 0 tables. Its data should come from {origin}.
 
-**What to do.** Check {origin}, then refresh again. The seed command may exit 0 without writing anything, or the source database may be empty. This copy was not published, so no environment can use it. If you want a database with no data, remove both database.source_url_env and database.seed. You then get the tables your migrations create and no rows.
+**What to do.** Check {origin}, then refresh again. The seed command may exit 0 without writing anything, or the source database may be empty. This copy was not published, so no app copy can use it. If you want a database with no data, remove both database.source_url_env and database.seed. You then get the tables your migrations create and no rows.
 
 | | |
 | --- | --- |
@@ -25336,7 +25342,7 @@ The masked copy is empty: the check found 0 tables. Its data should come from {o
 
 database.data_filesystem.size_bytes asks for {declared} bytes, but Docker has {memory} bytes of memory.
 
-**What to do.** Lower database.data_filesystem.size_bytes to under half of Docker's memory, or give Docker more memory. This filesystem is held in memory, so one that is too large can crash Docker and every environment on it.
+**What to do.** Lower database.data_filesystem.size_bytes to under half of Docker's memory, or give Docker more memory. This filesystem is held in memory, so one that is too large can crash Docker and every app copy on it.
 
 | | |
 | --- | --- |
@@ -25348,7 +25354,7 @@ database.data_filesystem.size_bytes asks for {declared} bytes, but Docker has {m
 
 The database does not fit in the size set by database.data_filesystem.size_bytes: it has {used} bytes of data and the limit is {declared} bytes.
 
-**What to do.** Raise database.data_filesystem.size_bytes above the size of the data directory, and leave room for the fault to fill.
+**What to do.** Raise database.data_filesystem.size_bytes above the size of the data folder, and leave room for the fault to fill.
 
 | | |
 | --- | --- |
@@ -25358,9 +25364,9 @@ The database does not fit in the size set by database.data_filesystem.size_bytes
 
 ### AF-DB-044
 
-The database build {image} could not open the data in the masked copy {version}. The server said: {said}
+The database build {image} could not open the data in the safe database copy {version}. The server said: {said}
 
-**What to do.** Read the server's message above first, because it names the cause. If it reports a format problem, compare the pg_controldata output of the two builds, or set database.image to the build you are comparing against and make the masked copy again. If it reports a permission or access error, use a build whose entrypoint can chown the data directory, as the published images do. Nothing was measured.
+**What to do.** Read the server's message above first, because it names the cause. If it reports a format problem, compare the pg_controldata output of the two builds, or set database.image to the build you are comparing against and make the safe database copy again. If it reports a permission or access error, use a build whose entrypoint can chown the data folder, as the published images do. Nothing was measured.
 
 | | |
 | --- | --- |
@@ -25370,9 +25376,9 @@ The database build {image} could not open the data in the masked copy {version}.
 
 ### AF-DB-045
 
-The environment {env} already runs its database on {running}, but this run asked for {asked}.
+The app copy {env} already runs its database on {running}, but this run asked for {asked}.
 
-**What to do.** Run 'af down' and then run the comparison again. This deletes anything written to the environment's database. To keep it, remove the image flag and measure the build it already uses.
+**What to do.** Run 'af down' and then run the comparison again. This deletes anything written to the app copy's database. To keep it, remove the image flag and measure the build it already uses.
 
 | | |
 | --- | --- |
@@ -25408,7 +25414,7 @@ Supabase did not create the preview branch {name}. It returned the default branc
 
 The Supabase branch {branch} is the default branch of project {project}, which is your production database. The request to {action} it was refused and nothing was sent.
 
-**What to do.** Check which branch this environment or masked copy uses, with 'af env list' and the Branches page of the Supabase dashboard. If your default branch has a name that starts with af-, rename it back there. Antifailure never changes it.
+**What to do.** Check which branch this app copy or safe database copy uses, with 'af env list' and the Branches page of the Supabase dashboard. If your default branch has a name that starts with af-, rename it back there. Antifailure never changes it.
 
 | | |
 | --- | --- |
@@ -25420,7 +25426,7 @@ The Supabase branch {branch} is the default branch of project {project}, which i
 
 A request to {action} a Supabase branch had no branch id, so it was not sent.
 
-**What to do.** This is a bug in Antifailure, and your configuration is fine. Run 'af env list' to see whether the environment has a database branch, then report the command you ran.
+**What to do.** This is a bug in Antifailure, and your configuration is fine. Run 'af env list' to see whether the app copy has a database branch, then report the command you ran.
 
 | | |
 | --- | --- |
@@ -25430,7 +25436,7 @@ A request to {action} a Supabase branch had no branch id, so it was not sent.
 
 ### AF-DB-050
 
-The environment was removed, because its Supabase branch could not be disconnected from your project's mail provider ({reason}). Antifailure sent no mail.
+The app copy was removed, because its Supabase branch could not be disconnected from your project's mail provider ({reason}). Antifailure sent no mail.
 
 **What to do.** Run 'af up' again. If it fails the same way, check that your Supabase access token may edit auth settings of branch projects. Run 'af env list' to confirm nothing was left behind.
 
@@ -25442,7 +25448,7 @@ The environment was removed, because its Supabase branch could not be disconnect
 
 ### AF-DB-051
 
-This environment's database is in use by another checkout ({checkout}). Its lease expires at {expiry}.
+This app copy's database is in use by another checkout ({checkout}). Its lease expires at {expiry}.
 
 **What to do.** Run 'af down' in the other checkout, or wait until the lease expires. If the other checkout is on another machine, you must wait.
 
@@ -25456,7 +25462,7 @@ This environment's database is in use by another checkout ({checkout}). Its leas
 
 ### AF-DET-001
 
-No application could be detected in {path}.
+No application could be found in {path}.
 
 **What to do.** Add your services to antifailure.yaml by hand. The antifailure.yaml reference lists the minimum fields.
 
@@ -25470,7 +25476,7 @@ No application could be detected in {path}.
 
 af init could not work out {question}, and there is no default.
 
-**What to do.** Answer it with --answer {id}=<value>, or run 'af init' in a terminal so it can ask you.
+**What to do.** Answer it with '--answer {id}=<value>', or run 'af init' in a terminal so it can ask you.
 
 | | |
 | --- | --- |
@@ -25480,9 +25486,9 @@ af init could not work out {question}, and there is no default.
 
 ### AF-DET-005
 
-The antifailure.yaml that af init generated is not valid, so nothing was written to {path}: {detail}
+The antifailure.yaml that af init made is not valid, so nothing was written to {path}: {detail}
 
-**What to do.** The message names the field and the reason. Correct that value in the project file it came from, then run af init again. If your project is correct, report this as a bug in Antifailure and include the message.
+**What to do.** The message names the field and the reason. Fix that value in the project file it came from, then run af init again. If your project is correct, report this as a bug in Antifailure and include the message.
 
 | | |
 | --- | --- |
@@ -25518,7 +25524,7 @@ The antifailure.yaml that af init generated is not valid, so nothing was written
 
 The changed files between {base} and {head} could not be read: {detail}
 
-**What to do.** Pass the branch this change is going into with 'af change --base <branch>'. In a GitHub Actions job, fetch that branch first by setting 'fetch-depth: 0' on the checkout step.
+**What to do.** Pass the branch this change goes into with 'af change --base <branch>'. In a GitHub Actions job, fetch that branch first by setting 'fetch-depth: 0' on the checkout step.
 
 | | |
 | --- | --- |
@@ -25530,7 +25536,7 @@ The changed files between {base} and {head} could not be read: {detail}
 
 The diff at {path} could not be read: {detail}
 
-**What to do.** Create the file with 'git diff --unified=0 base...head'. Only git's unified diff format is supported.
+**What to do.** Create the file with 'git diff --unified=0 base...head'. Only this unified diff format is supported.
 
 | | |
 | --- | --- |
@@ -25542,7 +25548,7 @@ The diff at {path} could not be read: {detail}
 
 The changed files could not be read: {dir} is not inside a Git repository.
 
-**What to do.** Run 'af change' from inside the repository's checkout, or pass a diff you already have with 'af change --diff <file>'.
+**What to do.** Run 'af change' from inside the repository checkout, or pass a diff you already have with 'af change --diff <file>'.
 
 | | |
 | --- | --- |
@@ -25554,7 +25560,7 @@ The changed files could not be read: {dir} is not inside a Git repository.
 
 ### AF-DSC-001
 
-The security check {rule} found a vulnerability in your app and proved it in the test environment: {detail}
+The security check {rule} found a vulnerability in your app and proved it in the app copy: {detail}
 
 **What to do.** Open the finding to see where it is and how to fix it, then run the test again. The exposed value is never shown.
 
@@ -25592,7 +25598,7 @@ All {seats} seats on your license are in use.
 
 ### AF-EE-010
 
-Your organization's policy {policy} does not allow this environment: {detail}
+Your organization's policy {policy} does not allow this app copy: {detail}
 
 **What to do.** Change the repository to follow the policy, or ask an organization administrator to review {policy}.
 
@@ -25604,7 +25610,7 @@ Your organization's policy {policy} does not allow this environment: {detail}
 
 ### AF-EE-011
 
-antifailure.yaml lists {count} places to run environments, and your license does not include {feature}.
+antifailure.yaml lists {count} places to run app copies, and your license does not include {feature}.
 
 **What to do.** Reduce runtime.targets to one, or install a license that includes {feature}. Nothing was created, and antifailure.yaml was not changed.
 
@@ -25656,7 +25662,7 @@ The {socket} extension {name} returned nothing and reported no error.
 
 ### AF-FID-001
 
-The environment does not match production on {dimension}, which antifailure.yaml requires: {detail}
+The app copy does not match production on {dimension}, which antifailure.yaml requires: {detail}
 
 **What to do.** Fix what the message names, or remove {dimension} from fidelity.require.
 
@@ -25724,7 +25730,7 @@ The provider is limiting how often it can be called, and asked to wait {retry_af
 
 The load test could not run: {detail}
 
-**What to do.** Start the environment with 'af up', then check the load section of antifailure.yaml.
+**What to do.** Start the app copy with 'af up', then check the load section of antifailure.yaml.
 
 | | |
 | --- | --- |
@@ -25770,7 +25776,7 @@ The scenario at {path} could not be read: {detail}
 
 ### AF-LOD-014
 
-{count} scenario assertions failed.
+{count} scenario checks failed.
 
 **What to do.** Each one is listed above with its measured value. Fix the regression, or change what the scenario expects.
 
@@ -25784,7 +25790,7 @@ The scenario at {path} could not be read: {detail}
 
 The scenario {scenario} checked nothing: {detail}
 
-**What to do.** If the scenario was blocked, add the routes it sends to load.safe_routes. If an assertion could not be measured, correct the step name it uses in the scenario file.
+**What to do.** If the scenario was blocked, add the routes it sends to load.safe_routes. If a check could not be measured, correct the step name it uses in the scenario file.
 
 | | |
 | --- | --- |
@@ -25808,7 +25814,7 @@ The p95_increase limit could not be checked: {detail}
 
 The SQL workload could not be run: {detail}
 
-**What to do.** Start the environment with 'af up'. Then check the load.sql section of antifailure.yaml and the workload file it names.
+**What to do.** Start the app copy with 'af up'. Then check the load.sql section of antifailure.yaml and the workload file it names.
 
 | | |
 | --- | --- |
@@ -25844,7 +25850,7 @@ The database's query statistics could not be read: {detail}
 
 No query to run was found in the database's statistics: {detail}
 
-**What to do.** Send some traffic to the environment first, so the database records queries. You can also allow writes with load.sql.writes, or list the queries yourself.
+**What to do.** Send some traffic to the app copy first, so the database records queries. You can also allow writes with load.sql.writes, or list the queries yourself.
 
 | | |
 | --- | --- |
@@ -25904,7 +25910,7 @@ The comparison with the base branch measured nothing: {detail}
 
 ### AF-MAN-001
 
-No antifailure.yaml was found in {path} or any parent directory.
+No antifailure.yaml was found in {path} or any parent folder.
 
 **What to do.** Run 'af setup' in the repository root. It creates one and does the rest of the first run.
 
@@ -25928,9 +25934,9 @@ The antifailure.yaml at {path} is not valid: {detail}
 
 ### AF-MAN-003
 
-The antifailure.yaml at {path} uses schema version {found}, which this build of Antifailure does not understand.
+The antifailure.yaml at {path} uses schema version {found}, which this version of Antifailure does not understand.
 
-**What to do.** Run 'af version' to see your build, then install one that supports version {found}.
+**What to do.** Run 'af version' to see your version, then install one that supports version {found}.
 
 | | |
 | --- | --- |
@@ -25966,7 +25972,7 @@ An antifailure.yaml already exists at {path}, and af init does not change an exi
 
 ### AF-MSK-001
 
-The masked copy {version} has no valid report that it passed the scan for personal data, so no environment can use it.
+The database copy {version} has no valid report that it passed the scan for personal data, so no app copy can use it.
 
 **What to do.** Run 'af golden verify {version}' to scan it.
 
@@ -25978,7 +25984,7 @@ The masked copy {version} has no valid report that it passed the scan for person
 
 ### AF-MSK-002
 
-The scan of the masked copy found data matching {detector} in {table}.{column}.
+The scan of the database copy found data matching {detector} in {table}.{column}.
 
 **What to do.** Add a masking rule for {table}.{column}, then run 'af golden refresh'. The value itself is never printed.
 
@@ -25992,7 +25998,7 @@ The scan of the masked copy found data matching {detector} in {table}.{column}.
 
 Masking could not run: {detail}
 
-**What to do.** Fix each problem listed above. Give the column a rule that preserves it, or change the table so masking can address a row in it. Once 'af up' has created an environment, 'af mask plan' shows what happens to every column.
+**What to do.** Fix each problem listed above. Give the column a rule that preserves it, or change the table so masking can address a row in it. Once 'af up' has created an app copy, 'af mask plan' shows what happens to every column.
 
 | | |
 | --- | --- |
@@ -26002,7 +26008,7 @@ Masking could not run: {detail}
 
 ### AF-MSK-011
 
-The scan could not read {table}.{column}, so the masked copy cannot be used: {detail}
+The scan could not read {table}.{column}, so the database copy cannot be used: {detail}
 
 **What to do.** Give the scanner read access to {table}.{column}, then run 'af golden refresh'.
 
@@ -26064,7 +26070,7 @@ Some databases were left out of the check that compares masking between them: {d
 
 Masking was interrupted before it finished: {detail}
 
-**What to do.** Start again from a fresh copy. For a masked copy, run 'af golden refresh'. For an environment, run 'af down' and then 'af up'. Do not mask the same data twice, because that changes values that are already masked.
+**What to do.** Start again from a fresh copy. For a safe database copy, run 'af golden refresh'. For an app copy, run 'af down' and then 'af up'. Do not mask the same data twice, because that changes values that are already masked.
 
 | | |
 | --- | --- |
@@ -26136,7 +26142,7 @@ The webhook could not be delivered to {service}: {detail}
 
 ### AF-NET-013
 
-The environment tried to reach {hosts}, which antifailure.yaml does not mention.
+The app copy tried to reach {hosts}, which antifailure.yaml does not mention.
 
 **What to do.** Add a rule for it under egress. To let the check pass without one, set policy.egress_surprise to 'warn'.
 
@@ -26210,7 +26216,7 @@ The version to compare against, {commit}, could not be checked out: {detail}
 
 ### AF-ORC-006
 
-The {side} environment has no web service to send requests to.
+The {side} app copy has no web service to send requests to.
 
 **What to do.** Add a service with kind web to antifailure.yaml. The comparison sends it HTTP requests.
 
@@ -26222,7 +26228,7 @@ The {side} environment has no web service to send requests to.
 
 ### AF-ORC-007
 
-The environment for the version to compare against did not start: {detail}
+The app copy for the version to compare against did not start: {detail}
 
 **What to do.** Check out that version and run 'af up' there to see the full build or migration error.
 
@@ -26246,9 +26252,9 @@ The {side} database could not be read for the comparison: {detail}
 
 ### AF-ORC-009
 
-The masked copy {version} that this comparison needs is gone or no longer verified.
+The database copy {version} that this comparison needs is gone or no longer verified.
 
-**What to do.** Run the comparison again. Both versions must use the same masked copy.
+**What to do.** Run the comparison again. Both versions must use the same safe database copy.
 
 | | |
 | --- | --- |
@@ -26272,7 +26278,7 @@ Your change behaves differently from the last version: {detail}
 
 ### AF-RPL-001
 
-The evidence for this replay could not be prepared: {detail}
+The replay could not get its evidence ready: {detail}
 
 **What to do.** Fix what the message names, then run the replay again. There is no replay result yet.
 
@@ -26286,7 +26292,7 @@ The evidence for this replay could not be prepared: {detail}
 
 The replay has no clear result: {detail}
 
-**What to do.** Read the replay report and clean up any environments it lists as pending. Then run the replay again.
+**What to do.** Read the replay report and clean up any app copies it lists as pending. Then run the replay again.
 
 | | |
 | --- | --- |
@@ -26296,9 +26302,9 @@ The replay has no clear result: {detail}
 
 ### AF-RPL-003
 
-Your changed agent did not produce the outcome the saved scenario expects.
+Your changed agent did not produce the result the saved test expects.
 
-**What to do.** Read the agent's outcome in the report and fix the agent. Then run the same scenario again.
+**What to do.** Read the agent's result in the report and fix the agent. Then run 'af replay' again with the same test case.
 
 | | |
 | --- | --- |
@@ -26370,7 +26376,7 @@ Service {service} exited with code {code} during startup.
 
 ### AF-RUN-009
 
-No free port was found in the range {range} to publish the environment on.
+No free port was found in the range {range} to publish the app copy on.
 
 **What to do.** Free a port in that range, or set AF_PORT_RANGE_START to the first port of a range that is clear.
 
@@ -26394,9 +26400,9 @@ Writing to {path} failed because the disk is full; {needed} is required.
 
 ### AF-RUN-011
 
-The cleanup log at {path} was damaged. Antifailure moved it to {backup} and started an empty one, which does not know about environments that are already running.
+The cleanup log at {path} was damaged. Antifailure moved it to {backup} and started an empty one, which does not know about app copies that are already running.
 
-**What to do.** Run 'af env list' to see what is still running, and remove an environment with 'af down --branch your-branch'. Then check your database provider for leftover branches.
+**What to do.** Run 'af env list' to see what is still running, and remove an app copy with 'af down --branch your-branch'. Then check your database provider for leftover branches.
 
 | | |
 | --- | --- |
@@ -26406,7 +26412,7 @@ The cleanup log at {path} was damaged. Antifailure moved it to {backup} and star
 
 ### AF-RUN-020
 
-Docker has no room left for the environment: {detail}
+Docker has no room left for the app copy: {detail}
 
 **What to do.** Run 'docker system prune' or raise the disk limit in Docker's settings.
 
@@ -26418,7 +26424,7 @@ Docker has no room left for the environment: {detail}
 
 ### AF-RUN-030
 
-The environment was not completely removed. Resources left: {count}.
+The app copy was not completely removed. Resources left: {count}.
 
 **What to do.** Run 'af down' again once the provider is reachable. The cleanup log remembers what is left.
 
@@ -26430,7 +26436,7 @@ The environment was not completely removed. Resources left: {count}.
 
 ### AF-RUN-040
 
-The environment could not be started: {detail}
+The app copy could not be started: {detail}
 
 **What to do.** Run 'af doctor' to check your setup, then 'af down' to remove anything left behind.
 
@@ -26466,7 +26472,7 @@ Service {service} depends on {missing}, but antifailure.yaml has no service with
 
 ### AF-RUN-043
 
-This Kubernetes cluster could not be shown to block the environment's network traffic: {detail}
+This Kubernetes cluster could not be shown to block the app copy's network traffic: {detail}
 
 **What to do.** Use a cluster whose network plugin (CNI) enforces NetworkPolicy, then run 'af up' again. Some plugins accept a policy and do not enforce it.
 
@@ -26478,9 +26484,9 @@ This Kubernetes cluster could not be shown to block the environment's network tr
 
 ### AF-RUN-044
 
-The runtime this environment uses does not support that: {detail}
+The runtime this app copy uses does not support that: {detail}
 
-**What to do.** Use a runtime that supports it, or run the command on an environment started by one that does.
+**What to do.** Use a runtime that supports it, or run the command on an app copy started by one that does.
 
 | | |
 | --- | --- |
@@ -26492,7 +26498,7 @@ The runtime this environment uses does not support that: {detail}
 
 Antifailure did not create the {kind} {name}, so it was left alone.
 
-**What to do.** Remove it yourself if you do not need it, or use a different environment id. 'af env list' shows the environments Antifailure created.
+**What to do.** Remove it yourself if you do not need it, or use a different app copy id. 'af env list' shows the app copies Antifailure created.
 
 | | |
 | --- | --- |
@@ -26516,7 +26522,7 @@ AF_PORT_RANGE_START is set to {value}, which is not a port number.
 
 There is not enough room for the CPU or memory that antifailure.yaml asks for: {detail}
 
-**What to do.** Lower resources.cpu or resources.memory for the services named, run fewer environments on this machine, or use a larger machine.
+**What to do.** Lower resources.cpu or resources.memory for the services named, run fewer app copies on this machine, or use a larger machine.
 
 | | |
 | --- | --- |
@@ -26538,7 +26544,7 @@ The image for the network proxy could not be downloaded or built: {detail}
 
 ### AF-RUN-049
 
-The {emulator} emulator started but did not accept connections at {address} within {timeout}, so the environment was removed: {detail}
+The {emulator} emulator started but did not accept connections at {address} within {timeout}, so the app copy was removed: {detail}
 
 **What to do.** Run the image yourself and time how long it takes to listen on {address}. If it needs longer than the default, raise AF_EMULATOR_READY_TIMEOUT. If the container exits, check its command and whether it needs another container.
 
@@ -26574,9 +26580,9 @@ antifailure.yaml has no service called {service}. Its services are {declared}.
 
 ### AF-RUN-052
 
-The environment's network could not be created, because Docker has no free address range: {detail}
+The app copy's network could not be created, because Docker has no free address range: {detail}
 
-**What to do.** Run 'af env prune --orphaned' to list Antifailure environments that nothing uses, then 'af env prune --orphaned --yes' to remove them. 'af doctor' counts them too. This never touches networks from other tools. If those use up the ranges, list them with 'docker network ls', or widen default-address-pools in Docker's daemon settings.
+**What to do.** Run 'af env prune --orphaned' to list Antifailure app copies that nothing uses, then 'af env prune --orphaned --yes' to remove them. 'af doctor' counts them too. This never touches networks from other tools. If those use up the ranges, list them with 'docker network ls', or widen default-address-pools in Docker's daemon settings.
 
 | | |
 | --- | --- |
@@ -26624,7 +26630,7 @@ The scheduled route {service} was called, but it did not answer as expected: {de
 
 ### AF-SCH-001
 
-No place to run this environment meets the requirement {requirement}.
+No place to run this app copy meets the requirement {requirement}.
 
 **What to do.** Add a target with that tag under runtime.targets, or relax runtime.requires. Nothing was created.
 
@@ -26636,7 +26642,7 @@ No place to run this environment meets the requirement {requirement}.
 
 ### AF-SCH-003
 
-None of the places in runtime.targets could run this environment: {detail}
+None of the places in runtime.targets could run this app copy: {detail}
 
 **What to do.** The message says why each target was refused. Fix the one you expect to work, or add another. Nothing was created.
 
@@ -26676,7 +26682,7 @@ antifailure.yaml needs the variables {names}, but no configured source has them.
 
 The value of {name} looks like a live credential, but {name} is set up for sandbox use.
 
-**What to do.** Set {name} to a sandbox credential. Never put a live key in an environment.
+**What to do.** Set {name} to a sandbox credential. Never put a live key in an app copy.
 
 | | |
 | --- | --- |
@@ -26722,9 +26728,9 @@ The credential stored in {location} is not in a format Antifailure can read: {de
 
 ### AF-SEC-007
 
-The sandbox credential {name} would need more than one value, because {services} declare it with a scope or from different places. An environment can hold only one value per credential.
+The sandbox credential {name} needs more than one value, because {services} declare it with a scope or from different places. An app copy can hold only one value per credential.
 
-**What to do.** Give every service that declares {name} the same source and no scope. All services in the environment share this value when they call that provider.
+**What to do.** Give every service that declares {name} the same source and no scope. All services in the app copy share this value when they call that provider.
 
 | | |
 | --- | --- |
@@ -26734,9 +26740,9 @@ The sandbox credential {name} would need more than one value, because {services}
 
 ### AF-SEC-010
 
-The environment certificate could not be created: {detail}
+The certificate for the app copy could not be made: {detail}
 
-**What to do.** Run 'af doctor' to check the runtime, then bring the environment up again.
+**What to do.** Run 'af doctor' to check the runtime, then start the app copy again.
 
 | | |
 | --- | --- |
@@ -26796,7 +26802,7 @@ The {kind} workload type must name what it runs: {detail}
 
 ### AF-WLD-010
 
-The exploration {exploration} cannot be turned into a workflow: {detail}
+The exploration {exploration} cannot be turned into a task (workflows in antifailure.yaml): {detail}
 
 **What to do.** Choose an exploration that reached its goal. A blocked one has no steps to save.
 
@@ -26846,7 +26852,7 @@ The workload checked nothing: {detail}
 
 The workload did not finish: {detail}
 
-**What to do.** Run it again, or raise the deadline. If you asked for the environment to be removed after the run, it was.
+**What to do.** Run it again, or raise the deadline. If you asked for the app copy to be removed after the run, it was.
 
 | | |
 | --- | --- |
@@ -27911,11 +27917,11 @@ without being classified, so this list cannot go quietly out of date.
 ## When the manifest is wrong
 
 ` + "`" + "`" + "`" + `
-AF-MAN-001 No antifailure.yaml was found in /path or any parent directory.
+AF-MAN-001 No antifailure.yaml was found in /path or any parent folder.
 AF-MAN-002 The manifest at ./antifailure.yaml is not valid: services[0].port
 must be between 1 and 65535
-AF-MAN-003 The manifest declares schema version 2, which this build does not
-understand.
+AF-MAN-003 The antifailure.yaml at ./antifailure.yaml uses schema version 2,
+which this version of Antifailure does not understand.
 AF-MAN-005 The manifest is larger than the 1.0 MiB limit.
 AF-MAN-006 The path ../secrets in the manifest resolves outside the repository.
 ` + "`" + "`" + "`" + `
@@ -30150,8 +30156,7 @@ AF-MSK-010 Masking could not run: public.orders.status: the rule's transform
            Change the transform, or keep the column with preserve.
   Next: Fix each problem listed above. Give the column a rule that preserves it,
         or change the table so masking can address a row in it. Once 'af up' has
-        created an environment, 'af mask plan' shows what happens to every
-        column.
+        created an app copy, 'af mask plan' shows what happens to every column.
   More: https://antifailure.dev/docs/concepts/masking
 ` + "`" + "`" + "`" + `
 
@@ -30202,8 +30207,7 @@ AF-MSK-010 Masking could not run: public.users.email: name does not preserve
            would fail partway through and leave the table half masked
   Next: Fix each problem listed above. Give the column a rule that preserves it,
         or change the table so masking can address a row in it. Once 'af up' has
-        created an environment, 'af mask plan' shows what happens to every
-        column.
+        created an app copy, 'af mask plan' shows what happens to every column.
   More: https://antifailure.dev/docs/concepts/masking
 ` + "`" + "`" + "`" + `
 
@@ -31860,14 +31864,14 @@ wants to open one, scheduling across a queue, quotas, and history.
 ` + "`" + "`" + "`" + `
 AF-CP-001 The Antifailure control plane at https://cp.example.com could not
 be reached.
-  Next: To work without it, run af logout or unset AF_CONTROL_PLANE_URL.
+  Next: To work without it, run 'af logout' or unset AF_CONTROL_PLANE_URL.
   Antifailure still runs locally.
 ` + "`" + "`" + "`" + `
 
 ` + "`" + "`" + "`" + `
 AF-CPL-003 The Antifailure control plane could not be reached: dial tcp: i/o
 timeout
-  Next: Check AF_CONTROL_PLANE_URL and your network. Environments keep working.
+  Next: Check AF_CONTROL_PLANE_URL and your network. App copies keep working.
   Events are held and sent when the control plane returns.
 ` + "`" + "`" + "`" + `
 
@@ -32105,7 +32109,7 @@ the question it is usually asked is whether the token that stopped working is
 the one you revoked.
 
 ` + "`" + "`" + "`" + `
-AF-CPL-001 No token for the Antifailure control plane is configured.
+AF-CPL-001 No token for the Antifailure control plane is set.
   Next: Run 'af login' then 'af token create ci', and set
   AF_CONTROL_PLANE_TOKEN to what it prints. Everything except this command
   works without one.
@@ -32121,7 +32125,7 @@ AF-CP-002 The Antifailure control plane rejected this machine's token.
 ## Reading an environment
 
 ` + "`" + "`" + "`" + `
-AF-CPL-002 The Antifailure control plane has no environment called
+AF-CPL-002 The Antifailure control plane has no app copy called
 env-pr-41.
   Next: Check the name with 'af env list'. If it is right, check that the
   machine that created it was sending events to this control plane.

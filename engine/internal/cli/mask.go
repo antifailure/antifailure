@@ -236,7 +236,7 @@ type FindingJSON struct {
 func newMaskCommand(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "mask",
-		Short: "Replace personal data in the environment with fake values",
+		Short: "Replace personal data in the app copy with fake values",
 		Long: strings.TrimSpace(`
 Masking replaces personal data, such as names and email addresses, with fake
 values. It reads your current database schema each time, so it sees columns you
@@ -292,14 +292,15 @@ func newMaskInitCommand(env *Env) *cobra.Command {
 		Short: "Write masking.yaml with a rule for every column that needs one",
 		Long: strings.TrimSpace(`
 Reads your database schema and writes masking.yaml, with one rule per column. It
-uses this environment's database when one is running, and your source database
+uses this app copy's database when one is running, and your source database
 otherwise.
 
 A column it recognizes, such as an email address, gets a matching rule. A column
 it does not recognize gets a rule that empties it, until you choose something
 else. Numbers, times and identifiers get no rule and are copied unchanged.
 
-It does not replace an existing masking.yaml unless you add --force.`),
+It does not replace an existing masking.yaml unless you add --force.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			written, err := writeMaskingRules(cmd.Context(), env, branch, force)
@@ -318,7 +319,7 @@ It does not replace an existing masking.yaml unless you add --force.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to read (default: the current branch)")
 	cmd.Flags().BoolVar(&force, "force", false, "Replace an existing masking file. Your edits to it are lost")
 	return cmd
 }
@@ -467,7 +468,7 @@ func newMaskPlanCommand(env *Env) *cobra.Command {
 			return renderMaskPlan(env, res.Plan, res.RulesHash, res.Source, res.Definitions...)
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to read (default: the current branch)")
 	return cmd
 }
 
@@ -578,11 +579,12 @@ func newMaskApplyCommand(env *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "apply",
-		Short: "Mask the data in this environment's database",
+		Short: "Mask the data in this app copy's database",
 		Long: strings.TrimSpace(`
-Overwrites the data in this environment's database with masked values. This
-cannot be undone. It only changes the environment's copy, so it is a good place
-to try your rules. Use 'af mask preview' to see the result without writing.`),
+Overwrites the data in this app copy's database with fake values. This cannot
+be undone. It only changes the app copy's database, so it is a good place to try
+your rules. Use 'af mask preview' to see the result without writing.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(env, branch, false)
@@ -610,7 +612,7 @@ to try your rules. Use 'af mask preview' to see the result without writing.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to mask (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to mask (default: the current branch)")
 	return cmd
 }
 
@@ -664,7 +666,7 @@ copied unchanged because no rule covered them.`),
 			return verifyFailure(report)
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to check (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to check (default: the current branch)")
 	return cmd
 }
 
@@ -705,6 +707,6 @@ Reads a few rows, masks them in memory and prints them. It writes nothing.`),
 	}
 	cmd.Flags().StringVar(&table, "table", "", "Table to preview (default: the first one being masked)")
 	cmd.Flags().IntVar(&rows, "rows", 3, "How many rows to show")
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to read (default: the current branch)")
 	return cmd
 }

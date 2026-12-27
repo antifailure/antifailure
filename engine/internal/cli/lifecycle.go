@@ -416,17 +416,19 @@ func newUpCommand(e *Env) *cobra.Command {
 	var only []string
 	cmd := &cobra.Command{
 		Use:   "up",
-		Short: "Start an environment for the current branch",
+		Short: "Start an app copy for the current branch",
 		Long: strings.TrimSpace(`
 Starts a temporary copy of your app. It builds your services, makes a database
-from the masked copy (the 'af golden' commands manage it), closes the network
-and starts everything. If it is interrupted, 'af down' cleans up what it made.
+from the safe database copy (the 'af golden' commands manage it), closes the
+network and starts everything. If it is interrupted, 'af down' cleans up what it
+made.
 
-An environment can start with a problem, such as a test user that could not be
+An app copy can start with a problem, such as a test user that could not be
 created. The command still exits 0. The text output prints a Degraded line for
 each problem and the JSON output lists them under degraded, so check there too.
 
-It ends with a table of how long each phase took.`),
+It ends with a table of how long each phase took.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if live && e.Out.Format == FormatJSON {
@@ -538,9 +540,9 @@ It ends with a table of how long each phase took.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch to start an environment for (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch to start an app copy for (default: the current branch)")
 	cmd.Flags().BoolVar(&rebuild, "rebuild", false, "Build every image again, even when an identical one exists")
-	cmd.Flags().BoolVar(&fresh, "fresh", false, "Start with a new database and delete this environment's existing one")
+	cmd.Flags().BoolVar(&fresh, "fresh", false, "Start with a new database and delete the one this app copy has now")
 	cmd.Flags().BoolVar(&live, "hud", false,
 		"Show a live dashboard, or one line per event when there is no terminal")
 	cmd.Flags().StringSliceVar(&only, "only", nil,
@@ -836,14 +838,15 @@ func newDownCommand(e *Env) *cobra.Command {
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "down",
-		Short: "Delete the environment and everything it created",
+		Short: "Delete the app copy and everything it created",
 		Long: strings.TrimSpace(`
-Deletes the containers, networks and database this environment created. Each
-one was written to a cleanup log before it was made, so nothing is missed after
-a crash. To see what is running first, use 'af status'.
+Deletes the containers, networks and database this app copy created. Each one
+was written to a cleanup log before it was made, so nothing is missed after a
+crash. To see what is running first, use 'af status'.
 
 If one thing cannot be deleted, it still tries the rest. It then lists what is
-left and exits 10. Run it again to retry.`),
+left and exits 10. Run it again to retry.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(e, branch, false)
@@ -885,7 +888,7 @@ left and exits 10. Run it again to retry.`),
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to delete (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to delete (default: the current branch)")
 	return cmd
 }
 
@@ -951,7 +954,7 @@ func newStatusCommand(e *Env) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to show (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to show (default: the current branch)")
 	return cmd
 }
 

@@ -233,8 +233,10 @@ func newGitHubCommand(env *Env) *cobra.Command {
 		Use:   "github",
 		Short: "Run Antifailure on this repository's pull requests",
 		Long: strings.TrimSpace(`
-Pull request checks run in your own GitHub Actions, so the masked data stays on
-your runner. They need one workflow file, and 'af github init' writes it.`),
+Pull request checks run in your own GitHub Actions, so the data with personal
+details replaced stays on your runner. They need one Actions file, and
+'af github init' writes it.
+`),
 	}
 	cmd.AddCommand(newGitHubInitCommand(env))
 	return cmd
@@ -244,24 +246,25 @@ func newGitHubInitCommand(env *Env) *cobra.Command {
 	var force bool
 	cmd := &cobra.Command{
 		Use:   "init",
-		Short: "Write the GitHub Actions workflow that checks every pull request",
+		Short: "Write the GitHub Actions file that checks every pull request",
 		Long: strings.TrimSpace(`
 Writes .github/workflows/antifailure.yml. You need an antifailure.yaml first.
 'af init' writes the same file when the repository has a github.com remote.
 
-You can run it twice. It leaves a workflow file you edited alone unless you add
+You can run it twice. It leaves an Actions file you edited alone unless you add
 --force. If antifailure.yaml has no github block, it adds one with three
 settings: the mode, whether to leave a comment, and the policy for forks.
 
-It then prints the names of the secrets and the variable the check can use.
-Every secret is optional, and values are never printed.`),
+It then prints the names of the secrets and the variable the check can use. Every
+secret is optional, and values are never printed.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runGitHubInit(cmd.Context(), env, force)
 		},
 	}
 	cmd.Flags().BoolVar(&force, "force", false,
-		"Replace a workflow file that differs from the template")
+		"Replace an Actions file that differs from the template")
 	return cmd
 }
 

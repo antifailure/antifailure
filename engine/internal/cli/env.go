@@ -45,11 +45,12 @@ type EnvJSON struct {
 func newEnvCommand(e *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "env",
-		Short: "List and clean up the environments on this machine",
+		Short: "List and clean up the app copies on this machine",
 		Long: strings.TrimSpace(`
-An environment is a temporary copy of your app. These commands work on every
-environment on this machine, whichever project created it. They read the
-containers that exist now, so the list is always current.`),
+An app copy is a temporary copy of your app. These commands work on every app
+copy on this machine, whichever project created it. They read the containers
+that exist now, so the list is always current.
+`),
 	}
 	cmd.AddCommand(newEnvListCommand(e))
 	cmd.AddCommand(newEnvPruneCommand(e))
@@ -66,14 +67,15 @@ func newEnvPullCommand(e *Env) *cobra.Command {
 	var baseURL string
 	cmd := &cobra.Command{
 		Use:   "pull <environment>",
-		Short: "Show what the control plane has recorded about an environment",
+		Short: "Show what the control plane has recorded about an app copy",
 		Long: strings.TrimSpace(`
-Prints an environment's branch, state, preview URL and masked copy version, as
-recorded by the control plane. The control plane is the hosted or self-hosted
+Prints an app copy's branch, state, preview URL and safe database copy version,
+as recorded by the control plane. The control plane is the hosted or self-hosted
 server behind the Antifailure console.
 
-It changes nothing on this machine. You need to be signed in: run 'af login',
-or set AF_CONTROL_PLANE_TOKEN to an engine token on a build machine.`),
+It changes nothing on this machine. You need to be signed in: run 'af login', or
+set AF_CONTROL_PLANE_TOKEN to an engine token on a build machine.
+`),
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := controlPlaneClient(e, baseURL)
@@ -270,7 +272,7 @@ func groupEnvironments(items []provider.Resource) []environment {
 func newEnvListCommand(e *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
-		Short: "List the environments on this machine",
+		Short: "List the app copies on this machine",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			envs, err := listEnvironments(cmd.Context(), e)
@@ -403,19 +405,20 @@ func newEnvPruneCommand(e *Env) *cobra.Command {
 	var dryRun, yes, orphaned bool
 	cmd := &cobra.Command{
 		Use:   "prune",
-		Short: "Remove environments older than a cutoff. Lists them unless you add --yes",
+		Short: "Remove app copies older than a cutoff. Lists them unless you add --yes",
 		Long: strings.TrimSpace(`
-Lists the environments on this machine that are older than a day. Without --yes
-it removes nothing. Add --yes to remove what it listed. Use --older-than to
-change the cutoff.
+Lists the app copies on this machine that are older than a day. Without --yes it
+removes nothing. Add --yes to remove what it listed. Use --older-than to change
+the cutoff.
 
 This covers every project on the machine, not only the current one. To remove
-only environments past their own lifetime, use 'af env reap'.
+only app copies past their own lifetime, use 'af env reap'.
 
-Use --orphaned to find what a killed run left behind: environments with
-networks and nothing running. Docker has about thirty address ranges for
-networks, and no environment can start when they run out. With --orphaned the
-cutoff is one hour. Networks that Antifailure did not label are never touched.`),
+Use --orphaned to find what a killed run left behind: app copies with networks
+and nothing running. Docker has about thirty address ranges for networks, and no
+app copy can start when they run out. With --orphaned the cutoff is one hour.
+Networks that Antifailure did not label are never touched.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			rt, err := inventoryRuntime(cmd.Context(), e)
@@ -429,9 +432,9 @@ cutoff is one hour. Networks that Antifailure did not label are never touched.`)
 		},
 	}
 	cmd.Flags().BoolVar(&orphaned, "orphaned", false,
-		"Only environments that have networks and nothing attached or running")
+		"Only app copies that have networks and nothing attached or running")
 	cmd.Flags().DurationVar(&olderThan, "older-than", pruneCutoff,
-		"Only environments older than this")
+		"Only app copies older than this")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false,
 		"List what would be removed and stop. This is the default")
 	cmd.Flags().BoolVar(&yes, "yes", false,
