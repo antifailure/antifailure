@@ -6,7 +6,7 @@ import { chromium, type Browser } from 'playwright';
 import { startDefectApp, DEFECTS, type DefectApp } from './fixtures/uidefects/server.ts';
 import { limitCalls } from '../src/ui/limit.ts';
 import { Watch } from '../src/ui/watch.ts';
-import { repeated, sweep } from '../src/ui/sweep.ts';
+import { repeated, sentTwice, sweep, trackPosts } from '../src/ui/sweep.ts';
 import { rate, wilson } from '../src/ui/stats.ts';
 import { steady } from './fixtures/steady.ts';
 
@@ -65,6 +65,30 @@ test('what counts as sending it twice', () => {
   assert.equal(repeated([p, { ...later, began: 101 }]), undefined, 'the first had been answered, so this is a second order');
   assert.equal(repeated([p, { ...later, body: '2' }]), undefined);
   assert.equal(repeated([{ ...p, key: 'k' }, { ...later, key: 'k' }]), undefined);
+});
+// The page has its answer, takes the next press for a new one, and only then does the answer
+// end. The end was taken for the answer. The server holds the order here, so that a machine
+// of any speed sees the same: the first answer ends, or begins, when the second request came.
+test('a request sent after the answer is a new one, and one sent before it is not', { timeout: 60_000 }, async () => {
+  for (const [waits, want, why] of [[true, undefined, 'the page had its answer before it sent again'], [false, 2, 'the page sent again without an answer']] as const) {
+    let second = () => {}; let saves = 0; const came = new Promise<void>((ok) => { second = ok; });
+    const shop = createServer((q, r) => { void (async () => {
+      if (q.url !== '/api/save') { r.writeHead(200, { 'content-type': 'text/html' }); r.end(`<!doctype html><title>x</title><link rel="icon" href="data:,"><button>Save</button>`); return; }
+      if (++saves === 2) second();
+      const first = saves === 1; if (first && !waits) await came;
+      r.writeHead(200, { 'content-type': 'text/plain' }); r.write('o'); if (first) await came; r.end('k');
+    })(); });
+    await new Promise<void>((ok) => shop.listen(0, '127.0.0.1', ok));
+    const p = await open();
+    try {
+      await p.pw.goto(`http://127.0.0.1:${(shop.address() as { port: number }).port}/`);
+      const posts = await trackPosts(p.pw);
+      await p.pw.evaluate(async (waits) => { const save = () => fetch('/api/save', { method: 'POST', body: 'x' }); const one = save(); if (waits) await one; await Promise.all([one, save()].map(async (r) => (await r).text())); }, waits);
+      while (posts.sent.some((s) => s.ended === undefined)) await p.pw.waitForTimeout(20);
+      assert.equal(repeated(posts.sent)?.times, 2, 'the control: by the times we heard of them they overlap');
+      assert.equal((await sentTwice(posts, 'button'))?.times, want, why);
+    } finally { await p.close(); shop.closeAllConnections(); shop.close(); }
+  }
 });
 test('rates carry their doubt', () => {
   const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 0.001, `${a} is not ${b}`);

@@ -22,7 +22,7 @@ func TestInit_AFDET004ErrorIncludesOptions(t *testing.T) {
 		"apps/a/package.json":  `{"name":"a","dependencies":{"next":"16"}}`,
 		"apps/b/package.json":  `{"name":"b","dependencies":{"next":"16"}}`,
 	})
-	got := runCLI(t, dir, nil, "init", "--non-interactive")
+	got := runCLI(t, dir, nil, "init", "--non-interactive", "--answer", "migration."+filepath.Base(dir)+".service=")
 	require.NotZero(t, got.code)
 	require.Contains(t, got.stderr, "AF-DET-004")
 	require.Contains(t, strings.Join(strings.Fields(got.stderr), " "), "one of: a, b, manual:configure")

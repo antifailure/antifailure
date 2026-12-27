@@ -101,6 +101,9 @@ func (r *setupRun) summaryAssumed(m *schema.Manifest, s *setupSummary) {
 }
 
 func (r *setupRun) summaryNotCovered(m *schema.Manifest, s *setupSummary) {
+	if r.upInfo != nil {
+		s.NotCovered = append(s.NotCovered, r.upInfo.Untested...)
+	}
 	if r.initOut != nil {
 		var unset []string
 		for _, d := range r.initOut.Report.Env {

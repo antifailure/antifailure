@@ -10,6 +10,7 @@ package provider
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"strings"
 	"time"
@@ -388,7 +389,13 @@ type Config struct {
 // database, seeds it and masks it, so consecutive ones are milliseconds apart
 // at the very least, and two of THOSE not colliding is the guarantee this
 // needs.
+//
+// A copy made by a seed command has a label in place of a hash. A database
+// server and the MCP server both refuse some of its characters in a name.
 func NewGoldenVersionID(at time.Time, hash string) string {
+	if strings.Trim(hash, "0123456789abcdef") != "" {
+		hash = fmt.Sprintf("%x", sha256.Sum256([]byte(hash)))
+	}
 	if len(hash) > 8 {
 		hash = hash[:8]
 	}

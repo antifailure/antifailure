@@ -620,6 +620,134 @@ The limits are part of the feature:
   no ` + "`" + `member` + "`" + `; the others get the persona every
   workflow without one gets.
 `,
+	"concepts/crashes.md": `---
+title: Crashes
+description: A service that dies or logs a crash while your change is tested is a finding, even when every page still answered.
+sidebar:
+  order: 24
+---
+
+A background worker can die while every page still works. An API can log a crash
+and answer 200. ` + "`" + `af ci` + "`" + ` and ` + "`" + `af test` + "`" + ` look for both, and you have nothing to turn
+on.
+
+It follows every service in the environment while your workflows and checks run,
+while load runs and while the security checks run.
+
+## What it finds
+
+| Rule | What happened |
+| --- | --- |
+| ` + "`" + `service.crashed` + "`" + ` | A service ended with an exit code other than 0. On Kubernetes, where it is started again, the report says how many times. |
+| ` + "`" + `service.out_of_memory` + "`" + ` | A service was ended because it used more memory than it may. |
+| ` + "`" + `service.stopped` + "`" + ` | A web service or a worker ended with exit code 0, and it was meant to keep running. Or something outside killed it, with exit code 137 or 143, and it did not come back. |
+| ` + "`" + `service.logged_crash` + "`" + ` | A service kept running and logged a crash: a Go or Rust panic, an unhandled exception in Node, Python, Java, .NET, PHP or Ruby, or a line at the level fatal. |
+| ` + "`" + `service.not_checked` + "`" + ` | Nobody could look: a log could not be read or was too big, or a copy of a service was gone before anybody saw how it ended. |
+
+On your own computer each finding shows the line that says why, and the last lines
+the service wrote. In CI, and in the pull request comment and both report files
+everywhere, it leaves these lines out, and the error of a runtime that could not
+be asked. A row of your database can stand in them. Check out the commit and run
+` + "`" + `af ci` + "`" + ` to see them.
+
+Secrets are removed first, also when a colour code or a line break divides them.
+From a private key no line is kept. When the value of a name in your manifest
+could not be read, no line of any service is shown, and the finding names it.
+
+Everything else in these lines is shown as the service wrote it. That can be:
+
+- a value that is neither in your manifest nor recognised by its form
+- a declared value of fewer than 4 characters, or one that is an ordinary word
+  such as ` + "`" + `admin` + "`" + `
+- a declared value of fewer than 12 characters inside a longer word
+- a value marked ` + "`" + `required: false` + "`" + ` that was there when the environment started
+  and was gone, without an error, when the report was written
+- an email address, or what stands in a row of the database
+
+An agent that asks with ` + "`" + `check_change` + "`" + ` gets the rule and the name of the service,
+and none of these lines. A crash that happens many times is one finding with a
+count.
+
+## What fails the check
+
+A crash that your change brings fails the check. When the environment of the
+base branch crashes in the same way, the report says it was already there and
+the finding is a warning. The same way means the same service, the same exit
+code and the same message. A service that already crashed and now crashes for
+another reason fails the check. The history of your checks on the control plane
+gives such a new crash a row of its own, apart from the old one. It keeps the
+service and not the message, so it says "cannot tell" about where else the new
+crash was seen.
+
+The base branch is not always measured. A change that touches no code has no
+second environment, for example. A crash then fails the check, and the report
+says that nothing was compared. When the last run of the base branch had a crash
+of that service, the report says so, and says that nobody compared the reasons.
+
+A worker that ended with exit code 0 may be meant to finish. It is only a note
+when it ended on the base branch too, however it ended there, when the base
+branch does not have it, or when there was nothing to compare it with. It fails
+the check when the base branch keeps it running.
+
+When a workflow did not finish on the base branch, the base never reached what
+came after. A new crash is then a warning, and the report opens with "Could not
+tell if this is ready to merge".
+
+The base environment is explored and probed for access like yours, and runs your
+workflows. It gets nothing else. A service that ends during your ` + "`" + `checks` + "`" + `, the
+load or the security checks is a warning, because the base was never driven
+through that part.
+The same goes for the workflows when load runs beside them. Nobody can say then
+whether your change is the reason, so the report opens with "Could not tell if
+this is ready to merge". The exit code is 0 in that case, unless
+something else fails the check. A crash that is only logged in such a part is a
+warning and nothing more.
+
+` + "`" + `policy.service_crash: warn` + "`" + ` reports without failing, and ` + "`" + `ignore` + "`" + ` turns it off.
+What nobody could look at follows ` + "`" + `policy.unevaluated` + "`" + `, which also fails by
+default. With ` + "`" + `ignore` + "`" + ` the report still names it, in the folded part.
+
+A service that wrote more than 256 MB between two looks was read in part. So was
+one whose log could not be read to its end in the minute that all services share
+at each look. That is a warning at most, and the report says that nobody could
+tell. A crash in the part that was read still counts.
+
+## What it does not count
+
+- A cron service that ends with exit code 0.
+- Exit codes 137 and 143 when the service is running again. They mean that
+  something outside stopped it. Running out of memory is always counted.
+- The word error in ordinary text, or an exception that the application caught
+  and logged. A Python traceback by itself is not counted for this reason.
+
+## What it does not see
+
+These can still pass:
+
+- A new crash behind a workflow for a new feature. That workflow fails on the base
+  branch, which does not have the feature, so the crash is only a warning.
+- A crash that is only logged while load or the security checks run. It is a
+  warning.
+- Nothing watches the services after the security checks. The interface
+  inspection and the declared faults come next, and they stop services on
+  purpose. A crash after that is not seen.
+- A crash in a log format it does not know.
+- A child process that died and was replaced while the service itself kept
+  running, unless the service logged it as a crash.
+- Lines written before the environment was ready.
+- On Kubernetes, restarts before the environment was ready, and the logs of any
+  run but the last two. A service that ended again too soon is reported without
+  its last lines, and compared with the base branch by its exit code.
+- ` + "`" + `af test` + "`" + ` with ` + "`" + `--only` + "`" + ` does not do this, because it runs only what you named.
+
+When a log could not be read, the report says which one. Nobody having looked is
+never shown as nothing having crashed.
+
+## See also
+
+- [Background workers](/docs/guides/background-workers)
+- [Fault injection](/docs/guides/chaos), for services stopped on purpose
+`,
 	"concepts/detection.md": `---
 title: Detection
 description: How af init reads a repository, and what it does when it is not sure.
@@ -628,8 +756,12 @@ sidebar:
 ---
 
 ` + "`" + `af init` + "`" + ` reads what is already in the repository and writes a manifest from it.
-Every value it writes came from a file: a package manifest, a Dockerfile, a
-compose file, a dependency list.
+It reads the names of environment variables in Compose. It does not copy their values into the manifest.
+For secrets that only the application checks, it can generate a random value in
+` + "`" + `.antifailure/generated.env` + "`" + `. Keep that file private.
+If one local authentication module reads the application's own username,
+password and signing key, the draft can generate those missing values too.
+The Variables table names them.
 
 ` + "`" + "`" + "`" + `sh
 af init
@@ -650,8 +782,21 @@ describes itself, in the files you use to run it.
 | ` + "`" + `*.tf` + "`" + ` files | The Terraform root modules, which become [` + "`" + `infrastructure.stacks` + "`" + `](/docs/reference/manifest#infrastructure) |
 | Test scripts, ` + "`" + `go.mod` + "`" + ` with tests, pytest configuration, ` + "`" + `Cargo.toml` + "`" + ` | [Checks](/docs/guides/cli-or-library). Beside a web service, Node and Python tests run in a container, and the rest are listed and not drafted |
 
+A Node workspace member with a start script can be a service without a
+framework. The workspace can be inside another folder. A library without
+a start script or a server dependency stays out of the service list.
+
+For a web service, detection follows package scripts in GitHub Actions.
+If a check needs earlier scripts, the summary names those steps and
+leaves the check out. Run the full job to include its setup. Missing CI
+information alone does not exclude a check.
+
+If detection finds only checks, the file holds those checks and init says that
+it found no app to start.
+
 The dependency list is the one that surprises people. A ` + "`" + `stripe` + "`" + ` dependency
-produces an egress rule for ` + "`" + `api.stripe.com` + "`" + ` in sandbox mode, a ` + "`" + `resend` + "`" + `
+can produce a sandbox rule for ` + "`" + `api.stripe.com` + "`" + `. Without a test key, the draft
+blocks calls and reports the integration as untested. A ` + "`" + `resend` + "`" + `
 dependency produces one for ` + "`" + `api.resend.com` + "`" + ` in capture mode, and a ` + "`" + `sentry` + "`" + `
 dependency produces a block with a sentence saying why.
 
@@ -720,30 +865,17 @@ Not added, in a folder for examples, docs or tests: examples/shop, docs.
 
 A Go program becomes a service when its own code, or a package of the repository
 it imports, starts a server. Command line tools do not, so they are named here
-and left out. A program with its own Dockerfile, compose entry or Procfile line is
-always kept. Programs in folders named ` + "`" + `examples` + "`" + `, ` + "`" + `docs` + "`" + ` or ` + "`" + `tests` + "`" + ` are left out
-when the repository has an application outside them. If one of them is part of
-your application, add it under ` + "`" + `services` + "`" + `.
-
-Every question has a default, so a run with nobody at the terminal still
-finishes. A port with no evidence defaults per language: 3000 for node and
-ruby, 8000 for python, 8080 for go. A start command with no evidence defaults
-to the conventional one where the language has one, such as ` + "`" + `npm start` + "`" + ` or
-` + "`" + `go run .` + "`" + `, and a service where nothing can be guessed is dropped from the
-draft with a note rather than failing the command. When standard input is not
-a terminal, ` + "`" + `af init` + "`" + ` behaves as ` + "`" + `--non-interactive` + "`" + ` does: it takes every
-default and lists each one under **Assumed**, which is also what ` + "`" + `af ci` + "`" + ` does
-when it drafts a manifest for a repository that has none.
+and left out. A service directory excluded by the root ` + "`" + `.dockerignore` + "`" + ` is listed
+under **Not added** unless the service has its own build context or uses a
+published image. Programs in folders named ` + "`" + `examples` + "`" + `, ` + "`" + `docs` + "`" + ` or ` + "`" + `tests` + "`" + ` are
+left out when the repository has an application outside them.
 
 ## When it cannot decide
 
-` + "`" + "`" + "`" + `
-AF-DET-001 More than one service could be the web service: web, api, frontend.
-` + "`" + "`" + "`" + `
-
-Rather than picking one, it says which candidates it found. Editing the
-manifest once is faster than discovering next week that previews have been
-building the wrong thing.
+` + "`" + `af init` + "`" + ` asks at most three questions. With no terminal or after the third
+question it uses the remaining defaults. If a required answer has no default,
+it stops and names the question. Check whether a service also runs migrations
+on startup before running a separate migration command.
 
 ## Re-running it
 
@@ -1900,6 +2032,14 @@ folder has no template or component either. When it has one, the service is open
 answer that is data says that it has no pages. The first web service is never left out for
 this. A persona signs in to another service than the first only when its ` + "`" + `sign_in_path` + "`" + `
 is a page there. Each service opened has the full ` + "`" + `ui.duration` + "`" + `.
+
+**It leaves an application without pages alone.** When the start page is missing, it
+goes to the addresses your workflows start from, and then to a page found in your code.
+If none of them is a page and the addresses answer with data, there is no interface to
+inspect. A missing start page is a defect when a workflow starts there,
+or when your Next.js code has a page there or had one before the change. In another
+framework the report warns when the change takes away a route for ` + "`" + `/` + "`" + `, or deletes, moves
+or edits a template. A home page lost in another way, such as a setting, is not seen.
 
 **It maps every flow.** A state is a place somebody can stand: a page, an open
 dialog, a chosen tab, the third step of a form. Every control in every state is
@@ -4497,6 +4637,9 @@ These are the defaults.
   such as a database that did not answer or a lockfile that is broken. An entry
   that says two different things is here too, such as an address of another
   package than its name says. The check also looks up the names it can read.
+  So is an advisory whose versions cannot be read, when your change brings in the
+  package it is about. When you had that version before, the report only names the
+  advisory, and your change can still be ready.
 
 ## Packages it cannot answer for
 
@@ -9376,6 +9519,29 @@ web   node   package.json and pnpm-lock.yaml put this on Node 22 with pnpm.
 
 ` + "`" + `af up --only web` + "`" + ` builds and starts one service and everything it depends on. Name several
 with commas, or repeat the flag. ` + "`" + `af up --rebuild` + "`" + ` builds every image again.
+
+## Applications without a Dockerfile
+
+For Node, Antifailure reads the package scripts and lockfile. For Python it
+looks for the project dependencies and web server. For Go it compiles the
+main package. For Ruby it uses the ` + "`" + `Gemfile` + "`" + ` and the application command.
+
+A PHP checkout with an ` + "`" + `index.php` + "`" + ` file at the root, a ` + "`" + `composer.json` + "`" + ` file and
+the installed dependencies in ` + "`" + `vendor/autoload.php` + "`" + ` runs under Apache on
+port 80. The image uses PHP 8.3. An application that needs extensions or
+a separate document root needs its own Dockerfile.
+
+## Release builds
+
+If Compose refers to an image the repository publishes, ` + "`" + `af init` + "`" + ` can use
+the Dockerfile and target that the publishing workflow names. Check the
+file and stage in the summary. Without a publishing target the build
+uses the final stage. Antifailure does not insert a frontend build into a
+production Dockerfile. When a Makefile passes a numeric Go version
+from ` + "`" + `GO_VERSION` + "`" + ` to the build, the draft can include that argument.
+
+If a Compose command carries a password or a key, the draft leaves the whole
+command out and says so. Add it back with the value in a variable.
 
 ## Published images
 
@@ -18476,6 +18642,7 @@ Postgres refuses to copy a template while a session is connected to it.
 Your services, migrations and checks open a copy with a login made for that copy. It owns
 the tables, functions and types in it. It cannot open another copy or a golden, and it cannot
 create or drop a database. The login in ` + "`" + `PGURL_ADMIN_URL` + "`" + ` stays with ` + "`" + `af` + "`" + `.
+The copy starts without groups that have rights in your other databases on the server.
 
 | Permission missing from the admin login | Result |
 | --- | --- |
@@ -27390,6 +27557,7 @@ refused at the line rather than treated as the weakest one.
 | ` + "`" + `chaos_failure` + "`" + ` | ` + "`" + `fail` + "`" + ` | A fault's recovery was wrong: a commit the client was told was committed is gone, a row is present that no client wrote, a replay stopped short, a heap and an index disagree, or one of this project's own ` + "`" + `invariants` + "`" + ` held before the fault and does not hold after the recovery. |
 | ` + "`" + `chaos_unverified` + "`" + ` | ` + "`" + `warn` + "`" + ` | A fault run could not establish what it set out to: nothing crashed, no replay is recorded, the control file would not parse, ` + "`" + `amcheck` + "`" + ` is absent, an invariant could not be asked, or an invariant was already violated before the fault so nothing after it is attributable to the fault. A separate key because a check that found a problem and a check that could not look are different facts. |
 | ` + "`" + `ui` + "`" + ` | ` + "`" + `fail` + "`" + ` | A defect in the interface on a page the change reaches. One on a page it does not reach is a warning at most, and so is anything smaller than a defect. |
+| ` + "`" + `service_crash` + "`" + ` | ` + "`" + `fail` + "`" + ` | A service ended by itself, ran out of memory or logged a crash while the environment was in use. One the base branch has as well is a warning at most. See [Crashes](/docs/concepts/crashes). |
 
 See [verdicts](/docs/concepts/verdicts) for what each level does to the run
 and to the exit code.
@@ -29405,6 +29573,7 @@ What each class of finding does to the pull request check. A finding at 'fail' f
 | ` + "`" + `review` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A finding from the static code reviewer, the model-backed lane that reads the change's added lines and reports the correctness defects a diff introduces: an off-by-one, a nil dereference, an unhandled error, a boundary the new code does not hold, a new code path with no caller. It defaults to warn rather than fail because the reviewer is an LLM reading a diff and its findings are probabilistic, so it advises without blocking a merge on a model's say-so. Raise it to fail once the project trusts it, or set it to ignore to drop the findings. The reviewer runs only when the change touched code and only when a model key is configured; with no key it is skipped and the run says so. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `rolling_compatibility` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | The previous release breaks on the migrated database. During a deploy both versions use that database. A workflow counts only when it passes without the migrations. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `security` + "`" + ` | object | no | What each dynamic security check finding does to the pull request check, keyed by the finding's rule such as security.authz.idor or security.headers.cookie_not_secure. A finding at fail stops the merge, one at warn is reported and the check still passes, and one at ignore is dropped. The keys are open on purpose: the legal ones are the keys the security check families declare, which the engine knows and this document does not, so a key set here that no family reads is carried until the family that reads it lands. Only the level is constrained, the same three values every other policy key takes. |
+| ` + "`" + `service_crash` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A service that ended by itself, ran out of memory or logged a crash while the environment was in use. A crash the base branch has as well is a warning at most. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `ui` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A defect in the interface that the change can reach. A defect on a page the change does not reach is a warning at most, and so is anything smaller than a defect. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `unevaluated` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | An invariant that could not be evaluated, or a check that could not run, counts against the change at this level, which defaults to fail; warn records it and exits zero, and ignore drops it. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `workflows_unverified` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A run in which no workflow reached a verdict about the application, because every one was blocked or unverified or because none was declared. Distinct from a single blocked workflow, which is never counted against the application: one gap in the tooling is not evidence, and a run where every workflow was a gap has tested nothing at all, so reporting it as a pass says the application was checked when it was not. Set it to warn if the project has no workflows yet and you would rather record that choice than be told about it. Defaults to ` + "`" + `fail` + "`" + `. |
@@ -30310,6 +30479,8 @@ five rows locally. It leaves the rows, descriptions, column names and database m
 out of both report files, the job summary and the result a coding agent
 receives. A query that could not run still carries a message from the
 engine, so the control plane can tell it apart from a broken rule.
+For a service that [crashed](/docs/concepts/crashes), the report gives the rule, the
+service, the exit code and a count. It leaves out the lines that the service wrote.
 The [CI markers](/docs/guides/invariants#what-ci-prints) also turn on these limits for job logs.
 
 To see the rows, check out the commit and run ` + "`" + `af ci` + "`" + ` locally. To save

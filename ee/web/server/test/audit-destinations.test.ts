@@ -295,10 +295,13 @@ describe(
         }
       }
 
-      const state = await json(await call(a.viewer, 'GET'))
-      const delivery = state.delivery as { lastDeliveredAt: string | null; lastError: string | null }
-      assert.ok(delivery.lastDeliveredAt, 'a member cannot see that the stream delivered')
-      assert.equal(delivery.lastError, null)
+      // The collector has the entry a moment before the delivery is written down.
+      let delivery: { lastDeliveredAt: string | null; lastError: string | null } | undefined
+      await until('the delivery to be visible to a member', async () => {
+        delivery = (await json(await call(a.viewer, 'GET'))).delivery as typeof delivery
+        return Boolean(delivery?.lastDeliveredAt)
+      })
+      assert.equal(delivery?.lastError, null)
     })
 
     it('a viewer, a request with no CSRF header and an unentitled organization are refused, and nothing is stored', async () => {

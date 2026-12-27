@@ -112,7 +112,7 @@ async function walkAs(o: PopulationRun, user: UserProfile) {
   const took = (r: Reading) => { found.push(...r.observations); for (const m of r.missing) missing.add(m); };
   try {
     let open = 0; let calls = 0;
-    const posts = trackPosts(pw);
+    const posts = await trackPosts(pw);
     const cdp = user.cpu > 1 ? await pw.context().newCDPSession(pw).catch(() => undefined) : undefined;
     await cdp?.send('Emulation.setCPUThrottlingRate', { rate: user.cpu }).catch(() => undefined);
     await pw.route('**/*', whileItLasts(async (route) => {

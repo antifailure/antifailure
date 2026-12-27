@@ -2,6 +2,7 @@ package env
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"reflect"
 	"regexp"
@@ -50,6 +51,7 @@ func (o *Orchestrator) learnSecrets(ctx context.Context, people []personaDoc) {
 		for _, name := range declaredSecretNames(o.opts.Manifest) {
 			value, _, found, err := chain.Lookup(ctx, name)
 			if err != nil {
+				o.unreadSecrets = append(o.unreadSecrets, name)
 				o.sayUnhidden(name, "could not be read")
 				continue
 			}
@@ -185,6 +187,22 @@ func (o *Orchestrator) shortSecrets() []string {
 	o.learning.Lock()
 	defer o.learning.Unlock()
 	return slices.Clone(o.short)
+}
+
+// withheld says why nothing a service wrote may be quoted, or nothing when it may.
+// A value that could not be read here can still be one the service has.
+func (o *Orchestrator) withheld() string {
+	o.learning.Lock()
+	defer o.learning.Unlock()
+	const most = 3
+	names := strings.Join(o.unreadSecrets[:min(most, len(o.unreadSecrets))], ", ")
+	switch more := len(o.unreadSecrets) - most; {
+	case names == "":
+		return ""
+	case more > 0:
+		names += fmt.Sprintf(" and %d more", more)
+	}
+	return "no value could be read for " + names + ", so none could be hidden"
 }
 
 // hide is the redactor, and the short values it refuses.

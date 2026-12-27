@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
-import { chromium } from 'playwright';
+import { chromium, type Page, type Request } from 'playwright';
 import { fail } from '../src/ui/conditions.ts';
 import { inspectUI } from '../src/ui/inspect.ts';
 import { Kept, keepsFor } from '../src/ui/kept.ts';
@@ -134,4 +134,70 @@ test('a kept file is the same bytes, in its own encoding and with the mark at it
     }
     assert.deepEqual(asked.sort(), ['/marked.js', '/marked.js', '/old.js', '/old.js'], 'the control: the later window was given both');
   } finally { await browser.close(); app.close(); }
+});
+
+test('data for everybody is given again until somebody changes something', { timeout: 60_000 }, async () => {
+  let word = 'old'; const asked: string[] = [];
+  const app = createServer((q, r) => {
+    const at = q.url ?? '';
+    if (q.method === 'POST') { word = 'new'; r.writeHead(204); r.end(); return; }
+    if (at.startsWith('/data')) { asked.push(at); r.writeHead(200, { 'content-type': 'text/plain', 'cache-control': at === '/data-mine' ? 'private, max-age=300' : 'public, max-age=300' }); r.end(word); return; }
+    r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!doctype html><title>none</title>');
+  });
+  await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok)); const at = `http://127.0.0.1:${(app.address() as { port: number }).port}`;
+  const browser = await chromium.launch(); const kept = new Kept();
+  const window = async <T>(act: (pw: Page) => Promise<T>): Promise<T> => {
+    const c = await browser.newContext(); const pw = await c.newPage(); const all: Promise<void>[] = [];
+    await c.route('**/*', async (route) => { if (!await kept.give(route)) await route.fallback(); });
+    pw.on('request', (r) => { if (r.method() === 'POST') kept.changed(); });
+    pw.on('requestfinished', (r) => { if (r.method() === 'POST') kept.changed(); all.push(kept.take(r)); });
+    await pw.goto(at); const got = await act(pw); await pw.waitForTimeout(100); await Promise.all(all); await c.close(); return got;
+  };
+  const read = (path: string, init: RequestInit = {}) => (pw: Page) => pw.evaluate(async ([p, i]) => (await fetch(p, i)).text(), [path, init] as const);
+  const times = (path: string) => asked.filter((x) => x === path).length;
+  try {
+    assert.equal(await window(read('/data')), 'old'); assert.equal(times('/data'), 2, 'once by the window and once to keep it');
+    assert.equal(await window(read('/data')), 'old'); assert.equal(times('/data'), 2, 'given again');
+    await window(async (pw) => { await read('/data')(pw); assert.equal(times('/data'), 2); await read('/data')(pw); }); assert.equal(times('/data'), 3, 'a page that asks once more has the answer of the application');
+    await window(read('/data', { headers: { authorization: 'Bearer test' } })); assert.equal(times('/data'), 4, 'and so has one that asks as somebody');
+    await window(read('/data-mine')); await window(read('/data-mine')); assert.equal(times('/data-mine'), 2, 'what is private is never kept');
+    await window((pw) => pw.evaluate(() => fetch('/save', { method: 'POST' }).then(() => undefined)));
+    assert.equal(await window(read('/data')), 'new', 'a change is seen by the next window');
+  } finally { await browser.close(); app.close(); }
+});
+
+test('an answer that was on its way while something changed is not kept', async () => {
+  let answer: () => void = () => undefined; const kept = new Kept(); const headers = h({ 'cache-control': 'public, max-age=300' });
+  const got = { status: () => 200, headersArray: () => headers, body: () => new Promise<Buffer>((ok) => { answer = () => { ok(Buffer.from('old')); }; }) };
+  const request = (type: string) => ({
+    method: () => 'GET', url: () => `/${type}`, resourceType: () => type, headers: () => ({}), response: async () => ({ status: () => 200, headersArray: async () => headers }),
+    frame: () => ({ page: () => ({ context: () => ({ request: { get: async () => got } }) }) }),
+  }) as unknown as Request;
+  for (const [type, change, stays] of [['fetch', true, false], ['fetch', false, true], ['script', true, true]] as const) {
+    kept.changed(); const taken = kept.take(request(type)); await new Promise((r) => setTimeout(r, 5));
+    if (change) kept.changed();
+    answer(); await taken; assert.equal(kept.get(`/${type}`) !== undefined, stays, `${type}, ${change ? 'changed' : 'unchanged'}`);
+  }
+});
+
+test('a page whose data may be kept is still seen to fail when the database stops', { timeout: 180_000 }, async () => {
+  const seen = async (control: string) => {
+    let down = false; let whileDown = 0;
+    const app = createServer((q, r) => {
+      const at = q.url ?? '';
+      if (q.method === 'POST') { down = at === '/break'; r.end('ok'); return; }
+      if (at === '/data') { if (down) whileDown++; r.writeHead(down ? 500 : 200, { 'content-type': 'text/plain', 'cache-control': down ? 'no-store' : control }); r.end(down ? '' : '3'); return; }
+      r.writeHead(at === '/' ? 200 : 404, { 'content-type': 'text/html' });
+      // It says how many orders there are when it never heard, which is the lie.
+      r.end('<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"><title>Orders</title></head><body style="font:16px sans-serif"><h1>Orders</h1><p id="o">Loading</p><script>fetch("/data").then(async (r) => { o.textContent = r.ok ? "You have " + await r.text() + " orders on the way to you this week." : ""; })</script></body></html>');
+    });
+    await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok)); const url = `http://127.0.0.1:${(app.address() as { port: number }).port}`;
+    try {
+      const r = await inspectUI({ baseURL: url, artifacts: '/tmp', personas: [], doc: { seed: 's', users: 0, maxWalks: 0, maxMs: 80_000, outage: { url, token: 't' } } });
+      return { whileDown, down: r.findings.filter((f) => f.condition === 'database_down').map((f) => f.kind).sort(), unnoticed: r.missing.filter((m) => /No page noticed/.test(m)) };
+    } finally { app.closeAllConnections(); app.close(); }
+  };
+  const [fresh, kept] = await Promise.all([seen('no-store'), seen('public, max-age=300')]);
+  assert.ok(fresh.down.length > 0, `the control has to find it: ${JSON.stringify(fresh)}`);
+  assert.deepEqual(kept.down, fresh.down); assert.deepEqual(kept.unnoticed, []); assert.ok(kept.whileDown > 0);
 });

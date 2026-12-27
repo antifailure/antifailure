@@ -99,6 +99,7 @@ type goldenSummary struct {
 
 // upSummary is what an up reports.
 type upSummary struct {
+	Untested []string
 	EnvID    string
 	URL      string
 	Services int
@@ -157,6 +158,9 @@ func realSetupDeps(e *Env, branch string) setupDeps {
 		},
 		randomSecret: secrets.RandomSecret,
 		writeGenerated: func(root, name, value string) error {
+			if e.Redactor != nil {
+				e.Redactor.Register(value)
+			}
 			return secrets.WriteGenerated(root, name, value)
 		},
 		maskInit: func(ctx context.Context) (*maskingWritten, error) {
@@ -193,7 +197,7 @@ func realSetupDeps(e *Env, branch string) setupDeps {
 			return &goldenSummary{Version: res.Version, Rows: int(res.Rows), Tables: res.Tables, Duration: res.Duration}, nil
 		},
 		up: func(ctx context.Context) (*upSummary, error) {
-			o, err := orch()
+			o, m, err := orchestratorWithManifest(e, branch)
 			if err != nil {
 				return nil, err
 			}
@@ -201,7 +205,7 @@ func realSetupDeps(e *Env, branch string) setupDeps {
 			if err != nil {
 				return nil, err
 			}
-			return &upSummary{EnvID: res.EnvID, URL: res.URL, Services: len(res.Services), Personas: res.Personas}, nil
+			return &upSummary{Untested: untestedProviders(m), EnvID: res.EnvID, URL: res.URL, Services: len(res.Services), Personas: res.Personas}, nil
 		},
 		test: func(ctx context.Context) (*env.TestReport, error) {
 			o, err := orch()

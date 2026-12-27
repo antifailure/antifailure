@@ -1711,7 +1711,8 @@ func TestSchemaConstraintReport(t *testing.T) {
 // 1006 is 1001 plus checks.beside, a boolean, and the four of a check's image: its type, both lengths and the
 // pattern. The source base carries it, and prunes env and service, which cannot
 // stand beside it.
-const wantConstraints = 1006
+// 1008 is that plus policy.service_crash, a string with an enum.
+const wantConstraints = 1008
 
 // wantExceptions is how many constraints schemabounds.go deliberately does not
 // enforce. Every one is a published row that is wrong rather than a gap, and

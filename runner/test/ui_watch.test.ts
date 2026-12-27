@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { chromium, type Browser, type Page } from 'playwright';
 import { limitCalls } from '../src/ui/limit.ts';
-import { Watch } from '../src/ui/watch.ts';
+import { heldBack, Watch } from '../src/ui/watch.ts';
+import { sweep } from '../src/ui/sweep.ts';
 
 let browser: Browser; let server: Server; let base = '';
 const ASKS: Record<string, string> = {
@@ -74,6 +75,20 @@ test('a file this machine lost is not a finding, nor is what the page did withou
   assert.deepEqual(machine.still, { kinds: [], missing: [] }, 'said once, and the page is still without its file');
   assert.deepEqual(machine.next, { kinds: ['uncaught_error'], missing: [] }, 'the next load has its file and is judged');
   assert.deepEqual((await visit('connectionreset')).first.kinds, ['script_failed', 'server_error', 'uncaught_error']);
+});
+
+test('nor is what a page did without an answer that this machine lost, and without one the server cut off it is', { timeout: 60_000 }, async () => {
+  const visit = async (how: 'connectionreset' | 'internetdisconnected') => {
+    const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); const w = await Watch.attach(c, pw);
+    try {
+      await c.route('**/shop', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>x</title><link rel="icon" href="data:,"><p>Shop</p><script>fetch("/api/cart");fetch("/api/cart")</script>' }));
+      await c.route('**/api/cart', (r) => r.abort(how));
+      await pw.goto(`${base}/shop`); await pw.waitForTimeout(400); const r = await w.take();
+      return [r.observations.map((o) => o.kind).sort(), r.missing];
+    } finally { await c.close(); }
+  };
+  assert.deepEqual(await visit('internetdisconnected'), [[], ['The network of this machine changed while a page was loading, so what broke on that visit was not judged: /shop lost its request /api/cart.']]);
+  assert.deepEqual(await visit('connectionreset'), [['server_error', 'uncaught_error'], []]);
 });
 
 // A handler that dies takes its connection along. The page is told of no status, and nothing
@@ -204,4 +219,31 @@ test('an animation between two views that the browser left out is no error, and 
     assert.ok(thrown.length > 0, 'the control');
     assert.deepEqual(await see("void Promise.reject(new Error('Transition was refused by the bank'))"), [['uncaught_error', 'Transition was refused by the bank']]);
   } finally { await c.close(); }
+});
+
+test('only the load whose answer was held back goes unjudged for moving, and the next one in the same window is judged', async () => {
+  const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw);
+  const moves = { judged: new Set<string>(), held: new Set<string>() }; const w = await Watch.attach(c, pw, moves);
+  try {
+    await c.route('**/*', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>x</title><link rel="icon" href="data:,"><div id="a"></div><div style="height:500px;background:#ccc">Read me</div><script>setTimeout(()=>{a.style.height="400px"},200)</script>' }));
+    const seen = async (path: string, held: boolean) => { await pw.goto(base + path); if (held) await heldBack(pw, async () => undefined); await pw.waitForTimeout(700); return (await w.take()).observations.map((o) => o.kind); };
+    assert.deepEqual([await seen('/one', true), await seen('/two', false)], [[], ['layout_shift']]);
+    assert.deepEqual([[...moves.held], [...moves.judged]], [[`${base}/one`], [`${base}/two`]]);
+  } finally { await c.close(); }
+});
+
+// A press that waits for a file the page asked for earlier does nothing until that
+// file is there, and this inspection may be who keeps it waiting.
+test('a press is not called dead while the inspection holds the answer it waits for, and one that waits for nothing is', { timeout: 90_000 }, async () => {
+  const pressed = async (held: boolean, wired: boolean) => {
+    const open = async () => {
+      const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); const watch = await Watch.attach(c, pw);
+      await c.route('**/*', (r) => (r.request().url().endsWith('/data')
+        ? heldBack(pw, async () => { await new Promise((ok) => setTimeout(ok, held ? 15_000 : 0)); await r.fulfill({ body: 'x' }).catch(() => undefined); })
+        : r.fulfill({ contentType: 'text/html', body: `<!doctype html><title>x</title><link rel="icon" href="data:,"><button>Open</button><p></p><script>const d=fetch('/data');document.querySelector('button').onclick=()=>{${wired ? "d.then(()=>{document.querySelector('p').textContent='Opened'})" : ''}}</script>` })));
+      return { pw, watch, close: () => c.close() };
+    };
+    return (await sweep({ open, url: `${base}/press`, seed: 's' })).observations.map((o) => o.kind).filter((k) => k === 'dead_control');
+  };
+  assert.deepEqual(await Promise.all([pressed(true, true), pressed(true, false), pressed(false, true)]), [[], ['dead_control'], []]);
 });

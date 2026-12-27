@@ -138,22 +138,29 @@ func TestRecordRules(t *testing.T) {
 			if tc.name != "first" {
 				tc.setup = "CREATE TABLE ordinary(id int);INSERT INTO ordinary VALUES(1);" + tc.setup
 			}
-			exec("DROP SCHEMA public CASCADE;CREATE SCHEMA public;DROP SCHEMA IF EXISTS sales CASCADE;" + tc.setup)
-			if tc.name == "security" {
-				defer exec("RESET ROLE; DROP OWNED BY test_rows_limited; DROP ROLE test_rows_limited")
+			setup := func() {
+				exec("DROP SCHEMA public CASCADE;CREATE SCHEMA public;DROP SCHEMA IF EXISTS sales CASCADE;" + tc.setup)
 			}
+			clear := func() {
+				if tc.name == "security" {
+					exec("RESET ROLE; DROP OWNED BY test_rows_limited; DROP ROLE test_rows_limited")
+				}
+			}
+			setup()
+			defer func() { clear() }()
 			set := insights.Discover(fstest.MapFS{"migrations/001_run.sql": {Data: []byte(tc.sql)}})
 			r, err := insights.Rehearse(ctx, conn, watch, url, set, &insights.SQLApplier{}, 0)
 			// A crowded server can miss the one second a count may take.
-			for i := 0; i < 5 && tc.name == "first" && strings.Contains(r.RecordSummary(), "snapshot was unavailable"); i++ {
-				exec("DROP TABLE IF EXISTS t")
+			for i := 0; i < 5 && strings.Contains(r.RecordSummary(), "snapshot was unavailable"); i++ {
+				clear()
+				setup()
 				r, err = insights.Rehearse(ctx, conn, watch, url, set, &insights.SQLApplier{}, 0)
 			}
 			if err != nil || r.Failed {
 				t.Fatal("migration failed")
 			}
 			if !strings.Contains(r.RecordSummary(), tc.want) {
-				t.Error("wrong verdict")
+				t.Errorf("wrong verdict: %q", r.RecordSummary())
 			}
 			fs, m := migrationFindings(insights.Full{Rehearsal: &r}, defaultGate())
 			run := report.Run{Findings: fs, Migration: m, Workflows: []report.Workflow{{Name: "test", Verdict: report.VerdictPass}}}
@@ -187,7 +194,7 @@ func TestRecordRules(t *testing.T) {
 					t.Error("missing note or nonzero insights exit")
 				}
 				if len(fs) != 0 || !strings.Contains(run.Comment(), "Not checked: public.t") || run.Conclusion.Answer != "ready" || ciExit(run) != nil {
-					t.Error("uncounted table failed CI")
+					t.Errorf("uncounted table failed CI: %s %v %q", run.Conclusion.Answer, fs, r.RecordSummary())
 				}
 			case "loss":
 				if len(fs) == 0 || fs[0].Rule != "migration_record_loss" || run.Conclusion.Answer != "not_ready" {

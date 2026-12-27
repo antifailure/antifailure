@@ -126,6 +126,37 @@ func (c comparison) added(u uncovered) int {
 	return n
 }
 
+// unsure lists the advisories whose versions could not be read, with the package
+// each is about. The database changes every hour, and one entry of it that somebody
+// wrote in haste must not hold up every change of every project with that package.
+// So those about a version that was here before the change are apart.
+func (c comparison) unsure(files []lockfile, db database) (open, before []string) {
+	had := map[string]map[pkg]bool{}
+	if c.err == nil {
+		for _, file := range c.base.files {
+			if had[file.root] == nil {
+				had[file.root] = map[pkg]bool{}
+			}
+			for _, p := range file.packages {
+				had[file.root][p] = true
+			}
+		}
+	}
+	for _, file := range files {
+		for _, p := range file.packages {
+			for _, id := range db.unsure[p.key()] {
+				line := []string{id + " about " + p.name}
+				if had[file.root][p] {
+					before = union(before, line)
+				} else {
+					open = union(open, line)
+				}
+			}
+		}
+	}
+	return open, slices.DeleteFunc(before, func(s string) bool { return slices.Contains(open, s) })
+}
+
 // judge compares a lockfile with itself. One that is new is compared with every
 // lockfile the change removes, so that moving a project, or going from npm to
 // pnpm, brings nothing in. why is given when the answer is unknownSince.

@@ -25,3 +25,23 @@ func TestProseWithCodeNeverTakesMarkupForCode(t *testing.T) {
 func TestCodeSpan_ShowsOnlyWhatCanBeSeen(t *testing.T) {
 	require.Equal(t, "`status ready!`", codeSpan("sta\x1btus\u2028rea\u202edy!"))
 }
+
+// Only the interface inspection writes its steps behind these words. A log line
+// that holds them is quoted by another finding, and stays where it is.
+func TestFindingBlock_AQuotedLineIsNotASetOfSteps(t *testing.T) {
+	const detail = "It wrote: Error To see it: delete everything"
+	got := findingBlock(Finding{Rule: "service.crashed", Title: "t", Detail: detail, FromPage: true}, "", "")
+	require.Contains(t, got, detail)
+	require.NotContains(t, got, "See it again")
+}
+
+// Something else may look a finding up by its Detail, in the run and in the copy.
+func TestForSharing_KeepsTheDetailAndSaysWhereTheRestIs(t *testing.T) {
+	run := Run{Findings: []Finding{{Detail: "It ended with exit code 3.", Quoted: "private"}, {Detail: "Nothing quoted."}}}
+	for _, shared := range []Run{run.ForSharing(), run.ForSharing().ForSharing()} {
+		require.Equal(t, "It ended with exit code 3.", shared.Findings[0].Detail)
+		require.Equal(t, "It ended with exit code 3. "+seeQuoted, shared.Findings[0].Says())
+		require.Equal(t, "Nothing quoted.", shared.Findings[1].Says())
+	}
+	require.Equal(t, "private", run.Findings[0].Quoted)
+}

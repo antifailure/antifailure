@@ -285,6 +285,11 @@ func (r *Redactor) Register(secret string) bool {
 		url.PathEscape(secret),
 	}
 	forms = append(forms, jsonStringForms(secret)...)
+	forms = append(forms, lineForms(secret)...)
+	if plain := Plain(secret); !strings.ContainsAny(secret, "\r\n") && len(plain) >= minExactLength {
+		// A log line is made plain before it is redacted.
+		forms = append(forms, plain)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -292,7 +297,7 @@ func (r *Redactor) Register(secret string) bool {
 	next := append([]string(nil), r.loadExact().values...)
 	// Every encoding above is length preserving or longer than its input, so a
 	// form derived from a value that passed the minExactLength check above
-	// cannot fall below it. No second length check is needed here.
+	// cannot fall below it. The plain spelling is shorter and has its own check.
 	for _, f := range forms {
 		if _, ok := r.seen[f]; ok {
 			continue
@@ -345,6 +350,31 @@ func jsonStringForms(secret string) []string {
 			continue
 		}
 		out = append(out, quoted[1:len(quoted)-1])
+	}
+	return out
+}
+
+// minLineLength is the shortest line of a longer secret that is matched on its
+// own. It is above minExactLength, because a line of a configuration file is
+// more likely to be ordinary text than a whole secret is.
+const minLineLength = 16
+
+// lineForms returns the lines of a secret that holds line breaks. A log is
+// redacted a line at a time, so the whole value never appears there. The
+// markers around a key or a certificate are the same for everybody and are left
+// out, or a line that only says that a certificate follows would be lost.
+func lineForms(secret string) []string {
+	if !strings.ContainsAny(secret, "\r\n") {
+		return nil
+	}
+	var out []string
+	for _, line := range strings.FieldsFunc(secret, func(r rune) bool { return r == '\n' || r == '\r' }) {
+		line = strings.TrimSpace(line)
+		if len(line) < minLineLength || strings.HasPrefix(line, "-----") {
+			continue
+		}
+		out = append(out, line, Plain(line))
+		out = append(out, jsonStringForms(line)...)
 	}
 	return out
 }

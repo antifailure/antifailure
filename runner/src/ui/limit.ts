@@ -202,10 +202,11 @@ export function limitCalls(pw: Page, silentAt?: SilentAt): void {
 
 /** whileItLasts is an answer to a request, which can come when the page that asked is
  *  closed. Then nobody waits for it and nothing is sent, and the error of it, which no
- *  call of ours receives, would end the whole inspection. Any other error is passed on. */
+ *  call of ours receives, would end the whole inspection. What was fetched for it is
+ *  gone with the page as well. Any other error is passed on. */
 export function whileItLasts(answer: (route: Route) => Promise<unknown>): (route: Route) => Promise<void> {
   return async (route) => {
     try { await answer(route); }
-    catch (e) { if (!/has been closed|Target closed/.test(e instanceof Error ? e.message : String(e))) throw e; }
+    catch (e) { if (!/has been closed|has been disposed|Target closed/.test(e instanceof Error ? e.message : String(e))) throw e; }
   };
 }

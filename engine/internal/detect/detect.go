@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/build"
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -504,7 +505,16 @@ func Run(ctx context.Context, fsys fs.FS, root string, opts Options) (*Result, e
 
 	sortFindings(res.Findings)
 	var proposals Proposals
-	res.Draft, res.Questions, proposals = Merge(res.Findings, root)
+	var ignore *build.Ignore
+	if repo.Exists(".dockerignore") {
+		if body, ok := repo.ReadString(".dockerignore"); ok {
+			ignore, err = build.ParseIgnore(strings.NewReader(body))
+			if err != nil {
+				return nil, fmt.Errorf("reading .dockerignore: %w", err)
+			}
+		}
+	}
+	res.Draft, res.Questions, proposals = merge(res.Findings, root, ignore)
 	res.Datastores, res.Emulators = proposals.Datastores, proposals.Emulators
 	res.Checks = proposals.Checks
 	res.Env = proposals.Env

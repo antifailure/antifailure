@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -333,7 +334,7 @@ func (b *DockerBuilder) Build(ctx context.Context, req Request) (Result, error) 
 	res.Log = log
 	res.Duration = b.clock.Since(started)
 	if buildErr != nil {
-		return res, buildFailure(buildErr, req, res.Duration.Round(time.Second).String())
+		return res, buildFailure(buildErr, req, res.Duration.Round(time.Second).String(), log...)
 	}
 	return res, nil
 }
@@ -354,7 +355,7 @@ func (b *DockerBuilder) buildWithBuildx(
 	res.Log = log
 	res.Duration = b.clock.Since(started)
 	if buildErr != nil {
-		return true, buildFailure(buildErr, req, res.Duration.Round(time.Second).String())
+		return true, buildFailure(buildErr, req, res.Duration.Round(time.Second).String(), log...)
 	}
 	if _, inspectErr := b.cli.ImageInspect(ctx, ref); inspectErr == nil {
 		return true, nil
@@ -414,7 +415,38 @@ func (e sanitizedBuildCause) Is(target error) bool {
 // manifest. DockerfilePath is relative to the context, so a separator in it is
 // exactly the condition: the Dockerfile is not at the root of what it is
 // being built from.
-func buildFailure(err error, req Request, duration string) error {
+func buildFailure(err error, req Request, duration string, log ...string) error {
+	failure := classifyBuildFailure(err, req, duration)
+	reason := strings.TrimSpace(err.Error())
+	for _, line := range log {
+		if diagnostic.MatchString(line) && !dockerInstruction.MatchString(line) && !strings.Contains(strings.ToLower(line), "warning:") {
+			reason = strings.TrimSpace(line)
+			break
+		}
+	}
+	if reason != "" {
+		failure.Entry.Message = "The build for {service} failed after {duration}. {reason}"
+		failure.Fields["reason"] = reason
+		switch {
+		case strings.Contains(reason, "VCS status") || strings.Contains(reason, "not a git repository"):
+			failure.Entry.NextStep = "Check that the build context contains the Git metadata the build reads."
+		case strings.Contains(reason, "exec format error"):
+			failure.Entry.NextStep = "Choose a base image built for the Docker host's CPU architecture."
+		case strings.Contains(reason, "EBADENGINE"):
+			failure.Entry.NextStep = "Use a Node version supported by the package named in this error."
+		case strings.Contains(reason, "ERR_PNPM_TARBALL_HTTP_STATUS"):
+			failure.Entry.NextStep = "Check that the package registry serves the version pinned in the lockfile."
+		case failure.Code() == aferrors.AFBLD001:
+			failure.Entry.NextStep = "Fix the failing build step shown above and run af up again."
+		}
+	}
+	return failure
+}
+
+var diagnostic = regexp.MustCompile(`(?i)(?:^|\s)(?:error:|error obtaining VCS status|fatal:|E: |npm (?:err!|error)|ERR_PNPM_|failed to |cannot find|unable to locate|exec format error)|: (?:not found|no such file|permission denied|exec format error)`)
+var dockerInstruction = regexp.MustCompile(`(?i)(?:^|\] )(?:RUN|COPY|ADD|ENV|ARG)\s`)
+
+func classifyBuildFailure(err error, req Request, duration string) *aferrors.Error {
 	dir := path.Dir(req.DockerfilePath)
 	if req.Dockerfile != "" || dir == "." || dir == "/" || dir == "" {
 		return aferrors.Wrap(err, aferrors.AFBLD001,

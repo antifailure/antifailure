@@ -18,6 +18,7 @@ import (
 	injectionrules "github.com/antifailure/antifailure/engine/internal/security/injection"
 	"github.com/antifailure/antifailure/engine/internal/security/sideeffect"
 	"github.com/antifailure/antifailure/engine/internal/security/ssrf"
+	"github.com/antifailure/antifailure/engine/internal/servicehealth"
 	"github.com/antifailure/antifailure/engine/internal/supply"
 )
 
@@ -79,6 +80,16 @@ var ruleTexts = map[string]ruleText{
 		"Open run_load_test with find_tools to see which route is slow."},
 	"masking": {"Data in the copy still looks like real personal data.",
 		"Add a masking rule for the column, then make a new masked copy. Run 'af mask verify' in a terminal to read which column."},
+	servicehealth.RuleCrashed: {"A service ended with an error while the change was checked.",
+		"Open read_service_logs with find_tools, or run 'af test' in a terminal to read its last lines. Then handle that failure."},
+	servicehealth.RuleOutOfMemory: {"A service was ended because it used more memory than it may.",
+		"Find what the change keeps in memory, or give the service more under resources.memory."},
+	servicehealth.RuleStopped: {"A web service or a worker ended, and it is meant to keep running.",
+		"Find out why it finished. " + readInTerminal},
+	servicehealth.RuleLogged: {"A service logged a crash and kept running.",
+		"Find the request or the job that caused it and handle the failure there. " + readInTerminal},
+	servicehealth.RuleNotChecked: {"Nobody could see for all of the time whether this service crashed.",
+		readInTerminal},
 	"cleanup": {"Something was left behind when the copy was deleted.",
 		"Run 'af down' in a terminal."},
 	report.RuleRouteCoverage: {"The run opened fewer of the application's routes than policy.coverage asks for.",

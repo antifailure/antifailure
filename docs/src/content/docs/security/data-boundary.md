@@ -283,6 +283,8 @@ five rows locally. It leaves the rows, descriptions, column names and database m
 out of both report files, the job summary and the result a coding agent
 receives. A query that could not run still carries a message from the
 engine, so the control plane can tell it apart from a broken rule.
+For a service that [crashed](/docs/concepts/crashes), the report gives the rule, the
+service, the exit code and a count. It leaves out the lines that the service wrote.
 The [CI markers](/docs/guides/invariants#what-ci-prints) also turn on these limits for job logs.
 
 To see the rows, check out the commit and run `af ci` locally. To save
