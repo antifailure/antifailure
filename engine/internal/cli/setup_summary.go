@@ -41,8 +41,8 @@ func (r *setupRun) summaryWorks(m *schema.Manifest, s *setupSummary) {
 			line += ", reachable at " + r.upInfo.URL
 		}
 		s.Works = append(s.Works, line)
-	case !r.downed && r.stage("an environment").state == StageDone:
-		s.Works = append(s.Works, "The app copy is up: "+r.stage("an environment").detail)
+	case !r.downed && r.alreadyUp != "":
+		s.Works = append(s.Works, "The app copy is up: "+r.alreadyUp)
 	}
 	if m != nil && len(m.Personas) > 0 {
 		names := make([]string, 0, len(m.Personas))

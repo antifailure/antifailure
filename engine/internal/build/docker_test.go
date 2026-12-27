@@ -402,6 +402,12 @@ func TestDockerBuilder_AnImmediateHTTPRefusalHasNoBuildLog(t *testing.T) {
 	const detail = "the requested target stage does not exist"
 	requests := make(chan string, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/version") {
+			// The old builder is told what the daemon runs on first.
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"Os":"linux","Arch":"amd64"}`))
+			return
+		}
 		requests <- r.Method + " " + r.URL.Path
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)

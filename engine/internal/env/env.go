@@ -3858,6 +3858,7 @@ func (o *Orchestrator) buildOneFrom(
 			o.say(svc.Name + ": " + line)
 		}
 	}
+	req.Notice = func(line string) { o.say(svc.Name + ": " + line) }
 	if svc.Build != nil {
 		req.Target = svc.Build.Target
 		req.Args = svc.Build.Args
