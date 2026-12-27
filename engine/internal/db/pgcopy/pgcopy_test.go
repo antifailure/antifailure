@@ -128,7 +128,15 @@ func TestARestoreAlwaysExitsOnError(t *testing.T) {
 	// lands the rows and silently omits the constraint. This flag is the only
 	// thing standing between that and a published golden whose referential
 	// integrity is not there.
-	require.Contains(t, restoreArgs(), "--exit-on-error")
+	//
+	// The server cannot be asked here. One that is known to be too old for a setting
+	// pg_restore sends goes without the flag: see restoreErrors.
+	ctx, _, target := noDatabase(t)
+	fakeTools(t, "", "#!/bin/sh\necho 'pg_restore (PostgreSQL) 17.12'\n")
+	path, major, err := toolFor("pg_restore", 17)
+	require.NoError(t, err)
+	require.Equal(t, 17, major)
+	require.Contains(t, restoreCommand(ctx, path, target).Args, "--exit-on-error")
 }
 
 // The rest of this file needs a real Postgres, because what is being checked is

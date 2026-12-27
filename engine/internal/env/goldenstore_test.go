@@ -47,9 +47,9 @@ import (
 // the other side. The source became the 17 standing server while the golden
 // stayed 16, so pg_dump 17 read the source correctly and the dump it produced
 // carried SET transaction_timeout, which exists from 17 onward, and restoring
-// that into a 16 target failed on an unrecognized parameter. A client can be
-// too old for the source and too new for the target, and only the first of
-// those is a refusal pgcopy makes by name today.
+// that into a 16 target failed on an unrecognized parameter. A client that is too
+// old for the source is still refused by name. One that is newer than the target
+// now copies: see TestCopy_NewerToolsIntoAnOlderServer.
 //
 // Nothing here is version specific: the catalogue queries, COPY, generated and
 // identity columns, composite keys, materialized common table expressions and
@@ -330,14 +330,22 @@ func sourceOnStandingServer(t *testing.T, ctx context.Context, base string) (str
 
 func sourceInItsOwnContainer(t *testing.T, ctx context.Context) (string, func()) {
 	t.Helper()
+	url, stop := emptyDatabase(t, ctx, testPostgresMajor)
+	require.NoError(t, pgcopy.Exec(ctx, secrets.New(url), sourceSchema))
+	return url, stop
+}
+
+// emptyDatabase starts a Postgres of this version with nothing in it.
+func emptyDatabase(t *testing.T, ctx context.Context, major int) (string, func()) {
+	t.Helper()
 	p, err := dockerdb.New(dockerdb.Options{
-		Version: testPostgresMajor, Clock: clock.New(), PortFrom: 46900,
+		Version: major, Clock: clock.New(), PortFrom: 46900,
 	})
 	if err != nil {
 		t.Skipf("skipped: no Docker daemon is reachable: %v", err)
 	}
 	gv, err := p.RefreshGolden(ctx, provider.GoldenSpec{
-		Version: testPostgresMajor, RulesHash: "store-test",
+		Version: major, RulesHash: "store-test",
 		Mask:   func(context.Context, secrets.Value) error { return nil },
 		Verify: func(context.Context, secrets.Value) (string, error) { return `{"rows":0}`, nil },
 	})
@@ -357,7 +365,6 @@ func sourceInItsOwnContainer(t *testing.T, ctx context.Context) (string, func())
 	require.NoError(t, err)
 	url, err := p.ConnString(ctx, branch, provider.ConnDirect)
 	require.NoError(t, err)
-	require.NoError(t, pgcopy.Exec(ctx, url, sourceSchema))
 
 	return url.Reveal(), func() {
 		c, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
