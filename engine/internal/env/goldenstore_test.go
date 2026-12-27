@@ -18,6 +18,7 @@ import (
 	dockerdb "github.com/antifailure/antifailure/engine/internal/db/docker"
 	"github.com/antifailure/antifailure/engine/internal/db/pgcopy"
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
+	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/golden"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/extension"
@@ -285,6 +286,33 @@ func TestPull_RefusesAVersionWhosePublishDidNotFinish(t *testing.T) {
 	_, err = o.PullGolden(ctx, "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "no complete versions")
+}
+
+// A copy this project published before an upgrade is not somebody else's, and it is not
+// restored either.
+func TestPull_SaysThatAnOlderAfMadeTheCopy(t *testing.T) {
+	if os.Getenv("AF_SKIP_DOCKER") != "" {
+		t.Skip("skipped: AF_SKIP_DOCKER is set")
+	}
+	storeDir := t.TempDir()
+	store, err := golden.OpenStore(golden.KindLocal, storeDir, nil, nil)
+	require.NoError(t, err)
+	o, _, _, stop := requireOrchestrator(t, storeProject, "puller", "", storeDir)
+	defer stop()
+	identities := o.OldGoldenIdentitiesForTest()
+	require.NotEmpty(t, identities)
+	for old, version := range identities {
+		name := fmt.Sprintf("gv_madebyversion%d", version)
+		attestation := fmt.Sprintf(`{"provenance":%q}`, old)
+		require.NoError(t, store.Put(t.Context(), golden.DumpName(name), 3, strings.NewReader("abc")))
+		require.NoError(t, store.Put(t.Context(), golden.AttestationName(name), int64(len(attestation)), strings.NewReader(attestation)))
+		_, err = o.PullGolden(t.Context(), name)
+		require.ErrorContains(t, err, name+" was made by an earlier version of af")
+		// This machine has no production database, so it cannot make the new one.
+		var coded *aferrors.Error
+		require.True(t, aferrors.As(err, &coded))
+		require.Contains(t, coded.NextStep(), "on the machine that publishes, then 'af golden pull' here")
+	}
 }
 
 // requireSourceDatabase produces a real Postgres to play production.

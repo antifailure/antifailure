@@ -187,13 +187,12 @@ holds that text:
 
 ```sh
 af golden refresh
-af golden gc --keep 1 --yes
+af golden gc --yes
 ```
 
 An environment that is already running keeps its database, with the old text in it.
-Remove it with `af down`, or bring it up again with `af up --fresh`. A copy that you
-published to a store before this still holds the text too: publish a new one and
-delete the old one from the store.
+Replace it with `af down`, then `af up`. A copy that you published to a store before
+this still holds the text too: publish a new one and delete the old one from the store.
 
 A text column named `timezone`, `time_zone`, `tz`, `locale`, `currency`,
 `currency_code` or `country_code` is kept only if every sampled value is a real

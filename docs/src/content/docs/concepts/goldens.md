@@ -180,6 +180,9 @@ The failure is printed.
 `af golden gc` lists the versions past `retain`, and `--yes` removes them. Use
 `--keep` to change the count for one run. It only looks at this project's copies.
 A copy that was never scanned is always listed and does not count toward `retain`.
+The same goes for a copy that an earlier version of af made, once there is one that
+this version can use. Each database under `datastores` is counted apart, and its
+copies are listed with its name in front, such as `events.gv_20260830044013125431_74234e98`.
 
 It always keeps the newest scanned copy. A version that an environment still uses
 is refused:

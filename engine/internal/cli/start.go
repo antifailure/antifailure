@@ -775,6 +775,8 @@ type goldenFinding struct {
 	// "none for this project" beside a listing of five is not a contradiction.
 	refused    int
 	unverified int
+	// old is a copy an older af made for this project, which is not used any more.
+	old string
 }
 
 // findGolden lists the pool and selects from it the way af up does.
@@ -816,6 +818,18 @@ func findGolden(ctx context.Context, e *Env, m *schema.Manifest, root string, p 
 	}
 	f := goldenFinding{checked: true}
 	f.usable, f.refused = env.SelectGolden(goldens, want)
+	if f.usable == nil {
+		// A copy an older af made for this project is not another project's.
+		o.MarkOldGoldens(goldens)
+		for _, g := range goldens {
+			if g.FromOlderAF && g.Verified {
+				f.refused--
+				if f.old == "" {
+					f.old = g.ID
+				}
+			}
+		}
+	}
 	for _, g := range goldens {
 		if !g.Verified {
 			f.unverified++
@@ -874,6 +888,9 @@ func goldenState(e *Env, m *schema.Manifest, root string, g goldenFinding) stage
 
 	s.state = StagePending
 	s.detail = "none for this project"
+	if g.old != "" {
+		s.detail = g.old + " was made by an older version of af and is not used any more"
+	}
 	var others []string
 	if g.refused > 0 {
 		others = append(others, plural(g.refused, "belongs", "belong")+" to other projects")

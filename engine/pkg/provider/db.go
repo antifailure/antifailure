@@ -57,6 +57,10 @@ type GoldenVersion struct {
 	SealUnknown bool
 	// RefreshReason explains why the provider needs a fresh masked copy.
 	RefreshReason string
+	// FromOlderAF means that an earlier version of af made this copy for the same
+	// project, and that it may hold what that version did not replace. The engine sets
+	// it when it lists copies, and never branches one. A provider leaves it alone.
+	FromOlderAF bool
 	// Attestation is the signed statement of what was scanned and found.
 	Attestation string
 	// ProviderRef is the provider's own identifier for the version, opaque to

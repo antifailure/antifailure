@@ -306,3 +306,55 @@ func TestADatastoreNamesTheGoldenItsCopyCameFrom(t *testing.T) {
 	require.NotEmpty(t, said)
 	require.Contains(t, said[len(said)-1].Msg, "is made from database copy first")
 }
+
+// A store that an app copy has already can be made from an old copy, and says so.
+func TestADatastoreMadeFromAnOldCopySaysSo(t *testing.T) {
+	o, s, said, _ := emptySourceFixture(t, nil)
+	now, err := o.GoldenIdentity()
+	require.NoError(t, err)
+	for old := range o.oldGoldenIdentities() {
+		h := &datastoreHandle{decl: schema.Datastore{Name: "search"}, prov: &stillOldDatastore{reusedDatastore{spyDatastore{name: now + ":search"}}, old + ":search"}}
+		_, err = o.datastoreGolden(t.Context(), s, h)
+		require.NoError(t, err)
+	}
+	require.Contains(t, strings.Join(*said, "\n"), "The datastore search of this app copy was made from a copy by an earlier version of af")
+}
+
+type stillOldDatastore struct {
+	reusedDatastore
+	old string
+}
+
+func (d *stillOldDatastore) ListGoldens(ctx context.Context) ([]provider.GoldenVersion, error) {
+	list, err := d.reusedDatastore.ListGoldens(ctx)
+	return append(list, provider.GoldenVersion{ID: "first", Verified: true, Provenance: d.old}), err
+}
+
+type oldDatastore struct{ spyDatastore }
+
+func (d *oldDatastore) ListGoldens(context.Context) ([]provider.GoldenVersion, error) {
+	return []provider.GoldenVersion{{ID: "gv_old", Verified: true, Provenance: d.name}}, nil
+}
+
+func TestADatastoreCopyFromOldDefaultsIsNotCalledSomebodyElses(t *testing.T) {
+	for address, next := range map[string]string{
+		"clickhouse://reader:secret@events.internal:9000/app": "Run 'af golden refresh' to make a new one",
+		// Only the database's copies are published, so there is nothing to pull.
+		"": "Set EVENTS_URL here, then run 'af golden refresh'.",
+	} {
+		o, s, _ := refreshFixture(t, &schema.Database{Golden: &schema.Golden{Storage: schema.StorageLocal, StorageURL: "AF_TEST_STORE"}},
+			map[string]string{"EVENTS_URL": address, "AF_TEST_STORE": t.TempDir()})
+		published, err := o.goldenStore()
+		require.NoError(t, err)
+		require.NotNil(t, published)
+		require.NotEmpty(t, o.oldGoldenIdentities())
+		for old := range o.oldGoldenIdentities() {
+			h := &datastoreHandle{decl: schema.Datastore{Name: "events", SourceURLEnv: "EVENTS_URL"}, prov: &oldDatastore{spyDatastore{name: old + ":events"}}}
+			_, err = o.datastoreGolden(t.Context(), s, h)
+			require.ErrorContains(t, err, "gv_old was made by an earlier version of af")
+			var coded *aferrors.Error
+			require.True(t, aferrors.As(err, &coded))
+			require.Contains(t, coded.NextStep(), next)
+		}
+	}
+}

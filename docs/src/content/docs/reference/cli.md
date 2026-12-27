@@ -738,7 +738,11 @@ these copies, so read the list first.
 
 It keeps the newest ones, as many as database.golden.retain says. --keep changes
 that number for one run. It never removes the newest verified copy, or a copy
-that an app copy or a saved replay test case is using.
+that an app copy or a saved replay test case is using. A copy that an earlier
+version of af made goes as soon as there is a newer kind to use.
+
+The copies of the databases under datastores are counted apart, and listed with
+the name of the datastore in front.
 
 --all removes every copy of this project, including the newest verified one, and
 ignores the number to keep. If an app copy still uses one, --all --yes stops

@@ -166,7 +166,11 @@ func (o *Orchestrator) withProviderFacts(rs *masking.RuleSet) *masking.RuleSet {
 // rulesHash identifies a rule set, so a golden records what it was masked with
 // and a changed rule set shows up as a different golden rather than as the
 // same one behaving differently.
-func rulesHash(rules []masking.Rule) string {
+func rulesHash(rules []masking.Rule) string { return rulesHashOf(rules, masking.DefaultsVersion) }
+
+// rulesHashOf is what the same rules hashed to under an earlier DefaultsVersion, which
+// is how a copy made then is recognised. Version 1 was not written down.
+func rulesHashOf(rules []masking.Rule, defaults int) string {
 	sorted := append([]masking.Rule(nil), rules...)
 	sort.Slice(sorted, func(i, j int) bool {
 		return sorted[i].Table+sorted[i].Column+sorted[i].Transform <
@@ -178,22 +182,8 @@ func rulesHash(rules []masking.Rule) string {
 	}
 	// What the built in decisions do to a column no rule names is part of what a
 	// golden was masked with, so their version is part of its identity.
-	sum := sha256.Sum256(append(body, "\ndefaults "+strconv.Itoa(masking.DefaultsVersion)...))
-	return hex.EncodeToString(sum[:8])
-}
-
-// legacyRulesHash is what the same rules hashed to before DefaultsVersion was
-// part of it. It is only ever used to recognise a golden made then, which holds
-// text as production had it, and to say so.
-func legacyRulesHash(rules []masking.Rule) string {
-	sorted := append([]masking.Rule(nil), rules...)
-	sort.Slice(sorted, func(i, j int) bool {
-		return sorted[i].Table+sorted[i].Column+sorted[i].Transform <
-			sorted[j].Table+sorted[j].Column+sorted[j].Transform
-	})
-	body, err := json.Marshal(sorted)
-	if err != nil {
-		return ""
+	if defaults > 1 {
+		body = append(body, "\ndefaults "+strconv.Itoa(defaults)...)
 	}
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:8])
@@ -1500,7 +1490,9 @@ func (o *Orchestrator) Goldens(ctx context.Context) ([]provider.GoldenVersion, e
 		return nil, err
 	}
 	defer s.close()
-	return s.dbProv.ListGoldens(ctx)
+	goldens, err := s.dbProv.ListGoldens(ctx)
+	o.MarkOldGoldens(goldens)
+	return goldens, err
 }
 
 // goldensInUseWithin is the internal version of GoldensInUse that takes a
@@ -1676,6 +1668,11 @@ func (o *Orchestrator) DestroyGolden(ctx context.Context, version string) error 
 		return err
 	}
 	defer s.close()
+	for _, ds := range datastoreDeclarations(o.opts.Manifest) {
+		if own, ok := strings.CutPrefix(version, ds.Name+"."); ok {
+			return o.withDatastore(ctx, ds, func(p provider.Datastore) error { return p.DestroyGolden(ctx, own) })
+		}
+	}
 	return s.dbProv.DestroyGolden(ctx, version)
 }
 

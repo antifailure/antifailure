@@ -556,7 +556,9 @@ type session struct {
 	// stores are the datastores other than the primary database, opened
 	// lazily by the commands that need one. A nil slice means they have not
 	// been opened; an empty one means the manifest declares none.
-	stores  []*datastoreHandle
+	stores []*datastoreHandle
+	// goldens is what database listed before it chose one.
+	goldens []provider.GoldenVersion
 	runtime provider.Runtime
 	builder *build.DockerBuilder
 	// keep is a run that brings a copy that is up to date and touches nothing else:
@@ -3037,6 +3039,8 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 	if err != nil {
 		return "", zero, secrets.Value{}, secrets.Value{}, false, err
 	}
+	o.MarkOldGoldens(goldens)
+	s.goldens = goldens
 
 	// Whose golden it is, not merely that something produced it.
 	//
@@ -3070,11 +3074,6 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 		return withEmpty(prov.empty())(o.branchFrom(ctx, s, version, "which this app copy has already"))
 	}
 	version, refused := pickGolden(goldens, want)
-	if version == "" {
-		if old := o.goldenFromOldDefaults(goldens); old != "" {
-			o.progress(old)
-		}
-	}
 	// A configured source and nothing to branch is a refusal rather than an
 	// empty database.
 	//
@@ -3097,6 +3096,13 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 		// 'af golden refresh' to be told so by the second command instead of
 		// the first.
 		source, sourceErr := o.sourceURL(ctx)
+		if sourceErr == nil && source.IsZero() {
+			// A machine that only pulls copies never has the source, and setting it is
+			// not what its user has to do.
+			if old := o.goldenFromOldDefaults(goldens, "", o.opts.Manifest.Database.SourceURLEnv); old != nil {
+				return "", zero, secrets.Value{}, secrets.Value{}, false, old
+			}
+		}
 		if sourceErr != nil {
 			return "", zero, secrets.Value{}, secrets.Value{}, false, sourceErr
 		}
@@ -3109,6 +3115,9 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 			if g.RefreshReason != "" && g.Provenance == want {
 				return "", zero, secrets.Value{}, secrets.Value{}, false, pgurldb.RefreshRequired(g.ID, g.RefreshReason)
 			}
+		}
+		if old := o.goldenFromOldDefaults(goldens, "", ""); old != nil {
+			return "", zero, secrets.Value{}, secrets.Value{}, false, old
 		}
 		return "", zero, secrets.Value{}, secrets.Value{}, false,
 			aferrors.Coded(aferrors.AFDB012, "count", fmt.Sprint(refused))
@@ -3132,6 +3141,12 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 			if g.ID == pinned && g.Verified && g.Provenance == want {
 				version = g.ID
 				break
+			}
+			if g.ID == pinned && g.FromOlderAF {
+				old := aferrors.Coded(aferrors.AFORC009, "version", pinned)
+				old.Entry.Message = "The database copy " + pinned + " that this comparison needs was made by an earlier version of af and is not used any more."
+				old.Entry.NextStep = o.howToReplace(ctx, goldens) + " Then run the comparison again."
+				return "", zero, secrets.Value{}, secrets.Value{}, false, old
 			}
 		}
 		if version == "" {
@@ -3325,6 +3340,11 @@ func (o *Orchestrator) branchFrom(
 		o.progress("The database of this environment is still the copy of " + branch.From + ", so this run tests that one. For " +
 			version + " run af down first.")
 		version = branch.From
+	}
+	for _, g := range s.goldens {
+		if g.ID == version && g.FromOlderAF {
+			o.progress(fmt.Sprintf(oldCopyInUse, "The database", o.howToReplace(ctx, s.goldens)))
+		}
 	}
 	direct, err := s.dbProv.ConnString(ctx, branch, provider.ConnDirect)
 	if err != nil {

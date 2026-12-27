@@ -236,7 +236,7 @@ func Serve(ctx context.Context, cfg Config) error {
 		project, orch.goldens, orch.publishedGoldens, orch.goldenPolicy))
 	server.Register(newPrepareGoldenTool(project, engine, orch.prepare))
 	server.Register(newRemoveOldGoldensTool(
-		project, orch.goldens, orch.goldenPolicy, orch.destroyGolden))
+		project, orch.goldensToSweep, orch.goldenPolicy, orch.destroyGolden))
 	server.Register(newDescribeModelKeyTool(project, orch.modelKey))
 	server.Register(newVerifyModelKeyTool(project, orch.probeModel))
 	server.Register(newReviewChangeTool(project, orch.reviewChange))
