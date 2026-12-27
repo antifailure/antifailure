@@ -32,6 +32,9 @@ export interface Action {
   /** closes is set on a press that took something away and brought nothing: the
    *  place it left, where the page stands as well when there was nothing to close. */
   readonly closes?: string;
+  /** brings is set on a press that changed the page where it stands: the place, and
+   *  the controls that were not there before. */
+  readonly brings?: { readonly place: string; readonly controls: readonly string[] };
 }
 export interface FlowState {
   readonly id: string;
@@ -144,9 +147,18 @@ export async function take(pw: PWPage, a: Action, seed: string, patience = 3_000
 /** closed is whether a press only took something away: the control itself is
  *  gone, the address is the same, and what was open is not, or nothing is new. */
 function closed({ action, here, seen }: { readonly action: Action; readonly here: Seen; readonly seen: Seen }): boolean {
-  const names = (s: Seen) => new Set(s.actions.map((a) => `${a.kind}|${a.name}`)); const [was, is] = [names(here), names(seen)];
+  const [was, is] = [named(here), named(seen)];
   if (action.kind !== 'press' || seen.url !== here.url || is.has(`${action.kind}|${action.name}`)) return false;
   return here.open !== '' && here.open !== seen.open ? seen.open === '' || here.open.endsWith(` + ${seen.open}`) : here.open === seen.open && [...is].every((n) => was.has(n));
+}
+
+const named = (s: Seen) => new Set(s.actions.map((a) => `${a.kind}|${a.name}`));
+/** brought is what a press left on the page it was made on, "Turn off" where "Turn on"
+ *  was. Without the control that was pressed being gone there is nothing to tell. */
+function brought({ action, here, seen }: { readonly action: Action; readonly here: Seen; readonly seen: Seen }): Action['brings'] {
+  const [was, is] = [named(here), named(seen)];
+  if (action.kind === 'follow' || action.kind === 'back' || seen.url !== here.url || seen.open !== here.open || is.has(`${action.kind}|${action.name}`)) return undefined;
+  const controls = [...is].filter((n) => !was.has(n)); return controls.length > 0 ? { place: place(seen), controls } : undefined;
 }
 
 /** appear is a control once it is there. A page stands still for a moment before
@@ -166,11 +178,21 @@ async function appear(pw: PWPage, a: Action, patience: number): ReturnType<typeo
 
 /** step takes one step of a recorded way. One that only closes something, a
  *  welcome box or a banner, is done when that is not there and the page already
- *  stands where closing it leads. */
+ *  stands where closing it leads. One whose effect lasts, such as "Turn on", is
+ *  done when the page already shows what it brought. */
 async function step(pw: PWPage, a: Action, seed: string, patience: number): Promise<void> {
+  // Whoever comes after the first does not wait for a control that is known to be gone.
+  if (lasting.has(a) && already(a, await look(pw))) return;
   try { await take(pw, a, seed, patience); } catch (e) {
-    if (!/ is not on the page$/.test(e instanceof Error ? e.message : '') || place(await look(pw)) !== a.closes) throw e;
+    const here = / is not on the page$/.test(e instanceof Error ? e.message : '') ? await look(pw) : undefined;
+    if (here && already(a, here)) { lasting.add(a); return; }
+    if (!here || place(here) !== a.closes) throw e;
   }
+}
+const lasting = new WeakSet<Action>();
+function already(a: Action, here: Seen): boolean {
+  const is = named(here); const { brings } = a;
+  return brings !== undefined && place(here) === brings.place && !is.has(`${a.kind}|${a.name}`) && brings.controls.every((c) => is.has(c));
 }
 
 /** alike is where the way failed and the address still showed the same page, by
@@ -323,7 +345,8 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
       if ('late' in d) { untaken++; continue; }
       if ('left' in d && d.left) { transitions.push({ ...base, result: 'left', detail: new URL(d.left).origin }); continue; }
       if (!('seen' in d) || !d.seen) { transitions.push({ ...base, result: 'failed', detail: d.error ?? '' }); missing.push(`Could not take "${name}" on ${d.state.place}: ${d.error}`); continue; }
-      const path = [...d.state.path, { ...action, ...(closed(d) ? { closes: place(d.seen) } : {}) }];
+      const brings = brought(d);
+      const path = [...d.state.path, { ...action, ...(closed(d) ? { closes: place(d.seen) } : {}), ...(brings ? { brings } : {}) }];
       const l = learn(d.seen, path, d.state.start, d.state);
       transitions.push({ ...base, ...(l.state ? { to: l.state.id } : {}), result: l.state?.id === d.state.id ? 'stayed' : 'moved', reads: [...d.used.reads].sort(), writes: [...d.used.writes].sort() });
       if (!l.fresh || !l.state) continue;

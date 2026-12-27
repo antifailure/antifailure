@@ -65,6 +65,13 @@ export interface Found { readonly o: UIObservation; readonly viewport?: string; 
  *  application, ten reached 164 and sixteen 165, with the same findings. */
 export const checksAtOnce = (processors: number): number => Math.max(3, Math.min(30, Math.round(processors * 2.5)));
 
+/** checksEnd is when the last check of a page begins. */
+export const checksEnd = (now: number, end: number): number => end - Math.min((end - now) * 0.3, 90_000);
+
+/** checksCut is when a check that is still running is given up. The slowest take
+ *  about forty seconds. */
+export const checksCut = (stop: number, end: number): number => Math.max(stop + 15_000, Math.min(stop + 45_000, end - 15_000));
+
 export async function inspectUI(job: UIJob): Promise<UIReport> {
   const began = Date.now();
   const { doc } = job;
@@ -287,16 +294,19 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     work.sort((a, b) => Number(b.near) - Number(a.near) || a.tier - b.tier);
     const unfinished = (w: Work) => { const page = pageOf.get(w); if (page !== undefined) unsure.add(page); };
     const late: string[] = [];
-    // A fifth of the time is kept for the crowd and the walks, or a wide
-    // application would never have either.
-    const later = Date.now() + left() * 0.7;
+    // Some of the time is kept for the crowd and the walks, or a wide application
+    // would never have either. They fill whatever they are given, and a check that is
+    // left out for them leaves its page without an answer, so it is never much.
+    const later = checksEnd(Date.now(), end);
     const judge = async (some: readonly Work[], stop: number) => {
+      // One that began at the last moment is seen to its end, where there is time for it.
+      const cut = checksCut(stop, end);
       const again: { w: Work; first: Found[] }[] = [];
       await inBatches(some, atOnce, async (w) => {
         if (Date.now() > stop) { late.push(w.name); unfinished(w); return; }
         // One that could not be made at all is tried once more: a machine that is
         // out of sockets for a moment has said nothing about the page.
-        const got = await within(stop + 15_000, w.run().catch(async () => { await new Promise((r) => setTimeout(r, 1_000)); return w.run(); }))
+        const got = await within(cut, w.run().catch(async () => { await new Promise((r) => setTimeout(r, 1_000)); return w.run(); }))
           .catch((e: unknown): Found[] => { missing.push(`Did not finish ${w.name}: ${why(e)}`); unfinished(w); return []; });
         if (w.twice && got.some((f) => f.o.severity === 'defect')) again.push({ w, first: got }); else found.push(...got);
       });
