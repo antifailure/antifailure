@@ -6,7 +6,7 @@
 
 import type { Locator, Page as PWPage, Request } from 'playwright';
 import { destructive } from '../explore.ts';
-import { answered, asking, controls, find, type Control } from './control.ts';
+import { answered, asking, click, controls, find, patiently, type Control } from './control.ts';
 import { fillForm, settle } from './conditions.ts';
 import type { OpenedPage, Reading, UIObservation } from './types.ts';
 import { holding, type Watch } from './watch.ts';
@@ -255,7 +255,7 @@ export async function sweep(o: SweepRun): Promise<Reading> {
           // Found before the watching begins, because finding it leaves a mark.
           const it = await at(pw);
           const early = asking(pw, endless).length > 0;
-          for (let i = 0; i < 2; i++) if (await effectOf(pw, () => it.click({ timeout: 3_000, noWaitAfter: true }))) return 'alive';
+          for (let i = 0; i < 2; i++) if (await effectOf(pw, () => click(it, 3_000, { noWaitAfter: true }))) return 'alive';
           wired = await answers(pw, it).catch(() => false);
           return early ? 'early' : 'dead';
         });
@@ -289,11 +289,12 @@ export async function sweep(o: SweepRun): Promise<Reading> {
           await route.fallback().catch(() => undefined);
         });
         const it = await at(pw);
-        await it.scrollIntoViewIfNeeded({ timeout: 3_000 });
+        await patiently(it, (timeout) => it.scrollIntoViewIfNeeded({ timeout }), 3_000);
         const box = await it.boundingBox();
         if (!box) return false;
         const field = how === 'enter' ? it.locator('xpath=ancestor::form[1]').locator('input:not([type=checkbox]):not([type=radio]):not([type=hidden])').filter({ visible: true }).last() : undefined;
         if (field && await field.count() === 0) return false;
+        if (field) await patiently(field, (timeout) => field.focus({ timeout }), 2_000, { by: 'keyboard' });
         for (let i = 0; i < 2; i++) { if (field) await field.press('Enter', { timeout: 2_000 }); else await pw.mouse.click(box.x + box.width / 2, box.y + box.height / 2); if (i === 0) await pw.waitForTimeout(60); }
         await pw.waitForTimeout(1_200);
         const hit = await sentTwice(posts, c.as);
@@ -308,7 +309,7 @@ export async function sweep(o: SweepRun): Promise<Reading> {
   try {
     const asks = new Map<string, Listed[]>();
     for (const c of chosen.filter((c) => c.role === 'button' && !c.form).slice(0, 8)) {
-      const path = await visit(async ({ pw }) => { let got: string | undefined; pw.on('request', (r) => { if (r.method() === 'GET' && /^(?:fetch|xhr)$/.test(r.resourceType())) got ??= new URL(r.url()).pathname.replace(/[^/]*\d[^/]*/g, '#'); }); await (await find(pw, { name: c.name, role: c.as })).click({ timeout: 3_000 }); await pw.waitForTimeout(250); return got; }).catch(() => undefined);
+      const path = await visit(async ({ pw }) => { let got: string | undefined; pw.on('request', (r) => { if (r.method() === 'GET' && /^(?:fetch|xhr)$/.test(r.resourceType())) got ??= new URL(r.url()).pathname.replace(/[^/]*\d[^/]*/g, '#'); }); await click(await find(pw, { name: c.name, role: c.as }), 3_000); await pw.waitForTimeout(250); return got; }).catch(() => undefined);
       if (path) asks.set(path, [...(asks.get(path) ?? []), c]);
     }
     for (const [path, all] of asks) {
@@ -322,10 +323,10 @@ export async function sweep(o: SweepRun): Promise<Reading> {
           if (mine === 0) await Promise.race([answered, new Promise((r) => setTimeout(r, 6_000))]).then(() => new Promise((r) => setTimeout(r, 600)));
           await route.fallback().catch(() => undefined);
         });
-        await (await find(pw, { name: a.name, role: a.as })).click({ timeout: 3_000 });
+        await click(await find(pw, { name: a.name, role: a.as }), 3_000);
         if (hurried) await pw.waitForTimeout(120); else await settle(pw, 6_000);
         const got = pw.waitForResponse((r) => /^(?:fetch|xhr)$/.test(r.request().resourceType()), { timeout: 5_000 }).catch(() => undefined);
-        await (await find(pw, { name: b.name, role: b.as })).click({ timeout: 3_000 });
+        await click(await find(pw, { name: b.name, role: b.as }), 3_000);
         await got; second();
         await pw.waitForTimeout(900); await settle(pw, 6_000);
         return pw.evaluate(() => document.body.innerText);

@@ -10,6 +10,7 @@
 import { destructive } from '../explore.ts';
 import type { BrowserContext, Locator, Page as PWPage, Request } from 'playwright';
 import { DESTRUCTIVE } from '../explore.ts';
+import { answerWithin, PageSilent } from './limit.ts';
 
 export interface Control {
   readonly name: string;
@@ -173,19 +174,99 @@ export async function everyControl(pw: PWPage): Promise<Control[]> {
   return pw.evaluate(() => (window as unknown as WithHelper).__af!.list().map((x) => x.c));
 }
 
+/** AT_LAST is how long a control that nothing stands in the way of is tried for. */
+const AT_LAST = 10_000;
+
+/** late are the errors that say only that the machine was slow. */
+const late = new WeakSet<object>();
+/** ranOut is whether something was left undone because its time ran out, on a control that
+ *  nothing stands in the way of. That says nothing of the application, so whoever hears
+ *  of it could not check, and has found nothing. */
+export const ranOut = (e: unknown): boolean => e instanceof PageSilent || (typeof e === 'object' && e !== null && late.has(e));
+
+/** held is what kept a press waiting when its time ran out, by the last thing that was
+ *  said of it. A control that never stands still, and one with something in front of it,
+ *  are the page's own doing. */
+function held(e: unknown): 'moving' | 'covered' | undefined {
+  const last = String(e).split('\n').filter((l) => /element is |intercepts pointer events|performing /.test(l)).at(-1) ?? '';
+  return /element is not stable/.test(last) ? 'moving' : /intercepts pointer events/.test(last) ? 'covered' : undefined;
+}
+/** moving counts, for each page of a browser, the controls that went on moving through the
+ *  long time too. A page on which everything moves would take minutes, so after the second
+ *  one the others there get the short time only. */
+const moving = new WeakMap<object, Map<string, number>>();
+const MANY = 2;
+
+/** patiently does something to a control, and gives it more time when only the machine was
+ *  slow. A page that is busy for three seconds misses a short limit, and a person would
+ *  have pressed the button all the same. So when the time is up the page itself is asked
+ *  whether something stops the control. If so, or if the page does not answer, the first
+ *  error stands. act is done a second time, so it has to be harmless twice. When the long
+ *  time was not enough either, ranOut knows the error. */
+export async function patiently<T>(it: Locator, act: (timeout: number) => Promise<T>, soon: number, o: { readonly until?: number; readonly by?: 'hand' | 'keyboard' } = {}): Promise<T> {
+  const left = () => Math.min(AT_LAST, (o.until ?? Infinity) - Date.now());
+  const slow = (e: unknown) => { if (e instanceof Error && e.name === 'TimeoutError' && !held(e)) late.add(e); return e; };
+  try { return await act(soon); } catch (e) {
+    // What Playwright saw in front of it stands, also when that is its own label, which a
+    // styled box lies under for good, and when it happens to be gone by now.
+    if (e instanceof PageSilent || held(e) === 'covered') throw e;
+    if (left() <= 0) throw slow(e);
+    const pw = it.page(); const at = pw.url().split(/[?#]/)[0]!; const of = pw.context().browser() ?? pw.context();
+    const seen = moving.get(of) ?? new Map<string, number>(); moving.set(of, seen);
+    if (held(e) === 'moving' && (seen.get(at) ?? 0) >= MANY) throw e;
+    const end = Date.now() + left();
+    const stopped = await answerWithin('whether a control is blocked', end - Date.now(), it.evaluateAll(blocked, o.by ?? 'hand')).catch(() => undefined);
+    if (stopped) throw e;
+    if (stopped === undefined || Date.now() >= end) throw slow(e);
+    try { return await act(end - Date.now()); } catch (again) {
+      if (held(again) === 'moving') seen.set(at, (seen.get(at) ?? 0) + 1);
+      throw slow(again);
+    }
+  }
+}
+/** click is a press that counts, with the patience above. One that was already under way
+ *  when its time ran out may have arrived, and is never made again. */
+export async function click(it: Locator, soon: number, o: { readonly noWaitAfter?: boolean } = {}): Promise<void> {
+  let sent: unknown;
+  await patiently(it, async (timeout) => {
+    if (sent) throw sent;
+    try { await it.click({ timeout, ...o }); } catch (e) { if (/performing click action/.test(String(e))) sent = e; throw e; }
+  }, soon);
+}
+
+/** blocked runs in the page: one that is gone, disabled, or has something else where it
+ *  would be pressed. Nothing lies in the way of a keyboard, and what cannot be seen takes
+ *  no key either. */
+function blocked(all: Element[], by: 'hand' | 'keyboard'): boolean {
+  const e = all[0];
+  if (!e || e.matches(':disabled') || e.closest('[aria-disabled=true], [inert]')) return true;
+  const box = e.getBoundingClientRect();
+  if (!e.checkVisibility({ visibilityProperty: true }) || !box.width || !box.height) return true;
+  if (by === 'keyboard') return false;
+  const middle = () => { const r = [...e.getClientRects()].find((r) => r.width * r.height > 0.99); return r && { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+  let at = middle();
+  if (at && (at.x < 0 || at.y < 0 || at.x >= innerWidth || at.y >= innerHeight)) { e.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); at = middle(); }
+  if (!at) return true;
+  // What is drawn there, down into web components, which answer for all they hold.
+  let hit = document.elementFromPoint(at.x, at.y);
+  for (let inner = hit; inner; ) { hit = inner; inner = hit.shadowRoot?.elementFromPoint(at.x, at.y) ?? null; if (inner === hit) break; }
+  const labels = [...((e as HTMLInputElement).labels ?? [])] as Node[];
+  for (let n: Node | null = hit; n; n = (n as Element).assignedSlot ?? n.parentNode ?? (n as ShadowRoot).host ?? null) if (n === e || labels.includes(n)) return false;
+  return true;
+}
+
 let marks = 0;
 /** judged reads one control and marks it, in a single step in the page. No mark is
  *  used twice, on this page or on any other. */
 export async function judged(pw: PWPage, one: Locator): Promise<Judged> {
   await help(pw);
-  return one.evaluate((e, mark) => (window as unknown as WithHelper).__af!.judge(e, mark), `h${++marks}`, { timeout: 2_000 });
+  return patiently(one, (timeout) => one.evaluate((e, mark) => (window as unknown as WithHelper).__af!.judge(e, mark), `h${++marks}`, { timeout }), 2_000, { by: 'keyboard' });
 }
 /** pressJudged presses the very element that was judged, and answers false when it
  *  was not to be pressed or had become something else by then. */
 export async function pressJudged(pw: PWPage, j: Judged, timeout: number, o: { readonly noWaitAfter?: boolean } = {}): Promise<boolean> {
   if (j.harms) return false;
-  const it = pw.locator(`[data-af-held="${j.mark}"]`);
-  await it.click({ timeout, ...o });
+  await click(pw.locator(`[data-af-held="${j.mark}"]`), timeout, o);
   return !await pw.evaluate((m) => !!document.querySelector(`[data-af-held="${m}"][data-af-refused]`), j.mark).catch(() => false);
 }
 /** mayEnd lets the next press be one that ends something, for a check that is there

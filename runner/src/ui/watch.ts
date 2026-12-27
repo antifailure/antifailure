@@ -18,7 +18,7 @@ const UNANIMATED = /^(?:Uncaught (?:\(in promise\) )?)?(?:(?:AbortError|InvalidS
 /** MACHINE is a file or an answer the browser dropped because the network of the machine it
  *  runs on changed, as it does whenever another job starts or stops a container.
  *  The application did nothing, and its next visitor gets it. */
-const MACHINE = /ERR_(?:NETWORK_CHANGED|INTERNET_DISCONNECTED)/;
+export const MACHINE = /ERR_(?:NETWORK_CHANGED|INTERNET_DISCONNECTED)/;
 /** CUT is a connection that the other side closed. The browser asks again by itself when
  *  it had only kept an old connection for too long, so one that is heard of here was new. */
 const CUT = /ERR_(?:EMPTY_RESPONSE|CONNECTION_(?:RESET|CLOSED))/;

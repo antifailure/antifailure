@@ -1,4 +1,4 @@
-import { after, before, test, type TestContext } from 'node:test';
+import { after, before, describe, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, errors, type Browser, type Locator } from 'playwright';
 import { fillForm } from '../src/ui/conditions.ts';
@@ -34,7 +34,7 @@ async function on(html: string, answer?: (code: string, turn: number) => Promise
   const state = { id: 'x', place: '/', url: 'http://app.test/', title: '', path: [], start: 'http://app.test/' };
   const flaky: typeof open = (x) => breaks.includes(++opened) ? Promise.reject(new Error('the browser did not answer')) : open(x);
   const [a, b] = await Promise.all([use({ open: flaky, state, seed: 's' }), onPhones({ open, state, seed: 's', phone: PHONE })]);
-  return { kinds: [...a.observations, ...b.observations].map((x) => x.kind), touched: [...new Set(touched)], missing: [...a.missing, ...b.missing].join('\n') };
+  return { kinds: [...a.observations, ...b.observations].map((x) => x.kind), details: [...a.observations, ...b.observations].map((x) => `${x.kind} ${x.detail}`), touched: [...new Set(touched)], missing: [...a.missing, ...b.missing].join('\n') };
 }
 
 test('a control that destroys something is never used, however it is named', LIMIT, async () => {
@@ -169,6 +169,96 @@ test('a form that opens with what was saved waits for something to change', LIMI
   const [name, tick, days, never] = await Promise.all([on(form('n.oninput=()=>{b.disabled=n.value==="Acme"}')), on(form('k.onchange=()=>{b.disabled=k.checked}')), on(form('d.oninput=()=>{b.disabled=d.value==="30"||!d.validity.valid}')), on(form(''))]);
   assert.deepEqual([name, tick, days, never].map((r) => r.kinds.includes('never_enabled')), [false, false, false, true], never.missing);
 });
+// Each waits for a page that is slow on purpose, so they wait together.
+describe('a page that is only slow', { concurrency: 4 }, () => {
+test('a form that opens with what was saved is changed on a page that is busy past the short limit', LIMIT, async () => {
+  // Busy when its field is about to be looked at, or right after, when it is about to be
+  // changed. What is read of the field just before starts it.
+  const busy = 'const t=Date.now();while(Date.now()-t<2600);';
+  const form = (field: string, ready: string, when: 'look' | 'change') => on(`<h1>Settings</h1><form onsubmit="event.preventDefault()"><label>Value ${field}</label><button id="b" disabled>Save</button></form><script>f.oninput=f.onchange=()=>{b.disabled=!(${ready})};${when === 'look' ? `const was=f.validity;Object.defineProperty(f,'validity',{get(){setTimeout(()=>{${busy}},0);return was}})` : `Object.defineProperty(f,'step',{get(){setTimeout(()=>{${busy}},0);return ''}})`}</script>`);
+  const cases = [
+    ['<input id="f" value="Acme">', 'f.value!=="Acme"', 'look'], ['<input id="f" value="Acme">', 'f.value!=="Acme"', 'change'],
+    ['<input id="f" type="number" value="30">', 'f.value!=="30"', 'change'], ['<input id="f" type="checkbox" checked>', '!f.checked', 'change'],
+    ['<select id="f"><option>One<option selected>Two</select>', 'f.value!=="Two"', 'change'],
+  ] as const;
+  const all = []; for (const c of cases) all.push([c[0], c[2], (await form(c[0], c[1], c[2])).kinds.includes('never_enabled')]);
+  assert.deepEqual(all, cases.map((c) => [c[0], c[2], false]));
+});
+test('a step that takes any code is found on a slow machine, and one that was not tried is said', { ...LIMIT, concurrency: true }, async (t) => {
+  await Promise.all([
+    t.test('answers that come late', async () => {
+      const [any, checked] = await Promise.all([on(CODE(), after6s(200)), on(CODE(), after6s(422))]);
+      assert.ok(any.kinds.includes('code_not_checked'), any.missing);
+      assert.ok(!checked.kinds.includes('code_not_checked')); assert.doesNotMatch(checked.missing, /the code/);
+    }),
+    t.test('a first try that is never answered', async () => {
+      const r = await on(CODE(), (_, turn) => turn === 1 ? never() : Promise.resolve(200));
+      assert.ok(r.kinds.includes('code_not_checked'), r.missing);
+    }),
+    t.test('no try that is ever answered', async () => {
+      const r = await on(CODE(), never);
+      assert.ok(!r.kinds.includes('code_not_checked')); assert.match(r.missing, /Could not check the code on \/: a code was typed in/);
+    }),
+    t.test('a field nobody could type into', async () => {
+      const r = await on(CODE('f.code.readOnly=true'), () => Promise.resolve(200));
+      assert.ok(!r.kinds.includes('code_not_checked')); assert.match(r.missing, /Could not check the code on \//);
+    }),
+  ]);
+});
+test('a field that could not be changed in time is said, and one that something covers is not', LIMIT, async () => {
+  const form = (field: string, script = '') => on(`<h1>Settings</h1><form onsubmit="event.preventDefault()"><label>Value ${field}</label><button id="b" disabled>Save</button></form><script>${script}</script>`);
+  const [slow, covered] = await Promise.all([
+    form('<input id="f" value="Acme">', "Object.defineProperty(f,'step',{get(){setTimeout(()=>{const t=Date.now();while(Date.now()-t<15000);},0);return ''}})"),
+    form('<span style="position:relative"><input id="f" type="checkbox" checked><i style="position:absolute;inset:0;z-index:1"></i></span>'),
+  ]);
+  assert.ok(!slow.kinds.includes('never_enabled'), slow.kinds.join()); assert.match(slow.missing, /Could not check whether "Save" is ever enabled on \/: /);
+  assert.ok(covered.kinds.includes('never_enabled'), covered.missing);
+});
+test('a button nothing enables is found beside a field that cannot be seen', LIMIT, async () => {
+  const all = await Promise.all(['visibility:hidden', 'width:0;height:0;padding:0;border:0'].map((style) => on(`<h1>Settings</h1><form onsubmit="event.preventDefault()"><label>Name <input value="Acme"></label><input name="t" value="x7" style="${style}"><button disabled>Save</button></form>`)));
+  for (const r of all) { assert.ok(r.kinds.includes('never_enabled'), r.missing); assert.equal(r.missing, ''); }
+});
+// The first field takes one value and then no other, so a try that changes it runs out.
+const ONCE = (label: string, rest: string, answer: string) => `<h1>People</h1><form onsubmit="event.preventDefault();${answer}"><label>${label} <input id="a" oninput="this.readOnly=true"></label>${rest}<button>Add</button></form><p id="o"></p>`;
+test('one wrong answer that ran out of time does not end the others', LIMIT, async () => {
+  const r = await on(ONCE('Team', '<label>Slug <input id="s"></label><label>Note <input id="n"></label>', "if(/[!@]/.test(s.value)){n.value='';o.textContent='That slug is not valid.'}else o.textContent='Saved.'"));
+  assert.ok(r.kinds.includes('lost_input'), `${r.kinds.join()} ${r.missing}`);
+  assert.equal(r.missing.match(/Could not check one wrong answer among right ones on \//g)?.length, 1, r.missing);
+});
+test('one real address that ran out of time does not end the names', LIMIT, async () => {
+  const r = await on(ONCE('Email', '<label>Full name <input id="n"></label>', "o.textContent=/['-]/.test(n.value)?'That name is not valid.':'Added.'"));
+  assert.ok(r.kinds.includes('rejects_real_people'), `${r.kinds.join()} ${r.missing}`);
+  assert.equal(r.missing.match(/Could not check real names and addresses on \//g)?.length, 1, r.missing);
+});
+test('a page that was not reached again is said', LIMIT, async () => {
+  let opened = 0;
+  const open = async () => {
+    const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); const place = ++opened === 1 ? '' : "history.replaceState(null,'','/elsewhere')";
+    await pw.route('http://app.test/**', (r) => r.fulfill({ contentType: 'text/html', body: `<!doctype html><title>x</title><link rel="icon" href="data:,"><h1>Files</h1><button>Open</button><script>${place}</script>` }));
+    return { pw, watch: await Watch.attach(c, pw), close: async () => { await closed(c.close()); } };
+  };
+  const r = await use({ open, state: { id: 'x', place: '/', url: 'http://app.test/', title: '', path: [], start: 'http://app.test/' }, seed: 's' });
+  assert.match(r.missing.join('\n'), /Could not check "Open" on \/: the way to it did not lead there again/);
+});
+
+// The page can no longer be scrolled once the dialog was closed, however it was closed.
+const DIALOG = (close: string, more = '') => `<h1>Gallery</h1><button id="g">Preview</button><div id="d" role="dialog" aria-modal="true" aria-label="Preview" style="position:fixed;inset:60px;background:#fff" hidden><button id="c" ${close}>Close</button></div><div style="height:1800px">Pictures from the spring.</div>
+  <script>const show=()=>{d.hidden=false;document.body.style.overflow='hidden'};const shut=()=>{d.hidden=true};g.onclick=show;c.onclick=shut;addEventListener('keydown',(e)=>{if(e.key==='Escape')shut()});addEventListener('click',(e)=>{if(!d.hidden&&e.target===document.body)shut()});${more}</script>`;
+const stuckIn = async (html: string, answer?: Parameters<typeof on>[1]) => { const r = await on(html, answer); return { found: r.details.filter((x) => x.startsWith('scroll_stuck')), missing: r.missing }; };
+test('a page that stays stuck after a dialog is found when its button moves into place past the short limit', LIMIT, async () => {
+  const r = await stuckIn(`<style>@keyframes m{from{margin-left:0}to{margin-left:90px}}</style>${DIALOG('style="animation:m .3s linear 13"')}`);
+  assert.equal(r.found.length, 1, r.missing); assert.match(r.found[0]!, /closed with its own button or Escape/);
+});
+test('a dialog that waits for an answer is waited for', LIMIT, async () => {
+  const r = await stuckIn(DIALOG('', "g.onclick=()=>{fetch('/verify',{method:'POST',body:'x'}).then(show)};"), async () => { await new Promise((ok) => setTimeout(ok, 4_000)); return 200; });
+  assert.equal(r.found.length, 1, r.missing);
+});
+test('a way out that could not be tried is said, and the others are still found', LIMIT, async () => {
+  const r = await stuckIn(`<style>@keyframes m{from{margin-left:0}to{margin-left:90px}}</style>${DIALOG('style="animation:m .3s infinite alternate linear"')}`);
+  assert.equal(r.found.length, 1, r.missing); assert.match(r.found[0]!, /is closed with Escape/);
+  assert.match(r.missing, /Could not check whether the page can be scrolled after what "Preview" opens is closed with its own button on \/: /);
+});
+});
 test('a page that says why a button is disabled is believed, and one that says something else is not', LIMIT, async () => {
   const form = (said: string, more = '') => on(`<h1>Keys</h1><p>${said}</p><form onsubmit="event.preventDefault()"><label>Store a key <input type="password" ${more}></label><button disabled>Store</button></form>`);
   const [cannot, other, marked] = await Promise.all([form('This installation cannot store a key.'), form('This installation cannot send mail.'), form('Your own key.', 'aria-invalid="true"')]);
@@ -230,24 +320,3 @@ const CODE = (extra = '') => `<main><form id="f"><label>Six digit code <input na
 const after6s = (status: number) => () => new Promise<number>((ok) => { setTimeout(() => { ok(status); }, 6_000); });
 const never = () => new Promise<number>(() => undefined);
 
-test('a step that takes any code is found on a slow machine, and one that was not tried is said', { ...LIMIT, concurrency: true }, async (t) => {
-  await Promise.all([
-    t.test('answers that come late', async () => {
-      const [any, checked] = await Promise.all([on(CODE(), after6s(200)), on(CODE(), after6s(422))]);
-      assert.ok(any.kinds.includes('code_not_checked'), any.missing);
-      assert.ok(!checked.kinds.includes('code_not_checked')); assert.doesNotMatch(checked.missing, /the code/);
-    }),
-    t.test('a first try that is never answered', async () => {
-      const r = await on(CODE(), (_, turn) => turn === 1 ? never() : Promise.resolve(200));
-      assert.ok(r.kinds.includes('code_not_checked'), r.missing);
-    }),
-    t.test('no try that is ever answered', async () => {
-      const r = await on(CODE(), never);
-      assert.ok(!r.kinds.includes('code_not_checked')); assert.match(r.missing, /Could not check the code on \/: a code was typed in/);
-    }),
-    t.test('a field nobody could type into', async () => {
-      const r = await on(CODE('f.code.readOnly=true'), () => Promise.resolve(200));
-      assert.ok(!r.kinds.includes('code_not_checked')); assert.match(r.missing, /Could not check the code on \//);
-    }),
-  ]);
-});

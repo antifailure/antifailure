@@ -56,3 +56,22 @@ test('what one visitor met because this machine lost a file is no finding of the
   assert.equal(r.users, 4);
   assert.deepEqual(r.missing, ['The network of this machine changed while a page was loading, so what broke on that visit was not judged: / lost its script /app.js.']);
 });
+
+test('a page this machine lost is opened again, and one the application lost is not', { timeout: 120_000 }, async () => {
+  const visit = async (how?: 'internetdisconnected' | 'connectionreset') => {
+    const r = await population({ open: async (o) => {
+      const p = await open(o); let lose = how !== undefined;
+      await p.pw.context().route('http://shop.test/**', (r) => {
+        if (lose && r.request().url().endsWith('/next')) { lose = false; return r.abort(how); }
+        return r.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="en"><title>Shop</title><link rel="icon" href="data:,"><meta name="viewport" content="width=device-width"><p>Shop</p><a href="/next">Next</a></html>' });
+      });
+      return p;
+    }, starts: ['http://shop.test/'], seed: 'lost page', users: 4, steps: 3 });
+    assert.equal(r.users, 4, r.missing.join(' '));
+    return r.choices;
+  };
+  const calm = await visit();
+  assert.ok(calm.every((all) => !all.includes('left')) && calm.some((all) => all.slice(0, -1).some((c) => c.endsWith('Next'))), JSON.stringify(calm));
+  assert.deepEqual(await visit('internetdisconnected'), calm);
+  assert.ok((await visit('connectionreset')).some((all) => all.includes('left')));
+});

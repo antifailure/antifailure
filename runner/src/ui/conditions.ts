@@ -8,7 +8,7 @@
 import type { Page as PWPage, Request } from 'playwright';
 import { destructive } from '../explore.ts';
 import { freshIdentity, identityValueFor } from '../workflow.ts';
-import { controls, find, waiting } from './control.ts';
+import { click, controls, find, waiting } from './control.ts';
 import { offline } from './kept.ts';
 import { PageSilent, unlessSilent } from './limit.ts';
 import type { OpenedPage, Reading, UIObservation } from './types.ts';
@@ -336,7 +336,7 @@ export async function runCondition(o: ConditionRun): Promise<Reading> {
       const before = await readState(p.pw);
       const broke = await fail(p, o.condition);
       p.watch.did(`pressing "${c.name}"`);
-      await (await find(p.pw, { name: c.name })).click({ timeout: 4_000, noWaitAfter: true });
+      await click(await find(p.pw, { name: c.name }), 4_000, { noWaitAfter: true });
       await p.pw.waitForTimeout(700);
       if (broke.calls.length === 0) { missing.push(`Pressing "${c.name}" on ${o.url} made no request to fail, so it was not judged while ${what}.`); return; }
       await p.pw.waitForTimeout(hung ? 11_300 : 800);
