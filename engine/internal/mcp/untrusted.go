@@ -323,7 +323,7 @@ func safeFindings(in []report.Finding, migration *report.Migration) (FindingPage
 		}
 		switch f.Rule {
 		case gate.RuleMigrationLock:
-			safe.Detail = "It was sampled, so it was held at least that long and probably longer."
+			safe.Detail = "It was sampled, so it was held at least that long and probably longer." + lineIn(f.Detail)
 		case gate.RuleMigrationRewrite:
 			safe.Detail = "The database reported it. It is not a guess from the statement."
 		default:

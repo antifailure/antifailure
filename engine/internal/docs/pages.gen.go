@@ -1811,6 +1811,34 @@ A migrate command of your own commits when it wants, so a lock it holds only bri
 missed. When no sample saw a lock, the report says the locks were not observed. That does
 not mean that none was taken.
 
+### Who has to wait
+
+The report says what nobody could do with a table, and for how long:
+
+` + "`" + "`" + "`" + `
+Who has to wait while the database changes:
+  Nobody can change orders for at least 4.2s while this change runs.
+    migrations/0007_index.sql, line 3: CREATE INDEX orders_note ON orders (note).
+    Instead: Use CREATE INDEX CONCURRENTLY, outside a transaction.
+` + "`" + "`" + "`" + `
+
+There are three cases. A table that nobody can read or change is the worst. A table that
+nobody can change can still be read. An ` + "`" + `UPDATE` + "`" + ` only stops people who want to change the
+same rows, so it never fails the check.
+
+When a wait was measured, the [lint rule](#the-lint-rules) for the same statement is part of it, so
+one statement is one finding. If your policy makes that rule fail, the wait fails too.
+
+Your limit is for the time in which the migration held the lock. Sometimes a migration has to
+wait for a long query first, and everybody who comes later stands behind the migration. The
+report says so and names the query. That part only warns, because your change is not what is slow.
+
+The file and the line are found by the text of the SQL. Rails, Django, Knex and Alembic
+write the SQL themselves. There the line is the call with the same table and names. When two
+places fit equally well, the report names none of them.
+
+The time is measured on the safe database copy. If your real table is bigger, it takes longer there.
+
 ### Records before and after the migration
 
 The rehearsal counts every row in each ordinary table. If the row count stays

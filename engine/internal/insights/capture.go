@@ -34,6 +34,9 @@ import (
 // The end trigger updates the newest unfinished row rather than matching on
 // the statement text, because one DDL command can fire the pair more than once
 // when it cascades, and the innermost is the one that finished.
+//
+// Each function keeps the search_path of now. A REFRESH MATERIALIZED VIEW CONCURRENTLY
+// runs with one of its own, where these tables are not found, and the migration failed.
 const captureSQL = `
 CREATE TABLE IF NOT EXISTS af_insights_ddl (
   seq        bigserial PRIMARY KEY,
@@ -50,7 +53,7 @@ CREATE TABLE IF NOT EXISTS af_insights_rewrites (
 );
 
 CREATE OR REPLACE FUNCTION af_insights_ddl_start() RETURNS event_trigger
-LANGUAGE plpgsql AS $af$
+LANGUAGE plpgsql SET search_path FROM CURRENT AS $af$
 BEGIN
   INSERT INTO af_insights_ddl (tag, statement, started_at)
   VALUES (tg_tag, current_query(), clock_timestamp());
@@ -58,7 +61,7 @@ END;
 $af$;
 
 CREATE OR REPLACE FUNCTION af_insights_ddl_end() RETURNS event_trigger
-LANGUAGE plpgsql AS $af$
+LANGUAGE plpgsql SET search_path FROM CURRENT AS $af$
 BEGIN
   UPDATE af_insights_ddl SET ended_at = clock_timestamp()
   WHERE seq = (SELECT max(seq) FROM af_insights_ddl WHERE ended_at IS NULL);
@@ -66,7 +69,7 @@ END;
 $af$;
 
 CREATE OR REPLACE FUNCTION af_insights_note_rewrite() RETURNS event_trigger
-LANGUAGE plpgsql AS $af$
+LANGUAGE plpgsql SET search_path FROM CURRENT AS $af$
 BEGIN
   INSERT INTO af_insights_rewrites (table_name, reason, statement)
   VALUES (
@@ -216,6 +219,7 @@ func (c *capture) timings(ctx context.Context) []StatementTiming {
 		out = append(out, StatementTiming{
 			Index: i + 1,
 			SQL:   normalise(d.Statement),
+			raw:   d.Statement,
 			MS:    d.MS,
 		})
 	}

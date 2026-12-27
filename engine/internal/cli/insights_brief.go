@@ -87,10 +87,13 @@ func briefInsights(o *Output, full insights.Full) string {
 			}
 			b.WriteString("\n")
 		}
-		if len(r.Lint) > 0 {
-			fmt.Fprintf(&b, "  %s\n", o.S(StyleBold, count(len(r.Lint), "finding")))
-			for _, l := range r.Lint {
+		if lint := r.LintLeft(); len(lint) > 0 {
+			fmt.Fprintf(&b, "  %s\n", o.S(StyleBold, count(len(lint), "finding")))
+			for _, l := range lint {
 				fmt.Fprintf(&b, "    %s  %s\n", o.S(StyleBad, string(l.ID)), l.Rule.Title())
+				if l.Fix == "" {
+					continue
+				}
 				const lead = "              fix  "
 				for i, line := range wrapWords(firstSentence(coverage.Flatten(l.Fix)), width-len(lead)) {
 					prefix := strings.Repeat(" ", len(lead))
@@ -102,6 +105,10 @@ func briefInsights(o *Output, full insights.Full) string {
 			}
 			b.WriteString("\n")
 		}
+	}
+
+	if full.Rehearsal != nil {
+		b.WriteString(insights.WaitsText(full.Rehearsal.Waits))
 	}
 
 	var more []string

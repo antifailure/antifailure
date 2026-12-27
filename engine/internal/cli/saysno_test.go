@@ -602,8 +602,8 @@ func proveBlockingLockIsNamed(t *testing.T) bool {
 	run.Migration = migration
 	require.Equal(t, report.VerdictFail, run.Verdict())
 	comment := run.Comment()
-	require.Contains(t, comment, "the strongest was AccessExclusiveLock",
-		"the comment refuses without naming the lock and the table")
+	require.Contains(t, comment, "Nobody can read or change orders for at least 3.",
+		"the comment refuses without naming what is blocked and the table")
 	require.Contains(t, comment, "| `orders` | AccessExclusiveLock |",
 		"the measured hold time is missing from the migration table")
 	require.Equal(t, aferrors.ExitTestFailure, exitCodeOfSilent(t, ciExit(run)))
