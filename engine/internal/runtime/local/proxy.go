@@ -18,6 +18,7 @@ import (
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 
+	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
@@ -665,57 +666,117 @@ type Recording struct {
 	BodyOmitted bool   `json:"body_omitted"`
 }
 
+// recordingPatience is how long Recordings waits for the next recording that has
+// started. The sidecar cleans one at a time and gives each ten seconds.
+const recordingPatience = 30 * time.Second
+
 // Recordings reads the responses the sidecar kept for an environment, one per
 // host, method, path and status. It answers an empty, non-nil list when the
 // sidecar ran and kept none, and nil when there was no sidecar to read.
+//
+// An answer reaches the application before its copy is cleaned, so a recording
+// can still be on its way when the log is read. This waits for it.
 func (r *Runtime) Recordings(ctx context.Context, envID string) ([]Recording, error) {
-	lines, overflow, err := r.sidecarLines(ctx, envID, "all", recordingLogLimit)
-	if err != nil {
-		return nil, err
+	return allRecordings(ctx, r.clock, func() ([]string, error) {
+		lines, overflow, err := r.sidecarLines(ctx, envID, "all", recordingLogLimit)
+		if err == nil && overflow {
+			// A cut log ends in a half line, which would read as corruption, so the
+			// reason is said here rather than left to the parser.
+			err = fmt.Errorf("egress recording log exceeds the %d MiB inspection limit", recordingLogLimit>>20)
+		}
+		return lines, err
+	})
+}
+
+// allRecordings reads the log until every recording that started is in it. The
+// patience starts again with each one that arrives.
+func allRecordings(ctx context.Context, clk clock.Clock, read func() ([]string, error)) ([]Recording, error) {
+	last, deadline := -1, time.Time{}
+	for {
+		lines, err := read()
+		if err != nil {
+			return nil, err
+		}
+		recs, missing, err := parseRecordings(lines)
+		if err != nil || missing == 0 {
+			return recs, err
+		}
+		if now := clk.Now(); len(recs) != last {
+			last, deadline = len(recs), now.Add(recordingPatience)
+		} else if !now.Before(deadline) {
+			return nil, unfinishedRecordings(missing)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-clk.After(100 * time.Millisecond):
+		}
 	}
-	if overflow {
-		// A cut log ends in a half line, which would read as corruption, so the
-		// reason is said here rather than left to the parser.
-		return nil, fmt.Errorf("egress recording log exceeds the %d MiB inspection limit", recordingLogLimit>>20)
+}
+
+// unfinishedRecordings is the refusal to hand over a list that lacks something.
+func unfinishedRecordings(missing int) error {
+	what := "1 recorded response was"
+	if missing != 1 {
+		what = fmt.Sprintf("%d recorded responses were", missing)
 	}
-	return parseRecordings(lines)
+	return fmt.Errorf("%s never finished in the network proxy of this app copy, so the list is not complete; "+
+		"send the request again after af down and af up", what)
 }
 
 // ParseRecordings reads recording lines from a sidecar log, the same way
 // Recordings does, for a caller that already holds the log.
 func ParseRecordings(body []byte) ([]Recording, error) {
-	return parseRecordings(sidecarLinesFrom(body))
+	recs, missing, err := parseRecordings(sidecarLinesFrom(body))
+	if err == nil && missing > 0 {
+		return nil, unfinishedRecordings(missing)
+	}
+	return recs, err
 }
 
 // parseRecordings keeps the recording events and ignores every other kind of
 // line. A malformed line is an error rather than a skipped one, for the reason
 // parseDecisions gives: a recording that was silently lost is a fixture that
-// quietly answers less than the service did.
-func parseRecordings(lines []string) ([]Recording, error) {
+// quietly answers less than the service did. missing counts the recordings that
+// were announced and are not there; an older sidecar announces none.
+func parseRecordings(lines []string) (recs []Recording, missing int, err error) {
 	if lines == nil {
-		return nil, nil
+		return nil, 0, nil
 	}
 	out := []Recording{}
+	// Counted per number, because a sidecar that was restarted begins again at one
+	// in the same log.
+	pending := map[uint64]int{}
 	for _, line := range lines {
 		// The event is read first, so that a decision or a message that shares
 		// a field name with a recording with another type is never decoded as
 		// one.
 		var kind struct {
-			Event string `json:"event"`
+			Event  string `json:"event"`
+			Number uint64 `json:"number"`
 		}
 		if err := json.Unmarshal([]byte(line), &kind); err != nil {
-			return nil, fmt.Errorf("sidecar recording log contains incomplete JSON: %w", err)
+			return nil, 0, fmt.Errorf("sidecar recording log contains incomplete JSON: %w", err)
+		}
+		if kind.Event == "recording_started" {
+			pending[kind.Number]++
+			missing++
+			continue
 		}
 		if kind.Event != "recording" {
 			continue
 		}
 		var rec Recording
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
-			return nil, fmt.Errorf("sidecar recording log contains incomplete JSON: %w", err)
+			return nil, 0, fmt.Errorf("sidecar recording log contains incomplete JSON: %w", err)
+		}
+		if pending[kind.Number] > 0 {
+			pending[kind.Number]--
+			missing--
 		}
 		out = append(out, rec)
 	}
-	return out, nil
+	return out, missing, nil
 }
 
 // parseMessages keeps the two answers apart that its readers depend on: nil
