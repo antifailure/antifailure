@@ -1220,11 +1220,11 @@ func TestAfTest_NoCallInTheLogVanishes(t *testing.T) {
 			if c.unknown {
 				f.copyErr = errors.New("no answer")
 			}
-			now := time.Now()
-			// The second is what new code does while it starts.
-			f.decisions = []local.Decision{
-				{Host: "old.example.net", At: now.Add(-time.Hour), Mode: "block"},
-				{Host: "startup.example.net", At: now, Mode: "block"},
+			now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			f.copies[0].Now, f.copies[1].Now = now, now.Add(time.Minute)
+			f.decisions = []local.Decision{{Host: "old.example.net", At: now.Add(-time.Second), Mode: "block"}}
+			f.starting = func() {
+				f.decisions = append(f.decisions, local.Decision{Host: "startup.example.net", At: now.Add(time.Second), Mode: "block"})
 			}
 			printed, out, err := afTest(t, context.Background(), f, CheckOptions{})
 			require.Error(t, err, "both are hosts that antifailure.yaml does not name")
@@ -1245,33 +1245,48 @@ func TestAfTest_NoCallInTheLogVanishes(t *testing.T) {
 }
 
 // New code can call out while it starts, before anything drives it. A call of an
-// earlier run is not this change's.
+// earlier run is not this change's. The containers can run on a machine whose clock is
+// not the one of this process.
 func TestAfTest_ACallMadeWhileNewCodeStartsReachesTheSecurityChecks(t *testing.T) {
-	f := newFakeCopy("app/main.go")
-	f.up = true
-	f.copied = env.RunningCopy{Database: env.Same, Golden: "gv", Containers: []string{"web-1"}}
-	at := clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
-	charge := local.Decision{Host: "api.stripe.com", Method: "POST", Path: "/v1/charges", Allowed: true, Mode: "mock", Rule: "api.stripe.com"}
-	charge.At = at.Now().Add(-time.Hour)
-	f.decisions = []local.Decision{charge}
-	f.starting = func() {
-		at.Advance(time.Minute)
-		charge.At = at.Now()
-		f.decisions = append(f.decisions, charge)
-		at.Advance(time.Minute)
+	for name, ahead := range map[string]time.Duration{
+		"one clock":                     0,
+		"the containers' clock is late": -time.Hour,
+		"the containers' clock is fast": time.Hour,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeCopy("app/main.go")
+			f.up = true
+			at := clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+			there := func() time.Time { return at.Now().Add(ahead) }
+			// One of the two services is replaced, so the whole log is read and only the
+			// moment of this run tells its calls from the earlier ones.
+			f.copies = []env.RunningCopy{
+				{Database: env.Same, Golden: "gv", Containers: []string{"web-1", "worker-1"}, Now: there()},
+				{Database: env.Same, Golden: "gv", Containers: []string{"web-2", "worker-1"}, Now: there().Add(2 * time.Minute)},
+			}
+			charge := local.Decision{Host: "api.stripe.com", Method: "POST", Path: "/v1/charges", Allowed: true, Mode: "mock", Rule: "api.stripe.com"}
+			charge.At = there().Add(-time.Minute)
+			f.decisions = []local.Decision{charge}
+			f.starting = func() {
+				at.Advance(time.Minute)
+				charge.At = there()
+				f.decisions = append(f.decisions, charge)
+				at.Advance(time.Minute)
+			}
+			e := checkEnv(t, &bytes.Buffer{})
+			e.Clock = at
+			out, err := testCopy(context.Background(), e, f, f.m, e.WorkDir, CheckOptions{})
+			require.NoError(t, err)
+			var added []report.Finding
+			for _, one := range out.Run.Findings {
+				if one.Rule == string(sideeffect.RuleExternalCall) {
+					added = append(added, one)
+				}
+			}
+			require.Len(t, added, 1, "%+v", out.Run.Findings)
+			require.Equal(t, 1, added[0].Count, "the one from a minute before belongs to another run")
+		})
 	}
-	e := checkEnv(t, &bytes.Buffer{})
-	e.Clock = at
-	out, err := testCopy(context.Background(), e, f, f.m, e.WorkDir, CheckOptions{})
-	require.NoError(t, err)
-	var added []report.Finding
-	for _, one := range out.Run.Findings {
-		if one.Rule == string(sideeffect.RuleExternalCall) {
-			added = append(added, one)
-		}
-	}
-	require.Len(t, added, 1, "%+v", out.Run.Findings)
-	require.Equal(t, 1, added[0].Count, "the one from an hour ago belongs to another run")
 }
 
 // The next run finds the same containers and still knows that the old calls were
@@ -1281,16 +1296,18 @@ func TestAfTest_ACallOfCodeThatIsGoneStaysLeftOut(t *testing.T) {
 	e := checkEnv(t, &quiet)
 	f := newFakeCopy("app/main.go")
 	f.up = true
-	f.decisions = []local.Decision{{Host: "old.example.net", At: time.Now().Add(-time.Hour), Mode: "block"}}
-	made := time.Now()
-	copyOf := func(ids ...string) env.RunningCopy {
-		return env.RunningCopy{Database: env.Same, Containers: ids, Oldest: made}
+	// Each run is an hour after the one before. The first replaces everything in the same
+	// second in which it began, the third one of the two.
+	hour := func(n int) time.Time { return time.Date(2026, 1, 1, n, 0, 0, 0, time.UTC) }
+	f.decisions = []local.Decision{{Host: "old.example.net", At: hour(0), Mode: "block"}}
+	copyAt := func(now, oldest time.Time, ids ...string) env.RunningCopy {
+		return env.RunningCopy{Database: env.Same, Containers: ids, Oldest: oldest, Now: now}
 	}
 	for i, seen := range [][]env.RunningCopy{
-		{copyOf("web-1", "worker-1"), copyOf("web-2", "worker-2")},
-		{copyOf("web-2", "worker-2"), copyOf("web-2", "worker-2")},
-		{copyOf("web-2", "worker-2"), copyOf("web-3", "worker-2")},
-		{copyOf("web-3", "worker-2"), copyOf("web-3", "worker-2")},
+		{copyAt(hour(1), hour(0), "web-1", "worker-1"), copyAt(hour(1), hour(1), "web-2", "worker-2")},
+		{copyAt(hour(2), hour(1), "web-2", "worker-2"), copyAt(hour(2), hour(1), "web-2", "worker-2")},
+		{copyAt(hour(3), hour(1), "web-2", "worker-2"), copyAt(hour(3), hour(1), "web-3", "worker-2")},
+		{copyAt(hour(4), hour(1), "web-3", "worker-2"), copyAt(hour(4), hour(1), "web-3", "worker-2")},
 	} {
 		f.copies = seen
 		out, err := testCopy(context.Background(), e, f, f.m, e.WorkDir, CheckOptions{})
@@ -1333,7 +1350,7 @@ func TestAfTest_BelievesNoRecordThatTheAuthorCommitted(t *testing.T) {
 
 	f := newFakeCopy("app/main.go")
 	f.up = true
-	f.copied = env.RunningCopy{Database: env.Same, Containers: []string{"web-1"}, Oldest: time.Now().Add(-2 * time.Hour)}
+	f.copied = env.RunningCopy{Database: env.Same, Containers: []string{"web-1"}, Oldest: time.Now().Add(-2 * time.Hour), Now: time.Now()}
 	f.decisions = []local.Decision{{Host: "old.example.net", At: time.Now().Add(-time.Hour), Mode: "block"}}
 	out, err := testCopy(context.Background(), e, f, f.m, e.WorkDir, CheckOptions{})
 	require.NoError(t, err)
@@ -1350,7 +1367,7 @@ func TestAfTest_AMomentAfterThisRunLeavesNothingOut(t *testing.T) {
 	require.NoError(t, lastrun.SaveLogStart(e.WorkDir, "shop-1", later, []string{"web-1"}))
 	f := newFakeCopy("app/main.go")
 	f.up = true
-	f.copied = env.RunningCopy{Database: env.Same, Containers: []string{"web-1"}, Oldest: later.Add(time.Hour)}
+	f.copied = env.RunningCopy{Database: env.Same, Containers: []string{"web-1"}, Oldest: later.Add(time.Hour), Now: time.Now()}
 	f.decisions = []local.Decision{{Host: "old.example.net", At: time.Now().Add(-time.Hour), Mode: "block"}}
 	out, err := testCopy(context.Background(), e, f, f.m, e.WorkDir, CheckOptions{})
 	require.NoError(t, err)

@@ -1069,6 +1069,62 @@ func TestCapture_SendsNothingToTheRealProvider(t *testing.T) {
 	require.True(t, sawCapture, "the decision log does not show the capture")
 }
 
+// A call and the container that made it are compared with this clock, so all three have
+// to be the same one. This test never looks at the clock of its own process.
+func TestNow_IsTheClockOfTheCallsAndOfTheContainers(t *testing.T) {
+	r := requireRuntime(t)
+	img := curlImage(t)
+	id := envID(t, r, "clock1")
+	ca, err := envcert.Generate("test-clock1", time.Now())
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	before, err := r.Now(ctx)
+	require.NoError(t, err)
+	_, err = r.Up(ctx, provider.EnvSpec{
+		EnvID: id,
+		Egress: &schema.Egress{
+			Default: schema.ModeBlock,
+			Rules:   []schema.EgressRule{{Host: allowedHost, Mode: schema.ModeCapture}},
+		},
+		CACertPEM: ca.CertPEM, CAKeyPEM: ca.KeyPEM,
+		Services: []provider.ServiceSpec{{
+			Name: "sender", Image: img, Kind: "worker",
+			Command: `curl -sS --max-time 25 -X POST https://` + allowedHost + `/anything ` +
+				`-d 'subject=captured' -o /tmp/body; sleep 45`,
+		}},
+	})
+	require.NoError(t, err)
+	msg, err := r.WaitForMessage(ctx, id, func(local.Message) bool { return true }, 60*time.Second)
+	require.NoError(t, err)
+	decisions, err := r.Decisions(ctx, id, -1)
+	require.NoError(t, err)
+	require.NotEmpty(t, decisions)
+	items, err := r.Inventory(ctx)
+	require.NoError(t, err)
+	after, err := r.Now(ctx)
+	require.NoError(t, err)
+
+	between := func(at time.Time, what string) {
+		t.Helper()
+		require.False(t, at.Before(before.Truncate(time.Second)), "%s at %s, before %s", what, at, before)
+		require.False(t, at.After(after), "%s at %s, after %s", what, at, after)
+	}
+	between(msg.At(), "the message")
+	for _, d := range decisions {
+		between(d.At, "the call")
+	}
+	made := 0
+	for _, it := range items {
+		if it.EnvID == id && it.Kind == "container/service" {
+			made++
+			between(it.CreatedAt, "the container")
+		}
+	}
+	require.Equal(t, 1, made)
+}
+
 // fakeLiveKey builds a credential that looks live without any string in this
 // repository looking like one.
 func fakeLiveKey() string {
