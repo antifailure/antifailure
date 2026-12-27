@@ -3,10 +3,12 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
 
+	"github.com/antifailure/antifailure/engine/internal/gate"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -69,8 +71,9 @@ func TestRecordReviewPolicy(t *testing.T) {
 	full := insights.Full{Rehearsal: &r}
 	p := report.Configure(&schema.Policy{MigrationFailed: "warn"})
 	findings, _ := migrationFindings(full, p)
-	if len(findings) == 0 || findings[0].Level != report.LevelWarn {
-		t.Fatal("expected CI warning")
+	i := slices.IndexFunc(findings, func(f report.Finding) bool { return f.Rule == gate.RuleRecordLoss })
+	if i < 0 || findings[i].Level != report.LevelWarn {
+		t.Fatalf("expected CI warning about the lost record, got %+v, with the notes %q and %q", findings, r.RecordNotes, r.Missing)
 	}
 	applyRecordPolicy(&full, p)
 	e, _ := jsonEnv()
@@ -223,7 +226,7 @@ func TestRecordReason(t *testing.T) {
 	full := insights.Full{Rehearsal: &r}
 	fs, m := migrationFindings(full, defaultGate())
 	if len(fs) == 0 || fs[0].Rule != "migration_record_removal" || fs[0].Level != report.LevelWarn {
-		t.Fatal("expected removal warning")
+		t.Fatalf("expected removal warning, got %+v, with the notes %q and %q", fs, r.RecordNotes, r.Missing)
 	}
 	comment := (report.Run{Findings: fs, Migration: m}).Comment()
 	body, err := json.Marshal([]any{full, fs, m})
@@ -251,6 +254,6 @@ func TestRecordDropPolicy(t *testing.T) {
 	r.Pending = nil
 	fs, _ := migrationFindings(insights.Full{Rehearsal: &r}, defaultGate())
 	if len(fs) == 0 || fs[0].Level != report.LevelFail || fs[0].Setup || fs[0].Rule != "migration_record_loss" {
-		t.Fatal("drop not treated as record loss")
+		t.Fatalf("drop not treated as record loss: got %+v, with the notes %q and %q", fs, r.RecordNotes, r.Missing)
 	}
 }

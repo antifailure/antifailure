@@ -37,6 +37,21 @@ func IsActiveTransaction(err error) bool {
 // test, so the cut can be reached without recording a thousand statements.
 var CollectTo = collect
 
+// CountsRecords reports whether the records of every table could be counted, and whether
+// another session was changing some.
+func CountsRecords(ctx context.Context, conn *pgx.Conn) (counted, busy bool) {
+	s := snapshotRecords(ctx, conn, nil)
+	if s == nil {
+		return false, false
+	}
+	for _, t := range s.tables {
+		if t.gap != "" {
+			return false, s.busy
+		}
+	}
+	return len(s.tables) > 0, s.busy
+}
+
 // Looks is the lock sampler with the test choosing when it looks.
 type Looks struct{ s *sampler }
 

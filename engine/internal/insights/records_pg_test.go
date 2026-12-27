@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/insights"
@@ -126,5 +128,30 @@ func TestRecordTimeout(t *testing.T) {
 	r := rehearse(t, db, map[string]string{"001_run.sql": "SELECT 1"})
 	if r.Failed || !strings.Contains(r.RecordSummary(), "Not checked: public.locked, because the full count timed out") {
 		t.Error("missing timeout gap", r.RecordSummary())
+	}
+}
+
+// A session in another database of the same server can lock what all of them share. The
+// comparison then never ran, and a migration that lost a record read as a clean one.
+func TestRecordCountWhileTheLoginsAreLocked(t *testing.T) {
+	db, done := requireDatabase(t, "record_logins")
+	defer done()
+	other, closeOther := requireDatabase(t, "record_logins_other")
+	defer closeOther()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	for name, c := range map[string]struct {
+		conn *pgx.Conn
+		busy bool
+	}{"in another database": {other.conn, false}, "in this database": {db.watch, true}} {
+		tx, err := c.conn.Begin(ctx)
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, "UPDATE orders SET note=note WHERE id=1; LOCK TABLE pg_catalog.pg_authid IN ACCESS EXCLUSIVE MODE")
+		require.NoError(t, err)
+		counted, busy := insights.CountsRecords(ctx, db.conn)
+		require.NoError(t, tx.Rollback(ctx))
+		require.True(t, counted, name)
+		require.Equal(t, c.busy, busy, name)
 	}
 }
