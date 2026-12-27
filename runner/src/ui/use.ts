@@ -8,7 +8,8 @@
 
 import type { Page as PWPage, Request, Response } from 'playwright';
 import { destructive } from '../explore.ts';
-import { click, find, judged, patiently, pressJudged, ranOut } from './control.ts';
+import { click, find, judged, mayHaveArrived, patiently, pressJudged, ranOut } from './control.ts';
+import { PageSilent } from './limit.ts';
 import { fillForm, readState, settle, turnedDown } from './conditions.ts';
 import { goTo, look, place, take, template, wayTo, type FlowState } from './map.ts';
 import { listControls, type Watched } from './sweep.ts';
@@ -58,8 +59,9 @@ export async function use(o: UseRun): Promise<Reading> {
 
     // What an ordinary, filled in form does. Everything after compares with it.
     // It is looked at a second time when the first look broke off, and never sent twice.
-    // A press that did not get through is not called sent.
-    let sent = false; let pressed = false;
+    // A press that did not get through is not called sent, and one that was under way when
+    // the time ran out is not called unsent either.
+    let sent = false; let pressed = false; let heldBack = false;
     const late = (forms: string[]) => forms.some((f) => f === form.mark || f === 'unknown');
     const once = (last = false) => at(async ({ pw }) => {
       const refused: { method: string; path: string; status: number }[] = [];
@@ -67,7 +69,8 @@ export async function use(o: UseRun): Promise<Reading> {
       // A field may never take a value, so the second time the form is sent as it is.
       if (late(await fillForm(pw, o.seed))) {
         if (!last) throw new Error('a field could not be filled in in time');
-        missing.push(`A field of the form with "${form.submit}" on ${o.state.place} could not be filled in in time, so the form was tried without it.`);
+        const without = `A field of the form with "${form.submit}" on ${o.state.place} could not be filled in in time, so the form was tried without it.`;
+        if (!missing.includes(without)) missing.push(without);
       }
       await pw.keyboard.press('Tab'); await pw.waitForTimeout(150);
       let enabled = await form.enabled(pw);
@@ -78,14 +81,24 @@ export async function use(o: UseRun): Promise<Reading> {
       if (enabled === undefined) return undefined;
       if (!enabled) return { enabled, before, after: before, refused, marked: false, moved: false };
       const from = place(await look(pw));
-      sent = true; await form.press(pw); pressed = true; await settle(pw, 4_000, 350);
+      sent = true; await form.press(pw).catch((e: unknown) => { heldBack = !mayHaveArrived(e); throw e; }); pressed = true; await settle(pw, 4_000, 350);
       const after = await readState(pw);
       // A page already showing what is wrong says it again by leaving it there.
       const marked = await turnedDown(pw, '') || (after.text === before.text && o.state.path.length > 0 && saysRefused(before.text));
       return { enabled, before, after, refused, marked, moved: place(await look(pw)) !== from };
     });
-    const ordinary = await once().catch(() => (sent ? undefined : once(true))).catch(() => undefined);
-    if (!ordinary) { missing.push(`The form with "${form.submit}" on ${o.state.place} ${pressed ? 'was sent, and what became of it was not seen' : 'could not be sent'}, so it was not tried in other ways.`); continue; }
+    // A page may stand still after what was typed for longer than one look lasts, so there is
+    // a third try. Not when it never answered at all, which takes a minute by then. And
+    // never once the press has begun, because it may have arrived.
+    const ordinary = await once().catch(() => (sent ? undefined : once(true)))
+      .catch((e: unknown) => (sent || e instanceof PageSilent ? undefined : once(true))).catch(() => undefined);
+    if (!ordinary) {
+      const it = `the form with "${form.submit}" on ${o.state.place}`;
+      const what = pressed ? `The${it.slice(3)} was sent, and what became of it was not seen`
+        : sent && !heldBack ? `It is not known whether ${it} was sent, because the time ran out while its button was being pressed`
+          : `The${it.slice(3)} could not be sent`;
+      missing.push(`${what}, so it was not tried in other ways.`); continue;
+    }
     const said = newLines(ordinary.before.text, ordinary.after.text);
 
     if (!ordinary.enabled) {
@@ -517,7 +530,12 @@ async function formsOf(pw: PWPage): Promise<Form[]> {
       scope: inside,
       press: async (pw) => { await click(button(pw), 3_000, { noWaitAfter: true }); await pw.waitForLoadState('load', { timeout: 8_000 }).catch(() => undefined); },
       enabled: async (pw) => {
-        try { return await button(pw).isEnabled({ timeout: 10_000 }); } catch (e) { if (await button(pw).count() === 0) return undefined; throw e; }
+        const slow = (e: unknown) => e instanceof Error && e.name === 'TimeoutError';
+        const ask = (timeout: number) => button(pw).isEnabled({ timeout });
+        // One question can be lost while the page answers the next. It only looks, so it is
+        // asked twice within the ten seconds, and one that is gone has all of them to come back.
+        try { return await ask(3_000).catch((e: unknown) => { if (slow(e)) return ask(7_000); throw e; }); }
+        catch (e) { if (slow(e) && await button(pw).count() === 0) return undefined; throw e; }
       },
       valid: (pw) => inside(pw).evaluate((g) => [...g.querySelectorAll<HTMLInputElement>('input, select, textarea')].filter((e) => e.checkVisibility() && !/^(?:checkbox|radio)$/.test(e.type)).every((e) => e.validity.valid && e.value !== '' && e.getAttribute('aria-invalid') !== 'true')),
       holds: (pw) => inside(pw).locator(HELD).evaluateAll((all) => all.flatMap((e, i) => { const f = e as HTMLInputElement; return f.checkVisibility() && !f.disabled && !f.readOnly && (/^(?:checkbox|radio)$/.test(f.type) || f.value !== '') ? [i] : []; }).slice(0, 8)),

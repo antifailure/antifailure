@@ -309,7 +309,11 @@ export async function sweep(o: SweepRun): Promise<Reading> {
   try {
     const asks = new Map<string, Listed[]>();
     for (const c of chosen.filter((c) => c.role === 'button' && !c.form).slice(0, 8)) {
-      const path = await visit(async ({ pw }) => { let got: string | undefined; pw.on('request', (r) => { if (r.method() === 'GET' && /^(?:fetch|xhr)$/.test(r.resourceType())) got ??= new URL(r.url()).pathname.replace(/[^/]*\d[^/]*/g, '#'); }); await click(await find(pw, { name: c.name, role: c.as }), 3_000); await pw.waitForTimeout(250); return got; }).catch(() => undefined);
+      const path = await visit(async ({ pw }) => { let got: string | undefined; pw.on('request', (r) => { if (r.method() === 'GET' && /^(?:fetch|xhr)$/.test(r.resourceType())) got ??= new URL(r.url()).pathname.replace(/[^/]*\d[^/]*/g, '#'); }); await click(await find(pw, { name: c.name, role: c.as }), 3_000); await pw.waitForTimeout(250); return got; }).catch((e: unknown) => {
+        // Said once for each control, or the page would count as one that was looked at.
+        const not = `Could not press "${c.name}" `; if (!missing.some((m) => m.startsWith(not))) missing.push(`${not}before another choice on ${o.url}: ${why(e)}`);
+        return undefined;
+      });
       if (path) asks.set(path, [...(asks.get(path) ?? []), c]);
     }
     for (const [path, all] of asks) {

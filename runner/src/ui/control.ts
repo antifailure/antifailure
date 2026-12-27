@@ -184,11 +184,17 @@ const late = new WeakSet<object>();
  *  of it could not check, and has found nothing. */
 export const ranOut = (e: unknown): boolean => e instanceof PageSilent || (typeof e === 'object' && e !== null && late.has(e));
 
+/** lastSaid is the last thing Playwright said of a press before its time ran out. */
+const lastSaid = (e: unknown): string => String(e).split('\n').filter((l) => /element is |intercepts pointer events|performing /.test(l)).at(-1) ?? '';
+/** mayHaveArrived is whether a press that failed was under way by then, or on a page that
+ *  no longer answered. One that was still held back has not arrived. */
+export const mayHaveArrived = (e: unknown): boolean => e instanceof PageSilent || /performing /.test(lastSaid(e));
+
 /** held is what kept a press waiting when its time ran out, by the last thing that was
  *  said of it. A control that never stands still, and one with something in front of it,
  *  are the page's own doing. */
 function held(e: unknown): 'moving' | 'covered' | undefined {
-  const last = String(e).split('\n').filter((l) => /element is |intercepts pointer events|performing /.test(l)).at(-1) ?? '';
+  const last = lastSaid(e);
   return /element is not stable/.test(last) ? 'moving' : /intercepts pointer events/.test(last) ? 'covered' : undefined;
 }
 /** moving counts, for each page of a browser, the controls that went on moving through the
