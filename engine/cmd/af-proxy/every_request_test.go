@@ -64,12 +64,17 @@ func (r *spelledRig) openH2(t *testing.T, cleartext bool) send {
 		opened++
 		return (&net.Dialer{}).DialContext(ctx, "tcp", address)
 	}
-	t.Cleanup(tr.CloseIdleConnections)
+	// A ClientConn is one connection and cannot dial another. The transport by itself can,
+	// although the first is good: it hands a new connection to the request before it puts
+	// it where the next request looks.
+	conn, err := tr.NewClientConn(t.Context(), scheme, net.JoinHostPort(spelledHost, scheme))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
 	return func(method, path string) (int, string, error) {
 		req, err := http.NewRequestWithContext(t.Context(), method, scheme+"://"+spelledHost+path, nil)
 		require.NoError(t, err)
 		req.Header.Set("Authorization", "Bearer from-the-app")
-		resp, err := tr.RoundTrip(req)
+		resp, err := conn.RoundTrip(req)
 		if err != nil {
 			return 0, "", err
 		}
