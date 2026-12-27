@@ -159,18 +159,13 @@ func EnsureLocalServer(ctx context.Context, opts LocalServerOptions) (LocalServe
 
 	// Read back rather than remembered, because a container that already
 	// existed was published on a port this process did not choose.
-	fresh, err := cli.ContainerInspect(ctx, opts.Name, dockerclient.ContainerInspectOptions{})
+	fresh, port, err := datastore.PublishedPort(ctx, cli, opts.Name, progress)
 	if err != nil {
-		return LocalServer{}, fmt.Errorf(
-			"datastore.clickhouse: inspecting the %s container: %w", opts.Name, err)
-	}
-	port, err := publishedPort(fresh.Container.NetworkSettings.Ports)
-	if err != nil {
-		return LocalServer{}, err
+		return LocalServer{}, fmt.Errorf("datastore.clickhouse: %w", err)
 	}
 	var settings, command []string
-	if fresh.Container.Config != nil {
-		settings, command = fresh.Container.Config.Env, fresh.Container.Config.Cmd
+	if fresh.Config != nil {
+		settings, command = fresh.Config.Env, fresh.Config.Cmd
 	}
 	password, public, err := datastore.Password(settings, passwordVariable)
 	if err != nil {
@@ -185,7 +180,7 @@ func EnsureLocalServer(ctx context.Context, opts LocalServerOptions) (LocalServe
 	if err := waitReady(ctx, url, opts.Ready); err != nil {
 		return LocalServer{}, err
 	}
-	server := LocalServer{URL: url, ContainerRef: fresh.Container.ID, Started: started, Public: public}
+	server := LocalServer{URL: url, ContainerRef: fresh.ID, Started: started, Public: public}
 	switch {
 	case public:
 		server.Warning = datastore.PublicWarning("ClickHouse", opts.Name)
@@ -398,19 +393,6 @@ func waitReady(ctx context.Context, url secrets.Value, within time.Duration) err
 		}
 		time.Sleep(time.Second)
 	}
-}
-
-// publishedPort finds the host port a container publishes.
-func publishedPort(ports network.PortMap) (int, error) {
-	for _, bindings := range ports {
-		for _, b := range bindings {
-			if n, err := strconv.Atoi(b.HostPort); err == nil && n > 0 {
-				return n, nil
-			}
-		}
-	}
-	return 0, fmt.Errorf("datastore.clickhouse: the %s container publishes no port",
-		LocalServerName)
 }
 
 // AttachToNetwork connects the server to an environment's network under an

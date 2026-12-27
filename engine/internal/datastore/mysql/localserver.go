@@ -117,22 +117,13 @@ func EnsureLocalServer(ctx context.Context, opts LocalServerOptions) (LocalServe
 		return LocalServer{}, err
 	}
 
-	fresh, err := cli.ContainerInspect(ctx, opts.Name, dockerclient.ContainerInspectOptions{})
+	fresh, port, err := datastore.PublishedPort(ctx, cli, opts.Name, progress)
 	if err != nil {
-		return LocalServer{}, fmt.Errorf(
-			"datastore.mysql: inspecting the %s container: %w", opts.Name, err)
-	}
-	var ports network.PortMap
-	if fresh.Container.NetworkSettings != nil {
-		ports = fresh.Container.NetworkSettings.Ports
-	}
-	port, err := publishedPort(ports)
-	if err != nil {
-		return LocalServer{}, err
+		return LocalServer{}, fmt.Errorf("datastore.mysql: %w", err)
 	}
 	var settings []string
-	if fresh.Container.Config != nil {
-		settings = fresh.Container.Config.Env
+	if fresh.Config != nil {
+		settings = fresh.Config.Env
 	}
 	password, public, err := datastore.Password(settings, passwordVariable)
 	if err != nil {
@@ -146,7 +137,7 @@ func EnsureLocalServer(ctx context.Context, opts LocalServerOptions) (LocalServe
 	if err := waitReady(ctx, url, opts.Ready); err != nil {
 		return LocalServer{}, err
 	}
-	server := LocalServer{URL: url, ContainerRef: fresh.Container.ID, Started: started, Public: public}
+	server := LocalServer{URL: url, ContainerRef: fresh.ID, Started: started, Public: public}
 	if public {
 		server.Warning = datastore.PublicWarning("MySQL", opts.Name)
 	}
@@ -338,17 +329,6 @@ func waitReady(ctx context.Context, url secrets.Value, within time.Duration) err
 		}
 		time.Sleep(time.Second)
 	}
-}
-
-func publishedPort(ports network.PortMap) (int, error) {
-	for _, bindings := range ports {
-		for _, b := range bindings {
-			if n, err := strconv.Atoi(b.HostPort); err == nil && n > 0 {
-				return n, nil
-			}
-		}
-	}
-	return 0, fmt.Errorf("datastore.mysql: the %s container publishes no port", LocalServerName)
 }
 
 // AttachToNetwork connects the server to an environment's network under the

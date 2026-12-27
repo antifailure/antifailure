@@ -3,6 +3,7 @@ package clickhouse_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/netip"
 	"net/url"
 	"os"
@@ -67,6 +68,18 @@ func removeContainer(t *testing.T, name string) {
 	cli, err := dockerutil.Client()
 	require.NoError(t, err)
 	defer func() { _ = cli.Close() }()
+	if t.Failed() {
+		// A server that died under the test says why only here.
+		if insp, err := cli.ContainerInspect(context.Background(), name, dockerclient.ContainerInspectOptions{}); err == nil {
+			t.Logf("%s was started again %d times, state %+v", name, insp.Container.RestartCount, insp.Container.State)
+		}
+		if logs, err := cli.ContainerLogs(context.Background(), name,
+			dockerclient.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Tail: "40"}); err == nil {
+			said, _ := io.ReadAll(logs)
+			_ = logs.Close()
+			t.Logf("the last lines of %s:\n%s", name, said)
+		}
+	}
 	_, err = cli.ContainerRemove(context.Background(), name,
 		dockerclient.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
 	require.NoError(t, err)
