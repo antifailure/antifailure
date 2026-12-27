@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -364,7 +365,10 @@ func TestWhatAConnectionCarriesStillArrives(t *testing.T) {
 		}
 		return true
 	}
+	asked := 0 // each one gets one line in the log, which can come after its answer
+	logged := func() bool { return len(rig.decided()) == asked }
 	request := func(first string, headers ...string) string {
+		asked++
 		var b strings.Builder
 		b.WriteString(first + "\r\nHost: " + spelledHost + "\r\n")
 		for _, h := range headers {
@@ -461,19 +465,25 @@ func TestWhatAConnectionCarriesStillArrives(t *testing.T) {
 
 			// The service answers before it read a stream to its end. What is left of the
 			// body is not taken for a request, so the connection ends with the answer.
+			require.Eventually(t, logged, 5*time.Second, time.Millisecond, "a line of a request before this one is missing")
 			conn = rig.raw(t, way)
-			before := len(rig.decided())
+			early := request("POST /early HTTP/1.1", "Content-Type: application/grpc", "Content-Length: 40000000")
 			go func(conn net.Conn) {
-				_, _ = io.WriteString(conn, request("POST /early HTTP/1.1", "Content-Type: application/grpc", "Content-Length: 40000000"))
+				_, _ = io.WriteString(conn, early)
 				_, _ = conn.Write(bytes.Repeat([]byte("GET /v1/charges HTTP/1.1\r\n\r\n"), 1<<20))
 			}(conn)
-			resp, err = http.ReadResponse(bufio.NewReader(conn), nil)
+			reader = bufio.NewReader(conn)
+			resp, err = http.ReadResponse(reader, nil)
 			require.NoError(t, err)
 			require.Equal(t, 200, resp.StatusCode)
 			require.True(t, resp.Close)
 			_ = resp.Body.Close()
+			// The proxy really ends it, and does not only say so.
+			require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+			_, err = io.Copy(io.Discard, reader)
+			require.NotErrorIs(t, err, os.ErrDeadlineExceeded, "the connection is still open after a body that nobody read")
 			_ = conn.Close()
-			require.Eventually(t, func() bool { return len(rig.decided()) == before+1 }, 5*time.Second, time.Millisecond)
+			require.Eventually(t, logged, 5*time.Second, time.Millisecond, "one line for the request, and none for what is in its body")
 
 			// A websocket, which is decided once and then belongs to both ends.
 			conn = rig.raw(t, way)
@@ -487,6 +497,9 @@ func TestWhatAConnectionCarriesStillArrives(t *testing.T) {
 				last := lines[len(lines)-1]
 				return last.Status == 101 && last.Allowed && strings.HasSuffix(last.Reason, "nothing sent inside it was looked at.")
 			}, 5*time.Second, time.Millisecond, "the log says what was not looked at")
+			for _, rec := range rig.decided() {
+				require.NotEqual(t, "/v1/charges", rec.Path, "a body was read as a request")
+			}
 		})
 	}
 }
