@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/moby/moby/client"
@@ -110,6 +111,10 @@ func (o *Orchestrator) reconcile(ctx context.Context, s *session, envID string, 
 			// Keep the record live (not compensated) so the next af down finishes it.
 			continue
 		}
+		// Named already, with the reason, by datastoreTeardown.
+		if slices.ContainsFunc(s.stores, func(h *datastoreHandle) bool { return h.kept && h.recordedBy(envID)(rec) }) {
+			continue
+		}
 		td.Pending = append(td.Pending, provider.PendingResource{
 			Kind: string(rec.Kind), ID: rec.IdemKey,
 			Reason: fmt.Sprintf(
@@ -148,8 +153,8 @@ func (o *Orchestrator) deleters(s *session, cli *client.Client, cliErr error) (*
 	// what this engine meant to create; what the name resolves to on the
 	// daemon today is a separate question, and on a machine where somebody has
 	// their own container called the same thing the two answers differ. Every
-	// one of these checks the managed label and refuses with ErrNotOurs
-	// otherwise, so the worst a replay can do to a resource it does not own is
+	// one of these checks the environment label and refuses with ErrNotOurs
+	// when it names another environment or none, so the worst a replay can do to a resource it does not own is
 	// report it. `af down`'s label sweep has always had this property because
 	// a filter can only match what it labelled; the replay reaches resources by
 	// name and so has to assert it, and for two of these three it did not.
@@ -160,18 +165,19 @@ func (o *Orchestrator) deleters(s *session, cli *client.Client, cliErr error) (*
 		return rec.IdemKey
 	}
 
+	owner := o.Owner()
 	// Bound each Docker deleter call to 30s so a daemon that dies mid-replay cannot hang it.
-	makeDockerDeleter := func(fn func(context.Context, *client.Client, string) error) journal.DeleterFunc {
+	makeDockerDeleter := func(fn func(context.Context, *client.Client, string, string, *dockerutil.Owner) error) journal.DeleterFunc {
 		return journal.DeleterFunc(func(ctx context.Context, rec journal.Record) error {
 			boundedCtx, cancel := dockerutil.CleanupContextWithin(ctx, 30*time.Second)
 			defer cancel()
-			return fn(boundedCtx, cli, handle(rec))
+			return fn(boundedCtx, cli, handle(rec), rec.Env, owner)
 		})
 	}
 
-	reg.Register("local", journal.KindContainer, makeDockerDeleter(dockerutil.RemoveContainer))
-	reg.Register("local", journal.KindNetwork, makeDockerDeleter(dockerutil.RemoveNetwork))
-	reg.Register("local", journal.KindVolume, makeDockerDeleter(dockerutil.RemoveVolume))
+	reg.Register("local", journal.KindContainer, makeDockerDeleter(dockerutil.RemoveContainerOf))
+	reg.Register("local", journal.KindNetwork, makeDockerDeleter(dockerutil.RemoveNetworkOf))
+	reg.Register("local", journal.KindVolume, makeDockerDeleter(dockerutil.RemoveVolumeOf))
 
 	return o.datastoreDeleters(o.databaseDeleters(reg, s), s), nil
 }

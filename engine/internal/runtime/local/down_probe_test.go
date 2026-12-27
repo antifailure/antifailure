@@ -43,6 +43,22 @@ func TestDown_ReportsADeadDaemonInsteadOfWaiting(t *testing.T) {
 	require.Contains(t, err.Error(), "could not be reached")
 }
 
+// Every af up and af down asks whose environment it is first, so a daemon that
+// accepts and never answers must not hold them.
+func TestCheckOwner_ReportsADeadDaemonInsteadOfWaiting(t *testing.T) {
+	runtimeProbeWait = 300 * time.Millisecond
+	defer func() { runtimeProbeWait = 10 * time.Second }()
+	_ = fakes.NewFakeDocker(t, nil, fakes.BehaviorHang)
+
+	r, err := New(Options{Clock: clock.New(), Owner: &dockerutil.Owner{Hash: "ours"}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.ErrorContains(t, r.CheckOwner(ctx, "test-env"), "AF-RUN-002")
+	require.NoError(t, ctx.Err(), "it waited until the caller gave up")
+}
+
 // TestDown_StillSweepsWhenTheDaemonAnswers tests that when the daemon answers
 // the ping, Down proceeds to sweep containers and networks.
 func TestDown_StillSweepsWhenTheDaemonAnswers(t *testing.T) {

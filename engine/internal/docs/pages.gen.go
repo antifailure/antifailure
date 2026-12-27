@@ -2471,11 +2471,11 @@ add ` + "`" + `--yes` + "`" + `. Without ` + "`" + `--older-than` + "`" + `, it 
 
 ` + "`" + "`" + "`" + `
 AF-RUN-030 The app copy was not completely removed. Resources left: 2.
-  Next: Run 'af down' again once the provider is reachable. The cleanup log
-  remembers what is left.
+  Next: Fix the reason given for each one, then run 'af down' again.
 ` + "`" + "`" + "`" + `
 
-It exits with code 10. Fix the cause and run ` + "`" + `af down` + "`" + ` again. This is safe to repeat.
+It exits with code 10. The cleanup log remembers what is left, so it is safe to run
+` + "`" + `af down` + "`" + ` again.
 
 ## When Docker is not running
 
@@ -2519,6 +2519,51 @@ and keeps its own exit code.
    cannot find them without the old log.
 
 Related: [the local runtime](/docs/guides/local-runtime), [providers](/docs/providers/overview).
+
+## When the log is part of the repository
+
+` + "`" + `af` + "`" + ` uses only a log that it wrote on this machine. When git tracks the log, or
+any other file of ` + "`" + `af` + "`" + `'s own state in ` + "`" + `.antifailure` + "`" + `, or when one of them is a
+link, commands stop with ` + "`" + `AF-RUN-056` + "`" + `. The message names the file and gives the
+command that takes it out of git. ` + "`" + `af` + "`" + ` never deletes the file itself.
+
+` + "`" + `af down` + "`" + ` still removes the environment, because it finds containers by their
+labels. With a database on the local Docker nothing is left, and it exits 0. A
+database at a hosted provider, or a datastore of a provider that you registered, may
+only be named in the log. With one of those, ` + "`" + `af down` + "`" + ` exits 10 and asks you to look
+there.
+
+An archive of a project, such as a zip file without a ` + "`" + `.git` + "`" + ` folder, is different. ` + "`" + `af` + "`" + `
+cannot see there that a state file came with the archive, so it believes that file.
+
+## When two checkouts share a name
+
+An environment's name comes from the project name and the branch. Two clones of one
+project, or two projects with the same name, get the same name on the same branch.
+
+Each container, network and volume, each namespace on Kubernetes, and each branch in a
+ClickHouse or MySQL datastore carries a label for the checkout that made it. ` + "`" + `af up` + "`" + ` and
+` + "`" + `af down` + "`" + ` stop with ` + "`" + `AF-RUN-057` + "`" + ` when the environment belongs to another folder, and
+leave it as it is. Another worktree of one repository counts as another checkout. On
+GitHub Actions and GitLab CI the repository is the owner, so a later job can remove what
+an earlier one started. On another CI system whose agents change, use
+` + "`" + `af down --take-over` + "`" + `.
+
+When Docker or the cluster does not answer, ` + "`" + `af` + "`" + ` cannot see whose environment it is.
+` + "`" + `af up` + "`" + ` then stops, and ` + "`" + `af down` + "`" + ` leaves the environment and the local ClickHouse and
+MySQL databases, names what is left, and exits 10. A branch at a datastore provider that
+you registered is only removed when this checkout's own log names it.
+
+When no folder can be found for an environment, the code is ` + "`" + `AF-RUN-058` + "`" + `. That is the
+case for one that an older ` + "`" + `af` + "`" + ` started, or whose folder was moved or deleted. If it is
+yours, remove it with:
+
+` + "`" + "`" + "`" + `sh
+af down --take-over
+` + "`" + "`" + "`" + `
+
+` + "`" + `af env prune --yes` + "`" + ` and ` + "`" + `af env reap --yes` + "`" + ` work on the whole machine, so they remove
+the environments of every checkout that they listed.
 `,
 	"concepts/leaked-keys.md": `---
 title: Leaked keys
@@ -5704,13 +5749,15 @@ organization that has not.
 
 ## What the engine forwards
 
-Five actions:
+Seven actions:
 
 | Action | When |
 | --- | --- |
 | ` + "`" + `environment.refused` + "`" + ` | organisation policy refused an environment, before anything was created |
+| ` + "`" + `environment.not_started` + "`" + ` | ` + "`" + `af up` + "`" + ` made nothing, because the environment belongs to another checkout, or because Docker or the cluster could not say whose it is |
 | ` + "`" + `environment.created` + "`" + ` | an environment was brought up, with the outcome when it failed |
-| ` + "`" + `environment.torn_down` + "`" + ` | an environment was removed, with what was left behind |
+| ` + "`" + `environment.torn_down` + "`" + ` | an environment was removed. ` + "`" + `outcome` + "`" + ` is ` + "`" + `removed` + "`" + `, or ` + "`" + `incomplete` + "`" + ` with the number that is left |
+| ` + "`" + `environment.teardown_unconfirmed` + "`" + ` | ` + "`" + `af down` + "`" + ` was run, and Docker or the cluster could not say whose environment it is, so it was left |
 | ` + "`" + `golden.published` + "`" + ` | a masked copy of production was written to a shared store |
 | ` + "`" + `golden.pulled` + "`" + ` | a published golden was restored onto this machine |
 
@@ -20748,6 +20795,9 @@ crash. To see what is running first, use 'af status'.
 If one thing cannot be deleted, it still tries the rest. It then lists what is
 left and exits 10. Run it again to retry.
 
+Another checkout with the same project name and branch has the same app copy
+name. This command leaves that checkout's app copy alone.
+
 ` + "`" + "`" + "`" + `
 af down [flags]
 ` + "`" + "`" + "`" + `
@@ -20760,6 +20810,7 @@ af down --branch feature/checkout
 | Flag | Default | What it does |
 | --- | --- | --- |
 | ` + "`" + `--branch` + "`" + ` | - | Git branch whose app copy to delete (default: the current branch). |
+| ` + "`" + `--take-over` + "`" + ` | ` + "`" + `false` + "`" + ` | Also delete an app copy whose checkout af cannot find, such as one from an older af. |
 
 ### ` + "`" + `af env` + "`" + `
 
@@ -26426,7 +26477,7 @@ Docker has no room left for the app copy: {detail}
 
 The app copy was not completely removed. Resources left: {count}.
 
-**What to do.** Run 'af down' again once the provider is reachable. The cleanup log remembers what is left.
+**What to do.** Fix the reason given for each one, then run 'af down' again.
 
 | | |
 | --- | --- |
@@ -26625,6 +26676,42 @@ The scheduled route {service} was called, but it did not answer as expected: {de
 | Exit code | ` + "`" + `8` + "`" + ` |
 | Retryable | No. Retrying the same operation unchanged will fail the same way. |
 | More | [guides/webhooks](/docs/guides/webhooks) |
+
+### AF-RUN-056
+
+Antifailure does not use its own state in {path}, because {why}.
+
+**What to do.** {next}
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `5` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/journal](/docs/concepts/journal) |
+
+### AF-RUN-057
+
+{what} belongs to another checkout, {folder}. Antifailure left it alone.
+
+**What to do.** Run 'af down' in that folder to remove it. To run both at the same time, give this project another name in antifailure.yaml or use another branch.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `5` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/journal](/docs/concepts/journal) |
+
+### AF-RUN-058
+
+Antifailure cannot find the checkout that made {what}: {why}. It was left alone. If it is yours, run 'af down --take-over' to remove it.
+
+**What to do.** Once it is removed, 'af up' starts a new one.
+
+| | |
+| --- | --- |
+| Exit code | ` + "`" + `5` + "`" + ` |
+| Retryable | No. Retrying the same operation unchanged will fail the same way. |
+| More | [concepts/journal](/docs/concepts/journal) |
 
 ## Scheduling
 

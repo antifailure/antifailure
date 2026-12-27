@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	"github.com/antifailure/antifailure/engine/internal/events"
 	"github.com/antifailure/antifailure/engine/internal/lease"
 	"github.com/antifailure/antifailure/engine/internal/lock"
@@ -160,6 +161,18 @@ func (w *sweeper) Destroy(ctx context.Context, envID string) (int, error) {
 		return 0, fmt.Errorf("%w: %w", ErrInUse, err)
 	}
 	defer func() { _ = l.Release() }()
+
+	// The sweep takes an environment of any checkout once its own stated lifetime
+	// has ended, but not while that checkout works on it.
+	d, held, err := w.o.heldElsewhere(ctx, w.s, envID)
+	if err != nil {
+		return 0, err
+	}
+	if held {
+		w.result.Deferred = append(w.result.Deferred, d)
+		return 0, fmt.Errorf("%w: its checkout holds the lock", ErrInUse)
+	}
+	ctx = dockerutil.AnyOwner(ctx)
 
 	w.o.eventFor(w.s, envID, events.EnvDestroying, "removing "+envID+", which has expired")
 	td := w.o.teardown(ctx, w.s, envID, "af reap")

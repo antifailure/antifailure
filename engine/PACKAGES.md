@@ -111,6 +111,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/supply` is the security check family for a dependency change that loosens the supply chain in a way an advisory scan does not catch: a new install hook, an install step that downloads and runs a binary, or a dependency whose source moved off the package registry to a git URL or a tarball.
 - `engine/internal/telemetry` connects the engine's event stream to the things that consume it.
 - `engine/internal/termimg` draws real images in a terminal, and says plainly when it cannot.
+- `engine/internal/testutil/branchowner` checks that a built in datastore gives a branch only to the checkout that made it, against a real server.
 - `engine/internal/testutil/fakes` holds the shared test doubles CONTRIBUTING.md promises: fakes for the engine's external dependencies that can inject faults.
 - `engine/internal/textwrap` breaks a line of prose to fit a terminal.
 - `engine/internal/traffic` answers the question a load test could not ask: of everything production serves, how much of it does this run actually send.

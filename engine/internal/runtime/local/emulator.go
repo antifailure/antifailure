@@ -151,6 +151,9 @@ func (r *Runtime) startEmulator(
 		return err
 	}
 	if existing, err := r.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{}); err == nil {
+		if err := r.checkExisting(ctx, existing.Container); err != nil {
+			return err
+		}
 		if existing.Container.State != nil && existing.Container.State.Running {
 			return nil
 		}
@@ -241,6 +244,9 @@ func (r *Runtime) startCompanions(
 			return err
 		}
 		if existing, err := r.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{}); err == nil {
+			if err := r.checkExisting(ctx, existing.Container); err != nil {
+				return err
+			}
 			if existing.Container.State != nil && existing.Container.State.Running {
 				continue
 			}

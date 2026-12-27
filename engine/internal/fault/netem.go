@@ -233,7 +233,7 @@ func (i *Injector) netemHelper(ctx context.Context, c Container, script string) 
 		Config: &container.Config{
 			Image:  netemHelperImage,
 			Cmd:    []string{"/bin/sh", "-c", script},
-			Labels: dockerutil.Managed(dockerutil.KindNetem, i.envID, time.Now()),
+			Labels: i.Owner.Mark(dockerutil.Managed(dockerutil.KindNetem, i.envID, time.Now())),
 		},
 		HostConfig: &container.HostConfig{
 			NetworkMode:    container.NetworkMode("container:" + c.ID),

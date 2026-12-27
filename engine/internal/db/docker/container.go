@@ -430,6 +430,24 @@ var errRemoveStillThere = errors.New("container still exists")
 // the container is gone, so a caller never believes a container is removed
 // while it still exists.
 func (p *Provider) remove(ctx context.Context, ref string) error {
+	if p.owner != nil {
+		insp, err := p.cli.ContainerInspect(ctx, ref, client.ContainerInspectOptions{})
+		if cerrdefs.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("db.docker: look at %s before removing it: %w", ref, err)
+		}
+		if insp.Container.Config != nil && ofBranch(insp.Container.Config.Labels) {
+			if err := p.owner.Check(ctx, insp.Container.Config.Labels,
+				"container "+strings.TrimPrefix(insp.Container.Name, "/")); err != nil {
+				return err
+			}
+		}
+		// By the id that was looked at, because the name can move to another
+		// container before the removal.
+		ref = insp.Container.ID
+	}
 	_, err := p.cli.ContainerRemove(ctx, ref, client.ContainerRemoveOptions{
 		Force: true,
 		// The anonymous volume Postgres creates for its data directory goes
@@ -546,6 +564,9 @@ func (p *Provider) findBranch(ctx context.Context, envID string) (provider.Branc
 	for _, c := range list {
 		if c.Labels[LabelEnv] != envID {
 			continue
+		}
+		if err := p.owner.Check(ctx, c.Labels, "the database of "+envID); err != nil {
+			return provider.Branch{}, false, err
 		}
 		if c.State != "running" {
 			// A stopped branch is not a usable one. Removing it lets the

@@ -81,6 +81,9 @@ func (r *Runtime) ensureOneNetwork(
 			return "", aferrors.Coded(aferrors.AFRUN040,
 				"detail", fmt.Sprintf("a network called %s exists and is not managed by Antifailure", name))
 		}
+		if err := r.owner.Check(ctx, existing.Network.Labels, "network "+name); err != nil {
+			return "", err
+		}
 		return existing.Network.ID, nil
 	}
 	if err := journal(kindNetwork, name); err != nil {
@@ -108,6 +111,9 @@ func (r *Runtime) ensureOneNetwork(
 				if !dockerutil.IsOurs(existing.Network.Labels) {
 					return "", aferrors.Coded(aferrors.AFRUN040,
 						"detail", fmt.Sprintf("a network called %s exists and is not managed by Antifailure", name))
+				}
+				if err := r.owner.Check(ctx, existing.Network.Labels, "network "+name); err != nil {
+					return "", err
 				}
 				return existing.Network.ID, nil
 			}

@@ -27,6 +27,12 @@ func TestWriteGenerated_AsksGitFirst(t *testing.T) {
 		require.NoError(t, os.WriteFile(file(dir), []byte("OLD_SECRET=x\n"), 0o600))
 		git(t, dir, "add", "-A", "-f")
 	}
+	distrust := func(t *testing.T) {
+		t.Helper()
+		t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+		t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+		t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+	}
 	for name, c := range map[string]struct {
 		prepare func(t *testing.T, dir string)
 		refused string
@@ -37,18 +43,32 @@ func TestWriteGenerated_AsksGitFirst(t *testing.T) {
 			t.Setenv("PATH", t.TempDir())
 		}, ""},
 		"not tracked": {func(t *testing.T, dir string) { t.Helper(); git(t, dir, "init", "-q") }, ""},
-		"tracked":     {track, "git tracks"},
+		"tracked":     {track, "AF-RUN-056"},
+		"tracked and gone from the disk": {func(t *testing.T, dir string) {
+			t.Helper()
+			track(t, dir)
+			require.NoError(t, os.RemoveAll(filepath.Dir(file(dir))))
+		}, "git tracks"},
 		"git is missing": {func(t *testing.T, dir string) {
 			t.Helper()
 			track(t, dir)
 			t.Setenv("PATH", t.TempDir())
 		}, "git could not say"},
+		"git is missing and nothing is there yet": {func(t *testing.T, dir string) {
+			t.Helper()
+			git(t, dir, "init", "-q")
+			t.Setenv("PATH", t.TempDir())
+		}, "git could not say"},
 		"git does not trust the folder": {func(t *testing.T, dir string) {
 			t.Helper()
 			track(t, dir)
-			t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
-			t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-			t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+			distrust(t)
+		}, "AF-RUN-056"},
+		"gone from the disk, in a folder that git does not trust": {func(t *testing.T, dir string) {
+			t.Helper()
+			track(t, dir)
+			require.NoError(t, os.RemoveAll(filepath.Dir(file(dir))))
+			distrust(t)
 		}, "git could not say"},
 		"a broken index": {func(t *testing.T, dir string) {
 			t.Helper()
@@ -59,6 +79,7 @@ func TestWriteGenerated_AsksGitFirst(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			c.prepare(t, dir)
+			before, _ := os.ReadFile(file(dir))
 			err := secrets.WriteGenerated(dir, "APP_SECRET", "made-up-value")
 			body, _ := os.ReadFile(file(dir))
 			if c.refused == "" {
@@ -68,7 +89,10 @@ func TestWriteGenerated_AsksGitFirst(t *testing.T) {
 			}
 			require.ErrorContains(t, err, c.refused)
 			require.NotContains(t, err.Error(), "made-up-value")
-			require.NotContains(t, string(body), "APP_SECRET")
+			require.Equal(t, string(before), string(body))
+			if before == nil {
+				require.NoFileExists(t, file(dir))
+			}
 		})
 	}
 }

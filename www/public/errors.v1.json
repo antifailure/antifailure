@@ -1866,7 +1866,7 @@
       "area": "RUN",
       "areaName": "Runtime",
       "message": "The app copy was not completely removed. Resources left: {count}.",
-      "resolution": "Run 'af down' again once the provider is reachable. The cleanup log remembers what is left.",
+      "resolution": "Fix the reason given for each one, then run 'af down' again.",
       "docs": "https://antifailure.dev/docs/concepts/journal",
       "retryable": true,
       "exitCode": 10,
@@ -2046,6 +2046,39 @@
       "docs": "https://antifailure.dev/docs/guides/webhooks",
       "retryable": false,
       "exitCode": 8,
+      "planned": false
+    },
+    {
+      "code": "AF-RUN-056",
+      "area": "RUN",
+      "areaName": "Runtime",
+      "message": "Antifailure does not use its own state in {path}, because {why}.",
+      "resolution": "{next}",
+      "docs": "https://antifailure.dev/docs/concepts/journal",
+      "retryable": false,
+      "exitCode": 5,
+      "planned": false
+    },
+    {
+      "code": "AF-RUN-057",
+      "area": "RUN",
+      "areaName": "Runtime",
+      "message": "{what} belongs to another checkout, {folder}. Antifailure left it alone.",
+      "resolution": "Run 'af down' in that folder to remove it. To run both at the same time, give this project another name in antifailure.yaml or use another branch.",
+      "docs": "https://antifailure.dev/docs/concepts/journal",
+      "retryable": false,
+      "exitCode": 5,
+      "planned": false
+    },
+    {
+      "code": "AF-RUN-058",
+      "area": "RUN",
+      "areaName": "Runtime",
+      "message": "Antifailure cannot find the checkout that made {what}: {why}. It was left alone. If it is yours, run 'af down --take-over' to remove it.",
+      "resolution": "Once it is removed, 'af up' starts a new one.",
+      "docs": "https://antifailure.dev/docs/concepts/journal",
+      "retryable": false,
+      "exitCode": 5,
       "planned": false
     },
     {

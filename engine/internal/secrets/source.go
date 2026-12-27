@@ -263,6 +263,8 @@ func (e *EnvSource) Lookup(_ context.Context, name string) (Value, bool, error) 
 // the product is how a first run fails.
 type DotEnvSource struct {
 	Path string
+	// check, when there is one, says why a file that is there may not be read.
+	check func(path string) error
 	// values is parsed once, on first use, so that a file with a thousand lines
 	// is not re-read per variable.
 	values map[string]string
@@ -301,6 +303,11 @@ func (d *DotEnvSource) load() {
 	}
 	d.loaded = true
 
+	if _, err := os.Lstat(d.Path); err == nil && d.check != nil {
+		if d.err = d.check(d.Path); d.err != nil {
+			return
+		}
+	}
 	f, err := os.Open(d.Path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

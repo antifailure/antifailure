@@ -50,7 +50,7 @@ func (o *Orchestrator) RunChaos(ctx context.Context, gate report.Policy) (*Chaos
 	}
 	defer func() { _ = cli.Close() }()
 
-	inj, err := fault.New(cli, o.envID)
+	inj, err := o.injector(cli)
 	if err != nil {
 		return nil, err
 	}

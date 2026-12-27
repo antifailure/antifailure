@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/golden"
 	"github.com/antifailure/antifailure/engine/internal/reaper"
@@ -543,4 +544,23 @@ func TestPruneInvocationGuard_SeesTheShapesAutomationWrites(t *testing.T) {
 	require.Empty(t, pruneInvocationsWithoutYes(t, good))
 	mention := write("prose.sh", "# af env prune is documented as listing first\necho 'run af env prune yourself'\n")
 	require.Empty(t, pruneInvocationsWithoutYes(t, mention))
+}
+
+type ownerlessRuntime struct {
+	provider.Runtime
+	ctx context.Context //nolint:containedctx // what the removal was given
+}
+
+func (r *ownerlessRuntime) Down(ctx context.Context, _ string) (provider.Teardown, error) {
+	r.ctx = ctx
+	return provider.Teardown{}, nil
+}
+
+// The runtime of a repository checks the owner, and prune works on the machine.
+func TestPruneTakesTheEnvironmentOfEveryCheckout(t *testing.T) {
+	rt := &ownerlessRuntime{}
+	_, err := runtimePruner{rt: rt}.down(context.Background(), "shop-main-1")
+	require.NoError(t, err)
+	theirs := map[string]string{dockerutil.LabelOwner: "theirs"}
+	require.NoError(t, (&dockerutil.Owner{Hash: "mine"}).Check(rt.ctx, theirs, "it"))
 }
