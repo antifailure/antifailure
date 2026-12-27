@@ -96,6 +96,8 @@ export interface UploadDeclaration {
   contentType: string
   sizeBytes: number
   sha256: string
+  /** Whether the engine said that the workflow passed. False when it said nothing. */
+  passed: boolean
 }
 
 const SHA256_HEX = /^[0-9a-f]{64}$/
@@ -167,7 +169,9 @@ export function readDeclaration(header: (name: string) => string | undefined): U
   if (!SHA256_HEX.test(sha256)) {
     throw new ArtifactRefusal(400, 'digest', 'x-artifact-sha256 must be the SHA-256 of the body, in hex.')
   }
-  return { kind, workflow, step, contentType, sizeBytes, sha256 }
+  // Absent from an older af, and any other word is treated the same way.
+  const passed = header('x-artifact-verdict')?.trim() === 'pass'
+  return { kind, workflow, step, contentType, sizeBytes, sha256, passed }
 }
 
 /**

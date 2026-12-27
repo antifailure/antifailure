@@ -2017,6 +2017,7 @@ export function createServer(options: ServerOptions) {
     hostedRequiredPlan,
     ...options.artifactLimits,
     orgQuotaBytes: artifactQuotaBytes,
+    consoleBase: options.appBaseUrl ?? null,
   })
 
   app.options('/v1/leads', (c) => {
