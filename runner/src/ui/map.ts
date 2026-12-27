@@ -301,12 +301,13 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
 
   let frontier: { state: FlowState; actions: readonly Way[] }[] = [];
   for (const start of o.starts) {
-    const p = await o.open();
+    let p: Watched | undefined;
     try {
+      p = await o.open();
       await p.pw.goto(start, { waitUntil: 'load', timeout: 30_000 }); await settle(p.pw, 6_000, 350);
       const s = await look(p.pw); const l = learn(s, [], start);
       if (l.fresh && l.state) frontier.push({ state: l.state, actions: s.actions });
-    } catch (e) { missing.push(`Could not open ${start}: ${why(e)}`); } finally { await p.close(); }
+    } catch (e) { missing.push(`Could not open ${start}: ${why(e)}`); } finally { await p?.close(); }
   }
 
   while (frontier.length > 0) {
@@ -318,8 +319,9 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
     // action leaves behind in the page cannot change what the next one finds.
     const attempt = async ({ state, action }: (typeof jobs)[number], patience?: number) => {
       if (Date.now() > end) return { state, action, late: true as const };
-      const p = await o.open();
+      let p: Watched | undefined;
       try {
+        p = await o.open();
         await wayTo(p.pw, state, o.seed, patience); const here = await look(p.pw);
         if (place(here) !== state.place) return { state, action, error: 'the way there did not lead there a second time' };
         p.watch.did(`${action.kind.replace('_', ' ')} "${action.name}"`);
@@ -329,7 +331,7 @@ export async function mapFlows(o: MapRun): Promise<FlowMap> {
         const seen = await look(p.pw);
         o.heard?.(await p.watch.take());
         return { state, action, here, seen, used };
-      } catch (e) { return { state, action, error: why(e), covered: /intercepts pointer events/.test(String(e)) }; } finally { await p.close(); }
+      } catch (e) { return { state, action, error: why(e), covered: /intercepts pointer events/.test(String(e)) }; } finally { await p?.close(); }
     };
     const done = await inBatches(jobs, o.atOnce ?? 4, (j) => attempt(j));
     // One slow click would take everything behind it off the map, so what could
