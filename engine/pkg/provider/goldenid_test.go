@@ -3,6 +3,7 @@ package provider_test
 import (
 	"regexp"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -114,4 +115,20 @@ func TestAShortHashIsPaddedAndALongOneIsTruncated(t *testing.T) {
 	require.Equal(t, "gv_20260101000000000000_abcdef12",
 		provider.NewGoldenVersionID(at, "abcdef1234567890"),
 		"a hash longer than eight characters is truncated to eight")
+}
+
+func TestValidVersion(t *testing.T) {
+	t.Parallel()
+	for version, want := range map[string]bool{
+		provider.NewGoldenVersionID(time.Now(), "abc"): true,
+		"v1.2-B_c":                        true,
+		strings.Repeat("a", 128):          true,
+		strings.Repeat("a", 129):          false,
+		"":                                false,
+		"g\n":                             false,
+		"g h":                             false,
+		"g` [click](https://example.org)": false,
+	} {
+		require.Equal(t, want, provider.ValidVersion(version), "%q", version)
+	}
 }

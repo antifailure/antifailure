@@ -119,7 +119,8 @@ a clone answers with an empty one. Keeping the password in memory would work
 until the process exited, and `af up` and `af test` are separate processes. So
 the password is derived instead, as an HMAC of the engine's verification token
 and the clone's identifier. It is stable across processes, unique per clone,
-written nowhere, and grants nothing the token did not already grant.
+written nowhere, and grants nothing the token did not already grant. An
+environment can only connect to its own clone's port, and with that password.
 
 **A loopback host is rewritten.** The engine reports a clone's host from its own
 point of view, and its default configuration binds clones to `127.0.0.1`. An

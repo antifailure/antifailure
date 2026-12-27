@@ -341,7 +341,7 @@ func (o *Orchestrator) bringUpPreviousRelease(
 	var rec journal.Record
 	begunHere := false // the record is this call's own, and not one an earlier run left open
 	before := func(c context.Context) error {
-		if s.journal == nil {
+		if s.journal == nil || rec.ID != 0 {
 			return nil
 		}
 		earlier, e := o.mayHaveMadeBranch(c, s, in.envID)
@@ -349,7 +349,7 @@ func (o *Orchestrator) bringUpPreviousRelease(
 		rec, e = s.journal.Intent(c, in.envID, s.dbProv.Name(), journal.KindDatabaseBranch, in.envID, nil)
 		return e
 	}
-	branch, _, err := o.guardedBranch(ctx, s, in.golden, in.envID, false, before)
+	branch, err := o.scratchBranch(ctx, s, in.golden, in.envID, before)
 	if rec.ID != 0 && branch.ProviderRef != "" {
 		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		if cerr := s.journal.Commit(c, rec.ID, branch.ProviderRef); cerr != nil {

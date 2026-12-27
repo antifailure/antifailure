@@ -2259,7 +2259,8 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool) (result *Result, r
 		switch {
 		case !isLocalBranch:
 			var nerr error
-			insideURL, insideMigrateURL, databaseRoutes, nerr = relayDatabaseURLs(dbURL, migrateURL, o.opts.Manifest.Egress)
+			insideURL, insideMigrateURL, databaseRoutes, nerr = relayDatabaseURLs(
+				dbURL, migrateURL, o.opts.Manifest.Egress, s.dbProv.Capabilities().SharedAddress)
 			return nerr
 		case !s.runtime.Capabilities().AttachesLocalDatabase:
 			// A database that is a container on this machine and a runtime that
@@ -3219,6 +3220,16 @@ func (o *Orchestrator) branchFrom(
 		return e
 	}
 	branch, kept, err := o.guardedBranch(ctx, s, version, o.envID, true, before)
+	if pin := o.opts.PinGolden; err == nil && pin != "" && branch.From != pin {
+		// Never replaced here. Another machine may be using it. A record from an
+		// earlier run stays, because af down removes this checkout's copy by it.
+		if rec.ID != 0 && begunHere {
+			journalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			_ = s.journal.Compensated(journalCtx, rec.ID)
+			cancel()
+		}
+		return "", zero, secrets.Value{}, secrets.Value{}, fmt.Errorf("the existing database is from %q, but this run requires %q. Run af down before retrying", branch.From, pin)
+	}
 	if err != nil {
 		if rec.ID != 0 && branch.ProviderRef != "" {
 			journalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -3245,7 +3256,9 @@ func (o *Orchestrator) branchFrom(
 			return "", zero, secrets.Value{}, secrets.Value{}, err
 		}
 	}
-	if branch.From != "" {
+	if branch.From != "" && branch.From != version {
+		o.progress("The database of this environment is still the copy of " + branch.From + ", so this run tests that one. For " +
+			version + " run af down first.")
 		version = branch.From
 	}
 	direct, err := s.dbProv.ConnString(ctx, branch, provider.ConnDirect)

@@ -389,7 +389,7 @@ func (o *Orchestrator) datastoreGolden(
 	}
 	o.hideAddress(url)
 	o.event(s, events.Progress,
-		fmt.Sprintf("the datastore %s is branched from %s", h.decl.Name, version))
+		fmt.Sprintf("the datastore %s is branched from %s", h.decl.Name, branch.From))
 	return url, nil
 }
 

@@ -2,6 +2,7 @@ package env
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -483,4 +484,35 @@ func (o *Orchestrator) environmentIsUp(ctx context.Context, s *session) bool {
 		}
 	}
 	return true
+}
+
+// A scratch copy is private to one operation. After an interrupted run it
+// can still hold an earlier golden. Replace it once under the owner guard
+// and verify the replacement before any caller touches its data.
+func (o *Orchestrator) scratchBranch(ctx context.Context, s *session, version, id string, before func(context.Context) error) (provider.Branch, error) {
+	for attempt := 0; attempt < 2; attempt++ {
+		b, _, err := o.guardedBranch(ctx, s, version, id, false, before)
+		if err != nil {
+			// A reference beside an error is a copy that is unfinished.
+			if b.ProviderRef != "" {
+				c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+				defer cancel()
+				if derr := o.guardedDestroy(c, s, id, b.ProviderRef, func(c context.Context) error { return s.dbProv.Destroy(c, b) }); derr != nil {
+					// It is still there, so the caller can record what to remove.
+					return b, errors.Join(err, derr)
+				}
+			}
+			return provider.Branch{}, err
+		}
+		if b.From == version {
+			return b, nil
+		}
+		if attempt != 0 || b.EnvID != id || b.ProviderRef == "" {
+			break
+		}
+		if err := o.guardedDestroy(ctx, s, id, b.ProviderRef, func(c context.Context) error { return s.dbProv.Destroy(c, b) }); err != nil {
+			return provider.Branch{}, err
+		}
+	}
+	return provider.Branch{}, fmt.Errorf("the temporary copy for %s does not come from golden %s", id, version)
 }

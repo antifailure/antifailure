@@ -62,7 +62,7 @@ func newBranchStore(t *testing.T) (*neon.Provider, *branchStore) {
 	bs := &branchStore{
 		createStatus: "finished", madeAt: recordedAt.Add(3 * time.Second),
 		branches: map[string]storedBranch{
-			"br-gold": {name: "af-gv-gv-20260101000000-abcd1234", annotation: map[string]string{
+			"br-gold": {name: "af-gv-gv-20260101000000-abcd1234", parent: "br-main", annotation: map[string]string{
 				neon.AnnVersion: destroyGolden,
 			}},
 			"br-main": {name: "main"},
@@ -242,7 +242,8 @@ func TestDestroyThatCannotLookSaysSoAndNamesTheBranchToRemove(t *testing.T) {
 	require.Contains(t, err.Error(), "env-1")
 	require.Contains(t, err.Error(), "delete the branch af-env-env-1 of Neon project proj",
 		"the person reading this has to know what to delete, and where")
-	require.Contains(t, err.Error(), "the key may not list branches", "Neon's own reason was lost")
+	require.Contains(t, err.Error(), "HTTP 403", "Neon's answer was lost")
+	require.NotContains(t, err.Error(), "the key may not list branches", "the service's own text can hold a secret")
 	require.NotContains(t, err.Error(), "secret-key-value")
 	require.Empty(t, bs.deleted)
 }
@@ -268,7 +269,8 @@ func TestDestroyWhoseDeleteIsRefusedSaysWhichBranchAndWhy(t *testing.T) {
 	err := p.Destroy(context.Background(), provider.Branch{EnvID: "env-1", CreatedAt: recordedAt})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "br-env-1")
-	require.Contains(t, err.Error(), "the branch has children")
+	require.Contains(t, err.Error(), "HTTP 422")
+	require.NotContains(t, err.Error(), "the branch has children", "the service's own text can hold a secret")
 }
 
 func TestDestroyWithNeitherReferenceNorEnvironmentIsRefused(t *testing.T) {

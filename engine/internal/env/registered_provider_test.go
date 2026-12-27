@@ -262,7 +262,7 @@ func TestAnEnvironmentComesUpOnRegisteredProvidersAndGoesDownAgain(t *testing.T)
 	require.Equal(t, "fake", inside.Hostname())
 	require.True(t, strings.HasPrefix(inside.Path, "/branch-"))
 	require.Equal(t, "45000", inside.Port())
-	require.Equal(t, []provider.DatabaseRoute{{Port: 45000, Upstream: "fake:5432"}}, rt.ups[0].DatabaseRoutes)
+	require.Equal(t, []provider.DatabaseRoute{{Port: 45000, Upstream: "fake:5432", ServerName: "fake"}}, rt.ups[0].DatabaseRoutes)
 
 	// What the engine told each registration about itself.
 	require.Equal(t, o.opts.Root, dbp.seen.Root)

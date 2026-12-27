@@ -96,7 +96,15 @@ func (up *unrecordedProject) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		branches := []map[string]any{}
 		for id, name := range up.branches {
-			branches = append(branches, map[string]any{"id": id, "name": name, "createdAt": up.madeAt})
+			b := map[string]any{"id": id, "name": name, "createdAt": up.madeAt}
+			switch id {
+			case "br-root":
+			case "br-gold":
+				b["parentID"] = "br-root"
+			default:
+				b["parentID"] = "br-gold"
+			}
+			branches = append(branches, b)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"branches": branches})
 	case r.Method == http.MethodPost && r.URL.Path == collection:
@@ -196,7 +204,8 @@ func TestDestroyThatCannotLookSaysSoAndNamesTheBranchToRemove(t *testing.T) {
 	require.Contains(t, err.Error(), "env-1")
 	require.Contains(t, err.Error(), "delete the branch af-env-env-1 of Xata project org/proj",
 		"the person reading this has to know what to delete, and where")
-	require.Contains(t, err.Error(), "the key may not list branches", "Xata's own reason was lost")
+	require.Contains(t, err.Error(), "HTTP 403", "Xata's answer was lost")
+	require.NotContains(t, err.Error(), "the key may not list branches", "the service's own text can hold a secret")
 	require.NotContains(t, err.Error(), "xau_secret_key_value")
 	require.Empty(t, up.deleted)
 }
@@ -233,7 +242,8 @@ func TestDestroyWhoseDeleteIsRefusedSaysWhichBranchAndWhy(t *testing.T) {
 	err := p.Destroy(context.Background(), provider.Branch{EnvID: "env-1", CreatedAt: recordedAt})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "br-env-1")
-	require.Contains(t, err.Error(), "the branch has children")
+	require.Contains(t, err.Error(), "HTTP 409")
+	require.NotContains(t, err.Error(), "the branch has children", "the service's own text can hold a secret")
 }
 
 func TestDestroyWithNeitherReferenceNorEnvironmentIsRefused(t *testing.T) {

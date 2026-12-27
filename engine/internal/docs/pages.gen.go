@@ -5009,6 +5009,11 @@ not claim ` + "`" + `Reset` + "`" + `, and it has no pooler, so it does not clai
 endpoints. The suite skips those behaviours and says which capability was
 missing as it skips them.
 
+Set ` + "`" + `SharedAddress` + "`" + ` when your service answers for many databases at one address
+and picks one from what the client says. The environment is then held to its own
+branch by name as well. And give each copy a password of its own: a branch that
+opens with the password of the database it came from is a way back to it.
+
 **It refuses rather than pretends.** Branching from a version that does not
 exist, or from one that failed verification, returns an error. A provider that
 invents a branch for a golden it does not have will pass a shallow test and
@@ -17136,6 +17141,14 @@ provider has an Aurora account, and its benchmark prints every wall clock cell
 as unmeasured rather than guessing one, so the table's "flat" is an
 expectation, and the [provider page](/docs/providers/aurora) says the same.
 
+### What keeps an environment away from production
+
+With ` + "`" + `docker` + "`" + ` the copy is a container inside the environment's own network.
+For a remote database the relay connects to a fixed address and checks
+the server name in TLS. It cannot read the database name inside an
+encrypted connection. The login determines which databases on that server
+the application can open. Check the provider's page before choosing a server.
+
 ### What is proved, and what is not
 
 The table mixes providers that have answered their real service with one that
@@ -17638,7 +17651,8 @@ a clone answers with an empty one. Keeping the password in memory would work
 until the process exited, and ` + "`" + `af up` + "`" + ` and ` + "`" + `af test` + "`" + ` are separate processes. So
 the password is derived instead, as an HMAC of the engine's verification token
 and the clone's identifier. It is stable across processes, unique per clone,
-written nowhere, and grants nothing the token did not already grant.
+written nowhere, and grants nothing the token did not already grant. An
+environment can only connect to its own clone's port, and with that password.
 
 **A loopback host is rewritten.** The engine reports a clone's host from its own
 point of view, and its default configuration binds clones to ` + "`" + `127.0.0.1` + "`" + `. An
@@ -18425,6 +18439,35 @@ a pooled connection to something that needed a direct one, and the failure
 looks like a restore that half worked. This provider sends it explicitly in
 both directions.
 
+## What keeps an environment away from production
+
+A Neon branch can start with the roles and passwords of its parent. Neon
+answers for many databases at one address. So two things stand between the code
+under test and the database it was copied from:
+
+- **The copy has a password of its own.** A golden gets a new password as soon
+  as its branch exists, and so does every environment. The provider resets it
+  on that branch only, after reading the branch back by its identifier. For an
+  environment it then opens the copy with the new password and writes a receipt
+  for that login into the copy's ` + "`" + `_antifailure.copy_login` + "`" + ` table. A golden gets
+  no receipt. The provider checks the login and the receipt before giving out
+  a direct or pooled connection string for an environment. It also
+  withholds the string when the password is the one Neon reports for a branch
+  above the copy or for the default branch. It never connects to those branches
+  and never changes their passwords.
+- **The environment can only ask for its own copy.** The database connections
+  of an environment that ` + "`" + `af up` + "`" + ` starts go through a relay. With TLS the relay
+  checks the server name and leaves the encrypted data alone. Connect by host
+  name with a client that sends the server name, such as psql 14 or later.
+  Without TLS the relay requires one clear endpoint in the startup options. A
+  refusal appears in the egress log. The previous release in a rolling
+  migration check connects directly, without the relay.
+
+Goldens made by an earlier version keep working, because each new environment
+gets its own password. An environment made by an earlier version may still open
+with production's password. The engine then gives out no connection string for
+it, and says to run ` + "`" + `af down` + "`" + ` and ` + "`" + `af up` + "`" + `.
+
 ## Limits
 
 Neon's branch ceiling is a property of your plan and the API does not report it
@@ -18658,7 +18701,10 @@ not written into a file that gets committed.
 **That server is not your production server.** This provider creates one
 database per golden and one database per environment on it. A spare box, a
 second instance beside production, or a container on the machine running ` + "`" + `af` + "`" + `
-are all fine. Production is not.
+are all fine. Production is not: an environment connects with the login in
+` + "`" + `PGURL_ADMIN_URL` + "`" + `, which opens every database that login may open on that
+server. Keeping production on another server, with another password, is what
+protects it.
 
 Use a dedicated server with password authentication for every client. Give
 the admin login a strong, unique password in the URL. Keep the server free
@@ -19349,6 +19395,11 @@ other and from production, and it makes them empty. Supabase creates a branch
 with no data on purpose, so this provider copies the golden's rows into it.
 Branch time is therefore the time to copy your data, not a constant.
 
+An environment connects with the password Supabase reports for its own branch,
+and its connection can only go to that branch's address. The pooler's address
+serves other projects too and tells them apart by the user name, so there the
+branch's password is what protects production.
+
 That is the trade against [Neon](/docs/providers/neon), where branches share storage
 with their parent and branch time is flat. Choose Supabase when your application
 already lives there, because an environment that is a real Supabase project has
@@ -19888,8 +19939,9 @@ neither can be discovered from the other, so a manifest with one of them is
 refused when it is validated rather than left to fail at the first refresh.
 
 ` + "`" + `database.api_key_env` + "`" + ` names the variable holding an API key with the
-` + "`" + `branch:read` + "`" + `, ` + "`" + `branch:write` + "`" + ` and ` + "`" + `credentials:read` + "`" + ` scopes. The third is the
-one that returns a branch's connection string. It defaults to ` + "`" + `XATA_API_KEY` + "`" + `.
+` + "`" + `branch:read` + "`" + `, ` + "`" + `branch:write` + "`" + `, ` + "`" + `credentials:read` + "`" + ` and ` + "`" + `credentials:write` + "`" + `
+scopes. The third is the one that returns a branch's connection string, and the
+fourth gives a copy a password of its own. It defaults to ` + "`" + `XATA_API_KEY` + "`" + `.
 
 ` + "`" + `database.version` + "`" + ` has to be the major your project's root branch runs. A
 candidate inherits its parent's image, so a refresh asks the candidate's server
@@ -19921,6 +19973,22 @@ so whoever holds an environment can read what was scanned and what was found.
 Xata's branch object has no annotation map, and its one free text field holds a
 golden version identifier and cannot hold an attestation.
 
+## What keeps an environment away from production
+
+Xata does not say whether a child branch starts with its parent's password. So
+every golden and every environment gets a new one, on that branch only, before
+it is used. A key without ` + "`" + `credentials:write` + "`" + ` is refused at that point. If a run
+stops between making an environment's branch and changing its password, the next
+` + "`" + `af up` + "`" + ` first opens that branch with the password it has, to look for a receipt.
+It finds none and then changes the password.
+The provider then opens the environment with the new password and leaves a
+receipt for that login in its ` + "`" + `_antifailure.copy_login` + "`" + ` table. It checks both
+again before it gives out a connection string. In an environment that ` + "`" + `af up` + "`" + `
+starts, the relay checks the server name on a TLS connection and records
+refusals in the egress log. Connect by host name with a client that sends the
+server name. The previous release in a rolling migration check connects
+directly, without the relay.
+
 ## What is declared, and why
 
 - **Branching: yes.** Copy on write branches are the product.
@@ -19939,10 +20007,11 @@ golden version identifier and cannot hold an attestation.
 - **Provider masking: no.** The engine's rules are the single implementation of
   masking.
 
-A refusal from Xata reaches you with Xata's own code and message. The API
-documents a precondition failure on creating a branch without saying which
-precondition, so the provider does not guess that it means a branch limit.
-` + "`" + `database.max_branches` + "`" + ` is the ceiling it enforces itself, with ` + "`" + `AF-DB-006` + "`" + `.
+A refusal from Xata reaches you with its HTTP status. Xata's own text is left
+out, because an answer from outside can hold anything and this one would go into
+a report. The API documents a precondition failure on creating a branch without
+saying which precondition, so the provider does not guess that it means a branch
+limit. ` + "`" + `database.max_branches` + "`" + ` is the ceiling it enforces itself, with ` + "`" + `AF-DB-006` + "`" + `.
 
 ## What has not been measured
 

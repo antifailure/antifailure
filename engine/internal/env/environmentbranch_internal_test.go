@@ -13,6 +13,7 @@ import (
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/events"
 	"github.com/antifailure/antifailure/engine/internal/journal"
+	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -277,3 +278,31 @@ type spyDatastore struct {
 }
 
 func (d *spyDatastore) Name() string { return d.name }
+
+type reusedDatastore struct{ spyDatastore }
+
+func (d *reusedDatastore) ListGoldens(context.Context) ([]provider.GoldenVersion, error) {
+	return []provider.GoldenVersion{{ID: "second", Verified: true, Provenance: d.name}}, nil
+}
+
+func (d *reusedDatastore) Branch(context.Context, string, string) (provider.Branch, error) {
+	return provider.Branch{From: "first", ProviderRef: "ds-1"}, nil
+}
+
+func (d *reusedDatastore) ConnString(context.Context, provider.Branch) (secrets.Value, error) {
+	return secrets.New("mysql://localhost/copy"), nil
+}
+
+func TestADatastoreNamesTheGoldenItsCopyCameFrom(t *testing.T) {
+	o, s, _, sink := emptySourceFixture(t, nil)
+	prov, err := o.provenanceOf()
+	require.NoError(t, err)
+	h := &datastoreHandle{decl: schema.Datastore{Name: "search"},
+		prov: &reusedDatastore{spyDatastore{name: prov.digest() + ":search"}}}
+	_, err = o.datastoreGolden(t.Context(), s, h)
+	require.NoError(t, err)
+	require.NoError(t, s.bus.Close())
+	said := sink.OfType(events.Progress)
+	require.NotEmpty(t, said)
+	require.Contains(t, said[len(said)-1].Msg, "is branched from first")
+}

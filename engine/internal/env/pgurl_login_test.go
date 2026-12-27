@@ -162,7 +162,7 @@ func TestPgurlVerificationLeavesOtherRunAlive(t *testing.T) {
 
 func TestCopyServiceTLS(t *testing.T) {
 	raw := secrets.New("postgres://test@db/app?sslcert=a&sslkey=b&SSLPASSWORD=fake&sslpassword=other")
-	app, migration, _, err := relayDatabaseURLs(raw, raw, nil)
+	app, migration, _, err := relayDatabaseURLs(raw, raw, nil, false)
 	require.NoError(t, err)
 	for _, v := range []secrets.Value{app, migration} {
 		require.NotContains(t, v.Reveal(), "fake")

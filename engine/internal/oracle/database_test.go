@@ -616,3 +616,24 @@ func TestTwoRowsForOnePersonaAreNotPairedByGuesswork(t *testing.T) {
 	}
 	require.Equal(t, map[oracle.Kind]int{oracle.KindRowMissing: 2, oracle.KindRowExtra: 2}, kinds)
 }
+
+// Each copy holds the receipt of its own login, so two healthy copies always
+// differ there. A table of the project with that name is still compared.
+func TestTheReceiptOfACopysLoginIsNotADifference(t *testing.T) {
+	b, c := twoBranches(t, `
+CREATE SCHEMA _antifailure;
+CREATE TABLE _antifailure.copy_login (singleton boolean PRIMARY KEY, receipt bytea NOT NULL);
+CREATE TABLE copy_login (id int PRIMARY KEY);
+INSERT INTO copy_login VALUES (1);`)
+	for conn, receipt := range map[*pgx.Conn]string{b: "one", c: "two"} {
+		_, err := conn.Exec(t.Context(), `INSERT INTO _antifailure.copy_login VALUES (true, $1)`, []byte(receipt))
+		require.NoError(t, err)
+	}
+	exec(t, c, `INSERT INTO copy_login VALUES (2)`)
+	result := oracle.Compare(oracle.Input{
+		BaselineAfter:  capture(t, b, oracle.DatabaseOptions{}),
+		CandidateAfter: capture(t, c, oracle.DatabaseOptions{}),
+	})
+	require.Len(t, result.Findings, 1)
+	require.Equal(t, oracle.KindRowExtra, result.Findings[0].Kind)
+}

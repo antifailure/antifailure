@@ -130,10 +130,7 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	if e.Code != "" {
-		return fmt.Sprintf("neon: %d %s: %s", e.Status, e.Code, e.Message)
-	}
-	return fmt.Sprintf("neon: %d: %s", e.Status, e.Message)
+	return fmt.Sprintf("neon: HTTP %d: the database service refused the request. Check the project and API permissions or try later", e.Status)
 }
 
 // LimitExceeded reports whether an error is Neon refusing because the plan's
@@ -165,11 +162,7 @@ func NotFound(err error) bool {
 type ErrOperationFailed struct{ Op Operation }
 
 func (e *ErrOperationFailed) Error() string {
-	detail := e.Op.Error
-	if detail == "" {
-		detail = e.Op.Status
-	}
-	return fmt.Sprintf("neon: operation %s (%s) did not succeed: %s", e.Op.Action, e.Op.ID, detail)
+	return "neon: the database operation failed"
 }
 
 func (c *Client) base() string {
@@ -278,23 +271,26 @@ func worthRetrying(err error) bool {
 	// Anything that is not an answer from Neon is a transport failure: a name
 	// that did not resolve, a connection that was reset, a TLS handshake that
 	// timed out. None of those are a verdict on the request.
-	var syntax *json.SyntaxError
-	return !errors.As(err, &syntax)
+	return !errors.Is(err, errUnreadable)
 }
+
+// errUnreadable is an answer that is not what the API documents. The decoder's
+// own words are left out, because they quote the answer.
+var errUnreadable = errors.New("the answer could not be read")
 
 func (c *Client) attempt(ctx context.Context, method, path string, body, out any) error {
 	var reader io.Reader
 	if body != nil {
 		encoded, err := json.Marshal(body)
 		if err != nil {
-			return fmt.Errorf("neon: encode request: %w", err)
+			return errors.New("neon: invalid database service request")
 		}
 		reader = bytes.NewReader(encoded)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, method, c.base()+path, reader)
 	if err != nil {
-		return fmt.Errorf("neon: build request: %w", err)
+		return errors.New("neon: invalid database service request")
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Key.Reveal())
 	req.Header.Set("Accept", "application/json")
@@ -304,15 +300,13 @@ func (c *Client) attempt(ctx context.Context, method, path string, body, out any
 
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
-		// The URL is in the error and the key is not, because the key is in a
-		// header. Worth keeping that way.
-		return fmt.Errorf("neon: %s %s: %w", method, path, err)
+		return fmt.Errorf("neon: %w", airgap.NoAnswer(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	payload, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		return fmt.Errorf("neon: read response: %w", err)
+		return fmt.Errorf("neon: HTTP %d: %w", resp.StatusCode, airgap.NoAnswer(err))
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -337,7 +331,7 @@ func (c *Client) attempt(ctx context.Context, method, path string, body, out any
 		return nil
 	}
 	if err := json.Unmarshal(payload, out); err != nil {
-		return fmt.Errorf("neon: decode %s %s: %w", method, path, err)
+		return fmt.Errorf("neon: HTTP %d: %w", resp.StatusCode, errUnreadable)
 	}
 	return nil
 }
@@ -359,8 +353,7 @@ func (c *Client) Await(ctx context.Context, ops []Operation) error {
 		current := op
 		for !current.Done() {
 			if time.Now().After(deadline) {
-				return fmt.Errorf("neon: operation %s (%s) was still %s after %s",
-					current.Action, current.ID, current.Status, c.pollTimeout())
+				return fmt.Errorf("neon: the operation did not finish within %s", c.pollTimeout())
 			}
 			if err := c.sleep(ctx, c.pollInterval()); err != nil {
 				return err
@@ -545,9 +538,33 @@ func (c *Client) ConnectionURI(ctx context.Context, branchID, database, role str
 		return secrets.Value{}, err
 	}
 	if env.URI == "" {
-		return secrets.Value{}, fmt.Errorf("neon: no connection string for branch %s", branchID)
+		return secrets.Value{}, fmt.Errorf("neon: the branch has no connection string")
 	}
 	return secrets.NewFrom(env.URI, "neon"), nil
+}
+
+// ResetPassword gives a role on one branch a new password and waits until the
+// old one no longer opens the branch.
+//
+// Neon keeps passwords per branch, so the parent's stays as it is. The answer
+// names the branch whose password it changed, and an answer that names another
+// one is an error and not a success.
+func (c *Client) ResetPassword(ctx context.Context, branchID, role string) error {
+	var env struct {
+		Role struct {
+			BranchID string `json:"branch_id"`
+			Name     string `json:"name"`
+		} `json:"role"`
+		Operations []Operation `json:"operations"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/projects/"+c.ProjectID+"/branches/"+url.PathEscape(branchID)+
+		"/roles/"+url.PathEscape(role)+"/reset_password", nil, &env); err != nil {
+		return err
+	}
+	if env.Role.BranchID != branchID || env.Role.Name != role {
+		return errors.New("neon: password reset did not confirm the requested role and branch")
+	}
+	return c.Await(ctx, env.Operations)
 }
 
 // ListDatabases returns the databases on a branch.
@@ -604,4 +621,19 @@ func (c *Client) DefaultBranch(ctx context.Context) (Branch, error) {
 		}
 	}
 	return Branch{}, fmt.Errorf("neon: project %s has no default branch", c.ProjectID)
+}
+
+// rolePassword reads the branch role independently of the connection URL.
+func (c *Client) rolePassword(ctx context.Context, branchID, role string) (secrets.Value, error) {
+	var reply struct {
+		Password string `json:"password"`
+	}
+	path := "/projects/" + c.ProjectID + "/branches/" + url.PathEscape(branchID) + "/roles/" + url.PathEscape(role) + "/reveal_password"
+	if err := c.do(ctx, http.MethodGet, path, nil, &reply); err != nil {
+		return secrets.Value{}, fmt.Errorf("neon: cannot confirm the role password of the branch: %w", err)
+	}
+	if reply.Password == "" {
+		return secrets.Value{}, fmt.Errorf("neon: cannot confirm the role password of the branch")
+	}
+	return secrets.NewFrom(reply.Password, "neon"), nil
 }

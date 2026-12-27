@@ -789,6 +789,8 @@ func DumpTo(ctx context.Context, source secrets.Value, w io.Writer) error {
 		"--format=custom",
 		"--no-owner", "--no-privileges", "--no-acl",
 		"--quote-all-identifiers",
+		// It belongs to the one copy the dump is taken from. See LoginProof.
+		"--exclude-table=_antifailure.copy_login",
 	)
 	cmd.Stdout = w
 	var stderr strings.Builder

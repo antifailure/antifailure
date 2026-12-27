@@ -1764,7 +1764,7 @@ func (o *Orchestrator) VerifyGolden(ctx context.Context, version string) (verify
 	if s.dbProv.Name() == "pgurl" {
 		verifyEnv = "verify/" + rand.Text()
 	}
-	branch, _, err := o.guardedBranch(ctx, s, version, verifyEnv, false, nil)
+	branch, err := o.scratchBranch(ctx, s, version, verifyEnv, nil)
 	if err != nil {
 		return verify.Report{}, err
 	}
