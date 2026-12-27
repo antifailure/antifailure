@@ -14,8 +14,8 @@ let browser: Browser; let broken: DefectApp; let healthy: DefectApp;
 // One that stands still ends, and says at which step. The longest good one takes a little
 // over a minute on a slow machine.
 const STILL = 180_000; const steps = new AsyncLocalStorage<string[]>();
-function test(name: string, act: () => unknown): void {
-  run(name, { timeout: STILL + 30_000 }, () => { const done: string[] = []; return steps.run(done, async () => {
+function test(name: string, act: () => unknown, limit = STILL + 30_000): void {
+  run(name, { timeout: limit }, () => { const done: string[] = []; return steps.run(done, async () => {
     let timer: NodeJS.Timeout | undefined;
     const still = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error(`"${name}" was not over after ${STILL / 1_000} seconds. Its last steps: ${done.slice(-12).join(', ')}`)), STILL); });
     try { await Promise.race([act(), still]); } finally { clearTimeout(timer); }
@@ -133,7 +133,7 @@ test('a request sent after the answer is a new one, and one sent before it is no
       assert.equal((await sentTwice(posts, 'button'))?.times, want, `${why}, and we heard of both at once`);
     } finally { await p.close(); shop.closeAllConnections(); shop.close(); }
   }
-});
+}, 60_000);
 test('rates carry their doubt', () => {
   const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 0.001, `${a} is not ${b}`);
   near(wilson(0, 10).low, 0); near(wilson(0, 10).high, 0.2775);
@@ -202,26 +202,51 @@ describe('two presses on a slow machine', { concurrency: 4 }, () => {
   ] as const) test(`${what} is said`, async () => { const r = await slowly(html, late); assert.deepEqual(r.found, [], r.missing); assert.match(r.missing, says); });
 });
 
+// Each of them says that it is at work, and never sends anything.
+test('a page full of buttons that only say that they are at work is waited for once', async () => {
+  const names = Array.from({ length: 12 }, (_, i) => `Save ${String.fromCharCode(97 + i)}`);
+  // A page that is waited for is asked again and again whether it is still at work.
+  const asked: number[] = [];
+  const r = await sweep({ seed: 's', url: 'http://app.test/', open: async () => {
+    const p = await open(); const n = asked.push(0) - 1; const ask = p.pw.evaluate.bind(p.pw) as (...a: unknown[]) => Promise<unknown>;
+    Object.assign(p.pw, { evaluate: (...a: unknown[]) => { asked[n]!++; return ask(...a); } });
+    await p.pw.route('http://app.test/**', (x) => x.fulfill({ contentType: 'text/html', body: `<!doctype html><title>x</title><link rel="icon" href="data:,">${names.map((n) => `<button onclick="o.textContent='Saving...'">${n}</button>`).join('')}<button onclick="setTimeout(()=>fetch('/pay',{method:'POST',body:'x'}),1400)">Pay</button><p id="o"></p>` })); return p;
+  } });
+  assert.deepEqual(kinds(r), ['double_submit'], 'one that is known to send something is still waited for');
+  // Four are pressed at a time, so four may wait before the first has waited for nothing.
+  assert.ok(asked.filter((n) => n > 90).length <= 4, `asked: ${asked.join(', ')}`);
+  assert.equal(r.missing.length, 1, r.missing.join('\n')); assert.match(r.missing[0]!, /^Could not compare two quick presses of "Save a" and of 11 other controls on http:\/\/app\.test\/: the page says that it is at work, and what a press sends did not come within 10 seconds\. The others were not waited for that long\.$/);
+});
+
 // A link can ask for its page before it is pressed, and a press before the answer
 // does nothing that shows. A control that does nothing afterwards either is dead.
 describe('a press while the page waits for an answer', { concurrency: 4 }, () => {
   const LINK = '<a href="/next">Environments</a>'; const DEAD = '<button>Environments</button>';
   /** at is when /slow is answered: after a time, or the moment the control is pressed, which
    *  is where a slow machine puts it. */
-  const swept = async (control: string, asks: '/slow' | '/stream', at: { readonly ms?: number; readonly press?: boolean } = { ms: 12_000 }) => {
-    let pressed: () => void = () => undefined;
+  const swept = async (control: string, asks: '/slow' | '/stream', at: { readonly ms?: number; readonly press?: boolean; readonly before?: boolean; readonly heard?: number; opened?: number } = { ms: 12_000 }) => {
+    let pressed: () => void = () => undefined; let opened = 0;
     const s = createServer((q, r) => {
       // Longer than a page is given to settle and be pressed twice.
-      if (q.url === '/slow') { const say = () => r.end('The environments'); if (at.ms) setTimeout(say, at.ms); if (at.press) { const was = pressed; pressed = () => { was(); say(); }; } }
+      if (q.url === '/slow') { const say = () => r.end('The environments'); if (at.ms) setTimeout(say, at.ms); if (at.press || at.before) { const was = pressed; pressed = () => { was(); say(); }; } }
       else if (q.url === '/stream') r.writeHead(200, { 'content-type': 'text/plain' }).write('first');
       else r.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><html lang="en"><title>Shop</title><body><nav>${control}</nav><main id="m">Network</main><script>
         addEventListener('pointerdown', () => window.pressed?.());
         const page = fetch('${asks}').then((r) => r.text()); const link = document.querySelector('a');
         if (link) link.onclick = async (e) => { e.preventDefault(); m.textContent = await page; history.pushState({}, '', '/next'); };
-        else page.then((t) => { m.textContent = t; });</script></body></html>`);
+        else page.then((t) => { setTimeout(() => { m.textContent = t; }, ${at.before ? 300 : 0}); });</script></body></html>`);
     });
     await new Promise<void>((ok) => { s.listen(0, '127.0.0.1', ok); });
-    const told = async () => { const p = await open(); if (at.press) await p.pw.exposeFunction('pressed', () => pressed()); return p; };
+    const told = async () => {
+      const p = await open(); at.opened = ++opened;
+      // The answer comes when the control has been found, and is drawn a little later.
+      if (at.before) { const { pw } = p; const ask = pw.evaluate.bind(pw) as (...a: unknown[]) => Promise<unknown>; let once = opened === 2; Object.assign(pw, { evaluate: async (...a: unknown[]) => {
+        const r = await ask(...a); if (once && typeof a[1] === 'object' && a[1] !== null && 'mark' in a[1]) { once = false; const over = pw.waitForEvent('requestfinished', { predicate: (q) => q.url().endsWith('/slow') }); pressed(); await over; } return r;
+      } }); }
+      // A busy machine draws the answer first and tells us of it afterwards.
+      if (at.heard) { const { pw } = p; const on = pw.on.bind(pw) as (e: string, f: (x: unknown) => void) => unknown; Object.assign(pw, { on: (e: string, f: (x: unknown) => void) => on(e, /^(?:response|requestfinished)$/.test(e) ? (x) => { setTimeout(() => f(x), at.heard); } : f) }); }
+      if (at.press) await p.pw.exposeFunction('pressed', () => pressed()); return p;
+    };
     try { const r = await sweep({ open: told, url: `http://127.0.0.1:${(s.address() as AddressInfo).port}/`, seed: 's' }); return { found: kinds(r), missing: r.missing.join('\n') }; }
     finally { s.closeAllConnections(); s.close(); }
   };
@@ -230,6 +255,16 @@ describe('a press while the page waits for an answer', { concurrency: 4 }, () =>
   test('a dead button beside a stream that never ends is found', async () => assert.deepEqual(await swept(DEAD, '/stream'), { found: ['dead_control'], missing: '' }));
   test('a dead button is found when the answer comes just as it is pressed', async () => assert.deepEqual(await swept(DEAD, '/slow', { ms: 8_000, press: true }), { found: ['dead_control'], missing: '' }));
   test('a button that works is not dead when the answer comes just as it is pressed', async () => assert.deepEqual(await swept(`<button onclick="document.title='Open'">Environments</button>`, '/slow', { ms: 8_000, press: true }), { found: [], missing: '' }));
+  test('a dead button is found when we hear of the answer only after it was drawn', async () => assert.deepEqual(await swept(DEAD, '/slow', { ms: 8_000, press: true, heard: 350 }), { found: ['dead_control'], missing: '' }));
+  test('a dead button is found when the answer came just before it is pressed', async () => assert.deepEqual(await swept(DEAD, '/slow', { ms: 8_000, before: true }), { found: ['dead_control'], missing: '' }));
+  test('a button that works is not pressed again for an answer that did not come', async () => {
+    // The second leads to another page, and the browser gives up the question.
+    await Promise.all(["document.title='Open'", "location.href='/next'"].map(async (does) => {
+      const at = { ms: 12_000, opened: 0 }; const r = await swept(`<button onclick="${does}">Environments</button>`, '/stream', at); assert.deepEqual(r, { found: [], missing: '' }, does);
+      // To list what is there, to press once, to press twice, and to see what it asks for.
+      assert.equal(at.opened, 4, does);
+    }));
+  });
   test('a button that nobody can judge, because the answer comes only when it is pressed, is said', async () => {
     const r = await swept(DEAD, '/slow', { press: true }); assert.deepEqual(r.found, [], r.missing); assert.match(r.missing, /Could not press "Environments" on .*nobody can say what the press did/);
   });

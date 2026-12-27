@@ -6,7 +6,7 @@
 
 import type { Locator, Page as PWPage, Request, Route } from 'playwright';
 import { destructive } from '../explore.ts';
-import { answered, asking, click, controls, find, patiently, type Control } from './control.ts';
+import { answered, asking, click, controls, find, patiently, repeats, toldWithin, type Control } from './control.ts';
 import { fillForm, readState, settle } from './conditions.ts';
 import type { OpenedPage, Reading, UIObservation } from './types.ts';
 import { ofTheBrowser } from './limit.ts';
@@ -226,6 +226,9 @@ const ANSWER = 30_000;
 /** LATE is how long two presses are waited for on a slow machine, before it is said that
  *  they could not be compared. */
 const LATE = 10_000;
+/** HEARD is how long after a change on a page we may still hear of the answer that made it,
+ *  and how long before a press an answer may have come that is drawn only after it. */
+const HEARD = 500;
 const TOO_LATE = 'the first had been answered before the second came';
 const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 /** upTo waits for something, and no longer than a time. */
@@ -236,15 +239,23 @@ const hold = (pw: PWPage, act: (route: Route) => Promise<void>) => ofTheBrowser(
 
 /** works is whether a page says that it is still at work. */
 async function works(pw: PWPage): Promise<boolean> { const s = await readState(pw); return s.busy || saysLoading(s.text); }
+const NOT_COME = `what a press sends did not come within ${LATE / 1_000} seconds`;
+/** Unkept is a control that is named with the others of its kind, in one line. */
+class Unkept extends Error {}
 /** cameBy waits for what a press sends. Most presses send nothing, so it is over soon,
  *  unless something is known to come: this control has sent before, or the page began to
- *  say that it is at work. When that does not come, nobody can say what the press did. */
-async function cameBy(pw: PWPage, came: () => boolean, soon: number, expected: boolean, idle: boolean): Promise<boolean> {
+ *  say that it is at work. When that does not come, nobody can say what the press did.
+ *  unkept are the controls that were waited for on the word of the page alone, and for
+ *  nothing. After the first of them such a word counts for nothing on that page, or a
+ *  page full of them would take minutes. */
+async function cameBy(pw: PWPage, name: string, unkept: Set<string>, came: () => boolean, soon: number, expected: boolean, idle: boolean): Promise<boolean> {
   const from = Date.now();
   while (!came()) {
     const over = Date.now() - from;
-    if (over >= soon && !expected && !(idle && await works(pw))) return came();
-    if (over >= LATE) throw new Error(`what a press sends did not come within ${LATE / 1_000} seconds`);
+    if (over >= soon && !expected) {
+      if (!(idle && await works(pw))) return came();
+      if ((unkept.size > 0 || over >= LATE) && !came()) { unkept.add(name); throw new Unkept(NOT_COME); }
+    } else if (over >= LATE) throw new Error(NOT_COME);
     await pause(50);
   }
   return true;
@@ -273,7 +284,7 @@ export async function sweep(o: SweepRun): Promise<Reading> {
 
   const endless = new Set<string>();
   // What one press of a control sent, by its name: something new, or a question.
-  const sends = new Set<string>(); const questions = new Set<string>();
+  const sends = new Set<string>(); const questions = new Set<string>(); const unkept = new Set<string>();
   await inBatches(chosen, 4, async (c) => {
     const at = (pw: PWPage) => find(pw, { name: c.name, role: c.as });
     // Once and once more, for a control that does nothing. The form is left
@@ -282,20 +293,23 @@ export async function sweep(o: SweepRun): Promise<Reading> {
       try {
         let wired = false;
         const press = (patient: boolean) => visit(async ({ pw }) => {
-          // The answer to what was asked before the press.
-          const since = new Set<Request>(); let told = false; const old = (r: Request) => { if (!since.has(r) && /^(?:fetch|xhr)$/.test(r.resourceType())) told = true; };
           if (patient) { await answered(pw, ANSWER, endless); await settle(pw); }
           // Found before the watching begins, because finding it leaves a mark.
           const it = await at(pw);
           const early = asking(pw, endless).length > 0;
-          pw.on('request', (r) => { since.add(r); }); pw.on('response', (r) => { old(r.request()); }); pw.on('requestfailed', old);
+          // Whether an answer comes to what was asked before the press, or came just now and
+          // may be drawn only after it. What a page asks again and again does not count.
+          let told = toldWithin(pw, HEARD); const since = new Set<Request>(); const old = (r: Request) => { if (!since.has(r) && /^(?:fetch|xhr)$/.test(r.resourceType()) && !repeats(pw, r)) told = true; };
+          pw.on('request', (r) => { since.add(r); }); pw.on('response', (r) => { old(r.request()); }); pw.on('requestfinished', old);
+          // One that is given up, because the press leads to another page, was not answered.
+          pw.on('requestfailed', (r) => { if (!/ABORTED/i.test(r.failure()?.errorText ?? '')) old(r); });
           pw.on('request', (r) => { if (!/^(?:fetch|xhr)$/.test(r.resourceType())) return; if (posted(r)) sends.add(c.name); else if (r.method() === 'GET') questions.add(c.name); });
           for (let i = 0; i < 2; i++) if (await effectOf(pw, () => click(it, 3_000, { noWaitAfter: true }))) {
-            // What changed may be that answer, drawn just after the press, and says nothing
-            // of the control. We may hear of the answer later than of the change.
-            if (early && !patient) return 'early';
-            if (told) throw new Error('an answer the page had asked for before came while it was pressed, so nobody can say what the press did');
-            return 'alive';
+            // What changed may be that answer, and says nothing of the control.
+            for (const until = Date.now() + HEARD; early && !told && Date.now() < until;) await pause(50);
+            if (!told) return 'alive';
+            if (!patient) return 'early';
+            throw new Error('an answer the page had asked for before came while it was pressed, so nobody can say what the press did');
           }
           wired = await answers(pw, it).catch(() => false);
           return early ? 'early' : 'dead';
@@ -344,13 +358,13 @@ export async function sweep(o: SweepRun): Promise<Reading> {
         twice = true; both(); const pressed = Date.now();
         await pw.waitForTimeout(1_200);
         // The second press takes as long to send something as the first one did.
-        if (await cameBy(pw, () => posts.sent.length > 0, 0, sends.has(c.name), idle)) await pause(Math.min(LATE, pressed + 2 * (posts.sent[0]!.began - begun) - Date.now()));
+        if (await cameBy(pw, c.name, unkept, () => posts.sent.length > 0, 0, sends.has(c.name), idle)) await pause(Math.min(LATE, pressed + 2 * (posts.sent[0]!.began - begun) - Date.now()));
         const hit = await sentTwice(posts, c.as);
         if (!hit && late) throw new Error(TOO_LATE);
         if (hit) observations.push(doubleSubmit(o.url, c.name, hit, how));
         return !!hit;
       })) break;
-    } catch (e) { missing.push(`Could not compare two quick presses of "${c.name}" on ${o.url}: ${why(e)}`); }
+    } catch (e) { if (!(e instanceof Unkept)) missing.push(`Could not compare two quick presses of "${c.name}" on ${o.url}: ${why(e)}`); }
   });
 
   // Two choices made one after the other, with the first answered last. What is
@@ -363,9 +377,10 @@ export async function sweep(o: SweepRun): Promise<Reading> {
       pw.on('request', (r) => { if (!/^(?:fetch|xhr)$/.test(r.resourceType())) return; any = true; if (r.method() === 'GET') got ??= new URL(r.url()).pathname.replace(/[^/]*\d[^/]*/g, '#'); });
       const it = await find(pw, { name: c.name, role: c.as }); const idle = !await works(pw);
       await click(it, 3_000); await pw.waitForTimeout(250);
-      await cameBy(pw, () => any, 1_250, questions.has(c.name), idle);
+      await cameBy(pw, c.name, unkept, () => any, 1_250, questions.has(c.name), idle);
       return got;
     }).catch((e: unknown) => {
+      if (e instanceof Unkept) return undefined;
       // Said once for each control, or the page would count as one that was looked at.
       const not = `Could not press "${c.name}" `; if (!missing.some((m) => m.startsWith(not))) missing.push(`${not}before another choice on ${o.url}: ${why(e)}`);
       return undefined;
@@ -401,6 +416,12 @@ export async function sweep(o: SweepRun): Promise<Reading> {
       });
     }
   } catch (e) { missing.push(`Could not try two choices in a hurry on ${o.url}: ${why(e)}`); }
+
+  if (unkept.size > 0) {
+    // In the order of the page, so that a second try says the same.
+    const [first, ...others] = chosen.filter((c) => unkept.has(c.name)).map((c) => c.name); const more = others.length === 0 ? '' : ` and of ${others.length} other control${others.length === 1 ? '' : 's'}`;
+    missing.push(`Could not compare two quick presses of "${first}"${more} on ${o.url}: the page says that it is at work, and ${NOT_COME}.${more && ' The others were not waited for that long.'}`);
+  }
 
   for (const index of found.searches) {
     try {
