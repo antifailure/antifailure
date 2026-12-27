@@ -210,13 +210,17 @@ func (f family) Probe(ctx context.Context, in security.Input) ([]report.Finding,
 	// What the change started from matters only once something was found.
 	var base string
 	var compared comparison
-	if len(now)+len(head.uncovered) > 0 || head.exists[acceptedFile] {
+	if len(now)+len(head.uncovered)+len(db.unsure) > 0 || head.exists[acceptedFile] {
 		if base, compared.err = f.base(ctx, top); compared.err == nil {
 			compared = compareWith(ctx, top, base, head, db)
 		}
 	}
 	accepted, added, problems := f.accepted(ctx, top, base, head.exists[acceptedFile])
 	unread = append(unread, problems...)
+	unsure, unsureBefore := compared.unsure(head.files, db)
+	if n := len(unsure); n > 0 {
+		unread = append(unread, fmt.Sprintf("%s whose versions could not be read (%s)", count(n, "advisory"), oneLine(some(unsure))))
+	}
 
 	var brought, before, unclear []*vulnerability
 	var newly []acceptance
@@ -287,9 +291,9 @@ func (f family) Probe(ctx context.Context, in security.Input) ([]report.Finding,
 			Count:  len(touched), Where: "the lockfiles",
 		})
 	}
-	if limits := head.limits(excused, untouched); len(limits) > 0 {
+	if limits := head.limits(excused, untouched, unsureBefore); len(limits) > 0 {
 		// The report knows this opening as one a finished check writes. Nothing
-		// that could not be looked at may be in it.
+		// that the change touched and nobody could look at may be in it.
 		f.opts.Note("Known vulnerabilities: " + strings.Join(limits, "; ") + ".")
 	}
 	return out, nil
@@ -298,8 +302,11 @@ func (f family) Probe(ctx context.Context, in security.Input) ([]report.Finding,
 // limits is what a run in good order still has to say. What the change did not
 // touch is here and holds nothing up: a project with one package from git would
 // never be ready to merge again.
-func (l lockfiles) limits(excused, untouched int) []string {
+func (l lockfiles) limits(excused, untouched int, unsure []string) []string {
 	var out []string
+	if n := len(unsure); n > 0 {
+		out = append(out, fmt.Sprintf("%s whose versions could not be read, about packages this change did not touch (%s)", count(n, "advisory"), oneLine(some(unsure))))
+	}
 	if untouched > 0 {
 		out = append(out, count(untouched, "entry")+" that no advisory can be matched with, such as a package from git, here before this change")
 	}
@@ -336,7 +343,7 @@ func (f family) databases(ctx context.Context, files []lockfile) (database, []st
 			names[p.ecosystem][p.key()] = true
 		}
 	}
-	all := database{records: map[key][]*record{}}
+	all := database{records: map[key][]*record{}, unsure: map[key][]string{}}
 	var missing []string
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -351,12 +358,12 @@ func (f family) databases(ctx context.Context, files []lockfile) (database, []st
 				missing = append(missing, fmt.Sprintf("the %s, because %s", count(len(wantedNames), eco+" package"), oneLine(err.Error())))
 				return
 			}
-			if db.broken > 0 {
-				missing = append(missing, fmt.Sprintf("%s in the %s database, which could not be read", count(db.broken, "advisory"), eco))
+			if n := len(db.broken); n > 0 {
+				slices.Sort(db.broken)
+				missing = append(missing, fmt.Sprintf("%s in the %s database, which could not be read (%s)", count(n, "advisory"), eco, oneLine(some(db.broken))))
 			}
-			for k, r := range db.records {
-				all.records[k] = r
-			}
+			maps.Copy(all.records, db.records)
+			maps.Copy(all.unsure, db.unsure)
 		}()
 	}
 	wg.Wait()
