@@ -32,13 +32,13 @@ func TestAuthMail_ASupabaseBranchSaysWhatIsNotObserved(t *testing.T) {
 
 	require.Equal(t, CheckSkip, r.Status, r.Detail)
 	require.Equal(t, "Outbound auth mail", r.Name)
-	require.Equal(t, "not observed: af up clears the branch's mail provider before any service starts, "+
-		"then reads the settings back; if that cannot be confirmed it stops and removes the "+
-		"environment (AF-DB-050). What remains is "+
-		"Supabase's built-in mailer, which only delivers to your team's addresses, so a sign-in code "+
+	require.Equal(t, "not checked here: af up removes the branch's mail provider before any service starts, "+
+		"then reads the settings back. If it cannot confirm this, it stops and removes the "+
+		"app copy (AF-DB-050). That leaves "+
+		"Supabase's built-in mail, which only delivers to your team's addresses. A sign-in code "+
 		"or magic link for a test user will not arrive.", r.Detail)
-	require.Equal(t, "To exercise sign-in without mail, use login: session in the persona, or give the "+
-		"branch SMTP of your own. See https://antifailure.dev/docs/guides/personas", r.Remediation)
+	require.Equal(t, "To test sign-in without mail, set login: session on the test user, or give the "+
+		"branch your own SMTP server. See https://antifailure.dev/docs/guides/personas", r.Remediation)
 }
 
 func TestAuthMail_ADockerDatabaseIsASkip(t *testing.T) {
@@ -47,7 +47,7 @@ func TestAuthMail_ADockerDatabaseIsASkip(t *testing.T) {
 	r := checkAuthMail(context.Background(), &Env{WorkDir: dir}, nil)
 
 	require.Equal(t, CheckSkip, r.Status)
-	require.Equal(t, "this project does not use a Supabase branch, so there is no branch mailer to report on", r.Detail)
+	require.Equal(t, "this project does not use a Supabase branch, so there are no branch mail settings to check", r.Detail)
 	require.Equal(t, "No action needed.", r.Remediation)
 }
 
@@ -64,7 +64,7 @@ func TestAuthMail_NoManifestIsASkipAndNotAVerdict(t *testing.T) {
 	r := checkAuthMail(context.Background(), &Env{WorkDir: t.TempDir()}, nil)
 
 	require.Equal(t, CheckSkip, r.Status)
-	require.Contains(t, r.Detail, "no manifest")
+	require.Contains(t, r.Detail, "no antifailure.yaml")
 }
 
 func TestAuthMail_IsInTheCatalog(t *testing.T) {

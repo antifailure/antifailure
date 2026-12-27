@@ -117,6 +117,16 @@ func TestDatabase_AReusedGoldenBuiltFromNothingIsSaidOnceAndReported(t *testing.
 	}
 }
 
+// The other tests compare what was printed with the constant, which any text in
+// the constant satisfies. This one spells the sentence out, so a broken
+// sentence is caught.
+func TestEmptySourceSentence_ReadsAsWritten(t *testing.T) {
+	require.Equal(t, "This ran on an empty database. database.source_url_env names "+
+		"nothing, so the migrations built the schema and no production data was copied. "+
+		"Set database.source_url_env: PRODUCTION_DATABASE_URL and add that secret "+
+		"to the repository.", EmptySourceSentence)
+}
+
 // The provenance decides. A named source or a seed command means the golden
 // holds rows, and the sentence would be false.
 func TestProvenance_EmptyMeansNoSourceAndNoSeed(t *testing.T) {

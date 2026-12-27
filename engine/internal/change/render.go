@@ -102,7 +102,7 @@ func surfaceNames(p *Profile) []string {
 		surface Surface
 		name    string
 	}{
-		{SurfaceManifest, "the antifailure manifest"},
+		{SurfaceManifest, "antifailure.yaml"},
 		{SurfaceMasking, "the masking rules"},
 		{SurfaceDependency, "a dependency"},
 		{SurfaceBuild, "the build"},

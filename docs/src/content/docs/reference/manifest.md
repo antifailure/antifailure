@@ -114,7 +114,7 @@ accounts, or does anything else that would be dangerous against production, can
 refuse to run when it is absent.
 
 ```
-AF-RUN-042 Service web depends on cache, which the manifest does not declare.
+AF-RUN-042 Service web depends on cache, but antifailure.yaml has no service with that name.
 AF-RUN-041 The services depend on each other in a cycle: web -> worker -> web
 ```
 

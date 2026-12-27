@@ -288,7 +288,7 @@ func orDefaultDetail(res *workload.Result) string {
 	if strings.TrimSpace(res.Detail) != "" {
 		return res.Detail
 	}
-	return "the run's verdict is " + res.Verdict
+	return "the run's result is " + res.Verdict
 }
 
 func refusedKnobs(rs []workload.Refusal) string {
@@ -347,7 +347,7 @@ func renderWorkload(e *Env, res *workload.Result) {
 		e.Out.Printf("  refused as unsafe: %s\n", strings.Join(m.RefusedRoutes, ", "))
 	}
 	if res.Teardown != nil {
-		e.Out.Printf("  torn down: %d removed, %d pending\n",
+		e.Out.Printf("  cleaned up: %d removed, %d left\n",
 			res.Teardown.Removed, len(res.Teardown.Pending))
 	}
 
@@ -615,7 +615,7 @@ func renderPromotion(e *Env, p *workload.Promotion) {
 	}
 	if len(p.Notes) > 0 {
 		e.Out.Println("")
-		e.Out.Println("What the exploration saw and the workflow will not:")
+		e.Out.Println("What the exploration saw and the task will not:")
 		for _, n := range p.Notes {
 			e.Out.Printf("  %s\n", e.Out.Wrap(n, 2))
 		}

@@ -2324,7 +2324,8 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool) (result *Result, r
 		switch {
 		case !isLocalBranch:
 			var nerr error
-			insideURL, insideMigrateURL, databaseRoutes, nerr = relayDatabaseURLs(dbURL, migrateURL, o.opts.Manifest.Egress)
+			insideURL, insideMigrateURL, databaseRoutes, nerr = relayDatabaseURLs(
+				dbURL, migrateURL, o.opts.Manifest.Egress, s.dbProv.Capabilities().SharedAddress)
 			return nerr
 		case !s.runtime.Capabilities().AttachesLocalDatabase:
 			// A database that is a container on this machine and a runtime that
@@ -2514,7 +2515,7 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool) (result *Result, r
 				if ca, caErr = envcert.Generate(o.envID, o.opts.Clock.Now()); caErr != nil {
 					return caErr
 				}
-				o.progress("issued an environment certificate so the proxy can read inside TLS where the policy needs it")
+				o.progress("issued a certificate for this app copy so the proxy can read inside TLS where the policy needs it")
 			}
 			spec.CACertPEM, spec.CAKeyPEM = ca.CertPEM, ca.KeyPEM
 			o.opts.Redactor.Register(ca.KeyPEM.Reveal())
@@ -2918,7 +2919,7 @@ func (o *Orchestrator) recordWarning(s *session, result *Result, msg string, ope
 // front end prints. A progress line alone scrolled past under the build output
 // and the run ended "ok" with nobody able to sign in.
 func (o *Orchestrator) recordPersonaFailure(s *session, result *Result, perr error) {
-	msg := "the personas could not be created, so signing in will not work: " +
+	msg := "the test users could not be created, so signing in will not work: " +
 		o.opts.Redactor.String(perr.Error())
 	o.progress(msg)
 	o.emit(s, events.LevelWarn, events.Warning, msg)
@@ -3066,7 +3067,7 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 		if err != nil {
 			return "", zero, secrets.Value{}, secrets.Value{}, false, err
 		}
-		return withEmpty(prov.empty())(o.branchFrom(ctx, s, version, "which this environment has already"))
+		return withEmpty(prov.empty())(o.branchFrom(ctx, s, version, "which this app copy has already"))
 	}
 	version, refused := pickGolden(goldens, want)
 	if version == "" {
@@ -3142,7 +3143,7 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 		// without an event, so the one run most likely to be a compliance
 		// rehearsal, where the version is pinned precisely so two environments
 		// share it, was the run the control plane heard nothing about.
-		o.announceGolden(s, goldens, version, "golden "+version+" is pinned")
+		o.announceGolden(s, goldens, version, "database copy "+version+" is pinned")
 		o.noteEmptySource(prov)
 		return withEmpty(prov.empty())(o.branchFrom(ctx, s, version,
 			"pinned by the caller, "+prov.describe()))
@@ -3170,8 +3171,8 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 				// Not fatal. An environment branched from yesterday's golden
 				// is worth more than no environment at all, and the reason it
 				// could not be refreshed is said rather than swallowed.
-				o.progress("the refresh did not finish, so this environment " +
-					"branches the golden that is already there: " + refreshErr.Error())
+				o.progress("the refresh did not finish, so this app copy " +
+					"uses the database copy that is already there: " + refreshErr.Error())
 			case res.Version != "":
 				version = res.Version
 			}
@@ -3179,12 +3180,12 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 	}
 
 	if version == "" {
-		o.progress("no golden yet, creating one")
+		o.progress("no database copy yet, creating one")
 		// Said here, where the golden is made, and not only in the report.
 		// An empty golden and a masked copy of production produce the same
 		// progress lines, the same events and the same green environment,
 		// and the difference is every row.
-		o.event(s, events.GoldenRefreshing, "no golden yet, creating one",
+		o.event(s, events.GoldenRefreshing, "no database copy yet, creating one",
 			events.F("phase", "refreshing"), events.F("empty_source", prov.empty()))
 		seed := ""
 		if o.opts.Manifest.Database != nil {
@@ -3209,13 +3210,13 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 			return "", zero, secrets.Value{}, secrets.Value{}, false, refreshErr
 		}
 		version = gv.ID
-		o.event(s, events.GoldenReady, "golden "+version+" is ready", o.goldenFields(gv)...)
+		o.event(s, events.GoldenReady, "database copy "+version+" is ready", o.goldenFields(gv)...)
 	} else {
 		// Reported even though nothing was done, because the display cannot
 		// tell a verified golden from an unverified one by its absence, and
 		// calling a verified golden unverified on every ordinary run is worse
 		// than one extra event.
-		o.announceGolden(s, goldens, version, "golden "+version+" is verified")
+		o.announceGolden(s, goldens, version, "database copy "+version+" passed the scan")
 	}
 	o.noteEmptySource(prov)
 	return withEmpty(prov.empty())(o.branchFrom(ctx, s, version, prov.describe()))
@@ -3225,8 +3226,8 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 // was built from nothing. One sentence, the same in both places, so a reader
 // who saw it in a terminal recognises it on a pull request.
 const EmptySourceSentence = "This ran on an empty database. database.source_url_env names " +
-	"nothing, so the migrations built the schema and no production data was masked or " +
-	"branched. Set database.source_url_env: PRODUCTION_DATABASE_URL and add that secret " +
+	"nothing, so the migrations built the schema and no production data was copied. " +
+	"Set database.source_url_env: PRODUCTION_DATABASE_URL and add that secret " +
 	"to the repository."
 
 // noteEmptySource prints the sentence once per run, before the branch is
@@ -3284,6 +3285,16 @@ func (o *Orchestrator) branchFrom(
 		return e
 	}
 	branch, kept, err := o.guardedBranch(ctx, s, version, o.envID, true, before)
+	if pin := o.opts.PinGolden; err == nil && pin != "" && branch.From != pin {
+		// Never replaced here. Another machine may be using it. A record from an
+		// earlier run stays, because af down removes this checkout's copy by it.
+		if rec.ID != 0 && begunHere {
+			journalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			_ = s.journal.Compensated(journalCtx, rec.ID)
+			cancel()
+		}
+		return "", zero, secrets.Value{}, secrets.Value{}, fmt.Errorf("the existing database is from %q, but this run requires %q. Run af down before retrying", branch.From, pin)
+	}
 	if err != nil {
 		if rec.ID != 0 && branch.ProviderRef != "" {
 			journalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -3310,7 +3321,9 @@ func (o *Orchestrator) branchFrom(
 			return "", zero, secrets.Value{}, secrets.Value{}, err
 		}
 	}
-	if branch.From != "" {
+	if branch.From != "" && branch.From != version {
+		o.progress("The database of this environment is still the copy of " + branch.From + ", so this run tests that one. For " +
+			version + " run af down first.")
 		version = branch.From
 	}
 	direct, err := s.dbProv.ConnString(ctx, branch, provider.ConnDirect)
@@ -3322,7 +3335,7 @@ func (o *Orchestrator) branchFrom(
 	// appears rather than wherever somebody remembered to.
 	o.opts.Redactor.Register(direct.Reveal())
 
-	o.event(s, events.DBBranched, "branched from "+version,
+	o.event(s, events.DBBranched, "made from database copy "+version,
 		events.F("phase", "branched"), events.F("version", version))
 
 	pooled := direct
@@ -3404,7 +3417,7 @@ func (o *Orchestrator) buildServices(
 		}
 		if byDatastore[svc.Name] {
 			o.progress(fmt.Sprintf(
-				"the environment provides %s as a datastore, holding a masked copy of "+
+				"the app copy provides %s as a datastore, holding a masked copy of "+
 					"production, so the service declaring it is not started and %s still "+
 					"resolves to the store", svc.Name, svc.Name))
 			continue
@@ -3857,8 +3870,8 @@ func (o *Orchestrator) buildOneFrom(
 	if missing := platformBuild(&req, platform, svc, files, buildDir, generated); len(missing) > 0 {
 		o.say(fmt.Sprintf(
 			"%s: its Dockerfile declares no ARG for %s, so the image is built without this "+
-				"environment's own value and a browser bundle built there keeps whatever the "+
-				"build finds; add an ARG and an ENV line for each before the build step",
+				"app copy's own value and a browser bundle built there keeps whatever the "+
+				"build finds. Add an ARG and an ENV line for each before the build step",
 			svc.Name, strings.Join(missing, ", ")))
 	}
 
@@ -4113,7 +4126,7 @@ func (o *Orchestrator) teardown(ctx context.Context, s *session, envID string, f
 
 	// a. Provider side first: database branch (paid, remote, billed by the hour).
 	if err := o.destroyDatabase(ctx, s, envID); errors.Is(err, errNoBranchMadeHere) {
-		o.progress("no database was made here for this environment, so none was removed")
+		o.progress("no database was made here for this app copy, so none was removed")
 	} else if err != nil {
 		td.Pending = append(td.Pending, provider.PendingResource{
 			Kind: "database", ID: envID, Reason: err.Error(),
@@ -4645,8 +4658,8 @@ func (o *Orchestrator) runSeed(
 	if strings.TrimSpace(seed) == "" {
 		return nil
 	}
-	o.progress("seeding the golden with the manifest's command")
-	o.event(s, events.MaskProgress, "seeding the golden", events.F("phase", "seed"))
+	o.progress("seeding the database copy with the command in antifailure.yaml")
+	o.event(s, events.MaskProgress, "seeding the database copy", events.F("phase", "seed"))
 
 	cmd, err := hostshell.Command(ctx, seed)
 	if err != nil {
@@ -4758,7 +4771,7 @@ func (o *Orchestrator) leftAlone(err error) bool {
 	if !errors.As(err, &left) {
 		return false
 	}
-	o.progress("The database branch " + strings.Join(left.Names, ", ") + " has this environment's name and was not made by this checkout, " +
+	o.progress("The database branch " + strings.Join(left.Names, ", ") + " has this app copy's name and was not made by this checkout, " +
 		"so it was left alone. If nobody uses it, delete it where your databases are hosted.")
 	return true
 }

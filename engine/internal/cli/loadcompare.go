@@ -190,13 +190,13 @@ af load compare --seed 7 --keep`),
 			cfg := loadComparisonConfig(m)
 			if cfg == nil {
 				return aferrors.Coded(aferrors.AFLOD010,
-					"detail", "this manifest declares no load.comparison block, so there is "+
-						"nothing saying which revision to compare against; add one with "+
+					"detail", "antifailure.yaml has no load.comparison block, so nothing "+
+						"says which version to compare with. Add the block with "+
 						"enabled: true")
 			}
 			if cfg.Enabled != nil && !*cfg.Enabled {
 				e.Out.Status(e.Out.S(StyleDim, SymbolSkip),
-					"the manifest turns the base branch comparison off",
+					"antifailure.yaml turns the base branch comparison off",
 					"set load.comparison.enabled to true to run it")
 				return nil
 			}
@@ -249,14 +249,14 @@ af load compare --seed 7 --keep`),
 				// send somebody who meant to compare two database builds to the
 				// wrong flag.
 				e.Out.Status(e.Out.S(StyleDim, SymbolSkip),
-					"there are not two builds to compare",
+					"there are not two versions to compare",
 					"this branch is the same commit as its base, and both sides would run "+
 						"the same database image")
 				return nil
 			}
 			if res != nil && !res.BaselineTornDown && !keep && res.BaselineBranch != "" {
 				defer func() {
-					e.Out.Printf("  the base environment may still be up. Remove it with: "+
+					e.Out.Printf("  the base app copy may still be up. Remove it with: "+
 						"af down --branch %q\n", res.BaselineBranch)
 				}()
 			}
@@ -422,25 +422,25 @@ func checkSQLCompareFlags(flags *pflag.FlagSet, sql bool, m *schema.Manifest) er
 		for _, name := range sqlKnobs {
 			if flags.Changed(name) {
 				return aferrors.Coded(aferrors.AFLOD010,
-					"detail", "--"+name+" configures the SQL workload and this comparison is "+
-						"sending the HTTP mix, so it would be read and used for nothing; add "+
-						"--sql, or drop it")
+					"detail", "--"+name+" sets up the SQL workload, but this comparison "+
+						"sends HTTP requests, so it would have no effect. Add "+
+						"--sql, or remove the flag")
 			}
 		}
 		return nil
 	}
 	if flags.Changed("scale") {
 		return aferrors.Coded(aferrors.AFLOD017,
-			"detail", "--scale is a fraction of production's arrival rate and the SQL workload "+
-				"has none: its clients run transactions back to back with think time between "+
+			"detail", "--scale is a fraction of production's request rate, and the SQL workload "+
+				"has no rate. Its clients run transactions one after another, with a wait between "+
 				"them. Use --concurrency to change how many clients run, or --think-time to "+
 				"change the wait between transactions")
 	}
 	if m == nil || m.Load == nil || m.Load.SQL == nil {
 		return aferrors.Coded(aferrors.AFLOD017,
-			"detail", "--sql compares the workload under load.sql and this manifest declares "+
-				"no load.sql block, so there is no workload to run on either side; declare one, "+
-				"or drop --sql to compare the HTTP mix")
+			"detail", "--sql compares the workload under load.sql, but antifailure.yaml has "+
+				"no load.sql block, so there is no workload to run on either side. Add one, "+
+				"or remove --sql to compare HTTP requests")
 	}
 	return nil
 }
@@ -619,7 +619,7 @@ func loadCompareExit(
 			"detail", strings.Join(names, ", ")))
 	case workload.VerdictUnverified:
 		return silent(aferrors.Coded(aferrors.AFLOD024,
-			"detail", "every declared base branch threshold went unmeasured, so this "+
+			"detail", "none of the base branch limits could be measured, so this "+
 				"comparison judged nothing"))
 	}
 	return nil
@@ -703,19 +703,19 @@ func comparisonAxisLines(res *env.LoadCompareResult) []string {
 	var out []string
 	switch res.Axis {
 	case env.AxisImage:
-		out = append(out, "the axis that differed is the database build, "+
+		out = append(out, "only the database image was different: "+
 			env.ImageWords(res.BaselineImage)+" against "+env.ImageWords(res.CandidateImage)+
-			", on one application revision")
+			", with the same app version")
 	case env.AxisBoth:
-		out = append(out, "BOTH axes differed, the revision and the database build, "+
+		out = append(out, "BOTH the app version and the database image were different: "+
 			env.ImageWords(res.BaselineImage)+" against "+env.ImageWords(res.CandidateImage))
 	default:
-		out = append(out, "the axis that differed is the revision, and both sides ran "+
-			"the database build "+env.ImageWords(res.CandidateImage))
+		out = append(out, "only the app version was different. Both sides ran "+
+			"the database image "+env.ImageWords(res.CandidateImage))
 	}
 	if res.GoldenImage != res.BaselineImage || res.GoldenImage != res.CandidateImage {
-		out = append(out, "the golden was made on "+env.ImageWords(res.GoldenImage)+
-			", so a side on another build opened a data directory it did not write")
+		out = append(out, "the database copy was made on "+env.ImageWords(res.GoldenImage)+
+			", so a side on another image opened data files it did not write")
 	}
 	return out
 }
@@ -735,7 +735,7 @@ func renderComparisonTail(
 	breaches := workload.ComparisonBreaches(judged)
 	if len(breaches) > 0 {
 		e.Out.Println("")
-		e.Out.Println("What crossed a declared threshold:")
+		e.Out.Println("What went over a limit you set:")
 		for _, b := range breaches {
 			e.Out.Printf("  %s\n", e.Out.Wrap(b.Detail, 2))
 		}
@@ -751,8 +751,8 @@ func renderComparisonTail(
 	}
 	if unverified > 0 {
 		e.Out.Println("")
-		e.Out.Printf("  %d declared %s could not be measured on both sides.\n",
-			unverified, plural2(unverified, "threshold", "thresholds"))
+		e.Out.Printf("  %d set %s could not be measured on both sides.\n",
+			unverified, plural2(unverified, "limit", "limits"))
 	}
 	// The blind rows get their reasons in full, because "could not resolve"
 	// as a count is the kind of line a reader skims past on the way to the
@@ -766,7 +766,7 @@ func renderComparisonTail(
 	}
 	if len(blind) > 0 {
 		e.Out.Println("")
-		e.Out.Println("What this run could not resolve:")
+		e.Out.Println("What this run could not tell:")
 		for _, b := range blind {
 			e.Out.Printf("  %s\n", e.Out.Wrap(b.Scope+": "+b.Detail, 2))
 		}

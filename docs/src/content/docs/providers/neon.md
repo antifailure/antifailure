@@ -81,6 +81,35 @@ a pooled connection to something that needed a direct one, and the failure
 looks like a restore that half worked. This provider sends it explicitly in
 both directions.
 
+## What keeps an environment away from production
+
+A Neon branch can start with the roles and passwords of its parent. Neon
+answers for many databases at one address. So two things stand between the code
+under test and the database it was copied from:
+
+- **The copy has a password of its own.** A golden gets a new password as soon
+  as its branch exists, and so does every environment. The provider resets it
+  on that branch only, after reading the branch back by its identifier. For an
+  environment it then opens the copy with the new password and writes a receipt
+  for that login into the copy's `_antifailure.copy_login` table. A golden gets
+  no receipt. The provider checks the login and the receipt before giving out
+  a direct or pooled connection string for an environment. It also
+  withholds the string when the password is the one Neon reports for a branch
+  above the copy or for the default branch. It never connects to those branches
+  and never changes their passwords.
+- **The environment can only ask for its own copy.** The database connections
+  of an environment that `af up` starts go through a relay. With TLS the relay
+  checks the server name and leaves the encrypted data alone. Connect by host
+  name with a client that sends the server name, such as psql 14 or later.
+  Without TLS the relay requires one clear endpoint in the startup options. A
+  refusal appears in the egress log. The previous release in a rolling
+  migration check connects directly, without the relay.
+
+Goldens made by an earlier version keep working, because each new environment
+gets its own password. An environment made by an earlier version may still open
+with production's password. The engine then gives out no connection string for
+it, and says to run `af down` and `af up`.
+
 ## Limits
 
 Neon's branch ceiling is a property of your plan and the API does not report it

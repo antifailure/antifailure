@@ -99,7 +99,7 @@ the zip and read it before you send it.
 			// because the manifest names the variable rather than the value.
 			settings := report.SharedSettings(m)
 			if body, mErr := json.MarshalIndent(settings, "", "  "); mErr == nil {
-				if err := add("manifest.json", "the effective configuration", string(body)); err != nil {
+				if err := add("manifest.json", "your settings, with defaults filled in", string(body)); err != nil {
 					return err
 				}
 			}
@@ -109,7 +109,7 @@ the zip and read it before you send it.
 			// be. A support bundle whose line lengths depend on the sender's
 			// window is a support bundle that diffs against itself.
 			if body := manifest.Explain(settings, 0); body != "" {
-				if err := add("explain.txt", "every default resolved", body); err != nil {
+				if err := add("explain.txt", "every default filled in", body); err != nil {
 					return err
 				}
 			}

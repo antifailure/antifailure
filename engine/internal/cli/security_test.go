@@ -366,7 +366,7 @@ func TestSecurityFindings_ABlockedProbeIsANoteNotAFinding(t *testing.T) {
 
 	require.Empty(t, got, "a probe that could not complete reaches no verdict")
 	require.Len(t, run.Notes, 1)
-	require.Contains(t, run.Notes[0], "could not complete")
+	require.Contains(t, run.Notes[0], "could not finish")
 }
 
 func TestSecurityFindings_AFindingProvenBeforeTheProbeStoppedIsKept(t *testing.T) {
@@ -382,7 +382,7 @@ func TestSecurityFindings_AFindingProvenBeforeTheProbeStoppedIsKept(t *testing.T
 
 	require.Len(t, got, 1, "a hole the family exercised is not unproven by what it missed afterwards")
 	require.Len(t, run.Notes, 1, "and what it missed is said")
-	require.Contains(t, run.Notes[0], "unjudged rather than clean")
+	require.Contains(t, run.Notes[0], "not checked")
 }
 
 func TestResolveSecurityPolicy_FamilyDefaultAppliesAndManifestOverrideWins(t *testing.T) {
@@ -507,7 +507,7 @@ func TestSecurityFindings_SameCommitBaselineIsANoteNotAComparison(t *testing.T) 
 	// Keyed on text unique to the same-commit branch, not on "same commit" alone:
 	// the sentinel's own message carries "same commit" too, so matching that would
 	// pass whether or not the collector told the two cases apart.
-	require.Contains(t, run.Notes[0], "nothing to compare")
+	require.Contains(t, run.Notes[0], "no difference")
 	require.NotContains(t, run.Notes[0], "could not be measured",
 		"a same-commit base is a legitimate state, not the tooling-failure note")
 }
@@ -659,18 +659,18 @@ func TestSecurityFindings_StepsThatRanOnOneSideOnly(t *testing.T) {
 		"change missed, the same":   {explored: ok, change: once, base: onceBase, sent: same, want: "the access check did not run on this change: it returned nothing"},
 		"change probe blocked":      {explored: ok, probed: blocked, change: once, base: onceBase, sent: same, want: "the access check did not run on this change: the pass was blocked"},
 		"change goal blocked":       {explored: blocked, probed: ok, change: once, base: onceBase, sent: same, want: "the exploration did not run on this change: the pass was blocked"},
-		"change workflow missing":   {explored: ok, probed: ok, base: onceBase, sent: same, want: "workflow sign-in did not finish on this change"},
+		"change workflow missing":   {explored: ok, probed: ok, base: onceBase, sent: same, want: "task sign-in did not finish on this change"},
 		"change workflow failed":    {explored: ok, probed: ok, change: workflow("fail", trace("1")), base: onceBase, sent: more, want: "both"},
-		"it failed twice":           {explored: ok, probed: ok, change: workflow("fail", trace("2")), base: onceBase, sent: more, want: "workflow sign-in was tried again on this change"},
+		"it failed twice":           {explored: ok, probed: ok, change: workflow("fail", trace("2")), base: onceBase, sent: more, want: "task sign-in was tried again on this change"},
 		"change mail unread":        {explored: ok, probed: ok, change: once, base: onceBase, readErr: errors.New("no sidecar"), want: "what the change sent could not be read"},
 		"base missed, one more":     {explored: ok, probed: ok, change: once, baseErr: errors.New("the access probe: it returned nothing"), sent: more, want: "the access probe: it returned nothing"},
 		"both missed, one more":     {explored: ok, change: once, baseErr: errors.New("the access probe: runner exited 1"), sent: more, want: "runner exited 1; the access check did not run on this change"},
-		"base workflow missing":     {explored: ok, probed: ok, change: once, sent: more, want: "workflow sign-in did not finish on the base"},
-		"base workflow blocked":     {explored: ok, probed: ok, change: once, base: result("blocked", trace("1")), sent: more, want: "workflow sign-in did not finish on the base"},
-		"change retried, one more":  {explored: ok, probed: ok, change: workflow("flaky", trace("2")), base: onceBase, sent: more, want: "workflow sign-in was tried again on this change"},
-		"change passed on a retry":  {explored: ok, probed: ok, change: workflow("pass", trace("2")), base: onceBase, sent: more, want: "workflow sign-in was tried again on this change"},
+		"base workflow missing":     {explored: ok, probed: ok, change: once, sent: more, want: "task sign-in did not finish on the base"},
+		"base workflow blocked":     {explored: ok, probed: ok, change: once, base: result("blocked", trace("1")), sent: more, want: "task sign-in did not finish on the base"},
+		"change retried, one more":  {explored: ok, probed: ok, change: workflow("flaky", trace("2")), base: onceBase, sent: more, want: "task sign-in was tried again on this change"},
+		"change passed on a retry":  {explored: ok, probed: ok, change: workflow("pass", trace("2")), base: onceBase, sent: more, want: "task sign-in was tried again on this change"},
 		"base retried, one more":    {explored: ok, probed: ok, change: once, base: result("flaky", trace("2")), sent: more, want: "both"},
-		"base retried, the same":    {explored: ok, probed: ok, change: once, base: result("flaky", trace("2")), sent: same, want: "workflow sign-in was tried again on the base branch"},
+		"base retried, the same":    {explored: ok, probed: ok, change: once, base: result("flaky", trace("2")), sent: same, want: "task sign-in was tried again on the base branch"},
 		"attempt cannot be read":    {explored: ok, probed: ok, change: workflow("pass", "/art/other.zip"), base: result("pass", "/art/other.zip"), sent: more, want: "was tried again on this change"},
 		"the project turned it off": {explored: ok, change: once, base: onceBase, sent: same, ignored: true},
 	} {

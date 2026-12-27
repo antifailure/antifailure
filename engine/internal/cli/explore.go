@@ -188,7 +188,7 @@ func printExplorations(e *Env, report *explore.Report) {
 	e.Out.Println("  " + e.Out.Wrap(report.Headline(), 2))
 	if report.Blocked() > 0 {
 		e.Out.Println(e.Out.Wrap(
-			"  Blocked means the runner or the environment could not carry the exploration "+
+			"  Blocked means the runner or the app copy could not carry the exploration "+
 				"through, so nothing was explored rather than nothing being found.", 2))
 	}
 }
@@ -222,7 +222,7 @@ func emitWorkflows(e *Env, o *env.Orchestrator, report *explore.Report) error {
 	}
 	if len(workflows) == 0 {
 		return aferrors.Coded(aferrors.AFAGT020,
-			"detail", "no exploration got far enough to compile into a workflow")
+			"detail", "no exploration got far enough to turn into a task")
 	}
 
 	body, err := yaml.Marshal(struct {

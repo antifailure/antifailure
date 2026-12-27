@@ -29,7 +29,7 @@
     ],
     "command": "af load sql --duration 1m0s --seed 7 --concurrency 8",
     "manifest_digest": "sha256:0d1e2f",
-    "note": "run this from the repository root, against an environment that is already up for the same branch"
+    "note": "run this from the repository root, against an app copy that is already up for the same branch"
   },
   "result": {
     "achieved_rate": null,

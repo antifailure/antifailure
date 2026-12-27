@@ -422,7 +422,7 @@ func Run(ctx context.Context, opts Options) (Full, error) {
 				// A project that genuinely has no migrations says so, and
 				// the message names all three ways to say it.
 				blocked := "no migration tool was recognised anywhere in this repository, so " +
-					"the rehearsal had nothing to rehearse. Name the directory under " +
+					"the migration test had nothing to test. Name the directory under " +
 					"database.migrations, or turn the check off with " +
 					"insights.migration_rehearsal: false, or pass --no-rehearsal for one run"
 				f.Missing = append(f.Missing, blocked)

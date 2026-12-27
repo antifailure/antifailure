@@ -91,7 +91,7 @@ func TestChaosFindings_AFaultRefusedAsUnsafeDoesNotReachPastItself(t *testing.T)
 		"the finding still tells a reader the rest of the run is worthless")
 	require.Contains(t, got[0].Detail, "changed nothing the other faults in this run measured",
 		"the finding does not say the other faults' results stand, which is the fact a reader needs")
-	require.Contains(t, got[0].Detail, "was not established",
+	require.Contains(t, got[0].Detail, "was not proved",
 		"the finding no longer says the declared claim went unestablished, so it reads as a pass")
 	require.Contains(t, got[0].Detail, "shares a filesystem with its parent",
 		"the finding does not carry the refusal, so a reader cannot see what to change")
@@ -371,7 +371,7 @@ func TestChaosFindings_TheInvariantArmSurvivesAFaultThatEndedInAnError(t *testin
 		},
 		&pgcrash.Result{Unverified: []pgcrash.Problem{{
 			Rule:   pgcrash.RuleInvariantUnevaluated,
-			Title:  "An invariant could not be asked of this database",
+			Title:  "A data rule could not be checked on this database",
 			Detail: "invariant no-negative-balance was not asked after the recovery",
 		}}},
 		gate(),

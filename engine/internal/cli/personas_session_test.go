@@ -29,7 +29,7 @@ func TestResolvePersona_NotFound(t *testing.T) {
 
 	_, err := resolvePersona(ps, "charlie")
 	require.Error(t, err)
-	require.Equal(t, "no persona named charlie is declared", err.Error())
+	require.Equal(t, "antifailure.yaml has no test user named charlie", err.Error())
 	require.NotContains(t, err.Error(), "@")
 	require.NotContains(t, err.Error(), "example.com")
 }
@@ -41,7 +41,7 @@ func TestResolvePersona_EmptyName(t *testing.T) {
 
 	_, err := resolvePersona(ps, "")
 	require.Error(t, err)
-	require.Equal(t, "persona name is required", err.Error())
+	require.Equal(t, "a test user name is required", err.Error())
 }
 
 func TestInboxWaitTarget_ToOnly(t *testing.T) {

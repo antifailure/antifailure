@@ -367,7 +367,7 @@ func annotateLockTimeout(findings []LintFinding, locks []LockHold) {
 				continue
 			}
 			findings[i].Detail += fmt.Sprintf(
-				" This rehearsal held %s on %s for at least %s, which is how long production's "+
+				" This migration test held %s on %s for at least %s, which is how long production's "+
 					"queries would have been queued behind it.",
 				l.Mode, l.Table, duration(l.HeldMS))
 			if l.Blocking {

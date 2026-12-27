@@ -131,7 +131,7 @@ func TestTheDimensionSaysNothingWhenTheManifestDeclaresNoServices(t *testing.T) 
 	obs.Manifest.Services = nil
 	d, ok := fidelity.Build(obs).Dimension(schema.FidelityTopology)
 	require.True(t, ok)
-	require.Equal(t, "the manifest declares no services", d.NotApplicable)
+	require.Equal(t, "antifailure.yaml lists no services", d.NotApplicable)
 }
 
 func TestARuntimeThatCouldNotBeAskedLeavesEveryCountUnmeasured(t *testing.T) {

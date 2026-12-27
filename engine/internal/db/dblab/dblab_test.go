@@ -575,3 +575,23 @@ func TestIsGoldenTellsAGoldenFromTheEnginesOwnSnapshot(t *testing.T) {
 		}
 	}
 }
+
+// A retry after a refresh gets the clone that exists. It used to be reported as
+// a copy of the golden asked for now.
+func TestAnExistingCloneNamesItsOwnGolden(t *testing.T) {
+	first, second := goldenSnapshot("pool/x@1", "gv_first"), goldenSnapshot("pool/x@2", "gv_second")
+	for name, held := range map[string][]Snapshot{"gv_first": {second, first}, "pool/x@1": {second}} {
+		live := Clone{ID: PrefixEnv + "env-1", Snapshot: &Snapshot{ID: first.ID}, Status: Status{Code: StatusOK}}
+		rest := snapshotsHandler(held, []Clone{live})
+		p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/clone/") {
+				_ = json.NewEncoder(w).Encode(live)
+				return
+			}
+			rest.ServeHTTP(w, r)
+		}))
+		b, err := p.Branch(context.Background(), "gv_second", "env_1")
+		require.NoError(t, err)
+		require.Equal(t, name, b.From)
+	}
+}

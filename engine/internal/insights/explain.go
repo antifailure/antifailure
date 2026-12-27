@@ -56,7 +56,7 @@ func (f Full) Explain() string {
 	b.WriteString(f.Stats.Explain())
 
 	for _, o := range f.Off {
-		fmt.Fprintf(&b, "Turned off in the manifest: %s\n", o)
+		fmt.Fprintf(&b, "Turned off in antifailure.yaml: %s\n", o)
 	}
 	for _, m := range f.Missing {
 		fmt.Fprintf(&b, "Not measured: %s\n", m)
@@ -83,7 +83,7 @@ func (r Rehearsal) Explain() string {
 			fmt.Fprintf(b, "Migrations: %s, nothing pending on this branch.\n\n", r.Tool)
 		}
 	} else {
-		fmt.Fprintf(b, "Migrations rehearsed: %d pending, %s in total.\n",
+		fmt.Fprintf(b, "Migrations tested: %d pending, %s in total.\n",
 			len(r.Pending), duration(r.TotalMS))
 	}
 	// After a failure the slow statements are shown even when nobody knows how

@@ -96,7 +96,7 @@ func TestEarlyInterface_FallsBackToTheCandidateWhenItHadNoEnvironment(t *testing
 		got := early.result(context.Background(), f, "runner.js")
 		require.Equal(t, 1, f.inPlace, name)
 		require.Equal(t, "in.place", got.findings[0].Rule, name)
-		require.Contains(t, got.notes[0], "could not have an environment of its own", name)
+		require.Contains(t, got.notes[0], "could not have an app copy of their own", name)
 	}
 }
 

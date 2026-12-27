@@ -263,7 +263,7 @@ func installState(e *Env, p startProbe) stage {
 	s := stage{name: "af on your PATH"}
 	self, err := os.Executable()
 	if err != nil {
-		s.state, s.why = StageUnchecked, "this platform did not report the running binary's own path"
+		s.state, s.why = StageUnchecked, "this system did not say where the running af is"
 		s.detail = "not checked"
 		return s
 	}
@@ -277,8 +277,8 @@ func installState(e *Env, p startProbe) stage {
 		s.state = StageBlocked
 		s.detail = fmt.Sprintf("%s is first on your PATH, and this is %s",
 			short(e.WorkDir, found), short(e.WorkDir, self))
-		s.prose = "Two copies of af are installed and the shell picks the other one, so every " +
-			"command below would run a different build from this one."
+		s.prose = "Two copies of af are installed and the shell picks the other one. So every " +
+			"command below would run a different version from this one."
 		s.command = shellCommands(runtime.GOOS).listAll
 		return s
 	}
@@ -287,13 +287,13 @@ func installState(e *Env, p startProbe) stage {
 	if !ok {
 		s.state = StageUnchecked
 		s.detail = "not checked"
-		s.why = fmt.Sprintf("you are running %s, which is a build rather than an installed af, "+
-			"so there is no install for this to have a view about", short(e.WorkDir, self))
+		s.why = fmt.Sprintf("you are running %s, which you built yourself and did not install, "+
+			"so there is no install to check", short(e.WorkDir, self))
 		return s
 	}
 	s.state = StagePending
 	s.detail = "not on your PATH, although " + short(e.WorkDir, installed) + " is installed"
-	s.prose = "The terminal you installed in started before the installer wrote its line, so it " +
+	s.prose = "Your terminal started before the installer added af to your PATH, so it " +
 		"does not know about af yet. Paste this, or open a new terminal."
 	s.command = shellCommands(runtime.GOOS).addToPath(filepath.Dir(installed))
 	return s
@@ -398,7 +398,7 @@ func dockerState(ctx context.Context, e *Env, p startProbe) stage {
 func runnerState(ctx context.Context, e *Env, p startProbe) stage {
 	s := stage{name: "the agent runner", command: "af runner install"}
 	if _, err := p.home(); err != nil {
-		s.state, s.why = StageUnchecked, "this platform did not report a home directory"
+		s.state, s.why = StageUnchecked, "this system did not report a home directory"
 		s.detail, s.command = "not checked", ""
 		return s
 	}
@@ -438,7 +438,7 @@ func runnerState(ctx context.Context, e *Env, p startProbe) stage {
 		// runner has simply not been installed yet, and af runner install is
 		// the ordinary next command rather than a repair.
 		s.state, s.detail = StagePending, strings.Join(blockers, "; ")
-		s.prose = "Copies the runner beside af, installs exactly what its lockfile names, " +
+		s.prose = "Copies the runner next to af, installs the exact versions in its lockfile, " +
 			"and downloads chromium. It needs node 22.6 or newer."
 	case len(warnings) > 0:
 		s.state, s.detail = StageDone, "installed, with "+strings.Join(warnings, "; ")
@@ -452,7 +452,7 @@ func runnerState(ctx context.Context, e *Env, p startProbe) stage {
 
 // setupProse is what a reader is told about af setup before they run it.
 const setupProse = "Does the whole first run: installs the agent runner, writes " +
-	"antifailure.yaml from your repository, starts an environment and tests it. " +
+	"antifailure.yaml from your repository, starts an app copy and tests it. " +
 	"Run it again if it stops, and it continues where it left off."
 
 // manifestState loads the manifest once and hands it to every rung below, so a
@@ -478,13 +478,13 @@ func manifestState(e *Env) (m *schema.Manifest, root string, s stage) {
 				p := problems.Problems[0]
 				s.detail += fmt.Sprintf(", the first at line %d: %s", p.Line, p.Message)
 			}
-			s.prose = "Fix the manifest, or write a fresh one over it with af init --force. " +
-				"af explain reads it back to you once it parses."
+			s.prose = "Fix antifailure.yaml, or write a new one over it with af init --force. " +
+				"Once the file can be read, af explain tells you what it says."
 			s.command = "af explain"
 			return nil, root, s
 		}
 		s.detail = err.Error()
-		s.prose = "The manifest could not be read."
+		s.prose = "Could not read antifailure.yaml."
 		s.command = "af explain"
 		return nil, root, s
 	}
@@ -501,8 +501,8 @@ func manifestState(e *Env) (m *schema.Manifest, root string, s stage) {
 func waitingOnManifest(name string) stage {
 	return stage{
 		name: name, state: StageUnchecked, downstream: true,
-		detail: "after the manifest",
-		why:    "there is no manifest to read it from yet",
+		detail: "after antifailure.yaml exists",
+		why:    "there is no antifailure.yaml to read it from yet",
 	}
 }
 
@@ -523,7 +523,7 @@ func databaseState(ctx context.Context, e *Env, m *schema.Manifest, g goldenFind
 	if m.Database == nil {
 		// Not every manifest wants one. A service-only manifest is valid and
 		// af up will build it, so this is not pending: there is nothing to do.
-		s.state, s.detail = StageDone, "none declared, so no database branch is made"
+		s.state, s.detail = StageDone, "antifailure.yaml has no database, so no database is made"
 		return s
 	}
 	provider := m.Database.Provider
@@ -566,7 +566,7 @@ func databaseState(ctx context.Context, e *Env, m *schema.Manifest, g goldenFind
 	}
 	if provider == schema.DBDocker {
 		s.state = StageDone
-		s.detail = "docker, so it comes from the daemon checked above"
+		s.detail = "docker, so it uses the Docker checked above"
 		return s
 	}
 	if provider == schema.DBPgURL {
@@ -576,7 +576,7 @@ func databaseState(ctx context.Context, e *Env, m *schema.Manifest, g goldenFind
 	// the manifest and the same secret chain the orchestrator would use.
 	if m.Database.Project == "" {
 		s.state = StageBlocked
-		s.detail = fmt.Sprintf("%s needs database.project, which the manifest does not set", provider)
+		s.detail = fmt.Sprintf("%s needs database.project, which antifailure.yaml does not set", provider)
 		s.prose = "Add the project to the database block in antifailure.yaml."
 		s.command = "af explain"
 		return s
@@ -621,8 +621,8 @@ func pgurlState(ctx context.Context, e *Env, m *schema.Manifest) stage {
 		s.state = StageBlocked
 		s.detail = fmt.Sprintf("pgurl is configured and %s was not found", name)
 		s.prose = fmt.Sprintf("Set %s to the connection string of the server that will hold "+
-			"the goldens and the branches. It is not your production database: this provider "+
-			"creates a database per golden and a database per environment on it.", name)
+			"the database copies. It is not your production database. On it, Antifailure "+
+			"creates one database per database copy and one per app copy.", name)
 		s.command = "af secret set " + name
 	default:
 		// The host and port, never the URL. The value is a connection string
@@ -657,9 +657,9 @@ func pgurlState(ctx context.Context, e *Env, m *schema.Manifest) stage {
 			s.detail = fmt.Sprintf("pgurl, on %s, which is %s, from %s", host, v.Display, name)
 			if v.HostServer.Answer == managed.No {
 				s.state = StageBlocked
-				s.prose = fmt.Sprintf("%s cannot be the server that holds the goldens and "+
-					"the branches: %s. Keep it as database.source_url_env, which needs read "+
-					"access only, and set %s to a Postgres you administer. Read on %s from %s.",
+				s.prose = fmt.Sprintf("%s cannot be the server that holds the database "+
+					"copies: %s. Keep it as database.source_url_env, which needs read "+
+					"access only, and set %s to a Postgres you manage. We read this on %s at %s.",
 					v.Display, v.HostServer.Reason, name,
 					v.HostServer.Citation.Retrieved, v.HostServer.Citation.URL)
 				s.command = "af secret set " + name
@@ -722,7 +722,7 @@ func maskingRulesState(m *schema.Manifest, root string, g goldenFinding) stage {
 	}
 	if m.Database == nil {
 		return stage{name: "masking rules", state: StageDone,
-			detail: "no database, so nothing is masked"}
+			detail: "no database, so there are no personal details to replace"}
 	}
 	rules := m.Database.MaskingRules
 	if rules == "" {
@@ -745,11 +745,11 @@ func maskingRulesState(m *schema.Manifest, root string, g goldenFinding) stage {
 	if g.usable != nil {
 		return stage{
 			name: "masking rules", state: StageWarn, command: "af mask init",
-			detail: rules + " is not there; af up branches the golden made " + madeAt(g.usable) +
-				" as it is, and the built in rules decide every column of the next refresh",
+			detail: rules + " is not there. af up uses the database copy made " + madeAt(g.usable) +
+				" as it is, and the built in rules decide every column at the next refresh",
 			prose: "Reads the schema of the database named by " + m.Database.SourceURLEnv +
 				" and writes one rule per column, before the next af golden refresh. " +
-				"The golden that is already here is not changed by it.",
+				"It does not change the database copy you already have.",
 		}
 	}
 	return stage{
@@ -793,26 +793,26 @@ func findGolden(ctx context.Context, e *Env, m *schema.Manifest, root string, p 
 		kind = schema.DBDocker
 	}
 	if kind != schema.DBDocker {
-		return goldenFinding{why: fmt.Sprintf("listing %s goldens needs its credentials and this "+
-			"branch's lock, so a command meant to be safe to run while af up is in flight cannot ask", kind)}
+		return goldenFinding{why: fmt.Sprintf("listing %s database copies needs its credentials and this "+
+			"branch's lock. This command must be safe to run during af up, so it does not ask", kind)}
 	}
 	if p.goldens == nil {
-		return goldenFinding{why: "this build has no way to list the daemon's images"}
+		return goldenFinding{why: "this version of af cannot list Docker's images"}
 	}
 	// The identity af up compares against, from the same code that computes
 	// it for the run. env.New takes no lock and writes nothing; it is open
 	// that does both, and nothing here opens.
 	o, err := env.New(env.Options{Root: root, Manifest: m, Clock: e.Clock, Getenv: e.Getenv})
 	if err != nil {
-		return goldenFinding{why: "this project's golden identity could not be computed: " + err.Error()}
+		return goldenFinding{why: "could not work out which database copies belong to this project: " + err.Error()}
 	}
 	want, err := o.GoldenIdentity()
 	if err != nil {
-		return goldenFinding{why: "this project's golden identity could not be computed: " + err.Error()}
+		return goldenFinding{why: "could not work out which database copies belong to this project: " + err.Error()}
 	}
 	goldens, err := p.goldens(ctx, e, m)
 	if err != nil {
-		return goldenFinding{why: "the Docker daemon did not list its images: " + err.Error()}
+		return goldenFinding{why: "Docker did not list its images: " + err.Error()}
 	}
 	f := goldenFinding{checked: true}
 	f.usable, f.refused = env.SelectGolden(goldens, want)
@@ -847,7 +847,7 @@ func goldenState(e *Env, m *schema.Manifest, root string, g goldenFinding) stage
 		return waitingOnManifest("a golden")
 	}
 	if m.Database == nil {
-		s.state, s.detail = StageDone, "no database, so nothing is branched from a golden"
+		s.state, s.detail = StageDone, "no database, so no database copy is needed"
 		return s
 	}
 	rules := m.Database.MaskingRules
@@ -855,14 +855,14 @@ func goldenState(e *Env, m *schema.Manifest, root string, g goldenFinding) stage
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(root, rules)
 	}
-	masked := "masked by " + rules
+	masked := "personal details replaced by the rules in " + rules
 	if _, err := os.Stat(path); err != nil {
-		masked = "masked by the built in rules, since " + rules + " is not there"
+		masked = "personal details replaced by the built in rules, since " + rules + " is not there"
 	}
 
 	if !g.checked {
 		s.state, s.why, s.command = StageUnchecked, g.why, "af golden list"
-		s.detail = masked + "; whether a golden exists was not checked"
+		s.detail = masked + ". Did not check whether a database copy exists"
 		return s
 	}
 	if g.usable != nil {
@@ -882,24 +882,24 @@ func goldenState(e *Env, m *schema.Manifest, root string, g goldenFinding) stage
 		others = append(others, plural(g.unverified, "is", "are")+" unverified")
 	}
 	if len(others) > 0 {
-		s.detail += ", and of the goldens on this machine " + strings.Join(others, " and ")
+		s.detail += ", and of the database copies on this machine " + strings.Join(others, " and ")
 	}
 	if m.Database.SourceURLEnv == "" {
 		// No production to copy, so af up makes the first golden itself, from
 		// the seed command or empty, and this rung must not send the reader
 		// to a refresh the run would do for them.
 		s.command = "af up"
-		s.detail += "; af up makes one on its first run, " + masked
-		s.prose = "No source database is named, so the first af up builds the golden itself: " +
-			"the schema your migrations create, filled by database.seed if the manifest " +
-			"sets one and otherwise empty. Every branch after that is made from it."
+		s.detail += ". af up makes one on its first run, " + masked
+		s.prose = "No source database is named, so the first af up makes the database copy itself. " +
+			"It has the schema your migrations create, filled by database.seed if antifailure.yaml " +
+			"sets it and empty if not. Every app copy database after that is made from it."
 		return s
 	}
 	s.command = "af golden refresh"
-	s.detail += "; a refresh makes one, " + masked
+	s.detail += ". A refresh makes one, " + masked
 	s.prose = "Copies the database named by " + m.Database.SourceURLEnv + ", " + masked +
-		", verifies that nothing sensitive survived, and commits the copy as the golden " +
-		"every branch is made from. Reads production once; nothing is written back."
+		", and scans the copy for personal data. If the scan passes, every app copy database " +
+		"is made from it. Reads production once and writes nothing back."
 	return s
 }
 
@@ -934,14 +934,14 @@ func environmentState(ctx context.Context, e *Env, m *schema.Manifest, p startPr
 		s.state = StagePending
 		s.detail = fmt.Sprintf("%s exists with %s and nothing running",
 			found.ID, plural(found.Resources, "resource", "resources"))
-		s.prose = "An environment for this branch is half built, from a run that did not " +
-			"finish. af up carries on from where it stopped; af down clears it."
+		s.prose = "An app copy for this branch is half built, from a run that did not " +
+			"finish. af up carries on from where it stopped. af down removes it."
 		return s
 	}
 	s.state = StagePending
 	s.detail = "none for branch " + currentBranch(e.WorkDir)
-	s.prose = "Builds the environment for this branch: a database branch made from the " +
-		"golden, your services built and started, and a sealed network. The first one " +
+	s.prose = "Builds the app copy for this branch: its own database made from the database " +
+		"copy, your services built and started, and a closed network. The first one " +
 		"takes a few minutes because the images are built."
 	return s
 }
@@ -959,10 +959,10 @@ func workflowState(m *schema.Manifest) stage {
 	s := stage{name: "workflows to run", command: "af test"}
 	if len(m.Workflows) == 0 {
 		s.state = StageBlocked
-		s.detail = "none declared, so af test would have nothing to run"
-		s.prose = "Add a workflows block to antifailure.yaml. Each one is a sentence naming " +
-			"a persona and what they do, and af test refuses a manifest with none rather " +
-			"than reporting a run that examined nothing."
+		s.detail = "antifailure.yaml lists none, so af test would have nothing to run"
+		s.prose = "Add a workflows block to antifailure.yaml. Each task is a sentence that names " +
+			"a test user and what they do. af test refuses to run with no tasks, so it never " +
+			"reports a run that tested nothing."
 		s.command = "af explain"
 		return s
 	}
@@ -970,8 +970,8 @@ func workflowState(m *schema.Manifest) stage {
 	// validation, so reaching here means every name resolves.
 	s.state = StageDone
 	s.detail = fmt.Sprintf("%s, %s",
-		plural(len(m.Workflows), "workflow", "workflows"),
-		plural(len(m.Personas), "persona", "personas"))
+		plural(len(m.Workflows), "task", "tasks"),
+		plural(len(m.Personas), "test user", "test users"))
 	return s
 }
 
@@ -998,9 +998,9 @@ func modelState(ctx context.Context, e *Env) stage {
 		// rung that reads as unfinished forever is a rung people learn to
 		// ignore.
 		s.state = StageDone
-		s.detail = "none set, so agents use the deterministic planner"
-		s.prose = "Optional. Workflows run and return real verdicts without one. A key lets " +
-			"the agents read a page they have not seen before, and af model set reads it " +
+		s.detail = "none set, so agents use the built-in planner, with no model"
+		s.prose = "Optional. Tasks run and give real results without one. A key lets " +
+			"the agents read a page they have not seen before. af model set takes the key " +
 			"without putting it on a command line or in a file."
 		return s
 	}
@@ -1030,8 +1030,8 @@ func evidenceState(e *Env, m *schema.Manifest, root string) stage {
 	if err != nil || len(entries) == 0 {
 		s.state = StagePending
 		s.detail = "none yet, under " + short(e.WorkDir, dir)
-		s.prose = "Agents drive the application and return pass, fail, flaky, blocked or " +
-			"unverified, each with a video, a trace and steps to reproduce it. Only a real " +
+		s.prose = "Agents use your app and report pass, fail, flaky, blocked or " +
+			"unverified, each with a video, a trace and steps to repeat it. Only a real " +
 			"failure exits non zero."
 		return s
 	}
@@ -1056,8 +1056,8 @@ func cleanupState(ctx context.Context, e *Env, p startProbe) stage {
 	s.detail = detail
 	if status == CheckWarn {
 		s.state = StagePending
-		s.prose = "Environments from runs that did not tear down are still holding a database " +
-			"branch and a network each. af env prune takes anything older than a day."
+		s.prose = "App copies from runs that did not clean up still hold a database " +
+			"and a network each. af env prune takes anything older than a day."
 		return s
 	}
 	s.state, s.command = StageDone, ""
@@ -1109,11 +1109,11 @@ func renderStart(e *Env, stages []stage) error {
 	} else {
 		e.Out.Section("Next")
 		e.Out.Printf("\n  %s\n\n",
-			e.Out.S(StyleGood, "You have walked the whole first run on this machine."))
+			e.Out.S(StyleGood, "You have finished the whole first run on this machine."))
 		e.Out.Printf("  %s\n", e.Out.Wrap(
-			"Everything above was observed rather than remembered, so this stays true only "+
-				"while it is true. When you are finished with the environment, af down removes "+
-				"every resource it created.", 2))
+			"Everything above was checked just now, not remembered, so it can change. "+
+				"When you are finished with the app copy, af down removes "+
+				"everything it created.", 2))
 	}
 
 	// A warning is printed under its own heading, with the command that
@@ -1127,7 +1127,7 @@ func renderStart(e *Env, stages []stage) error {
 		}
 	}
 	if len(warnings) > 0 {
-		e.Out.Section("Not blocking, and worth doing")
+		e.Out.Section("Worth doing, but nothing is stopped")
 		for _, s := range warnings {
 			e.Out.Printf("  %s\n", e.Out.S(StyleBold, s.name))
 			e.Out.Printf("  %s\n", e.Out.Wrap(s.prose, 2))
@@ -1257,22 +1257,22 @@ func sourceState(ctx context.Context, e *Env, m *schema.Manifest, provider strin
 		// Before this it was blocked, and the machine it was blocked on held
 		// five verified goldens for the project.
 		s.state = StageWarn
-		s.detail = fmt.Sprintf("%s is not set; af up branches the golden made %s, and the next "+
+		s.detail = fmt.Sprintf("%s is not set. af up uses the database copy made %s, but the next "+
 			"refresh needs it%s", name, madeAt(g.usable), scheduleClause(m, g.usable))
 		s.prose = fmt.Sprintf(
 			"Put production's read only connection string in %s, in this shell, in .env, "+
 				"or in the encrypted store, before the next af golden refresh. Until then "+
-				"every branch is made from the golden that is already here.", name)
+				"every app copy uses the database copy you already have.", name)
 		s.command = "af secret set " + name
 	case !found || strings.TrimSpace(value.Reveal()) == "":
 		s.state = StageBlocked
 		s.detail = fmt.Sprintf(
-			"%s copies the database named by %s, and no configured source has it",
+			"%s copies the database named by %s, and none of the places af looks has it",
 			provider, name)
 		s.prose = fmt.Sprintf(
 			"Put production's read only connection string in %s, in this shell, "+
 				"in .env, or in the encrypted store. Without it a refresh has "+
-				"nothing to copy and refuses rather than making an empty golden.", name)
+				"nothing to copy, so it stops and does not make an empty database copy.", name)
 		s.command = "af secret set " + name
 	default:
 		// The fingerprint rather than the value, for the same reason the model
@@ -1305,6 +1305,6 @@ func scheduleClause(m *schema.Manifest, g *provider.GoldenVersion) string {
 	if next.IsZero() {
 		return ""
 	}
-	return fmt.Sprintf(": the schedule %s next comes due %s and is skipped until it is set",
+	return fmt.Sprintf(". The schedule %s is next due at %s, and is skipped until you set it",
 		sched, next.In(sched.Location()).Format("2006-01-02 15:04 MST"))
 }

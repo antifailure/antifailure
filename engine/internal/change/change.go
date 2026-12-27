@@ -407,7 +407,7 @@ func Analyze(opts Options) *Profile {
 	}
 	p.Blind = blindSpots(p, sorted, opts.Manifest)
 	if policyErr != nil {
-		p.Blind = append(p.Blind, "The egress policy in this manifest would not compile ("+
+		p.Blind = append(p.Blind, "the rules for outside calls in antifailure.yaml would not compile ("+
 			policyErr.Error()+"), so no outbound host in this diff was checked against it.")
 	}
 	return p
@@ -627,7 +627,7 @@ var exercisesNothing = map[Surface]inert{
 	},
 	SurfaceTest: {
 		one: "file in your own test suite", many: "files in your own test suite",
-		why: "This product does not run your test suite; it runs the workflows the manifest declares.",
+		why: "This product does not run your test suite; it runs the tasks antifailure.yaml declares.",
 	},
 	SurfaceDocs: {
 		one: "file of prose", many: "files of prose",
@@ -710,31 +710,31 @@ func available(c Check, m *schema.Manifest) (bool, string) {
 	switch c {
 	case CheckEnvironment:
 		if len(m.Services) == 0 {
-			return false, "the manifest declares no services"
+			return false, "antifailure.yaml lists no services"
 		}
 		return true, ""
 	case CheckMigration:
 		cfg := insights.Configure(m.Insights)
 		if !cfg.Enabled {
-			return false, "insights are turned off in the manifest"
+			return false, "insights are turned off in antifailure.yaml"
 		}
 		if !cfg.MigrationRehearsal && !cfg.PlanDiff {
-			return false, "both the migration rehearsal and the plan diff are turned off in the manifest"
+			return false, "both the migration test and the plan diff are turned off in antifailure.yaml"
 		}
 		return true, ""
 	case CheckInvariants:
 		if len(m.Invariants) == 0 {
-			return false, "the manifest declares no invariants, so nothing is asked of the data after the workflows"
+			return false, "antifailure.yaml lists no data rules, so nothing is asked of the data after the tasks"
 		}
 		return true, ""
 	case CheckWorkflows:
 		if len(m.Workflows) == 0 {
-			return false, "the manifest declares no workflows, so nothing drives the application"
+			return false, "antifailure.yaml lists no tasks, so nothing drives the application"
 		}
 		return true, ""
 	case CheckLoad:
 		if m.Load == nil || !m.Load.Enabled {
-			return false, "load is off in the manifest, so af ci runs it only when it is handed --load"
+			return false, "load is off in antifailure.yaml, so af ci runs it only when it is handed --load"
 		}
 		return true, ""
 	case CheckEgress:
@@ -743,7 +743,7 @@ func available(c Check, m *schema.Manifest) (bool, string) {
 		return true, ""
 	case CheckMasking:
 		if m.Database == nil || m.Database.MaskingRules == "" {
-			return false, "the manifest names no masking rules file"
+			return false, "antifailure.yaml names no masking rules file"
 		}
 		return true, ""
 	}
@@ -816,7 +816,7 @@ func blindSpots(p *Profile, files []File, m *schema.Manifest) []string {
 	}
 
 	if counts[SurfaceSchema] > 0 {
-		out = append(out, "Columns this migration adds do not exist in the golden yet, so nothing has checked whether they will need a masking rule once they carry production data. The masking check reads the golden, not the diff.")
+		out = append(out, "Columns this migration adds do not exist in the database copy yet, so nothing has checked whether they will need a masking rule once they carry production data. The masking check reads the database copy, not the diff.")
 	}
 	// The limit that survives this change and has to be repeated on every run
 	// that touches infrastructure, because the checks above it now say yes and
@@ -825,8 +825,8 @@ func blindSpots(p *Profile, files []File, m *schema.Manifest) []string {
 	// describes, and standing in for it is not the same as being it.
 	if n := counts[SurfaceInfrastructure]; n > 0 {
 		out = append(out, plural(n, "infrastructure file", "infrastructure files")+
-			" changed. Nothing in a run applies infrastructure as code: the environment is built from "+
-			"antifailure.yaml, so the checks above exercise the application in an environment that stands in "+
+			" changed. Nothing in a run applies infrastructure as code: the app copy is built from "+
+			"antifailure.yaml, so the checks above exercise the application in an app copy that stands in "+
 			"for what this change describes, and not the change itself. What the added lines say about the "+
 			"database, the capacity and the network is read, and every conclusion drawn from one is above.")
 	}
@@ -861,7 +861,7 @@ func blindSpots(p *Profile, files []File, m *schema.Manifest) []string {
 	}
 	if shared > 0 {
 		out = append(out, plural(shared, "changed file is", "changed files are")+
-			" attributed to more than one service, because the manifest declares those services at the same path. Which one a line belongs to is not visible from a diff.")
+			" attributed to more than one service, because antifailure.yaml declares those services at the same path. Which one a line belongs to is not visible from a diff.")
 	}
 
 	// A worker is the sharpest of these. The site's own example diff touches a
@@ -878,7 +878,7 @@ func blindSpots(p *Profile, files []File, m *schema.Manifest) []string {
 		}
 		sort.Strings(offline)
 		if len(offline) > 0 {
-			out = append(out, "The workflow agents drive a browser, and "+strings.Join(offline, ", ")+
+			out = append(out, "The test agents drive a browser, and "+strings.Join(offline, ", ")+
 				". A change to one is exercised only where the application's own interface reaches it, and this cannot tell whether it does.")
 		}
 	}

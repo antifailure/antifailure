@@ -21,7 +21,7 @@ import { ReachedLog, reduceURL } from './observe.ts';
 import { sameHouse } from './house.ts';
 import { cleanTrace } from './tracezip.ts';
 import {
-  MEASURES, SPARE, file, gateArgs, gateSecrets, introduce, refusedByGate, throughGate, watchRefusals,
+  MEASURES, SPARE, file, gateArgs, gateSecrets, introduce, refusedByGate, savePages, throughGate, watchRefusals,
   type Refusals, type RefusedRequest,
 } from './gate.ts';
 
@@ -472,6 +472,7 @@ export class Session {
    *  undefined until the first goto. See snapshot's own field for why this
    *  exists at all. */
   #lastStatus: number | undefined;
+  readonly #documents = new Set<string>();
   /** When this session's video began, on the clock performance.now reads.
    *  Undefined when that is not known closely enough. */
   #filmFrom: number | undefined;
@@ -848,6 +849,7 @@ export class Session {
       if (!req.isNavigationRequest()) return;
       if (req.frame() !== this.#page.mainFrame()) return;
       this.#lastStatus = resp.status();
+      if (req.method() === 'GET' && this.#documents.size < MAX_REACHED) this.#documents.add(req.url());
     } catch {
       // A response that raced teardown says nothing about the document.
     }
@@ -936,6 +938,11 @@ export class Session {
    *  slice away a request the workflow really made after signing in. */
   markSignedIn(): void {
     this.#reached.clear();
+    this.#documents.clear();
+  }
+
+  savePages(workflow: string, forms: readonly string[]): Promise<(() => void) | undefined> {
+    return savePages(this.#context, workflow, this.#documents, forms);
   }
 
   /** reach performs a GET of url within this session's own context, carrying

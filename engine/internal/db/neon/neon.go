@@ -52,6 +52,7 @@ const candidateMaxAge = 2 * time.Hour
 
 // Provider is the Neon implementation of provider.Database.
 type Provider struct {
+	proof       func(context.Context, secrets.Value, string, secrets.Value, bool) (bool, error)
 	client      *Client
 	clock       clock.Clock
 	seedSQL     string
@@ -107,7 +108,7 @@ func New(opts Options) (*Provider, error) {
 	if role == "" {
 		role = "neondb_owner"
 	}
-	return &Provider{
+	return &Provider{proof: pgcopy.LoginProof,
 		client: &Client{
 			BaseURL:      opts.BaseURL,
 			Key:          opts.APIKey,
@@ -149,6 +150,7 @@ func (p *Provider) Capabilities() provider.Caps {
 		// Declared false rather than left to look like an oversight.
 		Subsetting:            false,
 		PooledEndpoints:       true,
+		SharedAddress:         true,
 		MaxConcurrentBranches: p.maxBranches,
 		// Generous, because it crosses the public internet to a compute that
 		// may be starting cold. Tight enough that a hung call fails the test
@@ -182,8 +184,9 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 
 	version := provider.NewGoldenVersionID(p.clock.Now(), spec.RulesHash)
 	created := p.clock.Now().UTC()
+	candidateName := PrefixCandidate + branchSafe(version)
 	candidate, _, err := p.client.CreateBranch(ctx, CreateBranchRequest{
-		Name:         PrefixCandidate + branchSafe(version),
+		Name:         candidateName,
 		ParentID:     parent.ID,
 		WithEndpoint: true,
 		Annotation: map[string]string{
@@ -195,9 +198,7 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 		},
 	})
 	if err != nil {
-		if candidate.ID != "" {
-			_ = p.client.DeleteBranch(context.WithoutCancel(ctx), candidate.ID)
-		}
+		p.discard(context.WithoutCancel(ctx), candidate.ID, candidateName, parent.ID)
 		return provider.GoldenVersion{}, err
 	}
 
@@ -207,11 +208,19 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 	published := false
 	defer func() {
 		if !published {
-			_ = p.client.DeleteBranch(context.WithoutCancel(ctx), candidate.ID)
+			p.discard(context.WithoutCancel(ctx), candidate.ID, candidateName, parent.ID)
 		}
 	}()
 
-	conn, err := p.client.ConnectionURI(ctx, candidate.ID, p.database, p.role, false)
+	// Every environment is a branch of this one, so what it opens with matters
+	// as much as what it holds.
+	if err := p.checkCopy(ctx, candidate.ID, candidateName, parent.ID); err != nil {
+		return provider.GoldenVersion{}, err
+	}
+	if err := p.resetLogin(ctx, candidate.ID); err != nil {
+		return provider.GoldenVersion{}, err
+	}
+	conn, err := p.checkedURI(ctx, candidate.ID, candidateName, "", false)
 	if err != nil {
 		return provider.GoldenVersion{}, err
 	}
@@ -265,10 +274,16 @@ func (p *Provider) ListGoldens(ctx context.Context) ([]provider.GoldenVersion, e
 	}
 	out := make([]provider.GoldenVersion, 0, len(branches))
 	for _, b := range branches {
-		if !strings.HasPrefix(b.Name, PrefixGolden) {
+		if !published(b) {
 			continue
 		}
-		out = append(out, p.goldenFrom(b))
+		gv := p.goldenFrom(b)
+		if !provider.ValidVersion(gv.ID) {
+			gv.ID = strings.TrimPrefix(b.Name, PrefixGolden)
+		}
+		if provider.ValidVersion(gv.ID) {
+			out = append(out, gv)
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
 	return out, nil
@@ -336,15 +351,28 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		return provider.Branch{}, &provider.NotAskedError{Err: err}
 	}
 
-	// Idempotent by environment. The engine retries after a timeout, and a
-	// retry that creates a second branch is how an orphan is made.
+	// A refresh changes the version for new environments. A running
+	// environment still belongs to the golden it was copied from.
+	want := PrefixEnv + branchSafe(envID)
 	for _, b := range branches {
-		if envBranch(b, envID) {
-			return provider.Branch{
-				EnvID: envID, From: b.Annotation[AnnFrom],
-				ProviderRef: b.ID, CreatedAt: b.CreatedAt,
-			}, nil
+		if !envBranch(b, envID) {
+			continue
 		}
+		parent, ok := publishedParent(branches, b.ParentID)
+		if !ok {
+			return provider.Branch{}, fmt.Errorf("db.neon: environment %q has the wrong parent. Its copy does not come from a published golden. Run af down and then af up", envID)
+		}
+		if err := p.checkCopy(ctx, b.ID, want, parent.ID); err != nil {
+			return provider.Branch{}, err
+		}
+		from := p.goldenFrom(parent).ID
+		if !provider.ValidVersion(from) {
+			return provider.Branch{}, fmt.Errorf("db.neon: could not read which golden environment %q came from. Run af down and then af up", envID)
+		}
+		return provider.Branch{
+			EnvID: envID, From: from,
+			ProviderRef: b.ID, CreatedAt: b.CreatedAt,
+		}, p.ownLogin(ctx, b.ID)
 	}
 
 	golden, ok := findGolden(branches, version)
@@ -367,7 +395,7 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	}
 
 	created, _, err := p.client.CreateBranch(ctx, CreateBranchRequest{
-		Name:         PrefixEnv + branchSafe(envID),
+		Name:         want,
 		ParentID:     golden.ID,
 		WithEndpoint: true,
 		Annotation: map[string]string{
@@ -402,10 +430,23 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		}, err
 	}
 
+	if err := p.checkCopy(ctx, created.ID, want, golden.ID); err != nil {
+		// It exists and is billed, so its id goes back with the error and af down
+		// can remove it. A branch that is not this copy is never handed over.
+		if errors.Is(err, errNotThisCopy) {
+			return provider.Branch{}, err
+		}
+		return provider.Branch{
+			EnvID: envID, From: version, ProviderRef: created.ID,
+			CreatedAt: created.CreatedAt,
+		}, err
+	}
+	// Returned with the branch on a failure, so that teardown can remove it.
+	// No connection string is handed out for it: see checkedURI.
 	return provider.Branch{
 		EnvID: envID, From: version, ProviderRef: created.ID,
 		CreatedAt: created.CreatedAt,
-	}, nil
+	}, p.giveOwnLogin(ctx, created.ID)
 }
 
 // Reset returns a branch to its golden's state, sequences included.
@@ -418,7 +459,15 @@ func (p *Provider) Reset(ctx context.Context, b provider.Branch) error {
 	if !ok {
 		return aferrors.Coded(aferrors.AFDB004, "version", b.From)
 	}
-	return p.client.RestoreBranch(ctx, b.ProviderRef, golden.ID)
+	if err := p.checkCopy(ctx, b.ProviderRef, PrefixEnv+branchSafe(b.EnvID), golden.ID); err != nil {
+		return err
+	}
+	if err := p.client.RestoreBranch(ctx, b.ProviderRef, golden.ID); err != nil {
+		return err
+	}
+	// Neon does not say what a restore does to passwords, and a golden made by
+	// an earlier version still holds the one it was copied with.
+	return p.giveOwnLogin(ctx, b.ProviderRef)
 }
 
 // Destroy removes a branch. Removing one that is already gone succeeds.
@@ -476,7 +525,7 @@ func (p *Provider) DestroySearchesAccount() bool { return true }
 
 // ConnString returns a connection string for a branch, as a secret.
 func (p *Provider) ConnString(ctx context.Context, b provider.Branch, mode provider.ConnMode) (secrets.Value, error) {
-	return p.client.ConnectionURI(ctx, b.ProviderRef, p.database, p.role, mode == provider.ConnPooled)
+	return p.checkedURI(ctx, b.ProviderRef, PrefixEnv+branchSafe(b.EnvID), b.From, mode == provider.ConnPooled)
 }
 
 // Inventory lists everything this provider holds, which the leak detector
@@ -647,7 +696,7 @@ func (p *Provider) sweepCandidates(ctx context.Context) {
 	}
 	cutoff := p.clock.Now().Add(-candidateMaxAge)
 	for _, b := range branches {
-		if !strings.HasPrefix(b.Name, PrefixCandidate) {
+		if !ours(b) || !strings.HasPrefix(b.Name, PrefixCandidate) {
 			continue
 		}
 		if b.CreatedAt.After(cutoff) {
@@ -669,7 +718,7 @@ func envBranch(b Branch, envID string) bool {
 
 func findGolden(branches []Branch, version string) (Branch, bool) {
 	for _, b := range branches {
-		if !strings.HasPrefix(b.Name, PrefixGolden) {
+		if !published(b) {
 			continue
 		}
 		if b.Annotation[AnnVersion] == version || b.Name == PrefixGolden+branchSafe(version) {

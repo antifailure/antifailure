@@ -148,7 +148,7 @@ func checkProjectManifest(_ context.Context, env *Env, _ Prober) CheckResult {
 	if err != nil {
 		r.Status = CheckFail
 		r.Detail = err.Error()
-		r.Remediation = "Fix the reported manifest problems, then run 'af doctor' again. No project file was changed."
+		r.Remediation = "Fix the problems above in antifailure.yaml, then run 'af doctor' again. No project file was changed."
 		return r
 	}
 	// A valid manifest whose migrate command can never run is the failure af
@@ -161,8 +161,8 @@ func checkProjectManifest(_ context.Context, env *Env, _ Prober) CheckResult {
 			r.Detail = fmt.Sprintf("the migrate command for %s runs %s, which %s does not contain",
 				g.Service, g.Binary, g.Image)
 			r.Remediation = "Add a Dockerfile for " + g.Service + " that installs " + g.Binary +
-				", or point build.image at an image that has it, or remove migrate and let the golden " +
-				"carry the schema ('af golden refresh' brings in newer migrations). Then run 'af doctor' again."
+				", or point build.image at an image that has it, or remove migrate and let the database copy " +
+				"bring the schema ('af golden refresh' brings in newer migrations). Then run 'af doctor' again."
 			return r
 		}
 	}

@@ -105,7 +105,7 @@ func TestAnEnvironmentSeesItsOwnDatabaseAlone(t *testing.T) {
 	gv, err := p.RefreshGolden(ctx, spec)
 	require.NoError(t, err)
 	for name, engine := range map[string]string{"waiting": "Buffer", "gathered": "Merge", "spread": "Distributed"} {
-		require.Contains(t, strings.Join(said, "\n"), "the golden does not hold "+name+": its engine is "+engine+",")
+		require.Contains(t, strings.Join(said, "\n"), "the database copy does not hold "+name+": its engine is "+engine+",")
 	}
 
 	branches := make([]provider.Branch, 2)

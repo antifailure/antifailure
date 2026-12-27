@@ -84,6 +84,14 @@ provider has an Aurora account, and its benchmark prints every wall clock cell
 as unmeasured rather than guessing one, so the table's "flat" is an
 expectation, and the [provider page](/docs/providers/aurora) says the same.
 
+### What keeps an environment away from production
+
+With `docker` the copy is a container inside the environment's own network.
+For a remote database the relay connects to a fixed address and checks
+the server name in TLS. It cannot read the database name inside an
+encrypted connection. The login determines which databases on that server
+the application can open. Check the provider's page before choosing a server.
+
 ### What is proved, and what is not
 
 The table mixes providers that have answered their real service with one that

@@ -134,7 +134,7 @@ func newInboxListCommand(env *Env) *cobra.Command {
 			if len(msgs) == 0 {
 				env.Out.Empty(
 					"Nothing has been sent yet. Mail and messages appear here as the "+
-						"environment's captured providers are asked to send them.",
+						"app copy's captured providers are asked to send them.",
 					"Drive a flow that sends one with", "af test")
 				return nil
 			}

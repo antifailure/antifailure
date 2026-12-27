@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -12,9 +13,10 @@ import (
 )
 
 // Cloud branches sit outside the application's contained network. A fixed
-// listener routes only to the verified branch, including PostgreSQL's initial
-// SSLRequest, which carries no hostname for an SNI proxy to inspect.
-func relayDatabaseURLs(application, migration secret.Value, egress *schema.Egress) (secret.Value, secret.Value, []provider.DatabaseRoute, error) {
+// listener goes only to the branch's address, and passes on only a connection
+// that asks for the host name written into the route. shared is what the
+// provider says about its addresses, see provider.Caps.SharedAddress.
+func relayDatabaseURLs(application, migration secret.Value, egress *schema.Egress, shared bool) (secret.Value, secret.Value, []provider.DatabaseRoute, error) {
 	used := map[int]bool{}
 	if egress != nil {
 		for _, rule := range egress.Rules {
@@ -49,7 +51,10 @@ func relayDatabaseURLs(application, migration secret.Value, egress *schema.Egres
 			query.Del("hostaddr")
 		}
 		upstream := net.JoinHostPort(target, port)
-		listen, exists := ports[upstream]
+		// By name as well as by address: two databases behind one address are
+		// two routes, each open for its own.
+		key := strings.ToLower(host) + " " + upstream
+		listen, exists := ports[key]
 		if !exists {
 			for next <= 65535 && used[next] {
 				next++
@@ -59,14 +64,22 @@ func relayDatabaseURLs(application, migration secret.Value, egress *schema.Egres
 			}
 			listen = next
 			used[listen] = true
-			ports[upstream] = listen
-			routes = append(routes, provider.DatabaseRoute{Port: listen, Upstream: upstream})
+			ports[key] = listen
+			routes = append(routes, provider.DatabaseRoute{
+				Port: listen, Upstream: upstream, ServerName: host,
+				Shared: shared || sharedDatabaseHost(host),
+			})
 		}
 		if net.ParseIP(host) != nil {
 			if query.Get("sslmode") == "verify-full" {
 				return secret.Value{}, fmt.Errorf("a database using hostname verification needs a DNS hostname rather than an IP address")
 			}
 			host = fmt.Sprintf("database-%d.af-database.invalid", listen)
+			for i := range routes {
+				if routes[i].Port == listen {
+					routes[i].ServerName = host
+				}
+			}
 		}
 		address.Host = net.JoinHostPort(host, strconv.Itoa(listen))
 		address.RawQuery = query.Encode()
@@ -84,4 +97,11 @@ func relayDatabaseURLs(application, migration secret.Value, egress *schema.Egres
 		return secret.Value{}, secret.Value{}, nil, err
 	}
 	return app, migrate, routes, nil
+}
+
+// sharedDatabaseHost recognises Neon by its host names, for a manifest that
+// reaches a Neon database through the provider for any Postgres.
+func sharedDatabaseHost(host string) bool {
+	host = "." + strings.ToLower(strings.TrimSuffix(host, "."))
+	return strings.HasSuffix(host, ".neon.tech") || strings.HasSuffix(host, ".neon.build")
 }

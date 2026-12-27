@@ -87,7 +87,7 @@ func parseAnswersFile(body []byte) (map[string]string, error) {
 func checkSetupAnswerKeys(answers map[string]string) error {
 	for _, k := range sortedAnswerKeys(answers) {
 		if isSecretAnswerKey(k) {
-			return fmt.Errorf("setup: %s looks like a secret. Values for secrets come from the environment or a hidden prompt, and are never read from an answers file or a flag", k)
+			return fmt.Errorf("setup: %s looks like a secret. Values for secrets come from environment variables or a hidden prompt, and are never read from an answers file or a flag", k)
 		}
 		if !isKnownAnswerKey(k) {
 			return fmt.Errorf("setup: %s is not an answer setup takes. The keys are database.source, database.source_url_env, mask.<schema.table.column>, database.present, service.<name>.port, service.<name>.command, service.<name>.context, cron.<name>.target and migration.<question>", k)

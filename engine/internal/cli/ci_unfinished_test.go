@@ -64,7 +64,7 @@ func TestAnAccessProbeThatCouldNotRunKeepsTheReportFromSayingReady(t *testing.T)
 	}
 	// dogfood.yml looks for these words.
 	stopped := probed(probe{err: errors.New("x")}, same)
-	require.Contains(t, stopped.Markdown(), "access probe could not run")
+	require.Contains(t, stopped.Markdown(), "access check could not run")
 }
 
 func TestAnAccessProbeReasonIsRedacted(t *testing.T) {

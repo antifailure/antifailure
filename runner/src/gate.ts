@@ -10,11 +10,14 @@
 // request, and a redirect, a window, a web socket and a service worker each have a
 // way past it. A proxy is asked every time, by the browser's network code.
 
+import { writeSync } from 'node:fs';
 import type { BrowserContext, Page, Request, Response } from 'playwright';
 
 /** What the engine sends. */
 export interface GateDoc {
   readonly proxy: string;
+  /** The engine opens a separate pipe for same-origin page visits. */
+  readonly pages?: string;
   /** username and password are new for each run. Whoever cannot say them is not this
    *  browser, and is refused. */
   readonly username?: string;
@@ -132,6 +135,27 @@ export function names(error: string, script: string): boolean {
   if (!m) return false;
   const name = m[1] === '$' ? 'jquery' : m[1]!.toLowerCase();
   return name.length > 1 && script.toLowerCase().includes(name);
+}
+
+// Only the workflow job receives a private pipe. Read cookies after
+// the last step, including any rotation in the final response.
+export async function savePages(context: BrowserContext, workflow: string, pages: Set<string>, forms: readonly string[]): Promise<(() => void) | undefined> {
+  const lines: string[] = [];
+  if (!current?.pages) return;
+  const origin = new URL(current.pages).origin;
+  const signIn = [...new Set(forms.map((address) => new URL(address))
+    .filter((u) => u.origin === origin).map((u) => u.pathname))];
+  for (const address of pages) {
+    const url = new URL(address);
+    if (url.origin !== origin || url.search || url.pathname.length > 512) continue;
+    const cookie = (await context.cookies(address)).map((c) => c.name + '=' + c.value).join('; ');
+    const line = JSON.stringify({ workflow, path: url.pathname, cookie, signIn });
+    if (line.length < 16384) lines.push(line);
+  }
+  // Publish only the last attempt, even if a later attempt saw no pages.
+  return () => {
+    try { for (const line of lines) writeSync(3, line + '\n'); } catch { /* The engine closed the pipe. */ }
+  };
 }
 
 interface Asked { readonly url: string; readonly kind: string; readonly frame: boolean }

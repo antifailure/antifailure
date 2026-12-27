@@ -74,17 +74,17 @@ type Gap struct {
 // gapSays names each kind of gap that keeps a run from saying ready to merge.
 var gapSays = map[gapKind]string{
 	gapSkipped:     "Nothing was checked.",
-	gapStopped:     "The environment did not start, so nothing that needs the application was checked.",
+	gapStopped:     "The app copy did not start, so nothing that needs your app was checked.",
 	gapUnfinished:  "A check did not finish.",
-	gapNeverRan:    "A workflow in antifailure.yaml never ran.",
-	gapNoWorkflow:  "No workflow ran, because antifailure.yaml has none.",
-	gapWorkflow:    "A workflow did not reach an answer.",
-	gapFlaky:       "A workflow did not pass every time it was tried.",
+	gapNeverRan:    "A task in antifailure.yaml never ran.",
+	gapNoWorkflow:  "No task ran, because antifailure.yaml has none.",
+	gapWorkflow:    "A task did not reach an answer.",
+	gapFlaky:       "A task did not pass every time it was tried.",
 	gapCheck:       "A command under checks could not be run.",
-	gapInvariant:   "An invariant could not be checked.",
+	gapInvariant:   "A data rule could not be checked.",
 	gapLoad:        "Load was not measured.",
 	gapExploration: "The exploration did not finish.",
-	gapMasking:     "Nobody checked whether the data is masked.",
+	gapMasking:     "Nobody checked the database copy for personal data.",
 	gapChaos:       "No fault was injected.",
 	gapFault:       "A fault did not finish.",
 	gapFinding:     "A finding says that something could not be checked.",
@@ -105,13 +105,13 @@ func (r Run) Answer() Answer {
 		out.Because = "Some checks have no answer. This is not a pass."
 		switch {
 		case strings.HasPrefix(r.Skipped, NothingNeeded):
-			out.Because = "Nothing in this change can reach the application, so nothing was checked. This is not a pass."
+			out.Because = "Nothing in this change can reach your app, so nothing was checked. This is not a pass."
 		case strings.HasPrefix(r.Skipped, OnlyYourChecks):
-			out.Because = "Only the project's own checks ran, because nothing in this change can reach the application. The application was not checked, so this is not a pass."
+			out.Because = "Only the project's own checks ran, because nothing in this change can reach your app. Your app was not checked, so this is not a pass."
 		case r.Skipped != "":
 			out.Because = "Nothing was checked. This is not a pass."
 		case r.Stopped != "":
-			out.Because = "The environment did not start. This is not a pass."
+			out.Because = "The app copy did not start. This is not a pass."
 		}
 	}
 	for _, g := range r.gaps() {

@@ -144,10 +144,10 @@ func Declared(fsys fs.FS, d *schema.Migrations) MigrationSet {
 	set.Ledger = d.Table
 	if len(set.Migrations) == 0 {
 		if _, err := fs.Stat(fsys, dir); err != nil {
-			set.Reason = "the manifest declares database.migrations.dir as " + dir +
+			set.Reason = "antifailure.yaml sets database.migrations.dir to " + dir +
 				", and there is no such directory in this checkout"
 		} else {
-			set.Reason = "the manifest declares database.migrations.dir as " + dir +
+			set.Reason = "antifailure.yaml sets database.migrations.dir to " + dir +
 				", and it holds no .sql files"
 		}
 	}

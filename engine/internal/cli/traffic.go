@@ -121,7 +121,7 @@ the routes and the rate, and the profile says so.`),
 				declared, ok := o.TrafficProfilePath()
 				if !ok {
 					return errors.New(
-						"the manifest declares no load.traffic.profile, so there is nowhere " +
+						"antifailure.yaml sets no load.traffic.profile, so there is nowhere " +
 							"to write this. Add the path, or pass --out")
 				}
 				path = declared

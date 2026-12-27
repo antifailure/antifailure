@@ -160,7 +160,7 @@ services:
 
 	got := runCLI(t, dir, nil, "volume", "record")
 	require.NotZero(t, got.code)
-	require.Contains(t, prose(got.stderr), "declares no database.volume.profile")
+	require.Contains(t, prose(got.stderr), "sets no database.volume.profile")
 }
 
 // And one that declares nowhere to read production from is refused by name,

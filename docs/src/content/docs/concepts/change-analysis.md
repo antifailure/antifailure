@@ -23,12 +23,12 @@ af change --diff pr.patch          against a diff you already have
 ```
 4 files changed, touching the schema, the api service and an outbound host. 5 checks will run, and 1 more is selected and not configured.
 
-  run   environment  api/billing.ts: the manifest declares the service api at the repository root, so every file in the repository is part of it (and 7 more)
+  run   environment  api/billing.ts: antifailure.yaml declares the service api at the repository root, so every file in the repository is part of it (and 7 more)
   run   migration    migrations/20260824_add_billing_status.sql: the path is inside a migrations directory
   run   invariants   migrations/20260824_add_billing_status.sql: the path is inside a migrations directory
-  run   workflows    api/billing.ts: the manifest declares the service api at the repository root, so every file in the repository is part of it (and 6 more)
-  gap   load         load is off in the manifest, so af ci runs it only when it is handed --load
-  run   egress       api/billing.ts: an added line names api.stripe.com, which the manifest routes to mode mock (and 1 more)
+  run   workflows    api/billing.ts: antifailure.yaml declares the service api at the repository root, so every file in the repository is part of it (and 6 more)
+  gap   load         load is off in antifailure.yaml, so af ci runs it only when it is handed --load
+  run   egress       api/billing.ts: an added line names api.stripe.com, which antifailure.yaml routes to mode mock (and 1 more)
   skip  masking      nothing this change touches is exercised by it
 ```
 
@@ -118,11 +118,11 @@ application inside it, and the added lines are read for what they actually say.
 4 files changed, touching infrastructure, the database's configuration, capacity and a network rule. 4 checks will run, and 1 more is selected and not configured.
 
   run   environment  infra/ecs.tf: an added line sets desired_count, which is how much of the application is there to serve traffic, and load is the check that puts production shaped traffic through it (and 9 more)
-  run   migration    infra/rds.tf: an added line sets a database engine version of 16 and the manifest declares 15, so the migration rehearsal applies this change's migrations to 15 and not to 16. Whether this is the database the manifest means is not visible from a diff (and 1 more)
+  run   migration    infra/rds.tf: an added line sets a database engine version of 16 and antifailure.yaml declares 15, so the migration test applies this change's migrations to 15 and not to 16. Whether this is the database antifailure.yaml means is not visible from a diff (and 1 more)
   skip  invariants   nothing this change touches is exercised by it
   run   workflows    infra/ecs.tf: it is infrastructure as code (and 3 more)
-  gap   load         load is off in the manifest, so af ci runs it only when it is handed --load
-  run   egress       infra/security.tf: an added line declares the network rule aws_security_group_rule, which decides what this application may reach and what may reach it, and the egress check is where an outbound request meets the policy and gets a decision (and 2 more)
+  gap   load         load is off in antifailure.yaml, so af ci runs it only when it is handed --load
+  run   egress       infra/security.tf: an added line declares the network rule aws_security_group_rule, which decides what this application may reach and what may reach it, and the check of outside calls is where an outbound request meets the policy and gets a decision (and 2 more)
   skip  masking      nothing this change touches is exercised by it
 ```
 
@@ -167,7 +167,7 @@ selected and unavailable, because it means something changed and nothing is
 going to look at it.
 
 ```
-gap   invariants   the manifest declares no invariants, so nothing is asked of the data after the workflows
+gap   invariants   antifailure.yaml lists no data rules, so nothing is asked of the data after the tasks
 ```
 
 A report that showed only "invariants: not run" would read the same whether the
@@ -180,8 +180,8 @@ policy, using the same code that decides real traffic in the sidecar. So a
 pull request that starts calling something new says so before the run:
 
 ```
-egress hooks.slack.com: an added line names hooks.slack.com, which no egress
-rule matches, so the default of block applies
+egress hooks.slack.com: an added line names hooks.slack.com, which no rule for
+outside calls matches, so the default of block applies
 ```
 
 Only added lines are read, and only in source, configuration and the manifest.

@@ -171,7 +171,7 @@ func TestInitClouds_TheSummaryPrintsTheStoresAndTheirStances(t *testing.T) {
 	}
 	// And the sentence for the two it did not declare, each with the stance it
 	// would have taken, because the stance is the decision.
-	require.Contains(t, got.stdout, "It is not in the manifest",
+	require.Contains(t, got.stdout, "It is not in antifailure.yaml",
 		"a store left out of the manifest must be named in the summary")
 }
 
@@ -236,5 +236,5 @@ func TestInitClouds_ARepositoryWithNoneOfThisPrintsNoneOfIt(t *testing.T) {
 		require.NotContains(t, got.stdout, section,
 			"%q appeared for a repository that has none", section)
 	}
-	require.NotContains(t, strings.ToLower(got.stdout), "it is not in the manifest")
+	require.NotContains(t, strings.ToLower(got.stdout), "it is not in antifailure.yaml")
 }

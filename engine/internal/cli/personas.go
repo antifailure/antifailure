@@ -68,14 +68,14 @@ func PrintSession(env *Env, name string, b personas.SessionBundle) error {
 // resolvePersona finds a persona by name in the manifest.
 func resolvePersona(ps []schema.Persona, name string) (schema.Persona, error) {
 	if name == "" {
-		return schema.Persona{}, fmt.Errorf("persona name is required")
+		return schema.Persona{}, fmt.Errorf("a test user name is required")
 	}
 	for _, p := range ps {
 		if p.Name == name {
 			return p, nil
 		}
 	}
-	return schema.Persona{}, fmt.Errorf("no persona named %s is declared", name)
+	return schema.Persona{}, fmt.Errorf("antifailure.yaml has no test user named %s", name)
 }
 
 // inboxWaitTarget resolves the target email for inbox wait from --to or --persona.

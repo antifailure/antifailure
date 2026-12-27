@@ -164,7 +164,7 @@ func (o *Orchestrator) rollingCheck(
 		return stopped
 	}
 
-	o.progress("driving the previous release's workflows against the migrated branch")
+	o.progress("driving the previous release's tasks against the migrated database")
 	report, err := o.driveRunner(ctx, runnerJob{
 		Runner: runner, EnvID: migrated.envID, BaseURL: migrated.url, Artifacts: o.artifactsDir(migrated.envID),
 		Workflows: migrated.workflows, Personas: migrated.personas,
@@ -246,8 +246,8 @@ func (o *Orchestrator) rollingControl(
 	out := map[string]insights.RunnerOutcome{}
 
 	o.progress(fmt.Sprintf(
-		"%d workflow(s) failed, so the same release is being run against the same golden "+
-			"carrying the schema it was deployed against, to see whether this branch's "+
+		"%d task(s) failed, so the same release is being run against the same database copy "+
+			"with the schema it was deployed against, to see whether this branch's "+
 			"migrations are the difference",
 		len(only)))
 
@@ -342,7 +342,7 @@ func (o *Orchestrator) bringUpPreviousRelease(
 	var rec journal.Record
 	begunHere := false // the record is this call's own, and not one an earlier run left open
 	before := func(c context.Context) error {
-		if s.journal == nil {
+		if s.journal == nil || rec.ID != 0 {
 			return nil
 		}
 		earlier, e := o.mayHaveMadeBranch(c, s, in.envID)
@@ -350,7 +350,7 @@ func (o *Orchestrator) bringUpPreviousRelease(
 		rec, e = s.journal.Intent(c, in.envID, s.dbProv.Name(), journal.KindDatabaseBranch, in.envID, nil)
 		return e
 	}
-	branch, _, err := o.guardedBranch(ctx, s, in.golden, in.envID, false, before)
+	branch, err := o.scratchBranch(ctx, s, in.golden, in.envID, before)
 	if rec.ID != 0 && branch.ProviderRef != "" {
 		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		if cerr := s.journal.Commit(c, rec.ID, branch.ProviderRef); cerr != nil {
@@ -374,7 +374,7 @@ func (o *Orchestrator) bringUpPreviousRelease(
 		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 		defer cancel()
 		if _, derr := s.runtime.Down(c, in.envID); derr != nil {
-			o.progress("the previous release's environment could not be fully removed: " +
+			o.progress("the previous release's app copy could not be fully removed: " +
 				o.opts.Redactor.String(derr.Error()))
 		}
 		// Destroyed whether or not the check passed, for the reason the

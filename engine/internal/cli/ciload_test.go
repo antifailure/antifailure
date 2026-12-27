@@ -237,7 +237,7 @@ func TestApplyConcurrentLoad_MarksTheReportAndAddsTheNote(t *testing.T) {
 	require.True(t, run.Load.DuringAgents)
 	require.Equal(t, []string{"a note from the load", duringAgentsNote}, run.Notes)
 	require.Equal(t,
-		"load ran at the same time as the agents, so its latency was measured while the agents were driving the environment, and the agents ran while it was under load. The database insights include the queries the load run made.",
+		"load ran at the same time as the agents, so speed was measured while the agents used the app copy, and the agents ran while the app was under load. The database insights include the queries the load test made.",
 		duringAgentsNote)
 }
 

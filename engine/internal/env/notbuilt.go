@@ -72,7 +72,7 @@ func (o *Orchestrator) markNotBuilt(report *TestReport, running []provider.Runni
 		report.Unverified++
 		r.Outcome.Verdict = "unverified"
 		r.Outcome.Cause = notBuiltCause
-		r.Outcome.Detail = "This workflow passed, and that says nothing about this change. " + why
+		r.Outcome.Detail = "This task passed, and that says nothing about this change. " + why
 		r.Outcome.Reproduction = nil
 	}
 	switch {

@@ -22,6 +22,14 @@ const DatabaseTrustBundlePath = "/etc/antifailure/database-ca.crt"
 type DatabaseRoute struct {
 	Port     int    `json:"port"`
 	Upstream string `json:"upstream"`
+	// ServerName is the host name in the connection URL the application was
+	// given, which is what its TLS handshake names. The relay refuses a
+	// connection that names another.
+	ServerName string `json:"server_name"`
+	// Shared says that the provider answers for other databases at the same
+	// address. A connection that does not say which one it wants is then
+	// refused as well.
+	Shared bool `json:"shared,omitempty"`
 }
 
 // ValidateDatabaseRoutes checks the trusted relay contract without doing DNS.
@@ -45,6 +53,11 @@ func ValidateDatabaseRoutes(routes []DatabaseRoute) error {
 			if err := databaseAddress(ip); err != nil {
 				return fmt.Errorf("database route %d: %w", i, err)
 			}
+		}
+		// Without it the relay could not tell this database from another one
+		// behind the same address, so there is no route without it.
+		if route.ServerName == "" || strings.ContainsFunc(route.ServerName, func(c rune) bool { return !hostnameRune(c) }) {
+			return fmt.Errorf("database route %d needs the host name its connections ask for", i)
 		}
 	}
 	return nil

@@ -81,7 +81,7 @@ func TestMCP_RefusesTheForkThatAfUpRefuses(t *testing.T) {
 			require.True(t, aferrors.As(err, &coded), "%v", err)
 			require.Equal(t, aferrors.AFGH003, coded.Code())
 			require.Empty(t, run.Environment)
-			require.NotContains(t, strings.Join(said, " "), "Bringing up")
+			require.NotContains(t, strings.Join(said, " "), "Starting ")
 		})
 	}
 }

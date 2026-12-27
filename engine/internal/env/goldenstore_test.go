@@ -625,3 +625,44 @@ func TestOrchestratorTeardown_LeavesGoldensItDidNotCreate(t *testing.T) {
 		"the teardown left behind a golden it did create, so this test would pass "+
 			"even if teardown removed nothing at all")
 }
+
+type publishProbe struct {
+	*fakeDB
+	opened string
+}
+
+func (d *publishProbe) ConnString(_ context.Context, b provider.Branch, _ provider.ConnMode) (secrets.Value, error) {
+	d.opened = b.From
+	return secrets.Value{}, fmt.Errorf("stopped before dump")
+}
+func TestPublicationReplacesWrongVersion(t *testing.T) {
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	db := &publishProbe{fakeDB: newFakeDB("probe")}
+	f.s.dbProv = db
+	ctx := t.Context()
+	_, err := db.Branch(ctx, "first", f.o.envID+"-publish")
+	require.NoError(t, err)
+	store, err := golden.OpenStore(golden.KindLocal, t.TempDir(), nil, nil)
+	require.NoError(t, err)
+	err = f.o.publishGolden(ctx, f.s, store, provider.GoldenVersion{ID: "second"}, "second-proof")
+	require.ErrorContains(t, err, "stopped before dump")
+	require.Equal(t, "second", db.opened)
+	require.Empty(t, db.branches)
+}
+
+// unfinishedDB makes the copy and then fails, as when its login cannot change.
+type unfinishedDB struct{ *fakeDB }
+
+func (d unfinishedDB) Branch(ctx context.Context, version, envID string) (provider.Branch, error) {
+	b, _ := d.fakeDB.Branch(ctx, version, envID)
+	return b, fmt.Errorf("the login could not be changed")
+}
+
+func TestAnUnfinishedTemporaryCopyIsRemoved(t *testing.T) {
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	db := unfinishedDB{newFakeDB("probe")}
+	f.s.dbProv = db
+	_, err := f.o.scratchBranch(t.Context(), f.s, "second", f.o.envID+"-verify", nil)
+	require.ErrorContains(t, err, "the login could not be changed")
+	require.Empty(t, db.branches)
+}

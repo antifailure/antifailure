@@ -552,7 +552,15 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	// derived from the environment rather than generated, which is what makes
 	// this findable without the journal.
 	if existing, err := p.client.GetClone(ctx, cloneID); err == nil {
-		return p.branchFrom(existing, envID, version), nil
+		// The clone names its snapshot, and that golden can be older than the
+		// one asked for now. A snapshot that is gone answers for itself.
+		from := existing.SnapshotID()
+		if golden, ok, err := p.findGolden(ctx, from); err != nil {
+			return provider.Branch{}, err
+		} else if m, ours := decodeMeta(golden.Message); ok && ours {
+			from = m.Version
+		}
+		return p.branchFrom(existing, envID, from), nil
 	} else if !NotFound(err) {
 		return provider.Branch{}, p.wrapAuth(err)
 	}
@@ -888,16 +896,12 @@ func (p *Provider) cloneID(b provider.Branch) string {
 }
 
 func (p *Provider) branchFrom(c Clone, envID, version string) provider.Branch {
-	from := version
-	if from == "" {
-		from = c.SnapshotID()
-	}
 	created := c.CreatedAt.Time
 	if created.IsZero() {
 		created = p.clock.Now().UTC()
 	}
 	return provider.Branch{
-		EnvID: envID, From: from, ProviderRef: c.ID, CreatedAt: created,
+		EnvID: envID, From: version, ProviderRef: c.ID, CreatedAt: created,
 	}
 }
 

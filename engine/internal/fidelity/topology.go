@@ -45,15 +45,15 @@ func topology(obs Observation) Dimension {
 	d := Dimension{Name: schema.FidelityTopology}
 	declared := obs.Manifest.Services
 	if len(declared) == 0 {
-		d.NotApplicable = "the manifest declares no services"
+		d.NotApplicable = "antifailure.yaml lists no services"
 		return d
 	}
 	if !anyCountDeclared(declared) {
 		// One line rather than one unmeasured component per service. The
 		// sentence is the finding: this environment runs one of everything,
 		// and nothing here knows whether production does.
-		d.NotApplicable = "no service says how many instances it runs, so this environment runs " +
-			"one of each and nothing in the manifest says whether production runs one"
+		d.NotApplicable = "no service says how many instances it runs, so this app copy runs " +
+			"one of each and nothing in antifailure.yaml says whether production runs one"
 		return d
 	}
 	if obs.ServicesReason != "" {
@@ -114,7 +114,7 @@ func instanceComponent(s schema.Service, present bool, got int) Component {
 		// being asked.
 		c.State = Unmeasured
 		c.Detail = fmt.Sprintf(
-			"the runtime did not say how many instances it is running, and the manifest asked for %d", want)
+			"the runtime did not say how many instances it is running, and antifailure.yaml asked for %d", want)
 	case got == want:
 		c.State = Reproduced
 		c.Detail = fmt.Sprintf("%d of %d instances", got, want)

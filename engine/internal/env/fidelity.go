@@ -77,7 +77,7 @@ func (o *Orchestrator) Fidelity(ctx context.Context) (fidelity.Inventory, error)
 // what it could not ask.
 func (o *Orchestrator) observeCrossStore(ctx context.Context, s *session, obs *fidelity.Observation) {
 	if o.opts.Manifest == nil {
-		obs.CrossStoreReason = "there is no manifest, so nothing here knows which stores to compare"
+		obs.CrossStoreReason = "there is no antifailure.yaml, so nothing here knows which stores to compare"
 		return
 	}
 	withSource := 0
@@ -142,7 +142,7 @@ func (o *Orchestrator) observeRuntime(ctx context.Context, obs *fidelity.Observa
 		// A stopped environment is not an environment that reproduces nothing.
 		// Reporting every service absent here would put a real zero in a real
 		// denominator for a run that never happened.
-		obs.ServicesReason = "nothing is running for this environment; bring it up with af up first"
+		obs.ServicesReason = "nothing is running for this app copy; start it with af up first"
 		return
 	}
 	obs.Running = env.Services
@@ -172,7 +172,7 @@ func (o *Orchestrator) observeDatabase(
 	version, why, err := o.branchGolden(ctx, s)
 	switch {
 	case err != nil:
-		obs.GoldenReason = "the provider could not be asked which golden this branch came from: " +
+		obs.GoldenReason = "the provider could not be asked which database copy this database came from: " +
 			oneLine(err)
 	case version == "":
 		// The provider's own reason, which is a fact about the branch rather
@@ -213,7 +213,7 @@ func (o *Orchestrator) observeAttestation(
 ) {
 	goldens, err := s.dbProv.ListGoldens(ctx)
 	if err != nil {
-		obs.GoldenReason = "the provider could not list its goldens: " + oneLine(err)
+		obs.GoldenReason = "the provider could not list its database copies: " + oneLine(err)
 		return
 	}
 	obs.Attested, obs.Attestation = attestationOf(goldens, version)
@@ -388,9 +388,9 @@ func (o *Orchestrator) observeStances(
 		case ran[ds.Name]:
 			st.Ran = true
 		default:
-			st.RanReason = "this environment's run recorded no " + string(ds.Stance) +
+			st.RanReason = "this app copy's run recorded no " + string(ds.Stance) +
 				" job for it, so either it was brought up by a build that did not run one " +
-				"or the stance was added to the manifest after it came up. Run af up again"
+				"or the stance was added to antifailure.yaml after it came up. Run af up again"
 		}
 		obs.Stances = append(obs.Stances, st)
 	}
@@ -437,7 +437,7 @@ func (o *Orchestrator) stanceJobsRecorded(
 	recs, err := j.All(ctx, o.envID)
 	if err != nil {
 		return nil, "the run journal could not be read, so nothing here can say what this " +
-			"environment's own run did about it: " + oneLine(err)
+			"app copy's own run did about it: " + oneLine(err)
 	}
 	out := map[string]bool{}
 	for _, rec := range recs {
@@ -513,12 +513,12 @@ func (o *Orchestrator) observeDatastore(
 
 	store.Golden = branch.Labels["golden"]
 	if store.Golden == "" {
-		store.GoldenReason = "this provider does not record which golden the " + h.decl.Name +
+		store.GoldenReason = "this provider does not record which database copy the " + h.decl.Name +
 			" datastore's branch came from"
 	} else {
 		goldens, listErr := h.prov.ListGoldens(ctx)
 		if listErr != nil {
-			store.GoldenReason = "the " + h.decl.Name + " datastore could not list its goldens: " +
+			store.GoldenReason = "the " + h.decl.Name + " datastore could not list its database copies: " +
 				oneLine(listErr)
 		} else {
 			store.Attested, store.Attestation = attestationOf(goldens, store.Golden)

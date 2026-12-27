@@ -141,7 +141,7 @@ func reportReap(e *Env, result *env.ReapResult, dryRun bool) error {
 	}
 
 	if len(docs) == 0 {
-		e.Out.Printf("Nothing has expired. %d environments on this machine. Nothing was removed.\n",
+		e.Out.Printf("Nothing has expired. %d app copies on this machine. Nothing was removed.\n",
 			result.Scanned)
 		return nil
 	}
@@ -162,11 +162,11 @@ func reportReap(e *Env, result *env.ReapResult, dryRun bool) error {
 	e.Out.Println("")
 	if dryRun {
 		e.Out.Printf("  %s would be removed. Nothing has been removed.\n",
-			plural(len(docs), "environment", "environments"))
+			plural(len(docs), "app copy", "app copies"))
 		e.Out.Hint("Remove exactly these with", "af env reap --yes")
 		return nil
 	}
-	e.Out.Printf("  %d of %d environments removed, %d resources.\n",
+	e.Out.Printf("  %d of %d app copies removed, %d resources.\n",
 		removed, result.Scanned, result.Removed())
 	if summary.Deferred > 0 {
 		// Said out loud rather than left to be inferred from a table, because
@@ -242,7 +242,7 @@ ask for more, you get the maximum and the command tells you.
 				e.Out.Printf("%s now expires at %s, which is its maximum lifetime.\n",
 					got.EnvID, got.ExpiresAt.Format(time.RFC3339))
 				e.Out.Println("  That is less than you asked for. Raise runtime.max_ttl " +
-					"in the manifest if this environment genuinely needs longer.")
+					"in antifailure.yaml if this app copy really needs longer.")
 				return nil
 			}
 			e.Out.Printf("%s now expires at %s.\n",

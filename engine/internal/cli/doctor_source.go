@@ -21,14 +21,14 @@ func checkDatabaseSource(ctx context.Context, env *Env, _ Prober) CheckResult {
 	path, err := manifest.Find(env.WorkDir)
 	if err != nil {
 		return CheckResult{Name: databaseSourceCheck, Status: CheckSkip,
-			Detail:      "no manifest, so no database is named",
-			Remediation: "No action needed here; the manifest check above says what to do."}
+			Detail:      "found no antifailure.yaml, so no database is named",
+			Remediation: "No action needed here. The antifailure.yaml check above says what to do."}
 	}
 	m, err := manifest.Load(path)
 	if err != nil {
 		return CheckResult{Name: databaseSourceCheck, Status: CheckSkip,
-			Detail:      "not checked because the manifest did not load",
-			Remediation: "No action needed here; the manifest check above says what to do."}
+			Detail:      "not checked because antifailure.yaml did not load",
+			Remediation: "No action needed here. The antifailure.yaml check above says what to do."}
 	}
 	return describeDatabaseSource(m, func(name string) (string, bool, error) {
 		value, res, found, err := modelChain(env).Lookup(ctx, name)
@@ -44,7 +44,7 @@ func describeDatabaseSource(m *schema.Manifest, lookup func(string) (string, boo
 	r := CheckResult{Name: databaseSourceCheck, Remediation: "No action needed."}
 	if m.Database == nil || m.Database.SourceURLEnv == "" {
 		r.Status = CheckSkip
-		r.Detail = "the manifest does not copy a database"
+		r.Detail = "antifailure.yaml does not copy a database"
 		return r
 	}
 	name := m.Database.SourceURLEnv
@@ -56,7 +56,7 @@ func describeDatabaseSource(m *schema.Manifest, lookup func(string) (string, boo
 		r.Remediation = "Fix the source named above, then run 'af doctor' again."
 	case !found:
 		r.Status = CheckWarn
-		r.Detail = name + " has no value, so af up works only if a masked copy was made here before"
+		r.Detail = name + " has no value, so af up only works if a database copy was already made on this machine"
 		r.Remediation = fmt.Sprintf("Run 'af secret set %s' and give it a read only connection string for the "+
 			"database to copy. To work without one, remove database.source_url_env from antifailure.yaml "+
 			"and set database.seed.", name)

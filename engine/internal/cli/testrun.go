@@ -228,6 +228,7 @@ func printPlan(e *Env, p *change.Profile, err error, plan checkPlan) {
 // testDocument is the JSON of af test: every field TestJSON always had, and what
 // it checks now.
 type testDocument struct {
+	Load *report.Load `json:"load,omitempty"`
 	TestJSON
 	// Answer is ready to merge, not ready to merge, or could not tell. Empty for a
 	// run of named workflows.
@@ -402,6 +403,7 @@ func redactedTest(e *Env, rep *env.TestReport, out *checked) (*env.TestReport, *
 
 func documentOf(rep *env.TestReport, out *checked, clean func(string) string) testDocument {
 	doc := testDocument{
+		Load: out.Run.Load,
 		TestJSON: TestJSON{
 			Passed: rep.Passed, Failed: rep.Failed, Flaky: rep.Flaky,
 			Blocked: rep.Blocked, Unverified: rep.Unverified,
@@ -449,6 +451,9 @@ func printTest(e *Env, rep *env.TestReport, out *checked, warning string, stoppe
 	printInvariants(e, rep)
 	printMustHappen(e, rep)
 	printInterface(e, rep)
+	if out.Run.Load != nil {
+		e.Out.Println(out.Run.LoadSection())
+	}
 	printFindings(e, ownFindings(out.Run))
 
 	// What the run noticed that belongs to no single workflow. A note nobody prints
@@ -489,9 +494,9 @@ func printTest(e *Env, rep *env.TestReport, out *checked, warning string, stoppe
 	}
 	if rep.Blocked > 0 || rep.Unverified > 0 {
 		e.Out.Println(e.Out.Wrap(
-			"  Blocked is the runner or the environment failing to carry a workflow "+
-				"through. Unverified is a workflow that ran and proved nothing either "+
-				"way. Neither counts against the application, and a run made only of "+
+			"  Blocked means the runner or the app copy could not finish a task. "+
+				"Unverified means a task ran and proved nothing either "+
+				"way. Neither counts against your app, and a run made only of "+
 				"them has not tested it.", 2))
 	}
 	renderPhases(e, testPhases(out.Run.Phases))
@@ -576,7 +581,7 @@ func printAnswer(e *Env, out *checked, stopped bool) {
 		e.Out.Printf("  %s\n", e.Out.Wrap("Not judged: "+l.Check+", because "+l.Why+".", 2))
 	}
 	if out.Up {
-		what := "The copy is still up"
+		what := "The app copy is still up"
 		if out.Run.URL != "" {
 			what += " at " + out.Run.URL
 		}

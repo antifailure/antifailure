@@ -218,10 +218,10 @@ func renderInfrastructure(env *Env, res *detect.Result) {
 		}
 		env.Out.Table([]Column{Flex("STACK"), Col("DECLARED BY")}, rows)
 		env.Out.Note(StyleDim,
-			"Nothing here changes what the environment builds. It is what af fidelity compares "+
-				"the copy against. Each stack's workspace and var_files are empty because nothing "+
+			"This does not change what the app copy builds. af fidelity compares "+
+				"the copy against it. Each stack's workspace and var_files are empty because nothing "+
 				"in this repository says which workspace or which variable file describes "+
-				"production; fill them in if production is read through either.")
+				"production. Fill them in if production uses either one.")
 	}
 	for _, n := range notes {
 		env.Out.Note(StyleWarn, n)
@@ -358,8 +358,8 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 	// on it. Existing workflows are never changed: init writes a fresh manifest.
 	stubs := draftInitStubs(env.WorkDir, res.Draft)
 	if stubs.drafted > 0 || stubs.left > 0 {
-		line := fmt.Sprintf("Drafted %s for page groups no workflow reaches yet (tagged draft).",
-			plural(stubs.drafted, "workflow stub", "workflow stubs"))
+		line := fmt.Sprintf("Drafted %s for page groups that no task visits yet (tagged draft).",
+			plural(stubs.drafted, "starter task", "starter tasks"))
 		if stubs.left > 0 {
 			noun := "page groups"
 			if stubs.left == 1 {
@@ -452,16 +452,16 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 		case workflowUnchanged:
 			report.Workflow = "unchanged"
 			extra = append(extra, initExtra{StyleDim,
-				short(env.WorkDir, wfPath) + " is already the workflow af init writes, so it was left as it is."})
+				short(env.WorkDir, wfPath) + " is already the Actions file af init writes, so it was left as it is."})
 		case workflowDiffers:
 			report.Workflow = "differs"
 			extra = append(extra, initExtra{StyleWarn,
-				short(env.WorkDir, wfPath) + " already exists and differs from the workflow af init writes, " +
+				short(env.WorkDir, wfPath) + " already exists and differs from the Actions file af init writes, " +
 					"so it was left alone. 'af github init --force' replaces it."})
 		}
 	} else {
 		extra = append(extra, initExtra{StyleDim,
-			"No workflow was written, because this checkout has no github.com remote. " +
+			"No Actions file was written, because this checkout has no github.com remote. " +
 				"'af github init' writes one later."})
 	}
 
@@ -474,7 +474,7 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 	// has none, so the summary does not report a missing database source for it.
 	switch {
 	case res.Draft.ChecksOnly():
-		report.MaskingRules = "not needed, because the manifest declares no database"
+		report.MaskingRules = "not needed, because antifailure.yaml lists no database"
 	case opts.forAgent:
 		report.MaskingRules = "not written: run af mask init"
 	default:
@@ -584,14 +584,14 @@ func assumedByConstruction(draft *schema.Manifest) map[string]string {
 		// to know that line is there and that it is a guess.
 		how := "they sign in with a password"
 		if allPersonasAreSession(draft.Personas) {
-			how = "they are signed in by the environment itself (login: session): the engine verifies a code it makes against the branch's own auth and the runner installs the session, because a Supabase branch's mailer cannot send the code the page asks for (to drive the page's own code step instead, set login: email_code and give the branch a working mailer)"
+			how = "the app copy signs them in itself (login: session). Antifailure makes a code, checks it with the branch's own sign-in service, and the runner saves the session. This is because a Supabase branch cannot send the mail with the code the page asks for. To test the page's own code step instead, set login: email_code and give the branch working mail"
 		} else if signsInByEmailedCode(draft.Personas) {
-			how = "they sign in with an emailed code, read from the environment's inbox, because this " +
+			how = "they sign in with an emailed code, read from the app copy's inbox, because this " +
 				"repository's sign in asks for one (if it also has a password form, change login to password)"
 			// Append caveat if any persona lacks sign_in_path
 			for _, p := range draft.Personas {
 				if p.Login == schema.LoginEmailCode && p.SignInPath == "" {
-					how += " (sign_in_path could not be determined from the source: set it if the form is not at the workflow's start path)"
+					how += " (could not find sign_in_path in the code. Set it if the form is not at the task's start path)"
 					break
 				}
 			}
@@ -605,8 +605,8 @@ func assumedByConstruction(draft *schema.Manifest) map[string]string {
 	}
 	if n := len(draft.Workflows); n > 0 {
 		out["workflows"] = fmt.Sprintf(
-			"%s guessed from the dependencies, describing what an application like this usually does",
-			plural(n, "workflow", "workflows"))
+			"%s guessed from the dependencies. They describe what an app like this usually does",
+			plural(n, "task", "tasks"))
 	}
 	return out
 }
@@ -1045,7 +1045,7 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 		for _, dockerfile := range res.UnassignedImages {
 			env.Out.Printf("  %s\n", dockerfile)
 		}
-		env.Out.Note(StyleWarn, "These images were not added. No command or port established their runtime; a base image may supply one. If an image runs part of your application, declare that service and its command in Compose or in this manifest before af up.")
+		env.Out.Note(StyleWarn, "These images were not added. Found no command or port that says how to run them. A base image may supply one. If an image runs part of your app, add that service and its command to Compose or to antifailure.yaml before af up.")
 	}
 
 	// What confines the environment to its own project of a shared platform,
@@ -1129,9 +1129,9 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 			env.Out.Note(StyleDim, e.Note())
 		}
 		env.Out.Note(StyleDim,
-			"Environments reach these clouds through the rules above rather than through an "+
-				"emulator, so no endpoint override is needed and the code under test is the "+
-				"code that ships.")
+			"App copies reach these clouds through the rules above, not through a local "+
+				"stand-in. So you do not need to change any address, and the code you test is the "+
+				"code you ship.")
 	}
 
 	if gaps := cloudGaps(res.Findings); len(gaps) > 0 {
@@ -1180,7 +1180,7 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 	if db := res.Draft.Database; db != nil && db.SourceURLEnv != "" {
 		env.Out.Hint(fmt.Sprintf("Read it, edit anything that looks wrong, set %s, then run",
 			db.SourceURLEnv), "af golden refresh")
-		env.Out.Hint("Then bring an environment up with", "af up")
+		env.Out.Hint("Then start an app copy with", "af up")
 		return
 	}
 	// A checks-only manifest has nothing to bring up, so the next command is the
@@ -1492,6 +1492,6 @@ var _ = sort.Strings
 // scopeNote is the one sentence af init prints about a platform scope.
 func scopeNote(sc policy.Scope) string {
 	return fmt.Sprintf(
-		"Each environment's own %s project is allowed automatically and no other %s project "+
+		"Each app copy's own %s project is allowed automatically and no other %s project "+
 			"is reachable, so no rule for %s is written.", sc.Platform, sc.Platform, sc.Platform)
 }

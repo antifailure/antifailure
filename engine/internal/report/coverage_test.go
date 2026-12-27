@@ -36,7 +36,7 @@ func TestCoverageFindings_BelowTheMinimumAtWarnIsAWarning(t *testing.T) {
 	require.Equal(t, report.LevelWarn, f.Level)
 	require.Equal(t, "Route coverage is below the minimum", f.Title)
 	require.Contains(t, f.Detail, "2 of 5 routes were exercised (40%)")
-	require.Contains(t, f.Detail, "under the 60% the manifest asks for")
+	require.Contains(t, f.Detail, "under the 60% antifailure.yaml asks for")
 	require.Contains(t, f.Detail, "3 routes were not reached")
 	require.Equal(t, 3, f.Count)
 	require.NotEmpty(t, f.Fix)

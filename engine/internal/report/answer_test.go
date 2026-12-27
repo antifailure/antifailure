@@ -21,26 +21,26 @@ func TestAnswer_SaysWhatTheCommentSays(t *testing.T) {
 		because  string
 		gaps     []string
 	}{
-		"ready": {report.Run{Declared: 1, Workflows: pass}, report.MayMergeYes, "All 1 workflows passed.", nil},
+		"ready": {report.Run{Declared: 1, Workflows: pass}, report.MayMergeYes, "All 1 tasks passed.", nil},
 		"not ready": {report.Run{Declared: 1, Workflows: []report.Workflow{{Name: "pay", Verdict: report.VerdictFail}}},
-			report.MayMergeNo, "1 workflow failed.", nil},
+			report.MayMergeNo, "1 task failed.", nil},
 		"a check unrun": {report.Run{Declared: 1, Workflows: pass, Unfinished: []report.Unfinished{{Check: "access", Reason: "why"}}},
 			report.MayMergeUnknown, "Some checks have no answer. This is not a pass.", []string{"unfinished access"}},
 		"refused": {report.Run{Skipped: "a fork that nobody approved"},
 			report.MayMergeUnknown, "Nothing was checked. This is not a pass.", []string{"skipped "}},
 		"nothing needed": {report.Run{Skipped: report.NothingNeeded + " This change touches only documentation."},
-			report.MayMergeUnknown, "Nothing in this change can reach the application, so nothing was checked. This is not a pass.",
+			report.MayMergeUnknown, "Nothing in this change can reach your app, so nothing was checked. This is not a pass.",
 			[]string{"skipped "}},
 		"only the project's checks": {report.Run{Skipped: report.OnlyYourChecks + " This change touches only documentation."},
-			report.MayMergeUnknown, "Only the project's own checks ran, because nothing in this change can reach the application. The application was not checked, so this is not a pass.",
+			report.MayMergeUnknown, "Only the project's own checks ran, because nothing in this change can reach your app. Your app was not checked, so this is not a pass.",
 			[]string{"skipped "}},
 		"not started": {report.Run{Declared: 1, Stopped: "a migration failed"},
-			report.MayMergeUnknown, "The environment did not start. This is not a pass.", []string{"stopped ", "workflows never ran "}},
+			report.MayMergeUnknown, "The app copy did not start. This is not a pass.", []string{"stopped ", "workflows never ran "}},
 		"two workflows with no answer": {report.Run{Declared: 3, Workflows: append([]report.Workflow{
 			{Name: "a", Verdict: report.VerdictBlocked, Detail: "x"}, {Name: "b", Verdict: report.VerdictBlocked, Detail: "x"}}, pass...)},
 			report.MayMergeUnknown, "Some checks have no answer. This is not a pass.", []string{"workflow a", "workflow b"}},
 		"a normal limit": {report.Run{Declared: 1, Workflows: pass, Notes: []string{"no baseline, so query counts are not compared"}},
-			report.MayMergeYes, "All 1 workflows passed.", nil},
+			report.MayMergeYes, "All 1 tasks passed.", nil},
 	} {
 		got := c.run.Answer()
 		require.Equal(t, c.mayMerge, got.MayMerge, name)

@@ -338,7 +338,7 @@ func TestForkGate_NeverRefusesAForksPullRequest(t *testing.T) {
 	require.Equal(t, 6, code, "a policy denial is exit 6")
 	require.Contains(t, said, "AF-GH-003")
 	require.Contains(t, said, "stranger/shop")
-	require.NotContains(t, said, "Bringing up",
+	require.NotContains(t, said, "Starting ",
 		"the refusal has to happen before an environment is named, "+
 			"which is the whole difference between this and printing the policy")
 }
@@ -500,7 +500,7 @@ func runCIReport(t *testing.T, dir string, env map[string]string) (int, string, 
 	require.NoError(t, err, "the control plane hears about a refused run from this file")
 	var run report.Run
 	require.NoError(t, json.Unmarshal(encoded, &run))
-	require.NotContains(t, stdout.String()+stderr.String(), "Bringing up")
+	require.NotContains(t, stdout.String()+stderr.String(), "Starting ")
 	return code, strings.Join(strings.Fields(string(body)), " "), run
 }
 

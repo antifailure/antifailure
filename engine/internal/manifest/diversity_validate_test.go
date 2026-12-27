@@ -94,7 +94,7 @@ workflows:
     personality: hurried
 `
 	msg := messages(problems(t, mustFail(t, body)))
-	require.Contains(t, msg, `Workflow "checkout" pins the personality "hurried", which is not a built in personality.`)
+	require.Contains(t, msg, `Task "checkout" pins the personality "hurried", which is not a built in personality.`)
 }
 
 // A valid pin is accepted and reaches the typed workflow, so the resolver can

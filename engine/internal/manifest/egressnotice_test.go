@@ -14,12 +14,12 @@ var _ = schema.ModeAllow // ensure schema import is used
 const exactSupabaseHost = "abcdefghijklmnopqrst.supabase.co"
 
 func egressNoticeTextAllow(host string) string {
-	return "Egress allows " + host + ", a Supabase project, and this environment's database is not a Supabase branch, " +
+	return "Egress allows " + host + ", a Supabase project, and this app copy's database is not a Supabase branch, " +
 		"so the application's own key for that project is sent to the real service."
 }
 
 func egressNoticeTextSandbox(host string) string {
-	return "Egress sends sandbox requests to " + host + ", a Supabase project, and this environment's database is not a Supabase branch, " +
+	return "Egress sends sandbox requests to " + host + ", a Supabase project, and this app copy's database is not a Supabase branch, " +
 		"so the application's own key for that project is still sent to the real service in the apikey header."
 }
 

@@ -22,7 +22,7 @@ words of your workflow. A model copes better with a task written as a sentence. 
 shows which one you have:
 
 ```
-ok    Model key    none set, so agents use the deterministic planner
+ok    Model key    none set, so agents use the built-in planner, with no model
 ```
 
 ## Add a key

@@ -1,6 +1,7 @@
 package env
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"go/ast"
@@ -36,8 +37,8 @@ import (
 // config directory are all real files under a temp HOME.
 
 const (
-	guardLeftoverLine = "A leftover database for this environment was found and reset."
-	guardKeepLine     = "Kept the existing database (the environment is already up). For a clean one run af up --fresh, or af down first."
+	guardLeftoverLine = "A leftover database for this app copy was found and reset."
+	guardKeepLine     = "Kept the existing database (the app copy is already up). For a clean one run af up --fresh, or af down first."
 	guardAnotherLine  = "The database left by another machine had passed its expiry, so it was reset."
 )
 
@@ -2387,10 +2388,10 @@ func TestRenewIsANoOpForAProviderWithoutTheInterface(t *testing.T) {
 
 const (
 	earlierRunLine  = "A database left by an earlier run of this workflow was found and reset."
-	supersededHint  = "Another job of this workflow run is using this environment's database. These jobs have to run one at a time for now: set max-parallel: 1 on the matrix, or put them in a concurrency group."
-	supersededQuiet = "The database of this environment now belongs to another run or job of this workflow, so it was left alone."
-	olderRunQuiet   = "The database of this environment belongs to an earlier run of this workflow, which may still be using it, so it was left alone."
-	notOursQuiet    = "The database of this environment was not made by this job, so it was left alone."
+	supersededHint  = "Another job of this workflow run is using this app copy's database. These jobs have to run one at a time for now: set max-parallel: 1 on the matrix, or put them in a concurrency group."
+	supersededQuiet = "The database of this app copy now belongs to another run or job of this workflow, so it was left alone."
+	olderRunQuiet   = "The database of this app copy belongs to an earlier run of this workflow, which may still be using it, so it was left alone."
+	notOursQuiet    = "The database of this app copy was not made by this job, so it was left alone."
 )
 
 // ghRunEnv is the environment of one job of one run of a GitHub Actions workflow.
@@ -3006,4 +3007,70 @@ func TestCIWithoutARunnerNameIsNeverOrdered(t *testing.T) {
 			require.True(t, w.db.hasRow(envID), "the earlier run's rows must survive")
 		})
 	}
+}
+
+func TestActualBranchVersion(t *testing.T) {
+	for _, pin := range []string{"", "second"} {
+		t.Run("pin"+pin, func(t *testing.T) {
+			f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+			db := newFakeDB("probe")
+			f.s.dbProv = db
+			f.o.opts.PinGolden = pin
+			if pin != "" {
+				f.rt.ready["app"] = true
+			}
+			ctx := t.Context()
+			var out bytes.Buffer
+			sink := events.NewJSONSink("test", &out, redact.New(), events.LevelInfo)
+			f.s.bus.AddSink(sink)
+			_, err := db.Branch(ctx, "first", f.o.envID)
+			require.NoError(t, err)
+			got, _, _, _, err := f.o.branchFrom(ctx, f.s, "second", "test")
+			require.NoError(t, f.s.bus.Settle(ctx))
+			require.NoError(t, sink.Flush())
+			require.NotContains(t, out.String(), "made from database copy second")
+			if pin != "" {
+				require.ErrorContains(t, err, "af down")
+				require.Equal(t, "first", db.branches[f.o.envID].From)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, "first", got)
+			require.Contains(t, out.String(), "made from database copy first")
+			require.Contains(t, strings.Join(f.log.snapshot(), "\n"), "still the copy of first, so this run tests that one")
+		})
+	}
+}
+
+// Nothing runs here, which says nothing about another machine that uses the
+// same copy.
+func TestPinnedRunNeverReplacesAStoppedCopy(t *testing.T) {
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	db := newFakeDB("probe")
+	f.s.dbProv = db
+	f.o.opts.PinGolden = "second"
+	_, err := db.Branch(t.Context(), "first", f.o.envID)
+	require.NoError(t, err)
+	_, _, _, _, err = f.o.branchFrom(t.Context(), f.s, "second", "test")
+	require.ErrorContains(t, err, "Run af down")
+	require.Equal(t, "first", db.branches[f.o.envID].From)
+}
+
+// af down finds this checkout's copy by its record, so a pinned run that
+// refuses the copy must leave that record as it was.
+func TestPinnedRunKeepsTheRecordOfThisCheckoutsCopy(t *testing.T) {
+	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
+	db := newFakeDB("probe")
+	f.s.dbProv = db
+	_, _, _, _, err := f.o.branchFrom(t.Context(), f.s, "first", "test")
+	require.NoError(t, err)
+
+	f.o.opts.PinGolden = "second"
+	_, _, _, _, err = f.o.branchFrom(t.Context(), f.s, "second", "test")
+	require.ErrorContains(t, err, "Run af down")
+	made, err := f.o.mayHaveMadeBranch(t.Context(), f.s, f.o.envID)
+	require.NoError(t, err)
+	require.True(t, made)
+	require.NoError(t, f.o.destroyDatabase(t.Context(), f.s, f.o.envID))
+	require.NotContains(t, db.branches, f.o.envID)
 }

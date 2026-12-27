@@ -61,7 +61,7 @@ here, so the command only says whether such a row is there now.
 			}
 			if len(results)+len(must) == 0 {
 				if e.Out.Format == FormatJSON {
-					return e.Out.JSON(InvariantsJSON{Skipped: "This manifest declares no invariants."})
+					return e.Out.JSON(InvariantsJSON{Skipped: "antifailure.yaml lists no data rules."})
 				}
 				e.Out.Println("")
 				// No full stop after the address. A reader's terminal and this
@@ -69,8 +69,8 @@ here, so the command only says whether such a row is there now.
 				// part of the URL, and /docs/guides/invariants. is a 404 that
 				// somebody follows at the moment they already needed help.
 				e.Out.Empty(
-					"This manifest declares no invariants. They are the assertions the "+
-						"application cannot make from the outside, and they are described at "+
+					"antifailure.yaml lists no data rules. They are the checks the "+
+						"app cannot make from the outside. They are described at "+
 						"https://antifailure.dev/docs/guides/invariants", "", "")
 				return nil
 			}
@@ -156,11 +156,11 @@ func invariantsVerdict(m *schema.Manifest, rep *env.TestReport) (note string, ex
 	run := report.Run{Invariants: reportInvariants(rep.Invariants)}
 	f := unevaluatedFinding(run, report.Configure(m.Policy))
 	if f == nil {
-		return "An invariant that could not be checked is ignored, because policy.unevaluated is ignore.", nil
+		return "A data rule that could not be checked is ignored, because policy.unevaluated is ignore.", nil
 	}
 	if f.Level == report.LevelWarn {
 		return f.Title + " policy.unevaluated is warn, so this is recorded and does not fail the command.", nil
 	}
-	return "An invariant that could not be checked has not found anything. Because policy.unevaluated is fail, it counts against the change.",
+	return "A data rule that could not be checked has not found anything. Because policy.unevaluated is fail, it counts against the change.",
 		silent(gateError(*f))
 }

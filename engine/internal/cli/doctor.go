@@ -304,7 +304,7 @@ func renderDoctorSummary(env *Env, report DoctorReport) error {
 	env.Out.Println("")
 	if report.OK {
 		if len(problems) > 0 {
-			env.Out.Printf("  %s\n", env.Out.S(StyleWarn, "Checks completed with warnings. Review the items above."))
+			env.Out.Printf("  %s\n", env.Out.S(StyleWarn, "The checks finished with warnings. Read them above."))
 			return nil
 		}
 		env.Out.Printf("  %s\n", env.Out.S(StyleGood, "This machine can run Antifailure."))
@@ -465,16 +465,16 @@ const pruneCutoff = 24 * time.Hour
 // already reported by the Docker check above, and saying it twice trains
 // somebody to read past both.
 func checkLeftoverEnvironments(ctx context.Context, env *Env, _ Prober) CheckResult {
-	r := CheckResult{Name: "Leftover environments"}
-	r.Remediation = "'af env prune' lists anything older than a day and removes nothing; " +
-		"'af env prune --yes' removes what it listed. 'af env prune --orphaned' lists only the ones " +
-		"holding networks with nothing attached, which is what uses up Docker's address ranges. " +
-		"One at a time is 'af down --branch <branch>'. 'af env list' shows what is held."
+	r := CheckResult{Name: "Leftover app copies"}
+	r.Remediation = "Run 'af env prune' to list app copies older than a day. It removes nothing. " +
+		"Run 'af env prune --yes' to remove what it listed. 'af env prune --orphaned' lists only the ones " +
+		"that hold a network with nothing attached. Those networks use up Docker's address ranges. " +
+		"To remove one, run 'af down --branch <branch>'. 'af env list' shows all that exist."
 
 	envs, err := listEnvironments(ctx, env)
 	if err != nil {
 		r.Status = CheckSkip
-		r.Detail = "nothing could be counted, because the runtime did not answer"
+		r.Detail = "could not count them, because the runtime did not answer"
 		return r
 	}
 	status, detail := leftoverVerdict(envs, env.Clock.Now())
@@ -490,7 +490,7 @@ func checkLeftoverEnvironments(ctx context.Context, env *Env, _ Prober) CheckRes
 // this check reports.
 func leftoverVerdict(envs []environment, now time.Time) (CheckStatus, string) {
 	if len(envs) == 0 {
-		return CheckPass, "none are being held"
+		return CheckPass, "there are none"
 	}
 	stale, orphans := 0, 0
 	oldest := time.Duration(0)
@@ -520,34 +520,34 @@ func leftoverVerdict(envs []environment, now time.Time) (CheckStatus, string) {
 			verb = "holds"
 		}
 		return CheckWarn, fmt.Sprintf(
-			"%s %s networks with nothing attached, out of %d being held; "+
-				"'af env prune --orphaned' lists them",
-			plural(orphans, "environment", "environments"), verb, len(envs))
+			"%s %s a network with nothing attached, out of %d in total. "+
+				"Run 'af env prune --orphaned' to list them",
+			plural(orphans, "app copy", "app copies"), verb, len(envs))
 	}
 	if stale == 0 {
 		// Held is not the same as leaked. An environment somebody is working in
 		// right now is the normal state, and warning about it would make this
 		// check noise on the machine of anybody actually using the product.
-		return CheckPass, fmt.Sprintf("%s being held, the oldest %s old",
-			plural(len(envs), "environment", "environments"), humanAge(oldest))
+		return CheckPass, fmt.Sprintf("%s running or stopped, the oldest %s old",
+			plural(len(envs), "app copy", "app copies"), humanAge(oldest))
 	}
 	return CheckWarn, fmt.Sprintf(
-		"%s older than a day, out of %d being held; the oldest is %s old",
-		plural(stale, "environment", "environments"), len(envs), humanAge(oldest))
+		"%s older than a day, out of %d in total. The oldest is %s old",
+		plural(stale, "app copy", "app copies"), len(envs), humanAge(oldest))
 }
 
 func checkDocker(ctx context.Context, _ *Env, p Prober) CheckResult {
 	r := CheckResult{Name: "Docker daemon"}
 	if _, err := p.LookPath("docker"); err != nil {
 		r.Status = CheckFail
-		r.Detail = "the docker command is not on the path"
+		r.Detail = "the docker command is not on your PATH"
 		r.Remediation = dockerInstallHint()
 		return r
 	}
 	version, osType, err := p.DockerInfo(ctx)
 	if err != nil {
 		r.Status = CheckFail
-		r.Detail = "the daemon did not respond"
+		r.Detail = "Docker did not answer"
 		r.Remediation = dockerStartHint()
 		return r
 	}
@@ -573,12 +573,12 @@ func checkDocker(ctx context.Context, _ *Env, p Prober) CheckResult {
 	switch {
 	case apiErr != nil:
 		r.Status = CheckWarn
-		r.Detail = fmt.Sprintf("version %s, %s containers; its API version could not be read, so whether this release can speak to it was not checked", version, osType)
+		r.Detail = fmt.Sprintf("version %s, %s containers. Could not read its API version, so did not check that this release works with it", version, osType)
 		r.Remediation = "Run 'docker version' and confirm the server's API version is " + dockerclient.MinAPIVersion + " or later."
 		return r
 	case versions.LessThan(api, dockerclient.MinAPIVersion):
 		r.Status = CheckFail
-		r.Detail = fmt.Sprintf("version %s speaks API %s, older than the %s this release's Docker client can negotiate", version, api, dockerclient.MinAPIVersion)
+		r.Detail = fmt.Sprintf("version %s uses API %s. This release needs API %s or later", version, api, dockerclient.MinAPIVersion)
 		r.Remediation = "Upgrade Docker to a release whose API version is " + dockerclient.MinAPIVersion + " or later, then run 'af doctor' again."
 		return r
 	}
@@ -709,14 +709,14 @@ func checkDockerPlatform(ctx context.Context, _ *Env, p Prober) CheckResult {
 	_, osType, err := p.DockerInfo(ctx)
 	if err != nil {
 		r.Status = CheckSkip
-		r.Detail = "not checked because the daemon is unreachable"
+		r.Detail = "not checked because Docker cannot be reached"
 		r.Remediation = dockerStartHint()
 		return r
 	}
 	if osType != "linux" {
 		r.Status = CheckWarn
 		r.Detail = osType + " containers"
-		r.Remediation = "Antifailure's network isolation needs Linux containers. Switch Docker to Linux containers."
+		r.Remediation = "Antifailure needs Linux containers to close off the network. Switch Docker to Linux containers."
 		return r
 	}
 	switch runtime.GOOS {
@@ -726,7 +726,7 @@ func checkDockerPlatform(ctx context.Context, _ *Env, p Prober) CheckResult {
 		// container's view of the network is the machine's, not the host's.
 		r.Status = CheckPass
 		r.Detail = "Linux containers inside the Docker virtual machine"
-		r.Remediation = "No action needed. Environments are isolated inside the Docker virtual machine rather than on the host network."
+		r.Remediation = "No action needed. App copies are closed off inside the Docker virtual machine, away from your machine's network."
 	default:
 		r.Status = CheckPass
 		r.Detail = "Linux containers on the host kernel"
@@ -742,11 +742,11 @@ func checkDiskSpace(_ context.Context, env *Env, p Prober) CheckResult {
 	if err != nil {
 		r.Status = CheckSkip
 		r.Detail = "could not be determined"
-		r.Remediation = "Check free space by hand; an environment needs roughly 20 GiB for images, a golden, and a branch."
+		r.Remediation = "Check free space yourself. An app copy needs about 20 GiB for images, a database copy and its own database."
 		return r
 	}
 	r.Detail = fmt.Sprintf("%s free", humanBytes(free))
-	r.Remediation = "Free space, or run 'docker system prune' to reclaim unused images and build cache."
+	r.Remediation = "Free up space, or run 'docker system prune' to remove unused images and build cache."
 	if free < needed {
 		r.Status = CheckWarn
 		return r
@@ -758,7 +758,7 @@ func checkDiskSpace(_ context.Context, env *Env, p Prober) CheckResult {
 func checkStateDirectory(_ context.Context, env *Env, p Prober) CheckResult {
 	r := CheckResult{Name: "State directory"}
 	dir := filepath.Join(env.WorkDir, state.DirName)
-	r.Remediation = fmt.Sprintf("Make sure %s is writable. It holds the journal, which is what makes teardown reliable.", dir)
+	r.Remediation = fmt.Sprintf("Make sure %s is writable. It holds the journal, the record that lets cleanup remove everything.", dir)
 
 	info, err := p.Stat(dir)
 	if err != nil {
@@ -789,7 +789,7 @@ func checkStateDirectory(_ context.Context, env *Env, p Prober) CheckResult {
 		} else {
 			r.Detail = "who can read it could not be determined: " + err.Error()
 		}
-		r.Remediation = fmt.Sprintf("Run %s. It holds the journal and local handles.",
+		r.Remediation = fmt.Sprintf("Run %s. The directory holds the record of what was created.",
 			privatefs.RestrictCommand(dir, true))
 		return r
 	}
@@ -853,7 +853,7 @@ func checkPortRange(_ context.Context, _ *Env, p Prober) CheckResult {
 
 func checkDNS(_ context.Context, _ *Env, p Prober) CheckResult {
 	r := CheckResult{Name: "DNS resolution"}
-	r.Remediation = "Check your resolver configuration. Builds need to reach package registries by name."
+	r.Remediation = "Check your DNS settings. Builds need to reach package registries by name."
 	if _, err := p.LookupHost("registry.npmjs.org"); err != nil {
 		r.Status = CheckFail
 		r.Detail = "registry.npmjs.org did not resolve"
@@ -884,8 +884,8 @@ func checkKernelIsolation(_ context.Context, _ *Env, p Prober) CheckResult {
 	r := CheckResult{Name: "Packet filtering"}
 	if runtime.GOOS != "linux" {
 		r.Status = CheckSkip
-		r.Detail = "handled inside the Docker virtual machine on this platform"
-		r.Remediation = "No action needed. Rules are applied inside the environment's own network namespace."
+		r.Detail = "Docker's virtual machine handles this on your system"
+		r.Remediation = "No action needed. The network rules are applied inside the app copy's own network."
 		return r
 	}
 	if _, err := p.LookPath("nft"); err == nil {
@@ -901,8 +901,8 @@ func checkKernelIsolation(_ context.Context, _ *Env, p Prober) CheckResult {
 		return r
 	}
 	r.Status = CheckWarn
-	r.Detail = "neither nftables nor iptables was found on the path"
-	r.Remediation = "Install nftables. The sidecar applies rules inside the environment's namespace, so the host tools are only needed for the fallback path."
+	r.Detail = "found neither nftables nor iptables on your PATH"
+	r.Remediation = "Install nftables. The gateway applies the rules inside the app copy's network, so your machine's tools are only needed as a backup."
 	return r
 }
 
@@ -922,8 +922,8 @@ func checkProxyEnvironment(_ context.Context, _ *Env, p Prober) CheckResult {
 		return r
 	}
 	r.Status = CheckPass
-	r.Detail = strings.Join(set, ", ") + " are set and will be honoured for builds"
-	r.Remediation = "No action needed. The proxy is used for builds and image pulls. It is never used from inside an environment, whose only egress path is the sidecar."
+	r.Detail = strings.Join(set, ", ") + " are set and builds will use them"
+	r.Remediation = "No action needed. The proxy is used for builds and image downloads. It is never used from inside an app copy. All outside calls from there go through the gateway."
 	return r
 }
 
@@ -953,14 +953,14 @@ func checkModelKey(ctx context.Context, env *Env, _ Prober) CheckResult {
 		// those look identical from here and only one of them is a problem.
 		r.Status = CheckWarn
 		r.Detail = "a configured source could not be read: " + err.Error()
-		r.Remediation = "Run 'af model show' to see which source failed. Until it is fixed, a key stored there cannot be found and runs will use the deterministic planner."
+		r.Remediation = "Run 'af model show' to see which source failed. Until you fix it, a key stored there cannot be found and runs use the built-in planner, with no model."
 		return r
 	}
 
 	if cfg == nil {
 		r.Status = CheckPass
-		r.Detail = "none set, so agents use the deterministic planner"
-		r.Remediation = "No action needed. Running without a model key is supported: workflows still drive a real browser and still produce a verdict. To have agents read pages and decide what a person would do next, store your own key with 'af model set anthropic'."
+		r.Detail = "none set, so agents use the built-in planner, with no model"
+		r.Remediation = "No action needed. You can run without a model key. Tasks still use a real browser and still give a result. To have agents read pages and decide what a person would do next, store your own key with 'af model set anthropic'."
 		return r
 	}
 
@@ -981,9 +981,9 @@ func checkModelKey(ctx context.Context, env *Env, _ Prober) CheckResult {
 		r.Detail = detail + ", not capped"
 		r.Remediation = fmt.Sprintf(
 			"This key goes straight to the provider, so a monthly cap set with "+
-				"'af provider budget' on %s is not in force. Run 'af model show' for how to "+
-				"route through the control plane instead, or keep this key and know there is "+
-				"no ceiling on it.", origin)
+				"'af provider budget' on %s does not apply. Run 'af model show' to see how to "+
+				"go through the control plane, or keep this key and know it has "+
+				"no spending limit.", origin)
 		return r
 	}
 
@@ -1019,34 +1019,34 @@ func checkModelKey(ctx context.Context, env *Env, _ Prober) CheckResult {
 // answers about the machine, which is what this command is.
 func checkPostgresClient(_ context.Context, _ *Env, _ Prober) CheckResult {
 	r := CheckResult{Name: "Postgres client"}
-	r.Remediation = "Install the client tools if this machine copies a production database: " +
+	r.Remediation = "Install the Postgres tools if this machine copies a production database: " +
 		"on macOS 'brew install libpq' or 'brew install postgresql@18', on Debian or Ubuntu " +
 		"'apt-get install postgresql-client-18', on Windows " +
-		"'winget install --id PostgreSQL.PostgreSQL.18 -e'. A project that fills its golden with " +
-		"database.seed instead of copying a source needs neither."
+		"'winget install --id PostgreSQL.PostgreSQL.18 -e'. A project that fills its database copy with " +
+		"database.seed, and copies no database, needs neither."
 
 	path, major, err := pgcopy.ClientTools()
 	if err != nil {
 		r.Status = CheckWarn
-		r.Detail = "pg_dump and pg_restore are not on the path or anywhere this looked, " +
-			"so a source database cannot be copied"
+		r.Detail = "could not find pg_dump and pg_restore on your PATH or anywhere else, " +
+			"so your database cannot be copied"
 		return r
 	}
 	r.Status = CheckPass
 	// The ceiling rather than the version alone. "17.6" is a fact about the
 	// binary; "up to Postgres 17" is the thing that decides whether a refresh
 	// will work, and it is the sentence somebody on 18 needs to read.
-	r.Detail = fmt.Sprintf("pg_dump %d at %s, so it can copy a source up to Postgres %d",
+	r.Detail = fmt.Sprintf("pg_dump %d at %s, so it can copy a database up to Postgres %d",
 		major, path, major)
 	return r
 }
 
 func checkGit(_ context.Context, env *Env, p Prober) CheckResult {
 	r := CheckResult{Name: "Git repository"}
-	r.Remediation = "Run Antifailure from inside a Git repository. The branch name is what an environment is keyed on."
+	r.Remediation = "Run Antifailure from inside a Git repository. Each app copy is named after your branch."
 	if _, err := p.LookPath("git"); err != nil {
 		r.Status = CheckWarn
-		r.Detail = "the git command is not on the path"
+		r.Detail = "the git command is not on your PATH"
 		return r
 	}
 	dir := env.WorkDir
@@ -1063,7 +1063,7 @@ func checkGit(_ context.Context, env *Env, p Prober) CheckResult {
 		dir = parent
 	}
 	r.Status = CheckWarn
-	r.Detail = "no repository was found above the working directory"
+	r.Detail = "found no Git repository in this folder or above it"
 	return r
 }
 
@@ -1072,12 +1072,12 @@ func checkGit(_ context.Context, env *Env, p Prober) CheckResult {
 // found through git, and a machine without it would otherwise learn so at the
 // seed step, after the images are built.
 func checkHostShell(_ context.Context, _ *Env, p Prober) CheckResult {
-	r := CheckResult{Name: "Shell for manifest commands"}
+	r := CheckResult{Name: "Shell for antifailure.yaml commands"}
 	sh, err := p.HostShell()
 	if err != nil {
 		// A warning: a project with no seed command never needs it.
 		r.Status = CheckWarn
-		r.Detail = "no sh was found, so database.seed and persona seed commands cannot run"
+		r.Detail = "found no sh, so database.seed and test user seed commands cannot run"
 		r.Remediation = shellInstallHint(err)
 		return r
 	}
@@ -1103,7 +1103,7 @@ func checkAgentRunner(ctx context.Context, env *Env, _ Prober) CheckResult {
 		switch proof.State {
 		case "launched":
 			r.Status = CheckPass
-			r.Detail = "af test runs workflows with the runner at " + choice.Runner.Dir
+			r.Detail = "af test runs tasks with the runner at " + choice.Runner.Dir
 			r.Remediation = "No action needed."
 		case "failed":
 			r.Status = CheckWarn
@@ -1116,7 +1116,7 @@ func checkAgentRunner(ctx context.Context, env *Env, _ Prober) CheckResult {
 		case "unknown":
 			// Unchanged behavior when we cannot prove anything.
 			r.Status = CheckPass
-			r.Detail = "af test runs workflows with the runner at " + choice.Runner.Dir
+			r.Detail = "af test runs tasks with the runner at " + choice.Runner.Dir
 			r.Remediation = "No action needed."
 		}
 		return r
@@ -1127,7 +1127,7 @@ func checkAgentRunner(ctx context.Context, env *Env, _ Prober) CheckResult {
 		break
 	}
 	if r.Detail == "" {
-		r.Detail = "no runner was found, so af test and af ci cannot drive a workflow"
+		r.Detail = "found no runner, so af test and af ci cannot run a task in the browser"
 	}
 	r.Remediation = runnerInstallRemedy(env.WorkDir)
 	return r
@@ -1144,7 +1144,7 @@ func runnerInstallRemedy(dir string) string {
 			return "Run 'af runner install'; it copies the runner source at " + c + "."
 		}
 	}
-	return "This binary has no runner source beside it, which is the case for a build from source. " +
+	return "This af has no runner source next to it, as happens when you build from source. " +
 		"Run 'af runner install --from <your antifailure checkout>/runner', or pass --runner <that directory> to af test."
 }
 

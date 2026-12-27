@@ -68,7 +68,7 @@ func Sweep(versions []Version, keep int) []Decision {
 		case v.Verified && !haveVerified:
 			haveVerified = true
 			kept++
-			out = append(out, Decision{Version: v, Reason: "it is the newest verified golden, and removing it would leave nothing to branch"})
+			out = append(out, Decision{Version: v, Reason: "it is the newest safe database copy, and removing it would leave nothing to make app copies from"})
 		case !v.Verified:
 			// Keep the verified budget independent of unusable versions.
 			out = append(out, Decision{

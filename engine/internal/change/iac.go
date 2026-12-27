@@ -351,22 +351,22 @@ func stripComment(line string) string {
 func databaseVersionEvidence(major string, m *schema.Manifest) string {
 	said := "an added line sets a database engine version of " + major
 	if m == nil || m.Database == nil || m.Database.Version == 0 {
-		return said + ", and the manifest declares no database version, so the migration rehearsal " +
+		return said + ", and antifailure.yaml lists no database version, so the migration test " +
 			"applies this change's migrations to the engine's default rather than to this one"
 	}
 	declared := strconv.Itoa(m.Database.Version)
 	if declared == major {
-		return said + ", which is the version the manifest declares, so the migration rehearsal " +
+		return said + ", which is the version antifailure.yaml declares, so the migration test " +
 			"applies this change's migrations to it"
 	}
-	return said + " and the manifest declares " + declared +
-		", so the migration rehearsal applies this change's migrations to " + declared +
-		" and not to " + major + ". Whether this is the database the manifest means is not visible from a diff"
+	return said + " and antifailure.yaml declares " + declared +
+		", so the migration test applies this change's migrations to " + declared +
+		" and not to " + major + ". Whether this is the database antifailure.yaml means is not visible from a diff"
 }
 
 func serverParameterEvidence(name string) string {
 	return "an added line names the server parameter " + name +
-		", which governs what a statement does against this database, and the migration rehearsal " +
+		", which governs what a statement does against this database, and the migration test " +
 		"is what runs this change's statements against one"
 }
 
@@ -378,6 +378,6 @@ func capacityEvidence(key string) string {
 
 func networkEvidence(subject string) string {
 	return "an added line declares the network rule " + subject +
-		", which decides what this application may reach and what may reach it, and the egress check " +
+		", which decides what this application may reach and what may reach it, and the check of outside calls " +
 		"is where an outbound request meets the policy and gets a decision"
 }

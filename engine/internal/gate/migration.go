@@ -76,10 +76,10 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 		} else if r.Failed {
 			out = append(out, report.Finding{
 				Rule: RuleMigrationFailed, Level: p.MigrationFailed,
-				Title:  "The migrations did not apply to a branch with production's shape in it.",
+				Title:  "The migrations failed on a test copy that is shaped like production.",
 				Detail: r.Error,
-				Fix: "A migration that fails on a branch of the golden is one that would have " +
-					"failed in production. The rehearsal names the statement.",
+				Fix: "A migration that fails on a database made from the database copy would have " +
+					"failed in production too. The migration test names the statement.",
 			})
 		}
 
@@ -245,7 +245,7 @@ func rollingFindings(full insights.Full, p report.Policy) ([]report.Finding, []s
 		detail := make([]string, 0, len(broken)+1)
 		for i, b := range broken {
 			if i == rollingShown {
-				detail = append(detail, plural(len(broken)-i, "more workflow fails", "more workflows fail")+" too.")
+				detail = append(detail, plural(len(broken)-i, "more task fails", "more tasks fail")+" too.")
 				break
 			}
 			detail = append(detail, strings.TrimSuffix(b, ".")+".")
@@ -285,11 +285,11 @@ func rollingFindings(full insights.Full, p report.Policy) ([]report.Finding, []s
 		alone, both, rest := r.Unanswered()
 		switch {
 		case len(alone) > 0:
-			return gap("on the migrated database these workflows failed: " + strings.Join(alone, ", ") +
+			return gap("on the migrated database these tasks failed: " + strings.Join(alone, ", ") +
 				". Nobody could see whether they pass without the migrations. " +
 				strings.Join(r.Missing, " ")), nil
 		case r.Verdict == insights.RollingUnverified:
-			return gap("no workflow says anything about the migrations, because the previous " +
+			return gap("no task says anything about the migrations, because the previous " +
 				"release does not pass these without them either: " + strings.Join(both, ", ")), nil
 		case len(both)+len(rest) > 0:
 			return nil, []string{RollingPartly + strings.Join(append(both, rest...), ", ")}

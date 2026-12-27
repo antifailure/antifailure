@@ -542,7 +542,7 @@ func (inv Inventory) counted() (routes []Route, notes []string) {
 		if others[name] == 1 {
 			verb = "is"
 		}
-		notes = append(notes, fmt.Sprintf("The %s of %s %s not counted, because the workflows open %s",
+		notes = append(notes, fmt.Sprintf("The %s of %s %s not counted, because the tasks open %s",
 			countOf(others[name], "route"), name, verb, inv.Opened))
 	}
 	return routes, notes

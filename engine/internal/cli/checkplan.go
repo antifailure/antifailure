@@ -23,11 +23,12 @@ type checkPlan struct {
 	// the access probes, the invariants, the interface and the security families.
 	// They go together. A change that can reach the application can break any of
 	// them, and which one is not something a list of paths can say.
-	App       bool
-	Masking   bool
-	Migration bool
-	Load      bool
-	Faults    bool
+	App           bool
+	Masking       bool
+	Migration     bool
+	Load          bool
+	AutomaticLoad bool
+	Faults        bool
 	// NewDatabase asks for a new branch of the masked copy, because the change can
 	// be to how that copy is made. A copy whose database is proven to be made the
 	// way the project says now keeps it.
@@ -50,7 +51,7 @@ func (p checkPlan) copyNeeded() bool {
 // everything is the plan of af ci.
 func everything(m *schema.Manifest, withLoad bool) checkPlan {
 	return checkPlan{App: true, Masking: true, Migration: true, Faults: true, NewDatabase: true,
-		Load: shouldRunLoad(m, withLoad)}
+		AutomaticLoad: !withLoad && m.AutomaticLoad(), Load: shouldRunLoad(m, withLoad)}
 }
 
 // planOnly is the quick path of af test: the workflows and checks somebody
@@ -75,7 +76,7 @@ func planOnly(m *schema.Manifest, only []string) (checkPlan, error) {
 		case !known[name]:
 			// Refused before a copy is started, which takes minutes.
 			return p, &usageError{err: fmt.Errorf(
-				"af test: antifailure.yaml has no workflow or check named %q", name)}
+				"af test: antifailure.yaml has no task or check named %q", name)}
 		}
 	}
 	return p, nil
@@ -124,19 +125,20 @@ func planForChange(m *schema.Manifest, root fs.FS, profile *change.Profile) chec
 			cfg.Enabled, "af test reads that only with a migration")
 	}
 	if migrates {
-		skip("the migration rehearsal", !rehearses, "insights turns it off in antifailure.yaml")
+		skip("the migration test", !rehearses, "insights turns it off in antifailure.yaml")
 	} else {
-		skip("the migration rehearsal", rehearses, "this change has no migration")
+		skip("the migration test", rehearses, "this change has no migration")
 	}
 
 	p.Masking = calls(change.CheckMasking)
 	if !p.Masking {
-		skip("the masking scan", report.Configure(m.Policy).Masking != report.LevelIgnore,
+		skip("the personal data scan", report.Configure(m.Policy).Masking != report.LevelIgnore,
 			"this change does not touch the masking rules")
 	}
 	p.NewDatabase = all || touched[change.SurfaceMasking]
 
-	p.Load = shouldRunLoad(m, false) && calls(change.CheckLoad)
+	p.AutomaticLoad = m.AutomaticLoad()
+	p.Load = p.AutomaticLoad || (shouldRunLoad(m, false) && calls(change.CheckLoad))
 	if !p.Load {
 		skip("load", shouldRunLoad(m, false), "this change does not touch code or the database")
 	}
@@ -144,7 +146,7 @@ func planForChange(m *schema.Manifest, root fs.FS, profile *change.Profile) chec
 	declared := m.Chaos != nil && m.Chaos.Enabled
 	p.Faults = declared && (all || reachesServices(touched))
 	if !p.Faults {
-		skip("the declared faults", declared, "this change touches no service")
+		skip("the faults you listed", declared, "this change touches no service")
 	}
 	return p
 }

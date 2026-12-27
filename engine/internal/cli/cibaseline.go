@@ -106,7 +106,7 @@ func startBaseline(
 			// is torn down. As an error it becomes the collector's note that the
 			// base could not be measured.
 			if v := recover(); v != nil {
-				b.twin, b.err = nil, fmt.Errorf("the base twin panicked: %v", v)
+				b.twin, b.err = nil, fmt.Errorf("the app copy of the old version crashed: %v", v)
 			}
 		}()
 		_ = record(func() error {

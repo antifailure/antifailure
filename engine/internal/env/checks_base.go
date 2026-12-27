@@ -14,11 +14,11 @@ import (
 // baseNotFoundReason is what a pull request's checks that declare env are told
 // when the base branch is not in the checkout. Without the base there is no
 // manifest to compare the env names with, so those checks are not run on a guess.
-const baseNotFoundReason = "the base branch could not be found in this checkout, so the check env names could not be compared with the base manifest; fetch the base branch (for example fetch-depth: 0)"
+const baseNotFoundReason = "the base branch could not be found in this checkout, so the check env names could not be compared with the base branch's antifailure.yaml; fetch the base branch (for example fetch-depth: 0)"
 
 // baseUnreadableReason is the same refusal for a base manifest that does not
 // parse. It is a different failure, so it has its own words.
-const baseUnreadableReason = "the base manifest could not be read, so the check env names could not be compared with it; fix the base branch's antifailure.yaml first"
+const baseUnreadableReason = "the base branch's antifailure.yaml could not be read, so the check env names could not be compared with it; fix the base branch's antifailure.yaml first"
 
 // baseSecretNames returns the environment variable names the base branch's
 // manifest treats as secrets, and a reason when they cannot be established.

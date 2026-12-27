@@ -60,7 +60,7 @@ func (r Run) Markdown() string {
 		fmt.Fprintf(&b, " in %s", prose(r.Duration))
 	}
 	if r.Golden != "" {
-		fmt.Fprintf(&b, ", from golden %s", codeSpan(r.Golden))
+		fmt.Fprintf(&b, ", from database copy %s", codeSpan(r.Golden))
 	}
 	fmt.Fprintf(&b, ". <a href=\"%s\">Docs</a></sub>\n", docs)
 	return b.String()
@@ -75,7 +75,7 @@ var watchLink = regexp.MustCompile(`^https?://[A-Za-z0-9.-]+(?::[0-9]+)?/[A-Za-z
 func (r Run) problemSection() string {
 	var b strings.Builder
 	for _, w := range r.workflowsWith(VerdictFail) {
-		fmt.Fprintf(&b, "**Workflow %s failed.**%s", codeSpan(w.Name), r.sinceCheck(historyWorkflow, w.Name))
+		fmt.Fprintf(&b, "**Task %s failed.**%s", codeSpan(w.Name), r.sinceCheck(historyWorkflow, w.Name))
 		if w.Detail != "" {
 			b.WriteString(" " + prose(w.Detail))
 		}
@@ -130,7 +130,7 @@ func (r Run) gapSection(answer readiness) string {
 		// Fenced past any fence of its own, as a check's output is.
 		body := tail(r.Stopped, 3000)
 		fence := strings.Repeat("`", max(3, longestBacktickRun(body)+1))
-		fmt.Fprintf(&b, "**The environment did not start.**\n\n%s\n%s\n%s\n\n", fence, body, fence)
+		fmt.Fprintf(&b, "**The app copy did not start.**\n\n%s\n%s\n%s\n\n", fence, body, fence)
 	}
 	var lines, findings strings.Builder
 	for _, g := range r.openGaps() {
@@ -188,7 +188,7 @@ func (r Run) restSection(docs string) string {
 	b.WriteString(r.migrationSection())
 	b.WriteString(r.chaosSection())
 	b.WriteString(r.environmentSection())
-	b.WriteString(r.loadSection())
+	b.WriteString(r.LoadSection())
 	b.WriteString(r.Exploration.markdown())
 	if r.Coverage != nil {
 		if section := strings.TrimSpace(r.Coverage.Markdown(15)); section != "" {
@@ -201,7 +201,7 @@ func (r Run) restSection(docs string) string {
 	// decision somebody made on purpose, and it reads as an apology for a bug.
 	if r.Verdict() == VerdictBlocked && r.Skipped == "" {
 		fmt.Fprintf(&b,
-			"Blocked means the environment or the runner could not carry a workflow through. "+
+			"Blocked means the app copy or the runner could not finish a task. "+
 				"It is not counted against this change. [What blocked means](%s/concepts/verdicts)\n\n",
 			docs)
 	}
@@ -218,7 +218,7 @@ func (r Run) restSection(docs string) string {
 func (r Run) warningSection(docs string) string {
 	var b strings.Builder
 	for _, w := range r.workflowsWith(VerdictFlaky) {
-		fmt.Fprintf(&b, "Workflow %s passed only sometimes.", codeSpan(w.Name))
+		fmt.Fprintf(&b, "Task %s passed only sometimes.", codeSpan(w.Name))
 		if w.Detail != "" {
 			b.WriteString(" " + prose(w.Detail))
 		}
@@ -231,12 +231,12 @@ func (r Run) warningSection(docs string) string {
 	switch {
 	case len(warned) == 0:
 	case !slices.ContainsFunc(warned, func(f Finding) bool { return !f.Setup }):
-		fmt.Fprintf(&b, "This is about the setup, and says nothing about this change. [What the verdicts mean](%s/concepts/verdicts)\n\n", docs)
+		fmt.Fprintf(&b, "This is about the setup, and says nothing about this change. [What the results mean](%s/concepts/verdicts)\n\n", docs)
 	default:
 		fmt.Fprintf(&b,
 			"A warning is a real finding about this change that does not fail the check. "+
 				"The `policy` block in antifailure.yaml sets which findings fail it. "+
-				"[What the verdicts mean](%s/concepts/verdicts)\n\n",
+				"[What the results mean](%s/concepts/verdicts)\n\n",
 			docs)
 	}
 	if b.Len() == 0 {
@@ -311,7 +311,7 @@ func (r Run) workflowSection() string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("| Workflow | Result | Detail |\n| --- | --- | --- |\n")
+	b.WriteString("| Task | Result | Detail |\n| --- | --- | --- |\n")
 	sorted := append([]Workflow(nil), r.Workflows...)
 	sort.SliceStable(sorted, func(i, j int) bool {
 		return rank(sorted[i].Verdict) < rank(sorted[j].Verdict)
@@ -376,10 +376,10 @@ func violated(i Invariant, since string) string {
 	if i.TimedOut {
 		// Says how long it was asked for and how often, so a reader can tell a
 		// check that was given a fair chance from one read once and found wrong.
-		fmt.Fprintf(&b, "**Invariant %s does not hold after %s (%d checks).**",
+		fmt.Fprintf(&b, "**Data rule %s does not hold after %s (%d checks).**",
 			codeSpan(i.Name), FormatWait(i.Waited), i.Attempts)
 	} else {
-		fmt.Fprintf(&b, "**Invariant %s does not hold.**", codeSpan(i.Name))
+		fmt.Fprintf(&b, "**Data rule %s does not hold.**", codeSpan(i.Name))
 	}
 	b.WriteString(since)
 	if i.Description != "" {
@@ -415,10 +415,10 @@ func (r Run) invariantSection() string {
 		return ""
 	}
 	var b strings.Builder
-	held := plural(r.invariantsHeld(), "invariant", "invariants")
+	held := plural(r.invariantsHeld(), "data rule", "data rules")
 	switch {
 	case r.invariantsHeld() == len(r.Invariants):
-		fmt.Fprintf(&b, "Invariants: %s held.\n\n", held)
+		fmt.Fprintf(&b, "Data rules: %s held.\n\n", held)
 	case r.invariantsHeld() > 0:
 		fmt.Fprintf(&b, "%s of %d held.\n\n", held, len(r.Invariants))
 	}
@@ -494,7 +494,7 @@ func (r Run) migrationSection() string {
 		return b.String()
 	}
 
-	fmt.Fprintf(&b, "**%s rehearsed against production's row counts, %s in total**\n\n",
+	fmt.Fprintf(&b, "**%s tried on a copy with production's row counts, %s in total**\n\n",
 		plural(m.Pending, "migration", "migrations"), duration(m.TotalMS))
 	if m.Tool != "" {
 		fmt.Fprintf(&b, "Tool: %s\n\n", codeSpan(m.Tool))
@@ -528,7 +528,7 @@ func (r Run) migrationSection() string {
 func (r Run) environmentSection() string {
 	var b strings.Builder
 	if r.URL != "" {
-		fmt.Fprintf(&b, "Environment %s is at %s\n\n", codeSpan(r.Environment), codeSpan(r.URL))
+		fmt.Fprintf(&b, "App copy %s is at %s\n\n", codeSpan(r.Environment), codeSpan(r.URL))
 	}
 	if v := r.Verification; v != nil {
 		switch {
@@ -536,10 +536,10 @@ func (r Run) environmentSection() string {
 			// Said above the fold, with the rest that could not be checked.
 		case v.Clean:
 			fmt.Fprintf(&b,
-				"Masking verified: %d columns read back, %d rows sampled, nothing that still parses as real.\n\n",
+				"The app copy's database passed the scan: %d columns read back, %d rows sampled, nothing that still looks like real data.\n\n",
 				v.Columns, v.RowsSampled)
 		default:
-			fmt.Fprintf(&b, "**Masking did not verify.** %s\n\n", AsText(strings.Join(v.Findings, " ")))
+			fmt.Fprintf(&b, "**The app copy's database did not pass the scan.** %s\n\n", AsText(strings.Join(v.Findings, " ")))
 		}
 	}
 	b.WriteString(r.Insights.markdown())
@@ -547,17 +547,17 @@ func (r Run) environmentSection() string {
 	if c := r.Cleanup; c != nil {
 		switch {
 		case c.Error != "":
-			fmt.Fprintf(&b, "**Teardown failed after removing %d resources.** %s\n\n",
+			fmt.Fprintf(&b, "**Cleanup failed after removing %d resources.** %s\n\n",
 				c.Removed, prose(c.Error))
 		case len(c.Pending) > 0:
-			fmt.Fprintf(&b, "**Teardown removed %d resources and left %s behind:**\n\n",
+			fmt.Fprintf(&b, "**Cleanup removed %d resources and left %s behind:**\n\n",
 				c.Removed, plural(len(c.Pending), "resource", "resources"))
 			for _, p := range c.Pending {
 				fmt.Fprintf(&b, "- %s\n", prose(p))
 			}
-			b.WriteString("\nThe journal remembers them. Run `af down` against this environment to finish the job.\n\n")
+			b.WriteString("\nAntifailure has a record of them. Run `af down` against this app copy to finish the job.\n\n")
 		default:
-			fmt.Fprintf(&b, "Torn down: %d resources removed, nothing left behind.\n\n", c.Removed)
+			fmt.Fprintf(&b, "Cleaned up: %d resources removed, nothing left behind.\n\n", c.Removed)
 		}
 	}
 	return b.String()
@@ -654,7 +654,7 @@ func (e *Egress) markdown() string {
 	if len(e.BrowserLive) > 0 {
 		fmt.Fprintf(&b,
 			"A page in the test browser tried to send a live credential to %s, and was refused. The application "+
-				"hands it to its front end. Give this environment a test one.\n",
+				"hands it to its front end. Give this app copy a test one.\n",
 			AsText(strings.Join(e.BrowserLive, ", ")))
 	}
 	if len(e.BrowserUnknown) > 0 {
@@ -677,38 +677,107 @@ func (e *Egress) markdown() string {
 	b.WriteString(browserRules(e.BrowserSurprises))
 	if len(e.Surprises) > 0 {
 		fmt.Fprintf(&b,
-			"Refused hosts nothing in the manifest mentions: %s. If this change means to reach one, add a rule.\n",
+			"Refused hosts that antifailure.yaml does not mention: %s. If this change means to reach one, add a rule.\n",
 			AsText(strings.Join(e.Surprises, ", ")))
 	}
 	return b.String() + "\n"
 }
 
-func (r Run) loadSection() string {
+func loadTime(ms float64) string {
+	if ms > 0 && ms < 1 {
+		return fmt.Sprintf("%.3f", ms)
+	}
+	return fmt.Sprintf("%.0f", ms)
+}
+
+// LoadSection is shared by the pull request and the local test output.
+func (r Run) LoadSection() string {
 	l := r.Load
 	if l == nil {
 		return ""
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Load: %d requests at %.0f a second, p95 %.0fms, %.1f%% failed.\n",
-		l.Sent, l.Rate, l.P95Ms, l.ErrorRate*100)
+	if l.Clients == 2 {
+		fmt.Fprintf(&b, "Load: %d requests in all.\n", max(l.TotalSent, l.Sent))
+	} else {
+		fmt.Fprintf(&b, "Load: %d requests at %.0f a second, p95 %sms, %.1f%% failed.\n",
+			l.Sent, l.Rate, loadTime(l.P95Ms), l.ErrorRate*100)
+	}
 	if l.DuringAgents {
 		b.WriteString("Measured while the agents ran.\n")
 	}
 	if l.Source != "" {
 		fmt.Fprintf(&b, "Traffic source: %s.\n", cell(l.Source))
 	}
-	if len(l.Regressed) > 0 {
-		fmt.Fprintf(&b, "Slower than production: %s\n", AsText(strings.Join(l.Regressed, ", ")))
+	if l.Clients == 2 {
+		b.WriteString("Sent two requests at the same time.\n")
+	} else if l.Clients > 0 {
+		fmt.Fprintf(&b, "Up to %d requests at the same time.\n", l.Clients)
 	}
+	for _, breach := range l.Regressed {
+		if strings.HasPrefix(breach, "error rate") {
+			b.WriteString("Too many requests failed.\n")
+			break
+		}
+	}
+	if l.LeftOut > 0 {
+		fmt.Fprintf(&b, "Pages left out: %d.\n", l.LeftOut)
+	}
+
 	if len(l.Refused) > 0 {
 		// The verb travels with the noun, because the singular case rendered
 		// "1 route were not sent".
-		fmt.Fprintf(&b, "%s not sent, because nothing in the manifest named them safe: %s\n",
+		fmt.Fprintf(&b, "%s not sent, because antifailure.yaml did not name them safe: %s\n",
 			plural(len(l.Refused), "route was", "routes were"), AsText(strings.Join(l.Refused, ", ")))
 	}
 	b.WriteString("\n")
 	for _, route := range l.Routes {
-		fmt.Fprintf(&b, "- %s: %d requests, %d errors.\n", cell(route.Route), route.Sent, route.Errors)
+		if l.Clients == 2 {
+			fmt.Fprintf(&b, "- %s: %d measured requests on the change, %d errors.", cell(route.Route), route.Sent, route.Errors)
+		} else {
+			fmt.Fprintf(&b, "- %s: %d requests, %d errors.", cell(route.Route), route.Sent, route.Errors)
+		}
+		switch {
+		case route.NotMeasured != "":
+			fmt.Fprintf(&b, " Page not measured, %s.", cell(route.NotMeasured))
+		case !route.Production && route.MiddleMs > 0:
+			if route.BeforeMs > 0 {
+				fmt.Fprintf(&b, " The middle %sms before, %sms after. The slowest %sms before, %sms after.", loadTime(route.BeforeMs), loadTime(route.MiddleMs), loadTime(route.BeforeSlowestMs), loadTime(route.SlowestMs))
+				if route.Slower {
+					fmt.Fprintf(&b, " Paired p95 %sms before, %sms after. Slower.", loadTime(route.PairedBeforeP95Ms), loadTime(route.PairedAfterP95Ms))
+				}
+			} else {
+				fmt.Fprintf(&b, " The middle %sms, slowest %sms, not compared.", loadTime(route.MiddleMs), loadTime(route.SlowestMs))
+			}
+		case route.P95Ms <= 0:
+			if route.Errors > 0 {
+				b.WriteString(" No time available, not compared.")
+			}
+		case route.BeforeMs <= 0:
+			fmt.Fprintf(&b, " %sms, not compared.", loadTime(route.P95Ms))
+		default:
+			before := "before"
+			if route.Production {
+				before = "in production"
+			}
+			fmt.Fprintf(&b, " %sms %s, %sms after.", loadTime(route.BeforeMs), before, loadTime(route.P95Ms))
+			if route.Slower {
+				b.WriteString(" Slower.")
+			}
+		}
+		if route.Unjudged {
+			b.WriteString(" Too few clean readings to say if it got slower.")
+		}
+		if route.Stopped != "" {
+			fmt.Fprintf(&b, " Stopped because %s.", cell(route.Stopped))
+		}
+		if route.FailedPairs > 0 {
+			fmt.Fprintf(&b, " Timing excludes %s with failed requests.", plural(route.FailedPairs, "pair", "pairs"))
+		}
+		if route.BeforeSent > 0 {
+			fmt.Fprintf(&b, " Before the change, %d of %d measured requests failed.", route.BeforeErrors, route.BeforeSent)
+		}
+		b.WriteByte('\n')
 	}
 	if len(l.Routes) > 0 {
 		b.WriteString("\n")
@@ -724,7 +793,7 @@ func (e *Exploration) markdown() string {
 	}
 	var b strings.Builder
 	b.WriteString("**Exploration observations**\n\n")
-	b.WriteString("These are observations, not workflow assertions.\n\n")
+	b.WriteString("These are things the exploration saw. They are not task checks.\n\n")
 	if e.Incomplete() {
 		b.WriteString("Configured exploration is incomplete. This is not a clean exploration.\n\n")
 	}

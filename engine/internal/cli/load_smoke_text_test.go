@@ -29,7 +29,7 @@ func TestPrintLoadSourceNotes_DefaultSourceSaysWhatWasExercised(t *testing.T) {
 	})
 	require.Contains(t, buf.String(),
 		"  No safe_routes, load source or traffic profile is configured, so this only exercised GET /. "+
-			"Add safe_routes to the manifest to cover more.\n")
+			"Add safe_routes to antifailure.yaml to cover more.\n")
 }
 
 func TestPrintLoadSourceNotes_AShapedSourceSaysNothingOfTheKind(t *testing.T) {

@@ -571,7 +571,7 @@ func (r *Result) judge(opts Options, beforeErr, afterErr error, warmCommits int)
 			Rule:   RuleControlUnreadable,
 			Title:  "The control file could not be read " + which,
 			Detail: said(err, opts.Redact),
-			Fix:    "Check that pg_controldata is present in the database image and that the data directory is the one the manifest names.",
+			Fix:    "Check that pg_controldata is present in the database image and that the data directory is the one antifailure.yaml names.",
 		})
 	}
 
@@ -728,7 +728,7 @@ func (r *Result) judge(opts Options, beforeErr, afterErr error, warmCommits int)
 			Title: "The reconciliation does not add up",
 			Detail: fmt.Sprintf("%d acknowledged, %d in flight and %d rows present cannot be reconciled, so nothing is concluded from them",
 				rec.Acknowledged, rec.Unresolved, rec.Present),
-			Fix: "Report this: the engine's own bookkeeping disagrees with itself, and a verdict drawn from it would be meaningless.",
+			Fix: "Report this: the engine's own records disagree with each other, so a result based on them would mean nothing.",
 		})
 	}
 

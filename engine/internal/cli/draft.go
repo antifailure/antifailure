@@ -105,7 +105,7 @@ func draftManifest(ctx context.Context, e *Env, root string) (*draft, error) {
 			}
 			dropped[name] = true
 			d.Dropped = append(d.Dropped, fmt.Sprintf(
-				"the service %s was left out of the drafted manifest, because %s "+
+				"the service %s was left out of the drafted antifailure.yaml, because %s "+
 					"Answer it in antifailure.yaml with af init.",
 				name, strings.ToLower(q.Prompt[:1])+q.Prompt[1:]))
 		}

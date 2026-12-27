@@ -247,8 +247,8 @@ func Decide(policy schema.ForkPolicy, pr *PullRequest) Decision {
 		return Decision{}
 	case schema.ForkNever:
 		return Decision{Refused: true, Reason: fmt.Sprintf(
-			"This pull request is from %s, and the manifest sets `github.fork_policy: never`, "+
-				"so no environment is created for a fork. "+
+			"This pull request is from %s, and antifailure.yaml sets `github.fork_policy: never`, "+
+				"so no app copy is started for a fork. "+
 				"Change the policy to `label` if a maintainer should be able to approve one.",
 			forkName(pr))}
 	default:
@@ -266,7 +266,7 @@ func Decide(policy schema.ForkPolicy, pr *PullRequest) Decision {
 				forkName(pr), ApprovalLabel)}
 		}
 		return Decision{Refused: true, Reason: fmt.Sprintf(
-			"This pull request is from %s. A fork's code would run against an environment holding "+
+			"This pull request is from %s. A fork's code would run against an app copy holding "+
 				"a masked copy of your data, with whatever this runner can reach, so nothing runs "+
 				"until a maintainer adds the `%s` label to pull request #%d and the check runs again.",
 			forkName(pr), ApprovalLabel, pr.Number)}

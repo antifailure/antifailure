@@ -109,7 +109,7 @@ func TestEnvPruneOrphaned_ListsOnlyEnvironmentsWithNothingAttached(t *testing.T)
 	require.NotContains(t, text, "hostnet-5d5d5d", "an environment with a running container was listed")
 	require.NotContains(t, text, "reupped-7e7e7e",
 		"old networks with a container created a minute ago were listed: age has to come from the newest resource")
-	require.Contains(t, text, "Orphaned on this machine for longer than 1h")
+	require.Contains(t, text, "Left behind on this machine for longer than 1h")
 	require.Contains(t, text, "af env prune --orphaned --older-than 1h --yes")
 }
 
@@ -166,11 +166,11 @@ func TestLeftoverVerdict_NamesOrphanedNetworks(t *testing.T) {
 	envs, _ := incidentMachine().environments(context.Background())
 	status, detail := leftoverVerdict(envs, pruneNow)
 	require.Equal(t, CheckWarn, status)
-	require.Contains(t, detail, "2 environments hold networks with nothing attached",
+	require.Contains(t, detail, "2 app copies hold a network with nothing attached",
 		"doctor reported the machine without saying that it was holding address ranges for nothing")
 	require.Contains(t, detail, "af env prune --orphaned")
 
 	status, detail = leftoverVerdict(envs[:1], pruneNow)
 	require.Equal(t, CheckWarn, status)
-	require.Contains(t, detail, "1 environment holds networks with nothing attached")
+	require.Contains(t, detail, "1 app copy holds a network with nothing attached")
 }

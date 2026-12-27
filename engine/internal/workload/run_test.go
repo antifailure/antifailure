@@ -447,7 +447,7 @@ func TestTeardownThatLeavesResourcesBehindSaysSo(t *testing.T) {
 
 	res := execute(t, context.Background(), r, workload.Request{Kind: "observed_load"},
 		func(o *workload.Options) { o.Teardown = true })
-	require.Contains(t, res.Detail, "resources still pending")
+	require.Contains(t, res.Detail, "resources are still left")
 }
 
 func TestTeardownFailureIsReportedRatherThanSwallowed(t *testing.T) {
@@ -456,7 +456,7 @@ func TestTeardownFailureIsReportedRatherThanSwallowed(t *testing.T) {
 
 	res := execute(t, context.Background(), r, workload.Request{Kind: "observed_load"},
 		func(o *workload.Options) { o.Teardown = true })
-	require.Contains(t, res.Detail, "could not be torn down")
+	require.Contains(t, res.Detail, "could not be removed")
 	require.Contains(t, res.Detail, "docker daemon")
 }
 
@@ -681,7 +681,7 @@ func TestAnInvariantThatCouldNotRunIsUnverifiedRatherThanHeld(t *testing.T) {
 	}
 	res := execute(t, context.Background(), r, workload.Request{Kind: "browser_workflow"}, nil)
 	require.Equal(t, workload.VerdictUnverified, res.Thresholds[0].Value)
-	require.Contains(t, res.Thresholds[0].Detail, "could not be evaluated")
+	require.Contains(t, res.Thresholds[0].Detail, "could not be checked")
 	require.Equal(t, workload.VerdictUnverified, res.Verdict, "the run did not look, so it did not pass")
 }
 
