@@ -261,7 +261,7 @@ func (o *Orchestrator) BringUpToDate(ctx context.Context) (*UpToDate, error) {
 	// Read before the build reads it, so an edit in between counts as one made later.
 	code, _ := change.Fingerprint(ctx, o.opts.Root)
 	touched := BeforeCopyChanges(o.opts.Clock.Now())
-	up, err := o.up(ctx, true)
+	up, err := o.up(ctx, true, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -49,6 +49,8 @@ type fakeCopy struct {
 	calls []string
 
 	changeErr, statusErr, upErr, testErr, checksErr error
+	// refused is an upErr from before anything was made.
+	refused bool
 	// during is called when the workflows run, for a test that interrupts them.
 	during func()
 	// stopping is called while the copy is removed.
@@ -188,7 +190,7 @@ func (f *fakeCopy) Status(context.Context) (*env.Result, error) {
 func (f *fakeCopy) Up(ctx context.Context) (*env.Result, error) {
 	f.did("up")
 	if f.upErr != nil {
-		return nil, f.upErr
+		return &env.Result{Made: !f.refused}, f.upErr
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -652,6 +654,44 @@ func TestAfCI_RemovesItsCopyWhateverHappened(t *testing.T) {
 			require.NotZero(t, f.ephemeral)
 			require.NotNil(t, out.Run.Cleanup)
 			require.False(t, out.Up)
+		})
+	}
+}
+
+// Another check of the same branch has the environment, so there is one under this
+// name and this run did not make it.
+func TestAfCI_RemovesNothingWhenItsStartWasRefused(t *testing.T) {
+	for name, err := range map[string]error{
+		"by the database": aferrors.Coded(aferrors.AFDB051, "checkout", "another"),
+		"by the lock":     aferrors.Coded(aferrors.AFRUN003, "pid", "1"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeCopy("app/main.go")
+			f.upErr, f.refused = err, true
+			out, _ := afCI(t, context.Background(), f)
+			require.False(t, f.didIt("down"))
+			require.False(t, out.Up)
+			require.Nil(t, out.Run.Cleanup)
+			require.NotEmpty(t, out.Run.Stopped)
+		})
+	}
+}
+
+// A caller that asks what is left running must hear of a copy that was up before.
+func TestAfTest_ARefusedStartLeavesTheCopyThatWasUp(t *testing.T) {
+	for name, up := range map[string]bool{"one was up": true, "none was up": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeCopy("app/main.go")
+			f.up, f.refused = up, true
+			f.upErr = aferrors.Coded(aferrors.AFRUN003, "pid", "1")
+			var printed bytes.Buffer
+			e := checkEnv(t, &printed)
+			out, err := testCopy(context.Background(), e, f, f.m, e.WorkDir, CheckOptions{})
+			require.NoError(t, err)
+			require.ErrorIs(t, out.UpErr, f.upErr)
+			require.Equal(t, up, out.Up)
+			require.Equal(t, up, reportFor(out).Environment == "shop-1")
+			require.False(t, f.didIt("down"))
 		})
 	}
 }

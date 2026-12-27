@@ -64,14 +64,15 @@ type Options struct {
 	// because "it did not finish in time" is a finding and losing it would be
 	// the same silence the hosted teardown used to produce.
 	Timeout time.Duration
-	// BringUp brings the environment up before the work, when it is set. A run
-	// that started on a machine of its own has none to find.
-	BringUp func(context.Context) error
+	// BringUp makes sure there is an environment before the work, when it is set.
+	// mine says that this run made it, also when it failed half way, and then it is
+	// removed when the work ends. left names a part that was there before and stays.
+	BringUp func(context.Context) (mine bool, left string, err error)
+	left    string
 	// Teardown removes the environment when the work ends, however it ends.
 	//
 	// Off by default. A hosted run against a long lived environment must not
-	// take it down, and a run that brought one up for itself must. The caller
-	// knows which it is and this package does not.
+	// take it down. A run that brought one up for itself does, see BringUp.
 	Teardown bool
 	// TeardownGrace bounds the teardown. It runs on a context detached from
 	// the caller's, so a cancelled run still cleans up, and this is what stops
@@ -144,8 +145,13 @@ func Execute(ctx context.Context, opts Options) (*Result, error) {
 	}
 
 	if opts.BringUp != nil {
-		if err := opts.BringUp(work); err != nil {
+		mine, left, err := opts.BringUp(work)
+		opts.Teardown, opts.left = opts.Teardown || mine, left
+		if err != nil {
 			settle(res, opts, err, "", "")
+			if res.State == StateFailed {
+				res.Detail = "the run could not get an environment: " + res.Detail
+			}
 			tearDown(ctx, opts, res)
 			return res, nil
 		}
@@ -220,6 +226,10 @@ func finish(res *Result, opts Options, state State, verdict, code, detail string
 // that marks a row and never reaches the runtime.
 func tearDown(ctx context.Context, opts Options, res *Result) {
 	if !opts.Teardown {
+		if opts.left != "" {
+			res.Detail = appendDetail(res.Detail, opts.left+
+				" was there before this run, so the run removed nothing")
+		}
 		return
 	}
 	grace := opts.TeardownGrace

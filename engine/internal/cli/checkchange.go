@@ -695,6 +695,12 @@ func runPhases(
 			// can read it.
 			run.Workflows = nil
 			run.Stopped = redact.Log(clean(upErr.Error()))
+			if up == nil || !up.Made {
+				// Refused, or stopped before it made anything. What is there under this
+				// name was there before, and stays.
+				tornDown = true
+				out.Up = wasUp
+			}
 			out.UpErr = upErr
 			if note := o.MaskedByDefaultNote(ctx); note != "" {
 				run.Notes = append(run.Notes, note)

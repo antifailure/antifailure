@@ -4950,6 +4950,37 @@ nothing at all was verified, and 0 when some workflows passed and others were
 a non-zero code and its own error, ` + "`" + `AF-WLD-013` + "`" + `, separate from the one a real failure
 gets.
 
+## The environment it runs against
+
+A run uses the environment of its branch when there is one, and leaves it up.
+When there is none, the run starts one and removes it at the end. This is what
+happens after **Run agents** or **Run load** in the console when the job gets a
+new machine. A run from a timer follows the same rule.
+
+- When an environment is there and not ready, the run stops and says what is not
+  ready. It may still be starting. The run does not start it again and
+  does not remove it. Once a service of the environment is running, the run first
+  waits up to 30 seconds for the service that it opens. On one machine it also
+  waits for an answer at the ` + "`" + `health_path` + "`" + ` of that service. If no service is
+  running yet, the run stops at once and says so.
+- When a run is killed, the environment that it started stays up. The next run
+  uses it and leaves it up. It stays until somebody runs ` + "`" + `af down` + "`" + `, or until its
+  lifetime is over and ` + "`" + `af env reap` + "`" + ` removes it.
+- When only the database is left, as with a hosted database whose services ran
+  on a machine that is gone, the run starts the rest and leaves everything up.
+  The result names that database.
+- When the environment does not start, the result says why, and what did start
+  is removed. A start that is refused removes nothing, for example because
+  another checkout has the database or another command holds the lock.
+
+Two runs of one branch can share one environment, also from different folders or
+machines. The run that made it removes it at its end, also when another run
+still uses it. On your own machines only the folder that made an environment can
+start or remove it. Two CI jobs of one repository count as one owner. So when
+two of them start at the same moment on one cluster or one Docker machine and
+both succeed, the one that ends first can remove the environment of the other.
+Do not start a run while the check of the same branch works there.
+
 ## Cancellation, deadlines and teardown
 
 ` + "`" + `--timeout` + "`" + ` bounds the run. A deadline that fires produces a result document

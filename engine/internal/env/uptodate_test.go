@@ -26,6 +26,7 @@ import (
 // container while its image and its certificate authority are the same.
 type keepingRuntime struct {
 	*orderRuntime
+	url     string // where every service answers, when it does
 	made    int
 	runs    map[string]keptService
 	ca      *envcert.Authority
@@ -73,7 +74,11 @@ func (r *keepingRuntime) Status(_ context.Context, envID string) (provider.Env, 
 	out := provider.Env{EnvID: envID}
 	for name, s := range r.runs {
 		up := !r.crashed || name != "web"
-		out.Services = append(out.Services, provider.RunningService{Name: name, Kind: "web", ContainerID: s.id, Ready: up})
+		state := "running"
+		if !up {
+			state = "exited"
+		}
+		out.Services = append(out.Services, provider.RunningService{Name: name, Kind: "web", ContainerID: s.id, State: state, Ready: up, URL: r.url})
 	}
 	return out, nil
 }
