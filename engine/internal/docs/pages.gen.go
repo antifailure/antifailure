@@ -28743,7 +28743,7 @@ error rate and which routes crossed ` + "`" + `load.thresholds` + "`" + `. Choos
 | ` + "`" + `profile` + "`" + ` | What it sends |
 | --- | --- |
 | ` + "`" + `smoke` + "`" + ` | The default. A 10 second burst of a few requests, to check that the app answers. A longer duration in ` + "`" + `antifailure.yaml` + "`" + ` does not make it longer. |
-| ` + "`" + `mix` + "`" + ` | The full mix of routes for 60 seconds by default, at the rate ` + "`" + `scale` + "`" + ` sets. Unless you set ` + "`" + `load.scale` + "`" + `, that is 0.05 of production's rate. When no page is listed under ` + "`" + `load.safe_routes` + "`" + ` and there is no traffic data, only the start page is opened and the result is inconclusive. |
+| ` + "`" + `mix` + "`" + ` | The full mix of routes for 60 seconds by default, at the rate ` + "`" + `scale` + "`" + ` sets. Unless you set ` + "`" + `load.scale` + "`" + `, that is 0.05 of production's rate. When no page is listed under ` + "`" + `load.safe_routes` + "`" + ` and there is no traffic data, only the start page is opened and the result is inconclusive. When no limit on speed was checked, the result says so and names the slowest page. |
 | ` + "`" + `scenarios` + "`" + ` | The ordered requests declared in ` + "`" + `antifailure.yaml` + "`" + `, with their checks. |
 | ` + "`" + `compare` + "`" + ` | The mix, sent to your branch and to its base branch in turns. |
 
