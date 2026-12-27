@@ -886,7 +886,7 @@ Your migrations failed on the test database: {detail}
 
 The migration check {rule} fails this project's policy: {detail}
 
-**What to do.** The report above names the table and the statement. Fix the migration, or set the rule to 'warn' in the policy block of antifailure.yaml.
+**What to do.** Review the finding in the report and fix the migration before you merge.
 
 | | |
 | --- | --- |

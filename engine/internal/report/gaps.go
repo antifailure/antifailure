@@ -116,6 +116,7 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^every migration counts as new on this empty copy, because the base branch could not be read: `), "every migration was tested, and this says why the old ones are among them"},
 	{regexp.MustCompile(`^no lock was seen in \d+ reads? of pg_locks while `), "the migrations were rehearsed with the project's own command, and a short lock in it cannot be seen"},
 	{regexp.MustCompile(`^no ledger table was found on the branch under `), "every migration was rehearsed, including the ones already applied"},
+	{regexp.MustCompile(`^The number of pending files was unknown\.$`), "the project's migration command does not give a file count"},
 	{regexp.MustCompile(`^(Rails migrations are Ruby|Django migrations are Python|Alembic revisions are Python|Knex migrations are JavaScript)`), "the migrations were rehearsed with the project's own command"},
 	{regexp.MustCompile(`^the previous release was not run on the migrated database: (these migrations only add|the previous release already has) `), "nothing in the change can break it"},
 	{regexp.MustCompile(`^the previous release works on the migrated database, and these workflows gave no answer there: `), "at least one workflow proved it, and this names the others"},

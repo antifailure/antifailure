@@ -777,7 +777,7 @@
       "area": "DB",
       "areaName": "Database",
       "message": "The migration check {rule} fails this project's policy: {detail}",
-      "resolution": "The report above names the table and the statement. Fix the migration, or set the rule to 'warn' in the policy block of antifailure.yaml.",
+      "resolution": "Review the finding in the report and fix the migration before you merge.",
       "docs": "https://antifailure.dev/docs/concepts/verdicts",
       "retryable": false,
       "exitCode": 8,

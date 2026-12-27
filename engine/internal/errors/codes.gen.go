@@ -1310,7 +1310,7 @@ var catalog = map[Code]Entry{
 		Code:      AFDB031,
 		Area:      "DB",
 		Message:   "The migration check {rule} fails this project's policy: {detail}",
-		NextStep:  "The report above names the table and the statement. Fix the migration, or set the rule to 'warn' in the policy block of antifailure.yaml.",
+		NextStep:  "Review the finding in the report and fix the migration before you merge.",
 		Docs:      "concepts/verdicts",
 		Retryable: false,
 		ExitCode:  ExitTestFailure,
