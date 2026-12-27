@@ -45,6 +45,9 @@ func (r Run) Markdown() string {
 	if r.EmptySource {
 		b.WriteString(EmptySourceSentence + "\n\n")
 	}
+	if r.OldDatabase != "" {
+		b.WriteString("**The database was not new.** " + prose(r.OldDatabase) + "\n\n")
+	}
 
 	b.WriteString(r.problemSection())
 	b.WriteString(r.fixedSection())
@@ -558,6 +561,10 @@ func (r Run) environmentSection() string {
 				c.Removed, plural(len(c.Pending), "resource", "resources"))
 			for _, p := range c.Pending {
 				fmt.Fprintf(&b, "- %s\n", prose(p))
+			}
+			if c.OnlyUnproven() {
+				b.WriteString("\nThis does not count against the change.\n\n")
+				break
 			}
 			b.WriteString("\nAntifailure has a record of them. Run `af down` against this app copy to finish the job.\n\n")
 		default:

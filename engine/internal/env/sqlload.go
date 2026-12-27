@@ -92,6 +92,7 @@ func (o *Orchestrator) SQLLoad(ctx context.Context, opts SQLLoadOptions) (*sqllo
 		return nil, nil, aferrors.Coded(aferrors.AFLOD017,
 			"detail", "the manifest declares no load.sql block, so there is no workload to run")
 	}
+	defer o.Using("af load")()
 
 	s, err := o.openReading(ctx)
 	if err != nil {

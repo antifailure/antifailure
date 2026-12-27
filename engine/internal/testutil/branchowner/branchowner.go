@@ -78,9 +78,15 @@ func Run(t *testing.T, e Engine) {
 
 	branch := func(t *testing.T, by Store, env string) string {
 		t.Helper()
+		there, err := by.CheckBranch(ctx, run+env)
+		require.NoError(t, err)
 		b, err := by.Branch(ctx, golden.ID, run+env)
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, older.Destroy(context.Background(), b)) })
+		again, err := by.Branch(ctx, golden.ID, run+env)
+		require.NoError(t, err)
+		require.Equal(t, !there, b.New, "only a branch that was not there is new")
+		require.False(t, again.New, "it was only found")
 		return b.ProviderRef
 	}
 	write := func(database string) { e.Admin(e.Table(database, "written")) }

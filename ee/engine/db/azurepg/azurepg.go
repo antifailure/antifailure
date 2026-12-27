@@ -168,6 +168,10 @@ const goldenTagKey = "antifailure-golden"
 
 const createdTagKey = "antifailure-created-at"
 
+// branchedTagKey is when a branch was made. It is not the golden's own tag, which a
+// restore carries along.
+const branchedTagKey = "antifailure-branched-at"
+
 const sourceTagKey = "antifailure-source"
 const preparedTagKey = "antifailure-prepared"
 

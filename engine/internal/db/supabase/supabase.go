@@ -610,7 +610,7 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	}
 
 	b := provider.Branch{
-		EnvID: envID, From: version, ProviderRef: created.ID, CreatedAt: created.CreatedAt,
+		EnvID: envID, From: version, ProviderRef: created.ID, CreatedAt: created.CreatedAt, New: true,
 	}
 	if err := p.fill(ctx, b, version, dump); err != nil {
 		// The branch exists and is empty. It is reported by Inventory and it

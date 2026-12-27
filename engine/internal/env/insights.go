@@ -372,7 +372,7 @@ func (o *Orchestrator) rehearsalBranch(
 		// is a copy of the data nobody is watching.
 		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
-		_ = o.guardedDestroy(c, s, rehearsalEnv, branch.ProviderRef, func(c context.Context) error { return s.dbProv.Destroy(c, branch) })
+		_ = o.dropCopy(c, s, branch)
 	}
 
 	// The rehearsal runs the migrations against this branch, so its mail

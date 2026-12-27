@@ -2683,7 +2683,8 @@ project, or two projects with the same name, get the same name on the same branc
 Each container, network and volume, each namespace on Kubernetes, and each branch in a
 ClickHouse or MySQL datastore carries a label for the checkout that made it. ` + "`" + `af up` + "`" + ` and
 ` + "`" + `af down` + "`" + ` stop with ` + "`" + `AF-RUN-057` + "`" + ` when the environment belongs to another folder, and
-leave it as it is. Another worktree of one repository counts as another checkout. On
+leave it as it is. A database on [your own Postgres server](/docs/providers/pgurl)
+carries the same mark. Another worktree of one repository counts as another checkout. On
 GitHub Actions and GitLab CI the repository is the owner, so a later job can remove what
 an earlier one started. On another CI system whose agents change, use
 ` + "`" + `af down --take-over` + "`" + `.
@@ -2691,7 +2692,21 @@ an earlier one started. On another CI system whose agents change, use
 When Docker or the cluster does not answer, ` + "`" + `af` + "`" + ` cannot see whose environment it is.
 ` + "`" + `af up` + "`" + ` then stops, and ` + "`" + `af down` + "`" + ` leaves the environment and the local ClickHouse and
 MySQL databases, names what is left, and exits 10. A branch at a datastore provider that
-you registered is only removed when this checkout's own log names it.
+you registered is only removed when this checkout's own log says that it made it.
+
+Neon, Xata, Database Lab and a database provider that you registered do not keep a mark
+of the checkout. There ` + "`" + `af down` + "`" + ` deletes a database only when this checkout's own log
+says that it was made here. If it was only found, for example because a colleague works
+on the same git branch, ` + "`" + `af down` + "`" + ` leaves it and names it. ` + "`" + `--take-over` + "`" + ` does not change
+that. When nobody uses it any more, delete it where your databases are hosted.
+
+Sometimes ` + "`" + `af` + "`" + ` cannot tell whether it made the database, for example because it was stopped
+at that moment. Then ` + "`" + `af down` + "`" + ` leaves the database too, names it, and exits 10 until it is
+gone. ` + "`" + `af ci` + "`" + ` shows it in its report and does not fail the change for it.
+
+` + "`" + `af up --fresh` + "`" + ` follows the same rules, and it also stops while another command or
+somebody else is using the database. When it stops for one of these reasons, the old
+database is still there.
 
 When no folder can be found for an environment, the code is ` + "`" + `AF-RUN-058` + "`" + `. That is the
 case for one that an older ` + "`" + `af` + "`" + ` started, or whose folder was moved or deleted. If it is
@@ -5249,7 +5264,7 @@ does what Antifailure promises its users.
 
 A provider implements ` + "`" + `provider.Database` + "`" + `. The interface is in
 ` + "`" + `engine/pkg/provider/db.go` + "`" + ` and every method carries the rule it has to keep.
-Two of those rules are worth reading before you write any code, because they
+Three of those rules are worth reading before you write any code, because they
 are the ones that are easy to miss and expensive to get wrong.
 
 **Every method is idempotent by its identifying argument.** Branching twice for
@@ -5257,6 +5272,12 @@ one environment returns one branch. Destroying something already gone succeeds.
 This is not tidiness. The engine retries after a timeout, and a retry that
 creates a second resource is how an orphan is made: a database nothing owns,
 that nothing will ever clean up, that costs money until somebody notices.
+
+**Say which database you made.** Set ` + "`" + `New` + "`" + ` on the branch when this call made it,
+also when you return an error beside it, and leave it out when the branch was
+there already. Give the branch and its row in ` + "`" + `Inventory` + "`" + ` the same ` + "`" + `CreatedAt` + "`" + `.
+Two checkouts can share an environment name, and ` + "`" + `af down` + "`" + ` deletes a database
+only when it can tell that this checkout made it.
 
 **A version that is not verified is never branched.** Masking is a claim and
 verification is a check, and the whole product rests on the check. A provider
@@ -19194,7 +19215,9 @@ provider the report does not have them.
 
 ### Upgrading
 
-Stop older environments with ` + "`" + `af down` + "`" + `. Rotate the server password, run
+Stop older environments with ` + "`" + `af down --take-over` + "`" + `. A plain ` + "`" + `af down` + "`" + ` leaves a database
+that has no mark of the checkout that made it, and names it. The same goes for one that
+another checkout made. Rotate the server password, run
 ` + "`" + `af golden refresh` + "`" + ` and then run ` + "`" + `af up` + "`" + `. Older copies cannot issue a
 private login. An old golden can still be removed. It cannot supply new
 copies until you refresh.

@@ -178,6 +178,7 @@ func TestDestroyEnvironmentDatabases_CallsDestroyOncePerEnvironment(t *testing.T
 	}
 	s := &session{db: db, bus: bus, runtime: fakes.NewRuntime(),
 		dbProv: customDB, journal: journal.New(db, c, bus)}
+	noteMadeHere(t, o, s, customDB)
 
 	removed, err := o.destroyEnvironmentDatabasesWithin(ctx, s, []string{"env_1", "env_2"})
 	require.NoError(t, err)
@@ -187,6 +188,20 @@ func TestDestroyEnvironmentDatabases_CallsDestroyOncePerEnvironment(t *testing.T
 	require.Equal(t, "br_1", customDB.destroyedBranches[0].ProviderRef)
 	require.Equal(t, "env_2", customDB.destroyedBranches[1].EnvID)
 	require.Equal(t, "br_2", customDB.destroyedBranches[1].ProviderRef)
+}
+
+// noteMadeHere writes into the log what af up writes for each database it makes. A
+// provider like this one cannot say who made one, so without that they would all stay.
+func noteMadeHere(t *testing.T, o *Orchestrator, s *session, db *fakeProvider) {
+	t.Helper()
+	for i := range db.resources {
+		r := &db.resources[i]
+		r.CreatedAt = o.opts.Clock.Now()
+		rec, err := s.journal.Intent(t.Context(), r.EnvID, db.Name(), journal.KindDatabaseBranch, r.EnvID, nil)
+		require.NoError(t, err)
+		require.NoError(t, s.journal.Commit(t.Context(), rec.ID, r.ID))
+		require.NoError(t, s.journal.NoteMade(t.Context(), rec.ID, r.ID, r.CreatedAt, o.Owner().Hash))
+	}
 }
 
 // TestDestroyEnvironmentDatabases_ContinuesPastFailure tests that it continues
@@ -217,6 +232,7 @@ func TestDestroyEnvironmentDatabases_ContinuesPastFailure(t *testing.T) {
 	}
 	s := &session{db: db, bus: bus, runtime: fakes.NewRuntime(),
 		dbProv: customDB, journal: journal.New(db, c, bus)}
+	noteMadeHere(t, o, s, customDB)
 
 	removed, err := o.destroyEnvironmentDatabasesWithin(ctx, s, []string{"env_1", "env_2", "env_3"})
 	require.Error(t, err)
@@ -252,6 +268,7 @@ func TestDestroyEnvironmentDatabases_NotFoundInInventory(t *testing.T) {
 	}
 	s := &session{db: db, bus: bus, runtime: fakes.NewRuntime(),
 		dbProv: customDB, journal: journal.New(db, c, bus)}
+	noteMadeHere(t, o, s, customDB)
 
 	removed, err := o.destroyEnvironmentDatabasesWithin(ctx, s, []string{"env_1", "env_not_exist"})
 	require.Error(t, err)

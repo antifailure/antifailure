@@ -534,7 +534,7 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 			return provider.Branch{}, err
 		}
 		return provider.Branch{
-			EnvID: envID, From: version, ProviderRef: created.ID,
+			EnvID: envID, From: version, ProviderRef: created.ID, New: true,
 			CreatedAt: created.CreatedAt,
 		}, err
 	}
@@ -542,7 +542,7 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	// Returned with the branch on a failure, so that teardown can remove it.
 	// No connection string is handed out for it: see checkedURI.
 	return provider.Branch{
-		EnvID: envID, From: version, ProviderRef: created.ID,
+		EnvID: envID, From: version, ProviderRef: created.ID, New: true,
 		CreatedAt: created.CreatedAt,
 	}, p.rotateLogin(ctx, created.ID, true)
 }

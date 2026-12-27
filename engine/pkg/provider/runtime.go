@@ -576,6 +576,9 @@ type PendingResource struct {
 	Kind   string
 	ID     string
 	Reason string
+	// Unproven says that it stays only because nobody can tell who made it. It may be
+	// somebody else's.
+	Unproven bool
 }
 
 // LogReader is implemented by a runtime that can return a service's output.

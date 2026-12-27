@@ -203,7 +203,7 @@ func TestABranchWhoseCreateFailedHalfWayIsHandedBackWithTheError(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, bs.ids(), "br-made-af-env-env-3", "Neon kept the branch the create made")
 	require.Equal(t, provider.Branch{EnvID: "env-3", From: destroyGolden, ProviderRef: "br-made-af-env-env-3",
-		CreatedAt: recordedAt.Add(3 * time.Second)}, b)
+		CreatedAt: recordedAt.Add(3 * time.Second), New: true}, b)
 
 	require.NoError(t, p.Destroy(ctx, b))
 	require.Equal(t, []string{"br-made-af-env-env-3"}, bs.deleted)

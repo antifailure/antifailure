@@ -58,6 +58,27 @@ func (o *Owner) Mark(labels map[string]string) map[string]string {
 	return labels
 }
 
+const unmarked = "it was made by an older af, which did not record that"
+
+// Unmarked reports whether err refuses a resource that nothing names the owner of. One
+// that names a checkout nobody can find is still another checkout's.
+func Unmarked(err error) bool {
+	var coded *aferrors.Error
+	return aferrors.As(err, &coded) && coded.Code() == aferrors.AFRUN058 && coded.Fields["why"] == unmarked
+}
+
+// CheckShared is Check on a server that other machines use too. A sweep of the whole
+// machine takes there only what a checkout on this machine made.
+func (o *Owner) CheckShared(ctx context.Context, labels map[string]string, what string) error {
+	if how, _ := ctx.Value(reachKey{}).(reach); o != nil && how == reachAll {
+		hash := labels[LabelOwner]
+		if hash == "" || hash != o.Hash && (o.Folder == nil || o.Folder(hash) == "") {
+			ctx = context.WithValue(ctx, reachKey{}, nil)
+		}
+	}
+	return o.Check(ctx, labels, what)
+}
+
 // Check refuses a resource that this checkout did not make. what names it.
 //
 // AF-RUN-057 is a resource whose checkout is on this machine, and AF-RUN-058 is
@@ -67,7 +88,7 @@ func (o *Owner) Check(ctx context.Context, labels map[string]string, what string
 	if o == nil || how == reachAll {
 		return nil
 	}
-	hash, why := labels[LabelOwner], "it was made by an older af, which did not record that"
+	hash, why := labels[LabelOwner], unmarked
 	if hash != "" {
 		if hash == o.Hash {
 			return nil

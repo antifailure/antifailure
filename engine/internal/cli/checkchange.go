@@ -147,6 +147,8 @@ type copyTarget interface {
 	Status(context.Context) (*env.Result, error)
 	Up(context.Context) (*env.Result, error)
 	Down(context.Context) (*env.Teardown, error)
+	Using(command string) (done func())
+	NotNew() string
 	RunningCopy(context.Context) (env.RunningCopy, error)
 	OlderThanCode(context.Context) ([]string, error)
 	AskBeforeWorkflows(context.Context) *env.InvariantsBefore
@@ -584,6 +586,8 @@ func runPhases(
 		run.Findings = append(run.Findings, uiResults...)
 		run.Findings = append(run.Findings, serviceResults...)
 		run.Findings = append(run.Findings, checkFindings(*run, gate)...)
+		// Here, because the copy of the base branch is made later and can be the one.
+		run.OldDatabase = o.NotNew()
 		// Before anybody reads it: the report, the terminal, the record and an agent.
 		*run = redactedReport(e, *run)
 		out.Took = e.Clock.Since(started)
@@ -736,6 +740,8 @@ func runPhases(
 			e.Out.Printf("  Restarted %s, because the code or its settings changed.\n", englishAnd(out.Replaced))
 		}
 	}
+	// From here on nobody may replace the database under this run.
+	defer o.Using(opts.command)()
 	log := copyLog{changeReader: o, o: o}
 	if wasUp && (whole || pgurl) {
 		// Up names the masked copy it would branch today. This database can have been

@@ -95,6 +95,7 @@ func (o *Orchestrator) Explore(ctx context.Context, opts ExploreOptions) (*explo
 		return nil, aferrors.Coded(aferrors.AFAGT020,
 			"detail", "nothing is running for this branch; bring it up with 'af up' first")
 	}
+	defer o.Using("af explore")()
 
 	// The personas have to exist before the browser opens, for the same reason
 	// a workflow's do: an exploration handed an account nobody created reports

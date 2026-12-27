@@ -18,7 +18,7 @@ does what Antifailure promises its users.
 
 A provider implements `provider.Database`. The interface is in
 `engine/pkg/provider/db.go` and every method carries the rule it has to keep.
-Two of those rules are worth reading before you write any code, because they
+Three of those rules are worth reading before you write any code, because they
 are the ones that are easy to miss and expensive to get wrong.
 
 **Every method is idempotent by its identifying argument.** Branching twice for
@@ -26,6 +26,12 @@ one environment returns one branch. Destroying something already gone succeeds.
 This is not tidiness. The engine retries after a timeout, and a retry that
 creates a second resource is how an orphan is made: a database nothing owns,
 that nothing will ever clean up, that costs money until somebody notices.
+
+**Say which database you made.** Set `New` on the branch when this call made it,
+also when you return an error beside it, and leave it out when the branch was
+there already. Give the branch and its row in `Inventory` the same `CreatedAt`.
+Two checkouts can share an environment name, and `af down` deletes a database
+only when it can tell that this checkout made it.
 
 **A version that is not verified is never branched.** Masking is a claim and
 verification is a check, and the whole product rests on the check. A provider

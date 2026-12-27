@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -593,5 +594,28 @@ func TestAnExistingCloneNamesItsOwnGolden(t *testing.T) {
 		b, err := p.Branch(context.Background(), "gv_second", "env_1")
 		require.NoError(t, err)
 		require.Equal(t, name, b.From)
+	}
+}
+
+// The name made from the environment can be another checkout's clone.
+func TestDestroyDeletesOnlyTheCloneThatIsMeant(t *testing.T) {
+	for _, c := range []struct {
+		b    provider.Branch
+		want string
+	}{
+		{provider.Branch{EnvID: "env_1", ProviderRef: "meant"}, "/clone/meant"},
+		{provider.Branch{EnvID: "env_1"}, "/clone/" + PrefixEnv + "env_1"},
+	} {
+		var mu sync.Mutex
+		asked := map[string]bool{}
+		none := snapshotsHandler(nil, nil)
+		p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			asked[r.URL.Path] = true
+			mu.Unlock()
+			none.ServeHTTP(w, r)
+		}))
+		require.NoError(t, p.Destroy(context.Background(), c.b))
+		require.Equal(t, map[string]bool{c.want: true}, asked)
 	}
 }

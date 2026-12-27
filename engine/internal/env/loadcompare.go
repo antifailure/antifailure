@@ -305,6 +305,7 @@ func (o *Orchestrator) LoadCompare(
 	if err != nil {
 		return nil, err
 	}
+	defer candidateOrch.Using("af load compare")()
 	// The URL matters only to the HTTP mix. A SQL comparison talks to the
 	// database directly and an environment that serves nothing over HTTP is a
 	// perfectly good one to run transactions against, so refusing here on a

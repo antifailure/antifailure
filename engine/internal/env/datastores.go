@@ -326,14 +326,12 @@ func (o *Orchestrator) datastores(
 	return vars, provided, nil
 }
 
-// datastoreGolden chooses or makes a golden for one store, branches it, and
-// returns the branch's address on this machine.
-func (o *Orchestrator) datastoreGolden(
-	ctx context.Context, s *session, h *datastoreHandle,
-) (secrets.Value, error) {
+// datastoreVersion chooses the golden for one store. No version and no error means that
+// there is none yet and one may be made here.
+func (o *Orchestrator) datastoreVersion(ctx context.Context, h *datastoreHandle) (version, want string, goldens []provider.GoldenVersion, refused int, err error) {
 	prov, err := o.provenanceOf()
 	if err != nil {
-		return secrets.Value{}, err
+		return "", "", nil, 0, err
 	}
 	// The project's identity AND the store's name. A golden pool is shared,
 	// and the lesson pickGolden's comment records cost two environments their
@@ -341,13 +339,13 @@ func (o *Orchestrator) datastoreGolden(
 	// somebody else's production. A digest that did not name the store would
 	// make one store's golden selectable for another's, which is the same
 	// mistake one level down.
-	want := prov.digest() + ":" + h.decl.Name
+	want = prov.digest() + ":" + h.decl.Name
 
-	goldens, err := h.prov.ListGoldens(ctx)
+	goldens, err = h.prov.ListGoldens(ctx)
 	if err != nil {
-		return secrets.Value{}, err
+		return "", "", nil, 0, err
 	}
-	version, refused := pickGolden(goldens, want)
+	version, refused = pickGolden(goldens, want)
 	if version == "" && h.decl.SourceURLEnv != "" {
 		// A configured source and nothing to branch is a refusal rather than
 		// an empty store, which is the rule the primary database already has
@@ -361,14 +359,26 @@ func (o *Orchestrator) datastoreGolden(
 		// of other people's goldens sends somebody to the wrong command.
 		if _, srcErr := o.datastoreSource(ctx, h.decl); srcErr != nil {
 			if old := o.goldenFromOldDefaults(goldens, h.decl.Name, h.decl.SourceURLEnv); old != nil {
-				return secrets.Value{}, old
+				return "", "", nil, 0, old
 			}
-			return secrets.Value{}, srcErr
+			return "", "", nil, 0, srcErr
 		}
 		if old := o.goldenFromOldDefaults(goldens, h.decl.Name, ""); old != nil {
-			return secrets.Value{}, old
+			return "", "", nil, 0, old
 		}
-		return secrets.Value{}, aferrors.Coded(aferrors.AFDB012, "count", fmt.Sprint(refused))
+		return "", "", nil, 0, aferrors.Coded(aferrors.AFDB012, "count", fmt.Sprint(refused))
+	}
+	return version, want, goldens, refused, nil
+}
+
+// datastoreGolden chooses or makes a golden for one store, branches it, and
+// returns the branch's address on this machine.
+func (o *Orchestrator) datastoreGolden(
+	ctx context.Context, s *session, h *datastoreHandle,
+) (secrets.Value, error) {
+	version, want, goldens, refused, err := o.datastoreVersion(ctx, h)
+	if err != nil {
+		return secrets.Value{}, err
 	}
 	if version == "" {
 		o.progress(fmt.Sprintf("no database copy for the datastore %s yet, creating one", h.decl.Name))
@@ -382,17 +392,43 @@ func (o *Orchestrator) datastoreGolden(
 			"made for something else", h.decl.Name, version, refused))
 	}
 
+	gone := false
+	if o.wantsFresh(s) {
+		if gone, err = o.removeStoreForFresh(ctx, s, h); err != nil {
+			return secrets.Value{}, err
+		}
+	}
+	earlier, err := inOwnLog(ctx, s, o.envID, h.recordedBy(o.envID))
+	if err != nil {
+		return secrets.Value{}, err
+	}
 	rec, err := s.journal.Intent(ctx, o.envID, h.prov.Name(),
 		journal.KindDatastoreBranch, o.envID+"/"+h.decl.Name, nil)
 	if err != nil {
 		return secrets.Value{}, err
 	}
+	asked := o.opts.Clock.Now()
 	branch, err := h.prov.Branch(ctx, version, o.envID)
 	if err != nil {
+		return secrets.Value{}, oldOneIsGone(gone, err)
+	}
+	_, registered := o.extensions().DatastoreProviderNamed(h.decl.Provider)
+	found := wasFound(branch, registered, asked)
+	if found && o.wantsFresh(s) {
+		if !earlier {
+			_ = s.journal.Compensated(ctx, rec.ID)
+		}
+		return secrets.Value{}, oldOneIsGone(gone, notReplaced(madeMeanwhile, waitForIt))
+	}
+	// The database is there by now, also when the run was cancelled meanwhile.
+	noteCtx := context.WithoutCancel(ctx)
+	if err := s.journal.Commit(noteCtx, rec.ID, branch.ProviderRef); err != nil {
 		return secrets.Value{}, err
 	}
-	if err := s.journal.Commit(ctx, rec.ID, branch.ProviderRef); err != nil {
-		return secrets.Value{}, err
+	if branch.New {
+		if err := s.journal.NoteMade(noteCtx, rec.ID, branch.ProviderRef, branch.CreatedAt, o.Owner().Hash); err != nil {
+			return secrets.Value{}, err
+		}
 	}
 	url, err := h.prov.ConnString(ctx, branch)
 	if err != nil {
@@ -687,7 +723,7 @@ func (o *Orchestrator) GoldensToSweep(ctx context.Context) ([]provider.GoldenVer
 			return err
 		}); err != nil {
 			unseen.Names = append(unseen.Names, ds.Name)
-			unseen.Reasons = append(unseen.Reasons, ds.Name+": "+o.hide(err.Error()))
+			unseen.Reasons = append(unseen.Reasons, ds.Name+": "+o.hidden(ctx, err).Error())
 			continue
 		}
 		for i := range goldens {
@@ -737,27 +773,27 @@ func (o *Orchestrator) datastoreTeardown(ctx context.Context, s *session, envID 
 		return
 	}
 	for _, h := range s.stores {
-		pend := func(reason string) {
+		pend := func(why error) {
 			td.Pending = append(td.Pending, provider.PendingResource{
-				Kind: "datastore/" + h.decl.Name, ID: envID, Reason: reason,
+				Kind: "datastore/" + h.decl.Name, ID: envID, Reason: reasonOf(why), Unproven: unproven(why),
 			})
 		}
 		mine, err := inOwnLog(ctx, s, envID, h.recordedBy(envID))
 		if err != nil {
-			pend(err.Error())
+			pend(err)
 			continue
 		}
 		// Bound each store's calls so a local Docker-backed store cannot hold the
 		// rest of teardown forever.
 		destroyCtx, cancel := context.WithTimeout(ctx, storeDestroyWait)
-		there, why := h.branchHere(destroyCtx, s, envID, mine, finish)
+		there, why := o.storeHere(destroyCtx, s, h, envID, mine, finish)
 		h.kept = why != nil
 		if why == nil && there {
 			why = h.prov.Destroy(destroyCtx, o.datastoreBranchFor(ctx, s, h, envID))
 		}
 		cancel()
 		if why != nil {
-			pend(reasonOf(why))
+			pend(why)
 			continue
 		}
 		if there {
@@ -800,14 +836,14 @@ func (o *Orchestrator) foreignBranch(ctx context.Context) error {
 	return nil
 }
 
-// branchHere reports whether a teardown has a branch to remove in this store,
+// storeHere reports whether a teardown has a branch to remove in this store,
 // and why it leaves one alone.
 //
 // The branch itself says whose it is, so a later CI job in a new clone can remove
 // what an earlier one made. A registered provider's branch does not say that, and
 // there only this checkout's own log does.
-func (h *datastoreHandle) branchHere(
-	ctx context.Context, s *session, envID string, mine bool, finish string,
+func (o *Orchestrator) storeHere(
+	ctx context.Context, s *session, h *datastoreHandle, envID string, mine bool, finish string,
 ) (bool, error) {
 	checker, knows := h.prov.(branchOwner)
 	there := mine
@@ -821,20 +857,44 @@ func (h *datastoreHandle) branchHere(
 	if there && s.unsure != nil && h.server != nil {
 		return true, errors.New(unsureReason(s.unsure, finish))
 	}
-	if knows || mine || s.refused != nil {
+	if knows || s.refused != nil {
 		return there, nil
 	}
 	held, err := h.prov.Inventory(ctx)
 	if err != nil {
 		return false, err
 	}
+	if held, err = o.notOfAnother(ctx, s, h, envID, held); err != nil {
+		return true, err
+	}
 	for _, r := range held {
-		if r.EnvID == envID {
-			return true, fmt.Errorf("the cleanup log does not say that this checkout made %s, "+
-				"so it was left alone. If it is yours, remove it there", r.ID)
+		if r.EnvID != envID {
+			continue
+		}
+		made, err := inOwnLog(ctx, s, envID, func(rec journal.Record) bool { return h.recordedBy(envID)(rec) && o.begun(rec, r) })
+		if err != nil {
+			return true, err
+		}
+		if !made {
+			return true, notProvenError("the cleanup log does not say that this checkout made " + nameOf(r) +
+				", so it was left alone. If it is yours, remove it there")
 		}
 	}
-	return false, nil
+	return mine, nil
+}
+
+// notOfAnother leaves out what this checkout made for another store at the same
+// provider, which can list the branches of all of them.
+func (o *Orchestrator) notOfAnother(
+	ctx context.Context, s *session, h *datastoreHandle, envID string, held []provider.Resource,
+) ([]provider.Resource, error) {
+	records, err := s.journal.Pending(ctx, envID)
+	return slices.DeleteFunc(slices.Clone(held), func(r provider.Resource) bool {
+		return slices.ContainsFunc(records, func(rec journal.Record) bool {
+			return rec.Kind == journal.KindDatastoreBranch && rec.Provider == h.prov.Name() &&
+				!h.recordedBy(envID)(rec) && rec.Made(r.ID, r.CreatedAt, o.Owner().Hash)
+		})
+	}), err
 }
 
 // recordedBy matches the log's record of a store's branch.
@@ -856,20 +916,45 @@ func inOwnLog(ctx context.Context, s *session, envID string, match func(journal.
 //
 // Destroying a branch twice must succeed, which the datastore conformance
 // suite checks, so this is safe to run after the ordinary teardown has already
-// destroyed it.
+// destroyed it. Several stores can share a provider, and with it the deleter, so
+// that one looks for the store the record is about. A store that was kept has
+// its reason, and the replay must not go around it.
 func (o *Orchestrator) datastoreDeleters(reg *journal.Registry, s *session) *journal.Registry {
 	for _, h := range s.stores {
-		if h.kept {
-			continue
-		}
 		reg.Register(h.prov.Name(), journal.KindDatastoreBranch,
 			journal.DeleterFunc(func(ctx context.Context, rec journal.Record) error {
+				h := s.storeOf(rec)
+				if h == nil {
+					return journal.ErrNoDeleter
+				}
 				return h.prov.Destroy(ctx, provider.Branch{
 					EnvID: rec.Env, ProviderRef: rec.ExternalID,
 				})
 			}))
 	}
 	return reg
+}
+
+// storeOf is the store that a record's branch may be deleted through. A branch
+// of a store that is no longer in the manifest goes through another one of its
+// provider, when that provider can say whose the branches are.
+func (s *session) storeOf(rec journal.Record) *datastoreHandle {
+	var other *datastoreHandle
+	for _, h := range s.stores {
+		if h.prov.Name() != rec.Provider {
+			continue
+		}
+		if h.recordedBy(rec.Env)(rec) {
+			if h.kept {
+				return nil
+			}
+			return h
+		}
+		if _, knows := h.prov.(branchOwner); knows && !h.kept {
+			other = h
+		}
+	}
+	return other
 }
 
 // attachDatastores puts every local store on the environment's network and

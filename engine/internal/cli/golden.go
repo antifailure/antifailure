@@ -633,6 +633,8 @@ func runGoldenGC(
 		if sweep.all {
 			if doc.Removed > 0 && len(doc.Refused) == 0 && sweep.unseen == nil {
 				env.Out.Printf("Removed %d database copies. This project has none now. The next af golden refresh makes one.\n", doc.Removed)
+			} else if doc.Removed > 0 && len(doc.Refused) == 0 {
+				env.Out.Printf("Removed %d database copies. Not looked at: %s.\n", doc.Removed, strings.Join(doc.NotLookedAt, ", "))
 			} else if doc.Removed > 0 {
 				env.Out.Printf("Removed %d database copies. %d could not be removed.\n", doc.Removed, len(doc.Refused))
 			} else {

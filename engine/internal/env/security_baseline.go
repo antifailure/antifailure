@@ -165,7 +165,7 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 	// environment that outlives its comparison is the leak this product exists to
 	// prevent. Registered before upErr is checked, because a failed Up leaves
 	// resources behind and those are the ones to remove.
-	remove := func() []string {
+	remove := func() []Leftover {
 		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 		defer cancel()
 		td, err := baseline.Down(c)
@@ -213,7 +213,7 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 	// counts are final. The check that supplied the visits owns cleanup.
 	if v, ok := ctx.Value(visitsKey{}).(*PageVisits); ok && len(workflows) > 0 && baseEnv.Golden == opts.Golden {
 		v.base, v.workflows = baseEnv.URL, workflows
-		v.release = func() []string { defer cleanTree(); return remove() }
+		v.release = func() []Leftover { defer cleanTree(); return remove() }
 		result.HeldForPages = true
 	}
 	return result, nil

@@ -78,8 +78,12 @@ type fakeCopy struct {
 	seenGolden string
 	seenChecks []string
 	fresh      bool
-	ephemeral  time.Duration
-	phases     []string
+	// inUse is whether the run holds the copy for itself, and notNew is what the copy
+	// says about a database that could not be replaced.
+	inUse     bool
+	notNew    string
+	ephemeral time.Duration
+	phases    []string
 	// reads are the questions that change nothing, kept apart from calls because
 	// they are asked more than once.
 	reads []string
@@ -189,6 +193,12 @@ func (f *fakeCopy) ReadChange(_ context.Context, head string, onDisk bool) []env
 func (f *fakeCopy) CheckPages(context.Context, env.PageCheck) (env.PageSample, error) {
 	return env.PageSample{Skipped: "no safe read-only page was available"}, nil
 }
+
+func (f *fakeCopy) Using(string) func() {
+	f.inUse = true
+	return func() { f.inUse = false }
+}
+func (f *fakeCopy) NotNew() string { return f.notNew }
 
 func (f *fakeCopy) LeftOutNotes() []string                     { return f.leftOut }
 func (f *fakeCopy) Thresholds() (float64, float64)             { return 0, 0 }
@@ -1772,4 +1782,19 @@ func TestOptionalPartInBothChecks(t *testing.T) {
 		require.True(t, ok)
 		require.Contains(t, gaps, note)
 	}
+}
+
+func TestCI_HoldsTheCopyAndSaysThatItsDatabaseIsNotNew(t *testing.T) {
+	f := newFakeCopy("app/main.go")
+	f.notNew = "This run did not start with a new database."
+	held := false
+	f.during = func() { held = f.inUse }
+	out, _ := afCI(t, t.Context(), f)
+	require.True(t, held)
+	require.False(t, f.inUse)
+	require.Contains(t, out.Run.Markdown(), "**The database was not new.** This run did not start with a new database.")
+
+	f = newFakeCopy("app/main.go")
+	out, _ = afCI(t, t.Context(), f)
+	require.NotContains(t, out.Run.Markdown(), "was not new")
 }

@@ -617,7 +617,7 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		return provider.Branch{}, err
 	}
 	return provider.Branch{
-		EnvID: envID, From: version, ProviderRef: name, CreatedAt: created,
+		EnvID: envID, From: version, ProviderRef: name, CreatedAt: created, New: true,
 	}, nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
@@ -252,8 +253,10 @@ func (f *fakeDatastore) Branch(ctx context.Context, version, envID string) (prov
 	if !cancelled || f.flaw != dsFlawCancelledBranchIsHidden {
 		f.state.live[ref] = envID
 	}
-	return provider.Branch{EnvID: envID, From: version, ProviderRef: ref}, nil
+	return provider.Branch{EnvID: envID, From: version, ProviderRef: ref, CreatedAt: madeAt, New: true}, nil
 }
+
+var madeAt = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 func (f *fakeDatastore) Destroy(_ context.Context, b provider.Branch) error {
 	f.state.mu.Lock()
@@ -302,7 +305,7 @@ func (f *fakeDatastore) Inventory(_ context.Context) ([]provider.Resource, error
 	defer f.state.mu.Unlock()
 	out := make([]provider.Resource, 0, len(f.state.live)+len(f.state.orphans))
 	for ref, env := range f.state.live {
-		out = append(out, provider.Resource{Kind: "branch", ID: ref, EnvID: env})
+		out = append(out, provider.Resource{Kind: "branch", ID: ref, EnvID: env, CreatedAt: madeAt})
 	}
 	for id := range f.state.orphans {
 		out = append(out, provider.Resource{Kind: "scratch", ID: id})

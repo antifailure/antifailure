@@ -791,6 +791,43 @@ func (h *harness) branchIsIdempotent(ctx context.Context) {
 		h.t.Fatalf("branching twice for one environment produced two resources, %q and %q; "+
 			"a retry after a timeout would orphan one", first.ProviderRef, second.ProviderRef)
 	}
+	saysWhatItMade(ctx, h.t, h.p, first)
+	if second.New {
+		h.t.Fatalf("the second Branch says that it made %q, which was there already; "+
+			"af would then delete a database that another checkout made", second.ProviderRef)
+	}
+}
+
+// saysWhatItMade holds a provider to what af down asks before it deletes a database: that
+// Branch said it made this one, and that the list has the time it was made. One that
+// keeps the owner on the database is asked for that instead of the time.
+func saysWhatItMade(ctx context.Context, t *testing.T, p interface {
+	Inventory(context.Context) ([]provider.Resource, error)
+}, made provider.Branch) {
+	t.Helper()
+	if !made.New {
+		t.Fatalf("Branch made %q and does not say so in New, so af down would leave it running", made.ProviderRef)
+	}
+	switch p.(type) {
+	case provider.BranchInspector,
+		interface {
+			CheckOwner(context.Context, string) error
+		},
+		interface {
+			CheckBranch(context.Context, string) (bool, error)
+		}:
+		return
+	}
+	held, err := p.Inventory(ctx)
+	if err != nil {
+		t.Fatalf("Inventory: %v", err)
+	}
+	for _, r := range held {
+		if r.ID == made.ProviderRef && (made.CreatedAt.IsZero() || r.CreatedAt.Sub(made.CreatedAt).Abs() >= time.Second) {
+			t.Fatalf("Branch says that it made %q at %s and Inventory says %s, so af down could not tell "+
+				"that it is the same one and would leave it running", r.ID, made.CreatedAt, r.CreatedAt)
+		}
+	}
 }
 
 func (h *harness) branchRefusesUnverified(ctx context.Context) {

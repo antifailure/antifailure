@@ -139,6 +139,9 @@ type Run struct {
 	// workflow table, because a run against an empty database looks exactly
 	// like one against production to everything except the data.
 	EmptySource bool `json:"empty_source"`
+	// OldDatabase is set when the run was to start with a new database and went on with
+	// one that it found. It says so in a sentence, before every result.
+	OldDatabase string `json:"old_database,omitempty"`
 }
 
 // Exploration preserves the actual browser observations separately from
@@ -524,8 +527,16 @@ type Cleanup struct {
 	// Kinds is what sort of thing each of them is. The rest of the line names
 	// one environment, and the next run has another.
 	Kinds []string `json:"kinds,omitempty"`
+	// Unproven is how many of them stay only because nobody can tell who made them.
+	Unproven int `json:"unproven,omitempty"`
 	// Error is the teardown's own failure, when it had one.
 	Error string
+}
+
+// OnlyUnproven says that everything that is left may be somebody else's. That is said,
+// and does not count against the change.
+func (c Cleanup) OnlyUnproven() bool {
+	return c.Error == "" && c.Unproven > 0 && c.Unproven == len(c.Pending)
 }
 
 // The six verdicts. Verdict also refuses to hide an incomplete configured

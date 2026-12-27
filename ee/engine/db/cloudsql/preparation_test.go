@@ -741,3 +741,27 @@ func TestAnAdministratorCredentialChangedByAHookIsRestored(t *testing.T) {
 	require.True(t, ok)
 	require.NotEqual(t, "AF_FAKE_changed_Admin_password_1234!", password)
 }
+
+// The clone was accepted, and neither its preparation nor its removal worked. It is there
+// and costs money, so af down has to be able to tell that it is this one.
+func TestABranchThatCouldNotBeRemovedAgainSaysWhatItMade(t *testing.T) {
+	server := newFake(t, seedSQL)
+	ctx := context.Background()
+	golden, err := newProvider(t, server).RefreshGolden(ctx, goldenSpec())
+	require.NoError(t, err)
+	opts := options(t, server)
+	opts.HTTPClient = cancellingTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodPatch || req.Method == http.MethodDelete {
+			return nil, errors.New("simulated interruption")
+		}
+		return http.DefaultClient.Do(req)
+	})
+	p, err := newScoped(ctx, server, opts)
+	require.NoError(t, err)
+	defer func() { _ = p.Close() }()
+	b, err := p.Branch(ctx, golden.ID, "left-behind")
+	require.Error(t, err)
+	require.NotEmpty(t, b.ProviderRef)
+	require.True(t, b.New)
+	require.False(t, b.CreatedAt.IsZero())
+}

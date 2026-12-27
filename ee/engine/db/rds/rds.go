@@ -1025,7 +1025,7 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	}
 
 	created := p.now().UTC()
-	handle.CreatedAt = created
+	handle.CreatedAt, handle.New = created, true
 	tags := map[string]string{
 		tagMarker:  Name,
 		tagKind:    kindBranch,

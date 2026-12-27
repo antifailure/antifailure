@@ -78,6 +78,11 @@ type Branch struct {
 	ProviderRef string
 	// CreatedAt is when it was created.
 	CreatedAt time.Time
+	// New reports that this call created it, and did not find it there. Set it also
+	// beside an error, when the database exists. af down and af up --fresh delete a
+	// database only when this said so, and when Inventory lists it with the same
+	// CreatedAt, unless the provider keeps the owner itself.
+	New bool
 }
 
 // createWindow is how long after its record a branch may appear and still be the one

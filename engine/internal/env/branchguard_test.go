@@ -799,6 +799,8 @@ func TestCiNeverReusesADatabase(t *testing.T) {
 	f.markUp(t)
 	f.w.db.plantRow(envID, "row")
 	f.o.MarkFreshDatabase()
+	did := &[]string{}
+	f.s.runtime = &stoppingRT{guardRT: f.rt, did: did}
 	var hook guardHook
 
 	_, kept, err := f.o.guardedBranch(t.Context(), f.s, "v1", envID, true, hook.run)
@@ -807,6 +809,7 @@ func TestCiNeverReusesADatabase(t *testing.T) {
 	require.Equal(t, 1, hook.calls)
 	require.Equal(t, 2, f.w.db.calls(envID))
 	require.False(t, f.w.db.hasRow(envID))
+	require.Equal(t, []string{"stopped the services"}, *did)
 }
 
 func TestUpFreshFlagResetsAnUpEnvironment(t *testing.T) {
@@ -817,6 +820,8 @@ func TestUpFreshFlagResetsAnUpEnvironment(t *testing.T) {
 	f.markUp(t)
 	f.w.db.plantRow(envID, "row")
 	f.o.opts.FreshDatabase = true
+	did := &[]string{}
+	f.s.runtime = &stoppingRT{guardRT: f.rt, did: did}
 	var hook guardHook
 
 	_, kept, err := f.o.guardedBranch(t.Context(), f.s, "v1", envID, true, hook.run)
@@ -825,6 +830,7 @@ func TestUpFreshFlagResetsAnUpEnvironment(t *testing.T) {
 	require.Equal(t, 1, hook.calls)
 	require.Equal(t, 2, f.w.db.calls(envID))
 	require.False(t, f.w.db.hasRow(envID))
+	require.Equal(t, []string{"stopped the services"}, *did)
 }
 
 func TestUpKeepsTheDatabaseWhenTheEnvironmentIsUpAndHealthy(t *testing.T) {

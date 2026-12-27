@@ -197,7 +197,7 @@ func TestCleanupOf_NamesWhatIsLeftByItsKind(t *testing.T) {
 	cl := cleanupOf(cleanerFor(e), &env.Teardown{Removed: 2, Pending: []provider.PendingResource{{Kind: "database", ID: "af-1", Reason: "in use"}}}, nil)
 	require.Equal(t, []string{"database af-1: in use"}, cl.Pending)
 	run := report.Run{Cleanup: cl}
-	addLeftover(e, &run, []string{"volume v: no answer"})
+	addLeftover(e, &run, []env.Leftover{{Line: "volume v: no answer"}})
 	require.Equal(t, []string{"database", "interface environment"}, cl.Kinds)
 	require.Equal(t, "timed out", cleanupOf(cleanerFor(e), nil, errors.New("timed out")).Error)
 }

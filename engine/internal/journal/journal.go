@@ -29,6 +29,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -62,6 +63,9 @@ type Kind string
 
 const (
 	KindDatabaseBranch Kind = "database.branch"
+	// KindDatabaseCopy is a temporary database that one operation makes and deletes. It is
+	// recorded under the app copy it was made for, with its own name as the key.
+	KindDatabaseCopy Kind = "database.copy"
 	// KindDatastoreBranch is a branch of a store other than the primary
 	// database. It is a separate kind rather than the same one because the
 	// compensating deleter is a different provider: one environment can hold a
@@ -163,7 +167,12 @@ func (j *Journal) Intent(ctx context.Context, env, provider string, kind Kind, i
 		return existing, nil
 	}
 
-	compJSON, err := json.Marshal(orEmpty(comp))
+	comp = maps.Clone(orEmpty(comp))
+	switch kind {
+	case KindDatabaseBranch, KindDatastoreBranch:
+		comp[madeKey] = "" // until NoteMade says more, nobody is known to have made it
+	}
+	compJSON, err := json.Marshal(comp)
 	if err != nil {
 		return Record{}, fmt.Errorf("journal: encode the compensation for %s/%s: %w", provider, kind, err)
 	}
@@ -196,7 +205,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 
 	rec := Record{
 		ID: id, Env: env, Provider: provider, Kind: kind, IdemKey: idemKey,
-		State: StateIntent, Compensation: orEmpty(comp), CreatedAt: now, UpdatedAt: now,
+		State: StateIntent, Compensation: comp, CreatedAt: now, UpdatedAt: now,
 	}
 	return rec, nil
 }
@@ -223,6 +232,53 @@ func (j *Journal) Commit(ctx context.Context, id int64, externalID string) error
 		}
 	}
 	return nil
+}
+
+// NoteMade records that owner made the resource, and did not find it there. It replaces
+// an earlier note, which was about a resource that is gone. Without an externalID it
+// records the opposite: the resource was there already.
+func (j *Journal) NoteMade(ctx context.Context, id int64, externalID string, created time.Time, owner string) error {
+	rec, ok, err := j.byID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("journal: note who made record %d: no such record", id)
+	}
+	comp := orEmpty(rec.Compensation)
+	comp[madeKey], comp[madeAtKey], comp[MadeBy] = externalID, created.UTC().Format(time.RFC3339Nano), owner
+	text, err := json.Marshal(comp)
+	if err != nil {
+		return err
+	}
+	_, err = j.db.SQL().ExecContext(ctx, "UPDATE journal SET compensation = ? WHERE id = ?", string(text), id)
+	return err
+}
+
+const madeKey, madeAtKey = "made", "made_at"
+
+// MadeBy is where a record keeps the owner that made the resource.
+const MadeBy = "made_by"
+
+// Noted reports whether the af that wrote the record keeps who made the resource. It
+// writes the field with the record, so only a record of an older af has none.
+func (r Record) Noted() bool { _, ok := r.Compensation[madeKey]; return ok }
+
+// Found reports whether the record says that the resource was there already, so that
+// owner did not make it.
+func (r Record) Found() bool {
+	return r.Noted() && r.Compensation[madeKey] == "" && r.Compensation[madeAtKey] != ""
+}
+
+// Made reports whether the record says that owner made this very resource. The time
+// counts, because a deleted one can be followed by another's under the same name. So does
+// the owner, because a copied folder has the log of the checkout it was copied from. What
+// a provider adds behind a # is its own proof of the attempt, which its list does not show.
+func (r Record) Made(externalID string, created time.Time, owner string) bool {
+	at, err := time.Parse(time.RFC3339Nano, r.Compensation[madeAtKey])
+	id, _, _ := strings.Cut(r.Compensation[madeKey], "#")
+	return err == nil && (id == externalID || r.Compensation[madeKey] == externalID) && externalID != "" && r.Compensation[MadeBy] == owner && !created.IsZero() &&
+		at.Sub(created).Abs() < time.Second
 }
 
 // Compensated records that the resource has been deleted.
@@ -340,7 +396,12 @@ func (j *Journal) Replay(ctx context.Context, env string, reg *Registry) (Replay
 			out.Skipped = append(out.Skipped, rec)
 			continue
 		}
-		if err := d.Delete(ctx, rec); err != nil {
+		err := d.Delete(ctx, rec)
+		if errors.Is(err, ErrNoDeleter) {
+			out.Skipped = append(out.Skipped, rec)
+			continue
+		}
+		if err != nil {
 			out.Failed++
 			out.Errors = append(out.Errors, fmt.Errorf("%s %s (%s): %w",
 				rec.Provider, rec.Kind, displayID(rec), err))
@@ -498,6 +559,6 @@ func isUniqueViolation(err error) bool {
 	return strings.Contains(err.Error(), "UNIQUE constraint failed")
 }
 
-// ErrNoDeleter is returned by a registry lookup helper for callers that want
-// an error rather than a boolean.
+// ErrNoDeleter is returned by a deleter that has nothing to delete this record with.
+// The record stays, as one without a deleter does.
 var ErrNoDeleter = errors.New("journal: no deleter is registered for this provider and kind")

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -300,6 +301,7 @@ func TestTheClusterRuntimeIsGivenTheOwner(t *testing.T) {
 type storeOf struct {
 	provider.Datastore
 	envID     string
+	created   time.Time
 	destroyed int
 }
 
@@ -309,7 +311,7 @@ func (p *storeOf) Destroy(context.Context, provider.Branch) error {
 	return nil
 }
 func (p *storeOf) Inventory(context.Context) ([]provider.Resource, error) {
-	return []provider.Resource{{ID: "af_events_1", EnvID: p.envID}, {ID: "af_golden"}}, nil
+	return []provider.Resource{{ID: "af_events_1", EnvID: p.envID, CreatedAt: p.created}, {ID: "af_golden"}}, nil
 }
 func (p *storeOf) Close() error { return nil }
 
@@ -327,10 +329,12 @@ func TestADatastoreGoesOnlyWithAnOwnRecordAndAnAnswer(t *testing.T) {
 		answer    error
 		recorded  bool
 		elsewhere bool
+		ageless   bool
 		destroyed bool
 		says      string
 	}{
 		"ours, in the log":                      {recorded: true, destroyed: true},
+		"in the log, but nobody knows how old":  {recorded: true, ageless: true, says: "af_events_1"},
 		"ours, not in the log":                  {says: "af_events_1"},
 		"no answer, in the log":                 {answer: down, recorded: true, says: "could not be reached"},
 		"no answer, not in the log":             {answer: down, says: "af_events_1"},
@@ -343,7 +347,10 @@ func TestADatastoreGoesOnlyWithAnOwnRecordAndAnAnswer(t *testing.T) {
 			db, err := state.Open(ctx, t.TempDir())
 			require.NoError(t, err)
 			defer func() { _ = db.Close() }()
-			store := &storeOf{envID: o.envID}
+			store := &storeOf{envID: o.envID, created: time.Now()}
+			if c.ageless {
+				store.created = time.Time{}
+			}
 			h := &datastoreHandle{decl: schema.Datastore{Name: "events"}, prov: store}
 			if !c.elsewhere {
 				h.server = &clickhouse.LocalServer{}
@@ -351,8 +358,9 @@ func TestADatastoreGoesOnlyWithAnOwnRecordAndAnAnswer(t *testing.T) {
 			s := &session{db: db, runtime: asking{fakes.NewRuntime(), c.answer}, dbProv: onDocker{fakes.NewInMemoryDatabase()},
 				journal: journal.New(db, c0, nil), stores: []*datastoreHandle{h}}
 			if c.recorded {
-				_, err = s.journal.Intent(ctx, o.envID, "clickhouse", journal.KindDatastoreBranch, o.envID+"/events", nil)
+				rec, err := s.journal.Intent(ctx, o.envID, "clickhouse", journal.KindDatastoreBranch, o.envID+"/events", nil)
 				require.NoError(t, err)
+				require.NoError(t, s.journal.NoteMade(ctx, rec.ID, "af_events_1", store.created, o.Owner().Hash))
 			}
 			var refusal error
 			refusal, s.unsure = o.whose(ctx, s, o.envID)

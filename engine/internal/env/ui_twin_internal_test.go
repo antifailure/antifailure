@@ -47,7 +47,9 @@ func TestLeftBehind_AnAnswerWithNoErrorCanStillHoldResources(t *testing.T) {
 	t.Parallel()
 	require.Empty(t, leftBehind(&Teardown{Removed: 3}, nil))
 	require.Len(t, leftBehind(&Teardown{Pending: []provider.PendingResource{{Kind: "volume", ID: "v"}}}, nil), 1)
-	require.Equal(t, []string{"no daemon"}, leftBehind(nil, errors.New("no daemon")))
+	require.Equal(t, []Leftover{{Line: "database d: whose?", Unproven: true}},
+		leftBehind(&Teardown{Pending: []provider.PendingResource{{Kind: "database", ID: "d", Reason: "whose?", Unproven: true}}}, nil))
+	require.Equal(t, []Leftover{{Line: "no daemon"}}, leftBehind(nil, errors.New("no daemon")))
 }
 
 func TestFinishTeardown_OnlyAPlainBranchNameIsWrittenIntoACommand(t *testing.T) {

@@ -80,7 +80,7 @@ type interfaceResult struct {
 	decisions []local.Decision
 	// leftover is what that environment did not remove. The run answers for it
 	// under the cleanup policy, as it does for its own.
-	leftover []string
+	leftover []env.Leftover
 	// unread is why the second environment's network log is missing.
 	unread error
 }
@@ -98,7 +98,7 @@ func (i *earlyInterface) result(ctx context.Context, o interfaceInspector, runne
 	}
 	i.wait()
 	var notes []string
-	var leftover []string
+	var leftover []env.Leftover
 	if i.twin != nil && len(i.twin.Leftover) > 0 {
 		leftover = i.twin.Leftover
 		notes = append(notes, "the app copy used to check the screens was not fully removed. "+
@@ -122,16 +122,19 @@ func (i *earlyInterface) result(ctx context.Context, o interfaceInspector, runne
 
 // addLeftover puts another environment's leftovers in the run's own cleanup.
 // What a provider answered is in them, so they are redacted like the rest.
-func addLeftover(e *Env, run *report.Run, leftover []string) {
+func addLeftover(e *Env, run *report.Run, leftover []env.Leftover) {
 	if len(leftover) == 0 {
 		return
 	}
 	if run.Cleanup == nil {
 		run.Cleanup = &report.Cleanup{}
 	}
-	for _, line := range leftover {
-		run.Cleanup.Pending = append(run.Cleanup.Pending, e.Redactor.String(line))
+	for _, left := range leftover {
+		run.Cleanup.Pending = append(run.Cleanup.Pending, e.Redactor.String(left.Line))
 		run.Cleanup.Kinds = append(run.Cleanup.Kinds, "interface environment")
+		if left.Unproven {
+			run.Cleanup.Unproven++
+		}
 	}
 }
 

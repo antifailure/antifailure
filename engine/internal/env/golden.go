@@ -1670,10 +1670,30 @@ func (o *Orchestrator) DestroyGolden(ctx context.Context, version string) error 
 	defer s.close()
 	for _, ds := range datastoreDeclarations(o.opts.Manifest) {
 		if own, ok := strings.CutPrefix(version, ds.Name+"."); ok {
-			return o.withDatastore(ctx, ds, func(p provider.Datastore) error { return p.DestroyGolden(ctx, own) })
+			return o.hidden(ctx, o.withDatastore(ctx, ds, func(p provider.Datastore) error { return p.DestroyGolden(ctx, own) }))
 		}
 	}
-	return s.dbProv.DestroyGolden(ctx, version)
+	return o.hidden(ctx, s.dbProv.DestroyGolden(ctx, version))
+}
+
+// hiddenError is an error whose text shows no address or password, and which is still
+// the same error to everything that asks what it is.
+type hiddenError struct {
+	said string
+	err  error
+}
+
+func (e hiddenError) Error() string { return e.said }
+func (e hiddenError) Unwrap() error { return e.err }
+
+// hidden is for the words of a provider or a driver, which can hold the address it
+// called, with the user and the password in it.
+func (o *Orchestrator) hidden(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	o.learnSecrets(context.WithoutCancel(ctx), nil)
+	return hiddenError{o.hide(err.Error()), err}
 }
 
 // PreviewRow is one row before and after masking.
@@ -1758,9 +1778,6 @@ func (o *Orchestrator) VerifyGolden(ctx context.Context, version string) (verify
 	defer s.close()
 
 	verifyEnv := o.envID + "-verify"
-	if s.dbProv.Name() == "pgurl" {
-		verifyEnv = "verify/" + rand.Text()
-	}
 	branch, err := o.scratchBranch(ctx, s, version, verifyEnv, nil)
 	if err != nil {
 		return verify.Report{}, err
@@ -1770,7 +1787,7 @@ func (o *Orchestrator) VerifyGolden(ctx context.Context, version string) (verify
 		defer cancel()
 		// Removed whether or not the check passed. A verification branch that
 		// outlives the check is a copy of the data nobody is watching.
-		_ = o.guardedDestroy(c, s, verifyEnv, branch.ProviderRef, func(c context.Context) error { return s.dbProv.Destroy(c, branch) })
+		_ = o.dropCopy(c, s, branch)
 	}()
 
 	// The check connects and reads this branch, so its mail provider comes off

@@ -67,7 +67,7 @@ func (o *Orchestrator) MarkNoCache() { o.noCache = true }
 
 // MarkFreshDatabase tells the orchestrator to always reset an existing database
 // branch rather than reusing it. Called by af ci, af test --ci, and af up --fresh.
-func (o *Orchestrator) MarkFreshDatabase() { o.opts.FreshDatabase = true }
+func (o *Orchestrator) MarkFreshDatabase() { o.opts.FreshDatabase, o.opts.goOn = true, &notNew{} }
 
 // RunChecks runs the manifest's checks, in declared order, and returns what each
 // reported.
