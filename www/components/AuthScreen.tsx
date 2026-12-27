@@ -82,7 +82,7 @@ export function AuthScreen() {
         Sign in
       </h1>
       <p className="mt-4 text-base leading-snug tracking-extra-tight text-gray-new-30">
-        Use GitHub to access your Antifailure workspace.
+        Use the GitHub account you signed up with.
       </p>
 
       {/* An anchor, not a form: .github/workflows/signup.yml checks the built
@@ -101,11 +101,11 @@ export function AuthScreen() {
           The rendered sentence claims neither, which is why it did not go
           stale with the comment that used to sit here. */}
       <p className="mt-7 text-[15px] leading-normal tracking-extra-tight text-gray-new-30">
-        No organization yet?{" "}
+        New here?{" "}
         <a className={linkClass} href="/request-demo">
           Book a demo
         </a>{" "}
-        to see Antifailure with your team. Joining an existing workspace? Open your invitation link.
+        to see Antifailure with your team. Joining your team? Open your invitation link.
       </p>
 
       {/* The two cases the button above does not serve, named rather
@@ -115,18 +115,18 @@ export function AuthScreen() {
           known day, which is the only route on this site that does. */}
       <div className="mt-9 border-t border-gray-new-90 pt-6">
         <p className="text-[15px] leading-normal tracking-extra-tight text-gray-new-30">
-          Need single sign-on, a security review, or a team agreement?{" "}
+          Need company sign-in, a security review or a contract?{" "}
           <a className={linkClass} href="/contact#enterprise">
             Talk to us
-          </a>{" "}
-          about your requirements.
+          </a>
+          .
         </p>
         <p className="mt-4 text-[15px] leading-normal tracking-extra-tight text-gray-new-30">
-          Run the open-source engine locally with the{" "}
+          Want to run it on your own computer? Follow the{" "}
           <a className={linkClass} href="/docs/getting-started/quickstart">
             quickstart
           </a>
-          . No account required.
+          . No account needed.
         </p>
       </div>
 

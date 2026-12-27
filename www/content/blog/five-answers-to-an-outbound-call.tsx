@@ -2,35 +2,35 @@ import type { Post } from "@/lib/blog";
 
 export const EGRESS_MODES: Post = {
   slug: "five-answers-to-an-outbound-call",
-  title: "Choose how external services behave in a test",
-  dek: "Mock payments, capture messages, or use a sandbox. A policy for each host lets your application run complete flows inside a controlled environment.",
-  summary: "Antifailure's seven per-host egress modes and how to choose the right one for an integration.",
+  title: "What a test should do when your app calls another company",
+  dek: "Apps send emails and charge cards through other companies. Here is how to test that without reaching a real customer.",
+  summary: "The seven ways Antifailure can answer when your app calls an outside service, and when to use each one.",
   published: "2026-08-27",
-  updated: "2026-09-26",
-  tags: ["Testing", "Networking", "Third-party APIs"],
+  updated: "2026-12-27",
+  tags: ["Testing", "Outside services"],
   body: (
     <>
-      <p>Your application still calls its integrations in a test environment. A signup sends email, a subscription flow calls a payment API, and a background worker posts a webhook.</p>
-      <p>Each integration needs an intentional response. Antifailure lets you set a policy per host, so one run can capture email, simulate payments, and block unknown destinations.</p>
-      <h2>Seven modes for different jobs</h2>
+      <p>Your app does not work alone. It asks one company to send an email and another to charge a card. It still does that while you test it.</p>
+      <p>So you have to decide what each of those calls should do in a test. In Antifailure you set this for each service. One run can catch the emails, use a stand-in for payments and block everything else.</p>
+      <h2>Seven ways to answer a call</h2>
       <ul>
-        <li><strong>BLOCK.</strong> Refuse the request and record the gateway decision. This is the default for unlisted hosts.</li>
-        <li><strong>ALLOW.</strong> Permit explicitly configured calls with a rate limit.</li>
-        <li><strong>SANDBOX.</strong> Use test credentials and reject a live key detected on the way out.</li>
-        <li><strong>CAPTURE.</strong> Store email or SMS in a searchable test inbox. An agent can retrieve a magic link and complete a sign-in flow.</li>
-        <li><strong>MOCK.</strong> Return configured responses. The built-in Stripe pack maintains state across supported payment and subscription flows.</li>
-        <li><strong>EMULATE.</strong> Route calls to a service such as LocalStack or Azurite running inside the environment, without changing the application's endpoint.</li>
-        <li><strong>SYNTH.</strong> Generate a response with a model. Checks that depend on a synthesized response remain unverified.</li>
+        <li><strong>Block.</strong> The call is stopped and written down. This happens to every service you did not list.</li>
+        <li><strong>Allow.</strong> The call goes through, up to a limit you set.</li>
+        <li><strong>Sandbox.</strong> The call uses a test account. If Antifailure finds a live key in it, the call is stopped.</li>
+        <li><strong>Capture.</strong> Emails and texts land in a test inbox. An AI agent can open the sign-in link in one and carry on.</li>
+        <li><strong>Mock.</strong> A stand-in gives the answer you chose. The one for Stripe comes with Antifailure.</li>
+        <li><strong>Emulate.</strong> The call goes to a copy of the service that runs next to your app, such as LocalStack.</li>
+        <li><strong>Synth.</strong> An AI model makes up an answer. Checks that rely on it are marked as not proven.</li>
       </ul>
-      <h2>Use stateful mocks for a complete flow</h2>
-      <p>A single response fixture is useful for testing one API call. A subscription lifecycle needs more: creating, changing, renewing, and cancelling must affect what later requests return.</p>
-      <p>The Stripe pack supports checkout, subscriptions, renewals, and cancellations with signed webhooks. This lets a test exercise the application code that handles those events without reaching a live payment processor.</p>
-      <h2>Keep the policy at the network boundary</h2>
-      <p>The running application shares a network namespace with a gateway sidecar. Outbound traffic must pass through the gateway, including calls from libraries that ignore proxy environment variables.</p>
-      <p>When a new integration introduces an unlisted host, the gateway blocks the request. Configure the appropriate mode before testing that flow again. A denied request is recorded; it does not by itself mean every check in the run failed.</p>
-      <h2>Inspect what happened</h2>
-      <p>Use the gateway log to see which requests were allowed, captured, mocked, or refused. Direct connections stopped by network isolation never reach the gateway and do not appear as gateway log entries.</p>
-      <p><a href="/docs/concepts/egress">Read the egress policy guide</a> for configuration and examples.</p>
+      <h2>Payments need a stand-in with a memory</h2>
+      <p>One fixed answer is enough to test one call. A subscription needs more. After a customer cancels, the next call has to say that the plan is cancelled.</p>
+      <p>The Stripe stand-in remembers. It handles checkout, subscriptions, renewals and cancellations, and it sends your app the same kind of signed messages that Stripe does.</p>
+      <h2>One way out</h2>
+      <p>The copy of your app has one way out, and Antifailure stands in it. A part of your app that ignores the usual network settings cannot go around it.</p>
+      <p>When you start using a new service, its calls are blocked until you list it. A blocked call is written down. It does not always mean that the test failed.</p>
+      <h2>See what happened</h2>
+      <p>After a run, you can read which calls were allowed, caught, answered by a stand-in or stopped. A call that tries to go around the way out is stopped too, but it does not show up in this list.</p>
+      <p><a href="/docs/concepts/egress">Read how to set this up</a>.</p>
     </>
   ),
 };

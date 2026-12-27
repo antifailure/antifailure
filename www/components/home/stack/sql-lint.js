@@ -1437,7 +1437,7 @@ function read(src) {
       continue;
     }
     if (a === "GRANT" || a === "REVOKE") {
-      st.idle = "Changes privileges. Nothing already running waits for it.";
+      st.idle = "Changes who may use what. Nothing already running waits for it.";
       continue;
     }
 

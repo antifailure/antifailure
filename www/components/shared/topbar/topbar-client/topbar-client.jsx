@@ -26,6 +26,11 @@ const blocks = (seed) => {
       if (n % 100 < 46 - x * 2) out.push({ x, y, fill: GREENS[(n >> 5) % 11 > 9 ? 3 : (n >> 5) % 3] });
     }
   }
+  // a fourth row, seen only on a phone, where the bar is taller so a thumb can hit it
+  for (let x = 0; x < COLUMNS; x += 1) {
+    n = (n * 1103 + 12345) % 65521;
+    if (n % 100 < 46 - x * 2) out.push({ x, y: 3, fill: GREENS[(n >> 5) % 3] });
+  }
   return out;
 };
 const SIDES = { left: blocks(7), right: blocks(231) };
@@ -34,15 +39,15 @@ const Floor = ({ side }) => (
   <svg
     className={cn('topbar-floor', side)}
     width={COLUMNS * CELL}
-    height={3 * CELL}
-    viewBox={`0 0 ${COLUMNS * CELL} ${3 * CELL}`}
+    height={4 * CELL}
+    viewBox={`0 0 ${COLUMNS * CELL} ${4 * CELL}`}
     aria-hidden
   >
     {SIDES[side].map(({ x, y, fill }) => (
       <rect key={`${x}-${y}`} x={x * CELL} y={y * CELL} width={CELL} height={CELL} fill={fill} />
     ))}
     <path
-      d={`${Array.from({ length: COLUMNS }, (_, x) => `M${(x + 1) * CELL - 0.5} 0V36`).join('')}M0 11.5H${COLUMNS * CELL}M0 23.5H${COLUMNS * CELL}`}
+      d={`${Array.from({ length: COLUMNS }, (_, x) => `M${(x + 1) * CELL - 0.5} 0V48`).join('')}M0 11.5H${COLUMNS * CELL}M0 23.5H${COLUMNS * CELL}M0 35.5H${COLUMNS * CELL}`}
     />
   </svg>
 );
@@ -65,7 +70,7 @@ const TopbarClient = ({ text, action, link }) => {
     <aside aria-label="Announcement">
       <Link
         className={cn(
-          'group relative z-50 h-9 w-full overflow-hidden px-4 py-2.5 safe-paddings',
+          'group relative z-50 h-9 lg:h-11 w-full overflow-hidden px-4 py-2.5 safe-paddings',
           'flex items-center justify-center',
           'topbar border-b',
           'focus-visible:-outline-offset-2'

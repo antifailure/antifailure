@@ -113,7 +113,7 @@ const MobileMenu = () => {
 
   return (
     <>
-      <div className="absolute top-3 right-7 z-50 hidden gap-5 lg:flex lg:items-center lg:gap-x-4 sm:right-4">
+      <div className="absolute top-1.5 right-5.5 z-50 hidden gap-5 lg:flex lg:items-center lg:gap-x-4 sm:right-2.5">
         <Burger
           className="relative flex text-black dark:text-white"
           dataTest="mobile-menu-toggle"
@@ -132,7 +132,7 @@ const MobileMenu = () => {
         >
           <div
             className={cn('relative h-full pt-14 pb-[101px] sm:pb-[125px]', {
-              'pt-[96px]': hasTopbar,
+              'pt-[104px]': hasTopbar,
             })}
           >
             <ul className="no-scrollbars flex h-full flex-col overflow-y-auto px-8 pt-1 sm:px-5 sm:pt-3">
@@ -144,7 +144,7 @@ const MobileMenu = () => {
               {actions.map(({ id, text, href }, index) => (
                 <Button
                   key={id}
-                  className={cn('h-9 px-[18px]', index === 0 && 'border border-gray-new-40')}
+                  className={cn('h-11 px-[18px]', index === 0 && 'border border-gray-new-40')}
                   to={href}
                   theme={index === 0 ? 'transparent' : 'white-filled-multi'}
                   size="xxs"

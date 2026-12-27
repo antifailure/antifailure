@@ -130,10 +130,11 @@ export default function Page() {
             <div>
               <dt>How it is built</dt>
               <dd>
-                Curious first? <a href="/product/architecture">See how the parts fit together</a>.
+                Curious first? <a href="/product">See how the parts fit together</a>.
               </dd>
             </div>
           </dl>
+          <Shot name="secLetter" className="ask-shot" sizes="(max-width: 860px) 1px, 460px" />
         </Ask>
       </StackPage>
     </SiteLayout>

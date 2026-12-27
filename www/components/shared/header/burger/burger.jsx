@@ -13,7 +13,7 @@ const LINE_STYLE = {
 const Burger = ({ className = null, dataTest = null, isToggled = null, onClick = null }) => (
   <LazyMotion features={domAnimation}>
     <m.button
-      className={cn('relative flex h-8 w-8 shrink after:absolute after:-inset-1.5', className)}
+      className={cn('relative flex h-11 w-11 shrink', className)}
       type="button"
       initial={false}
       animate={isToggled ? 'toggled' : 'initial'}
@@ -22,7 +22,7 @@ const Burger = ({ className = null, dataTest = null, isToggled = null, onClick =
       onClick={onClick}
     >
       <m.span
-        className="absolute top-2 left-1 block h-0.5 w-6 bg-current"
+        className="absolute top-3.5 left-2.5 block h-0.5 w-6 bg-current"
         style={LINE_STYLE}
         variants={{
           initial: {
@@ -55,7 +55,7 @@ const Burger = ({ className = null, dataTest = null, isToggled = null, onClick =
         }}
       />
       <m.span
-        className="absolute top-4 left-1 block h-0.5 w-6 bg-current"
+        className="absolute top-5.5 left-2.5 block h-0.5 w-6 bg-current"
         style={LINE_STYLE}
         variants={{
           initial: {
@@ -81,7 +81,7 @@ const Burger = ({ className = null, dataTest = null, isToggled = null, onClick =
         }}
       />
       <m.span
-        className="absolute top-6 left-1 block h-0.5 w-6 bg-current"
+        className="absolute top-7.5 left-2.5 block h-0.5 w-6 bg-current"
         style={LINE_STYLE}
         variants={{
           initial: {
@@ -114,7 +114,7 @@ const Burger = ({ className = null, dataTest = null, isToggled = null, onClick =
         }}
       />
       <m.span
-        className="absolute top-4 left-[5px] block h-0.5 w-[22px] bg-current"
+        className="absolute top-5.5 left-[11px] block h-0.5 w-[22px] bg-current"
         style={LINE_STYLE}
         variants={{
           initial: {
@@ -147,7 +147,7 @@ const Burger = ({ className = null, dataTest = null, isToggled = null, onClick =
         }}
       />
       <m.span
-        className="absolute top-4 left-[5px] block h-0.5 w-[22px] bg-current"
+        className="absolute top-5.5 left-[11px] block h-0.5 w-[22px] bg-current"
         style={LINE_STYLE}
         variants={{
           initial: {

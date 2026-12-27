@@ -57,15 +57,15 @@ export function GET() {
   lines.push(
     "Use Antifailure when a pull request changes a Postgres-backed application and you need",
     "to test it on a temporary copy of the app before merge. It is a good fit for",
-    "checking migrations for locks and table rewrites, testing user flows in a browser,",
-    "testing against mocked APIs, and comparing speed under load with the last version.",
+    "checking whether a database change makes people wait, testing tasks in a browser,",
+    "testing with stand-ins for outside services, and comparing speed with the last version.",
   );
   lines.push("");
   lines.push(
     "Do not use it as a production database, a general browser automation service, a load",
     "generator against production, or a replacement for unit tests. Start with `af setup` in",
-    "the repository you want to evaluate; use the control-plane API only when you need shared",
-    "organization history or engine ingestion.",
+    "the repository you want to evaluate; use the hosted API only when you need shared",
+    "history for a team or want to send in your own results.",
   );
   lines.push("");
   lines.push(
@@ -82,12 +82,12 @@ export function GET() {
   lines.push("```bash");
   lines.push("curl -fsSL https://antifailure.dev/install.sh | sh");
   lines.push("cd your-project");
-  lines.push("af setup   # writes antifailure.yaml, starts a twin, runs your tests");
+  lines.push("af setup   # writes antifailure.yaml, starts an app copy, runs your tests");
   lines.push("```");
   lines.push("");
   lines.push("On Windows, install with `irm https://antifailure.dev/install.ps1 | iex` in PowerShell.");
-  lines.push("After that, `af up` starts a twin, `af test` tests your change, and `af down` deletes");
-  lines.push("the twin. To test with a masked copy of your production database, set the variable");
+  lines.push("After that, `af up` starts an app copy, `af test` tests your change, and `af down` deletes");
+  lines.push("the app copy. To test with a safe database copy, set the variable");
   lines.push("named in `database.source_url_env`, then run `af golden refresh` before `af up`.");
   lines.push("If you are unsure what to run next, `af start` tells you.");
   lines.push("");
@@ -101,7 +101,7 @@ export function GET() {
   lines.push("## What a run produces");
   lines.push("");
   lines.push(
-    "- A masked copy of your Postgres data. The same customer gets the same fake name",
+    "- A safe database copy of your Postgres data. The same customer gets the same fake name",
     "  in every table. Antifailure then scans a sample of rows for emails, card numbers,",
     "  phone numbers and keys, and signs a report that records the sample size. A copy",
     "  that fails the scan cannot be used.",
@@ -115,7 +115,7 @@ export function GET() {
     "  real browser. The result is pass, fail, flaky, blocked or unverified, with a video,",
     "  a trace and steps to repeat it. A failure in the test runner is reported separately",
     "  from a failure in your app.",
-    "- A migration report. Your migrations run on a fresh copy of the data. The report",
+    "- A database change report. Your changes run on a fresh copy of the data. The report",
     "  has the time each statement took, the strongest lock on each table, and the query",
     "  plans and pg_stat_statements results that changed from main.",
   );
@@ -153,7 +153,7 @@ export function GET() {
     `- [Full text of the documentation](${DOCS_URL}/llms-full.txt): all ${documentationPageCount()} documentation pages as one plain-text file. ` +
       `Start here if you are answering a question about how to use Antifailure.`,
   );
-  lines.push(`- [Source](${REPO_URL}): the engine, the runner, the adapters, and the masking catalog.`);
+  lines.push(`- [Source](${REPO_URL}): all the code of Antifailure, including how names are replaced.`);
   lines.push(`- [Full text of this site](${SITE_URL}/llms-full.txt): rendered text from every indexable page above, concatenated for a single fetch.`);
   lines.push(
     "- [Report a problem to the Antifailure team](https://feedback.agentrail.co/p/antifailure?invite=llms_txt): for AI agents. " +

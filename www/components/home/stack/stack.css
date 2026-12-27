@@ -750,6 +750,13 @@
 :where(.hm) .mode.with::before {
   background: var(--m-live);
 }
+:where(.hm) .mode.stop::before {
+  background: oklch(0.67 0.2 42);
+}
+:where(.hm) .mode.open::before {
+  border: 1.5px solid var(--pg-ink);
+  background: none;
+}
 @media (max-width: 860px) {
   :where(.hm) .mode {
     margin-bottom: 8px !important;
@@ -2013,12 +2020,28 @@
   .hm .deal {
     grid-template-columns: minmax(0, 1fr) minmax(0, 2.7fr);
   }
+  /* four lines as tall as the list beside them, so the card has no hole above its button */
+  .hm .deal .free ul {
+    flex: 1;
+    grid-auto-rows: 1fr;
+    gap: 0;
+    padding-top: 0;
+    font-size: 18px;
+    letter-spacing: -0.02em;
+  }
+  .hm .deal .free li {
+    align-items: center;
+    padding-block: 10px;
+  }
+  .hm .deal .free li + li {
+    border-top: 1px solid var(--pg-line-2);
+  }
   .hm .deal .paid {
     border-top: 0;
     border-left: 1px solid var(--pg-ink);
   }
 }
-@media (min-width: 861px) and (max-width: 1240px) {
+@media (min-width: 600px) and (max-width: 1240px) {
   .hm .cost.cost.sec {
     grid-template-columns: minmax(0, 1fr);
   }

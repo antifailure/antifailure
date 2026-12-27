@@ -2,34 +2,34 @@ import type { Post } from "@/lib/blog";
 
 export const MASKING_ATTESTATION: Post = {
   slug: "proving-the-masking-worked",
-  title: "Check the data after masking it",
-  dek: "Masking rules can miss new columns and copied personal details. A read-back scan checks the result before a test environment uses it.",
-  summary: "How deterministic masking, read-back scanning, and signed attestations prepare data for testing.",
+  title: "Replaced the names in your data? Check it again",
+  dek: "Real names and emails hide in places you forget. So look at the copy again after you replace them, before a test uses it.",
+  summary: "Where personal details hide in a database, how Antifailure replaces them, and how it checks the result.",
   published: "2026-08-28",
-  updated: "2026-09-26",
-  tags: ["Postgres", "Data masking", "Privacy"],
+  updated: "2026-12-27",
+  tags: ["Postgres", "Privacy"],
   body: (
     <>
-      <p>Replacing an email address in one column does not remove every copy of it. The same detail may appear on an invoice, inside a webhook payload, or in an old support note.</p>
-      <p>Masking needs two stages: transform the data, then inspect the result. Antifailure keeps both stages inside your infrastructure.</p>
-      <h2>Where personal details can remain</h2>
+      <p>You replace the email address in your customer table. The same address may still be on an invoice, in an old support note or in a message from another company.</p>
+      <p>So there are two jobs. Replace the personal details, then look at the result. Antifailure does both on your own machines.</p>
+      <h2>Where personal details hide</h2>
       <ul>
-        <li><strong>Copied fields.</strong> An invoice may preserve the billing address from the time of purchase.</li>
-        <li><strong>JSON payloads.</strong> Stored API responses can contain details several levels deep.</li>
-        <li><strong>Free text.</strong> Notes and messages may contain phone numbers, addresses, or keys.</li>
-        <li><strong>Audit history.</strong> Event records can retain values that have since changed elsewhere.</li>
-        <li><strong>New columns.</strong> Schema changes can add fields that existing masking rules do not cover.</li>
+        <li><strong>Copies.</strong> An invoice may keep the address from the day of the sale.</li>
+        <li><strong>Saved answers.</strong> What other companies sent to your app can hold details deep inside.</li>
+        <li><strong>Notes.</strong> People type phone numbers, addresses and keys into free text.</li>
+        <li><strong>History.</strong> Old records can keep a value that was changed everywhere else.</li>
+        <li><strong>New columns.</strong> Your app grows, and your data rules may not cover the new parts yet.</li>
       </ul>
-      <h2>Preserve relationships while replacing identities</h2>
-      <p>If two related values are replaced independently, a join or application workflow can break before the test reaches the code you changed. Deterministic masking maps the same input to the same replacement across tables and refreshes.</p>
-      <p>Antifailure compiles masking rules to SQL and runs them in resumable chunks. Related data stays consistent, and an interrupted masking operation can resume.</p>
-      <h2>Read back the result</h2>
-      <p>After masking, a scanner checks every table and column for values that resemble emails, card numbers, phone numbers, or keys. It samples up to 2,000 rows per column by default.</p>
-      <p>The sample size matters. This check can identify an unmasked column, but it does not prove that every row is free of sensitive data. The signed attestation records the sample size and findings so the scope is visible.</p>
-      <h2>Verify before branching</h2>
-      <p>A reusable snapshot, called a golden, must pass verification before Antifailure can branch it. A failed scan stops environment creation so your team can correct the masking rules first.</p>
-      <p>Keep the attestation with the run evidence. It records what was checked and gives reviewers a concrete basis for deciding whether the data is ready for testing.</p>
-      <p><a href="/docs/concepts/masking">See the data preparation flow</a> or read the <a href="/docs/security/data-boundary">data boundary guide</a>.</p>
+      <h2>The same person gets the same fake name</h2>
+      <p>If one customer gets two different fake emails, your app cannot match the customer to their orders. The test then breaks for the wrong reason.</p>
+      <p>Antifailure gives the same value the same replacement in every table, each time you refresh the copy. It works in small steps, so it can carry on if something stops it.</p>
+      <h2>Then look again</h2>
+      <p>After that, a scan looks at every table and column for things that look like emails, card numbers, phone numbers or keys. It reads up to 2,000 rows of each column unless you change that.</p>
+      <p>That number matters. The scan can find a column you forgot. It reads a sample, so it is no proof about every single row. The signed report says how many rows were read and what was found.</p>
+      <h2>A copy that fails is not used</h2>
+      <p>A copy that passes the scan is called a safe database copy, and your tests start from it. If the scan finds something, no test can use the copy until you fix your data rules.</p>
+      <p>Keep the report with your test results. It helps your team decide whether the data is ready.</p>
+      <p><a href="/docs/concepts/masking">See how names are replaced</a> or read <a href="/docs/security/data-boundary">where your data goes</a>.</p>
     </>
   ),
 };

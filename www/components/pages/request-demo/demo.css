@@ -46,3 +46,9 @@
 @media (min-width: 861px) {
   .hm .ask { grid-template: "words form" 1fr / minmax(0, 1fr) minmax(0, 1fr); }
 }
+/* a drawing under the words, where the form beside them is much taller; a phone goes straight to the form */
+.hm .ask-shot { display: none; }
+@media (min-width: 861px) {
+  .hm .ask .demo-words:has(.ask-shot) { display: flex; flex-direction: column; }
+  .hm .ask-shot { display: block; width: min(100%, 460px); margin: auto auto 0; padding-top: 32px; }
+}

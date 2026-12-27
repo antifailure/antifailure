@@ -42,10 +42,6 @@ const Footer = () => {
                 Antifailure is open source on GitHub
               </span>
             </div>
-            <p className="mt-8 max-w-146 text-[0.8125rem]/snug tracking-extra-tight text-gray-new-40">
-              © Antifailure {new Date().getFullYear()}. MIT licensed, except the ee directory.
-              Builds are reproducible and signed with cosign keyless.
-            </p>
           </div>
 
           <div className="flex w-fit gap-x-[88px] xl:w-180 xl:shrink-0 xl:gap-x-6 lg:grid lg:w-full lg:grid-cols-4 lg:gap-y-10 md:grid-cols-2">
@@ -97,12 +93,13 @@ const Footer = () => {
           className="flex flex-row justify-between gap-5 lg:w-full lg:flex-col-reverse lg:items-start"
           size="1920"
         >
-          <Link className={linkClassName} to="https://antifailure.github.io/antifailure/">
-            Service status
-          </Link>
+          <p className="max-w-[440px] text-pretty text-[0.8125rem]/snug tracking-extra-tight text-gray-new-40">
+            © Antifailure {new Date().getFullYear()}. MIT licensed, except the ee directory.
+            Anyone can check that a build came from us, and make the same build again from our code.
+          </p>
           <nav
             aria-label="Legal"
-            className="flex w-full max-w-214 flex-wrap justify-between gap-x-6 gap-y-1 xl:max-w-180 lg:max-w-md lg:justify-start"
+            className="flex w-full max-w-214 flex-wrap justify-between gap-x-6 gap-y-1 xl:max-w-180 xl:shrink-0 lg:max-w-none lg:justify-start"
           >
             {legal.map((item) => (
               <Link key={item.id} className={cn(linkClassName, 'py-3.5 -my-3.5 lg:my-0 lg:py-3')} to={item.href}>
