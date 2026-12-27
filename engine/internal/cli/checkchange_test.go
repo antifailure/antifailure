@@ -105,7 +105,7 @@ type fakeWatch struct{ f *fakeCopy }
 
 func (f *fakeCopy) watchServices(context.Context) serviceWatch {
 	f.watching = true
-	f.looks = append(f.looks, "begin after "+f.calls[len(f.calls)-1])
+	f.looks = append(f.looks, "begin after "+f.lastStep())
 	return fakeWatch{f}
 }
 
@@ -113,7 +113,7 @@ func (w fakeWatch) Look(_ context.Context, part servicehealth.Part) {
 	name := map[servicehealth.Part]string{
 		servicehealth.Repeated: "as on the base", servicehealth.Loaded: "with load", servicehealth.Alone: "only here",
 	}[part]
-	w.f.looks = append(w.f.looks, name+" after "+w.f.calls[len(w.f.calls)-1])
+	w.f.looks = append(w.f.looks, name+" after "+w.f.lastStep())
 }
 
 func (w fakeWatch) Reading() servicehealth.Reading { return w.f.services }
@@ -133,6 +133,14 @@ func (f *fakeCopy) did(what string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, what)
+}
+
+// lastStep is the step that was taken last. The services are looked at while load runs, so
+// it takes the lock that did takes.
+func (f *fakeCopy) lastStep() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls[len(f.calls)-1]
 }
 
 func (f *fakeCopy) EnvID() string                   { return "shop-1" }
