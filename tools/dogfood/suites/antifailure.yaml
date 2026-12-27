@@ -31,6 +31,11 @@ checks:
     command: ./enterprise.sh
     timeout: 20m
 
+  - name: enterprise-web
+    description: The enterprise web packages pass their tests, and the community ones do not use them.
+    command: ./enterprise-web.sh
+    timeout: 15m
+
   - name: website-tests
     description: The website and its API pass their tests, and no link on the built site is broken.
     command: ./website.sh

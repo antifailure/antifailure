@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Prints which of the parts runs the test that catches a planted bug.
+#
+#   tools/dogfood/engine-part.sh engine-dead-run-passes 6
+#
+# Asked each time, because the parts are balanced again when a package is added.
+set -euo pipefail
+name="${1:?the planted bug}" parts="${2:?how many parts}"
+cd "$(dirname "$0")/../.."
+test="$(awk -v n="$name" '$1 == n { print $2 }' tools/dogfood/planted/reasons.txt)"
+[[ "$test" == Test* ]] || { echo "planted/reasons.txt names no Go test for $name" >&2; exit 1; }
+file="$(grep -rl --include='*_test.go' "^func $test(" engine || true)"
+[ -n "$file" ] && [ "$(wc -l <<< "$file")" -eq 1 ] || { echo "$test is not in exactly one file: ${file:-none}" >&2; exit 1; }
+AF_ENGINE_SHARD="1/$parts" AF_ENGINE_SHARD_FIND="github.com/antifailure/antifailure/$(dirname "$file")" go run ./tools/enginetest .

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -73,13 +74,7 @@ func run(root string, call invoke, spec shard.ShardSpec) error {
 		return fmt.Errorf("shard index %d out of range 1..%d", spec.Spec.Index, spec.Spec.Total)
 	}
 
-	// Partition parallel packages into N-1 bins, storage is always shard N
-	parts := shard.Partition(parallel, shard.Weight, spec.Spec.Total-1)
-
-	// Build all bins including storage as the last bin
-	allParts := make([][]string, spec.Spec.Total)
-	copy(allParts, parts)
-	allParts[spec.Spec.Total-1] = []string{storage}
+	allParts := split(parallel, spec.Spec.Total)
 
 	// Verify the partition covers everything exactly once
 	universe := make([]string, 0, len(parallel)+1)
@@ -138,6 +133,38 @@ func outgrown(out string, weight func(string) int) (lines []string) {
 	return lines
 }
 
+// split puts the packages into total-1 balanced parts. The last part is the Docker
+// database package alone.
+func split(parallel []string, total int) [][]string {
+	parts := make([][]string, total)
+	copy(parts, shard.Partition(parallel, shard.Weight, total-1))
+	parts[total-1] = []string{storage}
+	return parts
+}
+
+// find returns the index, from 1, of the part that runs pkg.
+func find(root string, call invoke, total int, pkg string) (int, error) {
+	if total < 2 {
+		return 0, fmt.Errorf("AF_ENGINE_SHARD has to say how many parts there are")
+	}
+	listed, err := call(filepath.Join(root, "engine"), "list", "./...")
+	if err != nil {
+		return 0, fmt.Errorf("listing engine packages: %w", err)
+	}
+	var parallel []string
+	for _, p := range strings.Fields(listed) {
+		if p != storage {
+			parallel = append(parallel, p)
+		}
+	}
+	for i, part := range split(parallel, total) {
+		if slices.Contains(part, pkg) {
+			return i + 1, nil
+		}
+	}
+	return 0, fmt.Errorf("no part runs %s", pkg)
+}
+
 func main() {
 	root := "."
 	if len(os.Args) > 1 {
@@ -177,6 +204,17 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+
+	// Find mode: says which part of AF_ENGINE_SHARD's total runs one package.
+	if pkg := os.Getenv("AF_ENGINE_SHARD_FIND"); pkg != "" {
+		part, err := find(root, call, spec.Total, pkg)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(part)
+		return
 	}
 
 	// Report directory. AF_SHARD_REPORT is a directory; the file written is

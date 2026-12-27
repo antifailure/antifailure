@@ -1,0 +1,180 @@
+name: Dogfood engine
+
+# The engine's own tests, run and judged by Antifailure itself. Each part runs what
+# the same part of ci.yml's "engine tests" runs, and tools/dogfood/engine_test.go
+# holds the two together for as long as both exist.
+#
+# A workflow of its own, because the customer's build waits for a CI run on main
+# that is green as a whole, and a check that is not required must not stop it.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+  # dogfood-proof.yml calls it with a planted bug.
+  workflow_call:
+    inputs:
+      plant:
+        description: The name of a bug in tools/dogfood/planted to put in first.
+        type: string
+        default: ''
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-dogfood-engine${{ inputs.plant }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Git gives up on a crawling download and checkout tries again. The reason and
+  # the numbers are at the top of ci.yml.
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+  GIT_HTTP_LOW_SPEED_TIME: '30'
+
+jobs:
+  changes:
+    name: what this changes, for the engine
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      # A planted bug is not in the pull request, so the answer is not asked.
+      answer: ${{ inputs.plant != '' && 'everything' || steps.website.outputs.answer }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: ./.github/actions/website-only
+        id: website
+
+  parts:
+    name: the engine's own tests ${{ matrix.part }}/6
+    needs: changes
+    if: needs.changes.outputs.answer != 'website-only'
+    runs-on: ubuntu-latest
+    # Above the 45 minutes `af ci` is given, so that it can still write its report.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # With a planted bug one machine runs the one part that has its test.
+        part: ${{ fromJSON(inputs.plant != '' && '["planted"]' || '["1","2","3","4","5","6"]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The tests and `af ci` read the history.
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Plant the bug
+        if: inputs.plant != ''
+        env:
+          PLANT: ${{ inputs.plant }}
+        run: tools/dogfood/plant.sh "$PLANT"
+
+      - uses: ./.github/actions/engine-env
+
+      - uses: ./.github/actions/engine-services
+
+      - name: Which part this is
+        id: part
+        env:
+          PLANT: ${{ inputs.plant }}
+          PART: ${{ matrix.part }}
+        run: |
+          [ -z "$PLANT" ] || PART="$(tools/dogfood/engine-part.sh "$PLANT" 6)"
+          echo "part=$PART" | tee -a "$GITHUB_OUTPUT"
+
+      # What ci.yml's engine tests saved on main. Read only.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: gocache-engine-test-${{ steps.part.outputs.part }}-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-${{ github.sha }}
+          restore-keys: |
+            gocache-engine-test-${{ steps.part.outputs.part }}-${{ runner.os }}-${{ hashFiles('engine/go.sum', 'tools/go.sum', 'go.work.sum') }}-
+            gocache-engine-test-${{ steps.part.outputs.part }}-${{ runner.os }}-
+
+      - name: Build the binary under test
+        run: go build -o bin/af ./engine/cmd/af
+
+      - name: The engine's own tests
+        id: check
+        continue-on-error: ${{ inputs.plant != '' }}
+        env:
+          ENGINE_PART: ${{ steps.part.outputs.part }}/6
+          ENGINE_OUT: ${{ runner.temp }}/engine-out
+        run: |
+          bin/af -C tools/dogfood/engine ci --timeout 45m \
+            --report "$GITHUB_WORKSPACE/dogfood-report.md" \
+            --report-json "$GITHUB_WORKSPACE/dogfood-report.json"
+
+      - name: The tests did run, and say the same
+        # A run that skipped them is green too.
+        if: always() && steps.check.outcome == 'success'
+        run: tools/dogfood/engine-ran.sh dogfood-report.json "$RUNNER_TEMP/engine-out"
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-report${{ inputs.plant && format('-{0}', inputs.plant) }}-${{ matrix.part }}
+          path: |
+            dogfood-report.md
+            dogfood-report.json
+          retention-days: 30
+
+      - name: Keep which packages ran
+        if: always() && inputs.plant == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dogfood-engine-part-${{ matrix.part }}
+          path: ${{ runner.temp }}/engine-out/parts
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: The planted bug was caught, and for the right reason
+        if: inputs.plant != ''
+        env:
+          PLANT: ${{ inputs.plant }}
+          OUTCOME: ${{ steps.check.outcome }}
+        run: tools/dogfood/caught.sh "$PLANT" "$OUTCOME"
+
+  # One name for the six parts. It is red when a part is missing, was cut off or
+  # left out a package.
+  engine-suite:
+    name: dogfood, the engine's own tests
+    needs: [changes, parts]
+    if: ${{ !cancelled() && inputs.plant == '' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Every part passed
+        run: tools/ci/required.sh parts
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: needs.changes.outputs.answer != 'website-only'
+        with:
+          go-version-file: engine/go.mod
+          cache: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.changes.outputs.answer != 'website-only'
+        with:
+          pattern: dogfood-engine-part-*
+          path: ${{ runner.temp }}/parts
+          merge-multiple: true
+
+      - name: Every engine package ran in exactly one part
+        if: needs.changes.outputs.answer != 'website-only'
+        run: go run ./tools/enginetest .
+        env:
+          AF_ENGINE_SHARD_VERIFY: ${{ runner.temp }}/parts
+          GOTOOLCHAIN: local
