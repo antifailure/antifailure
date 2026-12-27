@@ -11,8 +11,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/pelletier/go-toml/v2"
-
 	"github.com/antifailure/antifailure/engine/internal/pip"
 )
 
@@ -433,9 +431,9 @@ func lockPackages(file string, doc table) ([]table, error) {
 }
 
 func tomlTable(file, body string) (table, error) {
-	var t table
-	if err := toml.Unmarshal([]byte(body), &t); err != nil {
-		return nil, fmt.Errorf("%s: it is not valid TOML", file)
+	t, err := pip.TOML([]byte(body))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w, so it was not checked", file, err)
 	}
 	return t, nil
 }
@@ -536,6 +534,35 @@ func located(name string, v any, dir string) []source {
 	return out
 }
 
+var (
+	bareVersion = regexp.MustCompile(`^[0-9][A-Za-z0-9.+!*]*$`)
+	hatchEnv    = regexp.MustCompile(`^tool\.hatch\.envs\.[^.]+$`)
+)
+
+// Look for package lists left after readPyproject took the ones it knows.
+// Build hooks and other tools can put these lists several tables deep.
+func (f *fields) unreadDeps(prefix string, t table) {
+	for key, value := range t {
+		name := prefix + "." + plain(key)
+		// These hold commands, names to leave out and a Python version.
+		if name == "tool.pdm.scripts" || key == "scripts" && hatchEnv.MatchString(prefix) || name == "tool.uv.exclude-dependencies" || name == "tool.uv.dependency-groups" {
+			continue
+		}
+		switch {
+		case key == "dependencies", strings.HasSuffix(key, "-dependencies"), key == "dependency-groups",
+			key == "requires", key == "requires-dist", key == "constraints",
+			// Hatch overrides can set just an environment variable. Look inside them.
+			key == "overrides" && !strings.HasPrefix(prefix, "tool.hatch."),
+			name == "tool.pdm.plugins", name == "tool.uv.dependency-metadata":
+			f.issues.note(f.file, name+" was not checked")
+			continue
+		}
+		for _, child := range tables(value) {
+			f.unreadDeps(name, child)
+		}
+	}
+}
+
 func readPyproject(file, body string, open opener) ([]source, error) {
 	doc, err := tomlTable(file, body)
 	if err != nil {
@@ -547,23 +574,37 @@ func readPyproject(file, body string, open opener) ([]source, error) {
 	sub := fields.sub
 	texts := func(v any) []string { return values[string](fields, v) }
 	issues := &fields.issues
+	// The remaining keys tell us which lists we could not check.
+	take := func(t table, key string) any {
+		v := t[key]
+		delete(t, key)
+		return v
+	}
+	takeTable := func(t table, key string) table {
+		v := sub(t, key)
+		delete(t, key)
+		return v
+	}
 	lists := []any{sub(doc, "project")["dependencies"], sub(doc, "build-system")["requires"]}
 	uv := sub(doc, "tool", "uv")
+	pdm := sub(doc, "tool", "pdm")
+	hatch := sub(doc, "tool", "hatch")
 	for _, k := range []string{"dev-dependencies", "constraint-dependencies", "override-dependencies", "build-constraint-dependencies"} {
-		lists = append(lists, uv[k])
+		lists = append(lists, take(uv, k))
 	}
-	for _, group := range []table{sub(doc, "project", "optional-dependencies"), sub(doc, "dependency-groups"), sub(doc, "tool", "pdm", "dev-dependencies")} {
+	for _, group := range []table{sub(doc, "project", "optional-dependencies"), sub(doc, "dependency-groups"), takeTable(pdm, "dev-dependencies")} {
 		for _, v := range group {
 			lists = append(lists, v)
 		}
 	}
-	for _, v := range sub(doc, "tool", "hatch", "envs") {
+	for name, v := range takeTable(hatch, "envs") {
 		env, ok := v.(table)
 		if !ok {
 			fields.bad()
 			continue
 		}
-		lists = append(lists, env["dependencies"], env["extra-dependencies"])
+		lists = append(lists, take(env, "dependencies"), take(env, "extra-dependencies"))
+		fields.unreadDeps("tool.hatch.envs."+plain(name), env)
 	}
 	for _, l := range lists {
 		if l == nil {
@@ -592,7 +633,35 @@ func readPyproject(file, body string, open opener) ([]source, error) {
 	}
 
 	poetry := sub(doc, "tool", "poetry")
-	named := []table{sub(poetry, "dependencies"), sub(poetry, "dev-dependencies"), sub(uv, "sources")}
+	overrides := takeTable(sub(pdm, "resolution"), "overrides")
+	named := []table{sub(poetry, "dependencies"), sub(poetry, "dev-dependencies"), sub(poetry, "requires-plugins"), takeTable(uv, "sources"), overrides}
+	for _, v := range sub(poetry, "build-constraints") {
+		deps, ok := v.(table)
+		if !ok {
+			fields.bad()
+			continue
+		}
+		named = append(named, deps)
+	}
+	// A PDM override can give the address itself in place of a version.
+	for name, v := range overrides {
+		raw, ok := v.(string)
+		raw = strings.TrimSpace(raw)
+		if !ok || bareVersion.MatchString(raw) {
+			continue
+		}
+		if anyScheme.MatchString(raw) {
+			raw = " @ " + raw
+		}
+		found, err := requirement(name+raw, dir)
+		if err != nil {
+			issues.note(file, err.Error())
+		}
+		out = append(out, found...)
+	}
+	fields.unreadDeps("tool.pdm", pdm)
+	fields.unreadDeps("tool.uv", uv)
+	fields.unreadDeps("tool.hatch", hatch)
 	for _, v := range sub(poetry, "group") {
 		group, ok := v.(table)
 		if !ok {
@@ -610,7 +679,7 @@ func readPyproject(file, body string, open opener) ([]source, error) {
 		}
 	}
 
-	for _, v := range []any{uv["index"], poetry["source"], sub(doc, "tool", "pdm")["source"]} {
+	for _, v := range []any{uv["index"], poetry["source"], pdm["source"]} {
 		if v != nil && !validLocations(v, false) {
 			issues.note(file, "a dependency entry could not be read")
 		}
