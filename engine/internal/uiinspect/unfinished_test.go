@@ -12,6 +12,9 @@ func TestUnfinishedIsWhatWasPlannedAndHasNoAnswer(t *testing.T) {
 	require.Empty(t, Unfinished(&Report{Verdict: "pass", Detail: "0 defects", Missing: []string{
 		`Did not press "Sign out" on /: it looks like it destroys state`,
 	}}), "a limit of a finished inspection")
+	walked := &Report{Verdict: "pass", Detail: "0 defects"}
+	walked.Walks.Taken, walked.Walks.Ended = 160, "budget"
+	require.Empty(t, Unfinished(walked), "longer walks that were ended leave nothing without an answer")
 
 	late := "The time ran out before 3 of 40 checks, starting with zoom."
 	broke := "Did not finish the walk through /plan: the page closed"

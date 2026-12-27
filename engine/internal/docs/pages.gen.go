@@ -2051,7 +2051,8 @@ and 18 count as one place. It maps up to 60 states, eight steps deep, and inspec
 something else, so it walks on from the change in every order: invite somebody,
 go back, open orders. There is no last flow, and it does not pretend there is.
 Every flow somebody could name has its turn, the ones that reach a page reading
-what your change writes come sooner, and the run stops when its time is spent.
+what your change writes come sooner. The walks end when the time is spent, or after
+five minutes or a third of ` + "`" + `ui.duration` + "`" + `, whichever of the two is longer.
 The report says how likely the next flow was to show something new.
 
 **It breaks what the page depends on.** Requests are answered with errors, left
@@ -29915,11 +29916,11 @@ The committed record of what production actually serves, which is the denominato
 
 ## Interface
 
-The inspection of the interface that runs with every test. It needs no configuration: it maps every flow it can reach starting from what the change touches, measures each screen, fails the requests behind it, and keeps walking until its time is spent. This block exists to give it more time, to accept a finding, or to turn it off.
+The inspection of the interface that runs with every test. It needs no configuration: it maps every flow it can reach starting from what the change touches, measures each screen, fails the requests behind it, and then takes longer walks through the rest. This block exists to give it more time, to accept a finding, or to turn it off.
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| ` + "`" + `duration` + "`" + ` | string | no | How long the inspection may take. What the change touches is checked first, and longer walks through the rest of the application use what is left. Defaults to ` + "`" + `3m` + "`" + `. Matches ` + "`" + `^[0-9]+(s\|m)$` + "`" + `. |
+| ` + "`" + `duration` + "`" + ` | string | no | How long the inspection may take. What the change touches is checked first, and longer walks through the rest of the application use what is left, up to five minutes or a third of the duration, whichever is longer. A fast machine can finish sooner. Defaults to ` + "`" + `3m` + "`" + `. Matches ` + "`" + `^[0-9]+(s\|m)$` + "`" + `. |
 | ` + "`" + `enabled` + "`" + ` | boolean | no | Whether the interface is inspected. On unless this says otherwise. Defaults to ` + "`" + `true` + "`" + `. |
 | ` + "`" + `ignore` + "`" + ` | list of [Accepted finding](#accepted-finding) | no | Findings the project has accepted. Each is still counted in the report. Max items 200. |
 

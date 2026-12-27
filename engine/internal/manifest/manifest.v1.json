@@ -1691,7 +1691,7 @@
       "title": "Interface",
       "type": "object",
       "additionalProperties": false,
-      "description": "The inspection of the interface that runs with every test. It needs no configuration: it maps every flow it can reach starting from what the change touches, measures each screen, fails the requests behind it, and keeps walking until its time is spent. This block exists to give it more time, to accept a finding, or to turn it off.",
+      "description": "The inspection of the interface that runs with every test. It needs no configuration: it maps every flow it can reach starting from what the change touches, measures each screen, fails the requests behind it, and then takes longer walks through the rest. This block exists to give it more time, to accept a finding, or to turn it off.",
       "properties": {
         "enabled": {
           "type": "boolean",
@@ -1702,7 +1702,7 @@
           "type": "string",
           "pattern": "^[0-9]+(s|m)$",
           "default": "3m",
-          "description": "How long the inspection may take. What the change touches is checked first, and longer walks through the rest of the application use what is left."
+          "description": "How long the inspection may take. What the change touches is checked first, and longer walks through the rest of the application use what is left, up to five minutes or a third of the duration, whichever is longer. A fast machine can finish sooner."
         },
         "ignore": {
           "type": "array",

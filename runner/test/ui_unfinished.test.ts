@@ -7,12 +7,12 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
 import type { AddressInfo } from 'node:net'
-import { checksCut, checksEnd, inspectUI } from '../src/ui/inspect.ts'
+import { checksCut, checksEnd, inspectUI, walksFor } from '../src/ui/inspect.ts'
 
 const PROFILE = '<h1>Home</h1><p><button id="e" onclick="document.getElementById(\'d\').hidden=false">Edit profile</button></p><div id="d" hidden><h2>Your profile</h2><p><label>Name <input name="n"></label></p><p><button onclick="document.getElementById(\'d\').hidden=true">Close profile</button></p></div>'
 
 /** Inspects one page. `home` is told how often the page was asked for. */
-async function inspect(home: (load: number) => string, maxMs: number) {
+async function inspect(home: (load: number) => string, maxMs: number, more: { leastWalksMs?: number; maxWalks?: number } = {}) {
   let loads = 0
   const server = createServer((q, r) => {
     const found = q.url === '/'
@@ -21,8 +21,8 @@ async function inspect(home: (load: number) => string, maxMs: number) {
   })
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
   try {
-    const report = await inspectUI({ baseURL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, artifacts: '/tmp', personas: [], doc: { seed: 's', users: 0, maxWalks: 1, maxMs } })
-    return { inspected: [...report.inspected], missing: report.missing.join('\n'), loads }
+    const report = await inspectUI({ baseURL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, artifacts: '/tmp', personas: [], ...(more.leastWalksMs === undefined ? {} : { leastWalksMs: more.leastWalksMs }), doc: { seed: 's', users: 0, maxWalks: more.maxWalks ?? 1, maxMs } })
+    return { inspected: [...report.inspected], missing: report.missing.join('\n'), loads, walks: report.walks, took: report.durationMs }
   } finally { server.closeAllConnections(); server.close() }
 }
 
@@ -64,4 +64,25 @@ test('the crowd and the walks get their time, and never much of it from the chec
   assert.equal(checksCut(579_000, 669_000), 624_000, 'one begun last has time to end')
   assert.equal(checksCut(42_000, 60_000), 57_000, 'a short time is not run past')
   assert.equal(checksCut(639_000, 669_000), 654_000, 'the report is still written')
+})
+
+// The page checks of our console need 24 minutes on a slow machine and 11 on a fast one.
+// The walks took what was left, so the fast one would have taken 24 as well.
+test('the longer walks end after five minutes or a third of the time', () => {
+  const minutes = (left: number, whole: number) => walksFor(left * 60_000, whole * 60_000) / 60_000
+  assert.equal(minutes(13, 24), 8, 'a fast machine ends early')
+  assert.equal(minutes(1, 24), 1, 'a slow one stops when the time is up')
+  assert.equal(minutes(-1, 24), 0)
+  assert.equal(minutes(2, 3), 2, 'three minutes are used to the end, as before')
+  assert.equal(minutes(9, 10), 5, 'never less than five')
+  assert.equal(minutes(50, 60), 20, 'who gives an hour gets long walks')
+})
+
+test('an inspection whose walks were ended is finished, and early', { timeout: 200_000 }, async () => {
+  const got = await inspect(() => PROFILE, 120_000, { leastWalksMs: 5_000, maxWalks: 100_000 })
+  assert.equal(got.walks.ended, 'budget', 'the walks were ended and did not run out')
+  assert.ok(got.walks.taken > 0)
+  assert.ok(got.took < 105_000, `it took ${got.took} ms of 120000`)
+  assert.doesNotMatch(got.missing, /Did not finish|The time ran out before/)
+  assert.deepEqual(got.inspected, ['/'])
 })

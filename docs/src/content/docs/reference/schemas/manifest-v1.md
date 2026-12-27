@@ -749,11 +749,11 @@ The committed record of what production actually serves, which is the denominato
 
 ## Interface
 
-The inspection of the interface that runs with every test. It needs no configuration: it maps every flow it can reach starting from what the change touches, measures each screen, fails the requests behind it, and keeps walking until its time is spent. This block exists to give it more time, to accept a finding, or to turn it off.
+The inspection of the interface that runs with every test. It needs no configuration: it maps every flow it can reach starting from what the change touches, measures each screen, fails the requests behind it, and then takes longer walks through the rest. This block exists to give it more time, to accept a finding, or to turn it off.
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `duration` | string | no | How long the inspection may take. What the change touches is checked first, and longer walks through the rest of the application use what is left. Defaults to `3m`. Matches `^[0-9]+(s\|m)$`. |
+| `duration` | string | no | How long the inspection may take. What the change touches is checked first, and longer walks through the rest of the application use what is left, up to five minutes or a third of the duration, whichever is longer. A fast machine can finish sooner. Defaults to `3m`. Matches `^[0-9]+(s\|m)$`. |
 | `enabled` | boolean | no | Whether the interface is inspected. On unless this says otherwise. Defaults to `true`. |
 | `ignore` | list of [Accepted finding](#accepted-finding) | no | Findings the project has accepted. Each is still counted in the report. Max items 200. |
 
