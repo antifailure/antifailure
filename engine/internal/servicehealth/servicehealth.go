@@ -105,6 +105,8 @@ type Unread struct {
 	Service, What, Why string
 	// InPart is a log that was read, but not all of it.
 	InPart bool
+	// Foreign says that Why is the message of a runtime, and not in our words.
+	Foreign bool
 }
 
 // Watcher follows the services of one environment. It is not safe for use by
@@ -214,7 +216,7 @@ func (w *Watcher) Look(ctx context.Context, part Part) {
 	at := w.now()
 	instances, err := w.src.ServiceInstances(ctx, w.envID)
 	if err != nil {
-		w.missed("", "Nobody could see whether a service crashed", err.Error())
+		w.failed(ctx, "", "Nobody could see whether a service crashed", err)
 		return
 	}
 	first := w.begun.IsZero()
@@ -334,8 +336,8 @@ func (w *Watcher) read(
 			fmt.Sprintf("one look at all services may take %s, and the time for this log ran out", w.within))
 		return !ended
 	case err != nil:
-		w.missed(in.Service, "The log of the "+in.Service+" service could not be read, so nobody knows whether "+
-			"it logged a crash", err.Error())
+		w.failed(ctx, in.Service, "The log of the "+in.Service+" service could not be read, so nobody knows whether "+
+			"it logged a crash", err)
 		return false
 	}
 	return true
@@ -454,6 +456,16 @@ func lastOf(lines []string, n int) []string {
 
 func (w *Watcher) missed(service, what, why string) {
 	w.note(Unread{Service: service, What: what, Why: why})
+}
+
+// failed is missed for an error. One that came from the end of the run says so in
+// words that quote nobody.
+func (w *Watcher) failed(ctx context.Context, service, what string, err error) {
+	if end := ctx.Err(); end != nil {
+		w.missed(service, what, "the run ended while it was asked ("+end.Error()+")")
+		return
+	}
+	w.note(Unread{Service: service, What: what, Why: err.Error(), Foreign: true})
 }
 
 func (w *Watcher) missedPart(service, what, why string) {

@@ -85,7 +85,7 @@ func Findings(change Reading, base *Reading, gate report.Policy) ([]report.Findi
 		events := groups[k]
 		f := report.Finding{
 			FromPage: true, Rule: k.rule, Level: gate.ServiceCrash, Where: k.service,
-			Title: title(k, events), Detail: detail(k, events, base), Fix: fixes[k.rule],
+			Title: title(k, events), Detail: detail(k, events, base), Quoted: wrote(events), Fix: fixes[k.rule],
 		}
 		for _, e := range events {
 			f.Count += e.Count
@@ -99,7 +99,11 @@ func Findings(change Reading, base *Reading, gate report.Policy) ([]report.Findi
 	for _, u := range change.Unread {
 		if gate.Unevaluated == report.LevelIgnore {
 			// Accepted by the project, and still said.
-			notes = append(notes, "Not looked at, which policy.unevaluated accepts. "+u.What+": "+cut(u.Why, 300))
+			note := "Not looked at, which policy.unevaluated accepts. " + u.What
+			if !u.Foreign {
+				note += ": " + cut(u.Why, 300)
+			}
+			notes = append(notes, note)
 			continue
 		}
 		where := u.Service
@@ -110,10 +114,16 @@ func Findings(change Reading, base *Reading, gate report.Policy) ([]report.Findi
 		if u.InPart {
 			level = report.LevelWarn
 		}
-		out = append(out, report.Finding{
+		f := report.Finding{
 			FromPage: true, NotChecked: true, Rule: RuleNotChecked, Level: level, Where: where, Count: 1,
-			Title: u.What, Detail: "The reason: " + cut(u.Why, 300) + ".", Fix: fixes[RuleNotChecked],
-		})
+			Title: u.What, Fix: fixes[RuleNotChecked],
+		}
+		if why := "The reason: " + cut(u.Why, 300) + "."; u.Foreign {
+			f.Quoted = why
+		} else {
+			f.Detail = why
+		}
+		out = append(out, f)
 	}
 	return out, notes
 }
@@ -198,7 +208,7 @@ func title(k groupKey, events []Event) string {
 }
 
 func detail(k groupKey, events []Event, base *Reading) string {
-	var parts, lines []string
+	var parts []string
 	times, loaded := 0, false
 	for _, e := range events {
 		times += e.Count
@@ -230,15 +240,6 @@ func detail(k groupKey, events []Event, base *Reading) string {
 			parts = append(parts, "A service at its memory limit ends with this code too, and Docker does not always say so.")
 		}
 	}
-	if len(events) == 1 {
-		lines = events[0].Lines
-	} else {
-		for _, e := range events[:min(3, len(events))] {
-			if len(e.Lines) > 0 {
-				lines = append(lines, e.Lines[0])
-			}
-		}
-	}
 	switch k.verdict {
 	case fresh:
 		parts = append(parts, "The base branch did not do this.")
@@ -263,13 +264,29 @@ func detail(k groupKey, events []Event, base *Reading) string {
 	if loaded && k.verdict != old {
 		parts = append(parts, "Load was running at the time, and the base branch gets none.")
 	}
-	if len(lines) > 0 {
-		parts = append(parts, "It wrote: "+quote(lines))
-	}
 	if i := slices.IndexFunc(events, func(e Event) bool { return e.Withheld != "" }); i >= 0 {
 		parts = append(parts, "What it wrote is not shown, because "+events[i].Withheld+".")
 	}
 	return strings.Join(parts, " ")
+}
+
+// wrote is what the service said about it. It can hold a row of the database, so it
+// is no part of the detail and stays on the machine of the run.
+func wrote(events []Event) string {
+	var lines []string
+	if len(events) == 1 {
+		lines = events[0].Lines
+	} else {
+		for _, e := range events[:min(3, len(events))] {
+			if len(e.Lines) > 0 {
+				lines = append(lines, e.Lines[0])
+			}
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "It wrote: " + quote(lines)
 }
 
 // quote keeps a few short lines. A report cuts a detail at 500 characters, so

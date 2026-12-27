@@ -1195,6 +1195,8 @@ func SharedSettings(m *schema.Manifest) *schema.Manifest {
 	return &out
 }
 
+const seeQuoted = "Run af ci locally on this commit to see what it wrote or answered."
+
 const retryInvariant = "Run af ci locally on this commit to see the database message."
 
 // RowCount is the sample size, including after sharing removed the rows.
@@ -1294,6 +1296,9 @@ func (r Run) ForSharing() Run {
 		}
 		if before, said, ok := strings.Cut(f.Detail, NotApplied); ok && f.Rule == "rolling_compatibility_unverified" {
 			f.Detail = before + NotApplied + SharedMigrationError(said)
+		}
+		if f.Quoted != "" {
+			f.Detail, f.Quoted = strings.TrimSpace(f.Detail+" "+seeQuoted), ""
 		}
 		if f.Rule == pgcrash.RuleInvariantUnevaluated || (blocked && f.Rule == "unevaluated") {
 			f.Detail = retryInvariant

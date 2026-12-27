@@ -2,6 +2,7 @@ package report
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/pgcrash"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -337,6 +338,10 @@ type Finding struct {
 	Level      Level
 	Title      string
 	Detail     string
+	// Quoted is what somebody else wrote and Detail does not repeat: the lines of a
+	// service, the message of a runtime. ForSharing takes it out, so a place that
+	// forgets this field shows too little and never too much.
+	Quoted string `json:",omitempty"`
 	// Fix is what to write instead, when there is something to write.
 	Fix string
 	// Count is how many things this finding covers: hosts, resources,
@@ -347,6 +352,9 @@ type Finding struct {
 	// Where locates it: a table, a host, a migration file.
 	Where string
 }
+
+// Says is the detail and what it quotes, for the machine the run was on.
+func (f Finding) Says() string { return strings.TrimSpace(f.Detail + " " + f.Quoted) }
 
 // findingRank orders findings for display. Failures first, because somebody
 // scrolling to find the failure is the same as somebody not seeing it.

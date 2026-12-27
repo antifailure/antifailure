@@ -63,7 +63,7 @@ func said(t *testing.T, w *ServiceWatch) string {
 	run := report.Run{Findings: findings, Notes: notes}
 	out, err := json.Marshal(run)
 	require.NoError(t, err)
-	return findings[0].Title + "\n" + findings[0].Detail + "\n" + string(out) + "\n" + run.Markdown()
+	return findings[0].Title + "\n" + findings[0].Says() + "\n" + string(out) + "\n" + run.Markdown()
 }
 
 // Nothing in this process looked a value up before the services are watched, as in

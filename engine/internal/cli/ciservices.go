@@ -49,7 +49,7 @@ func (h *heldBaseline) serviceFindings(
 	}
 	for i := range findings {
 		f := &findings[i]
-		f.Title, f.Detail = e.Redactor.String(f.Title), e.Redactor.String(f.Detail)
+		f.Title, f.Detail, f.Quoted = e.Redactor.String(f.Title), e.Redactor.String(f.Detail), e.Redactor.String(f.Quoted)
 	}
 	for _, n := range notes {
 		run.Notes = append(run.Notes, e.Redactor.String(n))

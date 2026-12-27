@@ -231,6 +231,7 @@ func TestWhatCouldNotBeReadIsSaid(t *testing.T) {
 	require.Len(t, r.Unread, 1, "said once")
 	require.Contains(t, r.Unread[0].What, "The log of the a service could not be read")
 	require.Equal(t, "gone", r.Unread[0].Why)
+	require.True(t, r.Unread[0].Foreign, "the runtime said it, and not we")
 	require.Equal(t, []string{RuleCrashed}, rules(r), "one log does not hide another service")
 
 	broken := newFake()
@@ -238,6 +239,7 @@ func TestWhatCouldNotBeReadIsSaid(t *testing.T) {
 	w = Watch(broken, "env", broken.now, redact.New().String)
 	w.Look(ctx, Repeated)
 	require.Contains(t, w.Reading().Unread[0].Why, "no daemon")
+	require.True(t, w.Reading().Unread[0].Foreign)
 	broken.listErr, broken.in = nil, []provider.ServiceInstance{restarted("s", "worker", 1, 4, 1)}
 	w.Look(ctx, Repeated)
 	require.Empty(t, w.Reading().Events, "the first look that works is the start")
@@ -256,6 +258,7 @@ func TestAHugeLogIsCutAndReadOn(t *testing.T) {
 	w.Look(context.Background(), Repeated)
 	require.Empty(t, w.Reading().Events)
 	require.Contains(t, w.Reading().Unread[0].Why, "more than 1 MB")
+	require.False(t, w.Reading().Unread[0].Foreign, "our own words may go anywhere")
 	require.Equal(t, map[string]bool{"s": true}, w.Reading().Services)
 	found, _ := Findings(w.Reading(), nil, report.Policy{ServiceCrash: report.LevelFail, Unevaluated: report.LevelFail})
 	require.Len(t, found, 1)
@@ -362,7 +365,7 @@ func TestTheReportStaysShort(t *testing.T) {
 	found, _ := Findings(story(t, running("s", "web"), lines...), nil, gate(report.LevelFail))
 	require.Len(t, found, 1)
 	require.Equal(t, 40, found[0].Count)
-	require.Less(t, len([]rune(found[0].Detail)), 500)
+	require.Less(t, len([]rune(found[0].Says())), 500)
 }
 
 func TestAKilledServiceThatIsReplacedIsNothing(t *testing.T) {
@@ -802,7 +805,9 @@ func TestALookIsStoppedByTheRunWhenTheRunEndsFirstOrWithIt(t *testing.T) {
 					}
 					require.Equal(t, want, levels)
 					for _, u := range r.Unread {
+						require.False(t, u.Foreign, "the end of a run quotes nobody")
 						if c.want == report.LevelFail {
+							require.Contains(t, u.Why, "the run ended while it was asked")
 							require.NotContains(t, u.Why, "one look", "the run was short, not the look")
 						} else {
 							require.Contains(t, u.Why, "one look at all services may take 200ms")

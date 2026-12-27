@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -34,12 +36,12 @@ func TestServiceFindings_WhatReachesTheReport(t *testing.T) {
 	found := (&heldBaseline{}).serviceFindings(e, &run, seen, report.Configure(nil))
 	require.Len(t, found, 2)
 	require.Equal(t, report.LevelFail, found[0].Level)
-	require.Contains(t, found[0].Detail, "could not use ")
-	require.NotContains(t, found[0].Detail, secret)
+	require.Contains(t, found[0].Quoted, "could not use ")
+	require.NotContains(t, found[0].Says(), secret)
 	require.Len(t, run.Notes, 2, "the worker that finished, and that nothing watches after the last look")
 	require.Equal(t, servicehealth.RuleNotChecked, found[1].Rule)
 	require.True(t, found[1].NotChecked, "a log nobody read keeps the report from saying ready")
-	require.NotContains(t, found[1].Detail, secret)
+	require.NotContains(t, found[1].Says(), secret)
 
 	run = report.Run{}
 	base := &heldBaseline{twin: &env.BaselineTwin{Services: seen}}
@@ -149,4 +151,70 @@ func TestServiceFindings_ABaseThatGotLessFarProvesNothing(t *testing.T) {
 			require.NoError(t, ciExit(run))
 		})
 	}
+}
+
+// A line of a log can hold a row of the database, and so can what a runtime
+// answers. They are for the person whose machine it is, and for no report.
+func TestWhatAServiceWroteStaysOnTheMachineOfTheRun(t *testing.T) {
+	seen := servicehealth.Reading{
+		Events: []servicehealth.Event{
+			{Service: "api", Kind: "web", Rule: servicehealth.RuleCrashed, ExitCode: 3, Count: 1, Signature: "a", Lines: []string{"privateline"}},
+			{Service: "jobs", Kind: "worker", Rule: servicehealth.RuleLogged, Count: 1, Signature: "b", Lines: []string{"privatefirst"}},
+			{Service: "jobs", Kind: "worker", Rule: servicehealth.RuleLogged, Count: 1, Signature: "c", Lines: []string{"privatesecond"}},
+		},
+		Unread: []servicehealth.Unread{
+			{Service: "web", What: "The log of the web service could not be read", Why: "privateanswer", Foreign: true},
+			{Service: "big", What: "Not all of it was searched", Why: "it wrote more than 256 MB between two looks", InPart: true},
+		},
+		Watched: time.Minute,
+	}
+	e := &Env{Redactor: redact.New()}
+	var run report.Run
+	run.Findings = (&heldBaseline{}).serviceFindings(e, &run, seen, report.Configure(nil))
+	private := []string{"privateline", "privatefirst", "privatesecond", "privateanswer"}
+
+	outputs := runOutputs(t, run)
+	outputs["comment of the run"] = run.Comment()
+	for name, marker := range map[string]string{"af test, local": "", "af test, CI": "CI"} {
+		for _, format := range []Format{FormatText, FormatJSON} {
+			var b bytes.Buffer
+			at := checkEnv(t, &b)
+			at.Out.Format = format
+			at.Getenv = func(k string) string { return map[string]string{marker: "1"}[k] }
+			require.Error(t, finishTest(at, nil, &checked{Test: &env.TestReport{}, Run: run}))
+			outputs[name+", "+string(format)] = b.String()
+		}
+	}
+	var log bytes.Buffer
+	ci := checkEnv(t, &log)
+	ci.Getenv = func(k string) string { return map[string]string{"CI": "1"}[k] }
+	writeReport(ci, run, "", "")
+	outputs["job log"] = log.String()
+	require.Len(t, outputs, 11)
+	for name, text := range outputs {
+		for _, p := range private {
+			if strings.HasPrefix(name, "terminal, ") || strings.HasPrefix(name, "af test, local") {
+				require.Contains(t, text, p, name)
+			} else {
+				require.NotContains(t, text, p, name)
+			}
+		}
+		require.Contains(t, text, "exit code 3", name)
+		require.Contains(t, text, "more than 256 MB", name)
+	}
+	require.Contains(t, outputs["comment"], "Run af ci locally on this commit to see what it wrote or answered.")
+	for _, f := range run.Findings {
+		if err := gateError(f); err != nil {
+			require.NotContains(t, err.Error(), "private", "an error goes to the log of the job")
+		}
+	}
+
+	accepts := report.Configure(nil)
+	accepts.Unevaluated = report.LevelIgnore
+	run = report.Run{}
+	(&heldBaseline{}).serviceFindings(e, &run, seen, accepts)
+	notes := strings.Join(run.Notes, "\n")
+	require.Contains(t, notes, "The log of the web service could not be read")
+	require.Contains(t, notes, "more than 256 MB")
+	require.NotContains(t, notes, "private", "a note goes into every report")
 }

@@ -259,7 +259,7 @@ const toSeeIt = " To see it: "
 // base branch says about it, or empty. A finding that stops the
 // merge or could not look is bold and a warning is not.
 func findingBlock(f Finding, again, since string) string {
-	detail := f.Detail
+	detail := f.Says()
 	// Only the inspection writes its steps this way. Any other finding can quote
 	// the application, and the application can write anything.
 	if i := strings.LastIndex(detail, toSeeIt); i >= 0 && strings.HasPrefix(f.Rule, "ui.") {

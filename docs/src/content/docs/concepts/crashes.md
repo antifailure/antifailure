@@ -22,7 +22,12 @@ while load runs and while the security checks run.
 | `service.logged_crash` | A service kept running and logged a crash: a Go or Rust panic, an unhandled exception in Node, Python, Java, .NET, PHP or Ruby, or a line at the level fatal. |
 | `service.not_checked` | Nobody could look: a log could not be read or was too big, or a copy of a service was gone before anybody saw how it ended. |
 
-Each finding shows the line that says why, and the last lines the service wrote.
+On your own computer each finding shows the line that says why, and the last lines
+the service wrote. In CI, and in the pull request comment and both report files
+everywhere, it leaves these lines out, and the error of a runtime that could not
+be asked. A row of your database can stand in them. Check out the commit and run
+`af ci` to see them.
+
 Secrets are removed first, also when a colour code or a line break divides them.
 From a private key no line is kept. When the value of a name in your manifest
 could not be read, no line of any service is shown, and the finding names it.
@@ -37,7 +42,6 @@ Everything else in these lines is shown as the service wrote it. That can be:
   and was gone, without an error, when the report was written
 - an email address, or what stands in a row of the database
 
-These lines go wherever the report goes, which includes the pull request comment.
 An agent that asks with `check_change` gets the rule and the name of the service,
 and none of these lines. A crash that happens many times is one finding with a
 count.

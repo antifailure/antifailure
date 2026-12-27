@@ -16,6 +16,8 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/cli"
 	"github.com/antifailure/antifailure/engine/internal/clock"
+	"github.com/antifailure/antifailure/engine/internal/env"
+	"github.com/antifailure/antifailure/engine/internal/report"
 )
 
 // The two crashes that every other check walks past, each planted in a small
@@ -83,8 +85,8 @@ const (
 
 type crashReport struct {
 	Findings []struct {
-		Rule, Level, Title, Detail, Where string
-		NotChecked                        bool `json:"not_checked"`
+		Rule, Level, Title, Detail, Quoted, Where string
+		NotChecked                                bool `json:"not_checked"`
 	} `json:"findings"`
 }
 
@@ -95,6 +97,9 @@ func TestCI_ACrashNobodyLookedAtIsAFinding(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil && os.Getenv("AF_REQUIRE_RUNNER") == "" {
 		t.Skip("skipped: node is not on PATH; set AF_REQUIRE_RUNNER to make this a failure")
 	}
+	// These runs are on somebody's own computer, also when a CI job runs the test.
+	markers := map[string]bool{}
+	env.InCI(func(k string) string { markers[k] = true; return "" })
 	run := func(dir string, args ...string) (int, string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 		defer cancel()
@@ -105,6 +110,9 @@ func TestCI_ACrashNobodyLookedAtIsAFinding(t *testing.T) {
 			Getenv: func(name string) string {
 				if name == "QUEUE_PIN" {
 					return pinKey
+				}
+				if markers[name] {
+					return ""
 				}
 				return os.Getenv(name)
 			}, Clock: clock.New(), WorkDir: dir,
@@ -126,6 +134,8 @@ func TestCI_ACrashNobodyLookedAtIsAFinding(t *testing.T) {
 		orders, worker, extra string
 		code                  int
 		rule, level, says     string
+		// wrote is what the service said, which only this computer shows.
+		wrote string
 		// answer is the first line of the report, where the crash alone decides it.
 		// This small project has other checks that cannot run, such as the one for
 		// injection, so without a crash the report never says ready here.
@@ -141,16 +151,16 @@ func TestCI_ACrashNobodyLookedAtIsAFinding(t *testing.T) {
 	}{
 		{name: "a worker that exits during the run", baseWorker: healthyWorker,
 			orders: healthyOrders, worker: dyingWorker, code: 8,
-			rule: "service.crashed", level: "fail", says: "The base branch did not do this. It wrote: lost the queue connection", answer: notReady},
+			rule: "service.crashed", level: "fail", says: "The base branch did not do this.", wrote: "It wrote: lost the queue connection", answer: notReady},
 		{name: "an api that logs a panic and answers 200", baseWorker: healthyWorker,
 			orders: panicOrders, worker: healthyWorker, code: 8,
-			rule: "service.logged_crash", level: "fail", says: "assignment to entry in nil map", answer: notReady},
+			rule: "service.logged_crash", level: "fail", says: "logged a crash and kept running", wrote: "assignment to entry in nil map", answer: notReady},
 		{name: "a worker that died before the change as well", baseWorker: dyingWorker,
 			orders: healthyOrders, worker: dyingWorker, extra: "# a comment\n", code: 0,
 			rule: "service.crashed", level: "warn", says: "as it does on the base branch"},
 		{name: "a worker that died before the change and now dies of something else", baseWorker: dyingWorker,
 			orders: healthyOrders, worker: otherDeath, code: 8,
-			rule: "service.crashed", level: "fail", says: "could not read the orders table", answer: notReady},
+			rule: "service.crashed", level: "fail", says: "The base branch did not do this.", wrote: "could not read the orders table", answer: notReady},
 		{name: "a worker that dies in a part the base is not driven through", baseWorker: diesWhenTold,
 			orders: healthyOrders, worker: diesWhenTold, extra: "# a comment\n", manifest: tellsIt, code: 0,
 			rule: "service.crashed", level: "warn", says: "was not driven through that part", answer: couldNotTell},
@@ -159,14 +169,14 @@ func TestCI_ACrashNobodyLookedAtIsAFinding(t *testing.T) {
 			rule: "service.crashed", level: "fail", says: "The base branch was not measured", answer: notReady},
 		{name: "an api that logs a panic when the access probe comes", baseWorker: healthyWorker,
 			orders: healthyOrders, worker: healthyWorker, account: panicAccount, manifest: probesIt, code: 8,
-			rule: "service.logged_crash", level: "fail", says: "The base branch did not do this. It wrote: panic: no session", answer: notReady},
+			rule: "service.logged_crash", level: "fail", says: "The base branch did not do this.", wrote: "It wrote: panic: no session", answer: notReady},
 		{name: "an api that logged that panic before the change as well", baseWorker: healthyWorker,
 			orders: healthyOrders, worker: healthyWorker, account: panicAccount, baseAccount: panicAccount, extra: "# a comment\n",
 			manifest: probesIt, code: 0,
 			rule: "service.logged_crash", level: "warn", says: "as it does on the base branch"},
 		{name: "a worker that prints its key and dies", baseWorker: healthyWorker,
 			orders: healthyOrders, worker: printsKey, workerNeeds: declaresIt, code: 8,
-			rule: "service.crashed", level: "fail", says: "It wrote: Error: no queue / [redacted]", answer: notReady},
+			rule: "service.crashed", level: "fail", says: "crashed with exit code 1", wrote: "It wrote: Error: no queue / [redacted]", answer: notReady},
 		{name: "a worker that crashed and now finishes", baseWorker: dyingWorker,
 			orders: healthyOrders, worker: "sleep 2; exit 0\n", code: 0},
 		{name: "a change that crashes nothing", baseWorker: healthyWorker,
@@ -215,8 +225,11 @@ func TestCI_ACrashNobodyLookedAtIsAFinding(t *testing.T) {
 				rules = append(rules, f.Rule)
 				require.Equal(t, c.level, f.Level, out)
 				require.Contains(t, f.Title+" "+f.Detail, c.says)
+				require.Empty(t, f.Quoted)
 				require.Equal(t, c.answer == couldNotTell, f.NotChecked, out)
 			}
+			require.Contains(t, out, report.AsText(c.wrote))
+			require.NotContains(t, string(raw), "It wrote: ", "the report leaves the machine")
 			if c.rule == "" {
 				require.Empty(t, rules, out)
 			} else {
@@ -235,6 +248,7 @@ func TestCI_ACrashNobodyLookedAtIsAFinding(t *testing.T) {
 // af test leaves its copy up. The worker that died in the first run is started
 // again by the second, and dies again in it, so both say the same.
 func TestLive_AfTestFindsAWorkerThatDiedAndFindsItAgain(t *testing.T) {
+	env.InCI(func(k string) string { t.Setenv(k, ""); return "" })
 	s := newShop(t)
 	s.git("checkout", "-q", "main")
 	name := fmt.Sprintf("af-crash-live-%d", time.Now().UnixNano()%1_000_000_000)
