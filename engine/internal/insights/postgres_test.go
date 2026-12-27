@@ -554,15 +554,30 @@ func TestRehearse_ALockTakenLateIsNotCountedFromTheStart(t *testing.T) {
 		files[fmt.Sprintf("00%d_late.sql", i)] = fmt.Sprintf(
 			"SELECT pg_sleep(0.24);\nALTER TABLE users ADD COLUMN late%d text;\n", i)
 	}
-	r := rehearse(t, db, files)
-	require.False(t, r.Failed, r.Error)
+	// On windows-latest more samples than that landed on the short lock once. The
+	// mistake adds the wait of every file in every run, so it exceeds the limit in
+	// all three, and chance does not.
+	var r insights.Rehearsal
 	var altering float64
-	for _, s := range r.Statements {
-		if strings.HasPrefix(s.SQL, "ALTER") {
-			altering += s.MS
+	for attempt := 1; attempt <= 3; attempt++ {
+		if attempt > 1 {
+			_, err := db.conn.Exec(context.Background(), "ALTER TABLE users DROP COLUMN late1, DROP COLUMN late2, DROP COLUMN late3, DROP COLUMN late4")
+			require.NoError(t, err)
 		}
+		r = rehearse(t, db, files)
+		require.False(t, r.Failed, r.Error)
+		altering = 0
+		for _, s := range r.Statements {
+			if strings.HasPrefix(s.SQL, "ALTER") {
+				altering += s.MS
+			}
+		}
+		require.Len(t, r.Locks, 1)
+		if r.Locks[0].HeldMS <= 3*250+altering {
+			break
+		}
+		t.Logf("run %d: held %.1fms, the ALTERs took %.1fms", attempt, r.Locks[0].HeldMS, altering)
 	}
-	require.Len(t, r.Locks, 1)
 	// Every file waits most of an interval before its ALTER, so counting that wait
 	// gives four intervals or more. A periodic sample may still land on a lock that
 	// is there for a moment, and credits a whole interval each time; on a slow
