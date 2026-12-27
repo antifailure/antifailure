@@ -189,3 +189,10 @@ cms_anthropic_secret_name = "cms-anthropic-api-key"
 # its seed and checking it equals the stored public half, rather than copied
 # from a keygen printout nobody kept. A public key, not a secret.
 license_public_keys = "hosted-2026-09=FoNrZRWV4hQhMKtPYwCHHvvtpjmOyYb5MEg6C4LBkoA"
+
+# FOR ONE RELEASE, and for the reason beside the same line in production.tfvars.
+# It goes when that one goes.
+#
+# cd.yml does not deploy staging, so this does nothing until somebody applies this
+# file by hand. Do that before an image with #1056 is deployed here.
+github_redeliver = "0"

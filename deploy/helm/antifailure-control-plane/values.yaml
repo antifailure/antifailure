@@ -130,6 +130,11 @@ config:
   # signed-in stranger granting themselves the largest plan. Turning it on
   # alongside Stripe stops the process at startup.
   operatorSetsPlan: false
+  # Which failed webhook deliveries GitHub is asked to send again. "" asks for what
+  # fails from now on, and only counts what failed before this version first ran.
+  # "1" also asks for that backlog, up to three days of it. "0" asks for nothing and
+  # only counts. true and false are refused, because neither says which is meant.
+  githubRedeliver: ""
   # GitHub logins that may sign in at all.
   #
   # UNSET, which is what null means and is the default, sets no variable, and

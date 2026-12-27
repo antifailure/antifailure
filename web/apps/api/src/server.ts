@@ -2703,9 +2703,9 @@ export function createServer(options: ServerOptions) {
   // have trusted it.
   //
   // It answers 2xx for anything it has decided about, including deliveries it
-  // does not act on. GitHub retries a 5xx, so answering 500 to an event this
-  // control plane will never handle produces a retry storm against an endpoint
-  // that will refuse it identically every time.
+  // does not act on. A 500 says that this control plane failed, and
+  // whoever reads GitHub's log and asks for the event again would get the same
+  // refusal every time.
 
   app.post('/webhooks/github', async (c) => {
     const secret = options.githubWebhookSecret ?? null
@@ -2775,11 +2775,11 @@ export function createServer(options: ServerOptions) {
       // empty one is refused rather than silently matching nothing. A payload
       // that names no account at all is not one the lifecycle can act on, so it
       // falls through to the installation handler, which answers rather than
-      // throwing. Without this a malformed payload would be a 500, and a 500 is
-      // a delivery GitHub retries into the same 500 forever.
+      // throwing. Without this a malformed payload would be a 500, and the same
+      // 500 however often it is sent again.
       const outcome =
         lifecycle && login
-          ? await handleLifecycleDelivery(lifecycle, login, event, payload)
+          ? await handleLifecycleDelivery(lifecycle, login, event, payload, claim.late)
           : {
               handled: false,
               detail: lifecycle ? 'the payload names no account' : 'no GitHub App is configured',
@@ -2803,6 +2803,8 @@ export function createServer(options: ServerOptions) {
             github: options.github,
             analytics,
             forgetTokens: options.forgetInstallationToken,
+            late: claim.late,
+            api: options.githubApi,
           })
 
       const detail = outcome.handled ? outcome.detail : (installation?.detail ?? outcome.detail)
@@ -2822,14 +2824,15 @@ export function createServer(options: ServerOptions) {
         200,
       )
     } catch (err) {
-      // A real failure on our side. 500 is right here and the retry is wanted:
-      // a database that was briefly unreachable should not lose an
-      // installation event, because nothing else will ever tell us about it.
+      // A real failure on our side. GitHub writes a 500 into its delivery log and
+      // does not send the event again by itself. github/redeliver.ts reads that
+      // log and asks for it, so a database that was briefly unreachable does not
+      // lose an installation nothing else would report.
       //
       // The claim goes back first. A claim that survived a failure would be
       // read as "handled" by the retry, so one transient error would turn into
       // a delivery refused forever while looking successful.
-      await releaseDelivery(options.pool, {
+      await releaseDelivery(options.pool, clock, {
         deliveryId, login, heldSince: claim.heldSince,
       }).catch(() => {})
       // Thrown on, to app.onError, which every other failure on this server
