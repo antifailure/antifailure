@@ -22,7 +22,7 @@ const ORDINARY = new Set(['true', 'false', 'null', 'undefined']);
 
 /** What a prompt ends a cut text with, see clip in model.ts. A value cut in two
  *  there is still most of a password. */
-const CUT = /(\n\.\.\. \(\d+ more characters\))/;
+const CUT = /(\n(?:\.\.\. \(\d+ more characters\)|\[\d+ characters left out here\]\n))/;
 
 /** A parameter of an address, in a query or in a fragment. */
 const PARAMETER = /([?&#;][^\s=&"'<>#?]{1,80}=)([^\s&"'<>#]+)/g;
@@ -63,14 +63,24 @@ export class PromptGuard {
 
   /** wrap returns a complete that hides before it asks and restores after. */
   wrap(complete: Complete): Complete {
-    return async (prompt, config) => {
+    const guarded: Complete = async (prompt, config) => {
       const task = config.task ?? '';
       this.learn(namedIn(task));
-      const { text, hidden, secret } = this.hide(prompt);
+      const { text, hidden, secret } = this.hide(wellFormed(prompt));
       const answer = answerOf(await complete(text, config));
       if (hidden.length === 0) return answer;
-      return { ...answer, text: restore(answer.text, hidden, secret, task, prompt), marked: answer.text };
+      return { ...answer, text: restore(answer.text, hidden, secret, task, prompt), marked: answer.text, clean: (line) => this.hide(line).text };
     };
+    guarded.typed = (value) => {
+      // Unlike incidental browser storage, any input can be a secret.
+      const input = wellFormed(value);
+      for (const part of [input, ...input.split(/\r?\n/)]) {
+        const trimmed = part.trim();
+        if (trimmed) this.#values.add(trimmed);
+      }
+      this.#pattern = undefined;
+    };
+    return guarded;
   }
 
   /** hide takes the known values out of a text, and the values out of every
@@ -96,8 +106,10 @@ export class PromptGuard {
     if (pattern) {
       const parts = text.split(CUT);
       text = parts.map((part, i) => {
-        const half = i % 2 === 0 && parts[i + 1] !== undefined ? this.#cutValue(part) : '';
-        return half === '' ? part : part.slice(0, -half.length) + key(half);
+        if (i % 2) return part;
+        const left = parts[i - 1]?.endsWith(']\n') ? this.#cutValue(part, true) : '';
+        const right = parts[i + 1] ? this.#cutValue(part, false) : '';
+        return (left ? key(left) : '') + part.slice(left.length, part.length - right.length) + (right ? key(right) : '');
       }).join('');
       // Escaped text first, piece by piece, so that a value is hidden whole and
       // not only the part of it that was not escaped.
@@ -132,21 +144,33 @@ export class PromptGuard {
     // Longest first, so a value that holds another goes as a whole. A seed or a
     // code is often shown in groups: "JBSW Y3DP", "482 913".
     return this.#pattern ??= new RegExp([...this.#values].sort((a, b) => b.length - a.length)
-      .map((v) => (/^[A-Za-z0-9]{6,}$/.test(v)
-        ? [...v].join('[ -]?') : v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('|'), 'gi');
+      .map((v) => {
+        if (/^[A-Za-z0-9]{6,}$/.test(v)) return [...v].join('(?:\\s+|-)?');
+        // A narrow screen can break a value anywhere, not only at a space.
+        const wrapped = v.length >= MIN_LENGTH && v.length <= 200 ? '\\s*' : '';
+        const literal = v.split(/\s+/).map((part) => [...part].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(wrapped)).join('\\s+');
+        // A short input such as "a" must not replace letters inside words.
+        return v.length < MIN_LENGTH ? '(?<![\\p{L}\\p{N}_])' + literal + '(?![\\p{L}\\p{N}_])' : literal;
+      }).join('|'), 'giu');
   }
 
-  /** cutValue is the longest start of a known value that a text ends with. */
-  #cutValue(text: string): string {
-    const end = text.slice(-2_000).toLowerCase();
+  /** Hide either edge of a value split by a planner or reader excerpt. */
+  #cutValue(text: string, tail: boolean): string {
+    // Work in units of one character or one whitespace run, then return
+    // the original span so the replacement covers every character.
+    const units = text.match(/\s+|\S/g) ?? [];
+    const normalized = text.replace(/\s+/g, ' ').toLowerCase();
     let longest = 0;
     for (const form of this.#values) {
-      const low = form.toLowerCase();
-      for (let n = Math.min(low.length - 1, end.length); n >= MIN_LENGTH && n > longest; n--) {
-        if (end.endsWith(low.slice(0, n))) longest = n;
+      const low = form.replace(/\s+/g, ' ').toLowerCase();
+      for (let n = Math.min(normalized.length, low.length); n > longest; n--) {
+        if (tail ? normalized.startsWith(low.slice(-n)) : normalized.endsWith(low.slice(0, n))) {
+          longest = n;
+          break;
+        }
       }
     }
-    return longest === 0 ? '' : text.slice(-longest);
+    return (tail ? units.slice(0, longest) : units.slice(units.length - longest)).join('');
   }
 }
 
@@ -175,10 +199,12 @@ function restore(answer: string, hidden: readonly string[], secret: ReadonlySet<
   const all = (value: string) => back(value, () => true, true);
   const field = all(/"target"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(answer)?.[1] ?? '');
   const forSecrets = SECRET_FIELD.test(field) || prompt.includes(`\n- ${field} (password)`);
+  // Restore evidence for comparison only. The report hides it again.
   return answer
+    .replace(/"quotes?"\s*:\s*(?:"(?:[^"\\]|\\.)*"|\[\s*(?:"(?:[^"\\]|\\.)*"\s*(?:,\s*)?)*\])/g, (quote) => back(quote, () => true))
     .replace(/"target"\s*:\s*"(?:[^"\\]|\\.)*"/g, (target) => back(target, () => true))
     .replace(/"value"\s*:\s*"(?:[^"\\]|\\.)*"/g, (typed) => {
-      const open = forSecrets || (typed.includes('://') && ADDRESS_FIELD.test(field));
+      const open = forSecrets || (all(typed).includes('://') && ADDRESS_FIELD.test(field));
       const kept = (value: string) => [value, ...hidden.filter((h, n) => value.includes(`[hidden-${n + 1}]`))].some((v) => secret.has(v));
       return back(typed, (value) => task.includes(all(value)) && (open || !kept(value)));
     });

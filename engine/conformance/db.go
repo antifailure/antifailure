@@ -520,9 +520,14 @@ func randomRulesHash(t *testing.T) string {
 
 // spec builds a refresh specification whose callbacks record what happened.
 func (h *harness) spec() provider.GoldenSpec {
+	// A provider on an existing server can only copy its own major.
+	version := 17
+	if versions := h.p.Capabilities().SupportedVersions; len(versions) == 1 {
+		version = versions[0]
+	}
 	return provider.GoldenSpec{
 		SourceURL: secrets.New("postgres://conformance@source/db"),
-		Version:   17,
+		Version:   version,
 		RulesHash: h.rulesHash(),
 		// Distinct per refresh for the same reason the rules hash is: this
 		// suite runs against shared daemons and shared accounts, so a fixed

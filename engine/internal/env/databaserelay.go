@@ -33,7 +33,7 @@ func relayDatabaseURLs(application, migration secret.Value, egress *schema.Egres
 		if value.IsZero() {
 			return value, nil
 		}
-		address, err := url.Parse(value.Reveal())
+		address, err := url.Parse(value.ServiceDatabaseURL().Reveal())
 		if err != nil || (address.Scheme != "postgres" && address.Scheme != "postgresql") || address.Hostname() == "" {
 			return secret.Value{}, fmt.Errorf("a remote database needs a PostgreSQL connection URL")
 		}

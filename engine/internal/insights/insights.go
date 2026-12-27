@@ -44,6 +44,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/antifailure/antifailure/engine/internal/coverage"
 )
 
 // Report is what the database noticed.
@@ -516,7 +518,7 @@ func (r Report) Explain() string {
 		b.WriteString("Queries, by total time:\n")
 		for _, q := range r.Queries {
 			fmt.Fprintf(&b, "  %6d calls  %8.1fms total  %6.2fms each  %s\n",
-				q.Calls, q.TotalMs, q.MeanMs, q.Text)
+				q.Calls, q.TotalMs, q.MeanMs, coverage.Flatten(q.Text))
 		}
 		b.WriteString("\n")
 	}
@@ -524,14 +526,14 @@ func (r Report) Explain() string {
 		b.WriteString("Tables read end to end:\n")
 		for _, s := range r.Scans {
 			fmt.Fprintf(&b, "  %-28s %d sequential, %d by index, about %d rows\n",
-				s.Table, s.SeqScans, s.IndexScans, s.LiveRows)
+				coverage.Flatten(s.Table), s.SeqScans, s.IndexScans, s.LiveRows)
 		}
 		b.WriteString("\n")
 	}
 	if len(r.Unused) > 0 {
 		b.WriteString("Indexes nothing read:\n")
 		for _, i := range r.Unused {
-			fmt.Fprintf(&b, "  %-28s %s on %s\n", i.Name, i.Size, i.Table)
+			fmt.Fprintf(&b, "  %-28s %s on %s\n", coverage.Flatten(i.Name), i.Size, coverage.Flatten(i.Table))
 		}
 		b.WriteString("\nAn index nothing read costs disk and slows every write. If the workload\n")
 		b.WriteString("that would use it did not run here, that is the answer rather than a finding.\n\n")

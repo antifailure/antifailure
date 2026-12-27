@@ -73,6 +73,8 @@ var chaosWords = map[string]ruleWords{
 // migrationWords cover the rules that a migration rehearsal gives. The rules of the
 // linter have a title of their own, so they need only a fix.
 var migrationWords = map[string]ruleWords{
+	gate.RuleRecordLoss:    {"The migration lost records or left a column with fewer filled values.", "Keep the original data until the replacement has been verified."},
+	gate.RuleRecordRemoval: {"The migration file says this is intended.", "Confirm the removal was intentional."},
 	gate.RuleMigrationFailed: {"The migrations did not apply to a copy with production's shape in it.",
 		"Fix the statement that failed. It would have failed in production too."},
 	gate.RuleMigrationNotChecked: {"Nobody could check the migrations, because one of their statements was not run.",
@@ -143,7 +145,7 @@ func asSentence(s string) string {
 var migrationTitles = map[string]*regexp.Regexp{
 	gate.RuleMigrationLock: regexp.MustCompile(`^A migration held (?:ACCESS SHARE|ROW SHARE|ROW EXCLUSIVE|` +
 		`SHARE UPDATE EXCLUSIVE|SHARE|SHARE ROW EXCLUSIVE|EXCLUSIVE|ACCESS EXCLUSIVE|` +
-		`(?:Access|Row|Share|Update|Exclusive)+Lock) on ([A-Za-z0-9_.$-]{1,63}) for (?:at least )?[0-9.ms]{2,12}\.$`),
+		`(?:Access|Row|Share|Update|Exclusive)+Lock) on ([A-Za-z0-9_.-]{1,63}) for (?:at least )?[0-9.ms]{2,12}\.$`),
 	gate.RuleMigrationRewrite: regexp.MustCompile(`^Postgres rewrote [0-9]{1,6} tables?\.$`),
 	gate.RuleQueryRegression: regexp.MustCompile(`^Against the baseline, ` +
 		`(?:[0-9]{1,6} statements? (?:is slower|are slower|runs more often|run more often|is new|are new)(?:, |\.$)){1,3}$`),
@@ -253,4 +255,11 @@ func amcheckSays(s string) string {
 		return s
 	}
 	return "not ok " + heldBack
+}
+
+// Both agent tools must use the same fixed descriptions for record checks.
+func init() {
+	for _, rule := range []string{gate.RuleRecordLoss, gate.RuleRecordRemoval} {
+		ruleTexts[rule] = ruleText(migrationWords[rule])
+	}
 }

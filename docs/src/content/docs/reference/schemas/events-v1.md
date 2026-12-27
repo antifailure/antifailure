@@ -36,6 +36,8 @@ This page is generated from `schemas/events.v1.json`. Edit the schema, then run 
 | `build.log` | A line of build output, redacted. |
 | `build.started` | A service build has started. |
 | `capture.message` | An outbound email or message was captured into the inbox. |
+| `checks.finished` | An af ci ended. The data carries what each check said and which places were looked at, so that the next run can be compared with it. |
+| `checks.started` | An af ci began. The data carries its run identifier, what started it, its commit and the branch it would merge into. |
 | `cron.fired` | A scheduled job fired. |
 | `db.branched` | A database branch is ready. |
 | `db.branching` | A database branch is being created from a golden version. |

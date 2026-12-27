@@ -146,7 +146,7 @@ func (o *Orchestrator) personaAdapter(
 			return nil, noop, err
 		}
 		return personas.NewSeedAdapter(personas.SeedOptions{
-			Command: auth.Seed, Dir: o.opts.Root, DatabaseURL: url,
+			Command: auth.Seed, Dir: o.opts.Root, DatabaseURL: url.ServiceDatabaseURL(),
 		}), noop, nil
 
 	case schema.AuthSupabaseAPI, schema.AuthClerk, schema.AuthAuth0, schema.AuthWorkOS:

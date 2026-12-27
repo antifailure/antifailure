@@ -43,6 +43,7 @@ a check could not be measured.`),
 			if err != nil {
 				return err
 			}
+			sayOlderCopy(cmd.Context(), e, o, branch)
 			e.Out.Section("Running scenarios")
 
 			results, err := o.Scenarios(cmd.Context(), env.ScenarioOptions{

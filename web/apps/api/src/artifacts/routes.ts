@@ -26,7 +26,8 @@ import { randomUUID, createHash } from 'node:crypto'
 import type { Context, Hono, Env } from 'hono'
 import { sql, type Db, type Pool } from '@antifailure/db'
 import type { Clock } from '../clock.ts'
-import { authenticateEngine, runRowFor, suspensionReason } from '../ingest.ts'
+import { authenticateEngine, runRowFor, suspensionReason, type AuthenticatedEngine } from '../ingest.ts'
+import { holdRun, logForeignWrite, mayWriteRun } from '../runwriter.ts'
 import { HOSTED_ACCESS_MESSAGE, hasHostedAccess, type HostedRequiredPlan } from '../hosted.ts'
 import { readCookie, resolveSession, SESSION_COOKIE } from '../auth/session.ts'
 import { permits } from '../permissions.ts'
@@ -373,6 +374,14 @@ function quotaRefusal(quota: number, used: number): ArtifactRefusal {
     'back as kept artifacts expire.')
 }
 
+/** The refusal for a file of a run that another job began. It would be shown as
+ *  that run's evidence, and the run keeps the first of each kind it is given. */
+function notItsRun(engine: AuthenticatedEngine, runRow: string): ArtifactRefusal {
+  logForeignWrite(engine, runRow, 'artifact')
+  return new ArtifactRefusal(403, 'not_its_run',
+    'Another job began this run, or it ended before this control plane kept which job began it, so no file can be added.')
+}
+
 function refusalBody(err: ArtifactRefusal) {
   return {
     error: err.message,
@@ -434,12 +443,13 @@ export function mountArtifacts<E extends Env>(app: Hono<E>, options: ArtifactRou
     try {
       before = await pool.withTenant(tenant, async (db) => {
         const org = await db.execute<{
-          enabled: boolean; retention_days: number; used: string; run_exists: boolean
+          enabled: boolean; retention_days: number; used: string; run_exists: boolean; own: boolean
         }>(sql`
           SELECT o.artifact_uploads_enabled AS enabled,
                  o.artifact_retention_days AS retention_days,
                  (SELECT coalesce(sum(a.size_bytes), 0) FROM artifacts a WHERE a.retained)::text AS used,
-                 EXISTS (SELECT 1 FROM runs r WHERE r.id = ${runRow}::uuid) AS run_exists
+                 EXISTS (SELECT 1 FROM runs r WHERE r.id = ${runRow}::uuid) AS run_exists,
+                 EXISTS (SELECT 1 FROM runs WHERE runs.id = ${runRow}::uuid AND ${mayWriteRun(engine)}) AS own
           FROM organizations o WHERE o.id = ${engine.orgId}::uuid`)
         const row = org[0]
         if (!row || !row.enabled) {
@@ -455,6 +465,7 @@ export function mountArtifacts<E extends Env>(app: Hono<E>, options: ArtifactRou
             `The control plane has no record of run ${runId} in ${envId} yet. Its events may still be ` +
             'on their way; retry once they have been delivered.', 5)
         }
+        if (!row.own) throw notItsRun(engine, runRow)
         const existing = await db.execute<{
           id: string; kind: string; workflow: string; step: number | null; content_type: string | null
           size_bytes: string | null; sha256: string | null; expires_at: Date | string | null; retained: boolean
@@ -567,14 +578,18 @@ export function mountArtifacts<E extends Env>(app: Hono<E>, options: ArtifactRou
         // two uploads for two different runs of one organization both read the
         // same total, both pass, and together keep up to twice the quota. A
         // lock per organization covers both cases, since a run belongs to one
-        // organization, and it is the only lock taken here, so there is no
-        // second one to acquire in a different order.
+        // organization, and it is taken before anything else here. The
+        // only other lock is on the row of a run that names nobody, in holdRun,
+        // and nothing that holds such a row waits for this one.
         //
         // It is held while the chunks are written, which serializes one
         // organization's writes and nobody else's. That is the point rather
         // than a cost: a write it lets through concurrently is one the quota
         // did not see.
         await db.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${'artifact-org:' + engine.orgId}, 0))`)
+        // Asked again where the row is written: the body took time, and a run
+        // that named nobody then can have been taken by another job since.
+        if (!await holdRun(db, engine, runRow)) throw notItsRun(engine, runRow)
         const again = await db.execute<{
           id: string; kind: string; workflow: string; step: number | null; content_type: string | null
           size_bytes: string | null; sha256: string | null; expires_at: Date | string | null

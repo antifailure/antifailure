@@ -471,6 +471,16 @@ export async function seedTenant(admin: postgres.Sql, label: string): Promise<Fi
     INSERT INTO github_deliveries (delivery_id, org_id, account_login, event, action)
     VALUES (${`delivery-${slug}`}, ${orgId}, ${slug}, 'pull_request', 'opened')`
 
+  // One run and one failing check in it (0053), so the tenancy suite has a row
+  // of each tenant's history to fail to read and fail to change.
+  const [checkRun] = await admin<{ id: string }[]>`
+    INSERT INTO check_runs (id, org_id, repository_id, branch, state, began_by, started_at, finished_at)
+    VALUES (gen_random_uuid(), ${orgId}, ${repoId}, 'main', 'complete', 'token x', now(), now())
+    RETURNING id`
+  await admin`
+    INSERT INTO check_results (org_id, check_run_id, key, kind, name, result)
+    VALUES (${orgId}, ${checkRun!.id}, 'workflow|sign-up', 'workflow', 'sign-up', 'fail')`
+
   await admin`SELECT roll_up_environment_usage(clock_timestamp())`
 
   return {

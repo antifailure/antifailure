@@ -183,3 +183,20 @@ func allDigits(s string) bool {
 	}
 	return true
 }
+
+// ServiceDatabaseURL keeps certificate file names but leaves the operator's
+// private key password with the engine.
+func (v Value) ServiceDatabaseURL() Value {
+	u, err := url.Parse(v.Reveal())
+	if err != nil {
+		return Value{}
+	}
+	q := u.Query()
+	for k := range q {
+		if strings.EqualFold(k, "sslpassword") {
+			q.Del(k)
+		}
+	}
+	u.RawQuery = q.Encode()
+	return NewFrom(u.String(), v.Source())
+}

@@ -64,6 +64,9 @@ type fakeCopy struct {
 	// copies, when set, are the answers to RunningCopy in turn.
 	copies  []env.RunningCopy
 	copyErr error
+	// older and olderErr are the answer to OlderThanCode.
+	older    []string
+	olderErr error
 	// seen is what each question was asked with.
 	seenOnly   []string
 	seenGolden string
@@ -174,6 +177,8 @@ func (f *fakeCopy) RunningCopy(context.Context) (env.RunningCopy, error) {
 	}
 	return f.copied, f.fails("running copy")
 }
+
+func (f *fakeCopy) OlderThanCode(context.Context) ([]string, error) { return f.older, f.olderErr }
 
 func (f *fakeCopy) Test(ctx context.Context, opts env.TestOptions) (*env.TestReport, error) {
 	f.did("workflows")
@@ -800,8 +805,8 @@ func TestCopyLog(t *testing.T) {
 	ds, left, _ = whole.decisions(context.Background())
 	require.Zero(t, left)
 	require.Len(t, whole.thisRun(ds), 4, "with nothing known, nothing is left out")
-	require.Nil(t, since(nil, at(1)), "a log nobody could read stays unread")
-	require.NotNil(t, since([]local.Decision{{At: at(1)}}, at(5)), "a log that was read and holds nothing is not an unread one")
+	require.Nil(t, env.DecisionsSince(nil, at(1)), "a log nobody could read stays unread")
+	require.NotNil(t, env.DecisionsSince([]local.Decision{{At: at(1)}}, at(5)), "a log that was read and holds nothing is not an unread one")
 }
 
 // Every call in the log is judged, or counted as left out with its reason, and
@@ -1250,4 +1255,26 @@ func TestSavedInvariantEvidence(t *testing.T) {
 			require.Equal(t, out.Run.Invariants, saved.Run.Invariants)
 		}
 	}
+}
+
+// af test --only uses the copy as it is, so a pass can be about older code.
+func TestAfTest_OnlySaysWhenTheCopyIsOlderThanTheCode(t *testing.T) {
+	run := func(older []string, err error) (string, *checked, []string) {
+		f := newFakeCopy("app/main.go")
+		f.up, f.older, f.olderErr = true, older, err
+		f.results = []env.WorkflowResult{passing("pay")}
+		printed, out, runErr := afTest(t, context.Background(), f, CheckOptions{Only: []string{"pay"}})
+		require.NoError(t, runErr)
+		return printed, out, f.calls
+	}
+	printed, out, calls := run([]string{"web"}, nil)
+	require.Contains(t, printed, "older than the code on disk (web changed since)")
+	require.Contains(t, strings.Join(out.Run.Notes, "\n"), "af up")
+	require.Equal(t, []string{"status", "workflows"}, calls, "nothing is rebuilt")
+
+	printed, _, _ = run(nil, errors.New("no label"))
+	require.Contains(t, printed, "Nobody can say")
+	printed, out, _ = run(nil, nil)
+	require.NotContains(t, printed, "on disk")
+	require.Empty(t, out.Run.Notes)
 }

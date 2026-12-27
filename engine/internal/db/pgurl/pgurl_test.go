@@ -152,9 +152,8 @@ func TestNewRefusesARoleThatCannotCreateDatabases(t *testing.T) {
 	ctx := context.Background()
 	requireSuperuser(t, admin)
 
-	const role = "af_pgurl_test_nocreate"
-	execAdmin(t, admin, "DROP ROLE IF EXISTS "+role)
-	execAdmin(t, admin, fmt.Sprintf("CREATE ROLE %s LOGIN PASSWORD 'test' NOCREATEDB", role))
+	role := testRole()
+	execAdmin(t, admin, fmt.Sprintf("CREATE ROLE %s LOGIN PASSWORD %s NOCREATEDB", role, testVerifier(t, "test")))
 	t.Cleanup(func() { execAdmin(t, admin, "DROP ROLE IF EXISTS "+role) })
 
 	_, err := New(ctx, Options{
@@ -239,6 +238,7 @@ func TestBranchRefusesAGoldenNothingScanned(t *testing.T) {
 	// must not then happen is that anybody branches it: the branch would carry
 	// production data that no scan ever looked at.
 	spec := testSpec()
+	spec.Version = p.major
 	spec.Verify = nil
 	gv, err := p.RefreshGolden(ctx, spec)
 	require.NoError(t, err)
@@ -850,4 +850,20 @@ func replaceDatabase(t *testing.T, raw, name string) string {
 	require.NoError(t, err)
 	u.Path = "/" + name
 	return u.String()
+}
+
+func TestActiveCandidateSurvivesSweep(t *testing.T) {
+	p, ctx := newProvider(t)
+	visitor := *p
+	visitor.clock = clock.NewFake(p.clock.Now().Add(7 * time.Hour))
+	spec := testSpec()
+	spec.Version = p.major
+	spec.Mask = func(ctx context.Context, conn secrets.Value) error {
+		visitor.sweepCandidates(ctx)
+		queryURL(t, conn.Reveal(), "SELECT 1", new(int))
+		return nil
+	}
+	g, err := p.RefreshGolden(ctx, spec)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = p.DestroyGolden(ctx, g.ID) })
 }

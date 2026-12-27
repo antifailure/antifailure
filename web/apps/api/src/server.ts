@@ -66,6 +66,10 @@ import {
   VERDICT_VALUES,
   type IncomingEvent,
 } from './ingest.ts'
+import { anotherRepository } from './runwriter.ts'
+import {
+  baseFor, checkRunRowFor, comparisonOf, decodeChecks, decodeLooked, projectOf,
+} from './checkhistory.ts'
 import { GitHubError, type GitHubClient } from './auth/github.ts'
 import { claimRun, heartbeat, resolveOverdueRuns } from './workloads/store.ts'
 import {
@@ -2962,7 +2966,7 @@ export function createServer(options: ServerOptions) {
 
     const owner = identity.repository.split('/')[0] ?? ''
     const issued = await issueWorkflowEngineToken(lifecycle, owner, {
-      repository: identity.repository,
+      ...identity,
       workflowRunId: identity.runId,
     })
     if ('refused' in issued) {
@@ -3195,6 +3199,58 @@ export function createServer(options: ServerOptions) {
       return c.json({ error: `No environment named ${envId} in this organization.` }, 404)
     }
     return c.json(rows[0])
+  })
+
+  // Which problems of a run the base branch already has. The engine asks before
+  // it writes the report, with the same list it is about to record, so the
+  // report and the console are answered by the same function. It writes nothing.
+  app.post('/v1/checks/compare', async (c) => {
+    const engine = await engineFrom(c.req.header('authorization'))
+    if (!engine) return c.json({ error: 'This token is not valid.' }, 401)
+    if (!hasHostedAccess(engine.plan, hostedRequiredPlan)) {
+      return c.json({ error: HOSTED_ACCESS_MESSAGE }, 402)
+    }
+    let body: Record<string, unknown>
+    try {
+      body = ((await c.req.json()) ?? {}) as Record<string, unknown>
+    } catch {
+      return c.json({ error: 'The body is not JSON.' }, 400)
+    }
+    const { repository, branch } = body
+    if (typeof repository !== 'string' || typeof branch !== 'string' || branch === '') {
+      return c.json({ error: 'The body needs a repository and a branch.' }, 400)
+    }
+    // The answer is made of another run's checks, so a job is told about its own
+    // repository only, as it may only report on that one.
+    if (anotherRepository(engine, repository)) {
+      return c.json({ error: `This token was given to a job in ${engine.workflow!.repository}, and it can ask about that repository only.` }, 403)
+    }
+    const { checks, dropped } = decodeChecks(body.checks)
+    const answer = await options.pool.withTenant({ orgId: engine.orgId }, async (db) => {
+      const [repo] = await db.execute<{ id: string }>(rawSql`
+        SELECT id FROM repositories WHERE org_id = ${engine.orgId} AND full_name = ${repository}`)
+      if (!repo) return null
+      const pullRequest = Number.isInteger(body.pull_request) ? (body.pull_request as number) : null
+      const base = await baseFor(db, repo.id, {
+        id: typeof body.run_id === 'string' ? checkRunRowFor(engine.orgId, repo.id, body.run_id) : null,
+        project: projectOf(body),
+        branch,
+        baseBranch: typeof body.base_branch === 'string' && body.base_branch !== '' ? body.base_branch : null,
+        pullRequest,
+        before: clock.now().toISOString(),
+      })
+      return comparisonOf({
+        id: '', branch, commit: null, pullRequest, trigger: null, ofBranch: false, ofPullRequest: false,
+        state: body.state === 'complete' ? 'complete' : 'incomplete',
+        reason: null, truncated: body.truncated === true || dropped > 0,
+        looked: new Set(decodeLooked(body.looked)),
+        startedAt: clock.now().toISOString(), finishedAt: null, listed: null,
+        checks: new Map(checks.map((check) => [check.key, check])),
+      }, base)
+    })
+    // The same answer for a repository nobody has reported yet and for one that
+    // belongs to somebody else.
+    return c.json(answer ?? { base: null, relations: {}, fixed: [], quiet: [], decided: {} })
   })
 
   // -------------------------------------------------------------------------

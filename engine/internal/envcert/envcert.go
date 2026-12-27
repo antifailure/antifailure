@@ -16,6 +16,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -58,7 +59,7 @@ func Generate(envID string, now time.Time) (*Authority, error) {
 		Subject: pkix.Name{
 			// Named for the environment, so somebody who finds one in a trust
 			// store knows what it was for and that it should not be there.
-			CommonName:   "Antifailure " + envID,
+			CommonName:   subject(envID),
 			Organization: []string{"Antifailure environment authority"},
 		},
 		// Backdated an hour, because a container whose clock is behind the
@@ -87,6 +88,24 @@ func Generate(envID string, now time.Time) (*Authority, error) {
 			&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}))),
 	}, nil
 }
+
+// Current reports that an authority was made for this environment and can still sign
+// for a while. A new one is a new trust file in every service, so every service has
+// to be replaced for it. An environment that is already up keeps the one it has.
+func (a *Authority) Current(envID string, now time.Time) bool {
+	if a == nil {
+		return false
+	}
+	pair, err := tls.X509KeyPair([]byte(a.CertPEM), []byte(a.KeyPEM.Reveal()))
+	if err != nil {
+		return false
+	}
+	cert, err := x509.ParseCertificate(pair.Certificate[0])
+	return err == nil && cert.IsCA && cert.Subject.CommonName == subject(envID) &&
+		!now.Before(cert.NotBefore) && cert.NotAfter.Sub(now) > Lifetime/2
+}
+
+func subject(envID string) string { return "Antifailure " + envID }
 
 // BundlePath is where the certificate is placed inside a service container.
 const BundlePath = "/etc/antifailure/ca.crt"

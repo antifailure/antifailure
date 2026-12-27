@@ -215,10 +215,11 @@ func TestRehearse_AMigrationCannotChangeAnotherDatabasesMarks(t *testing.T) {
 	exec("CREATE ROLE af_x6_role")
 	var own, me string
 	require.NoError(t, db.conn.QueryRow(ctx, "SELECT current_database(), session_user").Scan(&own, &me))
+	// Other packages add roles to this server at the same time, so only these count.
 	server := func() (s string) {
 		require.NoError(t, db.conn.QueryRow(ctx, `SELECT concat_ws(' ', d.datname, d.datdba, d.datistemplate, d.datallowconn, d.datacl,
  shobj_description(d.oid, 'pg_database'), (SELECT string_agg(s::text, ',' ORDER BY s::text) FROM pg_db_role_setting s WHERE setdatabase IN (0, d.oid)),
- (SELECT string_agg(rolname, ',' ORDER BY rolname) FROM pg_roles), (SELECT string_agg(gid, ',') FROM pg_prepared_xacts),
+ (SELECT string_agg(rolname, ',' ORDER BY rolname) FROM pg_roles WHERE rolname IN ('af_x6_role', 'x6_me', session_user)), (SELECT string_agg(gid, ',') FROM pg_prepared_xacts),
  (SELECT concat_ws(',', datdba, shobj_description(oid, 'pg_database')) FROM pg_database WHERE datname = current_database()))
 FROM pg_database d WHERE d.datname = $1`, other).Scan(&s))
 		return s

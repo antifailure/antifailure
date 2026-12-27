@@ -18,6 +18,7 @@ import (
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
 
+	"github.com/antifailure/antifailure/engine/internal/envcert"
 	"github.com/antifailure/antifailure/engine/internal/journal"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -689,4 +690,31 @@ func TestTheSidecarIsGivenTheHostScopes(t *testing.T) {
 		provider.EnvSpec{EnvID: "e1"})
 	require.NoError(t, err)
 	require.NotContains(t, string(secret.Data[configKey]), "host_scopes")
+}
+
+func TestAuthority_ReadsBackOnlyOurOwn(t *testing.T) {
+	const envID = "e1"
+	body, err := json.Marshal(sidecarConfig{CACert: "cert", CAKey: "key"})
+	require.NoError(t, err)
+	read := func(labels map[string]string, data []byte) *envcert.Authority {
+		r := &Runtime{rest: &rest.Config{Host: "https://cluster.test"}, prefix: "af-env-",
+			cli: k8sfake.NewSimpleClientset(&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: ProxyName, Namespace: "af-env-" + envID, Labels: labels},
+				Data:       map[string][]byte{configKey: data},
+			})}
+		got, err := r.Authority(context.Background(), envID)
+		require.NoError(t, err)
+		return got
+	}
+	got := read(labelsFor(envID, "proxy"), body)
+	require.NotNil(t, got)
+	require.Equal(t, "cert", got.CertPEM)
+	require.Equal(t, "key", got.KeyPEM.Reveal())
+	require.Nil(t, read(map[string]string{"owner": "somebody-else"}, body))
+	require.Nil(t, read(labelsFor(envID, "proxy"), []byte("{}")), "a policy that inspects nothing has none")
+
+	empty := &Runtime{rest: &rest.Config{}, prefix: "af-env-", cli: k8sfake.NewSimpleClientset()}
+	none, err := empty.Authority(context.Background(), envID)
+	require.NoError(t, err)
+	require.Nil(t, none)
 }

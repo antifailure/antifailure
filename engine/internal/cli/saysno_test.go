@@ -444,8 +444,11 @@ func proveWorkflowFailureIsNamed(t *testing.T) bool {
 
 	// RESTORED. The same workflow, the same document, a page that says what
 	// the workflow was told to expect.
-	fixed := saysNoDriveWorkflow(t, runner,
+	shared := saysNoDriveWorkflow(t, runner,
 		"Your order is confirmed. Confirmation number 88213.")
+	require.Equal(t, "unverified", shared.Results[0].Outcome.Verdict)
+	fixed := saysNoDriveWorkflow(t, runner,
+		"The order is confirmed with a confirmation number 88213.")
 	restored := saysNoRun(nil)
 	restored.Workflows = reportWorkflows(fixed.Results)
 	require.Len(t, restored.Workflows, 1)

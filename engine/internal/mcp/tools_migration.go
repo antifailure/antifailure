@@ -219,7 +219,7 @@ func migrationFiles(full insights.Full) map[string]string {
 func securityOfRehearsal(at codeState, full insights.Full, findings []report.Finding) *securityRecord {
 	why := ""
 	switch r := full.Rehearsal; {
-	case r == nil || full.IsBlocked() || r.Unseen:
+	case r == nil || full.IsBlocked() || r.Unseen || r.External:
 		why = gapNotRead
 	case len(r.Pending) == 0:
 		why = gapNoMigration
@@ -276,7 +276,9 @@ func migrationMetrics(full insights.Full, m *report.Migration, p report.Policy) 
 	}
 	out := []Metric{
 		{Name: "migration_total_ms", Value: m.TotalMS, Unit: "ms"},
-		{Name: "pending_migrations", Value: float64(m.Pending), Unit: "migrations"},
+	}
+	if m.PendingCount() != nil {
+		out = append(out, Metric{Name: "pending_migrations", Value: float64(m.Pending), Unit: "migrations"})
 	}
 	// The worst lock is the measurement the verdict most often turns on, so
 	// it is reported against the manifest's own threshold rather than left
@@ -379,10 +381,16 @@ func migrationSummary(
 		return strings.TrimSpace(b.String())
 	}
 
-	fmt.Fprintf(&b, "Rehearsed %d pending %s against a throwaway branch of the golden, "+
-		"taking %.0fms in total. ",
-		m.Pending, plural(m.Pending, "migration", "migrations"), m.TotalMS)
-	b.WriteString(saysMigrationsRead(migrationsRead(full)) + " ")
+	if full.Rehearsal.External {
+		b.WriteString("The number of pending files was unknown. ")
+	} else {
+		fmt.Fprintf(&b, "Rehearsed %d pending %s against a throwaway branch of the golden, "+
+			"taking %.0fms in total. ",
+			m.Pending, plural(m.Pending, "migration", "migrations"), m.TotalMS)
+	}
+	if !full.Rehearsal.External {
+		b.WriteString(saysMigrationsRead(migrationsRead(full)) + " ")
+	}
 
 	if worstTable, worst := longestLock(full, m); worstTable != "" {
 		// Checked as a name, not only cleaned of control characters. The lock
@@ -417,7 +425,8 @@ func migrationSummary(
 			continue
 		}
 		if f.NotChecked {
-			fmt.Fprintf(&b, "%s Until somebody has, this is no pass. ", f.Title)
+			words, _ := wordsForMigration(f.Rule)
+			fmt.Fprintf(&b, "%s Until somebody has, this is no pass. ", words.says)
 		}
 	}
 
