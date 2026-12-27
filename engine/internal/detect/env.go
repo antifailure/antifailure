@@ -353,9 +353,17 @@ func (a *MigrationAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, erro
 
 	for _, p := range r.Glob("alembic.ini") {
 		dir := dirOf(p)
+		command := "alembic upgrade head"
+		// Flask supplies the database through its app when it runs migrations.
+		if path.Base(dir) == "migrations" && r.Exists(joinDir(dirOf(dir), "manage.py")) {
+			body, _ := r.ReadString(joinDir(dir, "env.py"))
+			if strings.Contains(body, "current_app.extensions[\"migrate\"]") || strings.Contains(body, "current_app.extensions['migrate']") {
+				dir, command = dirOf(dir), "python manage.py db upgrade"
+			}
+		}
 		out = append(out, Finding{
 			Kind: KindMigration, Subject: sanitizeServiceName(baseNameFor(dir, r)),
-			Value: "alembic upgrade head", Confidence: High, Evidence: p,
+			Value: command, Confidence: High, Evidence: p,
 			Extra: map[string]string{"tool": "alembic", "dir": dir},
 		})
 	}

@@ -220,8 +220,6 @@ func (d *cloudDetector) containers(app string, raw any, target, fallback int) {
 	}
 }
 
-var udpPort = regexp.MustCompile(`(?i)\b\d+(?:-\d+)?/udp\b`)
-
 func (d *cloudDetector) addImage(name, file string, c cloudObject, target, fallback int, own bool) {
 	if d.unclear[name] {
 		return
@@ -255,32 +253,18 @@ func (d *cloudDetector) addImage(name, file string, c cloudObject, target, fallb
 		d.note("Not added: " + name + " was not checked.")
 		return
 	}
-	// An instruction in a discarded build stage cannot start this image.
-	lines := logicalLines(body)
-	last := -1
-	for i, line := range lines {
-		if dockerFromRe.MatchString(line) {
-			last = i
-		}
-	}
-	if last < 0 {
+	df := parseDockerfile(body)
+	if df.finalBase == "" {
 		d.note("Not added: " + name + " has no build stage.")
 		return
 	}
-	stage := lines[last:]
-	for i, line := range stage {
-		if dockerExposeRe.MatchString(line) {
-			stage[i] = udpPort.ReplaceAllString(line, "")
-		}
-	}
-	df := parseDockerfile(strings.Join(stage, "\n"))
-	if df.command == "" {
+	if !df.hasStart {
 		d.note("Not added: " + name + " needs CMD or ENTRYPOINT in its Dockerfile.")
 		return
 	}
 	dir := dirOf(file)
 	build := &schema.Build{Strategy: schema.BuildDockerfile, Dockerfile: file}
-	local, ambiguous, _ := contextFor(dir, parseDockerfile(body).copySources, d.repo)
+	local, ambiguous, _ := contextFor(dir, df.copySources, d.repo)
 	if ambiguous {
 		d.note("Not added: " + name + " could be built from two folders. Add it to antifailure.yaml with the right one.")
 		return

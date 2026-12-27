@@ -1410,3 +1410,32 @@ func portOf(t *testing.T, raw string) int {
 	require.NoError(t, err, "the environment URL must carry a port: %s", raw)
 	return p
 }
+
+func TestOptionalStartAfterWeb(t *testing.T) {
+	r := requireRuntime(t)
+	id := envID(t, r, "optional")
+	ctx := t.Context()
+	img := tinyWebImage(t, 8080, "hello")
+	env, err := r.Up(ctx, provider.EnvSpec{EnvID: id, Services: []provider.ServiceSpec{
+		{Name: "web", Image: img, Kind: "web", Port: 8080},
+		{Name: "side", Optional: true, Image: "alpine:3.20", Kind: "web", Port: 8081, Command: "exit 7", DependsOn: []string{"web"}},
+		{Name: "child", Optional: true, Image: img, Kind: "web", Port: 8080, DependsOn: []string{"side"}},
+		{Name: "slow", Optional: true, Image: "alpine:3.20", Kind: "web", Port: 8082, Command: "sleep 90", HealthTimeout: time.Second},
+		{Name: "missing", Optional: true, Image: "127.0.0.1:1/missing:1", Kind: "worker"},
+	}})
+	require.NoError(t, err)
+	require.Len(t, env.Services, 5)
+	require.True(t, env.Services[0].Ready)
+	for _, s := range env.Services[1:] {
+		require.Equal(t, "not started", s.State, s.Name)
+		require.NotEmpty(t, s.Detail)
+	}
+	require.Contains(t, env.Services[1].Detail, "7")
+	require.Contains(t, env.Services[2].Detail, "needs side")
+	require.Contains(t, env.Services[3].Detail, "did not become ready within 1s")
+	require.Contains(t, env.Services[4].Detail, "could not get image 127.0.0.1:1/missing:1")
+	live, err := r.Status(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, live.Services, 1)
+	require.Equal(t, "web", live.Services[0].Name)
+}

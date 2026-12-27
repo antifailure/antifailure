@@ -638,6 +638,7 @@ func runPhases(
 		}
 		wasUp = env.CopyIsUp(status)
 		run.URL, before = status.URL, status.Services
+		out.services = status.Services
 	}
 	out.Started, out.Up = !wasUp, true
 	if wasUp && whole {
@@ -828,6 +829,16 @@ func runPhases(
 	}
 	if out.TestErr != nil && !opts.quietRows {
 		e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), clean(out.TestErr.Error()))
+	}
+	for _, svc := range out.services {
+		if svc.State == provider.NotStarted {
+			note := fmt.Sprintf("%s did not start: %s", svc.Name, clean(svc.Detail))
+			if out.Test != nil {
+				out.Test.Notes = append(out.Test.Notes, note)
+			} else {
+				run.Notes = append(run.Notes, note)
+			}
+		}
 	}
 	if out.Test != nil {
 		run.Workflows = append(run.Workflows, reportWorkflows(out.Test.Results)...)

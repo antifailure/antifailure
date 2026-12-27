@@ -468,12 +468,13 @@ func newRootCommand(env *Env) *cobra.Command {
 		Use:   "af",
 		Short: "A temporary copy of your app for every pull request",
 		Long: strings.TrimSpace(`
-Antifailure makes a temporary copy of your app, called an environment, so you
-can test a change before you merge it. It has your services and a copy of your
-database with personal data masked. Outside calls are blocked by default, and
-you choose which APIs to allow or mock.
+Antifailure makes a temporary copy of your app, called an app copy, so you can
+test a change before you merge it. It has your services and a copy of your
+database with personal details replaced. Outside calls are blocked by default,
+and you choose which APIs to allow or mock.
 
-New here? Run 'af setup' in your project.`),
+New here? Run 'af setup' in your project.
+`),
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		// unknownCommand writes the suggestion. Cobra's is a list that does not

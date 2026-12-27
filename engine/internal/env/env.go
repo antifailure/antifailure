@@ -17,6 +17,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -2479,6 +2480,14 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool) (result *Result, r
 		env, serr = s.runtime.Up(ctx, spec)
 		return serr
 	})
+	missed := map[string]string{}
+	for i, svc := range env.Services {
+		if svc.State == provider.NotStarted {
+			reason, _, _ := strings.Cut(strings.TrimSpace(o.hide(svc.Detail)), "\n")
+			missed[svc.Name] = strings.Join(strings.Fields(reason), " ")
+			env.Services[i].Detail = missed[svc.Name]
+		}
+	}
 	result.Services = env.Services
 	// Emitted before the error is returned, not after. A run that failed with
 	// three of five services up is exactly when somebody needs to see which
@@ -2486,7 +2495,9 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool) (result *Result, r
 	// starting forever.
 	for _, svc := range env.Services {
 		t, level := events.ServiceReady, events.LevelInfo
-		if !svc.Ready {
+		if svc.State == provider.NotStarted {
+			t, level = events.ServiceExited, events.LevelWarn
+		} else if !svc.Ready {
 			t, level = events.ServiceExited, events.LevelError
 		}
 		// Empty fields are left off rather than sent empty. A real run showed
@@ -2499,6 +2510,16 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool) (result *Result, r
 	}
 	if err != nil {
 		return result, err
+	}
+
+	if slices.ContainsFunc(spec.Services, func(s provider.ServiceSpec) bool { return s.Optional }) {
+		data, err := json.Marshal(missed)
+		if err != nil {
+			return result, err
+		}
+		if err := s.db.SetMeta(ctx, "not-started/"+o.envID, string(data)); err != nil {
+			return result, err
+		}
 	}
 
 	// The branch's sign in site address is set once the services are up and
@@ -3374,7 +3395,9 @@ func (o *Orchestrator) buildServices(
 				// not recorded and does not cancel anything again.
 				if runCtx.Err() == nil || !isContextStop(err) {
 					failures[i] = err
-					cancel()
+					if !svc.Optional {
+						cancel()
+					}
 				}
 				return
 			}
@@ -3387,6 +3410,13 @@ func (o *Orchestrator) buildServices(
 	built, cached := 0, 0
 	allDone := true
 	for i, svc := range todo {
+		if svc.Optional && failures[i] != nil {
+			spec := serviceSpec(svc, "")
+			spec.SkipReason = buildReason(failures[i])
+			specs = append(specs, spec)
+			failures[i] = nil
+			continue
+		}
 		if !results[i].done {
 			allDone = false
 			continue
@@ -3411,6 +3441,25 @@ func (o *Orchestrator) buildServices(
 		return nil, built, cached, ctx.Err()
 	}
 	return specs, built, cached, nil
+}
+
+// The build message already includes the failed step. The wrapped
+// error repeats it, sometimes with the full build log.
+func buildReason(err error) string {
+	var coded *aferrors.Error
+	if aferrors.As(err, &coded) {
+		if reason := coded.Fields["reason"]; reason != "" {
+			// Docker puts a long cache key before a missing file.
+			if strings.Contains(reason, "failed to calculate checksum") && strings.HasSuffix(reason, ": not found") {
+				if i := strings.LastIndex(reason, `: "`); i >= 0 {
+					return "missing file " + strings.TrimSuffix(reason[i+2:], ": not found")
+				}
+			}
+			return reason
+		}
+		return coded.Message()
+	}
+	return err.Error()
 }
 
 // isContextStop reports whether err is the error a build returns when its
@@ -3440,15 +3489,18 @@ func isContextStop(err error) bool {
 // do. Its caller sets it; this one does not.
 func serviceSpec(svc schema.Service, image string) provider.ServiceSpec {
 	spec := provider.ServiceSpec{
-		Name:       svc.Name,
-		Image:      image,
-		Kind:       string(orDefault(string(svc.Kind), "worker")),
-		Command:    svc.Command,
-		Port:       svc.Port,
-		HealthPath: svc.HealthPath,
-		DependsOn:  svc.DependsOn,
-		Env:        serviceEnv(svc),
-		Replicas:   svc.Replicas,
+		Name:        svc.Name,
+		Image:       image,
+		Kind:        string(orDefault(string(svc.Kind), "worker")),
+		Command:     svc.Command,
+		Args:        svc.Args,
+		Port:        svc.Port,
+		PortGuessed: svc.PortGuessed,
+		HealthPath:  svc.HealthPath,
+		DependsOn:   svc.DependsOn,
+		Optional:    svc.Optional,
+		Env:         serviceEnv(svc),
+		Replicas:    svc.Replicas,
 	}
 	// The size, resolved here so that neither runtime parses a manifest
 	// string for itself. A quantity that will not parse is refused at
@@ -3765,7 +3817,7 @@ func (o *Orchestrator) buildOneFrom(
 		// The build output is the only thing that explains a failed build, so
 		// it is printed here whether or not verbose was asked for. Withholding
 		// it would leave somebody with a code and no reason.
-		if !o.opts.Verbose {
+		if !o.opts.Verbose && !svc.Optional {
 			o.say(res.Log...)
 		}
 		o.eventErr(s, events.BuildFailed, err.Error(), events.F("service", svc.Name))
@@ -3986,6 +4038,36 @@ func (o *Orchestrator) observe(ctx context.Context, event extension.LifecycleEve
 	}
 }
 
+// A removed container cannot tell status why it failed. Read the last
+// start for this branch, but never let it override a live service.
+func (o *Orchestrator) restoreSkipped(ctx context.Context, env *provider.Env) error {
+	if o.opts.Manifest == nil || !slices.ContainsFunc(o.opts.Manifest.Services, func(s schema.Service) bool { return s.Optional }) {
+		return nil
+	}
+	db, err := state.Open(ctx, filepath.Join(o.opts.Root, StateDir))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	data, err := db.Meta(ctx, "not-started/"+o.envID)
+	if err != nil || data == "" {
+		return err
+	}
+	var missed map[string]string
+	if err := json.Unmarshal([]byte(data), &missed); err != nil {
+		return err
+	}
+	for _, s := range env.Services {
+		delete(missed, s.Name)
+	}
+	for _, s := range o.opts.Manifest.Services {
+		if reason, ok := missed[s.Name]; ok && s.Optional {
+			env.Services = append(env.Services, provider.RunningService{Name: s.Name, Kind: string(s.Kind), State: provider.NotStarted, Detail: reason})
+		}
+	}
+	return nil
+}
+
 // Status reports what is currently running.
 func (o *Orchestrator) Status(ctx context.Context) (*Result, error) {
 	rt, err := o.newRuntime(ctx)
@@ -4004,6 +4086,11 @@ func (o *Orchestrator) Status(ctx context.Context) (*Result, error) {
 	// Status sorts by name, which is a reasonable default for a runtime that
 	// has no manifest and the wrong one for a caller that does: the manifest is
 	// where the author says which service the product is.
+	if env.ProxyReady || len(env.Services) > 0 {
+		if err := o.restoreSkipped(ctx, &env); err != nil {
+			return nil, err
+		}
+	}
 	o.orderByManifest(env.Services)
 	res := &Result{
 		EnvID: o.envID, URL: o.openedURL(env), Services: env.Services,

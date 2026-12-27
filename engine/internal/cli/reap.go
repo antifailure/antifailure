@@ -53,18 +53,19 @@ func newEnvReapCommand(e *Env) *cobra.Command {
 	var dryRun, yes bool
 	cmd := &cobra.Command{
 		Use:   "reap",
-		Short: "Remove environments past their lifetime. Lists them unless you add --yes",
+		Short: "Remove app copies past their lifetime. Lists them unless you add --yes",
 		Long: strings.TrimSpace(`
-Finds the environments on this machine that have outlived the lifetime they
-were created with. Without --yes it lists them and removes nothing. Use --yes in
-a scheduled job.
+Finds the app copies on this machine that have outlived the lifetime they were
+created with. Without --yes it lists them and removes nothing. Use --yes in a
+scheduled job.
 
-Each environment's lifetime comes from runtime.ttl in the project that created
-it. Another project's settings never apply to it.
+Each app copy's lifetime comes from runtime.ttl in the project that created it.
+Another project's settings never apply to it.
 
-It skips an environment that a command is using, and one with no recorded
-lifetime. For those, use 'af env prune --older-than'. To keep an environment
-longer, use 'af env extend'.`),
+It skips an app copy that a command is using, and one with no recorded lifetime.
+For those, use 'af env prune --older-than'. To keep an app copy longer, use
+'af env extend'.
+`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o, err := orchestrator(e, "", false)
@@ -207,12 +208,13 @@ func newEnvExtendCommand(e *Env) *cobra.Command {
 	var reason string
 	cmd := &cobra.Command{
 		Use:   "extend <environment>",
-		Short: "Keep an environment longer, up to its maximum lifetime",
+		Short: "Keep an app copy longer, up to its maximum lifetime",
 		Long: strings.TrimSpace(`
-Moves the time an environment expires, so 'af env reap' leaves it alone.
+Moves the time an app copy expires, so 'af env reap' leaves it alone.
 
-The limit is runtime.max_ttl, counted from when the environment was created. If
-you ask for more, you get the maximum and the command tells you.`),
+The limit is runtime.max_ttl, counted from when the app copy was created. If you
+ask for more, you get the maximum and the command tells you.
+`),
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o, err := orchestrator(e, "", false)

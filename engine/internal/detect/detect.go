@@ -112,6 +112,8 @@ const (
 
 // Finding is one observation about the repository.
 type Finding struct {
+	// Keep Compose words intact, including empty strings.
+	args []string
 	Kind Kind
 	// Subject is what the finding is about: a service name, a variable name, a
 	// host. It is the key findings are merged on.
@@ -333,6 +335,7 @@ func (r *Repo) InDir(dir string) []string {
 
 // Result is everything detection found.
 type Result struct {
+	hosts map[string][]string
 	// CloudNotes lists cloud overrides, omitted processes and setting names.
 	CloudNotes []string
 	// Findings are sorted so that two runs produce identical output.
@@ -384,6 +387,7 @@ type Result struct {
 
 // Question is something detection could not decide.
 type Question struct {
+	GuessedPort bool `json:"-"`
 	// Migration is the command awaiting an explicit runtime owner.
 	Migration string `json:",omitempty"`
 	// Image is the published image that answering with its name would run.
@@ -496,8 +500,15 @@ func Run(ctx context.Context, fsys fs.FS, root string, opts Options) (*Result, e
 			continue
 		}
 		for i := range found {
-			if found[i].Analyzer == "" {
-				found[i].Analyzer = a.Name()
+			// Remove logins before either the draft or the list of findings can show them.
+			f := &found[i]
+			if f.Kind == KindCommand || f.Kind == KindWorker || f.Kind == KindMigration && a.Name() == "procfile" {
+				if reason := commandLogin(f.Value); reason != "" {
+					*f = withheldCommand(f.Subject, f.Evidence, reason)
+				}
+			}
+			if f.Analyzer == "" {
+				f.Analyzer = a.Name()
 			}
 		}
 		res.Findings = append(res.Findings, found...)
@@ -514,7 +525,8 @@ func Run(ctx context.Context, fsys fs.FS, root string, opts Options) (*Result, e
 			}
 		}
 	}
-	res.Draft, res.Questions, proposals = merge(res.Findings, root, ignore)
+	res.Draft, res.Questions, proposals = merge(res.Findings, root, draftFiles{repo, ignore})
+	res.hosts = proposals.hosts
 	res.Datastores, res.Emulators = proposals.Datastores, proposals.Emulators
 	res.Checks = proposals.Checks
 	res.Env = proposals.Env
@@ -522,6 +534,7 @@ func Run(ctx context.Context, fsys fs.FS, root string, opts Options) (*Result, e
 	res.LeftOut, res.Unapplied = proposals.LeftOut, proposals.Unapplied
 	if opts.Analyzers == nil && !res.Partial && opts.Clock.Now().Before(deadline) {
 		res.addCloud(ctx, repo)
+		res.MarkOptional()
 	}
 	assigned := map[string]bool{}
 	for _, svc := range res.Draft.Services {
@@ -530,6 +543,9 @@ func Run(ctx context.Context, fsys fs.FS, root string, opts Options) (*Result, e
 		}
 	}
 	for _, f := range res.Findings {
+		if f.Kind == KindNote && f.Subject == "compose.read" {
+			res.CloudNotes = appendUnique(res.CloudNotes, f.Detail)
+		}
 		if f.Kind == KindBuild && f.Value == "dockerfile" {
 			dockerfile := f.Extra["dockerfile"]
 			if dockerfile != "" && !assigned[dockerfile] {
@@ -558,7 +574,7 @@ func sortFindings(f []Finding) {
 		if f[i].Evidence != f[j].Evidence {
 			return f[i].Evidence < f[j].Evidence
 		}
-		return f[i].Value < f[j].Value
+		return f[i].Kind != KindPort && f[i].Value < f[j].Value
 	})
 }
 

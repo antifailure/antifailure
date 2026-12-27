@@ -105,8 +105,10 @@ type Service struct {
 	Kind          ServiceKind `json:"kind,omitempty" yaml:"kind,omitempty"`
 	Build         *Build      `json:"build,omitempty" yaml:"build,omitempty"`
 	Command       string      `json:"command,omitempty" yaml:"command,omitempty"`
+	Args          []string    `json:"args,omitempty" yaml:"args,omitempty"`
 	Port          int         `json:"port,omitempty" yaml:"port,omitempty"`
 	HealthPath    string      `json:"health_path,omitempty" yaml:"health_path,omitempty"`
+	Optional      bool        `json:"optional,omitempty" yaml:"optional,omitempty"`
 	HealthTimeout string      `json:"health_timeout,omitempty" yaml:"health_timeout,omitempty"`
 	Env           []EnvVar    `json:"env,omitempty" yaml:"env,omitempty"`
 	Replicas      int         `json:"replicas,omitempty" yaml:"replicas,omitempty"`
@@ -118,6 +120,8 @@ type Service struct {
 	Method    string   `json:"method,omitempty" yaml:"method,omitempty"`
 	Migrate   string   `json:"migrate,omitempty" yaml:"migrate,omitempty"`
 	DependsOn []string `json:"depends_on,omitempty" yaml:"depends_on,omitempty"`
+	// PortGuessed records a comment from init. It is not a setting.
+	PortGuessed bool `json:"-" yaml:"-"`
 }
 
 // IsHTTPCron reports whether this is a platform cron: a service of kind cron
@@ -129,7 +133,7 @@ type Service struct {
 // the web container that nothing ever invoked, so the whole scheduled part of a
 // pipeline was untested while the environment reported it ready.
 func (s Service) IsHTTPCron() bool {
-	return s.Kind == ServiceCron && s.Command == "" && s.HealthPath != ""
+	return s.Kind == ServiceCron && s.Command == "" && len(s.Args) == 0 && s.HealthPath != ""
 }
 
 // DefaultCronTimeout is how long a fired scheduled route may take to answer when

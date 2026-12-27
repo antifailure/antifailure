@@ -35,3 +35,15 @@ func TestStartBuildEvidence(t *testing.T) {
 	require.Contains(t, lines[0].text, "release")
 	require.Contains(t, lines[0].text, "9000")
 }
+
+func TestStartChoiceDropsOldArgs(t *testing.T) {
+	m := &schema.Manifest{Services: []schema.Service{{Name: "app", Args: []string{"serve"}}}}
+	require.True(t, applyAnswer(m, "service.app.command", "run"))
+	require.Empty(t, m.Services[0].Args)
+	require.Equal(t, "run", m.Services[0].Command)
+	m.Services[0].Args = []string{"serve"}
+	q := detect.Question{ID: "service.app.image", Image: "other/app:1"}
+	require.True(t, useImage(m, q, q.Image))
+	require.Empty(t, m.Services[0].Args)
+	require.Empty(t, m.Services[0].Command)
+}

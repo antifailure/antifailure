@@ -132,3 +132,10 @@ func TestServiceSpec_DropsASizeItCannotReadRatherThanDefaultingIt(t *testing.T) 
 	require.Zero(t, spec.CPUMillis)
 	require.Zero(t, spec.MemoryBytes)
 }
+
+func TestServiceSpecKeepsImageArgs(t *testing.T) {
+	s := schema.Service{Name: "db", Args: []string{"start-single-node", "a b", "$HOME", ""}}
+	spec := serviceSpec(s, "db:1")
+	require.Equal(t, s.Args, spec.Args)
+	require.Empty(t, spec.Command)
+}

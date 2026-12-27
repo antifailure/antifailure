@@ -206,7 +206,7 @@ func TestRecordRules(t *testing.T) {
 }
 
 func TestRecordHelp(t *testing.T) {
-	if !strings.Contains(newInsightsCommand(&Env{}).Long, "record loss") {
+	if !strings.Contains(newInsightsCommand(&Env{}).Long, "loses records") {
 		t.Fatal("missing exit reason")
 	}
 }

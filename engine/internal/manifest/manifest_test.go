@@ -1300,3 +1300,26 @@ func TestDatabaseMigrations_Validated(t *testing.T) {
 		"database:\n  migration:\n    dir: db/migrations\n")
 	require.Contains(t, messages(problems(t, err)), "migrations")
 }
+
+func TestServiceArgs(t *testing.T) {
+	body := minimal + "    args: [serve, 'a b', '$PORT', '']\n"
+	m := mustParse(t, body)
+	require.Equal(t, []string{"serve", "a b", "$PORT", ""}, m.Services[0].Args)
+	require.Contains(t, manifest.Explain(m, 100), `args ["serve" "a b" "$PORT" ""]`)
+	_, err := parse(t, body+"    command: start\n")
+	require.ErrorContains(t, err, "Use either args or command")
+	cron := mustParse(t, "version: 1\nname: shop\nservices:\n  - name: clean\n    kind: cron\n    schedule: '0 0 * * *'\n    args: [clean]\n")
+	require.False(t, cron.Services[0].IsHTTPCron())
+}
+
+func TestOptionalServiceRules(t *testing.T) {
+	const side = "  - name: helper\n    kind: worker\n    command: run\n    optional: true\n"
+	m := mustParse(t, minimal+side)
+	require.False(t, m.Services[0].Optional)
+	require.True(t, m.Services[1].Optional)
+	require.Contains(t, manifest.Explain(m, 90), "optional: keep going")
+	_, err := parse(t, minimal+"    optional: true\n")
+	require.Contains(t, messages(problems(t, err)), `main web service "web"`)
+	_, err = parse(t, minimal+"    depends_on: [helper]\n"+side)
+	require.Contains(t, messages(problems(t, err)), `"web" needs "helper"`)
+}

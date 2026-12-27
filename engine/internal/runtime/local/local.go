@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -224,8 +225,19 @@ func (r *Runtime) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, 
 	// The daemon does not fetch an image when it creates a container. What a
 	// build made is here already. A ready made one, a mail catcher for example,
 	// has to be downloaded on a computer that has never run it.
-	for _, s := range spec.Services {
+	spec.Services = slices.Clone(spec.Services)
+	for i, s := range spec.Services {
+		if s.SkipReason != "" {
+			continue
+		}
 		if err := r.ensureImageByRef(ctx, s.Image, s.Name, progress); err != nil {
+			if s.Optional && ctx.Err() == nil {
+				spec.Services[i].SkipReason = "could not get image " + s.Image
+				if cause := errors.Unwrap(err); cause != nil {
+					spec.Services[i].SkipReason += ": " + cause.Error()
+				}
+				continue
+			}
 			return provider.Env{}, err
 		}
 	}
@@ -294,25 +306,67 @@ func (r *Runtime) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, 
 	// its slowest service rather than the sum of all of them. The rules are in
 	// runScheduled.
 	items := make([]schedItem, len(order))
+	index := make(map[string]int, len(order))
 	for i, s := range order {
+		index[s.Name] = i
 		items[i] = schedItem{Name: s.Name, DependsOn: s.DependsOn, HasMigration: s.Migrate != ""}
 	}
 	// Each step writes only its own index, and runScheduled does not return
 	// until every step has finished, so reading the slots below needs no lock.
 	results := make([]provider.RunningService, len(order))
 	reported := make([]bool, len(order))
+	// The scheduler waits for each dependency before either callback.
+	// Its result is then final, even if it did not start.
+	skip := func(i int) bool {
+		svc := order[i]
+		if !svc.Optional {
+			return false
+		}
+		reason := svc.SkipReason
+		for _, name := range svc.DependsOn {
+			if results[index[name]].State == provider.NotStarted {
+				reason = "needs " + name + ", which did not start"
+				break
+			}
+		}
+		if reason != "" {
+			results[i], reported[i] = svc.Skipped(reason), true
+		}
+		return results[i].State == provider.NotStarted
+	}
+	finish := func(i int, err error) error {
+		if err != nil && order[i].Optional && ctx.Err() == nil {
+			reason := err.Error()
+			var coded *aferrors.Error
+			if aferrors.As(err, &coded) {
+				reason = coded.Message()
+				if coded.Code() == aferrors.AFRUN040 {
+					reason = coded.Fields["detail"]
+				}
+			}
+			results[i], reported[i] = order[i].Skipped(reason), true
+			return nil
+		}
+		return err
+	}
 	_, startErr := runScheduled(ctx, items, schedFuncs{
 		Migrate: func(ctx context.Context, i int) error {
+			if skip(i) {
+				return nil
+			}
 			failed, err := r.migrateService(ctx, spec, order[i], nets, proxyIP, journal, progress)
 			if err != nil {
 				results[i], reported[i] = failed, true
 			}
-			return err
+			return finish(i, err)
 		},
 		Launch: func(ctx context.Context, i int) error {
+			if skip(i) {
+				return nil
+			}
 			running, err := r.launchService(ctx, spec, order[i], nets, proxyIP, journal, progress)
 			results[i], reported[i] = running, true
-			return err
+			return finish(i, err)
 		},
 	})
 	// Assembled in the dependency order, as the serial start did, so the list
@@ -322,6 +376,9 @@ func (r *Runtime) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, 
 		if reported[i] {
 			env.Services = append(env.Services, results[i])
 		}
+	}
+	if err := r.removeSkipped(ctx, spec.EnvID, env.Services); err != nil && startErr == nil {
+		return env, err
 	}
 	if startErr != nil {
 		// Returned with what came up so far, not with nothing. The
@@ -357,6 +414,34 @@ func (r *Runtime) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, 
 	return env, nil
 }
 
+// removeSkipped removes every copy and its port forwarder, including
+// any left by an earlier start of the same branch.
+func (r *Runtime) removeSkipped(ctx context.Context, id string, services []provider.RunningService) error {
+	missing := map[string]bool{}
+	for _, s := range services {
+		if s.State == provider.NotStarted {
+			missing[s.Name] = true
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	list, err := r.cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: dockerutil.EnvFilter(id)})
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, c := range list.Items {
+		kind := c.Labels[dockerutil.LabelKind]
+		name := c.Labels[dockerutil.LabelService]
+		forwarder := kind == dockerutil.KindSidecar && slices.Contains(c.Names, "/"+ingressName(id, name))
+		if missing[name] && (kind == dockerutil.KindService || forwarder) {
+			errs = append(errs, dockerutil.RemoveContainer(ctx, r.cli, c.ID))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // publishServices binds the host port of every web service, before any service
 // is created, and records each one where a service reads its own address from.
 //
@@ -386,8 +471,8 @@ func (r *Runtime) publishServices(
 	if spec.PublicPorts == nil {
 		spec.PublicPorts = map[string]int{}
 	}
-	for _, s := range order {
-		if s.Kind != "web" || s.Port <= 0 {
+	for i, s := range order {
+		if s.SkipReason != "" || s.Kind != "web" || s.Port <= 0 {
 			continue
 		}
 		// A forwarder left by an earlier run is found by startIngress and
@@ -396,6 +481,10 @@ func (r *Runtime) publishServices(
 		// path answers with the port and records nothing.
 		p, err := r.startIngress(ctx, *spec, s, nets, journal)
 		if err != nil {
+			if s.Optional && ctx.Err() == nil {
+				order[i].SkipReason = err.Error()
+				continue
+			}
 			return err
 		}
 		r.setPublicPort(*spec, s.Name, p)

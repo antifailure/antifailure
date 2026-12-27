@@ -72,6 +72,8 @@ func TestDeploymentKeepsDefaultPort(t *testing.T) {
 	body, err := os.ReadFile(dir + "/antifailure.yaml")
 	require.NoError(t, err)
 	require.Contains(t, string(body), "name: shop")
-	require.Contains(t, string(body), "command: node local.js")
+	require.Contains(t, string(body), "dockerfile: Dockerfile")
+	require.NotContains(t, string(body), "command:")
+	require.NotContains(t, string(body), "args:")
 	require.Contains(t, string(body), "port: 3000")
 }

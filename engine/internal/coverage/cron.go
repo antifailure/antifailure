@@ -34,7 +34,7 @@ func manifestRoutes(m *schema.Manifest) ([]Route, []string) {
 				Source:    source,
 				Framework: "manifest",
 			})
-		case s.Command != "":
+		case s.Command != "" || len(s.Args) > 0:
 			routes = append(routes, Route{
 				Kind:      KindCron,
 				Method:    methodEXEC,

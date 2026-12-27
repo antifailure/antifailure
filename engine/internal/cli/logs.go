@@ -23,7 +23,7 @@ func newLogsCommand(env *Env) *cobra.Command {
 	var tail int
 	cmd := &cobra.Command{
 		Use:   "logs [service]",
-		Short: "Show the logs of the environment's services",
+		Short: "Show the logs of the app copy's services",
 		Long: strings.TrimSpace(`
 Prints the output of every service, or of one if you name it. Known secrets are
 removed from the output. Read it before you share it.`),
@@ -41,7 +41,7 @@ removed from the output. Read it before you share it.`),
 		},
 	}
 	cmd.Flags().IntVar(&tail, "tail", 200, "How many lines to show per service")
-	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose environment to read (default: the current branch)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to read (default: the current branch)")
 	return cmd
 }
 

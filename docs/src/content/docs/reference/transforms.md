@@ -70,8 +70,7 @@ AF-MSK-010 Masking could not run: public.orders.status: the rule's transform
            Change the transform, or keep the column with preserve.
   Next: Fix each problem listed above. Give the column a rule that preserves it,
         or change the table so masking can address a row in it. Once 'af up' has
-        created an environment, 'af mask plan' shows what happens to every
-        column.
+        created an app copy, 'af mask plan' shows what happens to every column.
   More: https://antifailure.dev/docs/concepts/masking
 ```
 
@@ -122,8 +121,7 @@ AF-MSK-010 Masking could not run: public.users.email: name does not preserve
            would fail partway through and leave the table half masked
   Next: Fix each problem listed above. Give the column a rule that preserves it,
         or change the table so masking can address a row in it. Once 'af up' has
-        created an environment, 'af mask plan' shows what happens to every
-        column.
+        created an app copy, 'af mask plan' shows what happens to every column.
   More: https://antifailure.dev/docs/concepts/masking
 ```
 

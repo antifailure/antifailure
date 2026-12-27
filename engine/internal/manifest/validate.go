@@ -208,7 +208,7 @@ func (v *validator) services(m *schema.Manifest) {
 					fmt.Sprintf("The path %q for the cron service %q does not start with a slash.", s.HealthPath, s.Name),
 					"A cron service with no command calls this path on a web service, so it is a path such as /api/cron/tick.")
 			}
-			if s.Command == "" && s.HealthPath == "" {
+			if s.Command == "" && len(s.Args) == 0 && s.HealthPath == "" {
 				v.add(base+".command",
 					fmt.Sprintf("Service %q is a cron service and declares neither a command nor a path.", s.Name),
 					"A cron service either runs a command or calls an HTTP path on the schedule. Platform crons, such as the ones declared in vercel.json, are the second kind.")
@@ -221,6 +221,9 @@ func (v *validator) services(m *schema.Manifest) {
 			}
 		}
 
+		if s.Command != "" && s.Args != nil {
+			v.add(base+".args", "Use either args or command for this service.", "")
+		}
 		v.build(base, s)
 		v.env(base, s)
 		v.resources(base, s)
@@ -524,10 +527,14 @@ func (v *validator) envScopes(m *schema.Manifest) {
 }
 
 func (v *validator) dependencies(m *schema.Manifest, names map[string]int) {
+	main := m.OpenedService()
 	graph := map[string][]string{}
 	for i := range m.Services {
 		s := &m.Services[i]
 		base := fmt.Sprintf("services[%d]", i)
+		if s.Optional && s.Name == main && s.Kind == schema.ServiceWeb {
+			v.add(base+".optional", fmt.Sprintf("The main web service %q cannot be optional.", s.Name), "Remove optional or set it to false.")
+		}
 		for _, dep := range s.DependsOn {
 			if _, ok := names[dep]; !ok {
 				v.add(base+".depends_on",
@@ -539,6 +546,9 @@ func (v *validator) dependencies(m *schema.Manifest, names map[string]int) {
 				v.add(base+".depends_on",
 					fmt.Sprintf("Service %q depends on itself.", s.Name), "")
 				continue
+			}
+			if !s.Optional && m.Services[names[dep]].Optional {
+				v.add(base+".depends_on", fmt.Sprintf("Service %q needs %q, so %q cannot be optional.", s.Name, dep, dep), "Remove optional or set it to false.")
 			}
 			graph[s.Name] = append(graph[s.Name], dep)
 		}

@@ -431,6 +431,7 @@ type declaredServiceDoc struct {
 	Path          string   `json:"path,omitempty"`
 	Build         string   `json:"build_strategy,omitempty"`
 	HealthPath    string   `json:"health_path,omitempty"`
+	Optional      bool     `json:"optional,omitempty"`
 	HealthTimeout string   `json:"health_timeout,omitempty"`
 	Schedule      string   `json:"schedule,omitempty"`
 	HasMigrate    bool     `json:"runs_migrations"`
@@ -600,6 +601,7 @@ func describeService(s schema.Service) declaredServiceDoc {
 		Name: neutralize(s.Name, maxIdentifierBytes), Kind: string(s.Kind),
 		Port:          s.Port,
 		HealthPath:    neutralize(s.HealthPath, 200),
+		Optional:      s.Optional,
 		HealthTimeout: neutralize(s.HealthTimeout, 40),
 		Schedule:      neutralize(s.Schedule, 100),
 		HasMigrate:    s.Migrate != "",

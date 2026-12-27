@@ -136,9 +136,11 @@ async function main() {
       const { seen: it } = await open(`/runs?run=${RUN}&file=${id(n)}&at=2`, (v) => v.text.includes(says));
       expect(it.text.includes(says) && it.text.includes("acme/shop"), `file ${n} does not say "${says}" above the run`);
     }
-    const plain = (await open(`/runs?run=${RUN}`, (v) => v.text.includes("acme/shop"))).seen;
+    // The run is there before its files are, so wait for the line of a file.
+    const expires = /expires in \d+d/;
+    const plain = (await open(`/runs?run=${RUN}`, (v) => v.text.includes("acme/shop") && expires.test(v.text))).seen;
     expect(!plain.text.includes("Recording\n") && plain.video === null, "a run opened without a file shows a player");
-    expect(/expires in \d+d/.test(plain.text), "the list does not say when a recording expires");
+    expect(expires.test(plain.text), "the list does not say when a recording expires");
     answers["runs.artifacts"] = [];
     const empty = (await open(`/runs?run=${RUN}`, (v) => v.text.includes("No artifacts"))).seen;
     expect(empty.text.includes("when it is full"), "a run with no recordings does not say that storage may be full");

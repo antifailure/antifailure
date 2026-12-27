@@ -246,7 +246,7 @@ If the other image cannot open the data for another reason, you get its own mess
 
 ```
 AF-DB-044: The database build postgres:16-alpine could not open the data in
-the masked copy gv_20260927070738148927_rebase20. The server said: 2026-09-27
+the safe database copy gv_20260927070738148927_rebase20. The server said: 2026-09-27
 07:08:10.280 UTC [1] FATAL: database files are incompatible with server /
 2026-09-27 07:08:10.280 UTC [1] DETAIL: The data directory was initialized by
 PostgreSQL version 17, which is not compatible with this version 16.15.

@@ -603,6 +603,12 @@ func (o *Orchestrator) buildPreviousRelease(
 			continue
 		}
 		image, _, err := o.buildOneFrom(ctx, s, tree, svc, ig, platform)
+		if err != nil && svc.Optional && ctx.Err() == nil {
+			spec := serviceSpec(svc, "")
+			spec.SkipReason = buildReason(err)
+			specs = append(specs, spec)
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}

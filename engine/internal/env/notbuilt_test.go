@@ -219,3 +219,13 @@ func TestMarkNotBuilt_TestCallsItBeforeTheVerdictsAreReported(t *testing.T) {
 	require.Positive(t, marked, "nothing calls it")
 	require.Less(t, marked, strings.Index(string(src), "o.reportVerdicts(rs, id, report.Results)"))
 }
+
+func TestOptionalMissingCodeCannotProveAPass(t *testing.T) {
+	o := &Orchestrator{opts: Options{Root: shopRepo(t, nil), Manifest: &schema.Manifest{
+		Services:  []schema.Service{builtFrom("web", schema.ServiceWeb, "acme/shop:1"), builtFrom("side", schema.ServiceWeb, "")},
+		Workflows: []schema.Workflow{{Name: "login"}},
+	}}}
+	report := passingReport("login")
+	o.markNotBuilt(report, []provider.RunningService{{Name: "web", Kind: "web", URL: "http://web.test"}, {Name: "side", State: provider.NotStarted}})
+	require.Equal(t, 1, report.Unverified)
+}

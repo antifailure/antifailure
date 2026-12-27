@@ -32,7 +32,7 @@ an unexplained error from the provider.
 ## When you hit it
 
 ```
-AF-DB-006: The provider's concurrent branch limit (10) is reached.
+AF-DB-006: The provider's branch limit (10) is reached.
 ```
 
 Three things to try, in order:
