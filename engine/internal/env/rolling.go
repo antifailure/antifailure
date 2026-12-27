@@ -512,7 +512,7 @@ func (o *Orchestrator) previousSpec(
 	spec := provider.EnvSpec{
 		EnvID: in.envID, Branch: o.opts.Branch, Services: services,
 		Egress:      in.manifest.Egress,
-		DatabaseURL: direct,
+		DatabaseURL: direct.ServiceDatabaseURL(),
 		StanceJobs:  stanceJobs,
 		Journal: func(kind, id string) error {
 			_, jerr := s.journal.Intent(ctx, in.envID, s.runtime.Name(),

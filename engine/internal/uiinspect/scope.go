@@ -103,6 +103,8 @@ type graph struct {
 	text map[string]string
 	// others are the files that are not source files.
 	others []string
+	// links are the symbolic links, and whatever else is no file and no folder.
+	links []string
 	// left are the source files, and the folders, that were not read. Whatever they
 	// import is missing here.
 	left      []string
@@ -126,6 +128,7 @@ func graphOf(root string, skip map[string]bool) graph {
 		}
 		source := hasSourceExt(p)
 		if !d.Type().IsRegular() {
+			g.links = append(g.links, rel)
 			// A walk does not go through a link, so a folder behind one is not read.
 			if info, serr := os.Stat(p); source || serr == nil && info.IsDir() {
 				g.left = append(g.left, rel)

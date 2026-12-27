@@ -19,3 +19,9 @@ func TestProseWithCodeNeverTakesMarkupForCode(t *testing.T) {
 		require.NotContains(t, proseWithCode(s), "<b>", s)
 	}
 }
+
+// A column or a file can carry characters that nobody sees and that reorder or
+// hide what stands beside them.
+func TestCodeSpan_ShowsOnlyWhatCanBeSeen(t *testing.T) {
+	require.Equal(t, "`status ready!`", codeSpan("sta\x1btus\u2028rea\u202edy!"))
+}

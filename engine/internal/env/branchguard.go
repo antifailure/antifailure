@@ -237,6 +237,12 @@ func (o *Orchestrator) guardedBranch(
 				return provider.Branch{}, false, err
 			}
 		}
+		if fresh, ok := s.dbProv.(interface {
+			BranchForCheck(context.Context, string, string) (provider.Branch, error)
+		}); ok && !mayKeep {
+			b, err := fresh.BranchForCheck(ctx, version, branchEnvID)
+			return b, false, err
+		}
 		b, err := s.dbProv.Branch(ctx, version, branchEnvID)
 		return b, false, err
 	}
@@ -283,6 +289,18 @@ func (o *Orchestrator) guardedBranch(
 		o.noteNoRegistryHint(regPath, ex)
 		return provider.Branch{}, false, aferrors.Coded(aferrors.AFDB051, "checkout",
 			"a checkout whose identity could not be established", "expiry", unknownExpiry(ex))
+	}
+
+	if s.keep && mayKeep {
+		// Whatever state the services are in. One that the change broke does not start,
+		// and the next edit is what mends it.
+		if (!ex.HasOwner || ex.Owner.OwnerHash == self.OwnerHash) && s.journal != nil &&
+			s.journal.HasCommitted(ctx, o.envID, s.dbProv.Name(), journal.KindDatabaseBranch, o.envID) {
+			o.renewOwner(ctx, s, branchEnvID, o.opts.Clock.Now().UTC().Add(o.ownerTTL()))
+			return ex.Branch, true, nil
+		}
+		return provider.Branch{}, false, aferrors.Coded(aferrors.AFDB051, "checkout",
+			"another checkout, or an earlier one", "expiry", unknownExpiry(ex))
 	}
 
 	// A checkout that already owns a running environment keeps its database, so

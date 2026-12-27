@@ -166,6 +166,7 @@ async function main(): Promise<number> {
     short: doc.short_secrets ?? [],
     personal: (doc.personas ?? []).flatMap((p) => [p.password, p.totpSecret]).filter((v): v is string => !!v),
   };
+  const hide = (text: string) => hideSecrets(text, known);
   const live: LiveSink = doc.live ? quiet(socketSink(doc.live), known) : nullSink();
   live.hello(doc.work_dir ?? doc.artifacts);
 
@@ -198,8 +199,7 @@ async function main(): Promise<number> {
 
   // The guard is the outermost layer and it is always there, so no prompt of
   // any driver reaches the network or a recording without passing it. The
-  // address and the number of a test user are not kept back: they are made up,
-  // and a page that says who is signed in has to be readable.
+  // drivers also tell the guard what they type before the next model call.
   const guard = new PromptGuard();
   guard.learn((doc.personas ?? []).flatMap((p) => [p.password, p.totpSecret]));
   guard.learn(doc.secrets ?? []);
@@ -231,7 +231,7 @@ async function main(): Promise<number> {
     // key never passes through a file the engine wrote or a document anybody
     // logged.
     ...(model ? { model } : {}),
-    complete,
+    complete, hide,
     learned: (values) => guard.learn(values),
     ...(doc.diversity ? { diversity: doc.diversity } : {}),
     live,
@@ -319,7 +319,7 @@ async function main(): Promise<number> {
       live,
       ...(doc.attempts === undefined ? {} : { attempts: doc.attempts }),
       ...(model ? { model } : {}),
-      complete,
+      complete, hide,
       learned: (values) => guard.learn(values),
     })];
     driven = true;

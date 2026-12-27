@@ -114,7 +114,7 @@ const welcomePage = `<html><body><h1>Welcome</h1>
 
 // runBudgetedWorkflow sends the engine's own workflow documents to the real
 // runner, against a page that answers after delay, and returns the one result.
-func runBudgetedWorkflow(t *testing.T, duration string, delay time.Duration) (WorkflowResult, time.Duration) {
+func runBudgetedWorkflow(t *testing.T, duration string, delay time.Duration, body string) (WorkflowResult, time.Duration) {
 	t.Helper()
 	runner := requireRunner(t)
 	release := make(chan struct{})
@@ -127,7 +127,7 @@ func runBudgetedWorkflow(t *testing.T, duration string, delay time.Duration) (Wo
 			return
 		}
 		w.Header().Set("Content-Type", "text/html")
-		_, _ = fmt.Fprint(w, welcomePage)
+		_, _ = fmt.Fprint(w, body)
 	}))
 	defer srv.Close()
 	defer close(release)
@@ -155,7 +155,7 @@ func TestTest_ADeclaredTimeBudgetStopsASlowWorkflowInTheRealRunner(t *testing.T)
 	if _, err := exec.LookPath("node"); err != nil && os.Getenv("AF_REQUIRE_RUNNER") == "" {
 		t.Skip("node is not installed; set AF_REQUIRE_RUNNER to make this a failure")
 	}
-	r, elapsed := runBudgetedWorkflow(t, "2s", 8*time.Second)
+	r, elapsed := runBudgetedWorkflow(t, "2s", 8*time.Second, welcomePage)
 	require.Equal(t, "blocked", r.Outcome.Verdict, r.Outcome.Detail)
 	require.Equal(t, "budget-exhausted", r.Outcome.Cause, r.Outcome.Detail)
 	require.Contains(t, r.Outcome.Detail, "time budget of 2s")
@@ -166,6 +166,8 @@ func TestTest_AWorkflowInsideItsDeclaredTimeBudgetStillPasses(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil && os.Getenv("AF_REQUIRE_RUNNER") == "" {
 		t.Skip("node is not installed; set AF_REQUIRE_RUNNER to make this a failure")
 	}
-	r, _ := runBudgetedWorkflow(t, "20s", 0)
+	shared, _ := runBudgetedWorkflow(t, "20s", 0, welcomePage)
+	require.Equal(t, "unverified", shared.Outcome.Verdict, shared.Outcome.Detail)
+	r, _ := runBudgetedWorkflow(t, "20s", 0, "<p>The account is created and the session is signed in.</p>")
 	require.Equal(t, "pass", r.Outcome.Verdict, r.Outcome.Detail)
 }

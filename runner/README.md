@@ -77,10 +77,10 @@ Five verdicts, and the distinction that matters is between `fail` and
 password: none of those is evidence about the application, and charging them to
 it is how people learn to ignore the results.
 
-Without a model key the expectations are checked by matching the words that
-carry meaning. That is honest about its limits: a page saying the opposite is
-`fail`, a page the checker cannot read is `unverified`, and it never guesses a
-pass. A result that rests on a guess is not a result.
+A quoted expectation asks for the text itself. Without a key the runner
+can match plain labels. Only browser and desktop workflows ask a model. Both readings
+must agree and the first must quote visible text. A planner saying it is finished proves nothing by
+itself. A check without enough evidence is `unverified`.
 
 ## Bring your own key
 

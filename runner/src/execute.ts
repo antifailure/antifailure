@@ -12,14 +12,14 @@ import { signIn, credentialsOf, type Persona, type Page } from './login.ts';
 import type { InboxSource } from './inbox.ts';
 import type { RefusedRequest } from './gate.ts';
 import {
-  DeterministicPlanner, failureSentence, freshIdentity, judgeAll, listExpectations, notFound, observed,
-  undecidedAdvice, unmatchable,
+  DeterministicPlanner, expectsFailure, failureSentence, freshIdentity, judgeAll, listExpectations, quotedParts, found, undecidedAdvice, unmatchable,
   type Action, type Identity, type Planner, type Snapshot, type Workflow,
 } from './workflow.ts';
+import { ExpectationReader, contradiction, openQuestions, proof, type Reading } from './expect.ts';
 import { Observation, reduceURL, hideQuoted, scrubReported, type ObservedRequest } from './observe.ts';
 import type { Observed } from './observe.ts';
 import { classify, failingAttempt, type Attempt, type Cause, type Outcome } from './verdict.ts';
-import { forTask, ModelPlanner } from './model.ts';
+import { forTask, ModelPlanner, guarded } from './model.ts';
 import { UsageMeter, type Usage } from './usage.ts';
 import { agentsFor, traits, type Assignment, type ResolvedDiversity } from './personality.ts';
 import { nullSink, type LiveSink } from './live.ts';
@@ -45,6 +45,8 @@ export interface Job {
   /** complete overrides how a model is asked. Set by a cassette, so a run can
    *  replay recorded answers and reach no network at all. */
   readonly complete?: import('./model.ts').Complete;
+  /** Hide secrets before taking an excerpt for the model or report. */
+  readonly hide?: (text: string) => string;
   /** learned is told every value a sign in mints and every password an attempt
    *  makes up, so whatever sends a page to a model can keep them back. */
   readonly learned?: (secrets: readonly string[]) => void;
@@ -295,6 +297,9 @@ async function runOne(
   // retry that started after the budget was spent would be spending time the
   // manifest never granted.
   const deadline = workflow.maxMs === undefined ? undefined : started + workflow.maxMs;
+  const reader = job.model && !job.planner
+    ? new ExpectationReader({ ...forTask(job.model, workflow), deadline }, guarded(job.complete), meter, job.hide)
+    : undefined;
   for (let attempt = 1; attempt <= total; attempt++) {
     if (deadline !== undefined && Date.now() >= deadline) break;
     const at = Date.now();
@@ -339,7 +344,7 @@ async function runOne(
         sink.agent(desc, 'live');
         return attemptOnce(job, workflow, session, attempt, taken, assignment, (text, url, action) =>
           sink.step(desc.id, { text, ...(url ? { url } : {}), ...(action ? { action } : {}) }), meter,
-        identity, observed, secrets, marks);
+        identity, observed, secrets, marks, reader);
       })();
       // Raced rather than checked between steps, because a check between
       // steps is not a cap: one page that never answers holds the workflow for
@@ -489,6 +494,7 @@ async function attemptOnce(
   observed: Observation,
   secrets: string[],
   marks: SignInMarks,
+  reader: ExpectationReader | undefined,
 ): Promise<AttemptResult> {
   const page = session.page();
   // Every step is pushed to the transcript and streamed to a watcher in one
@@ -519,6 +525,9 @@ async function attemptOnce(
   // browser keeps both, which is exactly the state a person in two roles is
   // in and the state a single sign-in could never reproduce.
   for (const persona of chosen.personas) {
+    if (persona.login !== 'none' && persona.login !== 'session') {
+      for (const value of credentialsOf(persona)) job.complete?.typed?.(value);
+    }
     const login = await signIn(page, persona, {
       baseURL: job.baseURL,
       // Where this workflow was going anyway is the first place to look for
@@ -563,9 +572,9 @@ async function attemptOnce(
   // deterministic fallback stays neutral, which is honest, because without a
   // model key there is nothing a behavioral lens could act on. So a
   // personality with no key runs exactly as a neutral run does today.
-  const planner = job.planner
+  const planner: Planner = job.planner
     ?? (job.model
-      ? new ModelPlanner(forTask(job.model, workflow), job.complete, deterministic, assignment, meter)
+      ? new ModelPlanner(forTask(job.model, workflow), guarded(job.complete), deterministic, assignment, meter, reader)
       : deterministic);
 
   const history: Action[] = [];
@@ -575,13 +584,13 @@ async function attemptOnce(
     observed.visit(snapshot.url);
     const action = await planner.next(workflow, snapshot, history);
     history.push(action);
-
     switch (action.kind) {
       case 'done':
-        return { cause: 'succeeded', detail: action.why, taken };
+        if (!planner.read && (snapshot.status ?? 0) < 400) return { cause: 'succeeded', detail: action.why, taken };
       case 'stuck':
-        return finalJudgement(workflow, snapshot, action.why, taken);
+        return finalJudgement(workflow, snapshot, action.why, taken, await planner.read?.(workflow, snapshot), job.hide);
       case 'fill':
+        job.complete?.typed?.(action.value);
         await page.fill(action.field, action.value);
         record(`Fill ${action.field.source.replace(/[\^$]/g, '')}: ${action.why}`, 'fill');
         break;
@@ -603,7 +612,7 @@ async function attemptOnce(
 
   const snapshot = await session.snapshot();
   observed.visit(snapshot.url);
-  return stepsExhausted(workflow, snapshot, limit, taken);
+  return stepsExhausted(workflow, snapshot, limit, taken, await planner.read?.(workflow, snapshot), job.hide);
 }
 
 /** stepsExhausted is the verdict when a workflow has used every step.
@@ -616,10 +625,11 @@ async function attemptOnce(
  * workflow that simply ran out of steps read as a failure of the change. */
 export function stepsExhausted(
   workflow: Workflow, snapshot: Snapshot, limit: number, taken: readonly string[],
+  reading?: Reading, hide: (text: string) => string = (s) => s,
 ): AttemptResult {
   const why = `Stopped at its budget of ${limit} ${limit === 1 ? 'step' : 'steps'}: ` +
     'the page it reached does not show what was expected.';
-  const judged = finalJudgement(workflow, snapshot, why, taken);
+  const judged = finalJudgement(workflow, snapshot, why, taken, reading, hide);
   if (judged.cause === 'succeeded' || judged.cause === 'application-error') return judged;
   return { cause: 'budget-exhausted', detail: judged.detail, taken };
 }
@@ -719,9 +729,13 @@ export function sessionsFor(
  * the opposite of what was expected is a failure; a page that says something
  * the checker cannot read is unverified, not a pass and not a fail. Guessing
  * either way would be worse than saying so.
+ *
+ * `reading` is what a model decided about the same page. Without one the words
+ * decide.
  */
 export function finalJudgement(
   workflow: Workflow, snapshot: Snapshot, why: string, taken: readonly string[],
+  reading?: Reading, hide: (text: string) => string = (s) => s,
 ): AttemptResult {
   // A server error outranks the expectation check entirely, and has to be
   // decided before judgeAll ever runs. The control plane's own launch day
@@ -744,39 +758,45 @@ export function finalJudgement(
       taken,
     };
   }
-  switch (judgeAll(workflow.expect, snapshot.text)) {
+  const local = judgeAll(workflow.expect, snapshot.text);
+  // The words are there and an error is too. It may be an old one in a list, or
+  // the answer to what the workflow just did. Only a quote says which counts.
+  const beside = local === 'unclear' && failureSentence(snapshot.text) !== undefined
+    && workflow.expect.some((e) => !quotedParts(e).length && !expectsFailure(e));
+  const judged = local === 'unmet' ? local : beside && reading?.judgement === 'met' ? 'unclear' : reading?.judgement ?? local;
+  switch (judged) {
     case 'met':
-      return { cause: 'succeeded', detail: 'Every expectation is visible on the page.', taken };
+      return { cause: 'succeeded', detail: reading ? proof(reading) : found(workflow.expect), taken };
     case 'unmet': {
-      // Quoted, not summarised. "The page shows an error rather than what was
-      // expected" was the whole of this sentence, and it is the same sentence
-      // for a route that does not exist, a hostname the control plane refuses,
-      // a database that is down and a card that was declined. The words on the
-      // screen are the only thing that tells those apart, and they were being
-      // thrown away one line before the report was written.
-      //
-      // And only said when it is true. `unmet` also means a quoted expectation
-      // is simply absent from a healthy page, and calling that an error sent
-      // the reader hunting for one that did not exist. Without a failure
-      // sentence the detail names what was missing and what was there
-      // instead, and leads with them, because the planner's `why` is 183
-      // characters on its own and the report's cell keeps 120.
-      const said = failureSentence(snapshot.text);
-      const missing = notFound(workflow.expect, snapshot.text);
-      return {
-        cause: 'expectation-not-met',
-        detail: said
-          ? `${why} The page shows an error rather than what was expected. It says: "${said}" ${missing}`
-          : `${missing} ${observed(snapshot.text, 'start')} ${why}`,
-        taken,
-      };
+      const unmet = workflow.expect.filter((e) => judgeAll([e], snapshot.text) === 'unmet');
+      const names = (unmet.length ? unmet : workflow.expect).map((e) => listExpectations([e]));
+      const missing = names.length === 1 ? names[0] + ' was not found.'
+        : names.slice(0, -1).join(', ') + ' and ' + names.at(-1) + ' were not found.';
+      const error = failureSentence(snapshot.text) !== undefined;
+      const detail = error ? 'The page shows an error rather than what was expected. ' +
+        (unmet.some((e) => quotedParts(e).length) ? missing : '')
+        : reading ? contradiction(reading) : missing + ' ' + why;
+      return { cause: 'expectation-not-met', detail: hide(detail), taken };
     }
     default: {
+      if (workflow.expect.length === 0) {
+        return {
+          cause: 'page-unreadable',
+          detail: 'This workflow does not say what must be true at the end, so it can neither pass nor fail. Write that under expect.',
+          taken,
+        };
+      }
+      if (beside) {
+        return { cause: 'page-unreadable', detail: 'The page also shows an error, so this was not decided. If the error does not matter here, put the words you expect in double quotes.', taken };
+      }
       // An expectation nothing could ever match is named, rather than left for
       // the reader to infer from an unverified row. The advice below is true
       // when the page is the hard part and actively misleading when the
       // expectation is: it sends somebody to look at a page that may be showing
       // exactly what was asked for.
+      if (reading?.answers.some((a) => a.why !== undefined)) {
+        return { cause: 'page-unreadable', detail: openQuestions(reading), taken };
+      }
       const blind = unmatchable(workflow.expect);
       const advice = undecidedAdvice(workflow.expect, snapshot.text, 'page');
       const unreadable =
@@ -822,8 +842,7 @@ export function finalJudgement(
             `Quote a string to require it exactly, or write words of three letters or more. ` +
             `${why} ${unreadable}`
           : advice !== undefined ? `${advice} ${why} ${unreadable}`
-          : `${why} ${unreadable} Set a model key so the runner can read the page, or write an ` +
-            `expectation whose words appear on it.`,
+          : `${why} ${unreadable} To check this, add a model key, or put the exact words of the page in quotes.`,
         taken,
       };
     }
@@ -900,7 +919,7 @@ function reproduction(
   return [
     `Bring the environment up with af up, then follow these:`,
     ...steps.map((s, i) => `${i + 1}. ${s}`),
-    `Expected: ${listExpectations(workflow.expect)}`,
+    ...(workflow.expect.length > 0 ? [`Expected: ${listExpectations(workflow.expect)}`] : []),
     `Got: ${outcome.detail}`,
   ];
 }

@@ -210,8 +210,7 @@ test('a quoted expectation missing from a healthy page names the expectation and
     `the cell does not name the missing expectation: ${result.detail.slice(0, CELL)}`);
   assert.ok(!/shows an error|showed a failure/i.test(result.detail),
     `the detail claims an error on a healthy page: ${result.detail}`);
-  assert.ok(result.detail.includes('No error was showing. Instead it showed: "Journal Monday: walked to the harbour.'),
-    `the detail does not say what was showing: ${result.detail}`);
+  assert.doesNotMatch(result.detail, /walked to the harbour/);
   assert.ok(result.detail.endsWith(STUCK), 'the planner\'s own sentence is kept, after the facts');
 });
 
@@ -224,13 +223,13 @@ test('several missing expectations are all named, and a met one is not', () => {
     result.detail);
 });
 
-test('a page genuinely showing an error still says so, quotes it and names what was missing', () => {
+test('a page genuinely showing an error still says so, keeps it private and names what was missing', () => {
   const broken = { ...healthyJournal, text: 'Journal\nSomething went wrong. Please try later.' };
   const result = finalJudgement(
     { name: 'w', description: 'd', expect: ['"Entry for Sunday"'] }, broken, STUCK, []);
   assert.equal(result.cause, 'expectation-not-met');
   assert.ok(result.detail.includes(
-    'The page shows an error rather than what was expected. It says: "Something went wrong."'),
+    'The page shows an error rather than what was expected.'),
   result.detail);
   assert.ok(result.detail.includes('"Entry for Sunday" was not found.'), result.detail);
   assert.ok(!result.detail.includes('No error was showing'), result.detail);

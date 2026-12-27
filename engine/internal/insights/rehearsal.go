@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 )
@@ -34,6 +35,7 @@ type Applier interface {
 
 // StatementTiming is one statement and what it cost.
 type StatementTiming struct {
+	removals []removal
 	// Migration and Index locate the statement in the repository.
 	Migration string `json:"migration,omitempty"`
 	Index     int    `json:"index,omitempty"`
@@ -50,8 +52,11 @@ type StatementTiming struct {
 
 // Rehearsal is what happened when the migrations ran against the branch.
 type Rehearsal struct {
-	digests   map[string]string
-	completed int // Files committed, including ones without statements.
+	RecordNotes []string       `json:"record_notes,omitempty"`
+	External    bool           `json:"external,omitempty"`
+	Records     []RecordChange `json:"records,omitempty"`
+	digests     map[string]string
+	completed   int // Files committed, including ones without statements.
 	// Tool is the migration tool that was recognised.
 	Tool Tool `json:"tool,omitempty"`
 	// Applier says how the migrations were run.
@@ -213,6 +218,18 @@ func Rehearse(
 	if p, err := backendPID(ctx, conn); err == nil {
 		exclude = append(exclude, p)
 	}
+	r.External = !set.SQLAvailable() && set.Tool != ToolNone
+	checkRecords := len(r.Pending) > 0 || r.External
+	var original *recordSnapshot
+	var helpers []uint32
+	if checkRecords {
+		if watcher != nil {
+			if err := conn.QueryRow(ctx, `SELECT ARRAY['af_insights_ddl'::regclass::oid,'af_insights_rewrites'::regclass::oid]`).Scan(&helpers); err != nil {
+				return r, err
+			}
+		}
+		original = snapshotRecords(ctx, conn, helpers)
+	}
 
 	before := Recorded(ctx, conn, set.Tool)
 
@@ -296,6 +313,9 @@ func Rehearse(
 		r.Error = short(applyErr)
 		var refused declined
 		r.Declined = errors.As(applyErr, &refused)
+	}
+	if checkRecords {
+		r.compareRecords(original, snapshotRecords(ctx, conn, helpers))
 	}
 	return r, nil
 }
@@ -491,10 +511,16 @@ func (a *SQLApplier) applyWatched(
 		// Only Drizzle's migrations carry a time, and Drizzle keeps every
 		// statement in a transaction.
 		tx := &fileTx{conn: conn, whole: m.When > 0}
+		start := len(out)
+		var notes []removal
 		if locks != nil {
 			tx.beforeCommit = locks.beforeCommit
 		}
-		for _, st := range Split(m.Name, m.SQL) {
+		for _, st := range splitStatements(m.Name, m.SQL, func(line string) {
+			if n, ok := parseRemoval(line); ok {
+				notes = append(notes, n)
+			}
+		}) {
 			clock := startStopwatch()
 			ran, err := tx.exec(ctx, st.SQL)
 			ms := clock.elapsedMS()
@@ -506,11 +532,18 @@ func (a *SQLApplier) applyWatched(
 			}
 			if err != nil {
 				tx.rollback(ctx)
+				var pgErr *pgconn.PgError
+				if url.Source() == "pgurl" && errors.As(err, &pgErr) && pgErr.Code == "42501" && strings.HasPrefix(pgErr.Message, "must be owner of extension ") {
+					return out, i, declined("Not checked: this migration changes an extension, and the login of a copy may not do that")
+				}
 				return out, i, fmt.Errorf("%s statement %d: %w", m.Name, st.Index, err)
 			}
 		}
 		if err := tx.commit(ctx); err != nil {
 			return out, i, fmt.Errorf("%s: %w", m.Name, err)
+		}
+		if len(out) > start {
+			out[start].removals = notes
 		}
 	}
 	return out, len(pending), nil

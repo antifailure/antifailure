@@ -63,6 +63,7 @@ under policy in antifailure.yaml.`),
 			// the package that decides what the findings MEAN and the two
 			// cannot share a name in one function.
 			policy := report.Configure(m.Policy)
+			sayOlderCopy(cmd.Context(), e, o, branch)
 			run, err := o.RunChaos(cmd.Context(), policy)
 			if err != nil {
 				return err

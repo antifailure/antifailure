@@ -85,8 +85,10 @@ func TestSeparateMetrics(t *testing.T) {
 	require.Equal(t, 1, m.Skipped)
 	require.Contains(t, migrationSummary(full, m, findings, "", 0, nil, ""), "1 migration file was not checked")
 	metrics := migrationMetrics(full, m, policy)
-	require.Len(t, metrics, 3)
+	require.Len(t, metrics, 2)
 	for _, metric := range metrics {
+		// Nothing was rehearsed, so nobody counted the pending ones.
+		require.NotEqual(t, "pending_migrations", metric.Name)
 		require.NotEqual(t, "lint_findings", metric.Name)
 		require.NotEqual(t, "tables_locked", metric.Name)
 	}

@@ -25,6 +25,10 @@ type Statement struct {
 // turns one CREATE FUNCTION into a dozen syntax errors, and a rehearsal that
 // fails on a migration production applies cleanly is worse than no rehearsal.
 func Split(migration, body string) []Statement {
+	return splitStatements(migration, body, nil)
+}
+
+func splitStatements(migration, body string, comment func(string)) []Statement {
 	var out []Statement
 	var cur strings.Builder
 	emit := func() {
@@ -41,6 +45,13 @@ func Split(migration, body string) []Statement {
 		switch {
 		case c == '-' && i+1 < len(body) && body[i+1] == '-':
 			j := strings.IndexByte(body[i:], '\n')
+			if comment != nil && strings.TrimSpace(body[strings.LastIndexByte(body[:i], 10)+1:i]) == "" {
+				end := len(body)
+				if j >= 0 {
+					end = i + j
+				}
+				comment(body[i:end])
+			}
 			if j < 0 {
 				i = len(body)
 			} else {

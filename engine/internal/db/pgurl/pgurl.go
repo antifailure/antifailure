@@ -109,19 +109,22 @@ type meta struct {
 	Rules string `json:"rules,omitempty"`
 	// Provenance identifies the project the golden was made for.
 	Provenance string `json:"provenance,omitempty"`
-	// Attestation is the signed statement the verifier returned. Its presence
-	// is what Verified means, for the reason the Docker provider records in
-	// ListGoldens: a refresh with no verifier publishes honestly with
-	// Verified false, and a provider that recomputed the flag from "it exists,
-	// so it must have passed" would hand back true for a golden nothing ever
-	// scanned.
+	// Seal authenticates the verifier's report and the database it belongs to.
+	Seal        string `json:"seal,omitempty"`
 	Attestation string `json:"attestation,omitempty"`
+	// Login is the role a branch is opened with, written when that role owns
+	// everything in it. Empty on a branch that is opened with the admin login.
+	Login string `json:"login,omitempty"`
+	// Pending marks a branch whose login is still being made.
+	Pending bool `json:"pending,omitempty"`
 	// CreatedAt is when the resource was published.
 	CreatedAt time.Time `json:"created"`
 }
 
 // Provider is the database provider for any reachable Postgres.
 type Provider struct {
+	register func(string) bool
+	progress func(string)
 	// admin is the connection string of the host server, pointing at the
 	// database CREATE DATABASE and DROP DATABASE are issued from.
 	admin secrets.Value
@@ -135,6 +138,8 @@ type Provider struct {
 	// golden here is a database on that server, so the server's version is the
 	// only version there is.
 	major int
+	// superuser and mayCreateRole are what the admin login may do.
+	superuser, mayCreateRole bool
 	// seedSQL fills a candidate when there is no source, which is a project
 	// that has not connected production yet.
 	seedSQL string
@@ -147,6 +152,7 @@ type Provider struct {
 
 // Options configure the provider.
 type Options struct {
+	Register func(string) bool
 	// AdminURL is the host server's connection string. Required.
 	AdminURL secrets.Value
 	// Variable names the environment variable AdminURL was read from.
@@ -159,14 +165,7 @@ type Options struct {
 	Clock clock.Clock
 }
 
-// New returns a provider for the server AdminURL names.
-//
-// It connects before it returns, and that is deliberate. Everything this
-// provider does needs a reachable server and a role that may create databases,
-// and both of those are decidable in one round trip. Discovering them at the
-// first refresh instead means the failure arrives after a golden refresh has
-// already read production, which is the most expensive possible moment to
-// learn that the destination was never going to work.
+// New checks connectivity and CREATEDB before the refresh reads production.
 func New(ctx context.Context, opts Options) (*Provider, error) {
 	if opts.Clock == nil {
 		opts.Clock = clock.New()
@@ -184,7 +183,7 @@ func New(ctx context.Context, opts Options) (*Provider, error) {
 	}
 
 	p := &Provider{
-		admin: admin, variable: variable, hostport: hostport,
+		register: opts.Register, admin: admin, variable: variable, hostport: hostport,
 		seedSQL: opts.SeedSQL, maxBranches: opts.MaxBranches, clock: opts.Clock,
 	}
 
@@ -198,12 +197,14 @@ func New(ctx context.Context, opts Options) (*Provider, error) {
 
 	var versionNum int
 	var role string
-	var mayCreate bool
+	var mayCreate, superuser, mayCreateRole bool
 	err = db.QueryRowContext(probeCtx, `
 		SELECT current_setting('server_version_num')::int,
 		       current_user,
-		       (SELECT rolcreatedb OR rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user)`,
-	).Scan(&versionNum, &role, &mayCreate)
+		       (SELECT rolcreatedb OR rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user),
+		       (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user),
+		       (SELECT rolcreaterole OR rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user)`,
+	).Scan(&versionNum, &role, &mayCreate, &superuser, &mayCreateRole)
 	if err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFDB034,
 			"variable", variable, "host", hostport, "detail", shortError(err))
@@ -217,6 +218,7 @@ func New(ctx context.Context, opts Options) (*Provider, error) {
 		return nil, refuseCreateDB(role, hostport, variable)
 	}
 	p.major = versionNum / 10000
+	p.superuser, p.mayCreateRole = superuser, mayCreateRole
 	return p, nil
 }
 
@@ -272,6 +274,9 @@ const DefaultVariable = "PGURL_ADMIN_URL"
 // Name identifies the provider, and is what appears in a manifest.
 func (p *Provider) Name() string { return "pgurl" }
 
+// ReportProgressTo sends cleanup notes to the engine's progress sink.
+func (p *Provider) ReportProgressTo(report func(string)) { p.progress = report }
+
 // Capabilities describes what this provider can do.
 //
 // Two of these are the honest answers rather than the flattering ones.
@@ -311,38 +316,39 @@ func (p *Provider) Capabilities() provider.Caps {
 	}
 }
 
-// Close releases nothing, because this provider holds no long lived
-// connection: every operation opens a connection, uses it, and closes it.
-//
-// That is a deliberate trade. A pool held open would be faster and would keep
-// a connection on the customer's server for the whole life of the process,
-// which for a provider whose entire job is to be pointed at somebody else's
-// database is the wrong default.
+// Close has no work because each operation closes its own connections.
 func (p *Provider) Close() error { return nil }
 
-// RefreshGolden builds a new masked, verified golden version.
-//
-// The order is the same one every provider in this repository follows and it
-// is not negotiable: create an empty candidate, load it, mask it, verify it,
-// and only then publish. Publishing here is a rename plus IS_TEMPLATE, so
-// there is no window in which a half built golden is visible as a golden: the
-// listing reads the marker's kind, and the kind only becomes golden once the
-// verifier has returned.
+// RefreshGolden loads, masks and verifies a candidate before publishing it.
 func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) (provider.GoldenVersion, error) {
 	if !p.Capabilities().Supports(spec.Version) {
 		return provider.GoldenVersion{}, aferrors.Coded(aferrors.AFDB003,
 			"found", strconv.Itoa(spec.Version), "supported", strconv.Itoa(p.major))
 	}
 
+	if p.password() == "" {
+		return provider.GoldenVersion{}, fmt.Errorf("db.pgurl: %s needs a password to authenticate goldens. Set one and run af golden refresh", p.variable)
+	}
 	p.sweepCandidates(ctx)
-
-	candidate := fmt.Sprintf("%s%d", candidatePrefix, p.clock.Now().UnixNano())
-	if err := p.createDatabase(ctx, candidate, ""); err != nil {
+	if err := p.sweepLogins(ctx); err != nil {
+		if !errors.Is(err, errUnprovenRole) {
+			return provider.GoldenVersion{}, err
+		}
+		if p.progress != nil {
+			p.progress(err.Error())
+		}
+	}
+	guard, err := p.open()
+	if err != nil {
 		return provider.GoldenVersion{}, err
 	}
-	if err := p.comment(ctx, candidate, meta{
-		Antifailure: marker, Kind: "candidate", CreatedAt: p.clock.Now().UTC(),
-	}); err != nil {
+	defer func() { _ = guard.Close() }()
+	if _, err = guard.ExecContext(ctx, "SELECT pg_advisory_lock_shared(17181001,1)"); err != nil {
+		return provider.GoldenVersion{}, err
+	}
+
+	candidate := fmt.Sprintf("%s%d", candidatePrefix, p.clock.Now().UnixNano())
+	if err := p.createDatabase(ctx, candidate, "", meta{Antifailure: marker, Kind: "candidate", CreatedAt: p.clock.Now().UTC()}); err != nil {
 		return provider.GoldenVersion{}, err
 	}
 	// The candidate goes whatever happens. A failed refresh that leaves a
@@ -386,11 +392,23 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 	// candidate's. The first is swept; the second would be invisible to the
 	// listing and invisible to the sweep, which is a leaked copy of production
 	// that nothing ever removes.
-	if err := p.comment(ctx, candidate, meta{
+	r, found, err := p.lookup(ctx, candidate)
+	if err != nil {
+		return provider.GoldenVersion{}, err
+	}
+	if !found {
+		return provider.GoldenVersion{}, fmt.Errorf("db.pgurl: candidate disappeared before publication")
+	}
+	record := meta{
 		Antifailure: marker, Kind: "golden", Version: version,
 		Rules: spec.RulesHash, Provenance: spec.Provenance,
 		Attestation: attestation, CreatedAt: created,
-	}); err != nil {
+	}
+	record.Seal = p.goldenSeal(r.oid, record)
+	if spec.Verify != nil && record.Seal == "" {
+		return provider.GoldenVersion{}, aferrors.Coded(aferrors.AFMSK001, "version", version, "detail", "the verifier returned no usable attestation")
+	}
+	if err := p.comment(ctx, candidate, record); err != nil {
 		return provider.GoldenVersion{}, err
 	}
 	name := goldenPrefix + version
@@ -421,7 +439,7 @@ func (p *Provider) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) 
 
 	gv := provider.GoldenVersion{
 		ID: version, CreatedAt: created, RulesHash: spec.RulesHash,
-		Provenance: spec.Provenance, Verified: spec.Verify != nil,
+		Provenance: spec.Provenance, Verified: record.Seal != "",
 		Attestation: attestation, ProviderRef: name,
 	}
 	gv.SizeBytes = p.sizeOf(ctx, name)
@@ -449,18 +467,47 @@ func (p *Provider) loadSource(ctx context.Context, target secrets.Value, spec pr
 	return pgcopy.Copy(ctx, spec.SourceURL, target)
 }
 
-// sweepCandidates removes candidates old enough that they can only be orphans.
-//
-// Opportunistic and never an error: a refresh must not fail because a cleanup
-// could not run. A candidate is never referenced by anything, so removing an
-// old one is unconditionally safe, and without this a killed process leaves a
-// full copy of production on the server for ever.
+// Sweep only when no refresh is active. A slow refresh can outlive the
+// age threshold. Keep the exclusive lock until all drops have finished.
 func (p *Provider) sweepCandidates(ctx context.Context) {
+	db, err := p.open()
+	if err != nil {
+		return
+	}
+	defer func() { _ = db.Close() }()
+	var exclusive bool
+	if err := db.QueryRowContext(ctx, "SELECT pg_try_advisory_lock(17181001,1)").Scan(&exclusive); err != nil || !exclusive {
+		return
+	}
+	names, err := texts(ctx, db, `SELECT datname FROM pg_database WHERE NOT datallowconn AND datname ~ '^af_c_[0-9]+_[a-f0-9]{32}$'`)
+	if err == nil {
+		for _, stage := range names {
+			name, _, _ := strings.Cut(strings.TrimPrefix(stage, candidatePrefix), "_")
+			ns, e := strconv.ParseInt(name, 10, 64)
+			if e == nil && time.Unix(0, ns).Before(p.clock.Now().Add(-candidateAge)) && stage == p.stageName(candidatePrefix+name) {
+				_ = p.removeStage(ctx, stage)
+			}
+		}
+	}
 	rows, err := p.list(ctx, candidatePrefix)
 	if err != nil {
 		return
 	}
 	cutoff := p.clock.Now().Add(-candidateAge)
+	// Verification branches have their own reserved environment names.
+	// A slow scan may still be connected after the age cutoff.
+	checks, err := p.list(ctx, branchPrefix+"verify_")
+	if err == nil {
+		for _, r := range checks {
+			if r.meta.Kind != "branch" || !strings.HasPrefix(r.meta.EnvID, "verify/") || r.meta.CreatedAt.IsZero() || !r.meta.CreatedAt.Before(cutoff) {
+				continue
+			}
+			var idle bool
+			if err := db.QueryRowContext(ctx, "SELECT NOT EXISTS(SELECT FROM pg_stat_activity WHERE datname=$1)", r.name).Scan(&idle); err == nil && idle {
+				_ = p.dropDatabase(ctx, r.name)
+			}
+		}
+	}
 	for _, r := range rows {
 		if r.meta.CreatedAt.IsZero() || r.meta.CreatedAt.Before(cutoff) {
 			_ = p.dropDatabase(ctx, r.name)
@@ -476,17 +523,16 @@ func (p *Provider) ListGoldens(ctx context.Context) ([]provider.GoldenVersion, e
 	}
 	out := make([]provider.GoldenVersion, 0, len(rows))
 	for _, r := range rows {
-		if r.meta.Kind != "golden" {
-			// A database whose name says golden and whose marker does not is a
-			// refresh that died between the comment and the rename. It is not
-			// branchable and saying it is would hand somebody an empty
-			// database with a version number on it.
+		if r.meta.Kind != "golden" || r.name != goldenPrefix+r.meta.Version {
+			// Ignore unfinished publications.
 			continue
 		}
+		verified, reason := p.sealStatus(r)
 		out = append(out, provider.GoldenVersion{
 			ID: r.meta.Version, CreatedAt: r.meta.CreatedAt, SizeBytes: r.size,
 			RulesHash: r.meta.Rules, Provenance: r.meta.Provenance,
-			Attestation: r.meta.Attestation, Verified: r.meta.Attestation != "",
+			Attestation: r.meta.Attestation, Verified: verified, RefreshReason: reason,
+			SealUnknown: !verified && (r.meta.Seal != "" || r.meta.Attestation != ""),
 			ProviderRef: r.name,
 		})
 	}
@@ -529,6 +575,33 @@ func (p *Provider) DestroyGolden(ctx context.Context, version string) error {
 	return p.dropDatabase(ctx, name)
 }
 
+// BranchForCheck starts from the requested sealed database every time.
+// An interrupted rehearsal may have changed its copy even when the
+// requested version has not changed.
+func (p *Provider) BranchForCheck(ctx context.Context, version, envID string) (provider.Branch, error) {
+	name, err := branchName(envID)
+	if err != nil {
+		return provider.Branch{}, err
+	}
+	r, found, err := p.lookup(ctx, name)
+	if err != nil {
+		return provider.Branch{}, err
+	}
+	if found {
+		if r.meta.Antifailure != marker || r.meta.Kind != "branch" || r.meta.EnvID != envID {
+			return provider.Branch{}, p.notOurs(name)
+		}
+		if err := p.dropDatabase(ctx, name); err != nil {
+			return provider.Branch{}, err
+		}
+	}
+	b, err := p.Branch(ctx, version, envID)
+	if err == nil && b.From != version {
+		return provider.Branch{}, fmt.Errorf("db.pgurl: the check copy changed during creation. Its contents were not checked")
+	}
+	return b, err
+}
+
 // Branch creates a database for an environment from a golden version.
 func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.Branch, error) {
 	name, err := branchName(envID)
@@ -542,12 +615,19 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	if row, found, lookupErr := p.lookup(ctx, name); lookupErr != nil {
 		return provider.Branch{}, lookupErr
 	} else if found {
-		if row.meta.Antifailure != marker {
+		if row.meta.Antifailure != marker || row.meta.Kind != "branch" || row.meta.EnvID != envID {
 			return provider.Branch{}, p.notOurs(name)
 		}
 		from := row.meta.Version
 		if from == "" {
 			from = version
+		}
+		if row.meta.Login == "" && row.meta.Pending {
+			// The run that made it died before its login was ready, and nobody
+			// was given its address.
+			if err := p.finishBranch(ctx, name, row.meta); err != nil {
+				return provider.Branch{EnvID: envID, From: from, ProviderRef: name, CreatedAt: row.meta.CreatedAt}, err
+			}
 		}
 		return provider.Branch{
 			EnvID: envID, From: from, ProviderRef: name, CreatedAt: row.meta.CreatedAt,
@@ -559,17 +639,12 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	if err != nil {
 		return provider.Branch{}, err
 	}
-	if !found || row.meta.Kind != "golden" {
+	if !found || row.meta.Kind != "golden" || row.meta.Antifailure != marker {
 		return provider.Branch{}, fmt.Errorf("%w Available: %s",
 			aferrors.Coded(aferrors.AFDB004, "version", version), p.describeGoldens(ctx))
 	}
-	if row.meta.Attestation == "" {
-		// The product's central promise, enforced here rather than in a
-		// checklist. A golden with no attestation was published by a refresh
-		// that ran no verifier, and branching it would put data nothing
-		// scanned in front of whoever asked for an environment.
-		return provider.Branch{}, aferrors.Coded(aferrors.AFMSK001,
-			"version", version, "detail", "the golden carries no attestation, so nothing scanned it")
+	if valid, reason := p.sealStatus(row); !valid {
+		return provider.Branch{}, RefreshRequired(version, reason)
 	}
 
 	if p.maxBranches > 0 {
@@ -583,20 +658,41 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		}
 	}
 
-	if err := p.createDatabase(ctx, name, golden); err != nil {
+	if why := p.noLogin(); why != "" {
+		return provider.Branch{}, fmt.Errorf("db.pgurl: %s", why)
+	}
+	if err := p.closeOlder(ctx); err != nil {
 		return provider.Branch{}, err
 	}
 	created := p.clock.Now().UTC()
-	if err := p.comment(ctx, name, meta{
+	record := meta{
 		Antifailure: marker, Kind: "branch", Version: version,
-		EnvID: envID, CreatedAt: created,
-	}); err != nil {
+		EnvID: envID, CreatedAt: created, Pending: true,
+	}
+	err = p.createDatabase(ctx, name, golden, record)
+	if err == nil {
+		err = p.finishBranch(ctx, name, record)
+	}
+	if err != nil {
 		// The database exists and the caller is told what it is called, so
 		// teardown can remove it. Returning only the error would leave a
 		// database nothing names.
 		return provider.Branch{EnvID: envID, From: version, ProviderRef: name, CreatedAt: created}, err
 	}
 	return provider.Branch{EnvID: envID, From: version, ProviderRef: name, CreatedAt: created}, nil
+}
+
+// finishBranch gives a branch its login and writes that down. The record comes
+// last, so a login in it is one that works.
+func (p *Provider) finishBranch(ctx context.Context, name string, record meta) error {
+	if why := p.noLogin(); why != "" {
+		return fmt.Errorf("db.pgurl: %s", why)
+	}
+	if err := p.giveLogin(ctx, name); err != nil {
+		return err
+	}
+	record.Login, record.Pending = name, false
+	return p.comment(ctx, name, record)
 }
 
 // Reset returns a branch to its golden state.
@@ -610,10 +706,17 @@ func (p *Provider) Reset(ctx context.Context, b provider.Branch) error {
 	if b.From == "" {
 		return fmt.Errorf("db.pgurl: the branch does not record which golden it came from")
 	}
+	r, found, err := p.lookup(ctx, goldenPrefix+b.From)
+	if err != nil {
+		return err
+	}
+	if valid, _ := p.sealStatus(r); !found || !valid {
+		return fmt.Errorf("db.pgurl: cannot reset from this golden. Run af golden refresh, then af down and af up")
+	}
 	if err := p.Destroy(ctx, b); err != nil {
 		return err
 	}
-	_, err := p.Branch(ctx, b.From, b.EnvID)
+	_, err = p.Branch(ctx, b.From, b.EnvID)
 	return err
 }
 
@@ -665,7 +768,7 @@ func (p *Provider) ConnString(ctx context.Context, b provider.Branch, mode provi
 		}
 		name = derived
 	}
-	_, found, err := p.lookup(ctx, name)
+	r, found, err := p.lookup(ctx, name)
 	if err != nil {
 		return secrets.Value{}, err
 	}
@@ -678,7 +781,44 @@ func (p *Provider) ConnString(ctx context.Context, b provider.Branch, mode provi
 		}
 		return secrets.Value{}, aferrors.Coded(aferrors.AFDB004, "version", b.From)
 	}
-	return p.urlFor(name), nil
+	if r.meta.Pending {
+		return secrets.Value{}, fmt.Errorf("db.pgurl: the login of %s is not ready. Run af up again", name)
+	}
+	if r.meta.Kind != "branch" || r.meta.Antifailure != marker || (b.EnvID != "" && b.EnvID != r.meta.EnvID) || !strings.HasPrefix(name, branchPrefix) {
+		return secrets.Value{}, p.notOurs(name)
+	}
+	if why := p.noLogin(); why != "" {
+		return secrets.Value{}, fmt.Errorf("db.pgurl: %s", why)
+	}
+	if r.meta.Login == "" {
+		return secrets.Value{}, fmt.Errorf("db.pgurl: this copy was made before copies had a login of their own. Run af down and af up")
+	}
+	if r.meta.Login != name {
+		return secrets.Value{}, p.notOurs(name)
+	}
+	db, err := p.open()
+	if err != nil {
+		return secrets.Value{}, err
+	}
+	defer func() { _ = db.Close() }()
+	if err := auditLogin(ctx, db, name, true); err != nil {
+		return secrets.Value{}, err
+	}
+	nonce, _, err := p.roleRecord(ctx, db, name)
+	if err != nil {
+		return secrets.Value{}, err
+	}
+	if nonce == "" {
+		return secrets.Value{}, p.notOurs(name)
+	}
+	u, err := url.Parse(p.urlFor(name).Reveal())
+	if err != nil {
+		return secrets.Value{}, err
+	}
+	// sslcert and sslkey name files on the operator's machine. A server
+	// may require a certificate alongside the copy's own password.
+	u.User = url.UserPassword(name, p.loginPassword(name+":"+nonce))
+	return secrets.NewFrom(u.String(), "pgurl"), nil
 }
 
 // Inventory lists everything this provider currently holds.
@@ -701,6 +841,7 @@ func (p *Provider) Inventory(ctx context.Context) ([]provider.Resource, error) {
 				CreatedAt: r.meta.CreatedAt,
 				Labels: map[string]string{
 					"version": r.meta.Version,
+					"golden":  r.meta.Version,
 					"size":    strconv.FormatInt(r.size, 10),
 					"host":    p.hostport,
 				},
@@ -720,7 +861,11 @@ func (p *Provider) Health(ctx context.Context, b provider.Branch) (provider.Heal
 	start := p.clock.Now()
 	conn, err := p.ConnString(ctx, b, provider.ConnDirect)
 	if err != nil {
-		return provider.Health{Reachable: false, Detail: "the branch database does not exist"}, nil
+		detail := err.Error()
+		if errors.Is(err, aferrors.Coded(aferrors.AFDB014)) || errors.Is(err, aferrors.Coded(aferrors.AFDB004)) {
+			detail = "the branch database does not exist"
+		}
+		return provider.Health{Reachable: false, Detail: detail}, nil
 	}
 	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -734,9 +879,11 @@ func (p *Provider) Health(ctx context.Context, b provider.Branch) (provider.Heal
 
 // row is one database this provider found on the server.
 type row struct {
-	name string
-	size int64
-	meta meta
+	oid    uint32
+	sealed bool
+	name   string
+	size   int64
+	meta   meta
 }
 
 // list returns the databases with a prefix that carry this provider's marker.
@@ -767,6 +914,8 @@ func (p *Provider) list(ctx context.Context, prefix string) ([]row, error) {
 // 3D000, undefined_database: a database the snapshot still listed was gone by
 // the time a function looked it up.
 //
+// 42704, undefined_object: what Postgres 18 calls the same thing.
+//
 // 58P01, undefined_file: pg_database_size was walking the database's
 // directory while DROP DATABASE deleted it. On Linux a directory removed under
 // a reader ends the walk early and the size reads as zero, but on Windows the
@@ -776,7 +925,7 @@ func (p *Provider) list(ctx context.Context, prefix string) ([]row, error) {
 // on the Windows runner. A file genuinely missing from a database nobody is
 // dropping fails all three attempts and is returned, so it is not hidden.
 func droppedWhileListed(code string) bool {
-	return code == "3D000" || code == "58P01"
+	return code == "3D000" || code == "58P01" || code == "42704"
 }
 
 func (p *Provider) listOnce(ctx context.Context, prefix string) ([]row, error) {
@@ -800,7 +949,7 @@ func (p *Provider) listOnce(ctx context.Context, prefix string) ([]row, error) {
 	// right now, and a NULL in an int64 was a Scan error that failed the whole
 	// listing.
 	rows, err := db.QueryContext(ctx, `
-		SELECT d.datname,
+		SELECT d.datname, d.oid, d.datistemplate AND NOT d.datallowconn,
 		       coalesce(CASE WHEN pg_catalog.has_database_privilege(d.oid, 'CONNECT')
 		            THEN pg_catalog.pg_database_size(d.oid) ELSE 0 END, 0),
 		       coalesce(pg_catalog.shobj_description(d.oid, 'pg_database'), '')
@@ -815,7 +964,7 @@ func (p *Provider) listOnce(ctx context.Context, prefix string) ([]row, error) {
 	for rows.Next() {
 		var r row
 		var comment string
-		if err := rows.Scan(&r.name, &r.size, &comment); err != nil {
+		if err := rows.Scan(&r.name, &r.oid, &r.sealed, &r.size, &comment); err != nil {
 			return nil, p.wrap(err, "read the database listing")
 		}
 		if err := json.Unmarshal([]byte(comment), &r.meta); err != nil {
@@ -847,23 +996,25 @@ func (p *Provider) lookup(ctx context.Context, name string) (row, bool, error) {
 	var r row
 	var comment string
 	err = db.QueryRowContext(ctx, `
-		SELECT d.datname,
+		SELECT d.datname, d.oid, d.datistemplate AND NOT d.datallowconn,
 		       CASE WHEN pg_catalog.has_database_privilege(d.datname, 'CONNECT')
 		            THEN pg_catalog.pg_database_size(d.datname) ELSE 0 END,
 		       coalesce(pg_catalog.shobj_description(d.oid, 'pg_database'), '')
-		FROM pg_catalog.pg_database d WHERE d.datname = $1`, name).Scan(&r.name, &r.size, &comment)
+		FROM pg_catalog.pg_database d WHERE d.datname = $1`, name).Scan(&r.name, &r.oid, &r.sealed, &r.size, &comment)
 	if errors.Is(err, sql.ErrNoRows) {
 		return row{}, false, nil
 	}
 	if err != nil {
 		return row{}, false, p.wrap(err, "look for the database "+name)
 	}
-	_ = json.Unmarshal([]byte(comment), &r.meta)
+	if err := json.Unmarshal([]byte(comment), &r.meta); err != nil {
+		r.meta = meta{}
+	}
 	return r, true, nil
 }
 
 // createDatabase creates one, from a template when one is named.
-func (p *Provider) createDatabase(ctx context.Context, name, template string) error {
+func (p *Provider) createDatabase(ctx context.Context, name, template string, records ...meta) error {
 	if err := checkName(name); err != nil {
 		return err
 	}
@@ -872,17 +1023,91 @@ func (p *Provider) createDatabase(ctx context.Context, name, template string) er
 	} else if found && existing.meta.Antifailure != marker {
 		return p.notOurs(name)
 	}
-	stmt := "CREATE DATABASE " + quoteIdent(name)
+	stage := p.stageName(name)
+	if err := p.removeStage(ctx, stage); err != nil {
+		return err
+	}
+	stmt := "CREATE DATABASE " + quoteIdent(stage)
 	if template != "" {
 		if err := checkName(template); err != nil {
 			return err
 		}
 		stmt += " TEMPLATE " + quoteIdent(template)
 	}
-	if err := p.exec(ctx, stmt); err != nil {
+	// Closed until it is taken from everybody. A new database lets every login
+	// connect, and this one can hold rows from the moment it exists.
+	if err := p.exec(ctx, stmt+" ALLOW_CONNECTIONS false"); err != nil {
 		return p.wrap(err, "create the database "+name)
 	}
-	return nil
+	if err := p.closeToOthers(ctx, stage); err != nil {
+		return err
+	}
+	record := meta{Antifailure: marker, Kind: "branch", Pending: true, CreatedAt: p.clock.Now().UTC()}
+	if len(records) > 0 {
+		record = records[0]
+	}
+	if err := p.comment(ctx, stage, record); err != nil {
+		return err
+	}
+	db, err := p.open()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err = tx.ExecContext(ctx, "ALTER DATABASE "+quoteIdent(stage)+" RENAME TO "+quoteIdent(name)); err != nil {
+		return p.wrap(err, "publish "+name)
+	}
+	if _, err = tx.ExecContext(ctx, "ALTER DATABASE "+quoteIdent(name)+" ALLOW_CONNECTIONS true"); err != nil {
+		return p.wrap(err, "open "+name)
+	}
+	var ready bool
+	if err := tx.QueryRowContext(ctx, `SELECT datallowconn AND datdba=current_user::regrole AND NOT EXISTS(SELECT FROM aclexplode(coalesce(datacl,acldefault('d',datdba))) a WHERE a.grantee=0) FROM pg_database WHERE datname=$1`, name).Scan(&ready); err != nil {
+		return err
+	}
+	if !ready {
+		return fmt.Errorf("db.pgurl: cannot isolate %s", name)
+	}
+	return tx.Commit()
+}
+
+// CREATE DATABASE cannot join a transaction. A keyed temporary name marks
+// it from its first instant. Only a closed database owned by this admin can
+// be removed under that name. The final name and access change together.
+func (p *Provider) stageName(name string) string {
+	tag := p.loginPassword("stage:" + name)[:32]
+	if strings.HasPrefix(name, candidatePrefix) {
+		return "af_c_" + strings.TrimPrefix(name, candidatePrefix)[:min(19, len(name)-len(candidatePrefix))] + "_" + tag
+	}
+	return "af_c_b_" + tag
+}
+
+func (p *Provider) removeStage(ctx context.Context, stage string) error {
+	if p.password() == "" {
+		return fmt.Errorf("db.pgurl: a password is required to identify unfinished copies")
+	}
+	db, err := p.open()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	var ours bool
+	err = db.QueryRowContext(ctx, `SELECT NOT datallowconn AND NOT datistemplate AND datdba=current_user::regrole FROM pg_database WHERE datname=$1`, stage).Scan(&ours)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !ours {
+		return p.notOurs(stage)
+	}
+	_, err = db.ExecContext(ctx, "DROP DATABASE IF EXISTS "+quoteIdent(stage))
+	return err
 }
 
 // dropDatabase removes one, and refuses a database this provider did not make.
@@ -901,7 +1126,14 @@ func (p *Provider) dropDatabase(ctx context.Context, name string) error {
 		return err
 	}
 	if !found {
-		return nil // already gone, which is a success: teardown retries
+		// Already gone, which is a success: teardown retries. Its login may not
+		// be, when the run before this one died in between.
+		if strings.HasPrefix(name, branchPrefix) {
+			if err := p.removeStage(ctx, p.stageName(name)); err != nil {
+				return err
+			}
+		}
+		return p.dropRole(ctx, name)
 	}
 	if r.meta.Antifailure != marker {
 		return p.notOurs(name)
@@ -913,13 +1145,16 @@ func (p *Provider) dropDatabase(ctx context.Context, name string) error {
 	if err := p.exec(ctx, fmt.Sprintf("ALTER DATABASE %s IS_TEMPLATE false", quoteIdent(name))); err != nil {
 		return p.wrap(err, "unmark the template "+name)
 	}
+	if err := p.stopRole(ctx, name); err != nil {
+		return err
+	}
 	if err := p.terminate(ctx, name); err != nil {
 		return err
 	}
 	if err := p.exec(ctx, "DROP DATABASE IF EXISTS "+quoteIdent(name)+" WITH (FORCE)"); err != nil {
 		return p.wrap(err, "drop the database "+name)
 	}
-	return nil
+	return p.dropRole(ctx, name)
 }
 
 // terminate closes the sessions on a database, so that a rename or a copy is
@@ -959,14 +1194,35 @@ func (p *Provider) comment(ctx context.Context, name string, m meta) error {
 	// with backslashes in it: on a server where the setting was turned off,
 	// doubling the quotes would not be enough and the comment would be written
 	// with the escapes interpreted.
-	if _, err := db.ExecContext(ctx, "SET standard_conforming_strings = on"); err != nil {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, "SET LOCAL standard_conforming_strings = on"); err != nil {
 		return p.wrap(err, "prepare the metadata write")
 	}
 	stmt := fmt.Sprintf("COMMENT ON DATABASE %s IS %s", quoteIdent(name), quoteLiteral(string(encoded)))
-	if _, err := db.ExecContext(ctx, stmt); err != nil {
+	if _, err := tx.ExecContext(ctx, stmt); err != nil {
 		return p.wrap(err, "record the metadata on "+name)
 	}
-	return nil
+	var stored string
+	if err := tx.QueryRowContext(ctx, "SELECT shobj_description(oid,'pg_database') FROM pg_database WHERE datname=$1", name).Scan(&stored); err != nil {
+		return err
+	}
+	if stored != string(encoded) {
+		return p.notOurs(name)
+	}
+	// Publish the record and enable the login in the same commit.
+	if m.Kind == "branch" && m.Login == name && !m.Pending {
+		if _, err := tx.ExecContext(ctx, "ALTER ROLE "+quoteIdent(name)+" LOGIN"); err != nil {
+			return err
+		}
+		if err := auditLogin(ctx, tx, name, true); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // exec runs one statement on the host server.
@@ -982,15 +1238,14 @@ func (p *Provider) exec(ctx context.Context, stmt string) error {
 
 // open returns a connection to the admin database.
 func (p *Provider) open() (*sql.DB, error) {
-	db, err := sql.Open("pgx", p.admin.Reveal())
+	// One connection. Everything this provider does is a single statement and
+	// a pool would hold connections on somebody else's server for the life of
+	// the process.
+	db, err := p.openAt(p.admin)
 	if err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFDB034,
 			"variable", p.variable, "host", p.hostport, "detail", shortError(err))
 	}
-	// One connection. Everything this provider does is a single statement and
-	// a pool would hold connections on somebody else's server for the life of
-	// the process.
-	db.SetMaxOpenConns(1)
 	return db, nil
 }
 
@@ -1147,35 +1402,39 @@ func HostPortOf(v secrets.Value) string {
 	return hostport
 }
 
-// normalize parses the admin URL, defaults its database, and returns the host
-// and port with no credential in them for use in messages.
+// normalize strips redundant identity options before the URL is reused for a copy.
 func normalize(raw secrets.Value, variable string) (secrets.Value, string, error) {
-	// secret.ParseURL, because the detail is printed. url.Parse quotes the
-	// value it could not read, and this value is a connection string with a
-	// password in it, so a typo in DATABASE_URL printed the password in the
-	// message that reported the typo.
 	u, err := secret.ParseURL(raw.Reveal())
 	if err != nil {
 		return secrets.Value{}, "", aferrors.Coded(aferrors.AFDB024, "detail", shortError(err))
 	}
-	if u.Scheme != "postgres" && u.Scheme != "postgresql" {
-		return secrets.Value{}, "", aferrors.Coded(aferrors.AFDB024,
-			"detail", fmt.Sprintf("the value of %s has scheme %q and has to be a postgres:// URL", variable, u.Scheme))
-	}
-	if u.Host == "" {
-		return secrets.Value{}, "", aferrors.Coded(aferrors.AFDB024,
-			"detail", fmt.Sprintf("the value of %s names no host", variable))
+	if (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Hostname() == "" {
+		return secrets.Value{}, "", aferrors.Coded(aferrors.AFDB024, "detail", variable+" needs a postgres:// URL with a host")
 	}
 	if strings.Trim(u.Path, "/") == "" {
-		// The database CREATE DATABASE is issued FROM, which cannot be one of
-		// the databases this provider creates and drops. Postgres ships this
-		// one on every server.
 		u.Path = "/postgres"
 	}
-	host := u.Hostname()
-	port := u.Port()
+	host, port := u.Hostname(), u.Port()
 	if port == "" {
 		port = "5432"
 	}
+	db := strings.TrimPrefix(u.Path, "/")
+	password, _ := u.User.Password()
+	same := map[string]string{"user": u.User.Username(), "password": password, "database": db, "dbname": db, "host": host, "hostaddr": host, "port": port, "service": "", "servicefile": "", "passfile": ""}
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return secrets.Value{}, "", aferrors.Coded(aferrors.AFDB024, "detail", "invalid connection options")
+	}
+	for key, values := range q {
+		if want, ok := same[strings.ToLower(key)]; ok {
+			for _, value := range values {
+				if want == "" || value != want {
+					return secrets.Value{}, "", aferrors.Coded(aferrors.AFDB024, "detail", "connection options must not override the server, database or login")
+				}
+			}
+			q.Del(key)
+		}
+	}
+	u.RawQuery = q.Encode()
 	return secrets.NewFrom(u.String(), variable), net.JoinHostPort(host, port), nil
 }

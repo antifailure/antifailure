@@ -793,6 +793,8 @@ func (r *Runtime) Inventory(ctx context.Context) ([]provider.Resource, error) {
 				"name":    dockerutil.FirstName(c.Names),
 				"service": c.Labels[dockerutil.LabelService],
 				"state":   string(c.State),
+				// What it was made from, so a reader can tell it from the code.
+				"image": c.Image,
 				// Carried through so the reaper reads one shape of resource
 				// rather than talking to each runtime's own client. Empty when
 				// the resource states no lifetime, which the reaper reads as

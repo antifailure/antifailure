@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/netip"
 	"regexp"
@@ -56,7 +57,7 @@ const maxIdentifierBytes = 63
 // spaces, so a value cannot be a sentence. A legitimate quoted identifier with
 // a space in it is refused too; that is a real cost, and it is the right side
 // to err on, because af insights still shows the name and nothing here can.
-var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9_.$-]{1,63}$`)
+var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,63}$`)
 
 // withheldName replaces a value that does not look like a name.
 //
@@ -74,9 +75,8 @@ const withheldName = "(withheld: not a plain identifier)"
 // an injection does not remove the injection. So the value has to be checked
 // against what a name can be, and replaced when it is not one.
 func safeIdentifier(s string) (string, bool) {
-	cleaned := neutralize(s, maxIdentifierBytes*2)
-	if identifierPattern.MatchString(cleaned) {
-		return cleaned, true
+	if identifierPattern.MatchString(s) {
+		return s, true
 	}
 	return withheldName, false
 }
@@ -89,6 +89,10 @@ func safeIdentifier(s string) (string, bool) {
 func safeIdentifierList(s string) (string, bool) {
 	if s == "" {
 		return "", true
+	}
+	// A quoted database name may contain commas. Never expose its pieces.
+	if strings.Contains(s, `"`) {
+		return "", false
 	}
 	parts := strings.Split(s, ",")
 	ok := true
@@ -310,6 +314,13 @@ func safeFindings(in []report.Finding, migration *report.Migration) (FindingPage
 			Rule: checkedRule(f.Rule), Level: f.Level, Count: f.Count, Where: where,
 			Title: migrationTitle(f, words.says), Fix: words.do, NotChecked: f.NotChecked,
 		}
+		if strings.HasPrefix(f.Rule, "migration_record") && f.Where != "" {
+			safe.Where, named = safeIdentifier(f.Where)
+			if !named {
+				safe.Where = ""
+				safe.Count = 1
+			}
+		}
 		switch f.Rule {
 		case gate.RuleMigrationLock:
 			safe.Detail = "It was sampled, so it was held at least that long and probably longer."
@@ -336,10 +347,10 @@ func statementReference(rule string, m *report.Migration) string {
 	if rule != gate.RuleMigrationFailed || m == nil {
 		return ""
 	}
-	if m.Pending == 0 {
+	if m.Pending <= 0 {
 		return ""
 	}
-	return fmt.Sprintf(" The rehearsal applied %d pending migrations before stopping.", m.Pending)
+	return fmt.Sprintf(" The rehearsal stopped before it finished the %d pending migrations.", m.Pending)
 }
 
 // safeMigration renders the migration evidence with every statement withheld.
@@ -353,7 +364,7 @@ func safeMigration(m *report.Migration) *migrationDoc {
 	}
 	tool, _ := safeIdentifier(m.Tool)
 	doc := &migrationDoc{
-		Tool: tool, Pending: m.Pending, TotalMS: m.TotalMS,
+		Tool: tool, Pending: m.PendingCount(), TotalMS: m.TotalMS,
 		Skipped: m.Skipped, Edited: m.Edited,
 		StatementsMeasured: len(m.Slowest), SQLWithheld: true,
 		Note: "Statements are identified by position and duration. Their text is not " +
@@ -387,6 +398,10 @@ func safeMigration(m *report.Migration) *migrationDoc {
 		// Neutralised anyway, because one of them interpolates a manifest key.
 		doc.Notes = append(doc.Notes, neutralize(safeRollingNote(n), 300))
 	}
+	if len(m.RecordNotes) > 0 {
+		// Each of them names a table, and a name is not the engine's own words.
+		doc.Notes = append(doc.Notes, "Some tables were not checked for lost records. Run af insights to see which and why.")
+	}
 	if doc.Locks == nil {
 		doc.Locks = []lockDoc{}
 	}
@@ -401,7 +416,7 @@ type migrationDoc struct {
 	Skipped int     `json:"skipped,omitempty"`
 	Edited  int     `json:"edited,omitempty"`
 	Tool    string  `json:"tool,omitempty"`
-	Pending int     `json:"pending_migrations"`
+	Pending *int    `json:"pending_migrations,omitempty"`
 	TotalMS float64 `json:"total_ms"`
 	// StatementsMeasured is how many statements the timings cover.
 	StatementsMeasured int            `json:"statements_measured"`
@@ -447,3 +462,15 @@ func mustIdentifierish(s string) string {
 }
 
 var lockModePattern = regexp.MustCompile(`^[A-Za-z ]{1,63}$`)
+
+// check_change has no file list for a project migration command.
+func (m migrationTimes) MarshalJSON() ([]byte, error) {
+	type plain migrationTimes
+	if m.Pending >= 0 {
+		return json.Marshal(plain(m))
+	}
+	return json.Marshal(struct {
+		plain
+		Pending int `json:"pending_migrations,omitempty"`
+	}{plain: plain(m)})
+}

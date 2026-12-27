@@ -60,8 +60,9 @@ type RefreshJSON struct {
 	Duration    string      `json:"duration"`
 	Verify      VerifyJSON  `json:"verification"`
 	Attestation interface{} `json:"attestation,omitempty"`
-	// Phases is where the time went, one entry per stage of the refresh.
-	Phases []phasetime.Timing `json:"phases,omitempty"`
+
+	PublishError string             `json:"publish_error,omitempty"`
+	Phases       []phasetime.Timing `json:"phases,omitempty"`
 }
 
 func newGoldenCommand(env *Env) *cobra.Command {
@@ -85,12 +86,16 @@ environment can use it.`),
 }
 
 func newGoldenRefreshCommand(env *Env) *cobra.Command {
+	var asJSON bool
 	var branch string
 	cmd := &cobra.Command{
 		Use:   "refresh",
 		Short: "Copy production, mask it, check it and publish the masked copy",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if asJSON {
+				env.Out.Format = FormatJSON
+			}
 			o, err := orchestrator(env, branch, false)
 			if err != nil {
 				return err
@@ -105,6 +110,8 @@ func newGoldenRefreshCommand(env *Env) *cobra.Command {
 					Duration: res.Duration.Round(time.Second).String(),
 					Verify:   verifyJSON(res.Report),
 					Phases:   res.Phases,
+
+					PublishError: cleanerFor(env)(res.PublishError),
 				}
 				if err := env.Out.JSON(doc); err != nil {
 					return err
@@ -142,6 +149,7 @@ func newGoldenRefreshCommand(env *Env) *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Print the refresh result as JSON")
 	cmd.Flags().StringVar(&branch, "branch", "", "Git branch to use (default: the current branch)")
 	return cmd
 }
@@ -345,9 +353,7 @@ func planGoldenGC(
 			skipped++
 			continue
 		}
-		versions = append(versions, golden.Version{
-			ID: g.ID, CreatedAt: g.CreatedAt, Verified: g.Verified,
-		})
+		versions = append(versions, golden.ForRetention(g))
 	}
 
 	var decisions []golden.Decision

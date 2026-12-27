@@ -808,6 +808,7 @@ af golden refresh
 | Flag | Default | What it does |
 | --- | --- | --- |
 | `--branch` | - | Git branch to use (default: the current branch). |
+| `--json` | `false` | Print the refresh result as JSON. |
 
 ### `af golden verify`
 
@@ -1045,9 +1046,9 @@ you saved from your base branch.
 If a migration removes something, it also runs your previous release against the
 migrated database. During a rolling deploy, both releases use that database.
 
-Exits 5 when a migration fails and 8 when the previous release breaks. Exits 7
-when your migrations could not be tested. Checks you turned off are listed by
-name.
+Exits 5 when a migration fails. Exits 8 when the previous release breaks or
+record loss fails the project policy. Exits 7 when your migrations could not
+be tested. Checks you turned off are listed by name.
 
 'af test' runs this for you when your change needs it.
 
@@ -2455,7 +2456,8 @@ Your checks run as well. A check is a command that passes or fails by its exit
 code. A project that has only checks needs no environment.
 
 --only is the quick path. It runs the workflows and checks you name on the
-environment as it is, and it does not say if the change is ready to merge.
+environment as it is, and it does not say if the change is ready to merge. If
+that environment is older than the code on disk, one line says so.
 
 af ci makes the same checks on an environment of its own, runs all of them, and
 removes the environment.
