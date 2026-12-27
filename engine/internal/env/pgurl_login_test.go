@@ -83,13 +83,14 @@ func TestPgurlCheckUsesRequestedSource(t *testing.T) {
 	a, b := makeGolden("first"), makeGolden("second")
 	id := "test-" + rand.Text()[:12] + "-verify"
 	s := &session{dbProv: p}
-	first, _, err := o.guardedBranch(ctx, s, a.ID, id, false, nil)
+	first, err := o.scratchBranch(ctx, s, a.ID, id, nil)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, p.Destroy(ctx, first)) }()
-	second, _, err := o.guardedBranch(ctx, s, b.ID, id, false, nil)
+	second, err := o.scratchBranch(ctx, s, b.ID, id, nil)
 	require.NoError(t, err)
+	defer func() { require.NoError(t, p.Destroy(ctx, second)) }()
 	require.Equal(t, b.ID, second.From)
-	_, _, err = o.guardedBranch(ctx, s, "missing", id, false, nil)
+	_, err = o.scratchBranch(ctx, s, "missing", id, nil)
 	require.Error(t, err)
 }
 

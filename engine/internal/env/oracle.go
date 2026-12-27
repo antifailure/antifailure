@@ -115,6 +115,7 @@ func (o *Orchestrator) Oracle(ctx context.Context, opts OracleOptions) (*OracleR
 	if err != nil {
 		return nil, err
 	}
+	defer o.Using("af oracle")()
 	if candidate.URL == "" {
 		return nil, aferrors.Coded(aferrors.AFORC006, "side", "candidate")
 	}

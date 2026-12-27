@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/antifailure/antifailure/ee/engine/db/azurepg"
+	"github.com/antifailure/antifailure/ee/engine/db/azurepg/fakeazurepg"
 	"github.com/antifailure/antifailure/engine/pkg/secret"
 	"github.com/stretchr/testify/require"
 )
@@ -35,8 +36,10 @@ func TestRetryFinishesAnAcceptedBranchWhosePreparationWasInterrupted(t *testing.
 	interrupted, err := azurepg.NewWithFixtureRoles(opts)
 	require.NoError(t, err)
 	defer interrupted.Close()
-	_, err = interrupted.Branch(ctx, golden.ID, "resume-after-interruption")
+	left, err := interrupted.Branch(ctx, golden.ID, "resume-after-interruption")
 	require.Error(t, err)
+	require.True(t, left.New, "it exists, so af down has to find it")
+	require.Equal(t, pending, left.ProviderRef)
 	require.NotEmpty(t, pending)
 	require.True(t, server.Exists(pending))
 	branch, err := original.Branch(ctx, golden.ID, "resume-after-interruption")
@@ -135,4 +138,37 @@ func TestAnotherSourceCannotInventoryOrDestroyThisProvidersBranch(t *testing.T) 
 	require.Empty(t, inventory)
 	require.ErrorIs(t, other.Destroy(ctx, branch), azurepg.ErrNotOurs)
 	require.True(t, server.Exists(branch.ProviderRef))
+}
+
+// The answer to the restore was lost. Whether the server is this run's or that of another
+// one, which made it in the same moment, only its tag can say.
+func TestALostRestoreAnswerSaysWhoseServerItIs(t *testing.T) {
+	for _, others := range []bool{false, true} {
+		server := newFake(t, seedSQL)
+		ctx := context.Background()
+		original := newProvider(t, server)
+		golden, err := original.RefreshGolden(ctx, goldenSpec())
+		require.NoError(t, err)
+		opts := options(t, server)
+		opts.HTTPClient = cancellingTransport(func(req *http.Request) (*http.Response, error) {
+			if req.Method != http.MethodPut || strings.Contains(req.URL.Path, "/firewallRules/") {
+				return http.DefaultClient.Do(req)
+			}
+			if resp, err := http.DefaultClient.Do(req); err == nil {
+				_ = resp.Body.Close()
+			}
+			if others {
+				fakeazurepg.SetTagsForTest(server, path.Base(req.URL.Path),
+					map[string]string{"antifailure-branched-at": "2026-01-01T00:00:00Z"})
+			}
+			return nil, errors.New("the answer was lost")
+		})
+		p, err := azurepg.NewWithFixtureRoles(opts)
+		require.NoError(t, err)
+		b, err := p.Branch(ctx, golden.ID, "lost-answer")
+		require.Error(t, err)
+		require.True(t, server.Exists(b.ProviderRef))
+		require.Equal(t, !others, b.New)
+		require.NoError(t, p.Close())
+	}
 }

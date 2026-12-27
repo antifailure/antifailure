@@ -26,13 +26,13 @@ type PageVisits struct {
 	signIn    []string
 	base      string
 	workflows []WorkflowResult
-	release   func() []string
+	release   func() []Leftover
 }
 
 type pageKey struct{ origin, workflow, path string }
 
 // Release removes the shared base after both checks have finished.
-func (v *PageVisits) Release() []string {
+func (v *PageVisits) Release() []Leftover {
 	if v.release == nil {
 		return nil
 	}

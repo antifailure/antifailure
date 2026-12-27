@@ -527,6 +527,7 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		return report, nil
 	}
 
+	defer o.Using("af test")()
 	// The phases start before the reporting session exists, so their events
 	// are held and delivered once it opens; see queuedEmitter.
 	held := &queuedEmitter{}
@@ -1543,6 +1544,7 @@ func (o *Orchestrator) Load(ctx context.Context, opts LoadOptions) (*load.Result
 		return nil, nil, aferrors.Coded(aferrors.AFLOD010,
 			"detail", "nothing is running for this branch; bring it up with 'af up' first")
 	}
+	defer o.Using("af load")()
 
 	shape, err := o.trafficShape()
 	if err != nil {

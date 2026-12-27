@@ -837,7 +837,7 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		return provider.Branch{}, err
 	}
 	b := provider.Branch{
-		EnvID: envID, From: version, ProviderRef: c.id, CreatedAt: p.clock.Now().UTC(),
+		EnvID: envID, From: version, ProviderRef: c.id, CreatedAt: p.clock.Now().UTC(), New: true,
 	}
 	conn := p.connString(c.port, c.password)
 	if err := p.branchReady(ctx, conn, c.id, version, c.password); err != nil {

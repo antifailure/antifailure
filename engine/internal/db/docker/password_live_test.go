@@ -139,6 +139,8 @@ func TestEachBranchHasItsOwnPasswordAndRefusesEveryOther(t *testing.T) {
 	again, err := e.p.Branch(ctx, gv.ID, "env_pw_first0001")
 	require.NoError(t, err)
 	require.Equal(t, first.ProviderRef, again.ProviderRef, "the branch was made anew")
+	require.True(t, first.New)
+	require.False(t, again.New, "it was only found")
 	require.NoError(t, tryConnect(ctx, firstURL))
 }
 

@@ -165,7 +165,8 @@ func newTeardownTool(p *Project, eng *Engine, down tearDown) *Tool {
 			"not touched. You must name the branch, and it must be the one checked out " +
 			"here. Any other name is refused. If you do not know it, call " +
 			"describe_environment. If one thing cannot be deleted, it still tries the " +
-			"rest. It then lists what is left, and the run is a FAIL. It returns a run_id " +
+			"rest. It then lists what is left, and the run is a FAIL. What this checkout may " +
+			"not have made is listed too, stays, and is no FAIL. It returns a run_id " +
 			"at once. Poll it with get_rehearsal_run.",
 		Input: &Schema{
 			Type:     "object",
@@ -253,6 +254,14 @@ func runTeardown(
 	cleanup := &report.Cleanup{Removed: td.Removed}
 	for _, pending := range td.Pending {
 		cleanup.Pending = append(cleanup.Pending, pending.Kind+" "+pending.ID)
+		if pending.Unproven {
+			cleanup.Unproven++
+		}
+	}
+	note := "Run af down for the full list of what is left. Antifailure remembers it, " +
+		"so a later call finishes the job."
+	if cleanup.Unproven > 0 {
+		note = "Run af down for the full list of what is left."
 	}
 
 	var findings []report.Finding
@@ -266,14 +275,13 @@ func runTeardown(
 			{Name: "resources_removed", Value: float64(td.Removed), Unit: "resources"},
 			{
 				Name: "resources_still_pending", Value: float64(len(td.Pending)),
-				Unit: "resources", Threshold: floatOf(0), Breached: len(td.Pending) > 0,
+				Unit: "resources", Threshold: floatOf(0), Breached: len(td.Pending) > cleanup.Unproven,
 			},
 		},
 		Detail: describeTeardown(td),
 		Evidence: []Evidence{{
 			URI: "af://down", Kind: "command",
-			Note: "Run af down for the full list of what is left. Antifailure remembers it, " +
-				"so a later call finishes the job.",
+			Note: note,
 		}},
 	}
 
@@ -285,7 +293,7 @@ func runTeardown(
 	case warn > 0:
 		native = report.VerdictWarn
 	}
-	body.Summary = teardownSummary(td, native)
+	body.Summary = teardownSummary(td, native, cleanup.Unproven)
 	return native, body, nil
 }
 
@@ -300,7 +308,7 @@ func runTeardown(
 // nothing else. It does not carry the provider's reason, which is prose from
 // somewhere this server does not control.
 func teardownFinding(c *report.Cleanup, p report.Policy) *report.Finding {
-	if c == nil || p.Cleanup == report.LevelIgnore || len(c.Pending) == 0 {
+	if c == nil || p.Cleanup == report.LevelIgnore || len(c.Pending) == 0 || c.OnlyUnproven() {
 		return nil
 	}
 	return &report.Finding{
@@ -360,18 +368,28 @@ func describeTeardown(td *env.Teardown) *teardownDoc {
 	return doc
 }
 
-func teardownSummary(td *env.Teardown, native string) string {
+func teardownSummary(td *env.Teardown, native string, unproven int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Removed %d %s. ", td.Removed, plural(td.Removed, "resource", "resources"))
 	if len(td.Pending) == 0 {
 		b.WriteString("Nothing was left behind and the app copy is gone.")
 		return b.String()
 	}
+	if unproven > 0 {
+		fmt.Fprintf(&b,
+			"%d %s not deleted, because Antifailure could not make sure that this checkout made it. "+
+				"The detail names it and says what a person can do. Calling this again does not delete it. ",
+			unproven, plural(unproven, "resource was", "resources were"))
+	}
+	left := len(td.Pending) - unproven
+	if left == 0 {
+		return strings.TrimSpace(b.String())
+	}
 	fmt.Fprintf(&b,
 		"%d %s still listed and could not be removed, so the app copy is not fully gone. "+
 			"Antifailure remembers what is left. Call this again when the database "+
 			"provider can be reached, and it finishes the job. ",
-		len(td.Pending), plural(len(td.Pending), "resource is", "resources are"))
+		left, plural(left, "resource is", "resources are"))
 	if native == report.VerdictPass {
 		b.WriteString("policy.cleanup in antifailure.yaml does not count that as a problem.")
 	}

@@ -820,7 +820,7 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	if err := p.letIn(ctx, name, made); err != nil {
 		return provider.Branch{}, err
 	}
-	return provider.Branch{EnvID: envID, From: version, ProviderRef: name, CreatedAt: created}, nil
+	return provider.Branch{EnvID: envID, From: version, ProviderRef: name, CreatedAt: created, New: true}, nil
 }
 
 func (p *Provider) fillBranch(ctx context.Context, golden database, branch string) error {

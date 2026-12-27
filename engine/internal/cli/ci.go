@@ -25,6 +25,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/verify"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -526,6 +527,9 @@ func cleanupOf(clean func(string) string, td *env.Teardown, downErr error) *repo
 			cl.Pending = append(cl.Pending,
 				clean(fmt.Sprintf("%s %s: %s", p.Kind, p.ID, p.Reason)))
 			cl.Kinds = append(cl.Kinds, p.Kind)
+			if p.Unproven {
+				cl.Unproven++
+			}
 		}
 	}
 	if downErr != nil {
@@ -828,8 +832,11 @@ func reportTeardown(e *Env, td *env.Teardown, err error) {
 	if len(td.Pending) == 0 {
 		return
 	}
-	e.Out.Printf("  %s %d resources are still there. Run 'af down' where this ran. The journal remembers what is left.\n",
-		e.Out.S(StyleBad, SymbolFail), len(td.Pending))
+	next := " Run 'af down' where this ran. The journal remembers what is left."
+	if !slices.ContainsFunc(td.Pending, func(p provider.PendingResource) bool { return !p.Unproven }) {
+		next = " This does not count against the change."
+	}
+	e.Out.Printf("  %s %d resources are still there.%s\n", e.Out.S(StyleBad, SymbolFail), len(td.Pending), next)
 	for _, p := range td.Pending {
 		e.Out.Printf("    %s/%s: %s\n", p.Kind, p.ID, p.Reason)
 	}

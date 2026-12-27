@@ -383,7 +383,7 @@ func (o *Orchestrator) bringUpPreviousRelease(
 		// Destroyed whether or not the check passed, for the reason the
 		// rehearsal branch is: a copy of the data that outlives the check is a
 		// copy of the data nobody is watching.
-		if derr := o.guardedDestroy(c, s, in.envID, branch.ProviderRef, func(c context.Context) error { return s.dbProv.Destroy(c, branch) }); derr != nil {
+		if derr := o.dropCopy(c, s, branch); derr != nil {
 			o.progress("the previous release's branch could not be removed: " +
 				o.opts.Redactor.String(derr.Error()))
 		} else if rec.ID != 0 {
@@ -889,9 +889,7 @@ func (o *Orchestrator) rollingDown(ctx context.Context, s *session, parent strin
 		if err := o.destroyDatabase(ctx, s, envID); err == nil {
 			o.closeBranchRecords(ctx, s, envID)
 		} else if !errors.Is(err, errNoBranchMadeHere) {
-			td.Pending = append(td.Pending, provider.PendingResource{
-				Kind: "database", ID: envID, Reason: err.Error(),
-			})
+			td.Pending = append(td.Pending, o.keptDatabase(ctx, s, envID, err))
 		}
 	}
 	o.pruneWorktree(parent)

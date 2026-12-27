@@ -58,6 +58,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/db/managed"
 	"github.com/antifailure/antifailure/engine/internal/db/pgcopy"
+	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -120,10 +121,13 @@ type meta struct {
 	Pending bool `json:"pending,omitempty"`
 	// CreatedAt is when the resource was published.
 	CreatedAt time.Time `json:"created"`
+	// Labels say which checkout made a branch. See dockerutil.Owner.
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 // Provider is the database provider for any reachable Postgres.
 type Provider struct {
+	owner    *dockerutil.Owner
 	loginKey func() []byte
 	register func(string) bool
 	progress func(string)
@@ -165,6 +169,8 @@ type Options struct {
 	MaxBranches int
 	// Clock is the time source.
 	Clock clock.Clock
+	// Owner is the checkout that af works for. It is written on every branch.
+	Owner *dockerutil.Owner
 }
 
 // New checks connectivity and CREATEDB before the refresh reads production.
@@ -186,7 +192,7 @@ func New(ctx context.Context, opts Options) (*Provider, error) {
 
 	p := &Provider{
 		register: opts.Register, admin: admin, variable: variable, hostport: hostport,
-		seedSQL: opts.SeedSQL, maxBranches: opts.MaxBranches, clock: opts.Clock,
+		seedSQL: opts.SeedSQL, maxBranches: opts.MaxBranches, clock: opts.Clock, owner: opts.Owner,
 	}
 	p.loginKey = sync.OnceValue(p.deriveLoginKey)
 
@@ -578,33 +584,6 @@ func (p *Provider) DestroyGolden(ctx context.Context, version string) error {
 	return p.dropDatabase(ctx, name)
 }
 
-// BranchForCheck starts from the requested sealed database every time.
-// An interrupted rehearsal may have changed its copy even when the
-// requested version has not changed.
-func (p *Provider) BranchForCheck(ctx context.Context, version, envID string) (provider.Branch, error) {
-	name, err := branchName(envID)
-	if err != nil {
-		return provider.Branch{}, err
-	}
-	r, found, err := p.lookup(ctx, name)
-	if err != nil {
-		return provider.Branch{}, err
-	}
-	if found {
-		if r.meta.Antifailure != marker || r.meta.Kind != "branch" || r.meta.EnvID != envID {
-			return provider.Branch{}, p.notOurs(name)
-		}
-		if err := p.dropDatabase(ctx, name); err != nil {
-			return provider.Branch{}, err
-		}
-	}
-	b, err := p.Branch(ctx, version, envID)
-	if err == nil && b.From != version {
-		return provider.Branch{}, fmt.Errorf("db.pgurl: the check copy changed during creation. Its contents were not checked")
-	}
-	return b, err
-}
-
 // Branch creates a database for an environment from a golden version.
 func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.Branch, error) {
 	name, err := branchName(envID)
@@ -670,7 +649,7 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 	created := p.clock.Now().UTC()
 	record := meta{
 		Antifailure: marker, Kind: "branch", Version: version,
-		EnvID: envID, CreatedAt: created, Pending: true,
+		EnvID: envID, CreatedAt: created, Pending: true, Labels: p.owner.Mark(map[string]string{}),
 	}
 	err = p.createDatabase(ctx, name, golden, record)
 	if err == nil {
@@ -680,9 +659,9 @@ func (p *Provider) Branch(ctx context.Context, version, envID string) (provider.
 		// The database exists and the caller is told what it is called, so
 		// teardown can remove it. Returning only the error would leave a
 		// database nothing names.
-		return provider.Branch{EnvID: envID, From: version, ProviderRef: name, CreatedAt: created}, err
+		return provider.Branch{EnvID: envID, From: version, ProviderRef: name, CreatedAt: created, New: true}, err
 	}
-	return provider.Branch{EnvID: envID, From: version, ProviderRef: name, CreatedAt: created}, nil
+	return provider.Branch{EnvID: envID, From: version, ProviderRef: name, CreatedAt: created, New: true}, nil
 }
 
 // finishBranch gives a branch its login and writes that down. The record comes
@@ -723,7 +702,51 @@ func (p *Provider) Reset(ctx context.Context, b provider.Branch) error {
 	return err
 }
 
-// Destroy removes a branch. Removing one that is already gone succeeds.
+// CheckBranch reports whether an environment has a branch here, and refuses one that
+// this checkout did not make. The server is shared, and the name of a branch is made from
+// the environment's, which two checkouts can have in common.
+func (p *Provider) CheckBranch(ctx context.Context, envID string) (bool, error) {
+	name, err := branchName(envID)
+	if err != nil {
+		return false, err
+	}
+	r, found, err := p.lookup(ctx, name)
+	if err != nil || !found {
+		return false, err
+	}
+	return true, p.refuse(ctx, r)
+}
+
+// refuse is the answer to who made a branch, from the record on it.
+func (p *Provider) refuse(ctx context.Context, r row) error {
+	if r.meta.Antifailure != marker || r.meta.Kind != "branch" {
+		return p.notOurs(r.name)
+	}
+	return p.owner.CheckShared(ctx, r.meta.Labels, "the database "+r.name)
+}
+
+// Sessions counts the connections to an environment's branch. The server's own cleanup
+// also has one at times, and is nobody: it has no user. A login without the right to read
+// other sessions is not told what kind they are, so each one with a user counts.
+func (p *Provider) Sessions(ctx context.Context, envID string) (n int, err error) {
+	name, err := branchName(envID)
+	if err != nil {
+		return 0, err
+	}
+	db, err := p.open()
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = db.Close() }()
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE datname = $1 AND (backend_type = 'client backend' OR backend_type IS NULL AND usesysid IS NOT NULL)", name).Scan(&n); err != nil {
+		return 0, p.wrap(err, "count the sessions on "+name)
+	}
+	return n, nil
+}
+
+// Destroy removes a branch. Removing one that is already gone succeeds. One that this
+// checkout cannot prove it made stays, and the error says whose it is: every removal goes
+// through here, and all of them only have a name, which another checkout can share.
 func (p *Provider) Destroy(ctx context.Context, b provider.Branch) error {
 	names := map[string]bool{}
 	if b.ProviderRef != "" {
@@ -743,12 +766,21 @@ func (p *Provider) Destroy(ctx context.Context, b provider.Branch) error {
 	if len(names) == 0 {
 		return fmt.Errorf("db.pgurl: the branch has neither an identifier nor an environment")
 	}
+	var refused error
 	for name := range names {
-		if err := p.dropDatabase(ctx, name); err != nil {
+		var no error
+		err := askAgain(changedMeanwhile, func() error {
+			return p.dropDatabaseOnce(ctx, name, func(r row) error {
+				no = p.refuse(ctx, r)
+				return no
+			})
+		})
+		if err != nil && no == nil {
 			return err
 		}
+		refused = errors.Join(refused, no)
 	}
-	return nil
+	return refused
 }
 
 // ConnString returns a connection string for a branch.
@@ -1152,10 +1184,11 @@ func (p *Provider) removeStage(ctx context.Context, stage string) error {
 // eventually destroy data it had never created, and the person would have no
 // way to find out what had done it.
 func (p *Provider) dropDatabase(ctx context.Context, name string) error {
-	return askAgain(changedMeanwhile, func() error { return p.dropDatabaseOnce(ctx, name) })
+	return askAgain(changedMeanwhile, func() error { return p.dropDatabaseOnce(ctx, name, nil) })
 }
 
-func (p *Provider) dropDatabaseOnce(ctx context.Context, name string) error {
+// dropDatabaseOnce asks may, if there is one, about the database it has just looked up.
+func (p *Provider) dropDatabaseOnce(ctx context.Context, name string, may func(row) error) error {
 	if err := checkName(name); err != nil {
 		return err
 	}
@@ -1175,6 +1208,11 @@ func (p *Provider) dropDatabaseOnce(ctx context.Context, name string) error {
 	}
 	if r.meta.Antifailure != marker {
 		return p.notOurs(name)
+	}
+	if may != nil {
+		if err := may(r); err != nil {
+			return err
+		}
 	}
 	// A golden is a template and Postgres refuses to drop one, so the mark
 	// comes off first. Each statement is its own round trip because DROP

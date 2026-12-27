@@ -183,7 +183,7 @@ func (d leavingDatabase) Destroy(ctx context.Context, b provider.Branch) error {
 	return &provider.LeftAloneError{Names: []string{"af-env-1"}}
 }
 
-// A branch that is another run's is named and is no failure, for the teardown and for
+// A branch that this run only found is named and is no failure, for the teardown and for
 // the replay of the journal after it, and both hand over when the record was written.
 func TestABranchOfAnotherRunIsNamedAndIsNoFailure(t *testing.T) {
 	ctx := context.Background()
@@ -192,6 +192,7 @@ func TestABranchOfAnotherRunIsNamedAndIsNoFailure(t *testing.T) {
 	s.dbProv = leavingDatabase{spy}
 	rec, err := s.journal.Intent(ctx, o.envID, spy.Name(), journal.KindDatabaseBranch, o.envID, nil)
 	require.NoError(t, err)
+	require.NoError(t, s.journal.NoteMade(ctx, rec.ID, "", rec.CreatedAt, o.Owner().Hash))
 
 	require.ErrorIs(t, o.destroyDatabase(ctx, s, o.envID), errNoBranchMadeHere)
 	require.Contains(t, strings.Join(*progress, "\n"), "af-env-1")

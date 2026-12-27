@@ -663,19 +663,20 @@ func (d *publishProbe) ConnString(_ context.Context, b provider.Branch, _ provid
 	d.opened = b.From
 	return secrets.Value{}, fmt.Errorf("stopped before dump")
 }
-func TestPublicationReplacesWrongVersion(t *testing.T) {
+func TestPublicationReadsACopyOfItsOwn(t *testing.T) {
 	f := newGuardFixture(t, newGuardWorld(t), t.TempDir())
 	db := &publishProbe{fakeDB: newFakeDB("probe")}
 	f.s.dbProv = db
 	ctx := t.Context()
-	_, err := db.Branch(ctx, "first", f.o.envID+"-publish")
+	left, err := db.Branch(ctx, "first", f.o.envID+"-publish")
 	require.NoError(t, err)
 	store, err := golden.OpenStore(golden.KindLocal, t.TempDir(), nil, nil)
 	require.NoError(t, err)
 	err = f.o.publishGolden(ctx, f.s, store, provider.GoldenVersion{ID: "second"}, "second-proof")
 	require.ErrorContains(t, err, "stopped before dump")
 	require.Equal(t, "second", db.opened)
-	require.Empty(t, db.branches)
+	// The one that was there can be another checkout's, so it stays. Its own went.
+	require.Equal(t, map[string]provider.Branch{left.EnvID: left}, db.branches)
 }
 
 // unfinishedDB makes the copy and then fails, as when its login cannot change.

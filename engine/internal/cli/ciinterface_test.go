@@ -140,7 +140,7 @@ func TestEarlyInterface_StopEndsItAndWaitWaitsForIt(t *testing.T) {
 
 func TestEarlyInterface_SaysWhatItLeftBehindAndWhatItCouldNotRead(t *testing.T) {
 	f := newInspector(&env.InterfaceTwin{
-		Leftover: []string{"container x: no answer"}, Finish: "af down --branch 'f (interface)'", Err: errors.New("the runner exited 1"), DecisionsErr: errors.New("no log"),
+		Leftover: []env.Leftover{{Line: "container x: no answer"}}, Finish: "af down --branch 'f (interface)'", Err: errors.New("the runner exited 1"), DecisionsErr: errors.New("no log"),
 	}, nil)
 	early := beginInterface(f)
 	close(f.release)
@@ -156,7 +156,7 @@ func TestEarlyInterface_SaysWhatItLeftBehindAndWhatItCouldNotRead(t *testing.T) 
 
 	e := withRedactor()
 	e.Redactor.Register("hunter2-the-provider-token")
-	addLeftover(e, &run, append(got.leftover, "volume v: 401 for hunter2-the-provider-token"))
+	addLeftover(e, &run, append(got.leftover, env.Leftover{Line: "volume v: 401 for hunter2-the-provider-token"}))
 	require.NotContains(t, run.Cleanup.Pending[1], "hunter2")
 	require.NotNil(t, cleanupFinding(run.Cleanup, report.Policy{Cleanup: report.LevelWarn}),
 		"an environment left behind is one, whichever it was")

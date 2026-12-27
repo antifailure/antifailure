@@ -99,6 +99,9 @@ const storeDestroyWait = 60 * time.Second
 
 // Options configure an orchestrator.
 type Options struct {
+	// goOn is set by MarkFreshDatabase, see keepUnproven. The second app copies of a run
+	// are made from the same options, so they share it.
+	goOn *notNew
 	// Root is the repository root, where the manifest and .antifailure live.
 	Root string
 	// Manifest is the loaded, validated manifest.
@@ -1774,6 +1777,7 @@ func (o *Orchestrator) newDatabaseProvider(ctx context.Context) (provider.Databa
 			Variable:    name,
 			Clock:       o.opts.Clock,
 			MaxBranches: m.Database.MaxBranches,
+			Owner:       o.Owner(),
 		})
 		if err != nil {
 			return nil, err
@@ -3358,7 +3362,7 @@ func (o *Orchestrator) branchFrom(
 	// is not derivable from the environment identifier. Without it a
 	// compensating delete has nothing to address.
 	if !kept {
-		if err := s.journal.Commit(ctx, rec.ID, branch.ProviderRef); err != nil {
+		if err := s.journal.Commit(context.WithoutCancel(ctx), rec.ID, branch.ProviderRef); err != nil {
 			return "", zero, secrets.Value{}, secrets.Value{}, err
 		}
 	}
@@ -4202,9 +4206,7 @@ func (o *Orchestrator) teardown(ctx context.Context, s *session, envID string, f
 	if err := o.destroyDatabase(ctx, s, envID); errors.Is(err, errNoBranchMadeHere) {
 		o.progress("no database was made here for this app copy, so none was removed")
 	} else if err != nil {
-		td.Pending = append(td.Pending, provider.PendingResource{
-			Kind: "database", ID: envID, Reason: err.Error(),
-		})
+		td.Pending = append(td.Pending, o.keptDatabase(ctx, s, envID, err))
 	} else {
 		td.Removed++
 		o.progress("removed the database branch")
@@ -4243,7 +4245,28 @@ func (o *Orchestrator) teardown(ctx context.Context, s *session, envID string, f
 	// entirely and drop the runtime's own container/network/volume Skipped
 	// records from the pending list because the single runtime sentence covers them.
 	o.reconcile(ctx, s, envID, td, dockerDown, finish)
+
+	// The words are those of providers and drivers, which can hold an address with its
+	// password.
+	if len(td.Pending) > 0 && o.opts.Redactor != nil {
+		o.learnSecrets(context.WithoutCancel(ctx), nil)
+		for i := range td.Pending {
+			td.Pending[i].Reason = o.hide(td.Pending[i].Reason)
+		}
+	}
 	return td
+}
+
+// keptDatabase says why a database was not removed. One on an own server that this
+// checkout cannot prove it made stays for good, so its record is closed: the replay would
+// only be refused again, and name it twice.
+func (o *Orchestrator) keptDatabase(ctx context.Context, s *session, envID string, err error) provider.PendingResource {
+	kept := provider.PendingResource{Kind: "database", ID: envID, Reason: err.Error(), Unproven: unproven(err)}
+	if _, ok := s.dbProv.(branchOwner); ok && asRefusal(err) != nil {
+		o.closeBranchRecords(ctx, s, envID)
+		kept.Reason = reasonOf(err)
+	}
+	return kept
 }
 
 // observe reports a lifecycle event to whatever is registered.
@@ -4838,16 +4861,42 @@ func (o *Orchestrator) mayHaveMadeBranch(ctx context.Context, s *session, envID 
 	return open, err
 }
 
-// leftAlone says which branches a removal found and did not take, and reports whether
-// that is all err was: there was nothing of this checkout's to remove.
-func (o *Orchestrator) leftAlone(err error) bool {
+// notProvenError is why a database was left that this checkout may have made.
+type notProvenError string
+
+func (e notProvenError) Error() string { return string(e) }
+
+func mayBeOurs(names []string) error {
+	return notProvenError("af may have made the database " + strings.Join(names, ", ") + ", but it could not make sure, so it was not deleted. " +
+		"Look for that name where your databases are hosted. If nobody uses it, delete it there and run 'af down' again.")
+}
+
+// unproven reports whether err leaves something only because nobody can say that this
+// checkout made it.
+func unproven(err error) bool {
+	var not notProvenError
+	return errors.As(err, &not) || asRefusal(err) != nil
+}
+
+// leftAlone answers a removal that found branches and did not take them. When the log
+// says that this checkout only found them, or has no record of one, there is nothing of
+// its to remove, and they are only named. Otherwise one may be its own, which is an error
+// until it is gone.
+func (o *Orchestrator) leftAlone(ctx context.Context, s *session, envID string, err error) error {
 	var left *provider.LeftAloneError
 	if !errors.As(err, &left) {
-		return false
+		return err
+	}
+	rec, open, err := o.openBranchRecord(ctx, s, envID)
+	if err != nil {
+		return err
+	}
+	if open && !rec.Found() {
+		return mayBeOurs(left.Names)
 	}
 	o.progress("The database branch " + strings.Join(left.Names, ", ") + " has this app copy's name and was not made by this checkout, " +
 		"so it was left alone. If nobody uses it, delete it where your databases are hosted.")
-	return true
+	return errNoBranchMadeHere
 }
 
 // destroyDatabase removes an environment's database branch by the provider's
@@ -4873,10 +4922,8 @@ func (o *Orchestrator) destroyDatabase(ctx context.Context, s *session, envID st
 		}
 		b.CreatedAt = rec.CreatedAt
 	}
-	return o.guardedDestroy(ctx, s, envID, b.ProviderRef, func(c context.Context) error {
-		if err := s.dbProv.Destroy(c, b); o.leftAlone(err) {
-			return errNoBranchMadeHere
-		} else if err != nil {
+	err := o.guardedDestroy(ctx, s, envID, b.ProviderRef, func(c context.Context) error {
+		if err := s.dbProv.Destroy(c, b); err != nil {
 			return err
 		}
 		if chk, ok := s.dbProv.(branchChecker); ok {
@@ -4890,4 +4937,5 @@ func (o *Orchestrator) destroyDatabase(ctx context.Context, s *session, envID st
 		}
 		return nil
 	})
+	return o.leftAlone(ctx, s, envID, err)
 }

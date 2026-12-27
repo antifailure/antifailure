@@ -43,6 +43,7 @@ func (o *Orchestrator) RunChaos(ctx context.Context, gate report.Policy) (*Chaos
 	if provider := runtimeProvider(m); provider != schema.RuntimeLocal {
 		return nil, aferrors.Coded(aferrors.AFCHS007, "provider", string(provider))
 	}
+	defer o.Using("af chaos")()
 
 	cli, err := dockerutil.Client()
 	if err != nil {

@@ -425,6 +425,27 @@ func (r *Runtime) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, 
 	return env, nil
 }
 
+// StopServices removes the containers of an app copy's services and keeps its networks,
+// its gateway and its addresses, for a start that replaces the database under them.
+func (r *Runtime) StopServices(ctx context.Context, envID string) error {
+	list, err := r.cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: dockerutil.EnvFilter(envID)})
+	if err != nil {
+		return aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", dockerutil.Host())
+	}
+	for _, c := range list.Items {
+		if c.Labels[dockerutil.LabelKind] != dockerutil.KindService {
+			continue
+		}
+		if err := r.owner.Check(ctx, c.Labels, "container "+dockerutil.FirstName(c.Names)); err != nil {
+			return err
+		}
+		if err := dockerutil.RemoveContainer(ctx, r.cli, c.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // removeSkipped removes every copy and its port forwarder, including
 // any left by an earlier start of the same branch.
 func (r *Runtime) removeSkipped(ctx context.Context, id string, services []provider.RunningService) error {

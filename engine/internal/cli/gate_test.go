@@ -8,14 +8,19 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/insights"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -314,6 +319,48 @@ func TestGate_AFailedTeardownDoesNotReportPass(t *testing.T) {
 	require.Equal(t, report.VerdictFail, r.Verdict())
 	require.Equal(t, aferrors.ExitInterruptedDirty, exitCodeOfSilent(t, ciExit(r)))
 	require.Contains(t, r.Markdown(), "provider unreachable")
+}
+
+// What may be somebody else's is said, and is not the change's fault. Next to something
+// that this run surely left it does not hide that.
+func TestGate_ALeftoverThatMayBeSomebodyElsesDoesNotFailTheChange(t *testing.T) {
+	t.Parallel()
+	e := &Env{Redactor: redact.New()}
+	maybe := provider.PendingResource{Kind: "database", ID: "af-1", Reason: "af may have made the database demo-1", Unproven: true}
+	sure := provider.PendingResource{Kind: "volume", ID: "v", Reason: "no answer"}
+	for _, c := range []struct {
+		left  []provider.PendingResource
+		twin  []env.Leftover
+		fails bool
+	}{
+		{[]provider.PendingResource{maybe}, nil, false},
+		{nil, []env.Leftover{{Line: "database demo-1", Unproven: true}}, false},
+		{[]provider.PendingResource{maybe, sure}, nil, true},
+		{[]provider.PendingResource{maybe}, []env.Leftover{{Line: "volume v"}}, true},
+	} {
+		td := &env.Teardown{Pending: c.left}
+		for _, workflow := range []string{report.VerdictPass, report.VerdictBlocked} {
+			r := report.Run{Cleanup: cleanupOf(cleanerFor(e), td, nil), Workflows: []report.Workflow{{Name: "checkout", Verdict: workflow}}}
+			addLeftover(e, &r, c.twin)
+			want := workflow
+			f := cleanupFinding(r.Cleanup, defaultGate())
+			require.Equal(t, c.fails, f != nil)
+			if f != nil {
+				r.Findings, want = []report.Finding{*f}, report.VerdictFail
+			}
+			require.Equal(t, want, r.Verdict())
+			require.Contains(t, r.Markdown(), "demo-1")
+			require.Equal(t, !c.fails, strings.Contains(r.Markdown(), "This does not count against the change."))
+		}
+		if c.twin == nil {
+			said := teardownOutput(t, td, nil)
+			require.Contains(t, said, "demo-1")
+			require.Equal(t, !c.fails, strings.Contains(said, "This does not count against the change."))
+		}
+	}
+	// A failed teardown is one, whatever else was left.
+	broken := cleanupOf(cleanerFor(e), &env.Teardown{Pending: []provider.PendingResource{maybe}}, errors.New("no answer"))
+	require.Equal(t, report.LevelFail, cleanupFinding(broken, defaultGate()).Level)
 }
 
 func TestGate_ACleanTeardownIsNotAFinding(t *testing.T) {

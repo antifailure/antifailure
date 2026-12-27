@@ -101,7 +101,8 @@ project, or two projects with the same name, get the same name on the same branc
 Each container, network and volume, each namespace on Kubernetes, and each branch in a
 ClickHouse or MySQL datastore carries a label for the checkout that made it. `af up` and
 `af down` stop with `AF-RUN-057` when the environment belongs to another folder, and
-leave it as it is. Another worktree of one repository counts as another checkout. On
+leave it as it is. A database on [your own Postgres server](/docs/providers/pgurl)
+carries the same mark. Another worktree of one repository counts as another checkout. On
 GitHub Actions and GitLab CI the repository is the owner, so a later job can remove what
 an earlier one started. On another CI system whose agents change, use
 `af down --take-over`.
@@ -109,7 +110,21 @@ an earlier one started. On another CI system whose agents change, use
 When Docker or the cluster does not answer, `af` cannot see whose environment it is.
 `af up` then stops, and `af down` leaves the environment and the local ClickHouse and
 MySQL databases, names what is left, and exits 10. A branch at a datastore provider that
-you registered is only removed when this checkout's own log names it.
+you registered is only removed when this checkout's own log says that it made it.
+
+Neon, Xata, Database Lab and a database provider that you registered do not keep a mark
+of the checkout. There `af down` deletes a database only when this checkout's own log
+says that it was made here. If it was only found, for example because a colleague works
+on the same git branch, `af down` leaves it and names it. `--take-over` does not change
+that. When nobody uses it any more, delete it where your databases are hosted.
+
+Sometimes `af` cannot tell whether it made the database, for example because it was stopped
+at that moment. Then `af down` leaves the database too, names it, and exits 10 until it is
+gone. `af ci` shows it in its report and does not fail the change for it.
+
+`af up --fresh` follows the same rules, and it also stops while another command or
+somebody else is using the database. When it stops for one of these reasons, the old
+database is still there.
 
 When no folder can be found for an environment, the code is `AF-RUN-058`. That is the
 case for one that an older `af` started, or whose folder was moved or deleted. If it is

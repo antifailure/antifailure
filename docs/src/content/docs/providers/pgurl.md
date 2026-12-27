@@ -113,7 +113,9 @@ provider the report does not have them.
 
 ### Upgrading
 
-Stop older environments with `af down`. Rotate the server password, run
+Stop older environments with `af down --take-over`. A plain `af down` leaves a database
+that has no mark of the checkout that made it, and names it. The same goes for one that
+another checkout made. Rotate the server password, run
 `af golden refresh` and then run `af up`. Older copies cannot issue a
 private login. An old golden can still be removed. It cannot supply new
 copies until you refresh.

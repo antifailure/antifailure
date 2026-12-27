@@ -550,3 +550,17 @@ func TestGoldenGCAll_DoesNotClaimTheProjectIsEmptyWhenAGoldenWasRefused(t *testi
 	require.Contains(t, text, "Removed 2 database copies. 1 could not be removed.")
 	require.NotContains(t, text, "This project has none now")
 }
+
+func TestGoldenGCAll_NamesTheDatastoreItCouldNotLookAt(t *testing.T) {
+	var buf bytes.Buffer
+	e := goldenGCEnv(&buf)
+	err := runGoldenGC(context.Background(), e, goldenSweep{
+		decisions: golden.SweepAll([]golden.Version{{ID: "gv_new", Verified: true}}),
+		source:    "--all", all: true,
+		unseen: &env.UnseenStores{Names: []string{"visits"}, Reasons: []string{"visits: no answer"}},
+	}, func(context.Context, string) error { return nil }, true)
+	require.Error(t, err)
+	require.Contains(t, buf.String(), "Removed 1 database copies. Not looked at: visits.")
+	require.NotContains(t, buf.String(), "could not be removed")
+	require.NotContains(t, buf.String(), "has none now")
+}

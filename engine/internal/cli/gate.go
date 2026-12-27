@@ -318,7 +318,9 @@ func cleanupFinding(c *report.Cleanup, p report.Policy) *report.Finding {
 	if c == nil || p.Cleanup == report.LevelIgnore {
 		return nil
 	}
-	if c.Error == "" && len(c.Pending) == 0 {
+	if c.Error == "" && len(c.Pending) == 0 || c.OnlyUnproven() {
+		// What may be somebody else's is in the report's own cleanup section. Even a
+		// warning here would hide the verdict of a run that was blocked.
 		return nil
 	}
 	title := fmt.Sprintf("Cleanup left %s behind.", plural(len(c.Pending), "resource", "resources"))

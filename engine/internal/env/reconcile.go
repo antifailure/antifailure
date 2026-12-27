@@ -99,6 +99,16 @@ func (o *Orchestrator) reconcile(ctx context.Context, s *session, envID string, 
 	// they can act on and "the network shop-main-a1b2 is still recorded"
 	// tells them where to look.
 	for _, e := range result.Errors {
+		var not notProvenError
+		if errors.As(e, &not) {
+			// The app copy's own database was named by destroyDatabase just now.
+			if !slices.ContainsFunc(td.Pending, func(p provider.PendingResource) bool { return p.Reason == not.Error() }) {
+				td.Pending = append(td.Pending, provider.PendingResource{
+					Kind: "database", ID: envID, Reason: not.Error(), Unproven: true,
+				})
+			}
+			continue
+		}
 		td.Pending = append(td.Pending, provider.PendingResource{
 			Kind: "journal", ID: envID, Reason: e.Error(),
 		})
@@ -192,14 +202,23 @@ func (o *Orchestrator) databaseDeleters(reg *journal.Registry, s *session) *jour
 		return reg
 	}
 	destroy := journal.DeleterFunc(func(ctx context.Context, rec journal.Record) error {
-		return o.guardedDestroy(ctx, s, rec.Env, rec.ExternalID, func(c context.Context) error {
-			err := s.dbProv.Destroy(c, provider.Branch{EnvID: rec.Env, ProviderRef: rec.ExternalID, CreatedAt: rec.CreatedAt})
-			if o.leftAlone(err) {
-				return nil
-			}
-			return err
+		envID := rec.Env
+		if rec.Kind == journal.KindDatabaseCopy {
+			envID = rec.IdemKey
+		}
+		err := o.guardedDestroy(ctx, s, envID, rec.ExternalID, func(c context.Context) error {
+			return s.dbProv.Destroy(c, provider.Branch{EnvID: envID, ProviderRef: rec.ExternalID, CreatedAt: rec.CreatedAt})
 		})
+		var left *provider.LeftAloneError
+		switch {
+		case !errors.As(err, &left):
+			return err
+		case rec.Found():
+			return nil // it was never this checkout's, and destroyDatabase named it just now
+		}
+		return mayBeOurs(left.Names) // the record stays open until the database is gone
 	})
+	reg.Register(s.dbProv.Name(), journal.KindDatabaseCopy, destroy)
 	reg.Register(s.dbProv.Name(), journal.KindDatabaseBranch, destroy)
 	reg.Register(s.dbProv.Name(), journal.Kind("database"), destroy)
 	// Records written before the provider name was recorded correctly all say

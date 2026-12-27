@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -161,6 +162,45 @@ func TestTeardown_ResourcesLeftBehindAreAFailureAndAreNamed(t *testing.T) {
 	}
 	require.NotNil(t, pending)
 	require.True(t, pending.Breached)
+}
+
+// Nobody can say whether this checkout made it, so it stays, whoever calls again.
+func TestTeardown_WhatMayBeSomebodyElsesIsNamedAndIsNoFailure(t *testing.T) {
+	t.Parallel()
+	maybe := provider.PendingResource{Kind: "database", ID: "af-demo", Reason: "delete demo-1 where it is hosted", Unproven: true}
+	sure := provider.PendingResource{Kind: "volume", ID: "v", Reason: "no answer"}
+	for _, c := range []struct {
+		pending []provider.PendingResource
+		native  string
+	}{
+		{[]provider.PendingResource{maybe}, report.VerdictPass},
+		{[]provider.PendingResource{maybe, sure}, report.VerdictFail},
+	} {
+		h := newToolHarness(t)
+		down := func(context.Context) (*env.Teardown, error) {
+			return &env.Teardown{Removed: 4, Pending: c.pending}, nil
+		}
+		native, body, fault := runTeardown(
+			context.Background(), h.project, h.engine, down, h.newRun(t, "teardown_environment"))
+		require.Nil(t, fault)
+		require.Equal(t, c.native, native)
+		fails := native == report.VerdictFail
+		require.Equal(t, fails, body.Findings.Total == 1)
+
+		var doc teardownDoc
+		require.NoError(t, remarshal(body.Detail, &doc))
+		require.Equal(t, len(c.pending), doc.PendingTotal)
+		require.Contains(t, doc.Pending[0].Reason, "demo-1")
+		require.Contains(t, body.Summary, "1 resource was not deleted")
+		require.Contains(t, body.Summary, "Calling this again does not delete it")
+		require.Equal(t, fails, strings.Contains(body.Summary, "1 resource is still listed"))
+		require.Equal(t, fails, strings.Contains(body.Summary, "finishes the job"))
+		require.NotContains(t, body.Summary, "policy.cleanup")
+		require.NotContains(t, body.Evidence[0].Note, "finishes the job")
+		require.True(t, slices.ContainsFunc(body.Metrics, func(m Metric) bool {
+			return m.Name == "resources_still_pending" && m.Value == float64(len(c.pending)) && m.Breached == fails
+		}))
+	}
 }
 
 func TestTeardown_ACleanRemovalPasses(t *testing.T) {

@@ -233,21 +233,42 @@ func (o *Orchestrator) guardedBranch(
 ) (provider.Branch, bool, error) {
 	insp, ok := s.dbProv.(provider.BranchInspector)
 	if !ok {
-		if before != nil {
-			if err := before(ctx); err != nil {
+		gone := false
+		if mayKeep && o.wantsFresh(s) {
+			var err error
+			if gone, err = o.removeForFresh(ctx, s); err != nil {
 				return provider.Branch{}, false, err
 			}
 		}
-		if fresh, ok := s.dbProv.(interface {
-			BranchForCheck(context.Context, string, string) (provider.Branch, error)
-		}); ok && !mayKeep {
-			b, err := fresh.BranchForCheck(ctx, version, branchEnvID)
-			return b, false, err
+		earlier, err := o.mayHaveMadeBranch(ctx, s, branchEnvID)
+		if err != nil {
+			return provider.Branch{}, false, oldOneIsGone(gone, &provider.NotAskedError{Err: err})
 		}
+		if before != nil {
+			if err := before(ctx); err != nil {
+				return provider.Branch{}, false, oldOneIsGone(gone, err)
+			}
+		}
+		asked := o.opts.Clock.Now()
 		b, err := s.dbProv.Branch(ctx, version, branchEnvID)
-		return b, false, err
+		_, registered := o.extensions().DatabaseProviderNamed(s.dbProv.Name())
+		found := err == nil && wasFound(b, registered, asked)
+		if found && mayKeep && o.wantsFresh(s) {
+			if err := o.foundInstead(ctx, s); err != nil {
+				return provider.Branch{}, false, oldOneIsGone(gone, &provider.NotAskedError{Err: err})
+			}
+		}
+		if noted := o.noteMade(ctx, s, branchEnvID, b, found && !earlier); err == nil {
+			err = noted
+		}
+		return b, false, oldOneIsGone(gone, err)
 	}
 
+	if mayKeep && o.wantsFresh(s) {
+		if err := o.mayReplace(ctx, s); err != nil {
+			return provider.Branch{}, false, err
+		}
+	}
 	self, checkout, lockPath, regPath, now, unknown, err := o.branchIdentity()
 	if err != nil {
 		return provider.Branch{}, false, err
@@ -332,6 +353,11 @@ func (o *Orchestrator) guardedBranch(
 			return provider.Branch{}, false, err
 		}
 	}
+	if mayKeep && o.wantsFresh(s) {
+		if err := o.stopForFresh(ctx, s); err != nil {
+			return provider.Branch{}, false, err
+		}
+	}
 	// The provider resets the branch only while it still belongs to the owner the
 	// decision was made against: "" for an unowned legacy branch, which is what
 	// ex.Owner.OwnerHash holds for one. A branch that changed owner after the
@@ -385,12 +411,19 @@ func (o *Orchestrator) guardedDestroy(
 	insp, ok := s.dbProv.(provider.BranchInspector)
 	if !ok {
 		// This provider cannot say whose branch it is. One that checks the owner
-		// on each removal needs no more, and for another the log has to name it.
-		if _, checks := s.dbProv.(ownerChecker); s.unsure != nil && !checks {
+		// on each removal needs no more, and for another the log has to say it.
+		_, checks := s.dbProv.(ownerChecker)
+		_, asks := s.dbProv.(branchOwner)
+		if s.unsure != nil && !checks && !asks {
 			if mine, err := inOwnLog(ctx, s, branchEnvID, func(rec journal.Record) bool {
 				return rec.Kind == journal.KindDatabaseBranch || rec.Kind == journal.Kind("database")
 			}); err != nil || !mine {
 				return errors.New(unsureReason(s.unsure, removalCommand))
+			}
+		}
+		if !checks && !asks {
+			if err := o.madeHere(ctx, s, branchEnvID, ref); err != nil {
+				return err
 			}
 		}
 		return destroy(ctx)
@@ -499,14 +532,48 @@ func (o *Orchestrator) environmentIsUp(ctx context.Context, s *session) bool {
 // can still hold an earlier golden. Replace it once under the owner guard
 // and verify the replacement before any caller touches its data.
 func (o *Orchestrator) scratchBranch(ctx context.Context, s *session, version, id string, before func(context.Context) error) (provider.Branch, error) {
+	var rec journal.Record
+	temporary := before == nil
+	if _, inspects := s.dbProv.(provider.BranchInspector); !inspects {
+		if before == nil {
+			id = temporaryID(s, id)
+		} else if there, err := o.ownDatabase(ctx, s, id); asRefusal(err) != nil {
+			// Somebody else's, and it stays. This one gets the record of a temporary copy,
+			// because the caller's own is for the name that is taken.
+			id, temporary = temporaryID(s, id), true
+		} else if err != nil {
+			return provider.Branch{}, err
+		} else if there {
+			// This one keeps its name, because af down looks for it by that.
+			if err := o.destroyDatabase(ctx, s, id); err != nil {
+				return provider.Branch{}, err
+			}
+			o.closeBranchRecords(ctx, s, id)
+		}
+	}
+	if temporary && s.journal != nil {
+		// So that af down finds it when this process is killed.
+		before = func(c context.Context) (err error) {
+			rec, err = s.journal.Intent(c, o.envID, s.dbProv.Name(), journal.KindDatabaseCopy, id,
+				map[string]string{journal.MadeBy: o.Owner().Hash})
+			return err
+		}
+	}
 	for attempt := 0; attempt < 2; attempt++ {
 		b, _, err := o.guardedBranch(ctx, s, version, id, false, before)
+		if rec.ID != 0 && b.ProviderRef != "" {
+			if noted := s.journal.Commit(context.WithoutCancel(ctx), rec.ID, b.ProviderRef); err == nil {
+				err = noted
+			}
+		} else if rec.ID != 0 && err != nil && refusedBeforeMaking(err) {
+			_ = s.journal.Compensated(context.WithoutCancel(ctx), rec.ID)
+		}
 		if err != nil {
 			// A reference beside an error is a copy that is unfinished.
 			if b.ProviderRef != "" {
 				c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 				defer cancel()
-				if derr := o.guardedDestroy(c, s, id, b.ProviderRef, func(c context.Context) error { return s.dbProv.Destroy(c, b) }); derr != nil {
+				if derr := o.dropCopy(c, s, b); derr != nil {
 					// It is still there, so the caller can record what to remove.
 					return b, errors.Join(err, derr)
 				}
@@ -519,7 +586,7 @@ func (o *Orchestrator) scratchBranch(ctx context.Context, s *session, version, i
 		if attempt != 0 || b.EnvID != id || b.ProviderRef == "" {
 			break
 		}
-		if err := o.guardedDestroy(ctx, s, id, b.ProviderRef, func(c context.Context) error { return s.dbProv.Destroy(c, b) }); err != nil {
+		if err := o.dropCopy(ctx, s, b); err != nil {
 			return provider.Branch{}, err
 		}
 	}
