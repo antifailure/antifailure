@@ -14,6 +14,7 @@ type config struct {
 	workspace string
 	varFiles  []string
 	maxBytes  int64
+	detail    *detail
 }
 
 // defaultMaxBytes is the largest file this reader will read into memory.

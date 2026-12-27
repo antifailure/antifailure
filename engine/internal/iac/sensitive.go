@@ -157,12 +157,11 @@ func scrub(resourceType, name string, v Value[string]) Value[string] {
 		return Refused[string](droppedByName, v.At())
 	}
 	if attrs, ok := secretBearing[resourceType]; ok {
-		leaf := name
-		if i := strings.LastIndex(leaf, "."); i >= 0 {
-			leaf = leaf[i+1:]
-		}
-		if attrs[leaf] {
-			return Refused[string](droppedByType, v.At())
+		// Every part of the path, because the secret can sit in a map under it.
+		for _, part := range strings.Split(name, ".") {
+			if attrs[part] {
+				return Refused[string](droppedByType, v.At())
+			}
 		}
 	}
 	got, ok := v.Get()

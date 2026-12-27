@@ -335,6 +335,49 @@ func TestLive_ALockingMigrationFailsAfTestAndAfCI(t *testing.T) {
 	require.Empty(t, s.containers(), "af ci removed the copy")
 }
 
+// A pull request that deletes a database in the setup files, beside an app that works.
+func TestLive_ASetupChangeThatDeletesADatabaseFailsAfCI(t *testing.T) {
+	const setup = "resource \"aws_db_instance\" \"orders\" {\n  engine              = \"postgres\"\n  deletion_protection = true\n}\n"
+	s := newShop(t)
+	s.git("checkout", "-q", "main")
+	s.write("infra/main.tf", setup)
+	s.commit("the setup")
+	s.git("checkout", "-q", "feature")
+	s.git("merge", "-q", "main")
+	ci := func() (int, []liveFinding, string) {
+		file := filepath.Join(t.TempDir(), "report.json")
+		code, out, errs := s.af(context.Background(), "ci", "--runner", s.runner, "--report-json", file)
+		raw, err := os.ReadFile(file)
+		require.NoError(t, err, out+errs)
+		var rep struct{ Findings []liveFinding }
+		require.NoError(t, json.Unmarshal(raw, &rep))
+		var mine []liveFinding
+		for _, f := range rep.Findings {
+			if strings.HasPrefix(f.Rule, "security.cloud_setup.") {
+				mine = append(mine, f)
+			}
+		}
+		return code, mine, out + errs
+	}
+
+	s.write("infra/main.tf", "# Renamed.\n"+strings.Replace(setup, "\"orders\"", "\"shop\"", 1)+
+		"\nmoved {\n  from = aws_db_instance.orders\n  to   = aws_db_instance.shop\n}\n")
+	s.commit("another name")
+	code, found, out := ci()
+	require.Zero(t, code, out)
+	require.Empty(t, found)
+
+	s.write("infra/main.tf", strings.Replace(setup, "\"orders\"", "\"shop\"", 1))
+	s.commit("without the block")
+	code, found, out = ci()
+	require.NotZero(t, code)
+	require.Len(t, found, 1, out)
+	require.Equal(t, "security.cloud_setup.data_loss", found[0].Rule)
+	require.Equal(t, "fail", found[0].Level)
+	require.Contains(t, found[0].Detail, "aws_db_instance.orders is now called aws_db_instance.shop")
+	t.Log(out)
+}
+
 func TestLive_AChangeToProseStartsNothing(t *testing.T) {
 	s := newShop(t)
 	s.write("README.md", "# The shop\n")

@@ -373,6 +373,16 @@ func TestReadSecurityFindings_FindingsAreFilteredAndInOurOwnWords(t *testing.T) 
 	require.Equal(t, "FAIL", warns["verdict"])
 }
 
+func TestReadSecurityFindings_CloudSetupIsAFamilyThatDidNotLook(t *testing.T) {
+	b := newSecurityBench(t)
+	b.security(b.git("rev-parse", "HEAD"), nil)
+	tool := newReadSecurityFindingsTool(&Project{ID: "repo", Root: b.root}, b.store)
+	require.Nil(t, validate(tool.Input, map[string]any{"project_id": "repo", "family": "cloud_setup"}, ""))
+	doc := b.ask("family", "cloud_setup")
+	require.Equal(t, "NOT CHECKED", doc["verdict"])
+	require.Contains(t, doc["summary"], "The cloud_setup checks did not look in this run.")
+}
+
 func TestReadSecurityFindings_FindingsThatWereTurnedOffAreSaid(t *testing.T) {
 	b := newSecurityBench(t)
 	commit := b.git("rev-parse", "HEAD")

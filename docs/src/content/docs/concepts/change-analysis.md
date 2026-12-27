@@ -338,7 +338,8 @@ coverage it does not have is worse than no report:
 - A binary file has no added lines to read.
 - Nothing in a run applies your infrastructure as code. The environment stands
   in for the runtime a Terraform change describes, so the checks it selects
-  exercise the application in that stand in and not the change itself.
+  exercise the application in that stand in and not the change itself. The files
+  are read and compared instead: see [Cloud setup changes](/docs/concepts/cloud-setup).
 - The workflow agents drive a browser, so a change to a `worker` or a `cron`
   service is exercised only where the application's own interface reaches it,
   and a diff cannot say whether it does.

@@ -58,6 +58,7 @@ func readTerraform(cfg *config, files []*candidate, out *Reading) {
 		sensitive: map[string]bool{},
 		locals:    map[string]hclAttr{},
 		resolving: map[string]bool{},
+		detail:    cfg.detail,
 	}
 	if cfg.workspace != "" {
 		ctx.workspace = Resolved(cfg.workspace, Position{})
@@ -106,6 +107,9 @@ func readTerraform(cfg *config, files []*candidate, out *Reading) {
 			}
 		}
 	}
+	if cfg.detail != nil {
+		cfg.detail.passInputs(ctx)
+	}
 	// A tfvars file the caller named wins over a default, which is Terraform's
 	// own precedence. A tfvars file the caller did NOT name is ignored, and
 	// its own Source records that, because a file the caller did not ask for
@@ -115,7 +119,7 @@ func readTerraform(cfg *config, files []*candidate, out *Reading) {
 		if !strings.HasSuffix(p.c.rel, ".tfvars") {
 			continue
 		}
-		if !varFiles[p.c.rel] {
+		if !varFiles[p.c.rel] && !cfg.detail.loads(p.c.rel) {
 			out.Sources = append(out.Sources, Source{
 				Path: p.c.rel, Dialect: p.c.dialect, Read: false,
 				Why: "this variable file was not named for this read, and a variable file that " +
@@ -139,8 +143,12 @@ func readTerraform(cfg *config, files []*candidate, out *Reading) {
 		if strings.HasSuffix(p.c.rel, ".tfvars") {
 			continue
 		}
-		read := false
+		read := cfg.detail != nil // a file with nothing in it was read too
 		for _, blk := range p.body.blocks {
+			if cfg.detail != nil {
+				detailBlock(cfg, ctx, p.c.rel, blk, out)
+				continue
+			}
 			switch blk.typ {
 			case "resource":
 				if len(blk.labels) != 2 {

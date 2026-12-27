@@ -86,6 +86,11 @@ type Reading struct {
 	// reason. A refusal is stronger than an unread source: it is not "I could
 	// not", it is "I will not".
 	Refused []Refusal `json:"refused,omitempty"`
+	// Moves are the resources that keep what they hold under another address, or
+	// under none. Only a read with WithDetail has them.
+	Moves []Move `json:"moves,omitempty"`
+	// Work is about how much a read with WithDetail had to work out.
+	Work int `json:"-"`
 }
 
 // Dialect is a language the reader recognises, whether or not it reads it.
@@ -336,6 +341,13 @@ type Attr struct {
 	Name  string        `json:"name"`
 	Value Value[string] `json:"value,omitempty"`
 	At    Position      `json:"at"`
+	// Plain says that a value which was withheld is written in the files as it is,
+	// where anybody who can read the repository can read it. WithDetail sets it.
+	Plain bool `json:"plain,omitempty"`
+	// written tells two values apart that are not carried. See Written.
+	written string
+	// asked is whether a variable had a part in it. See FromVariable.
+	asked bool
 }
 
 // Direction is which way a network rule points.
