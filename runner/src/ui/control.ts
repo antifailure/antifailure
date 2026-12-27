@@ -41,7 +41,7 @@ interface Helper {
  *  and its words. harms is whether anything on it or just around it, also what cannot be
  *  seen, says that it destroys or ends something, or whether it stands in a form. menu is
  *  whether anything written on it for the people who made it says that it opens one. */
-export interface Drawn { readonly picture: string; readonly kind: string; readonly harms: boolean; readonly menu: boolean }
+export interface Drawn { readonly picture: string; readonly kind: string; readonly harms: boolean; readonly menu: boolean; /** name is the first name it has, or nothing. */ readonly name: string }
 /** Judged is a control as it was when somebody decided whether to press it. */
 export interface Judged { readonly mark: string; readonly names: readonly string[]; readonly harms: boolean; /** opens is true when it says that all it does is open something. */ readonly opens: boolean; readonly drawn: Drawn }
 type WithHelper = typeof globalThis & { __af?: Helper };
@@ -123,7 +123,7 @@ function helper(harm: readonly { readonly source: string; readonly flags: string
     // A press reaches what the button stands in as well.
     for (let up = e.parentElement; up; up = up.parentElement) written.push(up.getAttribute('onclick') ?? '', up.getAttribute('href') ?? '');
     const inForm = !!(e as HTMLButtonElement).form || !!e.closest('form');
-    return { picture, kind: [e.tagName, e.getAttribute('class'), picture, e.textContent?.trim(), ...of(['aria-label', 'aria-labelledby', 'title', 'alt'])].join(' '), harms: inForm || written.some(ends),
+    return { name: names(e)[0] ?? '', picture, kind: [e.tagName, e.getAttribute('class'), picture, e.textContent?.trim(), ...of(['aria-label', 'aria-labelledby', 'title', 'alt'])].join(' '), harms: inForm || written.some(ends),
       menu: e.matches('summary, [aria-expanded], [aria-haspopup], [aria-controls]') || own.some((s) => /\b(?:menu|nav|burger|hamburger|drawer|sidebar)\b/i.test(inWords(s))) };
   };
   const held = new Map<string, { readonly e: Element; readonly names: string; readonly picture: string }>();

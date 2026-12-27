@@ -1,8 +1,8 @@
-import { after, before, describe, test } from 'node:test';
+import { after, afterEach, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, type Browser } from 'playwright';
 import { answerWithin, limitCalls } from '../src/ui/limit.ts';
-import { onPhones } from '../src/ui/use.ts';
+import { onPhones, setLooking } from '../src/ui/use.ts';
 import { Watch } from '../src/ui/watch.ts';
 
 let browser: Browser;
@@ -66,7 +66,29 @@ describe('what a laptop has and a phone does not', { concurrency: 3 }, () => {
   test('buttons that do not say that they open anything share one wait', LIMIT, async () => {
     const r = await phones(page(plain(Array.from({ length: 12 }, (_, i) => `Add ${String.fromCharCode(97 + i)}`)))); assert.deepEqual(r.found, ['gone_on_phone 3']); assert.deepEqual(Object.values(counts.get(r)!), Array(12).fill(1));
     // Five seconds are looked at every 250 ms. A dozen of them would be 240.
-    assert.ok(waits.get(r)! <= 20, `${waits.get(r)} waits`); assert.match(details.get(r)!, /, even with everything opened: /);
+    assert.ok(waits.get(r)! <= 20, `${waits.get(r)} waits`); assert.doesNotMatch(details.get(r)!, /everything opened/);
+    // Nothing was pressed after the last one, so it was waited for alone.
+    assert.match(details.get(r)!, / "Add a", "Add b", .*"Add j" and "Add k" did nothing at first, and other buttons were pressed after that\. What is missing may be behind one of them, if it opens slowly and closes when another button is pressed\.$/);
+    const one = await phones(page(plain(['Add a']))); assert.deepEqual(one.found, ['gone_on_phone 3']); assert.match(details.get(one)!, /, even with everything opened: /);
+  });
+  // It gives up what is still to come when it is told to close.
+  const slowly = (ms: number, closes: string, links = LINKS) => page(`<div class="m"><button type="button" id="b">Browse</button>${plain(['Add a'])}</div>${held(links)}`, `let on=false;const end=()=>{on=false;d.hidden=true};b.onclick=()=>{on=!on;if(!on)return end();setTimeout(()=>{if(on)d.hidden=false},${ms})};${closes}`);
+  test('a menu that is still to come is not closed again before it is there', LIMIT, async () => {
+    const all = await Promise.all([500, 1_500].map((ms) => phones(slowly(ms, "addEventListener('keydown',(e)=>{if(e.key==='Escape')end()})"))));
+    for (const r of all) assert.deepEqual([r.found, r.missing], [[], []]);
+  });
+  test('a menu that the next press closes is named beside the finding', LIMIT, async () => {
+    const r = await phones(slowly(2_500, "addEventListener('click',(e)=>{if(e.target!==b)end()})")); assert.deepEqual([r.found, r.missing], [['gone_on_phone 3'], []]);
+    assert.doesNotMatch(details.get(r)!, /everything opened/); assert.match(details.get(r)!, / "Browse" did nothing at first, and other buttons were pressed after that\. What is missing may be behind it, if it opens slowly/);
+  });
+  test('a button that a late menu lies on is named, or not needed', LIMIT, async () => {
+    // It comes between the look at the next button and the press on it.
+    const covers = (links: string) => page(`<div class="m"><button type="button" id="b">Browse</button><button type="button" id="next">Add a</button>${plain(['Add b'])}</div><div id="d" hidden style="position:fixed;inset:0;background:#fff">${links}</div>`,
+      "let on=false;b.onclick=()=>{on=true};new MutationObserver(()=>{if(on)d.hidden=false;on=false}).observe(next,{attributeFilter:['data-af-held']});addEventListener('keydown',(e)=>{if(e.key==='Escape')d.hidden=true})");
+    const [some, every] = await Promise.all([covers('<a href="/boards">Boards</a>'), covers(LINKS)].map((x) => phones(x)));
+    said(some!, /: "Add a" could not be pressed on the phone\.$/); assert.deepEqual([every!.found, every!.missing], [[], []]);
+    // The menu is closed after that, and the one after it is pressed.
+    assert.deepEqual([some!.pressed, every!.pressed], [['b'], ['b']]);
   });
   test('a menu that comes late behind one of several such buttons is found', LIMIT, async () => {
     const all = await Promise.all([LATE + plain(['Add a', 'Add b', 'Add c']), plain(['Add a', 'Add b']) + LATE + plain(['Add c']), plain(['Add a', 'Add b', 'Add c']) + LATE].map((b) => phones(page(`<div class="m">${b}</div>${held(LINKS)}`))));
@@ -183,5 +205,46 @@ describe('what a laptop has and a phone does not', { concurrency: 3 }, () => {
   });
   test('what destroys something is not pressed, and does not stop the comparison', LIMIT, async () => {
     const { looks: _, ...r } = await phones(page('<button onclick="document.body.innerHTML=\'\'">Delete account</button>')); assert.deepEqual(r, THREE);
+  });
+});
+
+// setLooking counts for everything that runs, so these run one after another.
+describe('when the time for looking behind the buttons is up', () => {
+  afterEach(() => setLooking());
+  const ROWS = Array.from({ length: 11 }, (_, i) => `Row ${String.fromCharCode(97 + i)}`);
+  const rows = (names = ROWS, last = '') => names.map((n, i) => `<button type="button" aria-haspopup="menu" onclick="fetch('/did/${n.slice(-1)}');${i === names.length - 1 ? last : ''}">${n}</button>`).join('');
+  const lacking = (body: string, script = '') => `<style>@media(max-width:600px){.n{display:none}}</style><h1>Shop</h1><a class="n" href="/help">Help</a>${body}<p id="t">0</p><script>${script}</script>`;
+  const UP = /the [\d.]+ seconds for looking behind its buttons were up\. Not found by then: "\/help"\. Not opened, or not waited for to the end: (.*)\.$/;
+  const named = (r: Awaited<ReturnType<typeof phones>>) => { said(r, UP); return UP.exec(r.missing[0]!)![1]!; };
+  test('a link is not missing when a dozen that say that they open were not all looked behind', LIMIT, async () => {
+    setLooking(2_500, 300); const r = await phones(lacking(`<button type="button">Add</button>${rows()}`)); const names = named(r);
+    // Add was passed over in the first look, and of the others those at the end were not reached.
+    const reached = r.pressed.length; assert.ok(reached < ROWS.length, `${reached} were pressed`);
+    assert.match(names, /^"Add", ("Row [a-j]", )*("Row j" )?and "Row k"$/); for (const row of ROWS.slice(reached)) assert.ok(names.includes(`"${row}"`), `${row} in ${names}`);
+    assert.equal(r.looks, 1);
+  });
+  test('what is under way when the time is up is given up at once', LIMIT, async () => {
+    setLooking(6_000, 90_000); const t = Date.now(); const r = await phones(lacking(rows(['Row a', 'Row b']))); assert.equal(named(r), '"Row a" and "Row b"');
+    assert.ok(Date.now() - t < 60_000, `${Date.now() - t} ms`);
+  });
+  test('those that share one wait are named when it was not over', LIMIT, async () => {
+    setLooking(8_000, 90_000); const r = await phones(lacking('<button type="button">Add a</button><button type="button">Add b</button>')); assert.equal(named(r), '"Add a" and "Add b"'); assert.equal(r.looks, 2);
+  });
+  test('both looks have one time together', LIMIT, async () => {
+    // A page that never stands still is waited for seven seconds at each press.
+    setLooking(11_000, 100); assert.equal(named(await phones(lacking(rows(['Row a']), 'setInterval(()=>{t.textContent=Number(t.textContent)+1},40)'))), '"Row a"');
+  });
+  test('twenty buttons are named, and how many more there are', LIMIT, async () => {
+    setLooking(1); assert.match(named(await phones(lacking(rows(Array.from({ length: 30 }, (_, i) => `Row ${i + 1}`)) + '<button type="button">Delete account</button>'))), /^"Row 1", "Row 2", .*"Row 20" and 10 more$/);
+    assert.equal(named(await phones(lacking('<button type="button" aria-haspopup="menu"><svg width="20" height="20"><path d="M3"/></svg></button>'))), 'a button without a name');
+  });
+  test('a page that was looked at to the end keeps its finding', LIMIT, async () => {
+    setLooking(200_000, 100); const { looks, ...r } = await phones(lacking(rows())); assert.deepEqual([r.found, r.missing, r.pressed.length, looks], [['gone_on_phone 1'], [], ROWS.length, 2]);
+  });
+  test('nothing is said when the link is found in time', LIMIT, async () => {
+    const help = "d.innerHTML='<a href=/help>Help</a>'"; const d = '<div id="d"></div>';
+    setLooking(200_000, 100); const last = await phones(lacking(rows(ROWS, help) + d)); assert.deepEqual([last.found, last.missing, last.pressed.length], [[], [], ROWS.length]);
+    // Found behind the first, and the time is up long before the last.
+    setLooking(5_000, 100); const early = await phones(lacking(rows(['Row z'], help) + rows() + d)); assert.deepEqual([early.found, early.missing], [[], []]); assert.ok(early.pressed.length < 12, `${early.pressed.length} were pressed`);
   });
 });
