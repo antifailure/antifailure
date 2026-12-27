@@ -57,6 +57,8 @@ export interface UIJob {
   readonly browserArgs?: readonly string[];
   /** finishMs is FINISH, for a test that cannot wait that long. */
   readonly finishMs?: number;
+  /** leastWalksMs is the five minutes of walksFor, for the same reason. */
+  readonly leastWalksMs?: number;
 }
 
 export interface Found { readonly o: UIObservation; readonly viewport?: string; readonly condition?: Condition; readonly path: readonly string[]; readonly users?: UserRate; readonly devices?: string }
@@ -72,6 +74,10 @@ export const checksEnd = (now: number, end: number): number => end - Math.min((e
 /** checksCut is when a check that is still running is given up. The slowest take
  *  about forty seconds. */
 export const checksCut = (stop: number, end: number): number => Math.max(stop + 15_000, Math.min(stop + 45_000, end - 15_000));
+
+/** walksFor is how long the longer walks may go on. There is always another one, so
+ *  without an end a fast machine takes as long as the slowest that the time was set for. */
+export const walksFor = (left: number, whole: number, least = 300_000): number => Math.max(0, Math.min(left, Math.max(least, whole / 3)));
 
 export async function inspectUI(job: UIJob): Promise<UIReport> {
   const began = Date.now();
@@ -345,7 +351,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     walks = await takeWalks({ open: laptop, map, changed: doc.changed ?? [], seed: doc.seed, atOnce,
       // What only the crowd met is still to be explained: they had been elsewhere
       // first. A walk that meets it says what led there.
-      known: new Set(found.filter((f) => !f.users).map((f) => knownKey(f.o))), inspect: (pw) => probe(pw, { touch: false }), maxMs: Math.max(0, left()), ...(doc.maxWalks === undefined ? {} : { maxWalks: doc.maxWalks }) });
+      known: new Set(found.filter((f) => !f.users).map((f) => knownKey(f.o))), inspect: (pw) => probe(pw, { touch: false }), maxMs: walksFor(left(), end - began, job.leastWalksMs), ...(doc.maxWalks === undefined ? {} : { maxWalks: doc.maxWalks }) });
     missing.push(...walks.missing);
     for (const o of walks.observations) found.push({ o, viewport: LAPTOP.name, path: [String(o.measured['walk'])] });
     ahead.delete('the longer walks');

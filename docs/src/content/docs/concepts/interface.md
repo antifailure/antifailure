@@ -64,7 +64,8 @@ and 18 count as one place. It maps up to 60 states, eight steps deep, and inspec
 something else, so it walks on from the change in every order: invite somebody,
 go back, open orders. There is no last flow, and it does not pretend there is.
 Every flow somebody could name has its turn, the ones that reach a page reading
-what your change writes come sooner, and the run stops when its time is spent.
+what your change writes come sooner. The walks end when the time is spent, or after
+five minutes or a third of `ui.duration`, whichever of the two is longer.
 The report says how likely the next flow was to show something new.
 
 **It breaks what the page depends on.** Requests are answered with errors, left

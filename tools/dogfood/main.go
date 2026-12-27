@@ -187,6 +187,15 @@ var budgets = []budget{
 			"somebody watches a spinner for."},
 }
 
+// ciTimeout is when af ci stops by itself. Its own 30 minutes are too short for the
+// time our page checks have, and a run that is cut off never compares the data
+// with the last release. It stops shortly before its budget is over, so that it
+// still says what it did not check.
+func (r *runner) ciTimeout() time.Duration {
+	b, _ := budgetFor("ci")
+	return time.Duration(float64(b.max-2*time.Minute) * r.scale)
+}
+
 func budgetFor(step string) (budget, bool) {
 	for _, b := range budgets {
 		if b.step == step {
@@ -299,7 +308,7 @@ func (r *runner) do() *Run {
 		r.step(run, "golden refresh", r.af, "golden", "refresh")
 	}
 
-	args := []string{"ci", "--no-color"}
+	args := []string{"ci", "--no-color", "--timeout", r.ciTimeout().String()}
 	if r.reportPath != "" {
 		args = append(args, "--report", r.reportPath)
 	}
