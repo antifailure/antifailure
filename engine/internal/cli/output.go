@@ -7,10 +7,12 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -273,9 +275,18 @@ func (o *Output) JSON(v any) error {
 	if o.Format != FormatJSON {
 		return nil
 	}
-	enc := json.NewEncoder(o.Out)
+	var doc bytes.Buffer
+	enc := json.NewEncoder(&doc)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(v); err != nil {
+	err := enc.Encode(v)
+	if err == nil {
+		// In the log of a CI job a build service obeys ##[error] and ##vso[...] in a
+		// value too. Written with an escape it is the same value and no command.
+		_, err = o.Out.Write(command.ReplaceAllFunc(doc.Bytes(), func(c []byte) []byte {
+			return append(slices.Clone(c[:len(c)-1]), `\u005b`...)
+		}))
+	}
+	if err != nil {
 		o.note(0, err)
 		return fmt.Errorf("cli: encode output: %w", err)
 	}

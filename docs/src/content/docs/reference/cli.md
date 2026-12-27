@@ -1093,13 +1093,17 @@ A data rule (invariants in antifailure.yaml) is a SQL query that must return no
 rows, such as "orders with no customer". It catches a flow that looks fine on
 screen and saves bad data. List them under invariants in antifailure.yaml.
 
-'af test' and 'af ci' run them after your tasks (workflows in antifailure.yaml).
-Use this command to run them on their own. Each query runs in a read-only
-transaction with its own time limit, so it cannot change data.
+'af test' and 'af ci' run them while your tasks (workflows in antifailure.yaml)
+run, and again after them. Use this command to run them on their own. Each query
+runs in a read-only transaction with its own time limit, so it cannot change
+data.
 
 If a query returns rows, the command exits 8. It prints the rows on your own
 computer, and only the rule name and the count in CI. If a query could not run,
 policy.unevaluated decides whether the command fails.
+
+A data rule with must_happen says what a run should have done. There is no run
+here, so the command only says whether such a row is there now.
 
 ```
 af invariants [flags]

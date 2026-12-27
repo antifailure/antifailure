@@ -16,6 +16,7 @@ import (
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/load"
+	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/sqlload"
 	"github.com/antifailure/antifailure/engine/internal/workload"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -681,6 +682,30 @@ func TestAnInvariantThatCouldNotRunIsUnverifiedRatherThanHeld(t *testing.T) {
 	res := execute(t, context.Background(), r, workload.Request{Kind: "browser_workflow"}, nil)
 	require.Equal(t, workload.VerdictUnverified, res.Thresholds[0].Value)
 	require.Contains(t, res.Thresholds[0].Detail, "could not be evaluated")
+	require.Equal(t, workload.VerdictUnverified, res.Verdict, "the run did not look, so it did not pass")
+}
+
+// policy.invariant_healed and policy.must_happen can fail a run. af test, af ci
+// and a workload have to agree about it.
+func TestAPolicyThatFailsForWhatTheWatchSawFailsTheWorkloadToo(t *testing.T) {
+	for _, rule := range []string{env.RuleInvariantHealed, env.RuleMustHappen} {
+		for level, want := range map[report.Level]string{
+			report.LevelFail: workload.VerdictFail, report.LevelWarn: workload.VerdictPass,
+		} {
+			r := mixRunner()
+			r.testReport = &env.TestReport{
+				Passed: 1, Results: make([]env.WorkflowResult, 1),
+				InvariantFindings: []report.Finding{{Rule: rule, Level: level, Title: "This run never did it: refunds.", Detail: "marker-from-a-row"}},
+			}
+			res := execute(t, context.Background(), r, workload.Request{Kind: "browser_workflow"}, nil)
+			require.Equal(t, want, res.Verdict, "%s at %s", rule, level)
+			require.Equal(t, level == report.LevelFail, r.testReport.AnyFailed())
+			if level == report.LevelFail {
+				require.Contains(t, res.Detail, "never did it")
+				require.NotContains(t, res.Detail, "marker-from-a-row")
+			}
+		}
+	}
 }
 
 func TestAnExplorationCountsGoalsRatherThanAnsweringWithOneBoolean(t *testing.T) {

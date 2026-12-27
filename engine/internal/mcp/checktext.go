@@ -8,6 +8,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/canaryleak"
 	"github.com/antifailure/antifailure/engine/internal/dbsecurity"
 	"github.com/antifailure/antifailure/engine/internal/egress"
+	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/gate"
 	"github.com/antifailure/antifailure/engine/internal/insights"
@@ -90,6 +91,10 @@ var ruleTexts = map[string]ruleText{
 		"Find the request or the job that caused it and handle the failure there. " + readInTerminal},
 	servicehealth.RuleNotChecked: {"Nobody could see for all of the time whether this service crashed.",
 		readInTerminal},
+	env.RuleInvariantHealed: {"A data rule was broken for a while during the workflows.",
+		"If the data may never look like this, make the change in one transaction and add always: true to the rule. If it may for a moment, give the rule a timeout. " + readInTerminal},
+	env.RuleMustHappen: {"Something that this run was meant to do did not happen, or nobody could see whether it did.",
+		"Check that a workflow still reaches it. " + readInTerminal},
 	"cleanup": {"Something was left behind when the copy was deleted.",
 		"Run 'af down' in a terminal."},
 	report.RuleRouteCoverage: {"The run opened fewer of the application's routes than policy.coverage asks for.",

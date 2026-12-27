@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/antifailure/antifailure/engine/internal/env"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/gate"
 	"github.com/antifailure/antifailure/engine/internal/report"
@@ -282,5 +283,16 @@ func TestSavedRowsKeepCount(t *testing.T) {
 		f := changeFindings(r).Items[0]
 		require.Equal(t, 2, f.Count)
 		require.Contains(t, f.Detail, "more than 2 rows")
+		// Af invariants asks now, and says that a rule holds when its break has healed.
+		require.Contains(t, f.Fix, "Run 'af test'")
 	}
+}
+
+// Of a rule that was broken only while the workflows ran, the agent hears that there
+// are rows, and where to read them.
+func TestWorkflowEvidence_NamesTheCommandThatShowsTheRowsOfAHealedBreak(t *testing.T) {
+	t.Parallel()
+	rep := &env.TestReport{Invariants: []env.InvariantResult{{Name: "paid", Held: true, Healed: &env.HealedBreak{Rows: 1}}}}
+	found := workflowEvidence(rep)
+	require.Contains(t, found[len(found)-1].Note, "1 invariant was asked of the data. Run af test to see the rows")
 }

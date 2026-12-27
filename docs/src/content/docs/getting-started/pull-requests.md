@@ -202,8 +202,10 @@ and a footer naming the branch, the commit, how long it took and which golden
 it branched from.
 
 It also carries what the data said: every
-[invariant](/docs/guides/invariants) the manifest declares is asked after the
-workflows, and a violated one puts the offending rows in the comment.
+[invariant](/docs/guides/invariants) the manifest declares is asked while the
+workflows run and again after them. For a violated one the comment gives its
+name and how many rows break it. To see the rows, check out the commit and run
+`af ci` on your own machine.
 
 And it carries what this change does to the database. The pending migrations
 are rehearsed against a throwaway branch of the golden, and the comment names
