@@ -1265,3 +1265,62 @@ func TestTheDoubleHyphenRuleExemptsCodeSpansAndStillRefusesProse(t *testing.T) {
 		})
 	}
 }
+
+// pages is what gh prints for a list that is longer than one page: one object after the
+// other, each with the count of the whole list.
+func pages(rs []reported, size int) string {
+	var out strings.Builder
+	for i := 0; i < len(rs); i += size {
+		_, rest, _ := strings.Cut(checkRunsBody(rs[i:min(i+size, len(rs))]), ",")
+		_, _ = fmt.Fprintf(&out, `{"total_count":%d,%s`, len(rs), rest)
+	}
+	return out.String()
+}
+
+// crowd is the checks nobody requires, enough of them to fill the first page.
+func crowd() []reported {
+	var rs []reported
+	for i := range 119 {
+		rs = append(rs, reported{fmt.Sprintf("extra %d", i), "completed", "success", "2026-12-27T10:00:00Z"})
+	}
+	return rs
+}
+
+// #1299 had 130 checks. The three required ones after the first hundred were green, and
+// the merge was refused because they "never reported".
+func TestARequiredCheckOnTheSecondPageIsRead(t *testing.T) {
+	f := ready(nil, "CLEAN")
+	f.checkRuns = pages(append(crowd(), green()...), 100)
+	if out, err := attempt(f); err != nil {
+		t.Fatalf("a pull request with every required check green was refused: %v\n%s", err, out)
+	}
+	for _, path := range []string{"/check-runs", "/status"} {
+		asked := false
+		for _, cmd := range f.issued {
+			joined := strings.Join(cmd, " ")
+			asked = asked || strings.Contains(joined, path) && strings.Contains(joined, "--paginate")
+		}
+		if !asked {
+			t.Errorf("%s was not asked for all of its pages", path)
+		}
+	}
+}
+
+// The other direction: an older green run is on the first page, the newer red one on the
+// second.
+func TestARedCheckOnTheSecondPageStopsTheMerge(t *testing.T) {
+	f := ready(nil, "CLEAN")
+	red := reported{"engine", "completed", "failure", "2099-01-01T00:00:00Z"}
+	f.checkRuns = pages(append(append(green(), crowd()...), red), 100)
+	if out, err := attempt(f); err == nil || !strings.Contains(err.Error(), "engine") {
+		t.Fatalf("a red engine on the second page did not stop the merge: %v\n%s", err, out)
+	}
+}
+
+func TestAListThatWasNotReadToItsEndStopsTheMerge(t *testing.T) {
+	f := ready(green(), "CLEAN")
+	f.checkRuns = strings.Replace(f.checkRuns, fmt.Sprintf(`"total_count":%d`, len(green())), `"total_count":130`, 1)
+	if out, err := attempt(f); err == nil || !strings.Contains(err.Error(), "GitHub counts 130") {
+		t.Fatalf("a list that was cut off was taken for the whole: %v\n%s", err, out)
+	}
+}
