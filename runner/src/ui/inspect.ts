@@ -320,6 +320,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     ahead.delete('the longer walks');
     // Last, because an application that does not survive it would fail every
     // check that came after for a reason that is not theirs.
+    files.dataEnds();
     if (doc.outage) { const seen = await duringOutage({ outage: outageOver(doc.outage), open: laptop, states: chosen, seed: doc.seed, readText: (pw) => probe(pw, { touch: false }) }); add(seen, { condition: 'database_down', path: [] }); blocked = seen.unjudged; }
     else missing.push('The real database was not stopped, because this runtime does not offer it. Requests were failed in the browser instead.');
     ahead.delete('what people see while the database is stopped');

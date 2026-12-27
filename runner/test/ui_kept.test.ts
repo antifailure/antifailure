@@ -179,3 +179,25 @@ test('an answer that was on its way while something changed is not kept', async 
     answer(); await taken; assert.equal(kept.get(`/${type}`) !== undefined, stays, `${type}, ${change ? 'changed' : 'unchanged'}`);
   }
 });
+
+test('a page whose data may be kept is still seen to fail when the database stops', { timeout: 180_000 }, async () => {
+  const seen = async (control: string) => {
+    let down = false; let whileDown = 0;
+    const app = createServer((q, r) => {
+      const at = q.url ?? '';
+      if (q.method === 'POST') { down = at === '/break'; r.end('ok'); return; }
+      if (at === '/data') { if (down) whileDown++; r.writeHead(down ? 500 : 200, { 'content-type': 'text/plain', 'cache-control': down ? 'no-store' : control }); r.end(down ? '' : '3'); return; }
+      r.writeHead(at === '/' ? 200 : 404, { 'content-type': 'text/html' });
+      // It says how many orders there are when it never heard, which is the lie.
+      r.end('<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"><title>Orders</title></head><body style="font:16px sans-serif"><h1>Orders</h1><p id="o">Loading</p><script>fetch("/data").then(async (r) => { o.textContent = r.ok ? "You have " + await r.text() + " orders on the way to you this week." : ""; })</script></body></html>');
+    });
+    await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok)); const url = `http://127.0.0.1:${(app.address() as { port: number }).port}`;
+    try {
+      const r = await inspectUI({ baseURL: url, artifacts: '/tmp', personas: [], doc: { seed: 's', users: 0, maxWalks: 0, maxMs: 80_000, outage: { url, token: 't' } } });
+      return { whileDown, down: r.findings.filter((f) => f.condition === 'database_down').map((f) => f.kind).sort(), unnoticed: r.missing.filter((m) => /No page noticed/.test(m)) };
+    } finally { app.closeAllConnections(); app.close(); }
+  };
+  const [fresh, kept] = await Promise.all([seen('no-store'), seen('public, max-age=300')]);
+  assert.ok(fresh.down.length > 0, `the control has to find it: ${JSON.stringify(fresh)}`);
+  assert.deepEqual(kept.down, fresh.down); assert.deepEqual(kept.unnoticed, []); assert.ok(kept.whileDown > 0);
+});
