@@ -90,12 +90,17 @@ test('a look that broke off is made again, and named when it breaks off twice', 
   assert.ok(!twice.kinds.includes('never_enabled')); assert.match(twice.missing, /Could not check whether "Register" is ever enabled on \/: the browser did not answer/);
 });
 
-/** late makes some of the calls of one kind run out of time, as they do on a slow computer. */
-async function late(t: TestContext, name: 'isEnabled' | 'fill', which: (n: number) => boolean) {
+/** late makes some of the calls of one kind run out of time, as they do on a slow computer.
+ *  One that is lost gets no answer for as long as it was given. */
+async function late(t: TestContext, name: 'isEnabled' | 'fill', which: (n: number) => boolean | 'lost') {
   const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw);
   const proto = Object.getPrototypeOf(pw.locator('x')) as Locator; await closed(c.close()); let n = 0;
   const does = proto[name] as (...a: unknown[]) => Promise<unknown>;
-  t.mock.method(proto, name, function (this: Locator, ...a: unknown[]) { return which(++n) ? Promise.reject(new errors.TimeoutError(`${name}: Timeout exceeded.`)) : does.apply(this, a); });
+  t.mock.method(proto, name, function (this: Locator, ...a: unknown[]) {
+    const how = which(++n); const over = new errors.TimeoutError(`${name}: Timeout exceeded.`);
+    if (how === 'lost') return new Promise((_, no) => { setTimeout(() => no(over), (a.at(-1) as { timeout: number }).timeout); });
+    return how ? Promise.reject(over) : does.apply(this, a);
+  });
 }
 const STAYS = '<h1>Runtimes</h1><form onsubmit="event.preventDefault()"><label>Name <input required></label><button disabled>Register</button></form>';
 const SENDS = '<h1>Runtimes</h1><form onsubmit="event.preventDefault();did(n.value?\'sent\':\'empty\');o.textContent=\'Registered.\'"><label>Name <input id="n"></label><button>Register</button></form><p id="o"></p>';
@@ -107,9 +112,33 @@ for (const [what, name, which] of [
   await late(t, name, which); const r = await on(STAYS);
   assert.ok(r.kinds.includes('never_enabled'), r.missing);
 });
+// Every look asks twice, so it takes two in a row to lose one.
+for (const [what, name, which] of [
+  ['one look lost for good after another', 'isEnabled', (n: number) => n === 1 ? true : n === 3 && 'lost'],
+  ['a whole look', 'isEnabled', (n: number) => n === 1 || n === 2], ['a whole later look', 'isEnabled', (n: number) => n === 12 || n === 13],
+  ['the first field twice', 'fill', (n: number) => n <= 2],
+] as const) test(`${what} running out of time does not lose the button that nothing enables`, LIMIT, async (t) => {
+  await late(t, name, which); const r = await on(STAYS);
+  assert.ok(r.kinds.includes('never_enabled'), r.missing);
+});
 for (const [name, from] of [['isEnabled', 10], ['fill', 2]] as const) test(`a button is not called enabled when every ${name} runs out of time`, LIMIT, async (t) => {
   await late(t, name, (n) => n >= from); const r = await on(STAYS);
   assert.ok(!r.kinds.includes('never_enabled')); assert.match(r.missing, /Could not check whether "Register" is ever enabled on \//);
+});
+// The page stands still a moment after the field was left, the first times it is opened.
+test('a button that nothing enables is found when the page stands still after typing', LIMIT, async () => {
+  const freeze = "const t=Date.now();while(Date.now()-t<13000);";
+  const r = await on(`<h1>Runtimes</h1><form onsubmit="event.preventDefault()"><label>Name <input id="n" required></label><button disabled>Register</button></form>
+    <script>let still=false;n.oninput=()=>fetch('/verify',{method:'POST',body:'typed'}).then((r)=>{still=r.status===201});n.onkeydown=(e)=>{if(e.key==='Tab'&&still)setTimeout(()=>{${freeze}},100)}</script>`, async (_, turn) => (turn <= 2 ? 201 : 200));
+  assert.ok(r.kinds.includes('never_enabled'), r.missing);
+});
+// The order leaves, and the page stands still until it is answered, with the press under way.
+for (const lost of [0, 2]) test(`a form whose press was under way when the time ran out is never sent again, after ${lost} lost questions`, LIMIT, async (t) => {
+  if (lost > 0) await late(t, 'isEnabled', (n) => n <= lost);
+  let orders = 0;
+  const r = await on(`<h1>Shop</h1><form onsubmit="event.preventDefault();const x=new XMLHttpRequest();x.open('POST','/verify',false);x.send('order')"><label>Name <input required></label><button>Order</button></form>`, async () => { orders++; await new Promise((ok) => setTimeout(ok, 15_000)); return 200; });
+  assert.equal(orders, 1, r.missing); assert.deepEqual(r.kinds, []); assert.doesNotMatch(r.missing, /could not be sent/);
+  assert.match(r.missing, /It is not known whether the form with "Order" on \/ was sent, because the time ran out/);
 });
 test('a form whose field was not filled in in time is not sent empty', LIMIT, async (t) => {
   await late(t, 'fill', (n) => n === 1); const r = await on(SENDS);

@@ -20,6 +20,23 @@ describe('pressing everything in a hurry', { concurrency: 3 }, () => {
     test(`/${page} is ${kind}`, async () => assert.deepEqual(kinds(await sweep({ open, url: `${broken.url}/${page}`, seed: 's' })), [kind]));
   }
   for (const page of DEFECTS) test(`healthy /${page} reports nothing`, async () => assert.deepEqual((await sweep({ open, url: `${healthy.url}/${page}`, seed: 's' })).observations, []));
+  // Whichever window does not open, the page is either judged or said not to be, and one
+  // that is not said counts as looked at.
+  test('a window that does not open is never kept quiet', { timeout: 180_000 }, async () => {
+    const page = '<!doctype html><title>x</title><link rel="icon" href="data:,"><h1>Lists</h1><button onclick="go(1)">First</button><button onclick="go(2)">Second</button><p id="o"></p><script>const go=(n)=>fetch("/list/"+n).then((r)=>r.text()).then((t)=>{o.textContent=t})</script>';
+    const run = async (lost: number) => {
+      let n = 0;
+      const r = await sweep({ seed: 's', url: 'http://app.test/', open: async () => {
+        if (++n === lost) throw new Error('no window');
+        const p = await open(); await p.pw.route('http://app.test/**', (x) => { const { pathname } = new URL(x.request().url()); return x.fulfill(pathname === '/' ? { contentType: 'text/html', body: page } : { body: `List ${pathname.slice(6)}` }); }); return p;
+      } });
+      return { n, r };
+    };
+    const { n, r: well } = await run(0); assert.deepEqual([kinds(well), well.missing], [['stale_response'], []]);
+    const quiet: number[] = []; const all = Array.from({ length: n - 1 }, (_, i) => i + 2);
+    for (let i = 0; i < all.length; i += 4) await Promise.all(all.slice(i, i + 4).map(async (k) => { const { r } = await run(k); if (!r.missing.some((m) => m.includes('no window'))) quiet.push(k); }));
+    assert.deepEqual(quiet, []);
+  });
   test('a form that refuses to send has answered, and a button beside it has not', async () => {
     const one = async (html: string) => sweep({ seed: 's', url: 'http://app.test/', open: async () => { const p = await open(); await p.pw.route('http://app.test/', (r) => r.fulfill({ contentType: 'text/html', body: `<!doctype html><body>${html}` })); return p; } });
     const js = '<script>document.forms[0].onsubmit=(e)=>e.preventDefault()</script>';
