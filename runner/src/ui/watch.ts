@@ -15,9 +15,9 @@ const HYDRATION = /hydrat(?:ion|ing|ed)[^\n]{0,80}(?:fail|mismatch|error|did ?n[
  *  changed all the same, so nobody using it is missing anything. */
 const UNANIMATED = /^(?:Uncaught (?:\(in promise\) )?)?(?:(?:AbortError|InvalidStateError): )?Transition was (?:skipped|aborted because of invalid state)\b/;
 
-/** MACHINE is a file the browser dropped because the network of the machine it
+/** MACHINE is a file or an answer the browser dropped because the network of the machine it
  *  runs on changed, as it does whenever another job starts or stops a container.
- *  The application did nothing, and its next visitor gets the file. */
+ *  The application did nothing, and its next visitor gets it. */
 const MACHINE = /ERR_(?:NETWORK_CHANGED|INTERNET_DISCONNECTED)/;
 /** BROKEN_BY_IT are the findings that a page without its file brings about. */
 const BROKEN_BY_IT: ReadonlySet<string> = new Set(['uncaught_error', 'hydration_mismatch', 'script_failed']);
@@ -121,9 +121,11 @@ export class Watch {
       const type = q.resourceType();
       // An aborted request is a page that moved on, not a file that is missing.
       if (w.#ours.has(q) || !w.#sameOrigin(q) || /ERR_ABORTED/.test(q.failure()?.errorText ?? '')) return;
-      if (type !== 'script' && type !== 'stylesheet') return;
-      if (MACHINE.test(q.failure()?.errorText ?? '')) {
-        w.#dropped.add(w.#load); w.#unsaid.push(`${path(w.#where(q))} lost its ${type} ${path(q.url())}`);
+      const machine = MACHINE.test(q.failure()?.errorText ?? '');
+      if (type !== 'script' && type !== 'stylesheet' && !(machine && /^(?:fetch|xhr)$/.test(type))) return;
+      if (machine) {
+        const what = `${path(w.#where(q))} lost its ${type === 'xhr' || type === 'fetch' ? 'request' : type} ${path(q.url())}`;
+        w.#dropped.add(w.#load); if (!w.#unsaid.includes(what)) w.#unsaid.push(what);
         return;
       }
       w.#asset(q, q.failure()?.errorText ?? 'failed to load');

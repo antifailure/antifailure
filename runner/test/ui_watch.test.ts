@@ -77,6 +77,20 @@ test('a file this machine lost is not a finding, nor is what the page did withou
   assert.deepEqual((await visit('connectionreset')).first.kinds, ['script_failed', 'server_error', 'uncaught_error']);
 });
 
+test('nor is what a page did without an answer that this machine lost, and without one the server cut off it is', { timeout: 60_000 }, async () => {
+  const visit = async (how: 'connectionreset' | 'internetdisconnected') => {
+    const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); const w = await Watch.attach(c, pw);
+    try {
+      await c.route('**/shop', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>x</title><link rel="icon" href="data:,"><p>Shop</p><script>fetch("/api/cart");fetch("/api/cart")</script>' }));
+      await c.route('**/api/cart', (r) => r.abort(how));
+      await pw.goto(`${base}/shop`); await pw.waitForTimeout(400); const r = await w.take();
+      return [r.observations.map((o) => o.kind), r.missing];
+    } finally { await c.close(); }
+  };
+  assert.deepEqual(await visit('internetdisconnected'), [[], ['The network of this machine changed while a page was loading, so what broke on that visit was not judged: /shop lost its request /api/cart.']]);
+  assert.deepEqual(await visit('connectionreset'), [['uncaught_error'], []]);
+});
+
 test('one page asking, then another, is not one page asking too much', async () => {
   const c = await browser.newContext(); const pw = await c.newPage(); limitCalls(pw); const w = await Watch.attach(c, pw);
   try {
