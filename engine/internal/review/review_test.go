@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -26,17 +27,23 @@ import (
 // network, the same way a fake reader lets the collector be tested without an
 // environment.
 type fakeClient struct {
-	t         testing.TB
-	reply     string
-	err       error
+	t     testing.TB
+	reply string
+	err   error
+	// The parts of a large change are asked about at the same time. gotUser is what all
+	// of them were shown.
+	mu        sync.Mutex
 	called    bool
 	gotSystem string
 	gotUser   string
 }
 
 func (c *fakeClient) Complete(_ context.Context, prompt modelcall.Safe) (string, error) {
-	c.called = true
-	c.gotSystem, c.gotUser = modelcalltest.Read(c.t, prompt)
+	system, user := modelcalltest.Read(c.t, prompt)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.called, c.gotSystem = true, system
+	c.gotUser += user
 	return c.reply, c.err
 }
 
@@ -278,11 +285,12 @@ func TestBoundDiff_ReviewsTheHighestSignalFilesFirstAndNotesTheCap(t *testing.T)
 		change.AddedLine{N: 1, Text: "a"}, change.AddedLine{N: 2, Text: "b"}, change.AddedLine{N: 3, Text: "c"})
 	mid := codeFile("mid.go", change.AddedLine{N: 1, Text: "a"}, change.AddedLine{N: 2, Text: "b"})
 
-	selected, notes := boundDiff([]change.File{small, big, mid}, Caps{MaxFiles: 1})
-	require.Len(t, selected, 1)
-	require.Equal(t, "big.go", selected[0].Path, "the file with the most added lines is reviewed first")
+	parts, notes := divide(context.Background(), nil, newHider(nil), []change.File{small, big, mid}, Caps{MaxFiles: 1})
+	require.Len(t, parts, 1)
+	require.Equal(t, []string{"big.go"}, parts[0].names, "the file with the most added lines is reviewed first")
 	require.Len(t, notes, 1, "dropping files is noted, never silent")
 	require.Contains(t, notes[0], "highest-signal")
+	require.Contains(t, notes[0], "Not reviewed: mid.go, small.go")
 }
 
 func TestBoundDiff_TheLineBudgetIsRespected(t *testing.T) {
@@ -292,9 +300,9 @@ func TestBoundDiff_TheLineBudgetIsRespected(t *testing.T) {
 	small := codeFile("small.go", change.AddedLine{N: 1, Text: "a"})
 	// A two-line budget: big.go (three lines) overflows and is skipped, small.go
 	// fits. The whole-file rule means big is dropped rather than cut mid-file.
-	selected, notes := boundDiff([]change.File{big, small}, Caps{MaxLines: 2})
-	require.Len(t, selected, 1)
-	require.Equal(t, "small.go", selected[0].Path, "the file that fits the line budget is reviewed, the one that overflows is dropped whole")
+	parts, notes := divide(context.Background(), nil, newHider(nil), []change.File{big, small}, Caps{MaxLines: 2})
+	require.Len(t, parts, 1)
+	require.Equal(t, []string{"small.go"}, parts[0].names, "the file that fits the line budget is reviewed, the one that overflows is dropped whole")
 	require.NotEmpty(t, notes)
 }
 
@@ -604,9 +612,9 @@ func TestBoundDiff_ApplicationCodeComesFirst(t *testing.T) {
 	app := codeFile("app/pay.go", change.AddedLine{N: 1, Text: "x"})
 	helper := codeFile("app/test/data.go", change.AddedLine{N: 1, Text: "x"}, change.AddedLine{N: 2, Text: "y"})
 	helper.Aside = true
-	selected, notes := boundDiff([]change.File{helper, app}, Caps{MaxLines: 2})
-	require.Len(t, selected, 1)
-	require.Equal(t, "app/pay.go", selected[0].Path)
+	parts, notes := divide(context.Background(), nil, newHider(nil), []change.File{helper, app}, Caps{MaxLines: 2})
+	require.Len(t, parts, 1)
+	require.Equal(t, []string{"app/pay.go"}, parts[0].names)
 	require.NotEmpty(t, notes, "and what found no room is still said")
 }
 

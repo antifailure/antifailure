@@ -460,7 +460,7 @@ go when a check reads the file it leads to.
 To keep such a file in your repository, such as a ` + "`" + `.jar` + "`" + `, take it as it comes with
 the same rule as for a submodule, by its exact path and in the ` + "`" + `antifailure.yaml` + "`" + ` of
 your base branch. The report shows the line to add. Source code, a migration and a
-list of packages cannot be taken this way. The rule counts for what your base branch
+list of packages that nobody can read cannot be taken this way. The rule counts for what your base branch
 has at that path. A new file is held once, and so is a file, a link, a pointer or a
 submodule that takes the place of another one of these, and so is text that becomes
 something nobody can read. A link or a pointer that you accept may lead somewhere
@@ -469,12 +469,28 @@ else after a change.
 The pieces of a video that end in ` + "`" + `.ts` + "`" + ` have the ending of source code, and their
 bytes cannot be read. They keep a change from being ready.
 
-When a change is larger than the code review can read, your application's own
-code comes first. If only source in a folder of tests or documents is left over,
-the report names those files and the change can still be ready, up to 200 files.
-What is taken away has a limit of its own, about 120 KB, so that a large file you
-delete takes no room from your new code. A file that does not fit is named, and
-the report then says that it could not tell.
+A change that is too large for one call to the model is reviewed in up to four
+parts, each a call that your model provider bills, and the report says how many
+there were. When a part gets no answer, the report names its files, and the change
+is not ready.
+
+Your application's own code comes first, then source in a folder of tests or
+documents, then files whose first lines say ` + "`" + `Code generated ... DO NOT EDIT` + "`" + `. If
+only source in a folder of tests or documents is left over, the report names it and
+the change can still be ready, up to 200 files. The generated line sets the order and
+nothing else: a file that has it and finds no room keeps the change from being ready,
+because anybody can write that line.
+
+To let one file go when it finds no room, such as a large one that your pipeline
+makes again and compares, name it with the same rule as a submodule, by its exact
+path and with ` + "`" + `surface: dependency` + "`" + ` in the ` + "`" + `antifailure.yaml` + "`" + ` of your base branch. It
+is still read when there is room, and the report names it when it was not. The rule
+does not count for a new file, for one that was moved to that path or away from it,
+or for one that a new link leads to.
+
+What is taken away has a limit of its own, about 120 KB in each part, so that a large
+file you delete takes no room from your new code. What does not fit in the last part
+is named, and the report then says that it could not tell.
 
 Three things a rule cannot do. It cannot assign ` + "`" + `service` + "`" + `, ` + "`" + `manifest` + "`" + `,
 ` + "`" + `masking` + "`" + `, ` + "`" + `egress` + "`" + `, ` + "`" + `auth` + "`" + `, ` + "`" + `database_config` + "`" + `, ` + "`" + `capacity` + "`" + ` or ` + "`" + `network_rule` + "`" + `.

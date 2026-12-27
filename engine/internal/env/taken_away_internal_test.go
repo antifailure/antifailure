@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -161,13 +162,58 @@ func TestAFileMovedAmongTheTestsIsStillTheApplications(t *testing.T) {
 	}
 }
 
+// The review may have had no room for a file of the tests. Moved to where it runs for
+// the application, all of it is read, and not only what changed.
+func TestAFileThatNoLongerWaitsIsReadInFull(t *testing.T) {
+	kept := strings.Repeat("a line that stays as it was\n", 5)
+	for name, tc := range map[string]struct {
+		was, now string
+		full     bool
+	}{
+		"out of the tests":              {"tests/pay.js", "server/pay.js", true},
+		"to what builds it":             {"tests/pay.js", ".github/pay.js", true},
+		"to another folder of tests":    {"tests/pay.js", "tests/new/pay.js", false},
+		"within the application":        {"server/old.js", "server/pay.js", false},
+		"out of the application":        {"server/pay.js", "tests/pay.js", false},
+		"out of tests called code":      {"tests/called/pay.js", "server/pay.js", false},
+		"to tests that are called code": {"tests/pay.js", "tests/called/pay.js", true},
+		"from an accepted path":         {"server/gen.js", "server/pay.js", true},
+		"edited at an accepted path":    {"server/gen.js", "server/gen.js", false},
+		"from there to the tests":       {"server/gen.js", "tests/pay.js", false},
+		"between accepted paths":        {"server/gen.js", "server/made.js", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := based(t, func(c checkout) {
+				c.write("antifailure.yaml", ruleFor("tests/called/**", "code")+"    - {path: server/gen.js, surface: dependency}\n    - {path: server/made.js, surface: dependency}\n")
+				c.write(tc.was, kept)
+			})
+			c.git("rm", "-q", tc.was)
+			c.write(tc.now, kept+"new()\n")
+			c.commit()
+			o := c.orchestrator()
+			want := []string{"new()"}
+			if tc.full {
+				want = strings.Split(kept+"new()", "\n")
+			}
+			require.Equal(t, want, linesRead(t, o.CodeFiles, o)[tc.now])
+		})
+	}
+}
+
+// oneAnswer says the same to every part of a change, and asked is what all of them were
+// shown.
 type oneAnswer struct {
-	t            *testing.T
-	reply, asked string
+	t     *testing.T
+	reply string
+	mu    sync.Mutex
+	asked string
 }
 
 func (o *oneAnswer) Complete(_ context.Context, prompt modelcall.Safe) (string, error) {
-	_, o.asked = modelcalltest.Read(o.t, prompt)
+	_, user := modelcalltest.Read(o.t, prompt)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.asked += user
 	return o.reply, nil
 }
 

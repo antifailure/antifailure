@@ -797,13 +797,6 @@ func (h *hider) againLost(name, line string, values []string) string {
 	return clean
 }
 
-// loses keeps where the lines stood that the change takes away from a file that is sent.
-func (h *hider) loses(f change.File) {
-	for _, l := range removedAt(f).lines {
-		h.lost[f.Path] = append(h.lost[f.Path], l.At)
-	}
-}
-
 // fileOf is the name of the file that a line begins. What stands behind it in brackets can
 // have the old name of the file in it, with brackets of its own.
 func fileOf(line string, files map[string]map[int]bool) string {

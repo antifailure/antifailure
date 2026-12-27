@@ -45,7 +45,7 @@ type hider struct {
 	// long says that a value on several lines was hidden.
 	long bool
 	// lost are the places in each file of the lines that the change takes away, in the order
-	// in which they are shown.
+	// in which the text that is about to be sent has them.
 	lost map[string][]int
 	// unread are the files made to hold secrets, and withheld those out of which a
 	// key could not be taken. None of them is shown.
@@ -98,7 +98,8 @@ func (h *hider) open(ctx context.Context, reader FileReader, f change.File) (cha
 		now, known, _ = fetchContent(ctx, reader, real, real.Path)
 	}
 	switch {
-	case h.onlySecrets(ctx, real) && h.losesOnlySecrets(ctx, asItWas(real, now, known)):
+	// Of a file whose removed lines are not all here nobody can say that they were secrets.
+	case !real.RemovedCut && h.onlySecrets(ctx, real) && h.losesOnlySecrets(ctx, asItWas(real, now, known)):
 		h.unread = append(h.unread, f.Path)
 	case !isEnv(real.Path):
 		// What the change did to it is more than secrets, or cannot be told from them.
@@ -499,7 +500,7 @@ func newHider(known *redact.Redactor) *hider {
 	if known == nil {
 		known = redact.New()
 	}
-	return &hider{known: known, marks: map[string]string{}, repeats: map[string]string{}, lost: map[string][]int{}}
+	return &hider{known: known, marks: map[string]string{}, repeats: map[string]string{}}
 }
 
 // place is where something was hidden: one line, with the marks that stand there now, or a
@@ -749,6 +750,20 @@ func (h *hider) onlyShown(places int, show []bool) {
 	h.places = append(h.places[:places], slices.DeleteFunc(slices.Clone(h.places[places:]), func(p place) bool {
 		return !slices.Contains(show[min(p.first, len(show)):min(p.last+1, len(show))], true)
 	})...)
+}
+
+// moment is how much a hider knew at some time.
+type moment struct{ marks, places, unread, withheld int }
+
+func (h *hider) now() moment {
+	return moment{len(h.marks), len(h.places), len(h.unread), len(h.withheld)}
+}
+
+// back takes back what came since, of files that are not sent after all or that are
+// read again in another order.
+func (h *hider) back(to moment) {
+	h.forget(to.marks, to.places)
+	h.unread, h.withheld = h.unread[:to.unread], h.withheld[:to.withheld]
 }
 
 // forget takes back what a file added that is not sent after all.

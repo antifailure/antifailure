@@ -154,12 +154,9 @@ func TestTextOfWindowsIsReadAndWhatOnlyLooksLikeItIsNamed(t *testing.T) {
 	}
 }
 
-type noDefects struct{ asked int }
+type noDefects struct{}
 
-func (n *noDefects) Complete(context.Context, modelcall.Safe) (string, error) {
-	n.asked++
-	return "[]", nil
-}
+func (noDefects) Complete(context.Context, modelcall.Safe) (string, error) { return "[]", nil }
 
 // One file that never fits is enough to go unread. Only a test or a document may
 // do so without a word that holds the change.
@@ -181,7 +178,7 @@ func TestAFileThatIsTooLongIsHeldUnlessItIsATestOrADocument(t *testing.T) {
 			files, err := o.CodeFiles(context.Background(), ChangeOptions{Getenv: o.getenv})
 			require.NoError(t, err)
 			require.Len(t, files, 1)
-			res, err := review.Review(context.Background(), &noDefects{}, nil, nil, files, files, report.LevelWarn, review.DefaultCaps)
+			res, err := review.Review(context.Background(), noDefects{}, nil, nil, files, files, report.LevelWarn, review.DefaultCaps)
 			require.NoError(t, err)
 			run := report.Run{Workflows: []report.Workflow{{Name: "x", Verdict: report.VerdictPass}}, Declared: 1, Notes: res.Notes}
 			require.Equal(t, held, strings.Contains(run.Markdown(), "Could not tell"), "%v", res.Notes)
@@ -223,6 +220,15 @@ func TestALinkToAFileThatIsReadHoldsNothing(t *testing.T) {
 		"one that changed and is read":              {"bin/run.sh", "./../server/app.py", map[string]string{"server/app.py": "three\n"}, true},
 		"a new one that is read":                    {"bin/run.sh", "new.sh", map[string]string{"bin/new.sh": "three\n"}, true},
 		"a list of packages":                        {"requirements.txt", "requirements/base.txt", nil, true},
+		"a list of packages among the tests":        {"requirements.txt", "tests/requirements.txt", nil, true},
+		"to an old helper of the tests":             {"bin/run.sh", "../tests/helper.sh", nil, false},
+		"without an ending, to such a helper":       {"bin/tool", "../tests/helper.sh", nil, false},
+		"from the tests to such a helper":           {"tests/run.sh", "helper.sh", nil, true},
+		"to a helper that is read with this change": {"bin/run.sh", "../tests/new.sh", map[string]string{"tests/new.sh": "three\n"}, true},
+		"to an old one that is accepted":            {"bin/run.sh", "../server/gen.py", nil, false},
+		"from the tests to an accepted one":         {"tests/run.py", "../server/gen.py", nil, true},
+		"to an accepted one that changed with it":   {"bin/run.sh", "../server/gen.py", map[string]string{"server/gen.py": "three\n"}, true},
+		"a list of packages that is accepted":       {"requirements.txt", "requirements/gen.txt", nil, true},
 		"outside of the repository":                 {"bin/run.sh", "../../elsewhere.sh", nil, false},
 		"from the root of the machine":              {"run.sh", "/server/app.py", nil, false},
 		"to a file that is not there":               {"bin/run.sh", "gone.sh", nil, false},
@@ -264,6 +270,11 @@ func TestALinkToAFileThatIsReadHoldsNothing(t *testing.T) {
 				c.write("tools/deploy", "#!/bin/sh\none\n")
 				c.write("notes.txt", "one\n")
 				c.write("requirements/base.txt", "a==1\n")
+				c.write("tests/requirements.txt", "a==1\n")
+				c.write("tests/helper.sh", "one\n")
+				c.write("server/gen.py", "one\n")
+				c.write("requirements/gen.txt", "a==1\n")
+				c.write("antifailure.yaml", ruleFor("server/gen.py", "dependency")+"    - {path: requirements/gen.txt, surface: dependency}\n")
 				c.write("server/stored.py", "version https://git-lfs.github.com/spec/v1\noid sha256:00\nsize 5\n")
 				c.write("server/bytes.py", "one\x00\n")
 				c.write("ops/old.ps1", wide(binary.LittleEndian, "one\n"))
