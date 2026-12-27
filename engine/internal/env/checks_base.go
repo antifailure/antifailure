@@ -3,12 +3,12 @@ package env
 import (
 	"context"
 	"os"
-	"os/exec"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 )
 
 // baseNotFoundReason is what a pull request's checks that declare env are told
@@ -81,7 +81,7 @@ func (o *Orchestrator) baseSecretNames(ctx context.Context) ([]string, string) {
 // gitShowPrefix is the directory of the checkout root that dir sits in, with a
 // trailing slash, or empty at the root. git prints it for rev-parse.
 func gitShowPrefix(ctx context.Context, dir string) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-prefix").Output()
+	out, err := projectgit.Output(ctx, dir, "rev-parse", "--show-prefix")
 	if err != nil {
 		return "", err
 	}
@@ -92,9 +92,12 @@ func gitShowPrefix(ctx context.Context, dir string) (string, error) {
 // prefix at ref. It lists the tree, not the blob, so a manifest whose contents
 // cannot be read is still seen as present. An error means git could not list
 // the directory, which the caller treats as a base it could not read.
+//
+// Without --full-tree git looks for the folder dir is in once more inside of
+// the directory it was given, and lists nothing.
 func manifestListedAtRef(ctx context.Context, dir, ref, prefix string) (bool, error) {
-	out, err := exec.CommandContext(ctx, "git", "-C", dir, "ls-tree", "--name-only",
-		ref+":"+strings.TrimSuffix(prefix, "/")).Output()
+	out, err := projectgit.Output(ctx, dir, "ls-tree", "--full-tree", "--name-only",
+		ref+":"+strings.TrimSuffix(prefix, "/"))
 	if err != nil {
 		return false, err
 	}

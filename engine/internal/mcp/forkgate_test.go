@@ -43,58 +43,61 @@ var needsNoGate = map[string]string{
 	"upgrade":                         "replaces the af program from an address that is fixed in it",
 }
 
+// asksTheGate are all others, each with what a call needs.
+var asksTheGate = map[string]map[string]any{
+	"apply_data_masking":            {"acknowledge_irreversible": applyAcknowledgement},
+	"assess_environment_fidelity":   {},
+	"check_data_invariants":         {},
+	"compare_with_previous_release": {},
+	"describe_environment":          {},
+	"describe_model_key":            {},
+	"explore_for_friction":          {},
+	"extend_environment_lifetime":   {"environment_id": "shop-x", "hours": 1},
+	"fire_scheduled_route":          {"name": "nightly"},
+	"get_rehearsal_run":             {},
+	"inject_declared_faults":        {},
+	"inspect_agent_incident":        {"incident_id": "one"},
+	"inspect_data_masking":          {"question": "plan"},
+	"inspect_egress_firewall":       {},
+	"inspect_environments":          {},
+	"inspect_goldens":               {},
+	"list_scheduled_routes":         {},
+	"plan_checks_for_change":        {},
+	"prepare_golden":                {"action": "refresh"},
+	"read_captured_messages":        {},
+	"read_service_logs":             {},
+	"recover_agent_replay":          {"attempt_id": "rpl_0a"},
+	"rehearse_migration_safety":     {},
+	"remove_expired_environments":   {},
+	"remove_old_goldens":            {},
+	"replay_agent_incident":         {"scenario_id": "one", "candidate": "HEAD"},
+	"review_change":                 {},
+	"run_browser_workflows":         {},
+	"run_load_test":                 {"profile": profileCompare},
+	"run_sql_workload":              {},
+	"send_webhook_event":            {"provider": "github", "event": "push"},
+	"start_environment":             {},
+	"teardown_environment":          {"branch": "default"},
+	"verify_model_key":              {},
+}
+
+const gateProbes = "invariants:\n  - name: totals\n    sql: select 1\noracle:\n  probes:\n    - name: health\n      path: /health\n" +
+	"load:\n  sql:\n    source: statement_statistics\n" +
+	"chaos:\n  enabled: true\n  faults:\n    - name: down\n      kind: container_kill\n"
+
 // Every tool is on one of the two lists, so a new one cannot leave this out.
 func TestForkGate_WithARefusedForkNoToolStartsAnything(t *testing.T) {
 	t.Parallel()
-	const probes = "invariants:\n  - name: totals\n    sql: select 1\noracle:\n  probes:\n    - name: health\n      path: /health\n" +
-		"load:\n  sql:\n    source: statement_statistics\n" +
-		"chaos:\n  enabled: true\n  faults:\n    - name: down\n      kind: container_kill\n"
-	refused := map[string]map[string]any{
-		"apply_data_masking":            {"acknowledge_irreversible": applyAcknowledgement},
-		"assess_environment_fidelity":   {},
-		"check_data_invariants":         {},
-		"compare_with_previous_release": {},
-		"describe_environment":          {},
-		"describe_model_key":            {},
-		"explore_for_friction":          {},
-		"extend_environment_lifetime":   {"environment_id": "shop-x", "hours": 1},
-		"fire_scheduled_route":          {"name": "nightly"},
-		"get_rehearsal_run":             {},
-		"inject_declared_faults":        {},
-		"inspect_agent_incident":        {"incident_id": "one"},
-		"inspect_data_masking":          {"question": "plan"},
-		"inspect_egress_firewall":       {},
-		"inspect_environments":          {},
-		"inspect_goldens":               {},
-		"list_scheduled_routes":         {},
-		"plan_checks_for_change":        {},
-		"prepare_golden":                {"action": "refresh"},
-		"read_captured_messages":        {},
-		"read_service_logs":             {},
-		"recover_agent_replay":          {"attempt_id": "rpl_0a"},
-		"rehearse_migration_safety":     {},
-		"remove_expired_environments":   {},
-		"remove_old_goldens":            {},
-		"replay_agent_incident":         {"scenario_id": "one", "candidate": "HEAD"},
-		"review_change":                 {},
-		"run_browser_workflows":         {},
-		"run_load_test":                 {"profile": profileCompare},
-		"run_sql_workload":              {},
-		"send_webhook_event":            {"provider": "github", "event": "push"},
-		"start_environment":             {},
-		"teardown_environment":          {"branch": "default"},
-		"verify_model_key":              {},
-	}
 	var asked atomic.Int64
-	s := connect(t, "tester", Config{WorkDir: repoAt(t, shopManifest+probes), AllTools: true,
+	s := connect(t, "tester", Config{WorkDir: repoAt(t, shopManifest+gateProbes), AllTools: true,
 		RefuseFork: func() error {
 			asked.Add(1)
 			return aferrors.Coded(aferrors.AFGH003, "detail", hostileOrder)
 		}})
-	all := append(slices.Collect(maps.Keys(refused)), slices.Collect(maps.Keys(needsNoGate))...)
+	all := append(slices.Collect(maps.Keys(asksTheGate)), slices.Collect(maps.Keys(needsNoGate))...)
 	require.ElementsMatch(t, all, namesIn(s.list()))
 	// One after the other, so that a call to the gate belongs to the tool it follows.
-	for name, args := range refused {
+	for name, args := range asksTheGate {
 		before := asked.Load()
 		doc, _ := s.call(name, args)
 		if id := doc["run_id"]; id != nil && doc["status"] == string(StatusQueued) {

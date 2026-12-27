@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/journal"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
@@ -831,8 +831,10 @@ func (o *Orchestrator) exportCommit(ref string) (string, func(), error) {
 
 // git runs one git command in the repository and returns its trimmed output.
 func (o *Orchestrator) git(args ...string) (string, error) {
-	full := append([]string{"-C", o.opts.Root}, args...)
-	cmd := exec.Command("git", full...)
+	cmd, err := projectgit.Command(context.Background(), o.opts.Root, args...)
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+	}
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

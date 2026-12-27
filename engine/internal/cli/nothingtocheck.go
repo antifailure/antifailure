@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -15,6 +14,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/ghevent"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -56,7 +56,7 @@ func nothingToCheck(ctx context.Context, e *Env) string {
 	if pr.BaseRef == "" || pr.BaseRef != pr.DefaultBranch {
 		return ""
 	}
-	top, err := exec.CommandContext(ctx, "git", "-C", e.WorkDir, "rev-parse", "--show-toplevel").Output()
+	top, err := projectgit.Output(ctx, e.WorkDir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return ""
 	}
@@ -85,7 +85,7 @@ func nothingToCheckOnDisk(ctx context.Context, e *Env) string {
 	if err != nil {
 		return ""
 	}
-	base, err := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--verify", "--quiet", name+"^{commit}").Output()
+	base, err := projectgit.Output(ctx, root, "rev-parse", "--verify", "--quiet", name+"^{commit}")
 	if err != nil {
 		return ""
 	}
@@ -112,8 +112,11 @@ func changedProse(ctx context.Context, root, base string, onDisk bool) ([]string
 		return nil, false
 	}
 	git := func(args ...string) (string, bool) {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_NO_REPLACE_OBJECTS=1")
+		cmd, err := projectgit.Command(ctx, root, args...)
+		if err != nil {
+			return "", false
+		}
+		cmd.Env = append(cmd.Env, "GIT_NO_REPLACE_OBJECTS=1")
 		out, err := cmd.Output()
 		return string(out), err == nil
 	}

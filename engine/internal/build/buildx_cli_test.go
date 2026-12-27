@@ -142,3 +142,67 @@ func TestAttemptBuildx_ReportsDockerfileFailureWithItsOutput(t *testing.T) {
 	require.Error(t, buildErr)
 	require.Contains(t, strings.Join(log, "\n"), "buildx-reason")
 }
+
+func TestDockerBuildEnv_BuildxAsksGitNothing(t *testing.T) {
+	t.Setenv("BUILDX_GIT_INFO", "true")
+	t.Setenv("BUILDX_GIT_LABELS", "full")
+	var said []string
+	for _, entry := range dockerBuildEnv() {
+		if strings.HasPrefix(strings.ToUpper(entry), "BUILDX_GIT_") {
+			said = append(said, entry)
+		}
+	}
+	require.Equal(t, []string{"BUILDX_GIT_INFO=false", "BUILDX_GIT_LABELS=false"}, said)
+}
+
+// A clone can hold a folder with the name that a context from a stream has, and
+// that folder can look like a repository to git.
+func TestAttemptBuildx_AFolderNamedLikeTheStreamRunsNothing(t *testing.T) {
+	// go test prints ok for a package whose test skipped, so where Docker is
+	// promised a skip is a failure.
+	defer func() {
+		if t.Skipped() && os.Getenv("AF_REQUIRE_DOCKER") != "" {
+			t.Error("AF_REQUIRE_DOCKER is set, so this cannot be skipped")
+		}
+	}()
+	b := requireBuilder(t)
+	dockerPath, ok := b.buildxAvailable(t.Context())
+	if !ok {
+		t.Skip("Docker Buildx CLI is unavailable")
+	}
+	project := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "ran")
+	planted := filepath.Join(project, "-")
+	for name, body := range map[string]string{
+		"HEAD": "ref: refs/heads/main\n", "refs/heads/main": strings.Repeat("1", 40) + "\n", "objects/info/x": "",
+		"config": "[core]\n\trepositoryformatversion = 1\n\tbare = false\n\tworktree = .\n" +
+			"[extensions]\n\tpartialClone = origin\n[remote \"origin\"]\n\turl = .\n\tpromisor = true\n" +
+			"\tuploadpack = \"echo x >> '" + marker + "'; false\"\n",
+	} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(planted, name)), 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(planted, name), []byte(body), 0o600))
+	}
+	t.Chdir(project)
+	req := Request{Service: "web", EnvID: "env-buildx-stream",
+		Context: contextFor(t, map[string]string{"Dockerfile": "FROM scratch\nCOPY Dockerfile /\n"})}
+	opts := client.ImageBuildOptions{Dockerfile: "Dockerfile"}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	t.Cleanup(func() {
+		_, _ = b.cli.ImageRemove(context.Background(), ImageRef(req), client.ImageRemoveOptions{Force: true, PruneChildren: true})
+	})
+
+	asked := exec.CommandContext(ctx, dockerPath, buildxArgs(b.cli.DaemonHost(), req, opts, ImageRef(req), cacheConfig{})...)
+	asked.Env = append(dockerBuildEnv(), "BUILDX_GIT_INFO=true")
+	asked.Stdin = req.Context.tarWith(nil)
+	said, _ := asked.CombinedOutput()
+	if _, err := os.Stat(marker); err != nil {
+		t.Skipf("this Buildx does not ask git, so nothing is shown here: %s", said)
+	}
+	require.NoError(t, os.Remove(marker))
+
+	log, buildErr, err := b.attemptBuildx(ctx, dockerPath, req, opts, nil, ImageRef(req))
+	require.NoError(t, err)
+	require.NoError(t, buildErr, strings.Join(log, "\n"))
+	require.NoFileExists(t, marker, "what the folder names was run")
+}

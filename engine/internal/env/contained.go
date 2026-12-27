@@ -2,12 +2,10 @@ package env
 
 import (
 	"archive/tar"
-	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	slashpath "path"
 	"path/filepath"
 	"runtime"
@@ -15,6 +13,7 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/check"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 )
 
@@ -114,19 +113,17 @@ func (c *containedExecer) Close() {
 // untracked file is left out, because sign in steps leave their credentials in
 // the workspace. .git is never copied: the checkout step keeps a token there.
 func checkoutFiles(ctx context.Context, root string, ci bool) ([]string, bool, error) {
-	args := []string{"-C", root, "ls-files", "-z", "--cached"}
+	args := []string{"ls-files", "-z", "--cached"}
 	if !ci {
 		args = append(args, "--others", "--exclude-standard")
 	}
-	var stdout bytes.Buffer
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Stdout = &stdout
-	if err := cmd.Run(); err != nil {
+	listed, err := projectgit.Output(ctx, root, args...)
+	if err != nil {
 		return nil, false, fmt.Errorf("a check with an image runs on a copy of the files git tracks, and git could not list them: %w", err)
 	}
 	var out []string
 	omitted := false
-	for _, f := range strings.Split(stdout.String(), "\x00") {
+	for _, f := range strings.Split(string(listed), "\x00") {
 		switch strings.ToLower(slashpath.Base(f)) {
 		case ".npmrc", ".yarnrc", ".yarnrc.yml", ".yarnrc.yaml", ".pnpmrc", "pip.conf", "pip.ini", ".pypirc", ".netrc", "_netrc", "auth.toml", "uv-credentials.toml", "bunfig.toml":
 			omitted = true

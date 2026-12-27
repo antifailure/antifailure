@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/projectgit/plantedrepo"
 )
 
 func git(t *testing.T, dir string, args ...string) {
@@ -507,6 +508,22 @@ func TestOpen_AHooksEnvironmentDoesNotPointGitElsewhere(t *testing.T) {
 	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
 	t.Setenv("GIT_COMMON_DIR", filepath.Join(other, "nowhere"))
 	refusal(t, dir, "because it is part of the repository")
+}
+
+// The first command makes the store and the second one finds it, in a checkout
+// that belongs to another user.
+func TestOpen_ACheckoutOfAnotherUserUnderAnOldGit(t *testing.T) {
+	root, dir := project(t)
+	write(t, filepath.Join(root, "app.js"))
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-qm", "x")
+	plantedrepo.OldGitAndAnotherOwner(t, root)
+	for range 2 {
+		accepted.Clear()
+		db, err := Open(context.Background(), dir)
+		require.NoError(t, err)
+		require.NoError(t, db.Close())
+	}
 }
 
 // A copy of this test program under the name git writes down the environment that

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -15,6 +14,7 @@ import (
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/oracle"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -385,7 +385,7 @@ func repoLayout(root string) (top, prefix string) {
 // asking "does this resolve" and an exit status is the answer. The one caller
 // that needs a reason builds it from what it asked for.
 func gitOutput(root string, args ...string) string {
-	out, err := exec.Command("git", append([]string{"-C", root}, args...)...).Output()
+	out, err := projectgit.Output(context.Background(), root, args...)
 	if err != nil {
 		return ""
 	}
@@ -436,7 +436,11 @@ func (o *Orchestrator) baselineTree(ctx context.Context, rev string) (string, fu
 	if top, prefix := repoLayout(o.opts.Root); prefix != "" {
 		from, spec = top, rev+":"+prefix
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", from, "archive", "--format=tar", spec)
+	cmd, err := projectgit.Command(ctx, from, "archive", "--format=tar", spec)
+	if err != nil {
+		clean()
+		return "", nil, aferrors.Coded(aferrors.AFORC005, "commit", short(rev), "detail", err.Error())
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

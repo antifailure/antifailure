@@ -152,8 +152,12 @@ func proseOnly(ctx context.Context, e *Env, why string) (*checked, *schema.Manif
 	if err != nil {
 		return nil, nil, cleanError(err, clean)
 	}
+	branch, err := currentBranch(repoRoot(path))
+	if err != nil {
+		return nil, nil, cleanError(err, clean)
+	}
 	out := &checked{clean: clean, Run: report.Run{
-		Environment: env.EnvID(m.Name, currentBranch(repoRoot(path))),
+		Environment: env.EnvID(m.Name, branch),
 		Branch:      branchName(e, ""), Commit: commitSHA(e), NothingToCheck: why,
 	}}
 	out.files = fileFindings(ctx, e, report.Configure(m.Policy), &out.Run, "")

@@ -29,7 +29,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -39,6 +38,7 @@ import (
 	"sync"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/security"
 	"github.com/antifailure/antifailure/engine/pkg/livekey"
@@ -398,7 +398,11 @@ func tracked(ctx context.Context, dir string) (string, []string, error) {
 
 func git(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd, err := projectgit.Command(ctx, dir, args...)
+	if err != nil {
+		said, _, _ := strings.Cut(err.Error(), "\n")
+		return nil, fmt.Errorf("git could not list its files: %s", said)
+	}
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err == nil {

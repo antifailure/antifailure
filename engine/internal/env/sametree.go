@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 )
 
 // extent is what is known of a change before the interface is inspected.
@@ -68,7 +69,7 @@ func (o *Orchestrator) readChange(ctx context.Context, onDisk bool) extent {
 // askGit answers with git's own error, because an empty answer means "clean" to
 // some of the questions below and a failure must never read as that.
 func (o *Orchestrator) askGit(ctx context.Context, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", o.opts.Root}, args...)...).Output()
+	out, err := projectgit.Output(ctx, o.opts.Root, args...)
 	return strings.TrimRight(string(out), "\n"), err
 }
 

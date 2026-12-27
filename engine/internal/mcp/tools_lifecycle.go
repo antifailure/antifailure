@@ -209,7 +209,10 @@ func newTeardownTool(p *Project, eng *Engine, down tearDown) *Tool {
 // stops a model destroying an environment it did not mean to, and checking it
 // is what stops the name being decorative.
 func checkBranchAssertion(p *Project, asserted string) *Fault {
-	current := currentBranch(p.Root)
+	current, err := currentBranch(p.Root)
+	if err != nil {
+		return refineBranchFault(asFault(err))
+	}
 	if asserted == current {
 		return nil
 	}
@@ -471,8 +474,12 @@ type serviceDoc struct {
 }
 
 func describeStatus(ctx context.Context, p *Project, status readStatus) (any, *Fault) {
+	branch, err := currentBranch(p.Root)
+	if err != nil {
+		return nil, refineBranchFault(asFault(err))
+	}
 	out := statusResult{
-		Kind: "environment_status", Branch: neutralize(currentBranch(p.Root), 255),
+		Kind: "environment_status", Branch: neutralize(branch, 255),
 	}
 	ctx, use := withCopyUse(ctx)
 	res, available, err := status(ctx)

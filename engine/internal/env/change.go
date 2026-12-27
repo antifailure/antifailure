@@ -5,11 +5,11 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 )
 
 // ChangeOptions are the parts of a change analysis the caller decides.
@@ -143,7 +143,7 @@ func (o *Orchestrator) RepoReader(ctx context.Context, opts ChangeOptions) (func
 	if err != nil || !disk {
 		return read, err
 	}
-	top, err := exec.CommandContext(ctx, "git", "-C", source.Root, "rev-parse", "--show-toplevel").Output()
+	top, err := projectgit.Output(ctx, source.Root, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return nil, err
 	}

@@ -114,6 +114,10 @@ func newCheckChangeTool(p *Project, eng *Engine, check checkChange) *Tool {
 					"NOT AVAILABLE. This build cannot check a whole change through this server, "+
 						"so nothing was checked. This is not a pass. Run 'af test' in a terminal.")
 			}
+			// Its own refusal would name a flag, which this tool does not have.
+			if _, err := currentBranch(p.Root); err != nil {
+				return nil, refineBranchFault(asFault(err))
+			}
 			return eng.Submit(call, "check_change", args,
 				func(ctx context.Context, runID string) (string, *ResultBody, *Fault) {
 					return runCheckChange(ctx, eng, runID, check)

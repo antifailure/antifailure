@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"slices"
 	"sort"
 	"strings"
@@ -21,6 +20,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/load"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
@@ -773,7 +773,11 @@ func branchName(e *Env, override string) string {
 	if ref := e.Getenv("GITHUB_HEAD_REF"); ref != "" {
 		return ref
 	}
-	return currentBranch(e.WorkDir)
+	branch, err := currentBranch(e.WorkDir)
+	if err != nil {
+		return "unknown" // for the report of a run that was refused for it
+	}
+	return branch
 }
 
 func commitSHA(e *Env) string {
@@ -783,7 +787,7 @@ func commitSHA(e *Env) string {
 	if sha := e.Getenv("GITHUB_SHA"); sha != "" {
 		return sha
 	}
-	out, err := exec.Command("git", "-C", e.WorkDir, "rev-parse", "HEAD").Output()
+	out, err := projectgit.Output(context.Background(), e.WorkDir, "rev-parse", "HEAD")
 	if err != nil {
 		return ""
 	}

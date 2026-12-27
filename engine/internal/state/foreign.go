@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -14,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 )
 
 // ownState are the names in the state directory that af believes when it reads
@@ -267,15 +267,15 @@ func trackedUnder(ctx context.Context, top, dir string, info os.FileInfo, own []
 		return nil, err
 	}
 	folder := filepath.ToSlash(inTop)
-	if err := answersFor(ctx, top); err != nil {
+	if err := answersFor(top); err != nil {
 		return nil, err
 	}
 	folds := foldsNames(dir, info)
-	args := []string{"ls-files", "-z", "--cached"}
+	args := []string{"-z", "--cached"}
 	if !folds {
 		args = append(args, "--", folder)
 	}
-	out, err := gitIn(ctx, top, args...)
+	listed, err := projectgit.ListForAnyOwner(ctx, top, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -295,7 +295,7 @@ func trackedUnder(ctx context.Context, top, dir string, info os.FileInfo, own []
 		return answer
 	}
 	depth := strings.Count(folder, "/") + 1
-	for _, path := range strings.Split(out, "\x00") {
+	for _, path := range strings.Split(string(listed), "\x00") {
 		parts := strings.SplitN(path, "/", depth+2)
 		if len(parts) < depth {
 			continue
@@ -320,12 +320,11 @@ func trackedUnder(ctx context.Context, top, dir string, info os.FileInfo, own []
 
 // answersFor is an error unless git, asked in top, answers about the repository
 // whose files are in top.
-func answersFor(ctx context.Context, top string) error {
-	out, err := gitIn(ctx, top, "rev-parse", "--show-toplevel")
+func answersFor(top string) error {
+	answered, err := projectgit.Top(top)
 	if err != nil {
 		return err
 	}
-	answered := filepath.FromSlash(strings.TrimRight(out, "\r\n"))
 	want, err := os.Stat(top)
 	if err != nil {
 		return err
@@ -338,21 +337,4 @@ func answersFor(ctx context.Context, top string) error {
 		return errors.New("it answers for " + answered + " and not for " + top)
 	}
 	return nil
-}
-
-// gitIn asks git one question in dir.
-func gitIn(ctx context.Context, dir string, args ...string) (string, error) {
-	// safe.directory, because a checkout owned by another user is usual in a
-	// container and this only reads names. fsmonitor off, because that setting
-	// makes git run a program. A repository without a .git is not looked for.
-	cmd := exec.CommandContext(ctx, "git", append([]string{"--literal-pathspecs", "-c", "safe.directory=*",
-		"-c", "safe.bareRepository=explicit", "-c", "core.fsmonitor=false", "-C", dir}, args...)...)
-	// A hook runs with the first four set, and they would point git somewhere
-	// else. The others keep git from reaching the network or asking a person.
-	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(v string) bool {
-		key, _, _ := strings.Cut(v, "=")
-		return slices.Contains([]string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"}, key)
-	}), "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=")
-	out, err := cmd.Output()
-	return string(out), err
 }

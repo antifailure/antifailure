@@ -5,13 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/coverage"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/projectgit"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/uiinspect"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
@@ -96,7 +96,7 @@ func (o *Orchestrator) changedPaths(ctx context.Context, wanted bool) (paths []s
 		return nil, false
 	}
 	git := func(args ...string) (string, error) {
-		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", o.opts.Root}, args...)...).Output()
+		out, err := projectgit.Output(ctx, o.opts.Root, args...)
 		return string(out), err
 	}
 	names, err := git("diff", "--name-only", "-z", "--no-renames", "--no-relative", "--ignore-submodules=none", base+"...HEAD")
