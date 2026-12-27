@@ -89,16 +89,24 @@ type sampler struct {
 	// failed says that the last look did, and cutOff that no look could come after
 	// it and that it was not the end of the run anyway.
 	failed, cutOff bool
-	// widest is the longest time without a look, also before the first and
-	// after the last. The migration's wait for a look is not in it: it runs
-	// nothing then, so no lock of its own goes unseen.
+	// widest is the longest time without a look that saw both the locks and who waits,
+	// also before the first and after the last. good is when the last such look was sent,
+	// and idle how long a migration has waited for a look since. That is not in widest: it
+	// runs nothing then, so no lock of its own goes unseen.
 	widest time.Duration
+	good   time.Time
+	idle   time.Duration
 
 	// looks counts the samples that read pg_locks, and refused the looks before
 	// a COMMIT that did not.
 	looks, refused int
 	// waited is how long migrations stood before a COMMIT for a look.
 	waited time.Duration
+	// stands is since when one stands there now.
+	stands time.Time
+
+	// waits looks at the same moments for who has to wait.
+	waits *waitLog
 
 	// ask is how an applier has the sampler look before a COMMIT.
 	ask  chan chan struct{}
@@ -124,7 +132,7 @@ type look struct {
 // to the session holding it until that statement returns, which is exactly
 // when the interesting part is over.
 func watchLocks(
-	ctx context.Context, conn *pgx.Conn, exclude []int32, every time.Duration,
+	ctx context.Context, conn *pgx.Conn, exclude []int32, every time.Duration, waits ...*waitLog,
 ) *sampler {
 	// A migration can lock what this connection's own query reads, REINDEX of a
 	// system table for one. Before a COMMIT the query would then wait for the
@@ -136,8 +144,12 @@ func watchLocks(
 		holds: map[string]*LockHold{},
 		ask:   make(chan chan struct{}),
 		stop:  make(chan struct{}), done: make(chan struct{}),
-		// Nobody looks before the first look either.
-		last: look{sent: time.Now()},
+	}
+	// Nobody looks before the first look either.
+	s.good = time.Now()
+	s.last.sent = s.good
+	if len(waits) > 0 {
+		s.waits = waits[0]
 	}
 	go s.run(ctx, every)
 	return s
@@ -150,7 +162,7 @@ func (s *sampler) finish() []LockHold {
 	// Looks that failed until the end, a lost connection for one, have no later
 	// look that could say how long nobody looked.
 	s.mu.Lock()
-	gap := time.Since(s.last.sent) - s.ours
+	gap := time.Since(s.good) - s.idle
 	s.widest = max(s.widest, gap)
 	failed := s.failed
 	s.mu.Unlock()
@@ -178,11 +190,12 @@ func (s *sampler) answers(ctx context.Context) bool {
 func (s *sampler) beforeCommit(ctx context.Context) {
 	from := time.Now()
 	s.mu.Lock()
-	s.asked = from
+	s.asked, s.stands = from, from
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		s.waited += time.Since(from)
+		s.stands = time.Time{}
 		s.mu.Unlock()
 	}()
 	done := make(chan struct{})
@@ -422,18 +435,28 @@ WHERE l.pid <> pg_backend_pid()
 func (s *sampler) sample(ctx context.Context, periodic bool) bool {
 	now := look{sent: time.Now(), holders: map[string]map[string]bool{}}
 	seen, err := s.read(ctx, &now)
+	missed := err
+	if err == nil && s.waits != nil {
+		s.mu.Lock()
+		stood := s.waited
+		if !s.stands.IsZero() {
+			stood += time.Since(s.stands)
+		}
+		s.mu.Unlock()
+		missed = s.waits.look(ctx, s.conn, s.exclude, stood)
+	}
 
 	// Not locked while the server answers: a migration that comes to its COMMIT
 	// meanwhile has to be able to say since when it waits.
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.failed = err != nil
+	s.failed = missed != nil
+	// Keep the first error. A cancelled context at the end of the run
+	// produces one every tick and the first is the informative one.
+	if s.err == nil {
+		s.err = missed
+	}
 	if err != nil {
-		// Keep the first error. A cancelled context at the end of the run
-		// produces one every tick and the first is the informative one.
-		if s.err == nil {
-			s.err = err
-		}
 		return false
 	}
 	for _, l := range seen {
@@ -465,6 +488,11 @@ func (s *sampler) sample(ctx context.Context, periodic bool) bool {
 	s.wait(now.done)
 	s.count(now)
 	s.looks++
+	if missed != nil {
+		return false
+	}
+	s.widest = max(s.widest, now.done.Sub(s.good)-s.idle)
+	s.good, s.idle = now.sent, 0
 	return true
 }
 
@@ -504,6 +532,7 @@ func (s *sampler) read(ctx context.Context, now *look) ([]lockRow, error) {
 func (s *sampler) wait(until time.Time) {
 	if !s.asked.IsZero() {
 		s.ours += until.Sub(s.asked)
+		s.idle += until.Sub(s.asked)
 		s.asked = until
 	}
 }
@@ -526,7 +555,6 @@ func (s *sampler) count(now look) {
 	// The server's clock can be set while the migration runs. The two looks
 	// were never further apart than this process saw.
 	proven = min(proven, now.done.Sub(before.sent)) - s.ours
-	s.widest = max(s.widest, now.done.Sub(before.sent)-s.ours)
 	s.last, s.ours = now, 0
 	if proven <= 0 {
 		return

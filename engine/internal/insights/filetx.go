@@ -78,7 +78,13 @@ func (f *fileTx) exec(ctx context.Context, sql string) (bool, error) {
 	case words.start("ROLLBACK") && words.has("TO"):
 		// Back to a savepoint. The transaction goes on, and so does the file's.
 	case words.start("COMMIT"), words.start("END"), words.start("ROLLBACK"), words.start("ABORT"):
+		ends := f.own && !f.whole && (words.start("COMMIT") || words.start("END"))
 		f.own = f.own && words.has("AND", "CHAIN")
+		if ends {
+			// The file gives its locks back here, so the statements after it must not
+			// look as if they held them.
+			return false, f.commit(ctx)
+		}
 		return false, nil
 	}
 	if !f.whole && !f.own && runsAlone(sql, f.major()) {

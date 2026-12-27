@@ -163,6 +163,8 @@ var migrationTitles = map[string]*regexp.Regexp{
 		`for at least [0-9.ms]{2,12}, the strongest was (?:ACCESS SHARE|ROW SHARE|ROW EXCLUSIVE|` +
 		`SHARE UPDATE EXCLUSIVE|SHARE|SHARE ROW EXCLUSIVE|EXCLUSIVE|ACCESS EXCLUSIVE|` +
 		`(?:Access|Row|Share|Update|Exclusive)+Lock)\.$`),
+	gate.RuleMigrationLock + waitTitle: regexp.MustCompile(`^Nobody can (?:read or change|change|change the same rows in) ` +
+		`([A-Za-z0-9_.-]{1,63}) for at least [0-9.ms]{2,12} while this change runs\.$`),
 	gate.RuleMigrationRewrite: regexp.MustCompile(`^Postgres rewrote [0-9]{1,6} tables?\.$`),
 	gate.RuleQueryRegression: regexp.MustCompile(`^Against the baseline, ` +
 		`(?:[0-9]{1,6} statements? (?:is slower|are slower|runs more often|run more often|is new|are new)(?:, |\.$)){1,3}$`),
@@ -181,6 +183,9 @@ func findingMigrationWords(f report.Finding) ruleWords {
 	return words
 }
 
+// waitTitle marks the second shape of the lock rule.
+const waitTitle = " wait"
+
 // migrationTitle is the finding's own title when it has the shape of its rule.
 func migrationTitle(f report.Finding, own string) string {
 	shape := migrationTitles[f.Rule]
@@ -188,6 +193,9 @@ func migrationTitle(f report.Finding, own string) string {
 		return own
 	}
 	m := shape.FindStringSubmatch(f.Title)
+	if other := migrationTitles[f.Rule+waitTitle]; m == nil && other != nil {
+		m = other.FindStringSubmatch(f.Title)
+	}
 	if m == nil || len(m) > 1 && m[1] != f.Where {
 		return own
 	}
@@ -207,6 +215,16 @@ func rowsIn(detail string) string {
 		return ""
 	}
 	return " The branch holds about " + m[1] + " rows in this table."
+}
+
+var linePattern = regexp.MustCompile(`^([A-Za-z0-9_./-]{1,200}), line ([0-9]{1,6}): `)
+
+// lineIn repeats the file and the line that a wait came from, and never its statement.
+func lineIn(detail string) string {
+	if m := linePattern.FindStringSubmatch(detail); m != nil {
+		return " It comes from " + m[1] + ", line " + m[2] + "."
+	}
+	return ""
 }
 
 var ruleNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]*(\.[a-z0-9_-]+){0,3}$`)

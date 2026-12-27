@@ -128,3 +128,13 @@ func TestInsights_AFailureShowsItsSlowStatementWithoutAFileCount(t *testing.T) {
 	require.NotContains(t, briefInsights(NewOutput(io.Discard, io.Discard), full), "slow_part")
 	require.NotContains(t, full.Explain(), "slow_part")
 }
+
+func TestInsightsBrief_WithoutAdviceThereIsNoLineForIt(t *testing.T) {
+	t.Parallel()
+	full := briefFixture()
+	require.Contains(t, briefInsights(&Output{}, full), "  fix  ")
+	for i := range full.Rehearsal.Lint {
+		full.Rehearsal.Lint[i].Fix = ""
+	}
+	require.NotContains(t, briefInsights(&Output{}, full), "  fix  ")
+}

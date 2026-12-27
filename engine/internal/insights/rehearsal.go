@@ -36,6 +36,8 @@ type Applier interface {
 // StatementTiming is one statement and what it cost.
 type StatementTiming struct {
 	removals []removal
+	// raw is SQL as it was sent.
+	raw string
 	// Migration and Index locate the statement in the repository.
 	Migration string `json:"migration,omitempty"`
 	Index     int    `json:"index,omitempty"`
@@ -70,6 +72,8 @@ type Rehearsal struct {
 	TotalMS float64 `json:"total_ms"`
 	// Locks is the strongest lock seen on each table while it ran.
 	Locks []LockHold `json:"locks,omitempty"`
+	// Waits is who had to wait for a table and how long. Nil when nobody could look.
+	Waits []Wait `json:"waits,omitempty"`
 	// LocksNotObserved says that Locks is empty because nothing saw the
 	// migrations' locks, not because they took none. Missing says why.
 	LocksNotObserved bool `json:"locks_not_observed,omitempty"`
@@ -240,7 +244,8 @@ func Rehearse(
 
 	before := Recorded(ctx, conn, set.Tool)
 
-	locks := watchLocks(ctx, watch, exclude, LockSampleInterval)
+	waits := newWaitLog(ctx, watch)
+	locks := watchLocks(ctx, watch, exclude, LockSampleInterval, waits)
 	clock := startStopwatch()
 	var timings []StatementTiming
 	var applyErr error
@@ -272,6 +277,7 @@ func Rehearse(
 		}
 		attachRewrites(&r, watcher.rewrites(ctx))
 	}
+	r.Waits = waits.result(r.Statements)
 
 	// A tool's history that reads the same before and after says that the command
 	// applied nothing. One that cannot be read says neither.
@@ -280,6 +286,9 @@ func Rehearse(
 	same := readable && maps.Equal(before, after)
 	if !set.SQLAvailable() {
 		r.Recorded = after
+		if readable {
+			nameRan(r.Waits, before, after)
+		}
 		r.Unmoved = same
 		r.Unseen = watcher == nil && len(r.Statements) == 0 && !same
 	}
@@ -556,7 +565,7 @@ func (a *SQLApplier) applyWatched(
 			if ran {
 				out = append(out, StatementTiming{
 					Migration: st.Migration, Index: st.Index,
-					SQL: normalise(st.SQL), MS: ms,
+					SQL: normalise(st.SQL), raw: st.SQL, MS: ms,
 				})
 			}
 			if err != nil {

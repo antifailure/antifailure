@@ -97,6 +97,13 @@ func (o *Orchestrator) RunInsights(
 	if err != nil {
 		return full, err
 	}
+	if full.Rehearsal != nil {
+		files, why := o.changedFiles(ctx)
+		if why != "" {
+			files = nil
+		}
+		insights.Place(os.DirFS(o.opts.Root), full.Rehearsal.Waits, files)
+	}
 	full.Rolling, full.Off = o.rolling(ctx, s, runOpts.Config, full, opts)
 	if !opts.SkipRehearsal && runOpts.Config.Enabled && runOpts.Config.MigrationRehearsal {
 		o.noteMissed(ctx, &full, runOpts.Rehearsal)
@@ -106,15 +113,9 @@ func (o *Orchestrator) RunInsights(
 
 // noteMissed does not select a different tool or change what runs.
 func (o *Orchestrator) noteMissed(ctx context.Context, full *insights.Full, target *insights.Target) {
-	ref := o.previousRef(insights.DefaultRollingAgainst)
-	if ref == "" {
-		full.Missing = append(full.Missing, "No base branch was found, so the list of changed migrations was not checked.")
-		return
-	}
-	diff, err := o.askGit(ctx, "diff", "--relative", "--name-only", "--no-renames", "--diff-filter=AMT", "-z", ref, "--", ".")
-	extra, otherErr := o.askGit(ctx, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
-	if err != nil || otherErr != nil {
-		full.Missing = append(full.Missing, "Git could not list changed migrations, so their coverage was not checked.")
+	files, why := o.changedFiles(ctx)
+	if why != "" {
+		full.Missing = append(full.Missing, why)
 		return
 	}
 	var set insights.MigrationSet
@@ -123,7 +124,21 @@ func (o *Orchestrator) noteMissed(ctx context.Context, full *insights.Full, targ
 	} else {
 		set = insights.Locate(os.DirFS(o.opts.Root), o.opts.Manifest)
 	}
-	full.Skipped = set.Missed(strings.Split(diff+extra, "\x00"), full.Rehearsal)
+	full.Skipped = set.Missed(files, full.Rehearsal)
+}
+
+// changedFiles are the files of this change, or why nobody can list them.
+func (o *Orchestrator) changedFiles(ctx context.Context) (files []string, why string) {
+	ref := o.previousRef(insights.DefaultRollingAgainst)
+	if ref == "" {
+		return nil, "No base branch was found, so the list of changed migrations was not checked."
+	}
+	diff, err := o.askGit(ctx, "diff", "--relative", "--name-only", "--no-renames", "--diff-filter=AMT", "-z", ref, "--", ".")
+	extra, otherErr := o.askGit(ctx, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
+	if err != nil || otherErr != nil {
+		return nil, "Git could not list changed migrations, so their coverage was not checked."
+	}
+	return strings.Split(diff+extra, "\x00"), ""
 }
 
 // rollingDecision is what the check settles before it spends anything.

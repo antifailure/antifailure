@@ -116,6 +116,8 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 					"database sessions, or give the database more CPU time.",
 			})
 		}
+		waits, lint := waitFindings(r.Waits, r.Lint, p)
+		out = append(out, waits...)
 		for _, l := range r.Locks {
 			level := p.LockLevel(l.HeldMS)
 			if level == report.LevelIgnore && !l.Blocking {
@@ -124,8 +126,8 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 			m.Locks = append(m.Locks, report.Lock{
 				Table: l.Table, Mode: l.Mode, HeldMS: l.HeldMS, Blocking: l.Blocking,
 			})
-			if level == report.LevelIgnore {
-				continue
+			if level == report.LevelIgnore || r.Waits != nil {
+				continue // the waits say more
 			}
 			detail := fmt.Sprintf(
 				"The time covers every lock on the table together, so the strongest may have been held "+
@@ -167,7 +169,7 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 			})
 		}
 
-		for _, l := range r.Lint {
+		for _, l := range lint {
 			// The finding carries the lint rule's own name, not migration_lint,
 			// because "migration_lint" in a comment tells nobody what to change.
 			// Availability rules route to the migration_lint policy key, which

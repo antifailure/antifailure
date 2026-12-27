@@ -69,6 +69,15 @@ func Extrapolate(r *Rehearsal, profile *volume.Profile, reason string) {
 	}
 	r.ProfileCollectedAt = profile.CollectedAt
 	for _, l := range r.Locks {
+		if r.Waits != nil {
+			// The transaction can be much longer than its lock stopped anybody.
+			l.HeldMS = 0
+			for _, w := range r.Waits {
+				if w.Table == l.Table && w.Stops != StopsRows {
+					l.HeldMS = max(l.HeldMS, w.HeldMS)
+				}
+			}
+		}
 		if l.HeldMS <= 0 {
 			continue
 		}

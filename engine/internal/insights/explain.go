@@ -20,6 +20,10 @@ func (f Full) Explain() string {
 		b.WriteString(r.Explain())
 	}
 
+	if f.Rehearsal != nil {
+		b.WriteString(WaitsText(f.Rehearsal.Waits))
+	}
+
 	for _, gap := range f.Skipped {
 		fmt.Fprintln(&b, gap)
 	}
@@ -104,9 +108,9 @@ func (r Rehearsal) Explain() string {
 	}
 
 	b.WriteString(r.RecordSummary())
-	if len(r.Lint) > 0 {
+	if lint := r.LintLeft(); len(lint) > 0 {
 		b.WriteString("What these migrations do to a table this size:\n")
-		for _, l := range r.Lint {
+		for _, l := range lint {
 			// The identifier leads, because it is the thing that does not move
 			// and therefore the thing somebody writes down. A report that shows
 			// only the title makes a reader go and find the identifier
@@ -115,7 +119,11 @@ func (r Rehearsal) Explain() string {
 			if l.Table != "" {
 				fmt.Fprintf(b, "    on %s, about %d rows\n", coverage.Flatten(l.Table), l.Rows)
 			}
-			fmt.Fprintf(b, "    %s\n    Instead: %s\n    %s\n", coverage.Flatten(l.Detail), coverage.Flatten(l.Fix), coverage.Flatten(l.Statement))
+			fmt.Fprintf(b, "    %s\n", coverage.Flatten(l.Detail))
+			if l.Fix != "" {
+				fmt.Fprintf(b, "    Instead: %s\n", coverage.Flatten(l.Fix))
+			}
+			fmt.Fprintf(b, "    %s\n", coverage.Flatten(l.Statement))
 		}
 		b.WriteString("\n")
 	}

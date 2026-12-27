@@ -69,3 +69,31 @@ func (l Looks) Unread() time.Duration { return l.s.apart() }
 
 // Finish ends it and returns the report.
 func (l Looks) Finish() []LockHold { return l.s.finish() }
+
+// SlowLooks is the sampler with looks that start late, as beside a busy server. Nothing
+// but BeforeCommit makes it look.
+func SlowLooks(ctx context.Context, conn *pgx.Conn, late time.Duration) *Slow {
+	w := newWaitLog(ctx, conn)
+	return &Slow{s: &sampler{conn: conn, holds: map[string]*LockHold{}, waits: w,
+		ask: make(chan chan struct{}), done: make(chan struct{})}, late: late}
+}
+
+// Slow is what SlowLooks returns.
+type Slow struct {
+	s    *sampler
+	late time.Duration
+}
+
+// BeforeCommit is beforeCommit, with the look late.
+func (l *Slow) BeforeCommit(ctx context.Context) {
+	go func() {
+		done := <-l.s.ask
+		time.Sleep(l.late)
+		l.s.sample(ctx, false)
+		close(done)
+	}()
+	l.s.beforeCommit(ctx)
+}
+
+// Waits is who had to wait.
+func (l *Slow) Waits() []Wait { return l.s.waits.result(nil) }

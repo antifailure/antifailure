@@ -321,6 +321,15 @@ func longestLock(full insights.Full, m *report.Migration) (string, float64) {
 		}
 	}
 	if full.Rehearsal != nil {
+		if full.Rehearsal.Waits != nil {
+			// A lock that stops nobody is not one to measure here.
+			for _, w := range full.Rehearsal.Waits {
+				if w.Stops != insights.StopsRows {
+					consider(w.Table, w.HeldMS)
+				}
+			}
+			return table, worst
+		}
 		for _, l := range full.Rehearsal.Locks {
 			consider(l.Table, l.HeldMS)
 		}
@@ -404,7 +413,9 @@ func migrationSummary(
 		// withholding both of them already do.
 		table, _ := safeIdentifier(worstTable)
 		fmt.Fprintf(&b, "The longest lock was held on %s for at least %.0fms. ", table, worst)
-	} else if n := len(full.Rehearsal.Locks); n > 0 {
+	} else if n := len(full.Rehearsal.Locks); n > 0 && full.Rehearsal.Waits != nil {
+		fmt.Fprintf(&b, "%d %s locked, and no wait was long enough to measure. ", n, plural(n, "table was", "tables were"))
+	} else if n > 0 {
 		fmt.Fprintf(&b, "%d %s locked, but not seen long enough to measure. ", n, plural(n, "table was", "tables were"))
 	} else if full.Rehearsal.LocksNotObserved {
 		b.WriteString("No lock was seen. That does not mean that there was none, because " +
