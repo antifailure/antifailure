@@ -42,5 +42,5 @@ func TestAServiceThatFailsIsToldFromOneThatWasStopped(t *testing.T) {
 		}
 		_ = r.Close()
 	})
-	healthtest.Run(t, r, envID, conformance.DefaultShellImage, 75*time.Second, true)
+	healthtest.Run(t, r, envID, conformance.DefaultShellImage, 75*time.Second, true, nil)
 }
