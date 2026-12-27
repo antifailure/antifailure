@@ -8,7 +8,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { answerOf, callModel, prompt, type ModelConfig } from '../src/model.ts';
+import { answerOf, callModel, prompt, type ModelConfig, guarded } from '../src/model.ts';
+import { CassetteMiss } from '../src/cassette.ts';
+import { ExpectationReader } from '../src/expect.ts';
 import { PromptGuard } from '../src/promptguard.ts';
 import { run } from '../src/execute.ts';
 import { runDesktop } from '../src/drivers/desktop.ts';
@@ -265,7 +267,7 @@ const bundle = `base64-${Buffer.from(JSON.stringify({
 const HARD = ['Made up@pass w0rd&9', SEED, '482913', REGISTERED];
 
 /** Every surface, and how to run a workflow there that asks a model. Only the
- *  two that hand their page to a ModelPlanner do. A new surface, or a new place
+ *  ones with a function here do. A new surface, or a new place
  *  that builds a planner, fails the test below until it has a row. */
 const ROWS: Readonly<Record<string, ((guard: PromptGuard, seen: string[], learned: string[]) => Promise<void>) | 'asks no model'>> = {
   web: async (guard, seen, learned) => {
@@ -327,8 +329,8 @@ test('no surface lets a model see a secret, however the page writes it', async (
   assert.deepEqual(Object.keys(ROWS).filter((s) => !/exploration|inspection|probe/.test(s)).sort(), [...surfaces()].sort());
   const src = fileURLToPath(new URL('../src/', import.meta.url));
   const planners = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts'))
-    .filter((f) => /new ModelPlanner\(|\bcallModel\(/.test(readFileSync(join(src, f), 'utf8'))).map((f) => f.replaceAll('\\', '/'));
-  assert.deepEqual(planners.sort(), ['drivers/desktop.ts', 'execute.ts'], 'a new place that asks a model needs a row here');
+    .filter((f) => /new (?:ModelPlanner|ExpectationReader)\(|\bcallModel\(/.test(readFileSync(join(src, f), 'utf8'))).map((f) => f.replaceAll('\\', '/'));
+  assert.deepEqual(planners.sort(), ['drivers/desktop.ts', 'execute.ts', 'model.ts'], 'a new place that asks a model needs a row here');
 
   for (const [surface, ask] of Object.entries(ROWS)) {
     if (ask === 'asks no model') continue;
@@ -337,14 +339,14 @@ test('no surface lets a model see a secret, however the page writes it', async (
       const seen: string[] = [];
       const learned: string[] = [];
       await ask(guard, seen, learned);
-      assert.equal(seen.length, 1, 'the model was asked');
+      assert.ok(seen.length >= 1, 'the model was asked');
       assert.ok(learned.some((v) => v.startsWith('Antifailure-')), 'the made up password was told');
       const secrets = [...HARD, ...learned, ...(surface === 'web' ? [TOKEN, ACCESS] : [])];
       for (const secret of secrets) {
         for (const [form, write] of Object.entries(WRITTEN)) {
           assert.ok(shows(write(secret), secret), `the control: ${form} shows ${secret}`);
         }
-        assert.ok(!shows(seen[0]!, secret), `${secret} is in the prompt`);
+        for (const sent of seen) assert.ok(!shows(sent, secret), `${secret} is in a prompt`);
       }
       assert.match(seen[0]!, /Copy \[hidden-\d+\]/);
     });
@@ -503,4 +505,80 @@ test('the guard is the only way to the provider from the entry point', () => {
   const source = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
   assert.match(source, /const complete = guard\.wrap\(answers\);/);
   assert.equal(source.match(/\bcallModel\b/g)?.length, 3, 'imported once, recorded once, live once');
+});
+
+test('a quote is matched as it is shown, and printed without the value', async () => {
+  const guard = new PromptGuard();
+  guard.learn(['made0up1pass2word']);
+  const line = 'Release 9 is live for made0up1pass2word';
+  const answer = (verdict: string, quote: string) =>
+    guard.wrap(async (p) => p.startsWith('You check a claim')
+      ? (p.includes('Not Release') ? 'VERDICT: false' : 'VERDICT: true')
+      : JSON.stringify({ answers: [{ n: 1, answer: verdict, quotes: [quote] }] }));
+  const met = await new ExpectationReader(config, answer('met', 'live for [hidden-1]')).read([line], line);
+  assert.equal(met.judgement, 'met', met.answers[0]?.why);
+  assert.equal(met.answers[0]?.expectation, 'Release 9 is live for [hidden-1]');
+  assert.doesNotMatch(JSON.stringify(met), /made0up1pass2word/);
+  const no = await new ExpectationReader(config, answer('met', '[hidden-1]')).read(['The release is live'], `Not ${line}`);
+  assert.equal(no.judgement, 'unclear');
+  assert.doesNotMatch(JSON.stringify(no), /Not Release|made0up1pass2word/);
+});
+
+test('what a provider says when it refuses is short, and holds no key and no secret', async () => {
+  const guard = new PromptGuard();
+  guard.learn(['made0up1pass2word']);
+  const server = createServer((_, res) => res.writeHead(401).end(`bad key plain-key-value for made0up1pass2word\n${'x'.repeat(5000)}`));
+  const baseURL = await listening(server);
+  try {
+    for (const provider of ['anthropic', 'openai'] as const) {
+      const asked = guard.wrap(callModel)('hello', { ...config, provider, baseURL, apiKey: 'plain-key-value' });
+      await assert.rejects(async () => asked, (err: Error) => {
+        assert.equal(err.message, 'The provider refused the request (HTTP 401).');
+        assert.ok(err.message.length < 250, String(err.message.length));
+        return true;
+      });
+    }
+  } finally {
+    server.close();
+  }
+  // A recording that is not there is said as it is, because it names what to do.
+  const missing = new CassetteMiss('k', '/x', 1);
+  await assert.rejects(async () => guard.wrap(async () => { throw missing; })('hello', config), (err) => err === missing);
+});
+
+test('a run that names a model and no function to ask with is refused', () => {
+  assert.throws(() => guarded(undefined), /keeps secrets back/);
+});
+
+for (const [kind, input, echoed] of [
+  ['outer spaces', '   example@42!   ', 'example@42!'],
+  ['one line', 'first-value\r\nsecond-value\nthird-value', 'second-value'],
+  ['wrapped whitespace', 'first   value 42!', 'first\n  value\t42!'],
+  ['collapsed lines', 'red\r\nblue', 'red blue'],
+  ['wrapped cut', 'north  west!42', 'north\nwest!\n[24 characters left out here]\nend'],
+] as const) {
+  test('typed guard ' + kind, () => {
+    const guard = new PromptGuard();
+    guard.wrap(async () => '').typed!(input);
+    const shown = guard.hide(echoed).text;
+    assert.equal(shown, kind === 'wrapped cut' ? '[hidden-1]\n[24 characters left out here]\nend' : '[hidden-1]');
+  });
+}
+
+test('typed guard short values keep surrounding words readable', () => {
+  const guard = new PromptGuard();
+  const complete = guard.wrap(async () => '');
+  for (const v of ['a', 'on', 'cat', ' ', '\n']) complete.typed!(v);
+  assert.equal(guard.hide('catalog online data a on cat').text, 'catalog online data [hidden-1] [hidden-2] [hidden-3]');
+});
+
+test('an answer made to keep the guard searching is given back at once', async () => {
+  const guard = new PromptGuard();
+  guard.wrap(async () => '').typed!('first-value');
+  const ask = async (answer: string) => answerOf(await guard.wrap(async () => answer)('The screen shows first-value.', config)).text;
+  const slow = `{"quote":[""${'\t""'.repeat(28)}`;
+  const from = performance.now();
+  assert.equal(await ask(slow), slow);
+  assert.ok(performance.now() - from < 1000);
+  assert.equal(await ask('{"quotes":[ "[hidden-1]" , "b" ]}'), '{"quotes":[ "first-value" , "b" ]}');
 });

@@ -116,10 +116,9 @@ expect:
   - '"Eleven posts are live."'
 ```
 
-Prefer that form for a terminal. An unquoted expectation is judged by how many
-of its meaningful words appear, and a screen is eighty columns of dense text
-whose words repeat, so the sense of a sentence is matched far more easily there
-than on a page.
+Terminal output stays local, even with a model key. Write the exact words the
+program prints. A missing quote fails the check. If an unquoted sentence only
+shares some words with the output, the runner cannot verify it.
 
 At least one expectation is required, which is stricter than a browser
 workflow. A terminal workflow with nothing to expect can only ever report that

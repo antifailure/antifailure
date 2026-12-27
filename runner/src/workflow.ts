@@ -14,6 +14,7 @@
 // covers sign up, sign in, and checkout in most applications, and it runs with
 // no key, no network, and no cost.
 
+import type { Reading } from './expect.ts';
 import { CONTROL } from './login.ts';
 import type { Page } from './login.ts';
 
@@ -130,6 +131,7 @@ export interface Snapshot {
 
 /** Decides what to do next. */
 export interface Planner {
+  read?(workflow: Workflow, snapshot: Snapshot): Promise<Reading>;
   next(workflow: Workflow, snapshot: Snapshot, history: readonly Action[]): Promise<Action>;
 }
 
@@ -254,7 +256,7 @@ export class DeterministicPlanner implements Planner {
     workflow: Workflow, snapshot: Snapshot, history: readonly Action[],
   ): Promise<Action> {
     if (meetsAll(workflow.expect, snapshot.text)) {
-      return { kind: 'done', why: 'Every expectation is visible on the page.' };
+      return { kind: 'done', why: found(workflow.expect) };
     }
 
     // What this workflow said to type, before anything this planner guesses.
@@ -426,7 +428,7 @@ export class DeterministicPlanner implements Planner {
     return {
       kind: 'stuck',
       why:
-        `Nothing on this page moves the workflow forward. It offers ${describe(snapshot)}. ` +
+        `Nothing on this page moves the workflow forward. ` +
         `The runner not knowing what to press is not evidence about the application, so it is ` +
         `not counted against it.`,
     };
@@ -484,17 +486,6 @@ export function answerFor(workflow: Workflow, field: string): string | undefined
 /** anchored turns an accessible name into a pattern that matches it exactly. */
 export function anchored(name: string): RegExp {
   return new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i');
-}
-
-function describe(snapshot: Snapshot): string {
-  const parts: string[] = [];
-  if (snapshot.fields.length > 0) {
-    parts.push(`fields ${snapshot.fields.map((f) => f.name).join(', ')}`);
-  }
-  if (snapshot.controls.length > 0) {
-    parts.push(`controls ${snapshot.controls.slice(0, 8).join(', ')}`);
-  }
-  return parts.length > 0 ? parts.join(' and ') : 'nothing at all';
 }
 
 /** What a checker concluded about an expectation.
@@ -623,6 +614,10 @@ export function observed(text: string, from: 'start' | 'end'): string {
   return `No error was showing. Instead it showed: "${cut}"`;
 }
 
+export function found(expectations: readonly string[]): string {
+  return 'Every expectation is visible on the page. Found ' + listExpectations(expectations) + '.';
+}
+
 /** listExpectations names each expectation on its own, quoted, for a line a
  *  person reads: `"Repository", "Branch", "State", "Created"`. Expectations are
  *  judged one by one, and joined with a bare space four of them read as one
@@ -644,9 +639,7 @@ function quoteExpectation(expectation: string): string {
  * trailing double quote is required on the page character for character, up to
  * case and run of whitespace.
  *
- * WHY THIS EXISTS. The word ratio below is right for an expectation written as
- * a sentence about the product, and it is badly wrong for a sentence a page
- * either shows or does not. Two thirds of the meaningful words is a low bar on
+ * WHY THIS EXISTS. An expectation once passed on scattered words. Two thirds of the meaningful words is a low bar on
  * a page with four thousand characters of prose on it: "Use a public http or
  * https link without credentials", the control plane's own refusal, scores six
  * of seven against the UNSUBMITTED careers page, because `public`, `link`,
@@ -675,7 +668,7 @@ const QUOTED = /"([^"]*[^"\s][^"]*)"|\u201c([^\u201d]*[^\u201d\s][^\u201d]*)\u20
  * on a page that said 15.00, and the report said that every expectation was
  * visible. The word that may be missing was the amount.
  */
-function quotedParts(expectation: string): string[] {
+export function quotedParts(expectation: string): string[] {
   const whole = verbatim(expectation);
   if (whole !== undefined && !whole.includes('"')) return [whole];
   return [...expectation.matchAll(QUOTED)].map((m) => (m[1] ?? m[2])!);
@@ -692,14 +685,15 @@ function shows(text: string, exact: string): boolean {
   const needle = normalize(exact).trim();
   if (needle === '') return true;
   const letter = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{M}]/u;
-  const joined = (a: string, b: string) => (letter.test(a) && letter.test(b)) || (/\d/.test(a) && /\d/.test(b));
+  const word = (c: string) => letter.test(c) || /[\d_]/.test(c);
+  const joined = (a: string, b: string) => word(a) && word(b);
   for (let at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, at + 1)) {
     const end = at + needle.length;
     if (joined(haystack[at - 1] ?? '', needle[0]!) || joined(needle[needle.length - 1]!, haystack[end] ?? '')) continue;
     // A whole amount goes on behind a point or a comma: 5 is not 5.99 or 5,000,
     // and it is 5.00. An amount with a point of its own ends where it ends, so
     // that "Version 1.4" is still found on "Version 1.4.2".
-    const goesOn = /(?:^|[^\d.,])\d+$/.test(needle) ? /^[.,](\d+)/.exec(haystack.slice(end)) : null;
+    const goesOn = /(?:^|[^\d.,])\d+(?:[,.]\d{3})*$/.test(needle) ? /^[.,](\d+)/.exec(haystack.slice(end)) : null;
     if (goesOn && !/^0{1,2}$/.test(goesOn[1]!)) continue;
     // And in front of one: 000 is not in 5,000.
     if (/^\d/.test(needle) && /\d[.,]$/.test(haystack.slice(Math.max(0, at - 2), at))) continue;
@@ -746,6 +740,13 @@ function amounts(text: string): Set<number>[] {
   });
 }
 
+export function missingAmount(sentence: string, text: string): boolean {
+  const asked = amounts(sentence);
+  if (!asked.length) return false;
+  const there = amounts(text);
+  return asked.some((amount) => !there.some((shown) => [...amount].some((v) => shown.has(v))));
+}
+
 /** A sentence that says what is missing. "no. 12" is a number and no such word. */
 const DENIES = /\b(?:not|never|without|cannot|hidden|gone|disappears?|disappeared|vanish(?:es|ed)?|no(?!\.? ?\d))\b|n['\u2019]t\b/i;
 /** A sentence about what somebody typed, which is no part of a page's text. */
@@ -781,10 +782,19 @@ export function undecidedAdvice(expectations: readonly string[], text: string, w
   return undefined;
 }
 
+const ARTICLE = /\b(?:the|an|a)\s+/gi;
+const FILLER = /^(?:the|an|a|page|screen|and|is|are|on|in|of|to|for|with|shows?|says?|reads?|displays?|contains?|mentions?)$/i;
+
+export function expectsFailure(sentence: string): boolean {
+  if (DENIES.test(sentence)) return false;
+  return /\b(?:error|errors|failed|failure|declined)\b/i.test(sentence)
+    || FAILURE_SIGNALS.some((pattern) => pattern.test(sentence));
+}
+
 /** judge decides one expectation against the page. */
-export function judge(expectation: string, text: string): Judgement {
-  const haystack = normalize(text);
+export function judge(expectation: string, text: string, exploration = false): Judgement {
   const quoted = quotedParts(expectation);
+  if (quoted.some((q) => !q.trim())) return 'unclear';
   if (undecided(expectation, text) !== undefined) return 'unclear';
   // Never `unclear`. The whole point of quoting a sentence is that its absence
   // is an answer, and the run that found this needed exactly that: "Could not
@@ -792,6 +802,21 @@ export function judge(expectation: string, text: string): Judgement {
   // UNVERIFIED over it exits zero.
   if (quoted.some((q) => !shows(text, q))) return 'unmet';
   const rest = expectation.replace(QUOTED, ' ');
+  if (!exploration) {
+    const error = !expectsFailure(expectation) && FAILURE_SIGNALS.some((p) => p.test(text));
+    if (quoted.length) {
+      const words = rest.split(/\s+/).map(trimPunctuation).filter((w) => w && !FILLER.test(w));
+      if (words.length && error) return 'unclear';
+      return words.every((word) => shows(text, word)) && !missingAmount(rest, text) ? 'met' : 'unclear';
+    }
+    const literal = expectation.trim().replace(/^\(+|[).,!?:;]+$/g, '').replace(ARTICLE, '').trim();
+    const there = literal && shows(text.replace(ARTICLE, ''), literal) && !missingAmount(literal, text);
+    // An old failed payment can stand under the heading that was asked for.
+    if (error) return there ? 'unclear' : 'unmet';
+    return there ? 'met' : 'unclear';
+  }
+  // Only exploratory goals use partial word overlap.
+  const haystack = normalize(text);
   // The quoted words count as well, as they always did. "The page says" only
   // leads up to the quote, and no page has those words on it.
   const words = keywords(expectation).filter((w) => quoted.length === 0 || !LEADS_UP.has(w));
@@ -807,9 +832,7 @@ export function judge(expectation: string, text: string): Judgement {
     // Never with a number missing. It is one word of many to the ratio, and the
     // one that says whether the total is right. Not `unmet` either: "shows 3
     // rows" is true on a page that shows three rows and no 3.
-    const there = amounts(text);
-    const missing = amounts(rest).some((asked) => !there.some((shown) => [...asked].some((v) => shown.has(v))));
-    return missing ? 'unclear' : 'met';
+    return missingAmount(rest, text) ? 'unclear' : 'met';
   }
 
   // The page is showing a failure, which is a real answer rather than an
@@ -839,13 +862,7 @@ export function judgeAll(expectations: readonly string[], text: string): Judgeme
  * case and runs of whitespace, exactly as a quoted expectation is, and the
  * quotes are optional because there is no other form to tell it apart from.
  *
- * WHY NEVER BY SENSE. `judge` meets an unquoted sentence on two thirds of its
- * meaningful words, which is a low bar that errs towards finding things. That
- * is the safe direction for an expectation, where a false find is caught by the
- * next one, and the dangerous direction here, where a false find is a FAIL
- * against a program that did nothing wrong: "Error: deploy failed" would be
- * found on a healthy screen reading "No deploy has failed, no error". A string
- * the program prints when it goes wrong is a string, and it is matched as one. */
+ * A forbidden prefix also counts inside a longer word. */
 export function firstShown(never: readonly string[] | undefined, text: string): string | undefined {
   if (!never || never.length === 0) return undefined;
   const haystack = normalize(text);

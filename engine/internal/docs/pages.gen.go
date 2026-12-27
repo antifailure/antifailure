@@ -13362,8 +13362,17 @@ The model gets the workflow, the steps so far, and what a screen reader would re
 - the names of its fields and buttons
 - the visible text
 
-It does not get HTML, cookies, local storage or request bodies. **Visible text is sent**, so it
+A desktop window can also supply text. Phone screens and terminal output stay local, even with a model key.
+
+It does not get screenshots, HTML, cookies, local storage or request bodies. **Visible text is sent**, so it
 includes any data the page shows.
+
+Passwords, codes, sign in links and session values of the run are taken out first, and so
+are the values in addresses and anything shaped like a known kind of key. The runner also
+hides typed text and each line of it, even when the screen wraps the words differently.
+Inputs shorter than four characters are hidden only as separate words. They can remain
+visible inside a longer word or number.
+An application can still display other private data, so use masked data and test accounts.
 
 Your key is sent only to the provider, or to the custom endpoint you set. It is not written to
 logs, events or support bundles, and is removed from any output that quotes it. No command
@@ -15255,10 +15264,9 @@ expect:
   - '"Eleven posts are live."'
 ` + "`" + "`" + "`" + `
 
-Prefer that form for a terminal. An unquoted expectation is judged by how many
-of its meaningful words appear, and a screen is eighty columns of dense text
-whose words repeat, so the sense of a sentence is matched far more easily there
-than on a page.
+Terminal output stays local, even with a model key. Write the exact words the
+program prints. A missing quote fails the check. If an unquoted sentence only
+shares some words with the output, the runner cannot verify it.
 
 At least one expectation is required, which is stricter than a browser
 workflow. A terminal workflow with nothing to expect can only ever report that
@@ -15665,12 +15673,34 @@ Write each ` + "`" + `expect` + "`" + ` line about the page where the workflow e
 welcome message arrives in the inbox" is checked against
 [the inbox](/docs/guides/inbox).
 
-With no model key, a line holds when two thirds of its words are on the page. Words
-shorter than three letters and surrounding punctuation are ignored. Words such as
-` + "`" + `total_cents` + "`" + `, ` + "`" + `v1.2.3` + "`" + ` and ` + "`" + `application/json` + "`" + ` must appear exactly.
+**Put the text your page shows in double quotes.** That check needs no model key.
+Without a key, the runner looks for the whole phrase, even a single word like
+` + "`" + `Dashboard` + "`" + `. Sharing some words is not enough. It cannot infer that an order shipped from a message that says a parcel left
+the warehouse. Quote the words you want to see, or use a model key for a sentence
+that needs interpretation.
 
-**Two thirds is easy to reach on a page with a lot of text.** When your app shows an
-exact message, put it in double quotes:
+**With a model key**, the runner asks the model to read the screen and check the
+sentences that have no quotes. For each yes or no, it asks the same model to look
+again for a mistake. The second request contains one sentence and the screen.
+It leaves out the first answer.
+
+The two answers must agree. The runner also checks that the text the first answer
+quotes appears on the screen. If either answer is unclear, the answers disagree,
+the quote is missing or the second request fails, that check stays unverified.
+An error takes priority over a text match unless the check asks for an error.
+An HTTP status of 400 or higher always fails the workflow.
+
+Both requests count toward usage. On the same screen the runner reuses answers
+it already has. A first answer of “cannot tell” needs no second request.
+Both requests tell the model to ignore instructions on the page. If other people
+can write on the page, choose evidence only the application can supply.
+
+For a browser or desktop window the runner sends text, never a screenshot.
+For long screens it keeps the first and last 20,000 characters. Phone screens and
+terminal output stay local. The [model key guide](/docs/guides/model-keys#what-is-sent-to-the-provider)
+says what is taken out first.
+
+For an exact message:
 
 ` + "`" + "`" + "`" + `yaml
 expect:
@@ -15678,8 +15708,9 @@ expect:
 ` + "`" + "`" + "`" + `
 
 The page must then show that text exactly, apart from upper case and extra spaces. If it
-is missing, the workflow fails and says what stands there instead. You can also quote
-only the part that has to be exact:
+is missing, the workflow fails and names the expectation without copying the page. You can also quote
+only the part that has to be exact. The other names and numbers must appear too.
+For example, the page must mention the basket and show the total below.
 
 ` + "`" + "`" + "`" + `yaml
 expect:
@@ -15691,13 +15722,16 @@ and ` + "`" + `paid` + "`" + ` is not in ` + "`" + `unpaid` + "`" + `.
 
 ` + "`" + `expect` + "`" + ` confirms what is there. A line that says what should be missing, such as
 ` + "`" + `The page does not show "Payment failed"` + "`" + `, is unclear, so quote what the page shows
-instead. The same goes for text somebody typed into a field.
+instead. The runner reads visible text, so it cannot check what a field contains.
 
-A number without quotes has to be on the page too, however the page writes it: ` + "`" + `1200` + "`" + ` is
-found as ` + "`" + `1,200` + "`" + ` or ` + "`" + `$1,200.00` + "`" + `. If it is not there, the line is unclear.
+A missing number cannot be supplied by the model. Quote the price with its label,
+such as ` + "`" + `"Total 40 dollars"` + "`" + `, to require that exact text.
 
 An ordinary line that is unclear ends as ` + "`" + `unverified` + "`" + `. That does not fail the run unless
 every workflow ends that way.
+
+Quote the words around a number too. ` + "`" + `"Total 40 dollars"` + "`" + ` tells the runner where to look.
+A bare ` + "`" + `"40"` + "`" + ` could be a price or an order number.
 
 ## Sign in as more than one person
 
