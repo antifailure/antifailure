@@ -101,7 +101,9 @@ var ledger = []generator{
 	{"cd engine && go test ./internal/webhook -update-vectors", []string{
 		"schemas/webhook-vectors.json",
 	}},
-	{"cd engine && go test ./internal/cli -update-reference", []string{
+	// Only the test that writes the page. The whole package takes ten minutes on a
+	// busy machine, which is Go's limit for it, and "engine tests" runs it anyway.
+	{"cd engine && go test ./internal/cli -run '^TestCommandReferenceMatchesTheCommandTree$' -update-reference", []string{
 		"docs/src/content/docs/reference/cli.md",
 	}},
 	{"cd engine && go test ./internal/events -update-schema", []string{

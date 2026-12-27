@@ -29,7 +29,7 @@ import { UI_KINDS, type Condition, type OpenOptions, type Reading, type UIFindin
 import { changedStates, knownKey, takeWalks, type WalkReport } from './walks.ts';
 import { duringOutage, outageOver } from './outage.ts';
 import { FILES, Kept, unpacked } from './kept.ts';
-import { Watch } from './watch.ts';
+import { heldBack, type Moves, Watch } from './watch.ts';
 import { answerWithin, limitCalls, PageSilent, silences, whileItLasts } from './limit.ts';
 
 export const VIEWPORTS: readonly Viewport[] = [
@@ -60,9 +60,9 @@ export interface UIJob {
 export interface Found { readonly o: UIObservation; readonly viewport?: string; readonly condition?: Condition; readonly path: readonly string[]; readonly users?: UserRate; readonly devices?: string }
 
 /** checksAtOnce is how many checks run beside each other on a machine with so
- *  many processors. It stopped at ten, and on a machine with sixteen or more most
- *  checks of a wide application were never reached. */
-export const checksAtOnce = (processors: number): number => Math.max(3, Math.min(30, Math.round(processors * 1.25)));
+ *  many processors. Five on a machine with four reached 115 checks of a wide
+ *  application, ten reached 164 and sixteen 165, with the same findings. */
+export const checksAtOnce = (processors: number): number => Math.max(3, Math.min(30, Math.round(processors * 2.5)));
 
 export async function inspectUI(job: UIJob): Promise<UIReport> {
   const began = Date.now();
@@ -73,7 +73,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   const conditions = doc.conditions ?? [...NETWORK, ...TEXT];
   const viewports = doc.viewports?.length ? doc.viewports : VIEWPORTS;
   const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0]!;
-  let tooFast = 0; let stillTooFast = 0;
+  let tooFast = 0; let stillTooFast = 0; const moves: Moves = { judged: new Set(), held: new Set() };
   let map: FlowMap = { states: [], transitions: [], flows: [], unreached: [], refused: [], missing: [] };
   // The pages every check of a page was finished on. What is not on one of them
   // any more is gone. What is not on another page was not looked for.
@@ -133,11 +133,12 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     // asked again after the wait the application names, so the page is judged
     // with the files it has for a person. A refusal that lasts is let through,
     // and the watch says what could not be judged.
-    const files = new Kept();
+    const files = new Kept(); const sends = (r: Request) => !/^(?:GET|HEAD|OPTIONS)$/.test(r.method());
+    const early = (e: Paused) => e.responseStatusCode === 429 && e.request.method === 'GET' && ours(new URL(e.request.url));
     const slower = async (pw: PWPage, cdp: CDPSession, e: Paused) => {
       const { requestId } = e; const until = Date.now() + 25_000;
       let after = e.responseHeaders?.find((h) => h.name.toLowerCase() === 'retry-after')?.value;
-      if (e.responseStatusCode === 429 && e.request.method === 'GET' && ours(new URL(e.request.url))) {
+      if (early(e)) {
         tooFast++;
         for (let turn = 0; ; turn++) {
           const wait = Math.max(500, (Number(after) || 1) * 1_000) + 250 * turn;
@@ -160,9 +161,10 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     const watchHops = async (pw: PWPage) => {
       const cdp = await pw.context().newCDPSession(pw);
       // Only when all of it has arrived. A file that was cut off begins like a whole one.
-      pw.on('requestfinished', (r) => { if (ours(new URL(r.url()))) void files.take(r).catch(() => undefined); });
+      pw.on('requestfinished', (r) => { if (!ours(new URL(r.url()))) return; if (sends(r)) files.changed(); void files.take(r).catch(() => undefined); });
+      pw.on('request', (r) => { if (sends(r) && ours(new URL(r.url()))) files.changed(); });
       cdp.on('Fetch.requestPaused', (e) => {
-        if (e.responseStatusCode !== undefined || e.responseErrorReason !== undefined) { void slower(pw, cdp, e).catch(() => undefined); return; }
+        if (e.responseStatusCode !== undefined || e.responseErrorReason !== undefined) { const answer = () => slower(pw, cdp, e); void (early(e) ? heldBack(pw, answer) : answer()).catch(() => undefined); return; }
         const [requestId, method] = [e.requestId, e.request.method]; let u: URL | undefined; try { u = new URL(e.request.url); } catch { /* Not an address, so not a place. */ }
         const stranger = u !== undefined && !ours(u);
         const done = !stranger || (e.resourceType !== 'Document' && /^(?:GET|HEAD|OPTIONS)$/.test(method)) ? cdp.send('Fetch.continueRequest', { requestId })
@@ -210,7 +212,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
       context.on('page', (p) => { void keepIn(p).catch(() => p.close().catch(() => undefined)); });
       const pw = await context.newPage(); limitCalls(pw, (url, back) => { silent.hear(template(url), back); });
       await keepIn(pw);
-      return { pw, watch: await Watch.attach(context, pw), close: () => context.close() };
+      return { pw, watch: await Watch.attach(context, pw, moves), close: () => context.close() };
     };
     const laptop = () => open({ viewport: LAPTOP });
     const left = () => end - Date.now();
@@ -328,6 +330,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     ahead.delete('the longer walks');
     // Last, because an application that does not survive it would fail every
     // check that came after for a reason that is not theirs.
+    files.dataEnds();
     if (doc.outage) { const seen = await duringOutage({ outage: outageOver(doc.outage), open: laptop, states: chosen, seed: doc.seed, readText: (pw) => probe(pw, { touch: false }) }); add(seen, { condition: 'database_down', path: [] }); blocked = seen.unjudged; }
     else missing.push('The real database was not stopped, because this runtime does not offer it. Requests were failed in the browser instead.');
     ahead.delete('what people see while the database is stopped');
@@ -348,6 +351,8 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   const quiet = new Set(silent.named().map(template));
   inspected = inspected.filter((page) => !quiet.has(template(page)));
 
+  const steady = new Set([...moves.judged].map(template)); const unsure = [...new Set([...moves.held].map(template))].filter((u) => !steady.has(u));
+  if (unsure.length > 0) missing.push(`How far ${unsure.length === 1 ? 'a page moves' : `${unsure.length} pages move`} while loading was not judged, because the application refused requests for coming too fast (HTTP 429) every time and their answers came later than a person would get them: ${unsure.join(', ')}.`);
   if (tooFast > 0) missing.push(`The application refused ${tooFast} ${tooFast === 1 ? 'request' : 'requests'} for coming too fast (HTTP 429). They were this inspection's, which is many people from one address, so each was asked again after a wait.${stillTooFast > 0 ? ` ${stillTooFast} ${stillTooFast === 1 ? 'was' : 'were'} refused to the end, and what the page does with ${stillTooFast === 1 ? 'it' : 'them'} was not judged.` : ''} A higher limit where changes are tested leaves more time for checks.`);
   return report();
 

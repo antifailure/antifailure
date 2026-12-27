@@ -302,6 +302,20 @@ test('the first request of a window that is answered when everything is closed e
   } finally { await context.close(); s.close(); }
 });
 
+test('nor is what was fetched for a window that closed before it could be handed over', async () => {
+  const s = await shop('frozen'); const context = await browser.newContext(); const page = await context.newPage(); let error = '';
+  try {
+    await page.goto(`${s.url}/starred`);
+    // Closing a window begins with this, and an answer can come right after it.
+    const late = new Promise<void>((ok, no) => {
+      void context.route('**/late', (route) => { void whileItLasts(async (r) => { const got = await r.fetch(); await context.request.dispose(); await r.fulfill({ response: got }).catch((e: Error) => { error = e.message; throw e; }); })(route).then(ok, no); });
+    });
+    await page.evaluate(() => { window.open('/late'); }).catch(() => undefined);
+    await late;
+    assert.match(error, /disposed/, 'the control: this is the other word for it');
+  } finally { await context.close(); s.close(); }
+});
+
 const later = '<script>addEventListener("click", (e) => { if (e.target.id === "stop") { e.preventDefault(); setTimeout(() => { for (;;); }, 400); } });</script>';
 for (const [how, open] of [
   ['stays open', async (pw: Page) => { const tab = pw.context().waitForEvent('page'); await pw.locator('#tab').click({ modifiers: ['ControlOrMeta'] }); await (await tab).waitForLoadState(); }],

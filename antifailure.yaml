@@ -412,13 +412,13 @@ workflows:
       - "Recent runs"
       - "Environment"
       - "Verdicts"
-      # Two column headings the runs table alone carries, for the reason given
-      # on `Created` above. "Recent runs" is a card title, "Environment" labels
+      # Column headings the runs table alone carries side by side, for the reason
+      # given on `Created` above. "Recent runs" is a card title, "Environment" labels
       # a field of the "Start a run" form, and "Verdicts" is in this page's own
       # lede, "A run with failing verdicts is one that found something", so all
       # three survived the table being renamed away and the workflow passed
       # over a card reading "That did not load".
-      - "Kind Started"
+      - '"Kind Repository Environment"'
       - '"preview/storefront"'
       - '"af-storefront-checkout"'
     tags: [smoke]
@@ -1260,10 +1260,10 @@ infrastructure:
       # made up one would be read into every expression mentioning
       # terraform.workspace.
 
-# Our console has 261 page checks. The usual three minutes did 43 of them, ten do
-# 129, and twenty did 169, which is not worth ten more minutes of every run.
+# Our console has 261 page checks. All of them take twelve minutes on a machine with
+# four processors. The rest is for a slower one.
 ui:
-  duration: 10m
+  duration: 16m
 
 github:
   mode: actions
