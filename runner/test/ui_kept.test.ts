@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createServer, type Server } from 'node:http';
+import { createServer, type Server, type ServerResponse } from 'node:http';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
-import { chromium, type Page, type Request } from 'playwright';
+import { chromium, request, type Page, type Request } from 'playwright';
 import { fail } from '../src/ui/conditions.ts';
 import { inspectUI } from '../src/ui/inspect.ts';
 import { Kept, keepsFor } from '../src/ui/kept.ts';
@@ -42,7 +42,7 @@ test('a kept file is given as the page reads it, until its time is over, and nev
 });
 
 /** shop is a small application that counts what it is asked for. */
-async function shop(cache: string, cuts = 0): Promise<{ asked: Map<string, number>; kinds: string[]; greeted: number }> {
+async function shop(cache: string, cuts = 0, refuse = false): Promise<{ asked: Map<string, number>; kinds: string[]; greeted: number; said: string[] }> {
   const asked = new Map<string, number>(); let greeted = 0;
   const files: Record<string, [string, string]> = {
     '/app.js': ['text/javascript', "document.querySelector('button').onclick=async(e)=>{const b=e.currentTarget;b.disabled=true;try{await fetch('/api/hi',{method:'POST'})}catch{document.querySelector('p').textContent='That did not work. Check your connection and try again.';b.disabled=false;return}b.disabled=false;document.querySelector('p').textContent='Hello to you.'}"],
@@ -51,6 +51,8 @@ async function shop(cache: string, cuts = 0): Promise<{ asked: Map<string, numbe
   const app: Server = createServer((q, r) => {
     const at = q.url ?? ''; asked.set(at, (asked.get(at) ?? 0) + 1);
     const file = files[at];
+    // A browser says what a file is for, and the inspection's own request does not.
+    if (file && refuse && q.headers['sec-fetch-dest'] === undefined) { r.writeHead(503); r.end(); return; }
     if (file && at === '/app.js' && cuts > 0) { cuts--; r.writeHead(200, { 'content-type': file[0], 'cache-control': cache, 'content-length': '9000' }); r.write(file[1].slice(0, 30)); setTimeout(() => r.destroy(), 50); return; }
     if (file) { r.writeHead(200, { 'content-type': file[0], 'content-encoding': 'gzip', 'cache-control': cache }); r.end(gzipSync(file[1])); return; }
     if (at === '/api/hi') { greeted++; r.writeHead(200, { 'content-type': 'application/json' }); r.end('{}'); return; }
@@ -60,7 +62,7 @@ async function shop(cache: string, cuts = 0): Promise<{ asked: Map<string, numbe
   await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok));
   try {
     const r = await inspectUI({ baseURL: `http://127.0.0.1:${(app.address() as { port: number }).port}`, artifacts: '/tmp', personas: [], doc: { seed: 's', users: 2, stepsPerUser: 2, maxWalks: 2, maxMs: 40_000 } });
-    return { asked, greeted, kinds: r.findings.filter((f) => f.severity === 'defect').map((f) => f.kind) };
+    return { asked, greeted, said: r.missing.filter((m) => /could not be kept/.test(m)), kinds: r.findings.filter((f) => f.severity === 'defect').map((f) => f.kind) };
   } finally { app.closeAllConnections(); app.close(); }
 }
 
@@ -73,8 +75,101 @@ test('a file that never changes is fetched for the first windows only, and works
     assert.ok((kept.asked.get(f) ?? 0) < pages(kept) / 3, `${f}: ${kept.asked.get(f)} for ${pages(kept)} pages`);
     assert.ok((fresh.asked.get(f) ?? 0) > pages(fresh) * 0.8, `the control, ${f}: ${fresh.asked.get(f)} for ${pages(fresh)} pages`);
   }
+  assert.deepEqual([kept.said, fresh.said], [[], []]);
   assert.deepEqual(kept.kinds, [], 'the script and the style work when they are given again');
   assert.deepEqual(kept.kinds, fresh.kinds); assert.ok(kept.greeted > 0);
+});
+
+test('files that could not be kept are named once, and nothing is blamed on the application', { timeout: 90_000 }, async () => {
+  const x = await shop(FOREVER, 0, true);
+  assert.equal(x.said.length, 1, x.said.join()); assert.match(x.said[0]!, /^2 files .*\/app\.(?:js|css), .*\/app\.(?:js|css)\. /); assert.deepEqual(x.kinds, []);
+});
+
+// The first windows of an inspection close as soon as they have their answer. What was
+// asked for through them ended with them, or was never sent and waited out its ten seconds
+// while nobody else might ask, and then every window fetched every file.
+test('a file is kept although the window that asked for it has closed', { timeout: 60_000 }, async () => {
+  let asked = 0; let ask = () => {}; const second = new Promise<void>((ok) => { ask = ok; }); let answer = () => {}; const closed = new Promise<void>((ok) => { answer = ok; });
+  const app = createServer((q, r) => { void (async () => {
+    if (q.url !== '/app.js') { r.writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'who=ada' }); r.end('<!doctype html><title>none</title><script src="/app.js"></script>'); return; }
+    if (++asked === 2) { ask(); await closed; }
+    r.writeHead(q.headers.cookie === 'who=ada' ? 200 : 401, { 'content-type': 'text/javascript', 'cache-control': FOREVER }); r.end("document.title='ran'");
+  })(); });
+  await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok)); const at = `http://127.0.0.1:${(app.address() as { port: number }).port}/`;
+  const browser = await chromium.launch(); const files = new Kept();
+  try {
+    const c = await browser.newContext(); const pw = await c.newPage(); let taken: Promise<void> | undefined;
+    pw.on('requestfinished', (r) => { if (r.url().endsWith('.js')) { taken = files.take(r); taken.catch(() => undefined); } });
+    await pw.goto(at); await second; await c.close(); answer(); await taken;
+    assert.equal(files.get(`${at}app.js`)?.body.toString(), "document.title='ran'");
+  } finally { answer(); await browser.close(); app.closeAllConnections(); app.close(); }
+});
+
+// One request that hangs left nothing kept for a whole inspection, because nobody else asks
+// for a file while somebody does. The three ways to hang are the answer that never begins,
+// the one that never ends, and a line that comes too late. A line that does not let itself
+// be shut is part of all three.
+for (const [how, answer] of [
+  ['is never answered', () => undefined],
+  ['is answered and never ends', (r: ServerResponse) => { r.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': FOREVER, 'content-length': '900' }); r.write('1'); }],
+  ['drips on for ever', (r: ServerResponse) => { r.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': FOREVER }); const t = setInterval(() => r.write('1'), 100); r.on('close', () => clearInterval(t)); }],
+  ['gets its line only when its time is up', undefined],
+] as const) {
+  test(`the next windows are given a file although the first request for it ${how}`, { timeout: 60_000 }, async () => {
+    let own = 0; let pages = 0; let lines = 0;
+    const app = createServer((q, r) => {
+      if (q.url !== '/app.js') { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!doctype html><title>none</title><script src="/app.js"></script>'); return; }
+      if (q.headers['sec-fetch-dest'] !== undefined) pages++; else if (++own === 1 && answer) { answer(r); return; }
+      r.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': FOREVER }); r.end("document.title='ran'");
+    });
+    await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok)); const at = `http://127.0.0.1:${(app.address() as { port: number }).port}/`;
+    const browser = await chromium.launch(); const never = () => new Promise<never>(() => undefined);
+    const files = new Kept({}, async (h) => { if (++lines === 1 && !answer) await new Promise((ok) => setTimeout(ok, 4_000)); const l = await request.newContext(h); return { get: l.get.bind(l), dispose: async () => { void l.dispose(); return never(); } }; });
+    const visit = async () => {
+      const c = await browser.newContext(); const pw = await c.newPage(); let taken: Promise<void> | undefined;
+      await c.route('**/*', async (route) => { if (!await files.give(route)) await route.fallback(); });
+      pw.on('requestfinished', (r) => { if (r.url().endsWith('.js')) { taken = files.take(r); taken.catch(() => undefined); } });
+      await pw.goto(at); while (!taken) await pw.waitForTimeout(20); const title = await pw.title(); return { title, taken: taken.catch(() => undefined), close: () => c.close() };
+    };
+    try {
+      const began = Date.now(); const first = await visit(); const beside = await visit();
+      assert.equal(beside.title, 'ran', 'a window that comes meanwhile has the file from the application'); await beside.taken;
+      await first.taken; assert.ok(Date.now() - began < 6_000, `the first try held everybody up for ${Date.now() - began} ms`);
+      await (await visit()).taken; assert.equal(pages, 3, 'the control: nothing was kept so far');
+      assert.equal((await visit()).title, 'ran'); assert.equal(pages, 3, 'and from here on it is given');
+      if (!answer) { await new Promise((ok) => setTimeout(ok, Math.max(0, began + 4_500 - Date.now()))); assert.equal(own, 1, 'and nothing goes out on the line that came too late'); }
+    } finally { await browser.close(); app.closeAllConnections(); app.close(); }
+  });
+}
+
+test('an application that needs five seconds for a file gets them from the second try on', { timeout: 60_000 }, async () => {
+  const app = createServer((_, r) => { setTimeout(() => { r.writeHead(200, { 'cache-control': FOREVER }); r.end('slow'); }, 5_000); });
+  await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok)); const url = `http://127.0.0.1:${(app.address() as { port: number }).port}/app.js`;
+  const files = new Kept(); const page = { method: () => 'GET', url: () => url, resourceType: () => 'script', headers: () => ({}), headerValue: async () => null, response: async () => ({ status: () => 200, headersArray: async () => h({ 'cache-control': FOREVER }) }) } as unknown as Request;
+  try {
+    await assert.rejects(files.take(page), /within 3 seconds/); await files.take(page); assert.equal(files.get(url)?.body.toString(), 'slow');
+  } finally { app.closeAllConnections(); app.close(); }
+});
+
+test('a file is named when it was fetched again after a try that failed, and not once it is kept', { timeout: 60_000 }, async () => {
+  let own: 'refused' | 'answered' | 'held' = 'refused'; let held = () => {}; const asks = new Promise<void>((ok) => { held = ok; });
+  const app = createServer((q, r) => {
+    if (!q.url!.endsWith('.js')) { r.writeHead(200, { 'content-type': 'text/html' }); r.end(`<!doctype html><title>x</title><script src="${q.url}.js"></script>`); return; }
+    if (q.headers['sec-fetch-dest'] === undefined && own === 'held') { held(); return; }
+    r.writeHead(q.headers['sec-fetch-dest'] === undefined && own === 'refused' ? 503 : 200, { 'content-type': 'text/javascript', 'cache-control': FOREVER }); r.end('1');
+  });
+  await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok)); const at = `http://127.0.0.1:${(app.address() as { port: number }).port}`;
+  const browser = await chromium.launch(); const files = new Kept(); const c = await browser.newContext(); const pw = await c.newPage(); let taken: Promise<void> | undefined;
+  pw.on('requestfinished', (r) => { if (r.url().endsWith('.js')) { taken = files.take(r); taken.catch(() => undefined); } });
+  const visit = async (path: string) => { taken = undefined; await pw.goto(at + path); while (!taken) await pw.waitForTimeout(20); return taken; };
+  try {
+    await visit('/a'); assert.deepEqual(files.unkept(), [], 'one try that failed cost nobody anything');
+    await visit('/a'); assert.deepEqual(files.unkept(), [`${at}/a.js`]);
+    own = 'answered'; await visit('/a'); assert.deepEqual(files.unkept(), []); assert.ok(files.get(`${at}/a.js`));
+    own = 'held'; const ended = visit('/b').then(() => 'taken', () => 'ended'); await asks; const began = Date.now(); files.close();
+    assert.equal(await ended, 'ended'); assert.ok(Date.now() - began < 2_000, 'what was still asked for ends with the inspection');
+    own = 'answered'; await visit('/b'); assert.equal(files.get(`${at}/b.js`), undefined, 'and nothing is asked for after it');
+  } finally { await browser.close(); app.closeAllConnections(); app.close(); }
 });
 
 test('a file that was cut off is asked for again and never kept', { timeout: 90_000 }, async () => {
@@ -167,17 +262,20 @@ test('data for everybody is given again until somebody changes something', { tim
 });
 
 test('an answer that was on its way while something changed is not kept', async () => {
-  let answer: () => void = () => undefined; const kept = new Kept(); const headers = h({ 'cache-control': 'public, max-age=300' });
-  const got = { status: () => 200, headersArray: () => headers, body: () => new Promise<Buffer>((ok) => { answer = () => { ok(Buffer.from('old')); }; }) };
-  const request = (type: string) => ({
-    method: () => 'GET', url: () => `/${type}`, resourceType: () => type, headers: () => ({}), response: async () => ({ status: () => 200, headersArray: async () => headers }),
-    frame: () => ({ page: () => ({ context: () => ({ request: { get: async () => got } }) }) }),
+  let asked = () => {}; let answer = () => {}; const kept = new Kept(); const control = { 'cache-control': 'public, max-age=300' };
+  const app = createServer((_, r) => { answer = () => { r.writeHead(200, control); r.end('old'); }; asked(); });
+  await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok)); const at = `http://127.0.0.1:${(app.address() as { port: number }).port}`;
+  const wanted = (type: string) => ({
+    method: () => 'GET', url: () => `${at}/${type}`, resourceType: () => type, headers: () => ({}), headerValue: async () => null, response: async () => ({ status: () => 200, headersArray: async () => h(control) }),
   }) as unknown as Request;
-  for (const [type, change, stays] of [['fetch', true, false], ['fetch', false, true], ['script', true, true]] as const) {
-    kept.changed(); const taken = kept.take(request(type)); await new Promise((r) => setTimeout(r, 5));
-    if (change) kept.changed();
-    answer(); await taken; assert.equal(kept.get(`/${type}`) !== undefined, stays, `${type}, ${change ? 'changed' : 'unchanged'}`);
-  }
+  try {
+    for (const [type, change, stays] of [['fetch', true, false], ['fetch', false, true], ['script', true, true]] as const) {
+      const came = new Promise<void>((ok) => { asked = ok; });
+      kept.changed(); const taken = kept.take(wanted(type)); await came;
+      if (change) kept.changed();
+      answer(); await taken; assert.equal(kept.get(`${at}/${type}`) !== undefined, stays, `${type}, ${change ? 'changed' : 'unchanged'}`);
+    }
+  } finally { app.close(); }
 });
 
 test('a page whose data may be kept is still seen to fail when the database stops', { timeout: 180_000 }, async () => {
