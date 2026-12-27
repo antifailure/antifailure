@@ -464,20 +464,43 @@ func (b blames) WriteHeader(int) { b.ResponseWriter.WriteHeader(http.StatusBadRe
 // looks like one that checks its input, and is still found by its sleep.
 func TestPostgres_AnUnsafePageThatBlamesTheVisitorIsFound(t *testing.T) {
 	pool := testDatabase(t)
-	for _, p := range places() {
-		t.Run(p.name, func(t *testing.T) {
-			t.Parallel()
-			page := func(w http.ResponseWriter, r *http.Request) {
-				answer(r.Context(), blames{w}, pool, false, p.unsafe(r.URL.Query().Get("q")))
+	probe := func(t *testing.T, p place) (string, bool) {
+		page := func(w http.ResponseWriter, r *http.Request) {
+			answer(r.Context(), blames{w}, pool, false, p.unsafe(r.URL.Query().Get("q")))
+		}
+		srv := httptest.NewServer(http.HandlerFunc(page))
+		defer srv.Close()
+		routes := []security.Route{{Method: http.MethodGet, Path: "/", Params: []string{"q"}}}
+		got, unjudged := foundOrUnjudged(t, srv.URL, routes, sqlOnly())
+		return got["/"], unjudged["/"]
+	}
+	// The pages are measured side by side first. On a busy machine they slow each
+	// other down, and the prober says that it could not judge. Those are measured
+	// again afterwards, each one alone.
+	var mu sync.Mutex
+	var again []place
+	t.Run("together", func(t *testing.T) {
+		for _, p := range places() {
+			t.Run(p.name, func(t *testing.T) {
+				t.Parallel()
+				got, unjudged := probe(t, p)
+				if got == "" && unjudged {
+					mu.Lock()
+					again = append(again, p)
+					mu.Unlock()
+					return
+				}
+				require.NotEmpty(t, got)
+			})
+		}
+	})
+	for _, p := range again {
+		t.Run("alone/"+p.name, func(t *testing.T) {
+			got, unjudged := "", true
+			for tries := 0; tries < 3 && got == "" && unjudged; tries++ {
+				got, unjudged = probe(t, p)
 			}
-			srv := httptest.NewServer(http.HandlerFunc(page))
-			defer srv.Close()
-			routes := []security.Route{{Method: http.MethodGet, Path: "/", Params: []string{"q"}}}
-			got, unjudged := foundOrUnjudged(t, srv.URL, routes, sqlOnly())
-			for tries := 0; tries < 3 && got["/"] == "" && unjudged["/"]; tries++ {
-				got, unjudged = foundOrUnjudged(t, srv.URL, routes, sqlOnly())
-			}
-			require.NotEmpty(t, got["/"], "named as not tested: %v", unjudged["/"])
+			require.NotEmpty(t, got, "named as not tested: %v", unjudged)
 		})
 	}
 }

@@ -69,18 +69,23 @@ export async function use(o: UseRun): Promise<Reading> {
     const said = newLines(ordinary.before.text, ordinary.after.text);
 
     if (!ordinary.enabled) {
-      if (form.fields > 0 && await at(async ({ pw }) => {
+      const neverEnabled = async () => await at(async ({ pw }) => {
         const held = await form.holds(pw);
         await fillForm(pw, o.seed);
         // Some forms ask the server about a name first, and enable it after the answer.
-        for (const until = Date.now() + 5_000; Date.now() < until; await pw.waitForTimeout(250)) if (await form.enabled(pw) !== false) return false;
+        // Twenty looks and not five seconds: on a busy computer one look can take
+        // all of them, and the page had no turn to enable anything.
+        for (let n = 0; n < 20; n++) { if (await form.enabled(pw) !== false) return false; await pw.waitForTimeout(250); }
         const { text } = await readState(pw);
         if (!await form.valid(pw) || saysWhatIsMissing(text) || saysItCannot(text, form.submit)) return false;
         // A form that opens with what was saved has nothing to send until some of
         // it is different.
         for (const i of held) if (await form.alter(pw, i).then(() => true, () => false)) { await pw.waitForTimeout(300); if (await form.enabled(pw) !== false) return false; }
         return true;
-      }).catch(() => false)) {
+      });
+      let never: boolean | undefined = false;
+      if (form.fields > 0) await attempt(`whether "${form.submit}" is ever enabled`, async () => { never = await neverEnabled().catch(neverEnabled); });
+      if (never) {
         add('never_enabled', form.submit, `Every field in the form is filled in and valid, and "${form.submit}" is still disabled, with nothing saying what is missing.`, 'Enable it when the form can be sent, and say what is missing until then.', { fields: form.fields }, 'medium');
       }
       continue;
