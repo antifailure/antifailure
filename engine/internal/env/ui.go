@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/coverage"
+	"github.com/antifailure/antifailure/engine/internal/db/pgcopy"
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	"github.com/antifailure/antifailure/engine/internal/egress"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
@@ -24,6 +26,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/uiinspect"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -273,7 +276,7 @@ func (o *Orchestrator) openOutageGate(ctx context.Context) (*outageDoc, func()) 
 		if err != nil {
 			return nil, err
 		}
-		return in.Undo, nil
+		return startedAgain(in.Undo, o.databaseAnswers), nil
 	})
 	if err != nil {
 		_ = cli.Close()
@@ -285,6 +288,39 @@ func (o *Orchestrator) openOutageGate(ctx context.Context) (*outageDoc, func()) 
 		}
 		_ = cli.Close()
 	}
+}
+
+// startedAgain is an undo that is over when the database answers. Docker says that
+// a container runs as soon as its process does, and Postgres reads its log first.
+// How long a page needs to come back is counted from here, and on a busy machine
+// the application would be blamed for the time its database took.
+func startedAgain(undo, answers func(context.Context) error) func(context.Context) error {
+	return func(ctx context.Context) error {
+		if err := undo(ctx); err != nil {
+			return err
+		}
+		if err := answers(ctx); err != nil {
+			return fmt.Errorf("it was started and does not answer: %w", err)
+		}
+		return nil
+	}
+}
+
+// databaseAnswers waits for the environment's database to answer a query. Its
+// address is asked for each time, since a restart may have moved it.
+func (o *Orchestrator) databaseAnswers(ctx context.Context) error {
+	s, err := o.openReading(ctx)
+	if err != nil {
+		return err
+	}
+	defer s.close()
+	url, err := s.dbProv.ConnString(ctx, o.environmentBranch(ctx, s), provider.ConnDirect)
+	if err != nil {
+		return err
+	}
+	o.opts.Redactor.Register(url.Reveal())
+	// The runner waits ninety seconds for the whole answer.
+	return pgcopy.WaitReady(ctx, url, time.Minute, o.opts.Clock.Now, o.opts.Clock.Sleep)
 }
 
 // serveOutage answers break and mend, and hands back a stop that mends

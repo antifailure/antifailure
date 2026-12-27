@@ -51,6 +51,34 @@ func TestAnOutageIsAlwaysEnded(t *testing.T) {
 	}
 }
 
+// Docker calls a container running before the database in it answers, and a page
+// is timed from the moment the outage is said to be over.
+func TestAnOutageIsOverWhenTheDatabaseAnswers(t *testing.T) {
+	var steps []string
+	step := func(name string, fails error) func(context.Context) error {
+		return func(context.Context) error { steps = append(steps, name); return fails }
+	}
+	taken, silent := errors.New("the port is taken"), errors.New("no answer in a minute")
+
+	require.NoError(t, startedAgain(step("start", nil), step("ask", nil))(t.Context()))
+	require.Equal(t, []string{"start", "ask"}, steps)
+
+	steps = nil
+	require.ErrorIs(t, startedAgain(step("start", taken), step("ask", nil))(t.Context()), taken)
+	require.Equal(t, []string{"start"}, steps, "one that is not running is not waited for")
+
+	// Said to the runner, and tried again when the inspection ends.
+	steps = nil
+	gate, stop, err := serveOutage(func(context.Context) (func(context.Context) error, error) {
+		return startedAgain(step("start", nil), step("ask", silent)), nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, ask(t, gate, gate.Token, "/break"))
+	require.Equal(t, http.StatusInternalServerError, ask(t, gate, gate.Token, "/mend"))
+	require.ErrorIs(t, stop(), silent)
+	require.Equal(t, []string{"start", "ask", "start", "ask"}, steps)
+}
+
 func TestARunnerThatDiesMidRequestStillGetsTheDatabaseBack(t *testing.T) {
 	var broken atomic.Int32
 	started := make(chan struct{})
