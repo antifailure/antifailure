@@ -63,6 +63,11 @@ services:
       # network with no route out.
       - name: AF_INSECURE_COOKIES
         value: "1"
+      # The inspection is many people from one address in one organization, which
+      # is what the limits refuse. With the declared ones, 1,041 requests of one
+      # inspection were refused and half of its checks were never reached.
+      - name: AF_RATE_LIMIT_FACTOR
+        value: "20"
       # AF_APP_BASE_URL is not set here, and that is the point.
       #
       # The address this environment answers on is allocated at run time, so no

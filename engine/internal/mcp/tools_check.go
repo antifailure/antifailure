@@ -65,6 +65,8 @@ type uncheckedPart struct {
 
 // migrationTimes is what the migrations did, in numbers.
 type migrationTimes struct {
+	Skipped int        `json:"skipped,omitempty"`
+	Edited  int        `json:"edited,omitempty"`
 	Pending int        `json:"pending_migrations"`
 	TotalMS float64    `json:"total_ms"`
 	Locks   []lockTime `json:"locks"`
@@ -265,7 +267,7 @@ func migrationNumbers(m *report.Migration) *migrationTimes {
 	if m == nil {
 		return nil
 	}
-	out := &migrationTimes{Pending: m.Pending, TotalMS: m.TotalMS, Locks: []lockTime{}}
+	out := &migrationTimes{Pending: m.Pending, Skipped: m.Skipped, Edited: m.Edited, TotalMS: m.TotalMS, Locks: []lockTime{}}
 	for i, l := range m.Locks {
 		if i == 10 {
 			break
@@ -331,18 +333,23 @@ func changeFindings(run report.Run) FindingPage {
 		if !i.Violated() {
 			continue
 		}
+		n := report.RowCount(i.Rows, i.WithheldRows)
+		count := fmt.Sprintf("%d %s", n, plural(n, "row", "rows"))
+		if i.More {
+			count = "more than " + count
+		}
 		in = append(in, report.Finding{
-			Rule: "invariant", Level: report.LevelFail, Count: len(i.Rows), Where: checkedName(i.Name),
+			Rule: "invariant", Level: report.LevelFail, Count: n, Where: checkedName(i.Name),
 			Title:  "This data rule did not hold after the workflows ran.",
-			Detail: fmt.Sprintf("%d %s returned, and the rule allows none.", len(i.Rows), plural(len(i.Rows), "row", "rows")),
+			Detail: count + " returned, and the rule allows none.",
 			Fix:    "Read the statement in antifailure.yaml. Run 'af invariants' in a terminal to see the rows.",
 		})
 	}
 	for _, f := range run.Findings {
-		text, _ := textFor(f.Rule)
+		text := checkFindingText(f)
 		in = append(in, report.Finding{
-			Rule: checkedRule(f.Rule), Level: checkedLevel(f.Level), Count: f.Count,
-			Title: text.says, Fix: text.do, Where: placeOf(f.Rule, f.Where), Detail: exitOf(f, run.Checks),
+			Rule: checkedRule(f.Rule), Level: checkedLevel(f.Level), Count: f.Count, NotChecked: f.NotChecked,
+			Title: text.says, Fix: text.do, Where: placeOf(f.Rule, f.Where), Detail: faultDetail(f, exitOf(f, run.Checks)),
 		})
 	}
 	return boundFindings(in)

@@ -186,7 +186,7 @@ func TestRunWorkflows_InvariantRowsAreWithheldAndTheirCountIsNot(t *testing.T) {
 		Passed:  1,
 		Results: []env.WorkflowResult{workflowResult("checkout", report.VerdictPass, "")},
 		Invariants: []env.InvariantResult{{
-			Name: "no-orphaned-orders", Held: false,
+			Name: "no-orphaned-orders", Held: false, Description: "privatedescription",
 			Columns: []string{"id", "email"},
 			Rows: [][]string{
 				{"41", "jazmin@example.com"},
@@ -206,6 +206,7 @@ func TestRunWorkflows_InvariantRowsAreWithheldAndTheirCountIsNot(t *testing.T) {
 	require.NotContains(t, string(encoded), "jazmin@example.com",
 		"a row out of the masked branch must never reach a caller")
 	require.NotContains(t, string(encoded), "vir@example.com")
+	require.NotContains(t, string(encoded), "privatedescription")
 
 	var doc workflowsDoc
 	require.NoError(t, remarshal(body.Detail, &doc))

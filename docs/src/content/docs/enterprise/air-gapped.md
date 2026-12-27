@@ -86,6 +86,7 @@ recorded with the site that made it.
 | the emulator seeding | the environment's own sidecar on loopback, to create the cloud resources production declares inside the emulators. Nothing outside this machine |
 | the container image pull | the registry the image reference names, which for the sidecar is `ghcr.io` unless `AF_PROXY_IMAGE` names your own |
 | the container image build | Docker Hub, for the sidecar's base image |
+| the vulnerability database | `osv-vulnerabilities.storage.googleapis.com`, to download the public database `af ci` compares your lockfiles with. No package name is sent. Refused, the report says that nothing was checked |
 
 Three of those are worth naming separately.
 

@@ -84,7 +84,7 @@ func couldNotCheck(out *checked) error {
 // short is never a pass, whatever it had found by then.
 func ciEnd(e *Env, out *checked) error {
 	if out.UpErr != nil {
-		return stoppedExit(e, out.UpErr, out.keys)
+		return stoppedExit(e, out.UpErr, out.files)
 	}
 	if err := ciExit(out.Run); err != nil {
 		return err
@@ -127,14 +127,14 @@ func testChange(ctx context.Context, e *Env, opts CheckOptions) (*checked, *sche
 	return out, m, err
 }
 
-// endedEarly is a run that ends before anything starts. The one thing it still
-// does is look for leaked keys, in the files alone, as af ci does.
+// endedEarly is a run that ends before anything starts. It still runs the
+// file checks, as af ci does.
 func endedEarly(ctx context.Context, e *Env, opts CheckOptions, run report.Run, cause error) *checked {
 	clean := cleanerFor(e)
 	out := &checked{clean: clean, Plan: checkPlan{Only: opts.Only}, UpErr: cleanError(cause, clean)}
 	if len(opts.Only) == 0 {
-		out.keys = keysWithoutPolicy(ctx, e, &run, opts.Branch)
-		run.Findings = out.keys
+		out.files = filesWithoutPolicy(ctx, e, &run, opts.Branch)
+		run.Findings = out.files
 	}
 	out.Run = redactedReport(e, run)
 	return out
@@ -156,8 +156,8 @@ func proseOnly(ctx context.Context, e *Env, why string) (*checked, *schema.Manif
 		Environment: env.EnvID(m.Name, currentBranch(repoRoot(path))),
 		Branch:      branchName(e, ""), Commit: commitSHA(e), NothingToCheck: why,
 	}}
-	out.keys = leakedKeyFindings(ctx, e, report.Configure(m.Policy), &out.Run, "")
-	out.Run.Findings = out.keys
+	out.files = fileFindings(ctx, e, report.Configure(m.Policy), &out.Run, "")
+	out.Run.Findings = out.files
 	out.Run = redactedReport(e, out.Run)
 	code, _ := change.Fingerprint(ctx, projectRoot(e))
 	keepResult(e, projectRoot(e), code, checkOptions{command: "af test"}, out)
@@ -329,11 +329,14 @@ func finishTest(e *Env, m *schema.Manifest, out *checked) error {
 	rep, out = redactedTest(e, rep, out)
 	if e.Out.Format == FormatJSON {
 		if stopped != nil {
-			exit := keyExit(out.keys)
+			exit := fileExit(out.files)
 			if exit == nil {
-				return stopped
+				if len(out.files) == 0 {
+					return stopped
+				}
+				exit = silent(stopped)
 			}
-			// One document, with the keys in it and what stopped the run beside them.
+			// One document with the file findings and what stopped the run.
 			doc := documentOf(rep, out, out.clean)
 			doc.NotChecked = append(doc.NotChecked, stopped.Error())
 			if err := e.Out.JSON(doc); err != nil {
@@ -349,14 +352,14 @@ func finishTest(e *Env, m *schema.Manifest, out *checked) error {
 
 	printTest(e, rep, out, warning, stopped != nil)
 	if stopped != nil {
-		return stoppedExit(e, stopped, out.keys)
+		return stoppedExit(e, stopped, out.files)
 	}
 	return verdict
 }
 
-// keyExit is the exit of a leaked key that fails the run, and nil without one.
-func keyExit(keys []report.Finding) error {
-	for _, f := range keys {
+// fileExit is the exit of a file finding that fails the run, and nil without one.
+func fileExit(files []report.Finding) error {
+	for _, f := range files {
 		if f.Level == report.LevelFail {
 			return silent(gateError(f))
 		}
@@ -374,13 +377,24 @@ var printedAsWritten = map[redact.Field]bool{
 	{Of: reflect.TypeFor[report.Finding](), Name: "Rule"}:               true,
 }
 
+func sharedLog(e *Env) bool {
+	return e.Getenv != nil && env.InCI(e.Getenv)
+}
+
 // redactedTest is what af test prints beside the report. Both hold what the
 // application, a command or a database said.
 func redactedTest(e *Env, rep *env.TestReport, out *checked) (*env.TestReport, *checked) {
 	clean := cleanerFor(e)
 	printed := *out
 	printed.Checks = redact.Copy(out.Checks, clean, printedAsWritten)
-	return redact.Copy(rep, clean, printedAsWritten), &printed
+	rep = redact.Copy(rep, clean, printedAsWritten)
+	if sharedLog(e) {
+		// The answer reads the run. The table and JSON read the runner's
+		// results separately, including on a run of just one workflow.
+		printed.Run = out.Run.ForSharing()
+		rep.Invariants = env.SharedInvariants(rep.Invariants)
+	}
+	return rep, &printed
 }
 
 func documentOf(rep *env.TestReport, out *checked, clean func(string) string) testDocument {

@@ -48,7 +48,7 @@ under policy in antifailure.yaml.`),
 			}
 			if m.Chaos == nil || !m.Chaos.Enabled {
 				if e.Out.Format == FormatJSON {
-					return e.Out.JSON(ChaosJSON{Held: true, Verified: true,
+					return e.Out.JSON(ChaosJSON{
 						Skipped: "this manifest declares no chaos block, or declares one that is off"})
 				}
 				e.Out.Println("")
@@ -71,6 +71,10 @@ under policy in antifailure.yaml.`),
 				return nil
 			}
 
+			if sharedLog(e) {
+				shared := (report.Run{Chaos: &run.Report, Findings: run.Findings}).ForSharing()
+				run = &env.ChaosRun{Report: *shared.Chaos, Findings: shared.Findings}
+			}
 			held, verified := gate.ChaosHolds(run.Findings)
 			if e.Out.Format == FormatJSON {
 				if err := e.Out.JSON(ChaosJSON{

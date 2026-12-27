@@ -12,6 +12,7 @@ package gate
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/dbsecurity"
@@ -181,6 +182,17 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 			Fix: "Compare against the baseline saved on the base branch. A query running 412 " +
 				"times means nothing without knowing it ran 4 times before.",
 		})
+	}
+	m.Skipped = len(full.Skipped)
+	for _, gap := range full.Skipped {
+		fix := "Check this file with the migration tool for its database before merging."
+		if gap.Reason == insights.AlreadyApplied {
+			m.Edited++
+			fix = "Write a new migration instead of changing an old one."
+		}
+		out = append(out, report.Finding{Rule: RuleMigrationNotChecked, Level: report.LevelWarn, NotChecked: true, Count: 1,
+			Title: "A migration was not checked.", Where: migrationPath(gap.Path), Detail: string(gap.Reason),
+			Fix: fix})
 	}
 	return out, m
 }
@@ -374,4 +386,10 @@ func sentence(s string) string {
 		return s
 	}
 	return strings.ToUpper(s[:1]) + s[1:] + "."
+}
+
+// Quote control characters even in terminal output. Markdown adds its own code span.
+func migrationPath(p string) string {
+	quoted := strconv.Quote(p)
+	return quoted[1 : len(quoted)-1]
 }

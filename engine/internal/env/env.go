@@ -2138,6 +2138,8 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	if p != nil {
 		result.Golden = p.golden
 		result.EmptySource = p.emptySource
+		// Before the error is looked at: the database is there either way.
+		o.recordBranchWarning(ctx, s, result, p.branch)
 	}
 	if err != nil {
 		// The mail clear is the one failure prepare can return that removes the
@@ -2732,6 +2734,24 @@ func sameNames(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// recordBranchWarning says what is wrong with a database that works, in the
+// same three places as recordPersonaFailure.
+func (o *Orchestrator) recordBranchWarning(ctx context.Context, s *session, result *Result, b provider.Branch) {
+	p, ok := s.dbProv.(interface {
+		BranchWarning(context.Context, provider.Branch) string
+	})
+	if !ok || b.ProviderRef == "" {
+		return
+	}
+	msg := o.opts.Redactor.String(p.BranchWarning(ctx, b))
+	if msg == "" {
+		return
+	}
+	o.progress(msg)
+	o.emit(s, events.LevelWarn, events.Warning, msg)
+	result.Degraded = append(result.Degraded, msg)
 }
 
 // recordPersonaFailure says, three ways, that the accounts could not be made:
