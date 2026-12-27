@@ -131,7 +131,7 @@ func TestProbe_APageTooSlowToJudgeIsNamed(t *testing.T) {
 				require.NoError(t, err)
 				return
 			}
-			require.ErrorContains(t, err, `could not test /slow parameter "q"`)
+			require.ErrorContains(t, err, `could not test GET /slow parameter "q"`)
 		})
 	}
 }
@@ -1032,7 +1032,7 @@ func TestProbe_ASlowPageIsLeftEarlyAndNamed(t *testing.T) {
 				asked.Add(1)
 				time.Sleep(tc.wait)
 			})
-			require.ErrorContains(t, err, `could not test / parameter "q"`)
+			require.ErrorContains(t, err, `could not test GET / parameter "q"`)
 			t.Logf("%d requests", asked.Load())
 			require.LessOrEqual(t, int(asked.Load()), tc.most+tc.again)
 		})
@@ -1045,7 +1045,7 @@ func TestProbe_ASlowPageIsLeftEarlyAndNamed(t *testing.T) {
 			asked.Add(1)
 			time.Sleep(300 * time.Millisecond)
 		})
-		require.ErrorContains(t, err, `could not test / parameter "q"`)
+		require.ErrorContains(t, err, `could not test GET / parameter "q"`)
 		require.LessOrEqual(t, int(asked.Load()), 3)
 	})
 	t.Run("a page slow three times in all", func(t *testing.T) {

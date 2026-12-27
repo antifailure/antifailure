@@ -74,7 +74,8 @@ func TestShell_AnUnsafeCommandIsFoundInEveryPlace(t *testing.T) {
 
 // A page whose shell runs what stands outside single quotes, so one of the two values
 // that the prober sends. at says how long a request with that one takes, by its
-// number, for the sleep that it was asked for.
+// number, for the sleep that it was asked for. A key is a path, which is asked with GET,
+// or a method and a path.
 func shellPage(t *testing.T, seen *[]string, at map[string]func(n int, asked time.Duration) time.Duration) (string, []security.Route) {
 	t.Helper()
 	var mu sync.Mutex
@@ -90,17 +91,25 @@ func shellPage(t *testing.T, seen *[]string, at map[string]func(n int, asked tim
 		if err != nil {
 			t.Errorf("no sleep in %q", r.URL.RawQuery)
 		}
+		page := r.URL.Path
+		if r.Method != http.MethodGet {
+			page = r.Method + " " + page
+		}
 		mu.Lock()
-		asked[r.URL.Path]++
-		n := asked[r.URL.Path]
-		*seen = append(*seen, r.URL.Path)
+		asked[page]++
+		n := asked[page]
+		*seen = append(*seen, page)
 		mu.Unlock()
-		time.Sleep(at[r.URL.Path](n, time.Duration(d*float64(time.Second))))
+		time.Sleep(at[page](n, time.Duration(d*float64(time.Second))))
 	}))
 	t.Cleanup(srv.Close)
 	var routes []security.Route
-	for _, path := range slices.Sorted(maps.Keys(at)) {
-		routes = append(routes, security.Route{Method: http.MethodGet, Path: path, Params: []string{"q"}})
+	for _, page := range slices.Sorted(maps.Keys(at)) {
+		method, path, ok := strings.Cut(page, " ")
+		if !ok {
+			method, path = http.MethodGet, page
+		}
+		routes = append(routes, security.Route{Method: method, Path: path, Params: []string{"q"}})
 	}
 	return srv.URL, routes
 }
@@ -152,8 +161,8 @@ func TestProbe_APageThatWasUnevenIsLookedAtAgain(t *testing.T) {
 			base, routes := shellPage(t, &seen, map[string]func(int, time.Duration) time.Duration{"/a": tc.at, "/b": quick})
 			got, err := newTestFamily().Probe(context.Background(), inputWithRoutes(base, routes, only(RuleCommand)))
 			if tc.named {
-				require.ErrorContains(t, err, `could not test /a parameter "q"`)
-				require.Regexp(t, `not ruled out\. At /a parameter "q" harmless values took \d+(\.\d+)?(ms|µs|s)( to [\d.]+m?s)?, `+
+				require.ErrorContains(t, err, `could not test GET /a parameter "q"`)
+				require.Regexp(t, `not ruled out\. At GET /a parameter "q" harmless values took \d+(\.\d+)?(ms|µs|s)( to [\d.]+m?s)?, `+
 					`values that ask for a sleep of 400ms or 240ms took [\d.]+m?s( to [\d.]+m?s)?$`, err.Error())
 				if name == "uneven in the second look as well" {
 					require.Regexp(t, `harmless values took [6-9]\d\dms.* took [45]\d\dms`, err.Error(), "each kind has its own times")
@@ -172,6 +181,32 @@ func TestProbe_APageThatWasUnevenIsLookedAtAgain(t *testing.T) {
 			require.Less(t, first, len(seen)-8, "and is a whole proof")
 		})
 	}
+	// Two methods of one address are two pages.
+	for name, tc := range map[string]struct {
+		proven, other string
+		answers       func(int, time.Duration) time.Duration
+		provenFirst   bool
+	}{
+		"GET is proven by its second look, then POST is asked again": {"GET", "POST", twoStalls, true},
+		"POST is asked again, then GET is proven by its second look": {"GET", "POST", twoStalls, false},
+		"GET is uneven, then POST is proven at once":                 {"POST", "GET", asTold, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			page := map[string]string{"GET": "/a", "POST": "POST /a"}
+			var seen []string
+			base, routes := shellPage(t, &seen, map[string]func(int, time.Duration) time.Duration{
+				page[tc.proven]: tc.answers, page[tc.other]: stallsLater})
+			if (routes[0].Method == tc.proven) != tc.provenFirst {
+				slices.Reverse(routes)
+			}
+			got, err := newTestFamily().Probe(context.Background(), inputWithRoutes(base, routes, only(RuleCommand)))
+			require.Len(t, got, 1)
+			require.Equal(t, 1, got[0].Count, "one method is proven")
+			require.ErrorContains(t, err, "could not test "+tc.other+` /a parameter "q": `)
+			require.ErrorContains(t, err, ". At "+tc.other+` /a parameter "q" harmless values took `)
+			require.NotContains(t, err.Error(), tc.proven+" /a")
+		})
+	}
 	t.Run("there is no time for a second look", func(t *testing.T) {
 		var seen []string
 		base, routes := shellPage(t, &seen, map[string]func(int, time.Duration) time.Duration{"/a": twoStalls})
@@ -179,7 +214,7 @@ func TestProbe_APageThatWasUnevenIsLookedAtAgain(t *testing.T) {
 		f.lookAgainFor = 0
 		got, err := f.Probe(context.Background(), inputWithRoutes(base, routes, only(RuleCommand)))
 		require.Empty(t, got)
-		require.ErrorContains(t, err, `could not test /a parameter "q"`)
+		require.ErrorContains(t, err, `could not test GET /a parameter "q"`)
 	})
 	t.Run("the run stops before the second look ends", func(t *testing.T) {
 		var seen []string
@@ -194,7 +229,7 @@ func TestProbe_APageThatWasUnevenIsLookedAtAgain(t *testing.T) {
 			}, "/b": quick})
 		got, err := newTestFamily().Probe(ctx, inputWithRoutes(base, routes, only(RuleCommand)))
 		require.Empty(t, got)
-		require.ErrorContains(t, err, `could not test /a parameter "q"`)
+		require.ErrorContains(t, err, `could not test GET /a parameter "q"`)
 	})
 }
 

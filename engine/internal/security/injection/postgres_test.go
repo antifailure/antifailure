@@ -219,7 +219,7 @@ func foundWithSleep(t *testing.T, base string, routes []security.Route, pol repo
 			if err != nil {
 				t.Log(err)
 			}
-			results <- result{route.Path, findings, err != nil && strings.Contains(err.Error(), "could not test "+route.Path+" ")}
+			results <- result{route.Path, findings, err != nil && strings.Contains(err.Error(), "could not test "+methodOf(route)+" "+route.Path+" ")}
 		}()
 	}
 	out, unjudged := map[string]string{}, map[string]bool{}

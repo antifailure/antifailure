@@ -405,8 +405,9 @@ func (f *family) Probe(ctx context.Context, in security.Input) ([]report.Finding
 	// reached a query, whatever became of the harmless ones.
 	attacked, answered := false, false
 	plainAnswered := false
-	// unclear holds each address and parameter that was too slow to judge, or gave
-	// no answer, for a class that was not proven there another way.
+	// unclear holds each method, address and parameter that was too slow to judge, or
+	// gave no answer, for a class that was not proven there another way. A flaw proven
+	// for the GET of an address says nothing about its POST.
 	unclear := map[string]bool{}
 	// measured holds the times of the last proof that ended there for that reason.
 	measured := map[string]string{}
@@ -451,7 +452,7 @@ fuzz:
 			shown := map[report.PolicyKey]bool{}
 			unsure := map[report.PolicyKey]bool{}
 			var unjudged []vector // proofs by time that slow or uneven answers ended
-			where := fmt.Sprintf("%s parameter %q", route.Path, param)
+			where := fmt.Sprintf("%s %s parameter %q", methodOf(route), route.Path, param)
 			times := func(err error) {
 				if uneven := (*unevenError)(nil); errors.As(err, &uneven) {
 					measured[where] = uneven.Error()
@@ -619,6 +620,14 @@ func incompleteness(planned, compared, limited int, stopped error) error {
 		compared-limited, planned, strings.Join(parts, ", and "))
 }
 
+// methodOf is the method that a route is asked with.
+func methodOf(route security.Route) string {
+	if route.Method == "" {
+		return http.MethodGet
+	}
+	return route.Method
+}
+
 // send issues one request with the parameter set to a value and returns the
 // bounded response.
 //
@@ -632,10 +641,7 @@ func incompleteness(planned, compared, limited int, stopped error) error {
 // final attempt is timed, so a wait never reaches the latency oracles. The body is read up to maxBody so a large response never
 // sits in memory, and neither the value nor the body ever reaches a finding.
 func (f *family) send(ctx context.Context, route security.Route, base, param, value string) (Response, error) {
-	method := route.Method
-	if method == "" {
-		method = http.MethodGet
-	}
+	method := methodOf(route)
 	target, err := url.Parse(base + route.Path)
 	if err != nil {
 		return Response{}, err
