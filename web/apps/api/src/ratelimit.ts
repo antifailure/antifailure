@@ -91,3 +91,23 @@ export class RateLimiter {
     return this.buckets.size
   }
 }
+
+/**
+ * How many times the declared limits this process allows, from AF_RATE_LIMIT_FACTOR.
+ *
+ * A test of the console is many people from one address in one organization, and
+ * the limits are there to refuse exactly that. Its requests waited for their turn
+ * longer than for anything else. Loosening them is refused where cookies are
+ * Secure, which is every installation people sign in to over HTTPS.
+ */
+export function rateLimitFactorFrom(raw: string | undefined, secureCookies: boolean): { factor: number } | { refused: string } {
+  if (raw === undefined || raw === '') return { factor: 1 }
+  const factor = Number(raw)
+  if (!/^\d+$/.test(raw) || factor < 1 || factor > 100) {
+    return { refused: 'AF_RATE_LIMIT_FACTOR has to be a whole number from 1 to 100.' }
+  }
+  if (factor > 1 && secureCookies) {
+    return { refused: 'AF_RATE_LIMIT_FACTOR loosens every rate limit and is only for a test environment over plain HTTP, where AF_INSECURE_COOKIES is 1. Unset it.' }
+  }
+  return { factor }
+}

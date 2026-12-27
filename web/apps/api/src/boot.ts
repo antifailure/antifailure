@@ -81,6 +81,7 @@ import { ArtifactStores } from './artifacts/store.ts'
 import { PostgresArtifactStore } from './artifacts/postgres-store.ts'
 import { sweepExpiredArtifacts } from './artifacts/sweep.ts'
 import { artifactQuotaBytesFrom, describeArtifactQuota } from './artifacts/routes.ts'
+import { rateLimitFactorFrom } from './ratelimit.ts'
 
 function required(name: string, ...fallbacks: string[]): string {
   for (const n of [name, ...fallbacks]) {
@@ -566,6 +567,12 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
   // to notice would be a customer's identity administrator.
   const appBaseUrl = process.env.AF_APP_BASE_URL ?? process.env.AF_ENV_URL
   const secureCookies = process.env.AF_INSECURE_COOKIES !== '1'
+  const looser = rateLimitFactorFrom(process.env.AF_RATE_LIMIT_FACTOR, secureCookies)
+  if ('refused' in looser) {
+    console.error(looser.refused)
+    process.exit(2)
+  }
+  if (looser.factor > 1) console.log(`rate limits are ${looser.factor} times the declared ones, for a test environment`)
   if (hooks.beforeServer) {
     await hooks.beforeServer({
       pool,
@@ -612,6 +619,7 @@ export async function startControlPlane(hooks: BootHooks = {}): Promise<ControlP
     // same variable. Two readers is how a community and an enterprise server
     // end up disagreeing about whether a cookie is Secure.
     secureCookies,
+    rateLimitFactor: looser.factor,
     trustedProxyHops,
     appBaseUrl,
     signInAllowlist,
