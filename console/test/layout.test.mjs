@@ -86,3 +86,19 @@ test("a browser that exits at once fails the run promptly", async () => {
   assert.equal(r.code, 1);
   assert.match(r.stderr, /the browser exited with 3/);
 });
+
+test("a browser that hangs once is started again", async () => {
+  // The first start leaves a mark and hangs. The next one says where it listens, and
+  // nothing answers there, so the run ends for that reason and not for the hang.
+  const mark = path.join(mkdtempSync(path.join(os.tmpdir(), "af-layout-mark-")), "hung");
+  const r = await runAgainst(`const fs = require("node:fs");
+    if (!fs.existsSync(${JSON.stringify(mark)})) fs.writeFileSync(${JSON.stringify(mark)}, "");
+    else console.error("DevTools listening on ws://127.0.0.1:9/devtools");
+    setInterval(() => {}, 1 << 30);`);
+  rmSync(path.dirname(mark), { recursive: true, force: true });
+  assert.match(r.stderr, /start 1 of 3 failed, starting another/);
+  assert.doesNotMatch(r.stderr, /start 2 of 3/);
+  assert.match(r.stderr, /the browser socket failed/);
+  assert.equal(r.code, 1);
+  assert.equal(r.browserAlive, false);
+});
