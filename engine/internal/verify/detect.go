@@ -117,7 +117,7 @@ func Detectors() []Detector {
 		},
 		{
 			Name:     "phone",
-			Describe: "A phone number in E.164 or a common national format.",
+			Describe: "A phone number in E.164 or a common national format, outside the range masking produces.",
 			Severity: SeverityMedium,
 			Match:    matchPhone,
 		},
@@ -239,13 +239,24 @@ func matchSSN(s string) bool {
 	return false
 }
 
+// madeUpPhone starts every number with a plus that masking makes. Country code 1
+// is followed by an area code, which starts with 2 to 9, so no real number
+// starts like this and excusing it hides none.
+const madeUpPhone = "+1000"
+
 func matchPhone(s string) bool {
 	sh := shapeOf(s)
 	if sh.digitCount < 8 {
 		return false
 	}
-	if sh.hasPlus && e164Re.MatchString(s) {
-		return true
+	if sh.hasPlus {
+		// Every number in the value, because a real one can stand beside a made
+		// up one.
+		for _, m := range e164Re.FindAllString(s, -1) {
+			if !strings.HasPrefix(m, madeUpPhone) {
+				return true
+			}
+		}
 	}
 	// A national format has to be corroborated, because the same shape matches
 	// a date range, a part number, and a version string. Requiring a nearby
@@ -263,7 +274,13 @@ func matchPhone(s string) bool {
 	if !corroborated {
 		return false
 	}
-	return nationalPhoneRe.MatchString(s)
+	for _, at := range nationalPhoneRe.FindAllStringIndex(s, -1) {
+		// "+100 090 0766" is a made up number in groups that look national.
+		if at[0] == 0 || s[at[0]-1] != '+' || !strings.HasPrefix(s[at[0]:], "100") || s[at[0]+4] != '0' {
+			return true
+		}
+	}
+	return false
 }
 
 // cardPrefixes are the issuer identification ranges that actually exist.

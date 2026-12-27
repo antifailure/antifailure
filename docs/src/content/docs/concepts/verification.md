@@ -29,7 +29,8 @@ The scan reads up to 2,000 rows from each column and looks for:
 
 - email addresses and routable IP addresses
 - phone numbers with a `+` and a country code. Another format is only found when the
-  same value also has a word such as `phone` in it
+  same value also has a word such as `phone` in it. Numbers that start with `+1000`
+  are made up and pass, see [phone numbers](/docs/concepts/masking#phone-numbers)
 - payment card numbers, IBANs and United States social security numbers
 - private keys, JSON Web Tokens, and credentials with a known provider prefix
 - Stripe identifiers such as `cus_`, `sub_`, `in_`, `pm_` and `price_`
