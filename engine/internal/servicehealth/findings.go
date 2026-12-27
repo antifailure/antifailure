@@ -296,6 +296,9 @@ func detail(k groupKey, events []Event, base *Reading) string {
 	if loaded && k.verdict != old {
 		parts = append(parts, "Load was running at the time, and the base branch gets none.")
 	}
+	if k.rule != RuleLogged && k.rule != RuleOutOfMemory && slices.ContainsFunc(events, func(e Event) bool { return e.Unexplained }) {
+		parts = append(parts, "The last lines of its log could not be read, so the reason can be missing here.")
+	}
 	if i := slices.IndexFunc(events, func(e Event) bool { return e.Withheld != "" }); i >= 0 {
 		parts = append(parts, "What it wrote is not shown, because "+events[i].Withheld+".")
 	}
