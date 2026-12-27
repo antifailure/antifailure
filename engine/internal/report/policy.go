@@ -339,10 +339,10 @@ type Finding struct {
 	// only, so it takes another crash of the same service for this one. Such a
 	// finding has a key of its own there, and the report never asks the history about
 	// it: the comparison in this run is the better answer.
-	NewHere bool `json:"-"`
+	NewHere bool `json:"new_here,omitempty"`
 	// Uncompared says that nobody could compare this with the base branch in this
 	// run. The history can then say that main has one, and not that it is the same.
-	Uncompared bool `json:"-"`
+	Uncompared bool `json:"uncompared,omitempty"`
 	Rule       string
 	Level      Level
 	Title      string
