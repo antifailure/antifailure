@@ -50,6 +50,10 @@ type RunningCopy struct {
 	// Oldest is when the first of them was made, and Newest the last. Zero when one
 	// does not say.
 	Oldest, Newest time.Time
+	// Now is when this was read, on the clock that wrote those times and the time of each
+	// call in the network log. A moment to compare them with comes from here and never
+	// from the clock of this process. Zero when the runtime does not say.
+	Now time.Time
 	// Images is what the containers of each service were made from. A runtime that does
 	// not say leaves a service out.
 	Images map[string][]string
@@ -108,6 +112,17 @@ func (o *Orchestrator) readContainers(ctx context.Context, c *RunningCopy) error
 		return err
 	}
 	defer func() { _ = rt.Close() }()
+	if clock, ok := rt.(interface {
+		Now(context.Context) (time.Time, error)
+	}); ok {
+		now, err := clock.Now(ctx)
+		if err != nil {
+			return err
+		}
+		// Docker says in whole seconds when a container was made. One that is made from
+		// here on must not look older than this moment.
+		c.Now = now.Truncate(time.Second)
+	}
 	resources, err := rt.Inventory(ctx)
 	if err != nil {
 		return err
@@ -145,9 +160,6 @@ func (o *Orchestrator) readContainers(ctx context.Context, c *RunningCopy) error
 // ErrNotUp says that this branch has no copy that is up.
 var ErrNotUp = errors.New("no environment is up for this branch")
 
-// clockSkew is how far the clock of the containers may be from this one.
-const clockSkew = 2 * time.Second
-
 // CopyIsUp reports whether anything of this branch is running.
 func CopyIsUp(status *Result) bool {
 	if status == nil {
@@ -172,24 +184,21 @@ func ReplacedServices(before, after []provider.RunningService) []string {
 	return out
 }
 
-// BeforeCopyChanges is the moment to hand CurrentSince, taken before anything of the
-// copy is replaced.
-func BeforeCopyChanges(now time.Time) time.Time { return now.Add(-clockSkew) }
-
 // CurrentSince is a moment since which only the code that runs now has run, and zero
 // when none is known. What was called before it was called by code that is gone. was and
-// is are the copy on both sides of an update that started at touched. The moment is kept
-// for a later command, which finds the same containers and could not tell any more.
-func CurrentSince(root, envID string, was, is RunningCopy, touched time.Time) time.Time {
+// is are the copy on both sides of an update, so was.Now is before anything was replaced.
+// The moment is kept for a later command, which finds the same containers and could not
+// tell any more.
+func CurrentSince(root, envID string, was, is RunningCopy) time.Time {
 	var since time.Time
 	if allReplaced(was.Containers, is.Containers) {
-		since = touched
+		since = was.Now
 	} else if len(is.Containers) > 0 {
 		// What replaced one of them was made in this run, so a moment that held for the
 		// ones before holds for these. It cannot be later than this run.
 		limit := was.Oldest
-		if touched.Before(limit) {
-			limit = touched
+		if was.Now.Before(limit) {
+			limit = was.Now
 		}
 		since = lastrun.LogStart(root, envID, was.Containers, limit)
 	}
@@ -255,12 +264,11 @@ func (o *Orchestrator) BringUpToDate(ctx context.Context) (*UpToDate, error) {
 		return nil, err
 	}
 	if up := o.unchangedSinceUp(ctx, status, was); up != nil {
-		up.Copy, up.Since = was, CurrentSince(o.opts.Root, o.envID, was, was, BeforeCopyChanges(o.opts.Clock.Now()))
+		up.Copy, up.Since = was, CurrentSince(o.opts.Root, o.envID, was, was)
 		return up, nil
 	}
 	// Read before the build reads it, so an edit in between counts as one made later.
 	code, _ := change.Fingerprint(ctx, o.opts.Root)
-	touched := BeforeCopyChanges(o.opts.Clock.Now())
 	up, err := o.up(ctx, true, nil)
 	if err != nil {
 		return nil, err
@@ -271,7 +279,7 @@ func (o *Orchestrator) BringUpToDate(ctx context.Context) (*UpToDate, error) {
 	}
 	return &UpToDate{
 		Replaced: up.Replaced, Copy: is,
-		Since: CurrentSince(o.opts.Root, o.envID, was, is, touched),
+		Since: CurrentSince(o.opts.Root, o.envID, was, is),
 		code:  code, images: up.Images,
 	}, nil
 }

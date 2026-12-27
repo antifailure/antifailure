@@ -928,6 +928,22 @@ func (r *Runtime) Status(ctx context.Context, envID string) (provider.Env, error
 	return env, nil
 }
 
+// Now is the time on the clock of the machine that runs the containers. The proxy
+// writes it on each call, and a container carries it as the time it was made. Docker
+// Desktop runs them in a virtual machine and DOCKER_HOST can name another computer, so
+// that clock can differ from the one here by any amount.
+func (r *Runtime) Now(ctx context.Context) (time.Time, error) {
+	info, err := r.cli.Info(ctx, client.InfoOptions{})
+	if err != nil {
+		return time.Time{}, aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", dockerutil.Host())
+	}
+	now, err := time.Parse(time.RFC3339Nano, info.Info.SystemTime)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("the container runtime did not say what time it is: %w", err)
+	}
+	return now.UTC(), nil
+}
+
 // Inventory lists everything this runtime holds.
 func (r *Runtime) Inventory(ctx context.Context) ([]provider.Resource, error) {
 	var out []provider.Resource

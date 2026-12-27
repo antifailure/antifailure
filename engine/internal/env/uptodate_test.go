@@ -36,6 +36,10 @@ type keepingRuntime struct {
 	// proxyStopped is a proxy whose container is there and does not run.
 	proxyStopped    bool
 	emulatorStopped bool
+	// ahead is how far the clock of the machine with the containers is from this one, and
+	// clockErr what it answers when it cannot say.
+	ahead    time.Duration
+	clockErr error
 	// onStatus runs before the runtime answers what is up.
 	onStatus func()
 	// onInventory runs after the first answer about what is up, and before the lock.
@@ -54,7 +58,7 @@ func (r *keepingRuntime) Up(ctx context.Context, spec provider.EnvSpec) (provide
 	for _, s := range spec.Services {
 		if was := r.runs[s.Name]; was.image != s.Image || was.ca != spec.CACertPEM {
 			r.made++
-			r.runs[s.Name] = keptService{fmt.Sprintf("c%d", r.made), s.Image, spec.CACertPEM, time.Now()}
+			r.runs[s.Name] = keptService{fmt.Sprintf("c%d", r.made), s.Image, spec.CACertPEM, time.Now().Add(r.ahead).Truncate(time.Second)}
 		}
 	}
 	if spec.CACertPEM != "" {
@@ -64,6 +68,10 @@ func (r *keepingRuntime) Up(ctx context.Context, spec provider.EnvSpec) (provide
 	out, err := r.Status(ctx, spec.EnvID)
 	out.ProxyReady = true
 	return out, err
+}
+
+func (r *keepingRuntime) Now(context.Context) (time.Time, error) {
+	return time.Now().Add(r.ahead), r.clockErr
 }
 
 func (r *keepingRuntime) Status(_ context.Context, envID string) (provider.Env, error) {
@@ -425,13 +433,49 @@ func TestBringUpToDate_ABuildThatFailsIsAnError(t *testing.T) {
 func TestCurrentSince(t *testing.T) {
 	root := t.TempDir()
 	t0 := time.Now().UTC().Truncate(time.Second)
-	a := RunningCopy{Containers: []string{"a", "b"}, Oldest: t0}
-	require.True(t, CurrentSince(root, "e", a, a, t0.Add(time.Minute)).IsZero(), "nobody knows when their code started")
-
-	n := RunningCopy{Containers: []string{"c", "d"}, Oldest: t0.Add(time.Hour)}
 	all := t0.Add(time.Hour)
-	require.True(t, all.Equal(CurrentSince(root, "e", a, n, all)), "all were replaced")
-	require.True(t, all.Equal(CurrentSince(root, "e", n, n, all.Add(time.Hour))), "a later call still knows it")
+	a := RunningCopy{Containers: []string{"a", "b"}, Oldest: t0, Now: all}
+	require.True(t, CurrentSince(root, "e", a, a).IsZero(), "nobody knows when their code started")
+
+	n := RunningCopy{Containers: []string{"c", "d"}, Oldest: all, Now: all.Add(time.Hour)}
+	silent := a
+	silent.Now = time.Time{}
+	require.True(t, CurrentSince(root, "e", silent, n).IsZero(), "nobody knows when they were replaced")
+	require.True(t, CurrentSince(root, "e", n, n).IsZero(), "and nothing was kept")
+	require.True(t, all.Equal(CurrentSince(root, "e", a, n)), "all were replaced")
+	require.True(t, all.Equal(CurrentSince(root, "e", n, n)), "a later call still knows it")
+}
+
+// Docker Desktop runs the containers in a virtual machine and DOCKER_HOST can name another
+// computer. The proxy writes the time of a call with the clock over there.
+func TestBringUpToDate_TheMomentIsOnTheClockOfTheContainers(t *testing.T) {
+	for _, ahead := range []time.Duration{0, -time.Hour, time.Hour} {
+		t.Run(ahead.String(), func(t *testing.T) {
+			c := newLiveCopy(t, fourManifest)
+			c.rt.ahead = ahead
+			c.up()
+			for _, service := range []string{"web", "site", "worker", "api"} {
+				c.put(service+"/page.js", "new\n")
+			}
+			before, _ := c.rt.Now(context.Background())
+			got := c.refresh()
+			after, _ := c.rt.Now(context.Background())
+			require.Len(t, got.Replaced, 4)
+			require.False(t, got.Since.IsZero())
+			require.False(t, got.Since.Before(before.Truncate(time.Second)))
+			require.False(t, got.Since.After(after))
+			require.False(t, got.Copy.Oldest.Before(got.Since), "what new code does while it starts is after it")
+			require.True(t, got.Since.Equal(c.refresh().Since), "the next command still knows it")
+		})
+	}
+}
+
+func TestRunningCopy_AClockThatDoesNotAnswerIsAnError(t *testing.T) {
+	c := newLiveCopy(t, fourManifest)
+	c.up()
+	c.rt.clockErr = errors.New("no time")
+	_, err := c.o.runs(context.Background())
+	require.ErrorContains(t, err, "no time")
 }
 
 func TestDecisionsSince(t *testing.T) {

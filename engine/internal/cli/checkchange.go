@@ -263,10 +263,11 @@ type copyLog struct {
 	// What was called before that was called by code that is gone. Zero when no such
 	// moment is known, and then nothing is left out.
 	current time.Time
-	// began is when this run started to touch the copy, before it brought the code
-	// up to date, because new code can call out while it starts. The base version is
-	// driven once and this copy may have been driven ten times, so what the change
-	// adds is counted from here. Zero for a copy that this run made.
+	// began is when this run started to touch the copy, on the clock that writes the log
+	// and before it brought the code up to date, because new code can call out while it
+	// starts. The base version is driven once and this copy may have been driven ten
+	// times, so what the change adds is counted from here. Zero for a copy that this
+	// run made.
 	began time.Time
 }
 
@@ -648,14 +649,14 @@ func runPhases(
 	}
 	out.Started, out.Up = !wasUp, true
 	if wasUp && whole {
-		// Keeping the database takes proof that it was made the way the project says
-		// now, or a change that cannot have altered that.
+		// Read before anything of the copy is replaced: it carries the moment from which
+		// the calls of this run are counted. Keeping the database takes proof that it was
+		// made the way the project says now, or a change that cannot have altered that.
 		was, wasErr = o.RunningCopy(ctx)
 		if !opts.fresh && (was.Database == env.Different || was.Database == env.Unknown && plan.NewDatabase) {
 			o.MarkFreshDatabase()
 		}
 	}
-	touchedAt := env.BeforeCopyChanges(e.Clock.Now())
 
 	// The quick path drives the copy as it is. Everything else goes through Up,
 	// which keeps the database and every service whose code is the same, and
@@ -731,8 +732,8 @@ func runPhases(
 				"including what earlier runs did: "+clean(err.Error()))
 		} else {
 			run.Golden, run.EmptySource = is.Golden, is.EmptySource
-			log.began = touchedAt
-			log.current = env.CurrentSince(root, o.EnvID(), was, is, touchedAt)
+			log.began = was.Now
+			log.current = env.CurrentSince(root, o.EnvID(), was, is)
 		}
 	}
 
