@@ -47,7 +47,10 @@ func snapshotRecords(ctx context.Context, conn *pgx.Conn, helpers []uint32) *rec
 	if _, err = tx.Exec(ctx, `SET LOCAL search_path=pg_catalog; SET LOCAL statement_timeout='1s'; SET LOCAL lock_timeout='150ms'; SET LOCAL row_security=off`); err != nil {
 		return nil
 	}
-	if tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database()
+	// Not the view pg_stat_activity: it also reads the logins, which all databases of the
+	// server share, so a session in any of them could keep this one from counting.
+	if tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_stat_get_activity(NULL)
+ WHERE datid=(SELECT oid FROM pg_database WHERE datname=current_database())
  AND pid<>pg_backend_pid() AND backend_type='client backend' AND backend_xid IS NOT NULL)`).Scan(&s.busy) != nil {
 		return nil
 	}
