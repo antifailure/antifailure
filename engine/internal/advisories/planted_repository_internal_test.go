@@ -2,6 +2,7 @@ package advisories
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -16,7 +17,7 @@ func TestLockfiles_APlantedRepositoryNeitherRunsNorAnswers(t *testing.T) {
 	r := plantedrepo.New(t, map[string]string{"package-lock.json": "{}\n"})
 	top, err := git(ctx, r.App, "rev-parse", "--show-toplevel")
 	require.NoError(t, err)
-	require.Equal(t, r.Top+"\n", string(top))
+	require.Equal(t, filepath.ToSlash(r.Top)+"\n", string(top))
 	now, err := checkout(ctx, r.App)
 	require.NoError(t, err)
 	require.Contains(t, now.paths, "package-lock.json")
