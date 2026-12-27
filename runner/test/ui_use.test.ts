@@ -21,8 +21,8 @@ const PHONE = { name: 'phone', width: 390, height: 844, mobile: true };
 
 /** Every press a page receives is counted, so a promise not to touch something
  *  is checked against what was touched. */
-async function on(html: string, answer?: (code: string, turn: number) => Promise<number>) {
-  const touched: string[] = []; const turns = new Map<string, number>();
+async function on(html: string, answer?: (code: string, turn: number) => Promise<number>, breaks: number[] = []) {
+  const touched: string[] = []; const turns = new Map<string, number>(); let opened = 0;
   const open = async (o: { viewport?: typeof LAPTOP } = {}) => {
     const v = o.viewport ?? LAPTOP;
     const c = await answerWithin('opening a window', 30_000, browser.newContext({ viewport: { width: v.width, height: v.height }, isMobile: v.mobile, hasTouch: v.mobile }));
@@ -31,7 +31,8 @@ async function on(html: string, answer?: (code: string, turn: number) => Promise
     return { pw, watch: await Watch.attach(c, pw), close: async () => { await closed(c.close()); } };
   };
   const state = { id: 'x', place: '/', url: 'http://app.test/', title: '', path: [], start: 'http://app.test/' };
-  const [a, b] = await Promise.all([use({ open, state, seed: 's' }), onPhones({ open, state, seed: 's', phone: PHONE })]);
+  const flaky: typeof open = (x) => breaks.includes(++opened) ? Promise.reject(new Error('the browser did not answer')) : open(x);
+  const [a, b] = await Promise.all([use({ open: flaky, state, seed: 's' }), onPhones({ open, state, seed: 's', phone: PHONE })]);
   return { kinds: [...a.observations, ...b.observations].map((x) => x.kind), touched: [...new Set(touched)], missing: [...a.missing, ...b.missing].join('\n') };
 }
 
@@ -72,6 +73,20 @@ test('a button that is gone, or enabled a moment later, is not one that stays di
   ]);
   assert.ok(!gone.kinds.includes('never_enabled'), gone.kinds.join()); assert.match(gone.missing, /The form with "Register" on \/ could not be sent/);
   assert.ok(!late.kinds.includes('never_enabled'), late.kinds.join());
+});
+
+// On a busy computer the clock runs on while the page has no turn.
+test('a button enabled a moment later is given its turns when the clock runs ahead', LIMIT, async (t) => {
+  const began = Date.now(); const real = Date.now.bind(Date);
+  t.mock.method(Date, 'now', () => began + (real() - began) * 25);
+  const r = await on('<h1>Runtimes</h1><form onsubmit="event.preventDefault()"><label>Name <input id="n" required></label><button id="b" disabled>Register</button></form><script>n.oninput=()=>setTimeout(()=>{b.disabled=false},1500)</script>');
+  assert.ok(!r.kinds.includes('never_enabled'), r.kinds.join());
+});
+test('a look that broke off is made again, and named when it breaks off twice', LIMIT, async () => {
+  const form = '<h1>Runtimes</h1><form onsubmit="event.preventDefault()"><label>Name <input required></label><button disabled>Register</button></form>';
+  const [once, twice] = await Promise.all([on(form, undefined, [3]), on(form, undefined, [3, 4])]);
+  assert.ok(once.kinds.includes('never_enabled'), once.missing);
+  assert.ok(!twice.kinds.includes('never_enabled')); assert.match(twice.missing, /Could not check whether "Register" is ever enabled on \/: the browser did not answer/);
 });
 
 test('a form that opens with what was saved waits for something to change', LIMIT, async () => {
