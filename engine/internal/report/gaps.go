@@ -153,6 +153,7 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^Antifailure has no supply chain rules for these files yet: `), "the check has rules for npm and Python files, and says which other ones the change touches"},
 	{regexp.MustCompile(`^Keys marked as made up for a test: \d+, at `), "the files were searched, and these keys were already marked"},
 	{regexp.MustCompile(`^Git LFS pointers read: \d+\. `), "the files they stand for are not in git"},
+	{regexp.MustCompile(`^the database \S+ was started by an older af, with a password that is public\. `), "every check ran, and this says how to close the database"},
 	{regexp.MustCompile(`^the side-effect base environment is still up`), "the comparison ran, and something was left behind"},
 }
 
