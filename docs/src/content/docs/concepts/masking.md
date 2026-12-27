@@ -282,6 +282,63 @@ the view and the function.
 enum label keeps its text. `af mask plan` names each one that holds what looks like
 an email address, a phone number, a key or a connection string with a password.
 
+## Phone numbers
+
+The `phone` transform writes numbers that nobody can have, in the form the originals
+had. The length, the spaces and the punctuation stay.
+
+| Original | In the copy |
+| --- | --- |
+| `+14155550132`, `+44 7700 900123` | the digits start with `1000`: `+10006281940`, `+10 0062 819403` |
+| `14155550132`, 11 to 13 digits, not starting with 0 | `10006281940` |
+| `00447700900123`, 00 and a country code | `00100062819403` |
+| `(415) 555-0132`, `07700 900123`, any other number | the digits start with `000`: `(000) 628-1940`, `00006 281940` |
+
+No real number starts with `+1000`. In the numbering plan of `+1`, an area code
+starts with 2 to 9. The [scan of the copy](/docs/concepts/verification) accepts
+exactly these numbers. It still finds every other number written with a `+` and
+without spaces, also in the same text.
+
+- **The same number becomes the same made up number**, in every table and every
+  database of a project. `+14155550132`, `1 (415) 555-0132` and `0014155550132` get the
+  same digits. A number without its country code, such as `(415) 555-0132`, gets other
+  digits.
+- **Without the `+`, a number needs 11 to 13 digits to match the one that has it.** Numbers
+  from Denmark, Norway and Singapore have 10 with their country code. So `+4512345678`
+  and `4512345678` get different digits. Store them in one form.
+- **A value can hold more than one number**, as in `+14155550132, +14155550199`. Each
+  of them becomes a made up number. When two numbers of different forms have only spaces
+  between them, more of their digits become 0, and they do not match other tables. A
+  comma always separates numbers, so `415,555,0132` counts as three short ones.
+- **Other words in the value are replaced too**, because they can be a name. Words that
+  say what a number is stay, such as `ext`, `tel` and `mobile`. The
+  [reference](/docs/reference/transforms) lists them.
+- **Two people can get the same made up number.** A `+` number with 11 digits
+  leaves ten million possibilities, and a number with 7 digits leaves ten thousand. So a
+  column with a unique index does not use `phone`. The built in rules use `hash_hex`
+  there, and a rule of your own is refused before anything changes.
+- **The country is not kept.** A constraint for the general form, such as
+  `^\+[1-9]\d{1,14}$`, accepts the new number. A phone library can read it and says
+  that it is not a valid number.
+- **A constraint for one country does not accept it**, for example `^\+44\d{10}$`. In a
+  `NOT NULL` column the plan then writes random numbers of that country. They can be
+  somebody's, so the scan refuses the copy. Use the general form in the constraint.
+- **A column that has a constraint and can be empty becomes empty**, unless a rule of
+  your own names `phone` for it.
+- **Fewer than 5 digits** are an extension or a part of a number. They only become
+  other digits.
+- **A phone number in an integer column** cannot start with 000. It becomes another
+  number with as many digits, which can be somebody's. Keep phone numbers as text.
+- If your own data has a number that starts with `+1000`, the scan accepts it. Written
+  like that, it reaches nobody. But an Egyptian mobile number that has a `+` and lacks
+  its country code can look the same, such as `+1000123456` for `010 0012 3456`.
+
+**A copy that an older version made is still used.** A made up number in it can be
+somebody's real number, and the scan does not see it when it has spaces or no `+`.
+Run `af golden refresh` once after the update. Every phone number in the copy then
+changes one time. When a project has more than one database, refresh all of them, so
+that the same number matches between them.
+
 ## Supabase projects
 
 Built in rules cover Supabase's own schemas. They mask `auth.users.email`,

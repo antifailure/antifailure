@@ -226,39 +226,6 @@ func TestEmail_LeavesAnEmptyStringAlone(t *testing.T) {
 	require.Equal(t, "", apply(t, "email", col("users", "email"), ""))
 }
 
-// A check constraint or a client side validator often depends on a phone
-// number's exact shape.
-func TestPhone_PreservesShapeAndCountryCode(t *testing.T) {
-	t.Parallel()
-	cases := []string{
-		"+1 415 555 0132",
-		"+44 20 7946 0958",
-		"(415) 555-0132",
-		"07700 900123",
-		"4155550132",
-		"+61-2-5550-1234",
-	}
-	for _, in := range cases {
-		got := apply(t, "phone", col("users", "phone"), in)
-		require.Equal(t, len(in), len(got), "%q changed length", in)
-		require.NotEqual(t, in, got, "%q was not masked", in)
-		for i := range in {
-			inDigit := unicode.IsDigit(rune(in[i]))
-			outDigit := unicode.IsDigit(rune(got[i]))
-			require.Equal(t, inDigit, outDigit,
-				"%q: position %d changed character class in %q", in, i, got)
-		}
-		if strings.HasPrefix(in, "+") {
-			// The country calling code is what makes a number valid at all.
-			require.Equal(t, in[:3], got[:3], "the country code of %q changed", in)
-		}
-		if strings.HasPrefix(in, "0") {
-			require.True(t, strings.HasPrefix(got, "0"),
-				"a leading zero is significant in a national format")
-		}
-	}
-}
-
 func TestUUIDRemap_ProducesAValidVersionFourUUID(t *testing.T) {
 	t.Parallel()
 	got := apply(t, "uuid_remap", col("users", "id"), "3f2504e0-4f89-41d3-9a0c-0305e82c3301")

@@ -83,14 +83,15 @@ func TestInPlaceTransforms_ReplaceTheLettersOfEveryScript(t *testing.T) {
 
 // What the rules did right they still do, to the byte: these were written by the
 // code before letters were replaced, so a copy of plain values does not change.
+// The phone rows were written again when a phone number became one nobody can have.
 func TestInPlaceTransforms_PlainValuesComeOutAsBefore(t *testing.T) {
 	t.Parallel()
 	for _, tc := range [][3]string{
-		{"phone", "+1 415 555 0132", "+1 495 106 0885"},
-		{"phone", "(415) 555-0132", "(047) 353-0447"},
-		{"phone", "07700 900123", "09577 537719"},
-		{"phone", "415 555 0132 ext. 12", "062 762 6258 ext. 97"},
-		{"phone", "tel:+44-20-7946-0958", "tel:+40-74-0729-1980"},
+		{"phone", "+1 415 555 0132", "+1 000 645 9146"},
+		{"phone", "(415) 555-0132", "(000) 469-4424"},
+		{"phone", "07700 900123", "00005 335603"},
+		{"phone", "415 555 0132 ext. 12", "000 469 4424 ext. 63"},
+		{"phone", "tel:+44-20-7946-0958", "tel:+10-00-9673-3414"},
 		{"string_fpe", "ORD-2024-00193", "NOL-6716-28570"},
 		{"string_fpe", "ab12CD34", "qg36TN39"},
 		{"string_fpe", "Tilda Quennel", "Kjgzp Gywinol"},
