@@ -309,7 +309,11 @@ func Findings(r *Report, cfg *schema.UI, policy report.Policy) []report.Finding 
 		rules = cfg.Ignore
 	}
 	kept, _ := Ignored(r.Findings, rules)
-	for _, f := range kept {
+	also, repeats := alike(r, kept)
+	for i, f := range kept {
+		if repeats[i] {
+			continue // the first one names this page
+		}
 		level := policy.UI
 		if level == report.LevelFail && (f.Severity != "defect" || r.NoChange || !reaches(r.Changed, f)) {
 			level = report.LevelWarn
@@ -336,6 +340,7 @@ func Findings(r *Report, cfg *schema.UI, policy report.Policy) []report.Finding 
 			if level == report.LevelFail {
 				level = report.LevelWarn
 			}
+			detail += also[i]
 		}
 		if len(f.Viewports) > 0 {
 			detail += " Seen on " + strings.Join(f.Viewports, ", ") + "."

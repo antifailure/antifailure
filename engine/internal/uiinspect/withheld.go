@@ -1,6 +1,7 @@
 package uiinspect
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -35,4 +36,40 @@ func withheld(r *Report, f Finding) string {
 	}
 	return " It could not be told whether this is the application's: no rule for outside calls mentions " + strings.Join(hosts, ", ") +
 		", so the page did not get what it asked for there. Add a rule with mode allow, or with mode block if the page has to work without it."
+}
+
+// alike finds the questions that are one question: the same words about the same
+// control, with the same reason for having no answer, on several pages. An image that every page loads from somewhere
+// else filled the report with twenty of them. The first one is kept and says where else
+// it was seen, and the others are repeats. A finding that has an answer is never one,
+// because each of those is a place to repair.
+func alike(r *Report, findings []Finding) (also map[int]string, repeats map[int]bool) {
+	const named = 5
+	also, repeats = map[int]string{}, map[int]bool{}
+	first, pages := map[string]int{}, map[int][]string{}
+	for i, f := range findings {
+		why := withheld(r, f)
+		if why == "" {
+			continue
+		}
+		key := strings.Join([]string{f.Kind, f.Control, f.Detail, refusedJustBefore(r.Refused, f), why}, "\n")
+		at, seen := first[key]
+		if !seen {
+			at, first[key] = i, i
+		}
+		repeats[i] = seen
+		if page := words(f.URL); !slices.Contains(pages[at], page) {
+			pages[at] = append(pages[at], page)
+		}
+	}
+	for at, list := range pages {
+		switch others := list[1:]; {
+		case len(others) == 0:
+		case len(others) <= named:
+			also[at] = " The same on " + strings.Join(others, ", ") + "."
+		default:
+			also[at] = fmt.Sprintf(" The same on %s and %d more pages.", strings.Join(others[:named], ", "), len(others)-named)
+		}
+	}
+	return also, repeats
 }

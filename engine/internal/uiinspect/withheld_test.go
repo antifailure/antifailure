@@ -1,6 +1,7 @@
 package uiinspect_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -70,5 +71,48 @@ func TestAServerErrorIsNotJudgedWhileTheLogOfRefusedCallsIsUnread(t *testing.T) 
 	} {
 		require.False(t, f.NotChecked, name)
 		require.Equal(t, report.LevelFail, f.Level, name)
+	}
+}
+
+// One image that every page loads from somewhere else is one question, not twenty.
+func TestTheSameQuestionOnManyPagesIsAskedOnce(t *testing.T) {
+	image := func(page, control, host string) uiinspect.Finding {
+		return uiinspect.Finding{Kind: "broken_image", Severity: "defect", URL: page, Control: control,
+			Detail: "The image did not load.", Measured: map[string]any{"without": host}}
+	}
+	ask := func(findings ...uiinspect.Finding) []report.Finding {
+		return uiinspect.Findings(&uiinspect.Report{Verdict: "fail", Findings: findings,
+			Unruled: []string{"img.example.test", "cdn.example.test"}}, nil, report.Policy{UI: report.LevelFail})
+	}
+	const outside = "img.example.test"
+
+	got := ask(image("/a", "img", outside), image("/b", "img", outside), image("/a", "img", outside), image("/c", "img", outside))
+	require.Len(t, got, 1)
+	require.Equal(t, "/a", got[0].Where)
+	require.True(t, got[0].NotChecked)
+	require.Contains(t, got[0].Detail, "The same on /b, /c.")
+
+	var many []uiinspect.Finding
+	for i := range 20 {
+		many = append(many, image(fmt.Sprintf("/p%d", i), "img", outside))
+	}
+	got = ask(many...)
+	require.Len(t, got, 1)
+	require.Contains(t, got[0].Detail, "The same on /p1, /p2, /p3, /p4, /p5 and 14 more pages.")
+
+	got = ask(image("/a", "img", outside))
+	require.Len(t, got, 1)
+	require.NotContains(t, got[0].Detail, "The same on")
+
+	require.Len(t, ask(image("/a", "img", outside), image("/a", "logo", outside)), 2, "another image")
+	require.Len(t, ask(image("/a", "img", outside), image("/b", "img", "cdn.example.test")), 2, "another host")
+
+	// What has an answer is a place to repair, each of them.
+	got = ask(image("/a", "img", ""), image("/b", "img", ""))
+	require.Len(t, got, 2)
+	for _, f := range got {
+		require.False(t, f.NotChecked)
+		require.Equal(t, report.LevelFail, f.Level)
+		require.NotContains(t, f.Detail, "The same on")
 	}
 }
