@@ -15,7 +15,7 @@ import { listControls, type Watched } from './sweep.ts';
 import { alike, undone } from './reload.ts';
 import type { OpenOptions, Reading, UIKind, UIObservation } from './types.ts';
 import { UI_KINDS } from './types.ts';
-import { newLines, saysFailure, saysLoading, saysRefused, saysItCannot, saysSuccess, saysWhatIsMissing } from './words.ts';
+import { newLines, saysASettingIsMissing, saysFailure, saysItCannot, saysLoading, saysRefused, saysSuccess, saysWhatIsMissing } from './words.ts';
 
 export interface UseRun {
   readonly open: (o?: Partial<OpenOptions> & { readonly timezone?: string }) => Promise<Watched>;
@@ -77,7 +77,7 @@ export async function use(o: UseRun): Promise<Reading> {
         // all of them, and the page had no turn to enable anything.
         for (let n = 0; n < 20; n++) { if (await form.enabled(pw) !== false) return false; await pw.waitForTimeout(250); }
         const { text } = await readState(pw);
-        if (!await form.valid(pw) || saysWhatIsMissing(text) || saysItCannot(text, form.submit)) return false;
+        if (!await form.valid(pw) || saysWhatIsMissing(text) || saysItCannot(text, form.submit) || saysASettingIsMissing(text)) return false;
         // A form that opens with what was saved has nothing to send until some of
         // it is different.
         for (const i of held) if (await form.alter(pw, i).then(() => true, () => false)) { await pw.waitForTimeout(300); if (await form.enabled(pw) !== false) return false; }

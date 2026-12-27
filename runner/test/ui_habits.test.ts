@@ -14,7 +14,8 @@ before(async () => { browser = await chromium.launch(); });
 after(() => browser.close());
 const PHONE = { name: 'phone', width: 390, height: 844, mobile: true };
 
-async function on(check: typeof habits | typeof sense, body: string, api: (path: string, method: string, data: string) => string = () => '{}'): Promise<string[]> {
+async function on(...of: Parameters<typeof run>): Promise<string[]> { return (await run(...of)).kinds; }
+async function run(check: typeof habits | typeof sense, body: string, api: (path: string, method: string, data: string) => string = () => '{}'): Promise<{ kinds: string[]; missing: string }> {
   const open = async (o: { viewport?: typeof PHONE } = {}) => {
     const v = o.viewport; const c = await browser.newContext(v ? { viewport: { width: v.width, height: v.height }, isMobile: true, hasTouch: true } : {}); c.setDefaultTimeout(4_000);
     const pw = await c.newPage(); limitCalls(pw); steady(pw); const said: string[] = [];
@@ -23,7 +24,7 @@ async function on(check: typeof habits | typeof sense, body: string, api: (path:
   };
   const state = { id: 'x', place: '/', url: 'http://app.test/', title: '', path: [], start: 'http://app.test/' };
   const r = await check({ open, state, seed: 's', phone: PHONE });
-  return [...new Set(r.observations.map((x) => x.kind))].sort();
+  return { kinds: [...new Set(r.observations.map((x) => x.kind))].sort(), missing: r.missing.join('\n') };
 }
 
 describe('each is found, and its healthy neighbour is not', { concurrency: 4 }, () => {
@@ -41,6 +42,22 @@ describe('each is found, and its healthy neighbour is not', { concurrency: 4 }, 
     placeholder_text: [sense, ...['120/n', 'n?120/n:0'].map((v) => `<h1>Report</h1><label>Place <select id="p" name="p"><option value="4">North</option><option value="0">Harbor</option></select></label><p id="o">Average: $30</p><script>p.onchange=()=>{const n=Number(p.value);o.textContent='Average: '+(n||${v === '120/n' ? 'true' : 'false'}?(n?120/n:NaN):'none yet')}</script>`) as [string, string]],
   };
   for (const [kind, [check, bad, fine]] of Object.entries(cases)) test(kind, { timeout: 60_000 }, async () => { const [a, b] = await Promise.all([on(check, bad), on(check, fine)]); assert.deepEqual([a, b], [bad ? [kind] : [], []]); });
+
+  // The same tab goes to the page four times, and n says which visit it is.
+  const MOVES = '<style>@keyframes in{to{opacity:1}}.in{opacity:0}@media (prefers-reduced-motion:no-preference){.in{animation:in .1s forwards}}</style>';
+  const visits = (shown: string) => `${MOVES}<h1>Alerts</h1><p id="o"></p><script>const n=sessionStorage.n=Number(sessionStorage.n||0)+1;${shown}</script>`;
+  test('lost_under_setting', { timeout: 60_000 }, async () => {
+    const [bad, fine] = await Promise.all([on(habits, `${MOVES}<h1>Alerts</h1><p class="in">The timer is on</p>`), on(habits, `${MOVES}<style>@media (prefers-reduced-motion:reduce){.in{opacity:1}}</style><h1>Alerts</h1><p class="in">The timer is on</p>`)]);
+    assert.deepEqual([bad, fine], [['lost_under_setting'], []]);
+  });
+  for (const [what, shown] of [['changed after the first visit', 'n===1'], ['was late on the second visit', 'n!==2'], ['comes and goes by itself', 'n===1||n===4']] as const)
+    test(`a page that ${what} has lost nothing under a setting`, { timeout: 60_000 }, async () => {
+      assert.deepEqual(await run(habits, visits(`if(${shown})o.textContent='The timer is off'`)), { kinds: [], missing: '' });
+    });
+  test('a page that was not reached a second time is named, and has lost nothing', { timeout: 60_000 }, async () => {
+    const r = await run(habits, visits("if(n===1)o.textContent='The timer is off';else history.replaceState(null,'','/elsewhere')"));
+    assert.deepEqual(r.kinds, []); assert.match(r.missing, /Could not check less motion on \/: the way to the page did not lead there again/);
+  });
 
   test('stale_until_reload', { timeout: 60_000 }, async () => {
     const page = (update: string) => `<h1>News</h1><p id="n"></p><p id="o"></p><button id="b">Mark all as read</button><script>const show=u=>{n.textContent=u?u+' unread':'Nothing unread'};fetch('/api/n').then(r=>r.json()).then(r=>show(r.n));b.onclick=()=>fetch('/api/read',{method:'POST',body:'all'}).then(()=>{o.textContent='All read.';${update}})</script>`;

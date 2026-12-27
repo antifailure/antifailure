@@ -99,6 +99,9 @@ test('a page that says why a button is disabled is believed, and one that says s
   const form = (said: string, more = '') => on(`<h1>Keys</h1><p>${said}</p><form onsubmit="event.preventDefault()"><label>Store a key <input type="password" ${more}></label><button disabled>Store</button></form>`);
   const [cannot, other, marked] = await Promise.all([form('This installation cannot store a key.'), form('This installation cannot send mail.'), form('Your own key.', 'aria-invalid="true"')]);
   assert.deepEqual([cannot, other, marked].map((r) => r.kinds.includes('never_enabled')), [false, true, false]);
+  // A page of our own said it this way, and a pull request went red. The same words about something that is there are no reason.
+  const settings = await Promise.all([form('This installation cannot keep an address safely. Whoever runs it has to set MAIL_ADDRESS_KEY.'), form('MAIL_ADDRESS_KEY is not set.'), form('Set MAIL_ADDRESS_KEY in your build.'), form('Whoever runs it has to set a KEY.')]);
+  assert.deepEqual(settings.map((r) => r.kinds.includes('never_enabled')), [false, false, true, true]);
 });
 test('a field that shows a short name is given one', LIMIT, async () => {
   const form = (shows: string) => on(`<h1>New</h1><form onsubmit="event.preventDefault();did('sent');o.textContent='Created.'"><label>Short name <input id="n" placeholder="${shows}"></label><button id="b" disabled>Create it</button></form><p id="o"></p><script>n.oninput=()=>{b.disabled=!/^[a-z0-9][a-z0-9-]*$/.test(n.value)}</script>`);

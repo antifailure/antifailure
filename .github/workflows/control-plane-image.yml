@@ -71,21 +71,20 @@ on:
         default: false
         type: boolean
 
-# Superseded runs are cancelled, EXCEPT on a tag.
+# A newer push to a pull request cancels the run before it. A run that publishes
+# is in a group of its own, so nothing cancels it and nothing replaces it while
+# it waits.
 #
-# Five agents pushing to the same branch left this workflow's runs queued
-# against commits nobody wanted any more, holding runners while every other
-# job waited. ci.yml and dogfood.yml already cancel; this file had no
-# concurrency block at all.
-#
-# The exception matters more than the rule. This workflow PUBLISHES on a tag
-# push, so cancelling one would abandon a release part way through and leave
-# a tag with no image behind it. A branch run can be safely thrown away and
-# a publish cannot, so tags are excluded rather than sharing the branch
-# policy.
+# publish.yml tags the images of the commit it releases, `main-<sha>`, as
+# `latest`. Each merge used to cancel the image run of the merge before it: of
+# 100 runs on main up to 2026-12-27, 48 were cancelled, and two public builds in
+# a row were released without a server image. `cancel-in-progress: false` in one
+# group for main would not be enough, because GitHub keeps only the newest run
+# that waits in a group. The price is about four minutes of machine time for
+# each merge.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name != 'pull_request' && github.run_id || 'newest' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

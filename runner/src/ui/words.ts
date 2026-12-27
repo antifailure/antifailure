@@ -48,6 +48,14 @@ export const saysItCannot = (text: string, button: string): boolean => {
   return verb !== undefined && new RegExp(`\\b(?:cannot|can not|can['\u2019]t|unable to|not (?:able|allowed) to) ${verb}\\b`, 'i').test(text);
 };
 
+/** saysASettingIsMissing is a page naming a setting that whoever runs the application has
+ *  not made: "Whoever runs it has to set MAIL_KEY." No visitor can enable what waits for
+ *  it. The name has to be there as a setting is written, in capitals with a line between.
+ *  "Set MAIL_KEY in your build" is advice to the visitor, and no reason. */
+const SETTING = '[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+';
+const MISSING = new RegExp(`\\b(?:(?:has|have|needs?) to (?:set|configure|define|provide)|must (?:set|configure|define|provide)|missing|without)\\b[^.\\n]{0,30}\\b${SETTING}\\b|\\b${SETTING}\\b[^.\\n]{0,20}\\b(?:not set|missing|not configured|unset)\\b`);
+export const saysASettingIsMissing = (text: string): boolean => MISSING.test(text);
+
 /** saysWhatIsMissing is a page telling somebody what to do before they go on. */
 export const saysWhatIsMissing = (text: string): boolean =>
   /\b(?:tick|check|choose|select|pick|enter|add|fill(?: in)?|accept|agree)\b[^.\n]{0,60}\b(?:to (?:continue|go on|proceed|carry on|save|send|finish)|first|before you)\b|\b(?:to continue|to go on)\b[^.\n]{0,40}\b(?:tick|choose|select|pick|enter|add|fill)\b/i.test(text);
