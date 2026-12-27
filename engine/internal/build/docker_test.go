@@ -615,3 +615,40 @@ func TestReaderBuild(t *testing.T) {
 	require.Contains(t, coded(t, err).NextStep(), "CPU architecture")
 	require.Contains(t, coded(t, err).Message(), "exec format error")
 }
+
+func TestIgnoredBuildInput(t *testing.T) {
+	files := map[string]string{"AUTHORS": "A", ".dockerignore": "*\n!pyproject.toml", "pyproject.toml": ""}
+	req := Request{Context: build(t, tree(t, files), files[".dockerignore"])}
+	failure := func() string {
+		err := buildFailure(errors.New("exit 1"), req, "1s", "error: can't copy 'AUTHORS': doesn't exist or not a regular file")
+		return coded(t, err).NextStep()
+	}
+	require.Contains(t, failure(), "AUTHORS is on disk but was left out of the build. Check .dockerignore.")
+	delete(files, "AUTHORS")
+	req.Context = build(t, tree(t, files), files[".dockerignore"])
+	require.NotContains(t, failure(), ".dockerignore")
+}
+
+func TestMissingBuildStep(t *testing.T) {
+	files := map[string]string{
+		"package.json":      `{"scripts":{"build":"vite build"}}`,
+		"package-lock.json": "{}",
+		"ui/package.json":   `{"scripts":{"build":"react-scripts build"}}`,
+		"ui/yarn.lock":      "",
+	}
+	hint := func(line string) string {
+		req := Request{Context: build(t, tree(t, files), "")}
+		err := buildFailure(errors.New("exit 1"), req, "1s", "#5 ERROR: failed to build", line)
+		return coded(t, err).NextStep()
+	}
+	dist := `failed to calculate checksum: "/dist": not found`
+	require.Contains(t, hint(dist), "npm run build")
+	require.Contains(t, hint("ui/serve.go:15:12: pattern build/*: no matching files found"), "ui/package.json lists 'yarn run build'")
+	require.NotContains(t, hint(`"/other": not found`), "run build")
+	files["package.json"] = `{"scripts":{"build":"vite build","image":"npm run build && docker build ."}}`
+	require.Contains(t, hint("tar: dist: Cannot stat: No such file or directory"), "runs 'npm run build' before Docker")
+	files["package.json"] = `{"scripts":{"build-all":"go build","image":"npm run build-all && docker buildx build ."}}`
+	require.Contains(t, hint(`"/build": not found`), "npm run build-all")
+	delete(files, "package.json")
+	require.NotContains(t, hint(dist), "run build")
+}

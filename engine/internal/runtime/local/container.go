@@ -338,6 +338,8 @@ func (r *Runtime) create(
 	case s.Command != "":
 		cfg.Cmd = []string{"/bin/sh", "-c", s.Command}
 		cfg.Entrypoint = []string{}
+	default:
+		cfg.Cmd = s.Args
 	}
 
 	// The sidecar address arrives as a string and HostConfig takes a
@@ -458,6 +460,12 @@ func (r *Runtime) startIngress(
 	}
 	if existing, err := r.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{}); err == nil {
 		if p, ok := publishedPort(existing.Container.NetworkSettings.Ports); ok {
+			// A previous up may have corrected the port for that run.
+			if cfg := existing.Container.Config; cfg != nil && cfg.Image == proxyimage.Tag() && dockerutil.IsOurs(cfg.Labels) {
+				if err := r.forwardPort(ctx, existing.Container.ID, s.Port); err != nil {
+					return 0, err
+				}
+			}
 			return p, nil
 		}
 		if rmErr := dockerutil.RemoveContainer(ctx, r.cli, existing.Container.ID); rmErr != nil {
@@ -973,7 +981,8 @@ func (r *Runtime) waitReady(
 		// Nothing to poll from here. A worker is ready when it is running, and
 		// asking for more would mean inventing a protocol the application does
 		// not speak.
-		return r.confirmStillRunning(ctx, s, id)
+		_, err := r.confirmStillRunning(ctx, s, id)
+		return err
 	}
 
 	deadline := r.clock.Now().Add(timeout)
@@ -984,14 +993,50 @@ func (r *Runtime) waitReady(
 	page := airgap.SameOriginClient(airgap.SiteServiceProbe, 5*time.Second, 5)
 	wait := readyFirstWait
 	lastReport := r.clock.Now()
+	nextCheck := lastReport.Add(2 * time.Second)
+	var previous int
+	var hint, watcher string
 	for {
-		if err := r.confirmStillRunning(ctx, s, id); err != nil {
+		envID, err := r.confirmStillRunning(ctx, s, id)
+		if err != nil {
 			return err
 		}
 		if r.probe(ctx, hc, page, s, hostPort) {
 			// Asked again, because the service can exit between the first
 			// question and the answer.
-			return r.confirmStillRunning(ctx, s, id)
+			_, err := r.confirmStillRunning(ctx, s, id)
+			return err
+		}
+		if now := r.clock.Now(); envID != "" && !now.Before(nextCheck) && now.Before(deadline) {
+			if watcher == "" {
+				watcher = r.watchPorts(ctx, envID, id, deadline.Sub(now))
+				if watcher != "" {
+					defer r.removeContained(ctx, watcher)
+				}
+			}
+			var raw string
+			if watcher != "" {
+				raw = r.listeners(ctx, watcher)
+			}
+			port, note := otherPort(s, raw)
+			if note != "" {
+				hint = note
+			}
+			if port != 0 && port == previous {
+				ok, err := r.tryPort(ctx, envID, s, port, hostPort, hc, page)
+				if err != nil {
+					return err
+				}
+				if ok {
+					if _, err := r.confirmStillRunning(ctx, s, id); err != nil {
+						return err
+					}
+					progress(fmt.Sprintf("%s listens on %d, not on %d. Using %d. Write port: %d in antifailure.yaml to skip this check.", s.Name, port, s.Port, port, port))
+					return nil
+				}
+			}
+			previous = port
+			nextCheck = r.clock.Now().Add(2 * time.Second)
 		}
 		// Measured on the clock, so the line means ten seconds of waiting
 		// whatever the poll interval has grown to. Counting polls would make it
@@ -1005,9 +1050,13 @@ func (r *Runtime) waitReady(
 			if health == "" {
 				health = "/"
 			}
-			return aferrors.Coded(aferrors.AFRUN004,
+			failure := aferrors.Coded(aferrors.AFRUN004,
 				"service", s.Name, "timeout", timeout.Round(time.Second).String(),
 				"health", health)
+			if hint != "" {
+				failure.Entry.Message += " " + hint
+			}
+			return failure
 		}
 		select {
 		case <-ctx.Done():
@@ -1085,16 +1134,19 @@ func staysOpen(conn net.Conn) bool {
 // confirmStillRunning turns a container that has already exited into an error
 // naming the exit code, rather than letting the readiness loop wait out its
 // whole timeout on something that will never answer.
-func (r *Runtime) confirmStillRunning(ctx context.Context, s provider.ServiceSpec, id string) error {
+func (r *Runtime) confirmStillRunning(ctx context.Context, s provider.ServiceSpec, id string) (string, error) {
 	insp, err := r.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
-		return aferrors.Wrap(err, aferrors.AFRUN040,
+		return "", aferrors.Wrap(err, aferrors.AFRUN040,
 			"detail", fmt.Sprintf("inspecting %s: %v", s.Name, err))
 	}
 	if insp.Container.State == nil || insp.Container.State.Running {
-		return nil
+		if cfg := insp.Container.Config; cfg != nil {
+			return cfg.Labels[dockerutil.LabelEnv], nil
+		}
+		return "", nil
 	}
-	return aferrors.Coded(aferrors.AFRUN005,
+	return "", aferrors.Coded(aferrors.AFRUN005,
 		"service", s.Name, "code", strconv.Itoa(insp.Container.State.ExitCode))
 }
 

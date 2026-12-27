@@ -718,6 +718,13 @@ func resolveQuestions(env *Env, res *detect.Result, opts initOptions, assumed ma
 			continue
 		}
 		_ = applyAnswer(res.Draft, q.ID, answer)
+		if q.GuessedPort && assumed[q.ID] != "" {
+			for i, s := range res.Draft.Services {
+				if q.ID == "service."+s.Name+".port" {
+					res.Draft.Services[i].PortGuessed = true
+				}
+			}
+		}
 	}
 	return nil
 }
@@ -904,6 +911,7 @@ func applyAnswer(m *schema.Manifest, id, answer string) bool {
 		for i := range m.Services {
 			if m.Services[i].Name == name {
 				m.Services[i].Command = answer
+				m.Services[i].Args = nil
 				applied = true
 			}
 		}
@@ -985,6 +993,9 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 				where = "."
 			}
 			command := s.Command
+			if len(s.Args) > 0 {
+				command = fmt.Sprintf("args %q", s.Args)
+			}
 			// A prebuilt image runs what it was built to run, so an empty command
 			// is not a missing one, and the image is what the reader needs to see.
 			if command == "" && s.Build != nil && s.Build.Strategy == schema.BuildImage {
@@ -1257,13 +1268,20 @@ func renderManifestWithNotes(m *schema.Manifest, notes []string) ([]byte, error)
 	var buf strings.Builder
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
-	if err := enc.Encode(m); err != nil {
+	var doc yaml.Node
+	if err := doc.Encode(m); err != nil {
+		return nil, fmt.Errorf("init: render the manifest: %w", err)
+	}
+	manifest.MarkPortGuesses(&doc, m.Services)
+	if err := enc.Encode(&doc); err != nil {
 		return nil, fmt.Errorf("init: render the manifest: %w", err)
 	}
 	if err := enc.Close(); err != nil {
 		return nil, fmt.Errorf("init: render the manifest: %w", err)
 	}
 	body := buf.String()
+	body = strings.Replace(body, "\n    optional: true\n",
+		"\n    # If this service cannot start, af keeps going.\n    optional: true\n", 1)
 
 	// Marked where they appear, not only in the summary the command prints
 	// once. The manifest is committed and read later by people who never ran

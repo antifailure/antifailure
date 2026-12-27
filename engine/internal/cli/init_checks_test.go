@@ -80,3 +80,72 @@ func TestLastCommand(t *testing.T) {
 	require.Len(t, m.Services, 1)
 	require.Equal(t, "api", m.Services[0].Name)
 }
+
+func TestOptionalInit(t *testing.T) {
+	dir := repoWith(t, map[string]string{
+		"Dockerfile": "FROM alpine\nEXPOSE 8080\nCMD [\"serve\"]\n",
+		"compose.yaml": `services:
+  website:
+    build: .
+    command: serve
+    depends_on: [api]
+    environment:
+      FILES: http://files:8080
+      OTHER: https://some.example/extra
+  api:
+    image: local/api
+    depends_on:
+      - jobs
+  jobs:
+    image: local/jobs
+  files:
+    image: local/files
+  extra:
+    image: local/extra
+    ports:
+      - "8082:8082"
+  lab:
+    image: local/lab
+`})
+	got := runCLI(t, dir, nil, "init", "--non-interactive")
+	require.Zero(t, got.code, got.stderr)
+	file := filepath.Join(dir, manifest.FileName)
+	m, err := manifest.Load(file)
+	require.NoError(t, err)
+	require.Len(t, m.Services, 6)
+	require.NotEqual(t, "extra", m.OpenedService())
+	for _, svc := range m.Services {
+		require.Equal(t, svc.Name == "extra" || svc.Name == "lab", svc.Optional, svc.Name)
+	}
+	data, err := os.ReadFile(file)
+	require.NoError(t, err)
+	require.Equal(t, 1, strings.Count(string(data), "# If this service cannot start, af keeps going.\n    optional: true"))
+}
+
+func TestOptionalPublishedPort(t *testing.T) {
+	dir := repoWith(t, map[string]string{
+		"compose.yaml": `services:
+  alpha:
+    build: ./alpha
+    command: serve
+  site:
+    build: ./site
+    command: serve
+    ports: ["8080:8080"]
+    environment: [BACKEND=jobs:1234]
+  jobs:
+    image: local/jobs
+`,
+		"alpha/README.md": "test",
+		"site/README.md":  "test",
+	})
+	got := runCLI(t, dir, nil, "init", "--non-interactive")
+	require.Zero(t, got.code, got.stderr)
+	m, err := manifest.Load(filepath.Join(dir, manifest.FileName))
+	require.NoError(t, err)
+	require.Len(t, m.Services, 3)
+	require.Equal(t, "site", m.OpenedService())
+	for _, s := range m.Services {
+		require.Equal(t, s.Name == "alpha", s.Optional, s.Name)
+	}
+}

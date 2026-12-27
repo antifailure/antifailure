@@ -395,11 +395,15 @@ type ServiceSpec struct {
 	Image string
 	// Kind is web, worker, or cron.
 	Kind string
-	// Command overrides the image's command. Empty uses the image's own.
+	// Args replaces the image's default arguments and keeps its entrypoint.
+	Args []string
+	// Command replaces the image's start with a shell command.
 	Command string
 	// Port is the port the service listens on inside the container. Zero
 	// means it does not listen.
 	Port int
+	// PortGuessed means init supplied the port as a starting point.
+	PortGuessed bool
 	// HealthPath is the path to poll for readiness. Empty means the runtime
 	// waits for the port to accept a connection instead.
 	HealthPath string
@@ -408,6 +412,10 @@ type ServiceSpec struct {
 	// Env are additional variables. Values are secrets because some of them
 	// are, and separating the two at this layer means guessing.
 	Env map[string]secret.Value
+	// Optional lets the rest of the app start if this service fails.
+	Optional bool
+	// SkipReason records a build or pull that failed before launch.
+	SkipReason string
 	// DependsOn names services that must be ready first.
 	DependsOn []string
 	// Migrate is a command to run to completion before the service starts.
@@ -487,6 +495,14 @@ func (e Env) URLOf(service string) string {
 		}
 	}
 	return ""
+}
+
+// NotStarted marks a service that the app could start without.
+const NotStarted = "not started"
+
+// Skipped keeps the reason after the runtime removes the container.
+func (s ServiceSpec) Skipped(reason string) RunningService {
+	return RunningService{Name: s.Name, Kind: s.Kind, State: NotStarted, Detail: reason}
 }
 
 // RunningService is one container in a running environment.

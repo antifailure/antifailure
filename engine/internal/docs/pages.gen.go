@@ -26964,9 +26964,11 @@ what it deliberately does not cover.
 | ` + "`" + `name` + "`" + ` | string | Required. |
 | ` + "`" + `kind` + "`" + ` | string | ` + "`" + `web` + "`" + `, ` + "`" + `worker` + "`" + `, or ` + "`" + `cron` + "`" + `. A ` + "`" + `web` + "`" + ` service gets a URL. |
 | ` + "`" + `path` + "`" + ` | string | Directory, for a monorepo. |
-| ` + "`" + `command` + "`" + ` | string | How to start it. |
+| ` + "`" + `command` + "`" + ` | string | Run this line with ` + "`" + `/bin/sh -c` + "`" + ` in place of the image's start command. |
+| ` + "`" + `args` + "`" + ` | list | Keep the image's entrypoint and replace its default arguments. For example, ` + "`" + `args: [start-single-node]` + "`" + `. Each item is one word. There is no shell, so ` + "`" + `$PORT` + "`" + ` stays as written. Use either ` + "`" + `args` + "`" + ` or ` + "`" + `command` + "`" + `. |
 | ` + "`" + `port` + "`" + ` | int | What it listens on. ` + "`" + `PORT` + "`" + ` is set for you. |
-| ` + "`" + `health_path` + "`" + ` | string | Readiness check, default ` + "`" + `/` + "`" + `. On a ` + "`" + `kind: cron` + "`" + ` service with no ` + "`" + `command` + "`" + ` it is the route the schedule calls. |
+| ` + "`" + `health_path` + "`" + ` | string | Readiness check, default ` + "`" + `/` + "`" + `. On a ` + "`" + `kind: cron` + "`" + ` service with no ` + "`" + `command` + "`" + ` or ` + "`" + `args` + "`" + ` it is the route the schedule calls. |
+| ` + "`" + `optional` + "`" + ` | boolean | Default ` + "`" + `false` + "`" + `. With ` + "`" + `true` + "`" + `, ` + "`" + `af up` + "`" + ` tries to start the service and keeps going if it fails. ` + "`" + `af status` + "`" + ` gives the reason. Checks list what did not start. The first web service and anything a required service names in ` + "`" + `depends_on` + "`" + ` must start. |
 | ` + "`" + `health_timeout` + "`" + ` | duration | Default ` + "`" + `180s` + "`" + `. |
 | ` + "`" + `migrate` + "`" + ` | string | Runs to completion before the service starts, with an elevated connection. See below. |
 | ` + "`" + `schedule` + "`" + ` | cron | For ` + "`" + `kind: cron` + "`" + `. |
@@ -26976,6 +26978,14 @@ what it deliberately does not cover.
 | ` + "`" + `env` + "`" + ` | list | Variables this service needs, by name. |
 | ` + "`" + `resources` + "`" + ` | block | ` + "`" + `cpu` + "`" + ` and ` + "`" + `memory` + "`" + `, the size one instance is given. Each is the request and the limit on both runtimes. See below. |
 | ` + "`" + `build` + "`" + ` | block | See below. |
+
+` + "`" + `af init` + "`" + ` marks a port it guessed with a comment. On Docker, if the service
+doesn't answer, ` + "`" + `af up` + "`" + ` checks which ports it listens on. If it finds one
+clear choice on all addresses, it tries that port for this run. It keeps
+the same URL and leaves ` + "`" + `PORT` + "`" + ` alone. To keep the change, edit ` + "`" + `port` + "`" + ` and
+remove the comment. If the service listens only on ` + "`" + `localhost` + "`" + `, set it to
+listen on ` + "`" + `0.0.0.0` + "`" + `. A port without that comment is yours. If the service
+listens somewhere else, ` + "`" + `af up` + "`" + ` stops and names the port it found.
 
 ### What a service is given
 
@@ -29707,8 +29717,9 @@ One process the environment runs. A service is built from the repository, given 
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
+| ` + "`" + `args` + "`" + ` | list of string | no | Keep the image's entrypoint and pass these words as they are. Use either args or command. Max items 256. |
 | ` + "`" + `build` + "`" + ` | [Build](#build) | no | How to turn the service directory into an image. |
-| ` + "`" + `command` + "`" + ` | string | no | Command that starts the service, overriding the image's own. Executed with an argument vector, never through a shell. Max length 4096. |
+| ` + "`" + `command` + "`" + ` | string | no | Run this line with /bin/sh -c in place of the image's start command. Max length 4096. |
 | ` + "`" + `depends_on` + "`" + ` | list of string | no | Services that must be ready first. A cycle is rejected at validation. Max items 50. |
 | ` + "`" + `env` + "`" + ` | list of [Environment variable](#environment-variable) | no | Names of environment variables this service needs. Names only. Values come from the secrets subsystem, and a name with no value anywhere fails with AF-SEC-001 rather than starting a service that will misbehave. Max items 200. |
 | ` + "`" + `health_path` + "`" + ` | string | no | HTTP path that reports readiness. A service is not considered up until this returns a 2xx or 3xx status. Defaults to ` + "`" + `/` + "`" + `. Max length 512. |
@@ -29717,6 +29728,7 @@ One process the environment runs. A service is built from the repository, given 
 | ` + "`" + `method` + "`" + ` | ` + "`" + `GET` + "`" + `, ` + "`" + `POST` + "`" + ` | no | For a cron service that calls an HTTP path: the method the platform sends. Vercel crons send GET; a Vercel schedule with a path sends POST unless it says otherwise. Defaults to ` + "`" + `GET` + "`" + `. |
 | ` + "`" + `migrate` + "`" + ` | string | no | Command that applies pending migrations. Run once against a fresh branch before the services start, and rehearsed with timing and lock analysis when insights are on. Max length 1024. |
 | ` + "`" + `name` + "`" + ` | string | **yes** | Unique within the manifest. Appears in hostnames, logs, and container names. Max length 40, matches ` + "`" + `^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$` + "`" + `. |
+| ` + "`" + `optional` + "`" + ` | boolean | no | If this service cannot start, keep going and say what was not checked. The first web service and anything a required service depends on must start. Defaults to ` + "`" + `false` + "`" + `. |
 | ` + "`" + `path` + "`" + ` | string | no | Directory containing the service, relative to the repository root. Defaults to the root. A path outside the repository is rejected. Max length 512. |
 | ` + "`" + `port` + "`" + ` | integer | no | Port the service listens on. Required for a web service unless detection found it. Minimum 1, maximum 65535. |
 | ` + "`" + `replicas` + "`" + ` | integer | no | How many instances of this service to run. Both runtimes start this many, behind the one name other services resolve, so a bug that only appears at more than one instance appears here. Omitted means one. A cron service may not ask for more than one, because a scheduled job that runs on three instances runs three times. Minimum 1, maximum 10. |

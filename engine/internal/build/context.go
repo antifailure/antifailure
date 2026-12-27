@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -170,7 +171,7 @@ func NewContext(opts ContextOptions) (*Context, error) {
 	var total int64
 	excluded := 0
 	var worktrees []string
-	var refs bool
+	empty := map[string]bool{}
 
 	walkErr := filepath.WalkDir(absRoot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -229,14 +230,13 @@ func NewContext(opts ContextOptions) (*Context, error) {
 			// af up into a refusal at the size limit for a context whose
 			// actual source was a small fraction of that. Docker would send
 			// them; nothing in them can be what the image is built from.
-			if rel == ".git/refs" {
-				refs = true
-			}
 			if isNestedWorktree(p) {
 				excluded++
 				worktrees = append(worktrees, rel)
 				return fs.SkipDir
 			}
+			empty[rel] = true
+			delete(empty, path.Dir(rel))
 			return nil
 		}
 
@@ -289,6 +289,19 @@ func NewContext(opts ContextOptions) (*Context, error) {
 		return nil, walkErr
 	}
 
+	// A file creates its parents when unpacked. Only a folder with
+	// no children left after the ignore rules needs its own entry.
+	for _, e := range entries {
+		delete(empty, path.Dir(e.rel))
+	}
+	for dir := range empty {
+		if len(entries) >= opts.MaxFiles {
+			return nil, aferrors.Coded(aferrors.AFBLD004,
+				"service", opts.Service, "count", fmt.Sprint(opts.MaxFiles), "path", dir)
+		}
+		entries = append(entries, entry{rel: dir + "/", mode: fs.ModeDir | 0755})
+	}
+
 	// Sorted, so the archive does not depend on the order the filesystem
 	// happened to return. Two clones of one commit must hash the same.
 	sort.Slice(entries, func(a, b int) bool { return entries[a].rel < entries[b].rel })
@@ -334,13 +347,6 @@ func NewContext(opts ContextOptions) (*Context, error) {
 	sum := sha256.New()
 	tw := tar.NewWriter(io.MultiWriter(hashOnly{sum}, &buf))
 
-	// A detached checkout can have no loose refs. Git still requires
-	// this directory for status and Go version stamping.
-	if refs {
-		if err := tw.WriteHeader(&tar.Header{Name: ".git/refs/", Typeflag: tar.TypeDir, Mode: 0755, ModTime: epoch}); err != nil {
-			return nil, err
-		}
-	}
 	files := make([]string, 0, len(entries))
 	for _, e := range entries {
 		hdr := &tar.Header{
@@ -355,7 +361,9 @@ func NewContext(opts ContextOptions) (*Context, error) {
 			Typeflag: tar.TypeReg,
 			Size:     e.size,
 		}
-		if e.link != "" {
+		if e.mode.IsDir() {
+			hdr.Typeflag = tar.TypeDir
+		} else if e.link != "" {
 			hdr.Typeflag, hdr.Linkname, hdr.Size = tar.TypeSymlink, e.link, 0
 		}
 		if err := tw.WriteHeader(hdr); err != nil {
@@ -366,7 +374,9 @@ func NewContext(opts ContextOptions) (*Context, error) {
 				return nil, err
 			}
 		}
-		files = append(files, e.rel)
+		if !e.mode.IsDir() {
+			files = append(files, e.rel)
+		}
 	}
 	if err := tw.Close(); err != nil {
 		return nil, err

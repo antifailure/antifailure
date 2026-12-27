@@ -113,7 +113,30 @@ func main() {
 	dialTimeout := flag.Duration("dial-timeout", dialDefaultTimeout, "how long the -dial attempt waits")
 	evidenceStatus := flag.Bool("evidence-status", false, "read the running sidecar evidence watermark over its private control socket")
 	browser := flag.Bool("browser", false, "carry one connection of the test browser's, on standard input and output, to the running sidecar")
+	listeners := flag.Bool("listeners", false, "list TCP ports in this network")
 	flag.Parse()
+	if *listeners {
+		for {
+			var ports []string
+			for _, file := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
+				data, err := os.ReadFile(file)
+				if file == "/proc/net/tcp6" && os.IsNotExist(err) {
+					continue
+				}
+				if err != nil {
+					log.Fatal(err)
+				}
+				for _, line := range strings.Split(string(data), "\n") {
+					fields := strings.Fields(line)
+					if len(fields) > 3 && fields[3] == "0A" {
+						ports = append(ports, fields[1])
+					}
+				}
+			}
+			fmt.Println(strings.Join(ports, " "))
+			time.Sleep(time.Second)
+		}
+	}
 	if *browser {
 		if err := browserMode(browserSocket, os.Stdin, os.Stdout); err != nil {
 			log.Fatalf("af-proxy browser: %v", err)

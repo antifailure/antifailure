@@ -365,23 +365,26 @@ func TestOwnImage_WhatAJobUsesStaysAnImage(t *testing.T) {
 // starts no comment there.
 func TestCompose_ACommandKeepsItsEnd(t *testing.T) {
 	t.Parallel()
-	for written, want := range map[string]string{
-		`"sh -c \"npm start\""`:              `sh -c "npm start"`,
-		`"sh -c \"npm start\"" # as in prod`: `sh -c "npm start"`,
-		`"sh -c \"a # b\"" # as in prod`:     `sh -c "a # b"`,
-		`'echo it''s up' # now`:              `echo it's up`,
-		`'echo it''s # up'`:                  `echo it's # up`,
-		`["serve", "a # b"] # as in prod`:    `serve "a # b"`,
-		`[serve, 'it''s # up']`:              `serve "it's # up"`,
-		`serve --port 1 # as in prod`:        `serve --port 1`,
-		`serve a#b`:                          `serve a#b`,
+	for written, want := range map[string][]string{
+		`"sh -c \"npm start\""`:              {"sh", "-c", "npm start"},
+		`"sh -c \"npm start\"" # as in prod`: {"sh", "-c", "npm start"},
+		`"sh -c \"a # b\"" # as in prod`:     {"sh", "-c", "a # b"},
+		`'echo it''s up' # now`:              nil,
+		`'echo it''s # up'`:                  nil,
+		`["serve", "a # b"] # as in prod`:    {"serve", "a # b"},
+		`[serve, 'it''s # up']`:              {"serve", "it's # up"},
+		`serve --port 1 # as in prod`:        {"serve", "--port", "1"},
+		`serve a#b`:                          {"serve", "a#b"},
+		`'echo "it''s # up"'`:                {"echo", "it's # up"},
 	} {
 		t.Run(written, func(t *testing.T) {
 			t.Parallel()
 			res := run(t, "checkout", map[string]string{
 				"docker-compose.yml": "services:\n  side:\n    image: quay.io/other/tool:1\n    command: " + written + "\n    ports:\n      - \"3000:3000\"\n",
 			})
-			require.Equal(t, want, serviceNamed(t, res.Draft, "side").Command)
+			svc := serviceNamed(t, res.Draft, "side")
+			require.Empty(t, svc.Command)
+			require.Equal(t, want, svc.Args)
 		})
 	}
 }

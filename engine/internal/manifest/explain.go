@@ -80,6 +80,9 @@ func Explain(m *schema.Manifest, width int) string {
 			fmt.Fprintf(&b, " (%s)", s.Build.Dockerfile)
 		}
 		b.WriteString("\n")
+		if len(s.Args) > 0 {
+			fmt.Fprintf(&b, "  %-*s args %s\n", gut, "", value(fmt.Sprintf("%q", s.Args), gut+8, width))
+		}
 		if s.Kind == schema.ServiceWeb {
 			fmt.Fprintf(&b, "  %-*s health %s within %s\n", gut, "", s.HealthPath, s.HealthTimeout)
 		}
@@ -119,6 +122,9 @@ func Explain(m *schema.Manifest, width int) string {
 				names = append(names, n)
 			}
 			fmt.Fprintf(&b, "  %-*s env %s\n", gut, "", value(strings.Join(names, ", "), gut+7, width))
+		}
+		if s.Optional {
+			fmt.Fprintf(&b, "  %-*s optional: keep going if it cannot start\n", gut, "")
 		}
 		if len(s.DependsOn) > 0 {
 			fmt.Fprintf(&b, "  %-*s after %s\n", gut, "",

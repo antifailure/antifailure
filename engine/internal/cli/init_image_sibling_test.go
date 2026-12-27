@@ -34,6 +34,7 @@ type writtenService struct {
 	Port       int
 	Path       string
 	Command    string
+	Args       []string
 	Strategy   schema.BuildStrategy
 	Dockerfile string
 	Image      string
@@ -60,7 +61,7 @@ func writtenServices(t *testing.T, dir string) []writtenService {
 	require.NoError(t, yaml.Unmarshal(body, &m))
 	out := make([]writtenService, 0, len(m.Services))
 	for _, s := range m.Services {
-		w := writtenService{Name: s.Name, Kind: s.Kind, Port: s.Port, Path: s.Path, Command: s.Command}
+		w := writtenService{Name: s.Name, Kind: s.Kind, Port: s.Port, Path: s.Path, Command: s.Command, Args: s.Args}
 		if s.Build != nil {
 			w.Strategy, w.Dockerfile, w.Image = s.Build.Strategy, s.Build.Dockerfile, s.Build.Image
 		}
@@ -73,7 +74,7 @@ func writtenServices(t *testing.T, dir string) []writtenService {
 // theApplication is the one service the package.json, the Dockerfile and a
 // compose `build: .` all describe.
 var theApplication = writtenService{
-	Name: "shopfront", Kind: schema.ServiceWeb, Port: 3000, Command: "node server.js",
+	Name: "shopfront", Kind: schema.ServiceWeb, Port: 3000,
 	Strategy: schema.BuildDockerfile, Dockerfile: "Dockerfile",
 }
 
@@ -109,7 +110,8 @@ func TestInitImageSibling_EveryShapeWritesTheServicesComposeDeclares(t *testing.
   tools:
     image: acme/rulestools:2.1
 `,
-			want: []writtenService{theApplication,
+			want: []writtenService{
+				{Name: "shopfront", Kind: schema.ServiceWeb, Port: 3000, Args: []string{"node", "server.js"}, Strategy: schema.BuildDockerfile, Dockerfile: "Dockerfile"},
 				{Name: "tools", Kind: schema.ServiceWorker, Strategy: schema.BuildImage, Image: "acme/rulestools:2.1"}},
 		},
 		{
@@ -167,7 +169,7 @@ func TestInitImageSibling_EveryShapeWritesTheServicesComposeDeclares(t *testing.
 			want: []writtenService{
 				{Name: "mail", Kind: schema.ServiceWeb, Port: 8025, Strategy: schema.BuildImage, Image: "axllent/mailpit:v1.20"},
 				theApplication,
-				{Name: "tools", Kind: schema.ServiceWorker, Command: "rules watch", Strategy: schema.BuildImage, Image: "acme/rulestools:2.1"},
+				{Name: "tools", Kind: schema.ServiceWorker, Args: []string{"rules", "watch"}, Strategy: schema.BuildImage, Image: "acme/rulestools:2.1"},
 			},
 		},
 	} {

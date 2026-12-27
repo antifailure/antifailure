@@ -669,8 +669,9 @@ One process the environment runs. A service is built from the repository, given 
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
+| `args` | list of string | no | Keep the image's entrypoint and pass these words as they are. Use either args or command. Max items 256. |
 | `build` | [Build](#build) | no | How to turn the service directory into an image. |
-| `command` | string | no | Command that starts the service, overriding the image's own. Executed with an argument vector, never through a shell. Max length 4096. |
+| `command` | string | no | Run this line with /bin/sh -c in place of the image's start command. Max length 4096. |
 | `depends_on` | list of string | no | Services that must be ready first. A cycle is rejected at validation. Max items 50. |
 | `env` | list of [Environment variable](#environment-variable) | no | Names of environment variables this service needs. Names only. Values come from the secrets subsystem, and a name with no value anywhere fails with AF-SEC-001 rather than starting a service that will misbehave. Max items 200. |
 | `health_path` | string | no | HTTP path that reports readiness. A service is not considered up until this returns a 2xx or 3xx status. Defaults to `/`. Max length 512. |
@@ -679,6 +680,7 @@ One process the environment runs. A service is built from the repository, given 
 | `method` | `GET`, `POST` | no | For a cron service that calls an HTTP path: the method the platform sends. Vercel crons send GET; a Vercel schedule with a path sends POST unless it says otherwise. Defaults to `GET`. |
 | `migrate` | string | no | Command that applies pending migrations. Run once against a fresh branch before the services start, and rehearsed with timing and lock analysis when insights are on. Max length 1024. |
 | `name` | string | **yes** | Unique within the manifest. Appears in hostnames, logs, and container names. Max length 40, matches `^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`. |
+| `optional` | boolean | no | If this service cannot start, keep going and say what was not checked. The first web service and anything a required service depends on must start. Defaults to `false`. |
 | `path` | string | no | Directory containing the service, relative to the repository root. Defaults to the root. A path outside the repository is rejected. Max length 512. |
 | `port` | integer | no | Port the service listens on. Required for a web service unless detection found it. Minimum 1, maximum 65535. |
 | `replicas` | integer | no | How many instances of this service to run. Both runtimes start this many, behind the one name other services resolve, so a bug that only appears at more than one instance appears here. Omitted means one. A cron service may not ask for more than one, because a scheduled job that runs on three instances runs three times. Minimum 1, maximum 10. |

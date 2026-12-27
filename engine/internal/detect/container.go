@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/url"
 	"path"
 	"regexp"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mattn/go-shellwords"
 	"gopkg.in/yaml.v3"
 )
 
@@ -25,7 +27,6 @@ type DockerAnalyzer struct{}
 func (*DockerAnalyzer) Name() string { return "docker" }
 
 var (
-	dockerFromRe    = regexp.MustCompile(`(?i)^\s*FROM\s+(\S+)(?:\s+AS\s+(\S+))?`)
 	dockerExposeRe  = regexp.MustCompile(`(?i)^\s*EXPOSE\s+(.+)$`)
 	dockerCmdRe     = regexp.MustCompile(`(?i)^\s*(CMD|ENTRYPOINT)\s+(.+)$`)
 	dockerWorkdirRe = regexp.MustCompile(`(?i)^\s*WORKDIR\s+(\S+)`)
@@ -67,6 +68,7 @@ func (a *DockerAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) 
 			"target":     df.finalStage,
 			"base":       df.finalBase,
 		}
+		df.recordStart(extra)
 		if version := goBuildVersion(r, p, body); version != "" {
 			extra["go_version"] = version
 		}
@@ -90,7 +92,7 @@ func (a *DockerAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) 
 			Detail: fmt.Sprintf("%s builds this service.", p),
 			Extra:  extra,
 		})
-		if df.command != "" || len(df.ports) > 0 {
+		if df.hasStart || len(df.ports) > 0 {
 			out = append(out, Finding{
 				Kind: KindService, Subject: name, Value: "web",
 				Confidence: Medium, Evidence: p,
@@ -107,38 +109,31 @@ func (a *DockerAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) 
 					p, strings.Join(df.stages, ", ")),
 			})
 		}
-		for _, port := range df.ports {
-			if port == 443 && slices.Contains(df.ports, 80) {
-				continue
-			}
-			out = append(out, Finding{
-				Kind: KindPort, Subject: name, Value: strconv.Itoa(port),
-				Confidence: High, Evidence: p,
-				Detail: fmt.Sprintf("%s exposes port %d.", p, port),
-			})
-		}
-		if df.command != "" {
-			var commandInfo map[string]string
-			if df.nativeCommand {
-				commandInfo = map[string]string{"native": "yes"}
-			}
-			out = append(out, Finding{
-				Kind: KindCommand, Subject: name, Value: df.command, Extra: commandInfo,
-				Confidence: High, Evidence: p,
-			})
-		}
+		out = append(out, df.portFindings(name, p)...)
 	}
 	return out, nil
 }
 
+func (df dockerfileInfo) portFindings(name, file string) []Finding {
+	var out []Finding
+	for _, port := range df.ports {
+		out = append(out, Finding{
+			Kind: KindPort, Subject: name, Value: strconv.Itoa(port),
+			Confidence: High, Evidence: file,
+			Extra:  map[string]string{"dockerfile": file, "target": df.finalStage},
+			Detail: fmt.Sprintf("%s exposes port %d.", file, port),
+		})
+	}
+	return out
+}
+
 type dockerfileInfo struct {
-	stages        []string
-	finalStage    string
-	finalBase     string
-	ports         []int
-	command       string
-	nativeCommand bool
-	workdir       string
+	stages     []string
+	finalStage string
+	finalBase  string
+	ports      []int
+	hasStart   bool
+	workdir    string
 	// copySources are the paths COPY and ADD read out of the build context.
 	// They are the only statement a Dockerfile makes about which directory it
 	// expects to be built from. A copy from an earlier stage is excluded,
@@ -146,29 +141,49 @@ type dockerfileInfo struct {
 	copySources []string
 }
 
+func (df dockerfileInfo) recordStart(extra map[string]string) {
+	if df.hasStart {
+		extra["image_start"] = "yes"
+	} else if imageBase(df.finalBase) == "node" {
+		extra["node_start"] = "yes"
+	}
+}
+
 // parseDockerfile reads the instructions detection cares about. It is not a
 // full Dockerfile parser and does not need to be: it reads four instructions,
 // tolerates everything else, and never evaluates anything.
 func parseDockerfile(body string) dockerfileInfo {
+	return dockerStage(body, "")
+}
+
+func dockerStage(body, target string) dockerfileInfo {
 	var info dockerfileInfo
-	seenPorts := map[int]bool{}
-	var entrypoint, cmd string
-	type start struct {
-		entry, cmd string
-		native     bool
+	type stage struct {
+		base     string
+		hasStart bool
+		exposed  []int
+		vars     map[string]string
 	}
-	stages := map[string]start{}
+	stages := map[string]stage{}
 	var ports = map[string]string{}
 
 	for _, raw := range logicalLines(body) {
-		if m := dockerFromRe.FindStringSubmatch(raw); m != nil {
+		if m := dockerStageRe.FindStringSubmatch(raw); m != nil {
 			if info.finalStage != "" {
-				stages[strings.ToLower(info.finalStage)] = start{entrypoint, cmd, info.nativeCommand}
+				stages[strings.ToLower(info.finalStage)] = stage{info.finalBase, info.hasStart, info.ports, ports}
+				if strings.EqualFold(target, info.finalStage) {
+					return info
+				}
 			}
-			base := stages[strings.ToLower(m[1])]
-			entrypoint, cmd, info.nativeCommand = base.entry, base.cmd, base.native
-			clear(ports)
+			base, inherited := stages[strings.ToLower(m[1])]
+			info.hasStart = base.hasStart
+			info.ports = slices.Clone(base.exposed)
+			ports = map[string]string{}
+			maps.Copy(ports, base.vars)
 			info.finalBase = m[1]
+			if inherited {
+				info.finalBase = base.base
+			}
 			// The canonical multi-stage build names its builder and leaves the
 			// runtime stage unnamed. Only assigning on a named stage therefore
 			// left finalStage pointing at the builder, and af init wrote
@@ -190,12 +205,14 @@ func parseDockerfile(body string) dockerfileInfo {
 		if m := dockerExposeRe.FindStringSubmatch(raw); m != nil {
 			for _, f := range strings.Fields(m[1]) {
 				// EXPOSE accepts 8080 and 8080/tcp alike.
-				numText := strings.SplitN(f, "/", 2)[0]
+				numText, protocol, _ := strings.Cut(f, "/")
+				if protocol != "" && !strings.EqualFold(protocol, "tcp") {
+					continue
+				}
 				if strings.HasPrefix(numText, "$") {
 					numText = ports[strings.Trim(numText, "${}")]
 				}
-				if n, err := strconv.Atoi(numText); err == nil && n > 0 && n < 65536 && !seenPorts[n] {
-					seenPorts[n] = true
+				if n, err := strconv.Atoi(numText); err == nil && n > 0 && n < 65536 && !slices.Contains(info.ports, n) {
 					info.ports = append(info.ports, n)
 				}
 			}
@@ -210,24 +227,9 @@ func parseDockerfile(body string) dockerfileInfo {
 			continue
 		}
 		if m := dockerCmdRe.FindStringSubmatch(raw); m != nil {
-			text := normalizeDockerArgs(m[2])
-			if strings.EqualFold(m[1], "ENTRYPOINT") {
-				entrypoint = text
-			} else {
-				cmd = text
-				info.nativeCommand = strings.HasPrefix(strings.TrimSpace(m[2]), "(")
-			}
+			parts, list := dockerArray(m[2])
+			info.hasStart = info.hasStart || !list || len(parts) > 0
 		}
-	}
-	// An image with both runs the entrypoint with the command as arguments,
-	// which is the semantics the runtime has to reproduce.
-	switch {
-	case entrypoint != "" && cmd != "":
-		info.command = entrypoint + " " + cmd
-	case entrypoint != "":
-		info.command = entrypoint
-	default:
-		info.command = cmd
 	}
 	return info
 }
@@ -255,36 +257,6 @@ func logicalLines(body string) []string {
 		out = append(out, cur.String())
 	}
 	return out
-}
-
-// normalizeDockerArgs turns the array form into a command line for a shell, and
-// leaves the shell form as it is.
-func normalizeDockerArgs(s string) string {
-	parts, ok := dockerArray(s)
-	if !ok {
-		return strings.TrimSpace(s)
-	}
-	for i, p := range parts {
-		if p == "" || strings.ContainsAny(p, " \t\n\"'`$&|;<>()*?[]{}#~!\\") {
-			parts[i] = "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
-		}
-	}
-	return strings.Join(parts, " ")
-}
-
-// composeArgs is the same for Compose, which fills in $NAME and writes $$ for a
-// dollar sign.
-func composeArgs(s string) string {
-	parts, ok := dockerArray(s)
-	if !ok {
-		return strings.TrimSpace(s)
-	}
-	for i, p := range parts {
-		if p == "" || strings.ContainsAny(p, " \t\n\"'`&|;<>()*?[]#~!\\") || strings.Contains(p, "$$") {
-			parts[i] = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", "$$", `\$`).Replace(p) + `"`
-		}
-	}
-	return strings.Join(parts, " ")
 }
 
 func dockerArray(s string) ([]string, bool) {
@@ -463,7 +435,10 @@ func (a *ComposeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error)
 		if !ok {
 			continue
 		}
-		services := parseCompose(body)
+		services, notes := readCompose(body, p)
+		for _, note := range notes {
+			out = append(out, Finding{Kind: KindNote, Subject: "compose.read", Evidence: p, Detail: note})
+		}
 
 		// The services this file hands to the environment instead of the
 		// manifest: emulators and stores. A dependency on one of them is
@@ -573,7 +548,7 @@ func (a *ComposeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error)
 						Extra:  map[string]string{"image": composeDefault(svc.image)},
 					})
 			} else {
-				if svc.hasBuild && svc.dockerfile == "" && helperFolder.MatchString(path.Join(dirOf(p), svc.buildContext, "Dockerfile")) {
+				if svc.hasBuild && svc.dockerfile == "" && (svc.target != "" || helperFolder.MatchString(path.Join(dirOf(p), svc.buildContext, "Dockerfile"))) {
 					svc.dockerfile = "Dockerfile"
 				}
 				if svc.dockerfile != "" && showable(svc.dockerfile) {
@@ -581,14 +556,16 @@ func (a *ComposeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error)
 					file := path.Join(context, svc.dockerfile)
 					if r.Exists(file) && !strings.HasPrefix(file, "../") && !strings.HasPrefix(context, "..") {
 						svc.buildContext = dirOf(file)
-						out = append(out, Finding{Kind: KindBuild, Subject: name, Value: "dockerfile", Confidence: High, Evidence: p, Extra: map[string]string{"dockerfile": file, "dir": svc.buildContext, "context": context}})
-						if svc.port == 0 {
-							body, _ := r.ReadString(file)
-							df := parseDockerfile(body)
-							if len(df.ports) == 1 {
-								svc.port = df.ports[0]
-							}
+						svc.dockerfile = file
+						body, _ := r.ReadString(file)
+						df := dockerStage(body, svc.target)
+						extra := map[string]string{"dockerfile": file, "dir": svc.buildContext, "context": context}
+						df.recordStart(extra)
+						if svc.target != "" && strings.EqualFold(df.finalStage, svc.target) && showable(svc.target) {
+							extra["target"], extra["published_target"] = df.finalStage, df.finalStage
 						}
+						out = append(out, Finding{Kind: KindBuild, Subject: name, Value: "dockerfile", Confidence: High, Evidence: p, Extra: extra})
+						out = append(out, df.portFindings(name, file)...)
 					}
 				}
 				out = append(out, Finding{
@@ -608,15 +585,16 @@ type composeService struct {
 	image        string
 	buildContext string
 	dockerfile   string
+	target       string
 	// hasBuild records that the service declares build at all. buildContext
 	// cannot say so, because `build: .` leaves it empty exactly as a service
 	// with no build key does.
-	hasBuild   bool
-	port       int
-	inlinePort int
-	command    string
-	dependsOn  []string
-	envNames   []string
+	hasBuild, published bool
+	port                int
+	command, entrypoint []string
+	omitted             string
+	dependsOn           []string
+	envNames            []string
 	// envValues holds the values as well as the names, for the handful of
 	// variables whose value is the finding. LocalStack's SERVICES is the
 	// case this exists for: it names the AWS services the application uses,
@@ -625,43 +603,54 @@ type composeService struct {
 	envValues map[string]string
 }
 
-// Compose commands are committed with the draft. Do not repeat login flags.
-var loginArgument = regexp.MustCompile(`(?i)authorization:\s*|--proxy-user\b|\bcurl\s+-[a-z]*u|[?&](?:password|token)=`)
+// Start commands are committed with the draft. Do not repeat login flags.
+var loginArgument = regexp.MustCompile(`(?i)authorization:\s*|\bcurl\b[^;&|\n]*?\s(?:--user(?:[=\s]|$)|-[a-z]*u)|--proxy-user\b|\bredis-cli\b.*?\s-a\b|\b(?:mysql|mariadb).*?[\s"'](?-i:-p)\S*[^\s"']|[?&](?:password|token)=`)
+var userLogin = regexp.MustCompile(`(?i)(?:^|[\s"'])(?:--user|-u)["']?(?:=|\s+)["']?[^\s"':]*:[^\s"']`)
 var scopedPackage = regexp.MustCompile(`(^|\s)@[\w.-]+/[\w.-]+\b`)
 
-const secretName = `(?:[a-z0-9]+[-_])*(?:password|passwd|token|secret|api[-_]?key|private[-_]?key|access[-_]?key|requirepass)`
+const secretName = `(?:[a-z0-9]+[-_])*(?:pass|password|passwd|token|secret|api[-_]?key|private[-_]?key|access[-_]?key|requirepass)`
 
-// secretArgument is a named login followed by a value. A plain variable is no
-// value, but a variable with a default carries one.
-var secretArgument = regexp.MustCompile(`(?i)(?:(?:--|(?:^|[\s"'])-)(` + secretName + `)["']?[=\s]|(?:^|[\s"'])(` + secretName + `)=)["'\s]*(?:[^\s"'$]|\$\{\w+:?-[^}])`)
+var secretDefault = regexp.MustCompile(`(?i)\$\{` + secretName + `:?-`)
+var secretArgument = regexp.MustCompile(`(?i)(?:(?:--|(?:^|[\s"'])-)(` + secretName + `)["']?[=\s]|(?:^|[\s"'])(` + secretName + `)=)\s*("[^"]*"\S*|'[^']*'\S*|\S+)`)
+var plainVariable = regexp.MustCompile(`^\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})$`)
 
-// safeCommand returns the command, or the name of the login that it carries. It
-// is left out whole. Cutting the value out needs a shell's reading of quotes,
-// and a mistake there puts the value in a file that people commit.
-func safeCommand(cmd string) (string, string) {
+// Leave out the whole command when it holds a login.
+func commandLogin(cmd string) string {
+	// A backslash at the end of a line joins it to the next.
+	cmd = strings.NewReplacer("\\\r\n", " ", "\\\n", " ").Replace(cmd)
 	decoded, err := url.QueryUnescape(cmd)
 	if err != nil {
 		decoded = cmd
 	}
 	// A quote inside a quoted word is written with a backslash.
 	for _, c := range []string{decoded, strings.ReplaceAll(decoded, `\`, "")} {
-		if m := secretArgument.FindStringSubmatch(c); m != nil {
-			return "", m[1] + m[2]
+		for _, m := range secretArgument.FindAllStringSubmatch(c, -1) {
+			if !plainVariable.MatchString(strings.Trim(m[3], `"'`)) {
+				return m[1] + m[2] + " (a login)"
+			}
 		}
-		if loginArgument.MatchString(c) {
-			return "", "login"
+		if secretDefault.MatchString(c) || loginArgument.MatchString(c) || userLogin.MatchString(c) {
+			return "login"
 		}
 	}
 	if !showable(scopedPackage.ReplaceAllString(cmd, " pkg")) {
-		return "", "login"
+		return "login"
 	}
-	return cmd, ""
+	return ""
+}
+
+func withheldCommand(name, file, reason string) Finding {
+	return Finding{Kind: KindNote, Subject: name + ".withheld", Evidence: file,
+		Detail: fmt.Sprintf("%s: omitted %s and the whole command in %s.", name, reason, file)}
 }
 
 // details are the findings about one service that do not depend on where its
 // image comes from: its port, command, dependencies and variables.
 func (svc *composeService) details(name, p string, declared, provided map[string]bool) []Finding {
 	var out []Finding
+	if svc.published {
+		out = append(out, Finding{Kind: KindNote, Subject: name + ".published_port", Evidence: p, Confidence: High})
+	}
 	if svc.port != 0 {
 		out = append(out, Finding{
 			Kind: KindPort, Subject: name, Value: strconv.Itoa(svc.port),
@@ -669,15 +658,33 @@ func (svc *composeService) details(name, p string, declared, provided map[string
 			Detail: fmt.Sprintf("%s publishes container port %d.", p, svc.port),
 		})
 	}
-	command, omitted := safeCommand(svc.command)
-	if omitted != "" {
-		out = append(out, Finding{Kind: KindNote, Subject: name + ".withheld", Evidence: p, Detail: fmt.Sprintf("%s: omitted %s from the command in %s because it can contain a credential.", name, omitted, p)})
+	// The image names its own start again here. It may have no shell to run it in.
+	if !svc.hasBuild && len(svc.command) == 0 && len(svc.entrypoint) == 1 && strings.HasPrefix(svc.entrypoint[0], "/") {
+		svc.entrypoint = nil
 	}
-	if command != "" {
-		out = append(out, Finding{
-			Kind: KindCommand, Subject: name, Value: command,
+	words := append(slices.Clone(svc.entrypoint), svc.command...)
+	if len(words) > 0 && svc.omitted == "" {
+		svc.omitted = commandLogin(strings.Join(words, " "))
+	}
+	if svc.omitted != "" {
+		out = append(out, withheldCommand(name, p, svc.omitted))
+	} else if len(words) > 0 {
+		extra := map[string]string{}
+		if svc.hasBuild {
+			file := svc.dockerfile
+			if file == "" {
+				file = path.Join(dirOf(p), svc.buildContext, "Dockerfile")
+			}
+			extra["dockerfile"] = file
+		}
+		f := Finding{
+			Kind: KindCommand, Subject: name, Value: displayArgv(words[0], words[1:]), Extra: extra,
 			Confidence: High, Evidence: p,
-		})
+		}
+		if svc.entrypoint == nil {
+			f.args = words
+		}
+		out = append(out, f)
 	}
 	for _, dep := range svc.dependsOn {
 		// A name this file does not declare cannot be looked up, so
@@ -691,6 +698,14 @@ func (svc *composeService) details(name, p string, declared, provided map[string
 		})
 	}
 	for _, e := range svc.envNames {
+		// Keep only a known host name. A URL may contain a password.
+		value := composeDefault(svc.envValues[e])
+		if !strings.Contains(value, "://") {
+			value = "//" + value
+		}
+		if u, err := url.Parse(value); err == nil && declared[u.Hostname()] {
+			out = append(out, Finding{Kind: KindNote, Subject: name + ".host", Value: sanitizeServiceName(u.Hostname()), Evidence: p, Confidence: High})
+		}
 		out = append(out, Finding{
 			Kind: KindEnvVar, Subject: e, Value: name,
 			Confidence: High, Evidence: p,
@@ -717,177 +732,161 @@ func (c *composeService) setEnv(name, value string) {
 	}
 }
 
-// parseCompose reads the fields detection needs with an indentation aware
-// scanner rather than a YAML library.
-//
-// The reason is not to avoid a dependency: it is that compose files in the
-// wild use anchors, extends, profiles, and merge keys that a strict decoder
-// rejects outright. A tolerant reader that extracts four fields and ignores
-// everything it does not understand gets useful results from files a strict
-// one refuses entirely, and detection is allowed to be approximate in a way
-// that manifest parsing is not.
-func parseCompose(body string) []composeService {
-	var out []composeService
-	var cur *composeService
-	inServices := false
-	serviceIndent := -1
-	section := ""
+var composeReference = regexp.MustCompile(`\$[a-zA-Z_{]`)
 
-	for _, raw := range strings.Split(body, "\n") {
-		lineText := strings.TrimRight(raw, "\r")
-		trimmed := strings.TrimSpace(lineText)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
+// A pair of dollars leaves the next name for the container. Only use
+// defaults written in this file, never values from the local machine.
+func composeValue(value string) (string, string) {
+	if secretDefault.MatchString(value) {
+		return "", "a login"
+	}
+	parts := strings.Split(value, "$$")
+	for i, part := range parts {
+		parts[i] = composeDefault(part)
+		if composeReference.MatchString(parts[i]) {
+			return "", "a value that Compose fills in"
 		}
-		indent := len(lineText) - len(strings.TrimLeft(lineText, " "))
+	}
+	return strings.Join(parts, "$"), ""
+}
 
-		if indent == 0 {
-			inServices = strings.HasPrefix(trimmed, "services:")
-			if cur != nil {
-				out = append(out, *cur)
-				cur = nil
+func composeWords(node yaml.Node) ([]string, string) {
+	if node.Kind == 0 || node.Tag == "!!null" {
+		return nil, ""
+	}
+	if node.Kind == yaml.SequenceNode {
+		var words []string
+		if node.Decode(&words) != nil {
+			return nil, "a list it could not read"
+		}
+		for i, word := range words {
+			value, reason := composeValue(word)
+			if reason != "" {
+				return nil, reason
 			}
+			words[i] = value
+		}
+		return words, ""
+	}
+	line, reason := composeValue(node.Value)
+	if reason != "" {
+		return nil, reason
+	}
+	if login := commandLogin(line); login != "" {
+		return nil, login
+	}
+	words, err := shellwords.Parse(line)
+	if err != nil {
+		return nil, "a line with bad quotes"
+	}
+	return words, ""
+}
+
+func parseCompose(body string) []composeService {
+	services, _ := readCompose(body, "")
+	return services
+}
+
+var yamlLine = regexp.MustCompile(`\bline [0-9]+`)
+
+// Decode each service on its own. A key inside a label, build argument
+// or environment map belongs only to that map.
+func readCompose(body, file string) ([]composeService, []string) {
+	var doc struct{ Services yaml.Node }
+	if err := yaml.Unmarshal([]byte(body), &doc); err != nil {
+		// The rest of the parser error can contain a login.
+		note := file + " could not be read, so its services are missing"
+		if line := yamlLine.FindString(err.Error()); line != "" {
+			note += ": " + line
+		}
+		return nil, []string{note + "."}
+	}
+	if doc.Services.Kind != yaml.MappingNode {
+		return nil, nil
+	}
+	var out []composeService
+	var notes []string
+	fields := doc.Services.Content
+	for i := 0; i < len(fields); i += 2 {
+		var spec struct {
+			Image                                          string
+			Build, Command, Entrypoint, Ports, Environment yaml.Node
+			DependsOn                                      yaml.Node `yaml:"depends_on"`
+		}
+		if fields[i+1].Decode(&spec) != nil {
+			notes = append(notes, fmt.Sprintf("%s could not be read in %s, so this service is missing.", sanitizeServiceName(fields[i].Value), file))
 			continue
 		}
-		if !inServices {
-			continue
+		for _, node := range []*yaml.Node{&spec.Build, &spec.Command, &spec.Entrypoint, &spec.Ports, &spec.Environment, &spec.DependsOn} {
+			if node.Kind == yaml.AliasNode {
+				*node = *node.Alias
+			}
 		}
-		if serviceIndent < 0 || indent == serviceIndent {
-			if strings.HasSuffix(trimmed, ":") && !strings.Contains(trimmed, " ") {
-				if cur != nil {
-					out = append(out, *cur)
+		svc := composeService{name: fields[i].Value, image: spec.Image, hasBuild: spec.Build.Kind != 0}
+		if spec.Build.Kind == yaml.ScalarNode {
+			svc.buildContext = normalizeDir(spec.Build.Value)
+		} else if svc.hasBuild {
+			var build struct{ Context, Dockerfile, Target string }
+			if spec.Build.Decode(&build) == nil {
+				svc.buildContext, svc.dockerfile, svc.target = normalizeDir(build.Context), build.Dockerfile, build.Target
+			}
+		}
+		svc.entrypoint, svc.omitted = composeWords(spec.Entrypoint)
+		if svc.omitted == "" {
+			svc.command, svc.omitted = composeWords(spec.Command)
+		}
+		svc.port = publishedPort(spec.Ports)
+		svc.published = svc.port != 0
+		for j, dep := range spec.DependsOn.Content {
+			if spec.DependsOn.Kind == yaml.SequenceNode || j%2 == 0 {
+				svc.dependsOn = append(svc.dependsOn, dep.Value)
+			}
+		}
+		switch spec.Environment.Kind {
+		case yaml.SequenceNode:
+			for _, item := range spec.Environment.Content {
+				svc.setEnv(envPair(item.Value))
+			}
+		case yaml.MappingNode:
+			// YAML applies merge keys and gives explicit values priority.
+			var env map[string]string
+			if spec.Environment.Decode(&env) == nil {
+				for _, name := range sortedEnvNames(env) {
+					svc.setEnv(name, env[name])
 				}
-				serviceIndent = indent
-				cur = &composeService{name: strings.TrimSuffix(trimmed, ":")}
-				section = ""
+			}
+		}
+		out = append(out, svc)
+	}
+	return out, notes
+}
+
+// Compose accepts both "80:8080" and a map with target and published.
+func publishedPort(ports yaml.Node) int {
+	for _, node := range ports.Content {
+		value := node.Value
+		if node.Kind == yaml.MappingNode {
+			var port struct{ Target, Protocol string }
+			if node.Decode(&port) != nil || port.Protocol != "" && port.Protocol != "tcp" {
 				continue
 			}
+			value = port.Target
 		}
-		if cur == nil {
-			continue
-		}
-
-		key, value := splitYAMLPair(trimmed)
-		switch {
-		case key == "image":
-			cur.image = plainText(value)
-			section = ""
-		case key == "command":
-			cur.command = composeArgs(plainText(value))
-
-			section = ""
-		case key == "build":
-			cur.hasBuild = true
-			if strings.HasPrefix(value, "{") {
-				var spec struct{ Context, Dockerfile string }
-				if yaml.Unmarshal([]byte(value), &spec) == nil {
-					cur.buildContext = normalizeDir(spec.Context)
-					cur.dockerfile = spec.Dockerfile
-				}
-			} else if value != "" && value != "." {
-				cur.buildContext = strings.Trim(value, `"'`)
-			}
-			section = "build"
-		case key == "dockerfile" && section == "build":
-			cur.dockerfile = plainText(value)
-		case key == "context" && section == "build":
-			cur.buildContext = strings.Trim(value, `"'`)
-		case key == "ports":
-			section = "ports"
-			var ports []string
-			if strings.HasPrefix(value, "[") && yaml.Unmarshal([]byte(value), &ports) == nil && len(ports) > 0 {
-				cur.inlinePort = containerPort(ports[0])
-			}
-		case key == "depends_on":
-			section = "depends_on"
-		case key == "environment":
-			section = "environment"
-		case strings.HasPrefix(trimmed, "-"):
-			item := strings.Trim(strings.TrimSpace(strings.TrimPrefix(trimmed, "-")), `"'`)
-			switch section {
-			case "ports":
-				if p := containerPort(withoutComment(item)); p != 0 && cur.port == 0 {
-					cur.port = p
-				}
-			case "depends_on":
-				cur.dependsOn = append(cur.dependsOn, strings.TrimSuffix(item, ":"))
-			case "environment":
-				cur.setEnv(envPair(item))
-			}
-		case section == "depends_on" && strings.HasSuffix(trimmed, ":"):
-			cur.dependsOn = append(cur.dependsOn, strings.TrimSuffix(trimmed, ":"))
-		case section == "environment" && key != "":
-			cur.setEnv(key, strings.Trim(value, `"'`))
-		default:
-			if key != "" {
-				section = ""
-			}
+		if n := containerPort(composeDefault(value)); n != 0 {
+			return n
 		}
 	}
-	if cur != nil {
-		out = append(out, *cur)
-	}
-	for i := range out {
-		if out[i].hasBuild && out[i].port == 0 {
-			out[i].port = out[i].inlinePort
-		}
-	}
-	return out
-}
-
-func splitYAMLPair(s string) (key, value string) {
-	i := strings.IndexByte(s, ':')
-	if i < 0 {
-		return "", ""
-	}
-	return strings.TrimSpace(s[:i]), withoutComment(strings.TrimSpace(s[i+1:]))
-}
-
-// withoutComment cuts a comment behind a value. A # starts one after a space. It
-// starts none inside a value that is quoted or in brackets, and there a \" or a
-// doubled ' does not end the quotes.
-func withoutComment(value string) string {
-	var quote byte
-	depth := 0
-	for i := 0; i < len(value); i++ {
-		c := value[i]
-		switch {
-		case quote == '"' && c == '\\':
-			i++
-		case quote == '\'' && c == quote && i+1 < len(value) && value[i+1] == quote:
-			i++
-		case quote != 0:
-			if c == quote {
-				quote = 0
-			}
-		case (c == '"' || c == '\'') && (i == 0 || depth > 0):
-			// Inside plain text a quote is an ordinary character to YAML.
-			quote = c
-		case c == '[' && (i == 0 || depth > 0):
-			depth++
-		case c == ']' && depth > 0:
-			depth--
-		case c == '#' && depth == 0 && (i == 0 || value[i-1] == ' ' || value[i-1] == '\t'):
-			return strings.TrimSpace(value[:i])
-		}
-	}
-	return value
-}
-
-// plainText is a value without its quotes, as YAML reads it.
-func plainText(value string) string {
-	var text string
-	if value != "" && (value[0] == '"' || value[0] == '\'') && yaml.Unmarshal([]byte(value), &text) == nil {
-		return text
-	}
-	return strings.Trim(value, `"'`)
+	return 0
 }
 
 // containerPort extracts the container side of a compose port mapping, which
 // is the number the application actually binds. "8080:3000" means the
 // container listens on 3000.
 func containerPort(spec string) int {
-	spec = strings.SplitN(spec, "/", 2)[0] // drop /tcp
+	spec, protocol, _ := strings.Cut(spec, "/")
+	if protocol != "" && protocol != "tcp" {
+		return 0
+	}
 	parts := strings.Split(spec, ":")
 	last := parts[len(parts)-1]
 	if strings.Contains(last, "-") {

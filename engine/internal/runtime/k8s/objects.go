@@ -665,6 +665,11 @@ func containerFor(spec provider.EnvSpec, s provider.ServiceSpec, migration bool)
 		// entrypoint starting the server would run the application instead of
 		// the migration and report success when it was killed.
 		c.Command = []string{"/bin/sh", "-c", command}
+	} else if !migration {
+		// The kubelet expands $(NAME) and turns each pair of dollars into one.
+		for _, arg := range s.Args {
+			c.Args = append(c.Args, strings.ReplaceAll(arg, "$", "$$"))
+		}
 	}
 	if !migration && s.Port > 0 {
 		c.Ports = []corev1.ContainerPort{{ContainerPort: int32(s.Port), Protocol: corev1.ProtocolTCP}}
@@ -844,6 +849,7 @@ func oneShotContainer(
 		// stance job runs in the store's image and must not start the store a
 		// second time.
 		c.Command = []string{"/bin/sh", "-c", command}
+		c.Args = nil
 	}
 	return c
 }

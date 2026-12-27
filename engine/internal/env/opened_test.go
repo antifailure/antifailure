@@ -46,6 +46,7 @@ runtime:
 type ownOrderRuntime struct {
 	*fakeRT
 	started []string
+	missed  []provider.RunningService
 	// gone is a service that is no longer there, and unpublished one without an address.
 	gone, unpublished string
 }
@@ -70,7 +71,7 @@ func (r *ownOrderRuntime) list(names []string) []provider.RunningService {
 
 func (r *ownOrderRuntime) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, error) {
 	env, err := r.fakeRT.Up(ctx, spec)
-	env.Services = r.list(r.started)
+	env.Services = append(r.list(r.started), r.missed...)
 	return env, err
 }
 
@@ -181,4 +182,26 @@ func TestWhichServiceARunOpens(t *testing.T) {
 	}
 	got, url := openedService(nil, []provider.RunningService{web("site", "http://site")})
 	assert.Equal(t, "", got+url, "no manifest")
+}
+
+func TestOptionalStatus(t *testing.T) {
+	env, rt, _ := twoApps(t)
+	env.o.opts.Manifest.Services[0].Optional = true
+	rt.gone = "jobs"
+	rt.missed = []provider.RunningService{{Name: "jobs", Kind: "worker", State: provider.NotStarted, Detail: "missing file\nsecond line"}}
+	_, err := env.o.Up(t.Context())
+	require.NoError(t, err)
+	status, err := env.o.Status(t.Context())
+	require.NoError(t, err)
+	require.Len(t, status.Services, 3)
+	require.Equal(t, "not started", status.Services[0].State)
+	require.Equal(t, "missing file", status.Services[0].Detail)
+	rt.gone = ""
+	rt.missed = nil
+	_, err = env.o.Up(t.Context())
+	require.NoError(t, err)
+	rt.gone = "jobs"
+	status, err = env.o.Status(t.Context())
+	require.NoError(t, err)
+	require.Len(t, status.Services, 2, "the next start clears the old reason")
 }

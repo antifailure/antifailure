@@ -45,3 +45,25 @@ func TestAssignCronTargets_RootWebServicesBothListedAsOptions(t *testing.T) {
 	require.Equal(t, []string{"a"}, out[2].DependsOn, "the web service in the cron's directory is the target")
 	require.Empty(t, questions, "one matching directory means nothing to ask")
 }
+
+func TestOptionalSharedImage(t *testing.T) {
+	services := []schema.Service{
+		{Name: "web", Kind: schema.ServiceWeb, Build: &schema.Build{Image: "app"}},
+		{Name: "jobs", Kind: schema.ServiceWorker, Build: &schema.Build{Image: "app"}},
+		{Name: "tick", Kind: schema.ServiceCron, Build: &schema.Build{Image: "app"}},
+		{Name: "lab", Kind: schema.ServiceWorker, Build: &schema.Build{Image: "other"}},
+	}
+	markOptional(services, nil)
+	require.False(t, services[1].Optional)
+	require.False(t, services[2].Optional)
+	require.True(t, services[3].Optional)
+	services[0].Build = &schema.Build{Strategy: schema.BuildDockerfile, Dockerfile: "Dockerfile"}
+	services[1].Build = &schema.Build{Strategy: schema.BuildDockerfile, Dockerfile: "./Dockerfile"}
+	services[2].Build = &schema.Build{Strategy: schema.BuildDockerfile, Dockerfile: "Dockerfile", Target: "dev"}
+	markOptional(services, nil)
+	require.False(t, services[1].Optional)
+	require.True(t, services[2].Optional)
+	services[1].Build = nil
+	markOptional(services, nil)
+	require.False(t, services[1].Optional, "the worker uses the root Dockerfile too")
+}

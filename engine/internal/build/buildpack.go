@@ -5,9 +5,13 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+
+	"golang.org/x/mod/semver"
+	"gopkg.in/yaml.v3"
 )
 
 // A buildpack writes a Dockerfile for a service that does not have one.
@@ -143,6 +147,7 @@ func nodeBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool)
 		} `json:"engines"`
 		Volta          struct{ Node string }
 		PackageManager string `json:"packageManager"`
+		Workspaces     json.RawMessage
 	}
 	var pkg nodePackage
 	// A package.json that does not parse is still evidence this is a Node
@@ -162,22 +167,29 @@ func nodeBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool)
 	// would get a build that fails on a message about npm ci's usage rather
 	// than about anything the developer did.
 	mgr := nodeManager{name: "npm", installArgs: "npm install --no-audit --no-fund"}
-	found := false
-	// The lockfile at the repository root governs a monorepo package, so both
-	// places are checked and the nearer one wins.
-	for _, m := range nodeManagers {
-		if fs.Has(at(dir, m.lockfile)) || fs.Has(m.lockfile) {
-			mgr, found = m, true
+	found, own := false, false
+	for _, folder := range []string{dir, ""} {
+		for _, m := range nodeManagers {
+			if fs.Has(at(folder, m.lockfile)) {
+				mgr, found, own = m, true, folder == dir
+				break
+			}
+		}
+		if found {
 			break
 		}
 	}
 	manager := pkg.PackageManager
-	if dir != "" {
+	versionDirs := []string{dir}
+	conflict := false
+	if dir != "" && dir != "." && !own {
 		var root nodePackage
 		b, _ := fs.Read("package.json")
-		if json.Unmarshal(b, &root) == nil {
-			manager = orDefault(manager, root.PackageManager)
-			pkg.Engines.Node = orDefault(pkg.Engines.Node, root.Engines.Node)
+		_ = json.Unmarshal(b, &root)
+		manager = orDefault(manager, root.PackageManager)
+		if nodeMember(fs, dir, root.Workspaces) {
+			versionDirs = append(versionDirs, "")
+			pkg.Engines.Node, conflict = workspaceNode(pkg.Engines.Node, root.Engines.Node)
 			pkg.Volta.Node = orDefault(pkg.Volta.Node, root.Volta.Node)
 		}
 	}
@@ -190,9 +202,24 @@ func nodeBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool)
 		}
 	}
 
-	major := nodeMajor(fs, dir, pkg.Engines.Node, pkg.Volta.Node)
+	if dir != "" && dir != "." && len(versionDirs) == 1 {
+		// A version file at the top of the repository counts for every folder.
+		versionDirs = append(versionDirs, "")
+	}
+	major := nodeMajor(fs, versionDirs, pkg.Engines.Node, pkg.Volta.Node)
 	if pin, _, _ := strings.Cut(manager, "+"); pinnedManager.MatchString(pin) && strings.HasPrefix(pin, mgr.name+"@") {
 		mgr.pin = pin
+	} else if mgr.name == "pnpm" && manager == "" {
+		lock := mgr.lockfile
+		if own {
+			lock = at(dir, lock)
+		}
+		raw, _ := fs.Read(lock)
+		if match := pnpmLockPin.FindSubmatch(raw); match != nil {
+			mgr.pin = "pnpm@" + string(match[1])
+		} else if match := pnpmLockVersion.FindSubmatch(raw); match != nil {
+			mgr.pin = "pnpm@" + map[string]string{"5.4": "7", "6.0": "8", "9.0": "10"}[string(match[1])]
+		}
 	}
 	for _, hook := range []string{"install", "preinstall", "postinstall", "prepare"} {
 		if strings.TrimSpace(pkg.Scripts[hook]) != "" {
@@ -200,6 +227,9 @@ func nodeBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool)
 		}
 	}
 	hasBuild := pkg.Scripts["build"] != ""
+	if hasBuild && mgr.name == "npm" {
+		mgr.installArgs += " --include=dev"
+	}
 	start := command
 	if start == "" {
 		switch {
@@ -219,7 +249,11 @@ func nodeBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool)
 	// root's build script rather than the package's; and it starts the
 	// process from the root, where `pnpm run start` is somebody else's start.
 	if dir != "" && dir != "." {
-		return nodeNestedBuildpack(fs, dir, base, mgr, found, major, pkg.Name, hasBuild, start, command, port), true
+		bp := nodeNestedBuildpack(fs, dir, base, mgr, found, major, pkg.Name, hasBuild, start, command, port)
+		if conflict {
+			bp.Why += " The Node versions do not overlap, so the build uses the service's version."
+		}
+		return bp, true
 	}
 
 	var b strings.Builder
@@ -237,6 +271,7 @@ func nodeBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool)
 	// Only the files the install reads, so a source edit does not invalidate
 	// the dependency layer. This is the difference between a five second
 	// rebuild and a three minute one.
+	mgr.early = mgr.early || isNodeWorkspace(fs)
 	if mgr.early {
 		b.WriteString("COPY . .\n")
 	} else {
@@ -255,8 +290,13 @@ func nodeBuildpack(fs fileSet, dir, command string, port int) (*Buildpack, bool)
 	if mgr.corepack {
 		b.WriteString(mgr.enable(corepackRuntime))
 	}
-	b.WriteString("COPY --from=deps /app/node_modules ./node_modules\n")
-	b.WriteString("COPY . .\n")
+	// Install hooks can put tools in subfolders beside node_modules.
+	if mgr.early {
+		b.WriteString("COPY --from=deps /app /app\n")
+	} else {
+		b.WriteString("COPY --from=deps /app/node_modules ./node_modules\n")
+		b.WriteString("COPY . .\n")
+	}
 	if hasBuild {
 		fmt.Fprintf(&b, "RUN %s run build\n", mgr.name)
 	}
@@ -324,10 +364,18 @@ func nodeNestedBuildpack(
 		// The whole workspace, because the install reads files from all of
 		// it. node_modules and .git are not in the context for a generated
 		// build, so this is source.
-		b.WriteString("COPY . .\n")
+		// pnpm records its store under the install user's home. Use the
+		// same user at start so it can reuse that store and write caches.
+		if mgr.name == "pnpm" && mgr.pin != "" {
+			b.WriteString("RUN chown node:node /app\nCOPY --chown=node:node . .\nUSER node\n")
+		} else {
+			b.WriteString("COPY . .\n")
+		}
 		if base != "" {
 			fmt.Fprintf(&b, "WORKDIR /app/%s\n", base)
 		}
+		// Build scripts can import a sibling's source. Install the workspace
+		// together and limit the build itself to the service and its dependencies.
 		fmt.Fprintf(&b, "RUN %s\n", mgr.installArgs)
 		b.WriteString("ENV NODE_ENV=production\n")
 		if hasBuild {
@@ -349,12 +397,7 @@ func nodeNestedBuildpack(
 		if mgr.name == "bun" {
 			b.WriteString("RUN npm install -g bun\n")
 		}
-		inputs := []string{at(dir, "package.json")}
-		for _, candidate := range []string{mgr.lockfile, ".npmrc", ".yarnrc.yml"} {
-			if candidate != "" && fs.Has(at(dir, candidate)) {
-				inputs = append(inputs, at(dir, candidate))
-			}
-		}
+		inputs := nodeInstallInputs(fs, dir, mgr)
 		if mgr.early {
 			b.WriteString("COPY . /app\n")
 		} else {
@@ -367,8 +410,12 @@ func nodeNestedBuildpack(
 		if mgr.corepack {
 			b.WriteString(mgr.enable(corepackRuntime))
 		}
-		b.WriteString("COPY . .\n")
-		fmt.Fprintf(&b, "COPY --from=deps /app/%s/node_modules ./%s/node_modules\n", dir, dir)
+		if mgr.early {
+			b.WriteString("COPY --from=deps /app /app\n")
+		} else {
+			b.WriteString("COPY . .\n")
+			fmt.Fprintf(&b, "COPY --from=deps /app/%s/node_modules ./%s/node_modules\n", dir, dir)
+		}
 		fmt.Fprintf(&b, "WORKDIR /app/%s\n", dir)
 		if hasBuild {
 			fmt.Fprintf(&b, "RUN %s run build\n", mgr.name)
@@ -411,6 +458,27 @@ func isNodeWorkspace(fs fileSet) bool {
 	}
 	w := strings.TrimSpace(string(root.Workspaces))
 	return w != "" && w != "null" && w != "[]" && w != "{}"
+}
+
+func nodeMember(fs fileSet, dir string, raw json.RawMessage) bool {
+	var packages []string
+	var config struct{ Packages []string }
+	if data, ok := fs.Read("pnpm-workspace.yaml"); ok {
+		_ = yaml.Unmarshal(data, &config)
+	} else if json.Unmarshal(raw, &packages) != nil {
+		_ = json.Unmarshal(raw, &config)
+	}
+	member := false
+	for _, pattern := range append(packages, config.Packages...) {
+		p, exclude := strings.CutPrefix(pattern, "!")
+		if ok, _ := regexp.MatchString("^"+globToRegexp(strings.TrimPrefix(p, "./"))+"$", dir); ok {
+			if exclude {
+				return false
+			}
+			member = true
+		}
+	}
+	return member
 }
 
 // workspaceBuild is the command that builds one member of a workspace.
@@ -478,12 +546,21 @@ const (
 )
 
 var pinnedManager = regexp.MustCompile(`^(pnpm|yarn)@[0-9]+\.[0-9]+\.[0-9]+$`)
+var pnpmLockPin = regexp.MustCompile(`(?m)^    packageManagerDependencies:\s+pnpm:\s+specifier: ['"]?(\d+\.\d+\.\d+)['"]?\s*$`)
+var pnpmLockVersion = regexp.MustCompile(`(?m)^lockfileVersion:\s*['"]?(5\.4|6\.0|9\.0)['"]?\s*$`)
 
 func (m nodeManager) enable(recipe string) string {
 	if m.pin == "" {
 		return strings.Replace(recipe, "RUN corepack enable", "RUN command -v corepack >/dev/null || npm install -g corepack\nRUN corepack enable", 1)
 	}
 	install := "npm install -g " + m.pin
+	if m.name == "pnpm" {
+		step := "ENV PATH=/opt/corepack/bin:$PATH"
+		if recipe == corepackBuild {
+			step += "\nRUN " + install + " --prefix /opt/corepack"
+		}
+		return strings.Replace(recipe, "RUN corepack enable", step, 1)
+	}
 	if strings.HasPrefix(m.pin, "yarn@") && !strings.HasPrefix(m.pin, "yarn@1.") {
 		install = "npm install -g corepack && corepack enable && corepack install -g " + m.pin
 	}
@@ -494,22 +571,20 @@ func (m nodeManager) enable(recipe string) string {
 func nodeInstallInputs(fs fileSet, dir string, mgr nodeManager) []string {
 	inputs := []string{at(dir, "package.json")}
 	for _, candidate := range []string{mgr.lockfile, ".npmrc", ".yarnrc.yml", "pnpm-workspace.yaml"} {
-		if p := at(dir, candidate); fs.Has(p) {
+		if p := at(dir, candidate); candidate != "" && fs.Has(p) {
 			inputs = append(inputs, p)
-		} else if dir != "" && fs.Has(candidate) {
-			inputs = append(inputs, candidate)
 		}
 	}
 	return inputs
 }
 
-func nodeMajor(fs fileSet, dir, engines, volta string) string {
+func nodeMajor(fs fileSet, dirs []string, engines, volta string) string {
 	if v := majorFromRange(engines); v != "" {
 		return v
 	}
-	for _, file := range []string{".nvmrc", ".node-version", ".tool-versions"} {
-		for _, p := range []string{at(dir, file), file} {
-			if raw, ok := fs.Read(p); ok {
+	for _, dir := range dirs {
+		for _, file := range []string{".nvmrc", ".node-version", ".tool-versions"} {
+			if raw, ok := fs.Read(at(dir, file)); ok {
 				if file == ".tool-versions" {
 					m := toolNode.FindSubmatch(raw)
 					if m == nil {
@@ -532,38 +607,91 @@ func nodeMajor(fs fileSet, dir, engines, volta string) string {
 }
 
 // Test the bounds together. An upper bound alone is not a version pin.
-var nodeBound = regexp.MustCompile(`^(>=?|<=?|[=~^])?v?(\d+)(?:\.[0-9xX*]+){0,2}$`)
+var nodeBound = regexp.MustCompile(`^(>=?|<=?|[=~^])?v?((\d+)(?:\.[0-9xX*]+){0,2})$`)
 
-func majorFromRange(s string) string {
-	for _, branch := range strings.Split(s, "||") {
-		low, high := 8, 26
-		for _, term := range strings.Fields(branch) {
-			m := nodeBound.FindStringSubmatch(term)
-			if m == nil {
-				high = 0
-				break
-			}
-			n, _ := strconv.Atoi(m[2])
-			switch m[1] {
-			case ">":
-				low = max(low, n+1)
-			case ">=":
-				low = max(low, n)
-			case "<":
-				high = min(high, n-1)
-			case "<=":
-				high = min(high, n)
-			default:
-				low, high = max(low, n), min(high, n)
-			}
-		}
-		for _, major := range []int{20, 22, 24, 26, 18, 16, 14, 12, 10, 8} {
-			if low <= major && major <= high && strings.TrimSpace(branch) != "" {
-				return strconv.Itoa(major)
+// Workspace hooks run on the same Node as the member's build.
+func workspaceNode(member, root string) (string, bool) {
+	for _, m := range strings.Split(member, "||") {
+		for _, r := range strings.Split(root, "||") {
+			if v := majorFromRange(m + " " + r); v != "" {
+				return v, false
 			}
 		}
 	}
+	return member, majorFromRange(member) != "" && majorFromRange(root) != ""
+}
+
+// Latest stable releases from nodejs.org/dist/index.tab on 2026-12-26.
+// Check the release in the image, not just the first day of each major.
+var nodeReleases = []string{
+	"v20.20.2", "v22.24.0", "v24.24.0", "v26.15.1", "v18.20.8",
+	"v16.20.2", "v14.21.3", "v12.22.12", "v10.24.1", "v8.17.0",
+}
+
+// "20.x" is the same as "20".
+var nodeAny = regexp.MustCompile(`(\d)(?:\.[xX*])+`)
+var nodeNumber = regexp.MustCompile(`\d+`)
+
+func majorFromRange(s string) string {
+	s = nodeAny.ReplaceAllString(s, "$1")
+	read := false
+	for _, branch := range strings.Split(s, "||") {
+		terms := strings.Fields(branch)
+		if len(terms) == 0 {
+			continue
+		}
+		first := nodeBound.FindStringSubmatch(terms[0])
+		if first == nil {
+			continue
+		}
+		read = read || !slices.ContainsFunc(terms, func(t string) bool { return !nodeBound.MatchString(t) })
+		// Keep the first named major when it works.
+		fallback := ""
+		for _, release := range nodeReleases {
+			if !nodeFits(release, terms) {
+				continue
+			}
+			major := semver.Major(release)[1:]
+			if major == first[3] {
+				return major
+			}
+			fallback = orDefault(fallback, major)
+		}
+		if fallback != "" {
+			return fallback
+		}
+	}
+	// A range that this cannot read still names a version.
+	if n, err := strconv.Atoi(nodeNumber.FindString(s)); !read && err == nil && n >= 8 && n < 100 {
+		return strconv.Itoa(n)
+	}
 	return ""
+}
+
+func nodeFits(release string, terms []string) bool {
+	for _, term := range terms {
+		m := nodeBound.FindStringSubmatch(term)
+		if m == nil {
+			return false
+		}
+		bound := "v" + m[2]
+		cmp := semver.Compare(release, bound)
+		switch m[1] {
+		case ">", ">=", "<", "<=":
+			if !strings.Contains(bound, ".") {
+				cmp = semver.Compare(semver.Major(release), bound)
+			}
+			if m[1] == ">" && cmp <= 0 || m[1] == ">=" && cmp < 0 ||
+				m[1] == "<" && cmp >= 0 || m[1] == "<=" && cmp > 0 {
+				return false
+			}
+		default:
+			if semver.Major(release) != "v"+m[3] || cmp < 0 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // ---------------------------------------------------------------- Python

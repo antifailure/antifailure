@@ -28,7 +28,7 @@ func TestStartIgnore(t *testing.T) {
 func TestReaderCurl(t *testing.T) {
 	for _, flag := range []string{"-fsSu ", "-fsSu", "-fsSU "} {
 		res := run(t, "shop", map[string]string{"compose.yaml": "services:\n  web:\n    build: .\n    ports: [\"8080:8080\"]\n    command: curl " + flag + "test:fictional-login https://example.test\n"})
-		if len(res.Draft.Services) > 0 && res.Draft.Services[0].Command != "" {
+		if len(res.Draft.Services) > 0 && (res.Draft.Services[0].Command != "" || len(res.Draft.Services[0].Args) != 0) {
 			t.Error("credential command retained")
 		}
 	}

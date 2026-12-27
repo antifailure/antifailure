@@ -716,6 +716,7 @@ const defaultTuning = `{
         "terminal_workflows[].never[]": "rollback started",
         "security.access.objects[].route": "/api/orders/{id}",
         "services[].build.strategy": "image",
+        "services[].optional": false,
         "services[].depends_on": [
           "dep"
         ],
@@ -725,6 +726,7 @@ const defaultTuning = `{
         }
       },
       "prune": [
+        "services[].command",
         "checks[].env",
         "checks[].service",
         "chaos.faults[].delay",
@@ -807,6 +809,7 @@ const defaultTuning = `{
         "datastores[].from": "primary"
       },
       "prune": [
+        "services[].args",
         "chaos.faults[].delay",
         "chaos.faults[].jitter",
         "checks[].service",
@@ -873,6 +876,7 @@ const defaultTuning = `{
         "terminal_workflows[].never[]": "rollback started",
         "security.access.objects[].route": "/api/orders/{id}",
         "services[].build.strategy": "image",
+        "services[].optional": false,
         "services[].depends_on": [
           "dep"
         ],
@@ -882,6 +886,7 @@ const defaultTuning = `{
         }
       },
       "prune": [
+        "services[].args",
         "checks[].env",
         "checks[].image",
         "chaos.faults[].service",
@@ -954,6 +959,7 @@ const defaultTuning = `{
         "terminal_workflows[].never[]": "rollback started",
         "security.access.objects[].route": "/api/orders/{id}",
         "services[].build.strategy": "image",
+        "services[].optional": false,
         "services[].depends_on": [
           "dep"
         ],
@@ -963,6 +969,7 @@ const defaultTuning = `{
         }
       },
       "prune": [
+        "services[].args",
         "checks[].env",
         "checks[].image",
         "chaos.faults[].delay",
@@ -1712,7 +1719,8 @@ func TestSchemaConstraintReport(t *testing.T) {
 // pattern. The source base carries it, and prunes env and service, which cannot
 // stand beside it.
 // 1007 is that plus policy.service_crash, a string with an enum.
-const wantConstraints = 1007
+// The service args list adds four checks and services.optional one.
+const wantConstraints = 1012
 
 // wantExceptions is how many constraints schemabounds.go deliberately does not
 // enforce. Every one is a published row that is wrong rather than a gap, and
