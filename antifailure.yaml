@@ -373,8 +373,8 @@ workflows:
 
   - name: view-the-environment-matrix
     description: >-
-      As the owner, look at the list of environments and check that it shows
-      environments with their repository, branch, and state.
+      As the owner, look at the list of app copies and check that it shows
+      app copies with their repository, branch, and state.
     persona: owner
     start_path: /environments
     expect:
@@ -383,8 +383,8 @@ workflows:
       - "State"
       # The one word on this page that exists only when the table rendered, and
       # the reason this workflow now means anything. The three above are all
-      # chrome: "Repository" and "Branch" label the fields of the "Ask for an
-      # environment" form and "State" heads a column of the runtimes table, so
+      # chrome: "Repository" and "Branch" label the fields of the "Start an
+      # app copy" form and "State" heads a column of the table of places, so
       # renaming the `environments` table out from under the page left every
       # one of them on screen and the workflow passed over a card reading
       # "That did not load".
@@ -405,20 +405,20 @@ workflows:
   - name: open-a-run
     description: >-
       As the owner, open the runs list and check that a run shows which
-      environment it belongs to and what the agents concluded.
+      app copy it belongs to and what the agents concluded.
     persona: owner
     start_path: /runs
     expect:
       - "Recent runs"
-      - "Environment"
-      - "Verdicts"
+      - "App copy"
+      - "Results"
       # Column headings the runs table alone carries side by side, for the reason
-      # given on `Created` above. "Recent runs" is a card title, "Environment" labels
-      # a field of the "Start a run" form, and "Verdicts" is in this page's own
-      # lede, "A run with failing verdicts is one that found something", so all
+      # given on `Created` above. "Recent runs" is a card title, "App copy" labels
+      # a field of the "Start a run" form, and "Results" is close to this page's own
+      # lede, "A run with a failed result found a problem", so all
       # three survived the table being renamed away and the workflow passed
       # over a card reading "That did not load".
-      - '"Kind Repository Environment"'
+      - '"Kind Repository App copy"'
       - '"preview/storefront"'
       - '"af-storefront-checkout"'
     tags: [smoke]
@@ -453,7 +453,7 @@ workflows:
     persona: owner
     start_path: /network
     expect:
-      - "Effective policy"
+      - '"Rules in use"'
       - "Explain a request"
       # The sentence the approval queue carries only for a role that can
       # approve, which is what makes this an assertion about the owner rather
@@ -464,7 +464,7 @@ workflows:
       # names, which this environment's page does not: every rule in the
       # branched golden is proposed and none is approved, so the effective
       # policy is empty and says so.
-      - "None of these is being enforced anywhere until it is approved"
+      - '"Suggested and not used yet. A rule takes effect when you approve it."'
       # A column heading the approval queue alone carries, so that the workflow
       # breaks when the queue does. Everything else it names is chrome: two
       # card titles and a card note, all of which render whether or not the
@@ -492,20 +492,23 @@ workflows:
   - name: a-viewer-cannot-edit-policy
     description: >-
       As the viewer, open the network policy page and check that it says
-      approving an egress change is somebody else's job.
+      approving a rule is somebody else's job.
     persona: viewer
     start_path: /network
     expect:
-      - "Effective policy"
+      - '"Rules in use"'
       # The only string on this page that an owner does not also see, and the
       # reason this workflow now proves anything. It expected "Effective
-      # policy" and "Host", both of which the owner's page shows too, so a
+      # policy", as the card was called then, and "Host", both of which the
+      # owner's page shows too, so a
       # viewer who could propose and approve every rule would have passed a
       # workflow named for not being able to. An expectation cannot assert an
       # absence, because the checker matches words that are present, so the
       # role is asserted through the sentence the console shows exactly when
       # the propose form and the approve column are withheld.
-      - "Approving an egress change needs owner or admin"
+      #
+      # Quoted, because the owner's page shares most of these words with it.
+      - '"Suggested and not used yet. Only an owner or an admin can approve one."'
       # The queue's own heading, for the reason on the owner's workflow above.
       # The viewer sees the same table without its Approve column.
       - "Scope"
@@ -696,12 +699,12 @@ workflows:
   - name: read-the-command-line-page
     description: >-
       As the owner, open the command line page and check that it says how to
-      install the engine, how to sign a terminal in, and which terminals are
+      install the af command, how to sign a terminal in, and which terminals are
       signed in now.
     persona: owner
     start_path: /cli
     expect:
-      - "Install the engine"
+      - '"Install the af command"'
       - "Sign this terminal in"
       - "Terminals and tokens"
     tags: [onboarding, tokens]
@@ -783,7 +786,7 @@ explore:
   # validator would refuse.
   goals:
     - name: find-a-run-as-a-viewer
-      goal: Find a run and read its verdict and evidence.
+      goal: Find a run and read its result and evidence.
       persona: viewer
       seed: viewer-run-evidence
       start_path: /environments
@@ -819,7 +822,7 @@ explore:
         steps: 8
 
     - name: answer-the-getting-started-questions
-      goal: Answer the getting started questions and open the environments list.
+      goal: Answer the getting started questions and open the list of app copies.
       persona: owner
       seed: owner-getting-started
       start_path: /start
@@ -849,7 +852,7 @@ explore:
         steps: 16
 
     - name: sign-a-terminal-in-as-the-owner
-      goal: Find how to install the engine and sign a terminal in with a token.
+      goal: Find how to install the af command and sign a terminal in with a token.
       persona: owner
       seed: owner-terminal-token
       start_path: /cli
