@@ -8,7 +8,7 @@ const found = (kind: UIKind, severity: 'defect' | 'advice', control: string, mor
   ({ o: { kind, severity, url: 'http://x/spend', control, confidence: 'high', detail: '', fix: '', measured }, path: [], ...more });
 
 test('a machine with more processors looks at more at once', () => {
-  assert.deepEqual([1, 2, 4, 8, 16, 24, 64].map(checksAtOnce), [3, 3, 5, 10, 20, 30, 30]);
+  assert.deepEqual([1, 2, 4, 8, 16, 24, 64].map(checksAtOnce), [3, 5, 10, 20, 30, 30, 30]);
 });
 
 test('a defect has to happen twice, and a second try that failed takes nothing away', () => {
@@ -132,4 +132,30 @@ test('one that never stops refusing is said to be unjudged, and still not blamed
   const r = await limited(true);
   assert.ok(r.refused > 1, 'it was asked again'); assert.ok(!r.kinds.includes('script_failed'), r.kinds.join());
   assert.equal(r.missing.length, 1); assert.match(r.missing[0]!, /to the end/);
+});
+
+// Like a page that hides what stands below a late answer, and gives up after a while.
+const jumps = async (refuse: (load: number) => boolean, late = 0) => {
+  const loads = new Set<string>(); let refused = 0;
+  const app: Server = createServer((q, r) => {
+    if (q.url?.startsWith('/data')) {
+      const again = loads.has(q.url); loads.add(q.url);
+      if (!again && refuse(loads.size)) { refused++; r.writeHead(429, { 'retry-after': '1' }); r.end(); return; }
+      setTimeout(() => { r.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); r.end('{}'); }, late); return;
+    }
+    r.writeHead(q.url === '/' ? 200 : 404, { 'content-type': 'text/html' });
+    r.end('<!doctype html><html lang="en"><head><title>Orders</title><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"></head><body style="font:16px sans-serif"><h1>Orders</h1><div id="a"></div><p style="height:500px">You have three orders on the way to you this week.</p><script>const t=Date.now();fetch("/data?"+Math.random()).then(()=>{if(Date.now()-t>600)a.style.height="400px"})</script></body></html>');
+  });
+  await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok));
+  try {
+    const r = await inspectUI({ baseURL: `http://127.0.0.1:${(app.address() as { port: number }).port}`, artifacts: '/tmp', personas: [], doc: { seed: 's', users: 0, maxWalks: 0, maxMs: 40_000, conditions: [] } });
+    return { refused, seen: [r.findings.some((f) => f.kind === 'layout_shift'), r.missing.filter((m) => /^How far .*not judged/.test(m)).length] };
+  } finally { app.closeAllConnections(); app.close(); }
+};
+test('a page that jumps because the inspection held its answer back is not blamed, and that is said once', { timeout: 90_000 }, async () => {
+  const r = await jumps(() => true); assert.ok(r.refused > 1, 'the control: more than one load was held'); assert.deepEqual(r.seen, [false, 1]);
+});
+test('a page that jumps by itself is reported', { timeout: 90_000 }, async () => assert.deepEqual((await jumps(() => false, 1_000)).seen, [true, 0]));
+test('and also when only its first load was held', { timeout: 90_000 }, async () => {
+  const r = await jumps((n) => n === 1, 1_000); assert.equal(r.refused, 1, 'the control'); assert.deepEqual(r.seen, [true, 0]);
 });
