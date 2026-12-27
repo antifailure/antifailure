@@ -422,11 +422,16 @@ func TestARefreshSweepsACandidateNothingCanBeUsing(t *testing.T) {
 		CreatedAt: time.Now().Add(-24 * time.Hour).UTC(),
 	}))
 
-	refresh(t, p, ctx)
-
-	_, found, err := p.lookup(ctx, name)
-	require.NoError(t, err)
-	require.False(t, found, "an abandoned candidate survived a refresh, so a killed run leaks a copy of production")
+	// A refresh leaves old candidates alone while another one runs on the same
+	// server, and other packages refresh there too. The next refresh takes them.
+	found := true
+	for end := time.Now().Add(2 * time.Minute); found && time.Now().Before(end); {
+		refresh(t, p, ctx)
+		var err error
+		_, found, err = p.lookup(ctx, name)
+		require.NoError(t, err)
+	}
+	require.False(t, found, "an abandoned candidate survived every refresh, so a killed run leaks a copy of production")
 }
 
 // helpers
