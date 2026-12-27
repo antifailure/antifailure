@@ -30456,13 +30456,13 @@ before anything runs.
 | ` + "`" + `name` + "`" + ` | no | Replaces a person's name with a synthetic one of a similar shape, keeping the number of parts. |
 | ` + "`" + `nullify` + "`" + ` | no | Sets the column to null. This is the default for unclassified free text, because a column nobody has confirmed is safe is not safe. |
 | ` + "`" + `numeric_noise` + "`" + ` | no | Moves a number by up to ten percent, keeping its sign, scale, and decimal places, so totals stay the right order of magnitude. |
-| ` + "`" + `phone` + "`" + ` | no | Replaces the digits of a phone number in place, keeping its length, punctuation, and country prefix so that format checks still pass. |
+| ` + "`" + `phone` + "`" + ` | no | Replaces the digits of a phone number in place, keeping its length, punctuation, and country prefix so that format checks still pass. Words beside the number are replaced too, except the ones that say what it is: ext, extn, extension, x, tel, sms, whatsapp, fax, mobile, sip, rcs, client, messenger, unknown and anonymous. |
 | ` + "`" + `postcode` + "`" + ` | no | Rewrites a postal code in place, keeping letters as letters and digits as digits so the country's format still validates. |
 | ` + "`" + `prefixed_id` + "`" + ` | yes | Replaces a third party identifier such as cus_ABC123 with one of the same length and prefix, the body being a keyed hash in lowercase hex. Equality and joins survive; the real account it pointed at does not. |
 | ` + "`" + `preserve` + "`" + ` | yes | Leaves the value unchanged. Use it to record that a column was reviewed and found safe, rather than leaving it out. |
 | ` + "`" + `region` + "`" + ` | no | Replaces a state or subdivision code with a synthetic two letter one. For a column holding the full name of a region, use city or nullify instead. |
 | ` + "`" + `repository` + "`" + ` | yes | Replaces an owner/name repository reference with synthetic handles for both halves, the owner masking identically to a username column that shares its link. |
-| ` + "`" + `string_fpe` + "`" + ` | no | Replaces a string with one of the same length, keeping digits as digits and letters as letters so a format check still matches. |
+| ` + "`" + `string_fpe` + "`" + ` | no | Replaces a string with one of the same length, keeping digits as digits and letters as letters of the same alphabet so a format check still matches. |
 | ` + "`" + `string_remap` + "`" + ` | yes | Replaces every letter and digit of a string with another of the same kind, so a unique column stays unique. A string of up to about 12 characters becomes 16 letters, because a short one could meet a value that is already there. So does one whose punctuation makes it read as an email address or a card number. |
 | ` + "`" + `url` + "`" + ` | no | Keeps a URL's scheme and path shape, replacing its host with a synthetic one at example.test. |
 | ` + "`" + `username` + "`" + ` | yes | Replaces a handle with a unique synthetic one made of a word and a number. |

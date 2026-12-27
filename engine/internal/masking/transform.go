@@ -515,12 +515,15 @@ func (lastNameTransform) Apply(k *Key, c Column, in *string) (*string, error) {
 // constraint or a client side validator often depends on which. Rewriting only
 // the digits, in place, keeps every separator and the length exactly as they
 // were.
+//
+// People write more than a number into such a field: whose it is, or when to
+// call. Those letters are replaced as well, one by one.
 type phoneTransform struct{}
 
 func (phoneTransform) Name() string { return "phone" }
 
 func (phoneTransform) Describe() string {
-	return "Replaces the digits of a phone number in place, keeping its length, punctuation, and country prefix so that format checks still pass."
+	return "Replaces the digits of a phone number in place, keeping its length, punctuation, and country prefix so that format checks still pass. Words beside the number are replaced too, except the ones that say what it is: ext, extn, extension, x, tel, sms, whatsapp, fax, mobile, sip, rcs, client, messenger, unknown and anonymous."
 }
 
 func (phoneTransform) PreservesUniqueness() bool { return false }
@@ -534,9 +537,14 @@ func (phoneTransform) Apply(k *Key, c Column, in *string) (*string, error) {
 	}
 	s := newPRFStream(k.Sub(c), *in)
 	runes := []rune(*in)
+	letters := phoneLetters(runes)
 	digitsSeen := 0
+	last := latinSmall
 	for i, r := range runes {
 		if !unicode.IsDigit(r) {
+			if letters[i] {
+				runes[i], last = otherLetter(s, r, last)
+			}
 			continue
 		}
 		digitsSeen++
@@ -800,7 +808,7 @@ type stringFPETransform struct{}
 func (stringFPETransform) Name() string { return "string_fpe" }
 
 func (stringFPETransform) Describe() string {
-	return "Replaces a string with one of the same length, keeping digits as digits and letters as letters so a format check still matches."
+	return "Replaces a string with one of the same length, keeping digits as digits and letters as letters of the same alphabet so a format check still matches."
 }
 
 func (stringFPETransform) PreservesUniqueness() bool { return false }
@@ -814,6 +822,7 @@ func (stringFPETransform) Apply(k *Key, c Column, in *string) (*string, error) {
 	}
 	s := newPRFStream(k.Sub(c), *in)
 	runes := []rune(*in)
+	last := latinSmall
 	for i, r := range runes {
 		switch {
 		case unicode.IsDigit(r):
@@ -822,6 +831,8 @@ func (stringFPETransform) Apply(k *Key, c Column, in *string) (*string, error) {
 			runes[i] = rune('a' + s.intn(26))
 		case r >= 'A' && r <= 'Z':
 			runes[i] = rune('A' + s.intn(26))
+		default:
+			runes[i], last = otherLetter(s, r, last)
 		}
 		// Everything else is punctuation or structure and is left alone, which
 		// is what preserves the format.

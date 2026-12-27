@@ -34,6 +34,7 @@ DMARC
 driveable
 dualstack
 eastus
+extn
 Firestore
 Fulcio
 geolocates
