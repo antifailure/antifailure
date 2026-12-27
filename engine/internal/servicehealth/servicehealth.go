@@ -159,6 +159,9 @@ type track struct {
 	last int
 	// killed is an end from outside. It counts only if the service stays away.
 	killed *Event
+	// unflagged is that end for as long as the runtime has not blamed memory. Docker
+	// can say so up to a second after it says that the service has ended.
+	unflagged *Event
 }
 
 type logged struct {
@@ -281,6 +284,10 @@ func (w *Watcher) follow(ctx context.Context, in provider.ServiceInstance, first
 	told := w.read(ctx, in, t, restarted || !in.Running, first, part)
 	if ended {
 		w.end(in, t, again, told, part)
+	} else if e := t.unflagged; e != nil && !in.Running && in.Ended != nil && in.Ended.OutOfMemory {
+		// Told again as what it was, in the part of the run that it ended in.
+		t.killed = nil
+		w.end(in, t, e.Restarts, !e.Unexplained, e.Part)
 	}
 	if restarted {
 		t.scan, t.lines, t.tail = scanner{}, redact.NewLines(w.clean), nil
@@ -396,7 +403,7 @@ func (w *Watcher) add(e Event) int {
 
 // end records how one run of a service ended, when that is worth telling.
 func (w *Watcher) end(in provider.ServiceInstance, t *track, again int, told bool, part Part) {
-	t.last = -1
+	t.last, t.unflagged = -1, nil
 	e := Event{
 		Service: in.Service, Kind: in.Kind, ExitCode: in.Ended.ExitCode, Restarts: again, Count: 1,
 		After: in.Ended.At.Sub(in.Ended.StartedAt), Part: part, Unexplained: !told,
@@ -406,6 +413,7 @@ func (w *Watcher) end(in provider.ServiceInstance, t *track, again int, told boo
 	case in.Ended.OutOfMemory:
 		e.Rule, why = RuleOutOfMemory, ""
 	case code == 137 || code == 143:
+		t.unflagged = &e
 		// Something outside the service stopped it. That is nothing if it comes
 		// back, and a service that is not there if it does not.
 		if in.Kind != "cron" {
