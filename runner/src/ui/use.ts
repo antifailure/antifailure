@@ -8,7 +8,7 @@
 
 import type { Page as PWPage, Request, Response } from 'playwright';
 import { destructive } from '../explore.ts';
-import { click, find, judged, mayHaveArrived, patiently, pressJudged, ranOut } from './control.ts';
+import { click, drawn, find, judged, mayHaveArrived, patiently, pressJudged, ranOut, OPENS as SAYS_MENU, type Drawn } from './control.ts';
 import { PageSilent } from './limit.ts';
 import { fillForm, readState, settle, turnedDown } from './conditions.ts';
 import { goTo, look, place, take, template, wayTo, type FlowState } from './map.ts';
@@ -420,37 +420,104 @@ export async function use(o: UseRun): Promise<Reading> {
   return { observations, missing };
 }
 
+/** OPENS is what may open something. A button that sends a form is not one. */
+const OPENS = 'summary, [aria-expanded=false], [aria-haspopup], button:not(form button), form button[type=button]';
+/** OPENERS is how many of them are pressed on one page. */
+const OPENERS = 12;
 /** onPhones compares what can be reached from a page on a laptop with a phone,
- *  where everything that opens has been opened. */
+ *  where everything that opens has been opened. What seems to be missing is looked for a
+ *  second time, on both, and a menu that opens late is waited for then. Only what is
+ *  missing both times is reported, and nothing when something was left unopened, because
+ *  it may be in there.
+ *
+ *  A link may be drawn as a button on one of the two. A person knows it by its words, so a
+ *  button is found again by any control with its name, and a link by its address or by a
+ *  button with its name. Two links with one name are still two.
+ *
+ *  Nobody knows what a button does before it is pressed, so few are. One without a name is
+ *  pressed only when it says that it opens something, when it is the only one of its kind,
+ *  and when nothing on it says that it destroys or ends anything. That is read off the very
+ *  element that is pressed. One with a name that does not say that it opens is pressed only
+ *  when something is missing without it, and once. */
 export async function onPhones(o: UseRun & { readonly phone: OpenOptions['viewport'] }): Promise<Reading> {
-  const reach = async (phone: boolean) => {
+  interface Reached { /** all is where the links lead, and the names of the rest. */ readonly all: ReadonlySet<string>; /** called is the name of each link, by where it leads. */ readonly called: ReadonlyMap<string, string>; readonly unopened: string; readonly looks: readonly Drawn[] }
+  const reach = async (wait: number, last: boolean, laptop?: Reached): Promise<Reached | undefined> => {
+    const phone = laptop !== undefined;
     const p = await o.open(phone ? { viewport: o.phone } : {});
     try {
-      if (!await goTo(p.pw, o.state, o.seed)) return undefined;
-      const all = new Set<string>(); const keep = async () => { for (const a of (await look(p.pw)).actions) if (a.kind === 'follow') all.add(a.to); else if (a.kind !== 'submit_empty') all.add(`"${a.name.replace(/\d+/g, '#')}"`); };
-      await keep();
-      if (phone) {
-        // Only what opens something. A button that sends a form is not one.
-        const openers = p.pw.locator('summary, [aria-expanded=false], [aria-haspopup], button:not(form button), form button[type=button]').filter({ visible: true });
-        for (let i = 0, n = Math.min(await openers.count(), 12); i < n; i++) {
-          // Every way a control can be named is read, and one that has no name, or
-          // whose name says it destroys something, is left alone. What is pressed is
-          // the element that was judged, and not what stands in its place by then.
-          const j = await judged(p.pw, openers.nth(i)).catch(() => undefined);
-          if (!j || j.harms || j.names.length === 0) continue;
-          const was = p.pw.url(); await pressJudged(p.pw, j, 1_500).catch(() => undefined); await p.pw.waitForTimeout(250);
-          if (p.pw.url() !== was) { await goTo(p.pw, o.state, o.seed); continue; }
-          await keep(); await p.pw.keyboard.press('Escape').catch(() => undefined);
+      const { pw } = p; const all = new Set<string>(); const called = new Map<string, string>(); let unopened = '';
+      const there = async () => { if (!await goTo(pw, o.state, o.seed)) return false; await settle(pw, 5_000, 350); return true; };
+      const keep = async () => {
+        const now: string[] = [];
+        for (const a of (await look(pw)).actions) {
+          const name = `"${a.name.replace(/\d+/g, '#')}"`;
+          if (a.kind === 'follow') { now.push(a.to); called.set(a.to, name); } else if (a.kind !== 'submit_empty') now.push(name);
         }
+        for (const x of now) all.add(x);
+        return now.join('\n');
+      };
+      if (!await there()) return undefined;
+      let shown = await keep();
+      if (!laptop) return { all, called, unopened, looks: await drawn(pw.locator(`${OPENS}, button, [role=button], a`).filter({ visible: true })) };
+      const openers = pw.locator(OPENS).filter({ visible: true });
+      const looks = await drawn(openers); const n = looks.length;
+      // The same buttons in the same places, but for numbers, which count by themselves.
+      const which = (some: readonly Drawn[]) => some.map((x) => x.kind.replace(/\d+/g, '#')).join('\n');
+      const others = async () => which(await drawn(openers)) !== which(looks);
+      if (n > OPENERS) unopened = `only ${OPENERS} of the ${n} buttons that may open something on the phone were pressed`;
+      for (let i = 0; i < Math.min(n, OPENERS); i++) {
+        // Every way a control can be named is read, and one that has no name, or
+        // whose name says it destroys something, is left alone. What is pressed is
+        // the element that was judged, and not what stands in its place by then.
+        const j = await judged(pw, openers.nth(i)).catch(() => undefined);
+        if (j?.harms) continue;
+        if (j?.names.length === 0) {
+          const it = j.drawn;
+          if (it.harms || !it.menu || looks.filter((x) => x.kind === it.kind).length !== 1 || (it.picture !== '' && laptop.looks.some((x) => x.picture === it.picture))) {
+            // One that the laptop has too does not stand in for the laptop's links.
+            if (!laptop.looks.some((x) => x.kind === it.kind)) unopened ||= 'a button that is only on the phone has no name and was not pressed, because nobody can tell what it does';
+            continue;
+          }
+        } else if (j && !last && (j.drawn.harms || !(j.opens || j.names.some((name) => SAYS_MENU.test(name))))) continue;
+        const was = pw.url();
+        if (!j || !await pressJudged(pw, j, 1_500).catch(() => false)) unopened ||= `${j?.names[0] ? `"${j.names[0].slice(0, 60)}"` : 'a button without a name'} could not be pressed on the phone`;
+        else {
+          await settle(pw, 5_000, 250);
+          let now = await keep();
+          // Not once the answer can only be that the comparison is unfinished.
+          for (const end = Date.now() + (unopened ? 0 : wait); now === shown && pw.url() === was && Date.now() < end; now = await keep()) await pw.waitForTimeout(250);
+          if (now !== shown && wait > 0) { await settle(pw, 5_000, 400); await keep(); }
+        }
+        // Back to how the page was, or the next one in the list is another one.
+        if (pw.url() === was) { await pw.keyboard.press('Escape').catch(() => undefined); await settle(pw, 2_000, 150); }
+        if (pw.url() !== was || await others()) {
+          if (!await there()) { unopened ||= 'the page could not be reached again on the phone'; break; }
+          if (await others()) { unopened ||= 'the page has other buttons on the phone each time it is opened'; break; }
+        }
+        shown = await keep();
       }
-      return all;
+      return { all, called, unopened, looks };
     } finally { await p.close(); }
   };
-  const [desk, hand] = await Promise.all([reach(false), reach(true)]);
-  if (!desk || !hand) return { observations: [], missing: [`${o.state.place} could not be compared between a laptop and a phone.`] };
-  const here = template(o.state.url);
-  const gone = [...desk].filter((d) => !hand.has(d) && d !== here);
+  const compare = async (wait: number, last: boolean) => {
+    // The laptop comes first, because it says what the phone has of its own.
+    const desk = await reach(wait, last); const hand = desk && await reach(wait, last, desk);
+    const here = template(o.state.url);
+    if (!desk || !hand) return undefined;
+    const links = new Set(hand.called.values());
+    const there = (d: string) => hand.all.has(d) || (d.startsWith('"') ? links.has(d) : hand.all.has(desk.called.get(d) ?? ''));
+    return { gone: [...desk.all].filter((d) => !there(d) && d !== here), unopened: hand.unopened };
+  };
+  const not = (why: string): Reading => ({ observations: [], missing: [`${o.state.place} could not be compared between a laptop and a phone: ${why}.`] });
+  const first = await compare(0, false);
+  if (first?.gone.length === 0) return { observations: [], missing: [] };
+  const second = await compare(5_000, true);
+  if (!second) return not('it could not be reached again');
+  // The first look may have failed, and then the second is the only one.
+  if (!first) return second.gone.length === 0 ? { observations: [], missing: [] } : not('it could be looked at only once');
+  const gone = second.gone.filter((d) => first.gone.includes(d));
   if (gone.length === 0) return { observations: [], missing: [] };
+  if (second.unopened) return not(second.unopened);
   return { missing: [], observations: [{
     kind: 'gone_on_phone', severity: 'defect', url: o.state.url, confidence: 'high', control: gone[0]!.replaceAll('"', ''),
     detail: `${gone.length} ${gone.length === 1 ? 'thing' : 'things'} on this page on a laptop cannot be reached from it on a phone, even with everything opened: ${gone.slice(0, 5).join(', ')}.`,

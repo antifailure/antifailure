@@ -33,11 +33,17 @@ interface Helper {
   /** judge reads every name of a control and marks that very element, in one step.
    *  One that destroys something gets a mark nobody presses by. */
   judge(e: Element, mark: string): Judged;
+  drawn(e: Element): Drawn;
   /** may lets one press through that is meant to end something. */
   may: boolean;
 }
+/** Drawn is how a button looks: the picture on it, and the kind of button with its classes
+ *  and its words. harms is whether anything on it or just around it, also what cannot be
+ *  seen, says that it destroys or ends something, or whether it stands in a form. menu is
+ *  whether anything written on it for the people who made it says that it opens one. */
+export interface Drawn { readonly picture: string; readonly kind: string; readonly harms: boolean; readonly menu: boolean }
 /** Judged is a control as it was when somebody decided whether to press it. */
-export interface Judged { readonly mark: string; readonly names: readonly string[]; readonly harms: boolean; /** opens is true when it says that all it does is open something. */ readonly opens: boolean }
+export interface Judged { readonly mark: string; readonly names: readonly string[]; readonly harms: boolean; /** opens is true when it says that all it does is open something. */ readonly opens: boolean; readonly drawn: Drawn }
 type WithHelper = typeof globalThis & { __af?: Helper };
 
 /** HARM is what a name says that is never pressed, in a form the page can be given. */
@@ -92,13 +98,41 @@ function helper(harm: readonly { readonly source: string; readonly flags: string
   };
   const harms = (n: string) => harm.some((h) => new RegExp(h.source, h.flags).test(n));
   const names = (e: Element) => [tidy(e.getAttribute('aria-label')), ...(e.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => tidy(id && document.getElementById(id)?.textContent)), tidy((e as HTMLElement).innerText), tidy(e.getAttribute('title')), ...[...e.querySelectorAll('img[alt], svg title')].map((i) => tidy(i.getAttribute('alt') ?? i.textContent)), name(e)].filter((n, i, all) => n && all.indexOf(n) === i);
-  const held = new Map<string, { readonly e: Element; readonly names: string }>();
-  const judge = (e: Element, mark: string): Judged => {
-    const all = names(e); const bad = all.some(harms); const own = bad ? `never-${mark}` : mark;
-    e.setAttribute('data-af-held', own); if (!bad) held.set(own, { e, names: all.join('\n') });
-    return { mark: own, names: all, harms: bad, opens: e.matches('summary, [aria-expanded], [aria-haspopup]') };
+  // What code and icons say, in the words the names are held to and in those of icons.
+  // deleteRow, delete-row and DELETE_ROW are the same words.
+  const ENDS = /delete|destroy|remove|revoke|trash|\b(?:bin|garbage|disable|power)\b|\b(?:erase|wipe|purge|discard|archive|cancel|deactivate|reset|logout|signout|logoff|signoff)|\b(?:log|sign) (?:out|off)\b/i;
+  // A menu is opened by taking a class away, and that removes nothing of anybody's.
+  const HOUSEKEEPING = /\bclassList\s*\.\s*remove\b|\.\s*remove(?:Attribute|Property|EventListener|Child|Class)\b|\b(?:local|session)Storage\s*\.\s*removeItem\b|\bcancel(?:AnimationFrame|IdleCallback|Bubble)\b/g;
+  const inWords = (s: string) => s.replace(HOUSEKEEPING, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[^A-Za-z]+/g, ' ').trim();
+  const ends = (s: string) => {
+    const words = inWords(s);
+    // Some of what a name is held to counts only at its start, and code has more before it.
+    return ENDS.test(words) || words.split(' ').some((_, i, all) => harms(all.slice(i).join(' ')));
   };
-  const af: Helper = { name, list, judge, may: false };
+  const drawn = (e: Element): Drawn => {
+    const parts = [e, ...e.querySelectorAll('*')]; const of = (names: readonly string[]) => parts.flatMap((x) => names.map((n) => x.getAttribute(n) ?? '')).filter(Boolean);
+    const picture = [...e.querySelectorAll('svg, img')].map((x) => x.getAttribute('src') ?? x.innerHTML.replace(/ (?:id|class|data-[\w-]+)="[^"]*"/g, '')).join('|');
+    // Every attribute, because each library has its own for what a press does, and the name
+    // of one can say it as well as its value.
+    const attributes = (x: Element) => [...x.attributes].filter((a) => !a.name.startsWith('data-af-') && !a.value.startsWith('data:')).map((a) => `${a.name} ${a.value}`);
+    const own = parts.flatMap(attributes); const written = [...own, ...parts.map((x) => String((x as HTMLElement).onclick ?? ''))];
+    // Its text, also where it is hidden, and the text that describes it.
+    written.push(e.textContent ?? '', ...of(['aria-describedby', 'aria-labelledby']).flatMap((ids) => ids.split(/\s+/)).map((id) => document.getElementById(id)?.textContent ?? ''));
+    // What a list calls the row or the place the button stands in.
+    for (let up = e.parentElement, n = 0; up && n < 3 && !up.matches('body, main, nav, header, footer, aside'); up = up.parentElement, n++) written.push(...attributes(up));
+    // A press reaches what the button stands in as well.
+    for (let up = e.parentElement; up; up = up.parentElement) written.push(up.getAttribute('onclick') ?? '', up.getAttribute('href') ?? '');
+    const inForm = !!(e as HTMLButtonElement).form || !!e.closest('form');
+    return { picture, kind: [e.tagName, e.getAttribute('class'), picture, e.textContent?.trim(), ...of(['aria-label', 'aria-labelledby', 'title', 'alt'])].join(' '), harms: inForm || written.some(ends),
+      menu: e.matches('summary, [aria-expanded], [aria-haspopup], [aria-controls]') || own.some((s) => /\b(?:menu|nav|burger|hamburger|drawer|sidebar)\b/i.test(inWords(s))) };
+  };
+  const held = new Map<string, { readonly e: Element; readonly names: string; readonly picture: string }>();
+  const judge = (e: Element, mark: string): Judged => {
+    const all = names(e); const bad = all.some(harms); const own = bad ? `never-${mark}` : mark; const looks = drawn(e);
+    e.setAttribute('data-af-held', own); if (!bad) held.set(own, { e, names: all.join('\n'), picture: looks.picture });
+    return { mark: own, names: all, harms: bad, opens: e.matches('summary, [aria-expanded], [aria-haspopup]'), drawn: looks };
+  };
+  const af: Helper = { name, list, judge, drawn, may: false };
   // A page draws itself again whenever it likes, also between the moment a control
   // is judged and the moment it is pressed. So the press itself is looked at as it
   // arrives: not on something else than was judged, and never on what destroys.
@@ -107,9 +141,11 @@ function helper(harm: readonly { readonly source: string; readonly flags: string
     if (ev instanceof KeyboardEvent && ev.key !== 'Enter' && ev.key !== ' ') return;
     const c = at.closest('a[href], button, input[type=submit], input[type=button], summary, [role=button], [role=menuitem], [role=tab], [role=switch]');
     const mark = at.closest('[data-af-held]')?.getAttribute('data-af-held') ?? ''; const was = held.get(mark); const now = at.closest('[data-af-held]');
-    const other = !!was && (was.e !== now || names(was.e).join('\n') !== was.names);
+    // One without a name is known by its picture, and by what is written on it.
+    const other = !!was && (was.e !== now || names(was.e).join('\n') !== was.names || (was.names === '' && drawn(was.e).picture !== was.picture));
+    const bare = !!now && names(now).length === 0 && drawn(now).harms;
     const jump = c instanceof HTMLAnchorElement && c.hash !== '' && c.href.split('#')[0] === location.href.split('#')[0];
-    if (other || (!af.may && !!c && !jump && names(c).some(harms))) {
+    if (other || (!af.may && (bare || (!!c && !jump && names(c).some(harms))))) {
       ev.preventDefault(); ev.stopImmediatePropagation();
       (w as unknown as { __afEffect?: boolean }).__afEffect = true; now?.setAttribute('data-af-refused', '');
       return;
@@ -285,6 +321,11 @@ export async function judged(pw: PWPage, one: Locator): Promise<Judged> {
   await help(pw);
   return patiently(one, (timeout) => one.evaluate((e, mark) => (window as unknown as WithHelper).__af!.judge(e, mark), `h${++marks}`, { timeout }), 2_000, { by: 'keyboard' });
 }
+/** drawn is how each of some controls looks. */
+export async function drawn(some: Locator): Promise<Drawn[]> {
+  await help(some.page());
+  return some.evaluateAll((all) => all.map((e) => (window as unknown as WithHelper).__af!.drawn(e)));
+}
 /** pressJudged presses the very element that was judged, and answers false when it
  *  was not to be pressed or had become something else by then. */
 export async function pressJudged(pw: PWPage, j: Judged, timeout: number, o: { readonly noWaitAfter?: boolean } = {}): Promise<boolean> {
@@ -336,7 +377,7 @@ export async function reach(pw: PWPage, want: { readonly name: string; readonly 
 
 /** What a button that opens a menu is called, and nothing else a menu can have
  *  done to it: "Delete menu" is not one. */
-const OPENS = /^((open|show|toggle|expand|main|site|app|the|mobile|navigation|menü|abrir|ouvrir|apri|öffnen) )*(menu|menü|menú|navigation|navigazione|navegación|navegação)( (button|toggle|öffnen))?$/iu;
+export const OPENS = /^((open|show|toggle|expand|main|site|app|the|mobile|navigation|menü|abrir|ouvrir|apri|öffnen) )*(menu|menü|menú|navigation|navigazione|navegación|navegação)( (button|toggle|öffnen))?$/iu;
 
 /** menus are the closed ones a page has its own links in: a button that says so
  *  and no more, or one at the top that says it has something to open. */
