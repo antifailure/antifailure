@@ -452,11 +452,13 @@ func TestOpen_ALinkIsRefused(t *testing.T) {
 	root, dir := project(t)
 	outside := t.TempDir()
 	require.NoError(t, os.Chmod(outside, 0o750)) //nolint:gosec // the mode is what is checked
+	before, err := os.Stat(outside)
+	require.NoError(t, err)
 	require.NoError(t, os.Symlink(outside, dir))
 	refusal(t, dir, "it is a link")
 	info, err := os.Stat(outside)
 	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o750), info.Mode().Perm())
+	require.Equal(t, before.Mode(), info.Mode())
 
 	other := filepath.Join(root, "sub", DirName)
 	require.NoError(t, os.MkdirAll(other, 0o750))
@@ -507,16 +509,41 @@ func TestOpen_AHooksEnvironmentDoesNotPointGitElsewhere(t *testing.T) {
 	refusal(t, dir, "because it is part of the repository")
 }
 
+// A copy of this test program under the name git writes down the environment that
+// af gave it and then asks the real one. A script could not do that on Windows. It
+// leaves out what is not for git, because a failed test prints it.
+func init() {
+	if strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") != "git" {
+		return
+	}
+	given := slices.DeleteFunc(os.Environ(), func(line string) bool { return !strings.HasPrefix(line, "GIT_") })
+	err := os.WriteFile(os.Getenv("AF_TEST_SEEN"), []byte(strings.Join(given, "\n")+"\n"), 0o600)
+	if err == nil {
+		real := exec.Command(os.Getenv("AF_TEST_GIT"), os.Args[1:]...) //nolint:gosec // a test
+		real.Stdin, real.Stdout, real.Stderr = os.Stdin, os.Stdout, os.Stderr
+		err = real.Run()
+	}
+	if err != nil {
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
 func TestOpen_GitIsNotLetNearTheNetwork(t *testing.T) {
 	root, dir := project(t)
 	write(t, filepath.Join(dir, FileName))
 	git(t, root, "add", "-Af")
-	seen, real := filepath.Join(t.TempDir(), "env"), ""
 	real, err := exec.LookPath("git")
 	require.NoError(t, err)
-	bin := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nenv > '"+seen+"'\nexec '"+real+"' \"$@\"\n"), 0o700)) //nolint:gosec // it has to run
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	self, err := os.Executable()
+	require.NoError(t, err)
+	program, err := os.ReadFile(self) //nolint:gosec // this program
+	require.NoError(t, err)
+	seen, bin := filepath.Join(t.TempDir(), "env"), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "git"+filepath.Ext(real)), program, 0o700)) //nolint:gosec // it has to run
+	t.Setenv("AF_TEST_SEEN", seen)
+	t.Setenv("AF_TEST_GIT", real)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("GIT_ALLOW_PROTOCOL", "https")
 	refusal(t, dir, "it is part of the repository")
 	body, err := os.ReadFile(seen)
