@@ -6,6 +6,7 @@
 // browser's time, and a run that is stopped early has spent it on the part most
 // likely to matter and says what it did not get to.
 
+import { check, listen, timed, told } from './spent.ts';
 import { availableParallelism } from 'node:os';
 import { chromium, devices, type CDPSession, type Page as PWPage, type Request, type Route } from 'playwright';
 import { Session } from '../browser.ts';
@@ -179,7 +180,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
         ...(['Document', 'XHR', 'Fetch', ...FILES] as const).map((resourceType) => ({ urlPattern: '*', resourceType, requestStage: 'Response' as const })),
       ] });
     };
-    const open = async (o: OpenOptions): Promise<Watched> => {
+    const opened = async (o: OpenOptions): Promise<Watched> => {
       const context = await browser.newContext({
         viewport: { width: o.viewport.width, height: o.viewport.height }, ignoreHTTPSErrors: true, ...throughGate(),
         // One of these answers and asks where nothing here can see it.
@@ -206,15 +207,16 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
         // Asked for afresh, which brings it through here again.
         return route.fulfill({ contentType: 'text/html', body: ours(next) ? `<!doctype html><script>location.replace(${JSON.stringify(next.href).replaceAll('<', '\\u003c')})</script>` : ELSEWHERE });
       }));
-      watchRefusals(context, lacks);
+      watchRefusals(context, lacks); listen(context);
       await context.routeWebSocket((u) => !ours(u), (ws) => ws.close());
       context.setDefaultTimeout(5_000); context.setDefaultNavigationTimeout(30_000);
       // A window the page opens by itself as well, or it is shut.
       context.on('page', (p) => { void keepIn(p).catch(() => p.close().catch(() => undefined)); });
       const pw = await context.newPage(); limitCalls(pw, (url, back) => { silent.hear(template(url), back); });
       await keepIn(pw);
-      return { pw, watch: await Watch.attach(context, pw, moves), close: () => context.close() };
+      return { pw, watch: await Watch.attach(context, pw, moves), close: () => timed('close', () => context.close()) };
     };
+    const open = (o: OpenOptions): Promise<Watched> => timed('open a window', () => opened(o));
     const laptop = () => open({ viewport: LAPTOP });
     const left = () => end - Date.now();
     const base = job.baseURL.replace(/\/+$/, '');
@@ -233,7 +235,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     starts = first.starts;
 
     map = await mapFlows({ open: laptop, starts, seed: doc.seed, ...(doc.routes ? { routes: doc.routes } : {}), maxMs: left() * 0.3, atOnce, heard: (r) => add(r, { viewport: LAPTOP.name, path: [] }) });
-    missing.push(...map.missing); ahead.delete('the map of the application');
+    const mapped = Date.now(); missing.push(...map.missing); ahead.delete('the map of the application');
     if (map.states.length === 0) throw new Error(map.missing[0] ?? 'No page could be read.');
 
     const near = nearest(map, doc.changed ?? []);
@@ -296,7 +298,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
         if (Date.now() > stop) { late.push(w.name); unfinished(w); return; }
         // One that could not be made at all is tried once more: a machine that is
         // out of sockets for a moment has said nothing about the page.
-        const got = await within(stop + 15_000, w.run().catch(async () => { await new Promise((r) => setTimeout(r, 1_000)); return w.run(); }))
+        const got = await within(stop + 15_000, check(w.name, () => w.run().catch(async () => { await new Promise((r) => setTimeout(r, 1_000)); return w.run(); })))
           .catch((e: unknown): Found[] => { missing.push(`Did not finish ${w.name}: ${why(e)}`); unfinished(w); return []; });
         if (w.twice && got.some((f) => f.o.severity === 'defect')) again.push({ w, first: got }); else found.push(...got);
       });
@@ -305,7 +307,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
       // busy machine is not, and it is named rather than reported.
       await inBatches(again, 2, async ({ w, first }) => {
         if (left() < 15_000) { found.push(...first.map((f) => (f.o.severity === 'defect' ? { ...f, o: { ...f.o, confidence: 'medium' as const } } : f))); return; }
-        const both = seenTwice(first, await within(Math.min(end - 5_000, Date.now() + 60_000), w.run()).catch(() => undefined));
+        const both = seenTwice(first, await within(Math.min(end - 5_000, Date.now() + 60_000), check(`second try ${w.name}`, () => w.run())).catch(() => undefined));
         found.push(...both.kept);
         if (both.once.length > 0) unfinished(w);
         missing.push(...both.once.map((f) => `${f.o.kind.replaceAll('_', ' ')} was seen once on ${template(f.o.url)}${f.o.control ? ` ("${f.o.control}")` : ''} and not when it was tried again, so it is not reported.`));
@@ -317,6 +319,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     await judge(work.filter((w) => w.near), end - Math.min(30_000, left() * 0.3));
     await judge(work.filter((w) => !w.near), later);
 
+    for (const l of told()) console.error(l); missing.push(`Did not finish MEASURE map ${Math.round((mapped - began) / 1000)}s, checks ${Math.round((Date.now() - mapped) / 1000)}s, ${atOnce} at once, ${left()} ms left`, ...told().map((l) => `Did not finish ${l}`));
     if (late.length > 0) missing.push(`The time ran out before ${late.length} of ${work.length} checks, starting with ${late[0]}. Raise the budget to run them.`);
 
     ahead.delete('the checks of each page');

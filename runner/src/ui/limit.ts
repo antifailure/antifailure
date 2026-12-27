@@ -12,6 +12,7 @@
 // limit is not left to whoever writes the next one. It is put on the client's
 // own methods, once, for every page this process ever has.
 
+import { timed } from './spent.ts';
 import type { BrowserContext, Page, Request, Route } from 'playwright';
 
 /** PATIENCE is how long a page has to answer one question. Every question the
@@ -188,6 +189,18 @@ function limitMethods(kind: string, one: object | null | undefined): void {
  *  the client and not to one page, so the first page is enough and any later
  *  one costs nothing. When silentAt is given it hears of every page of this
  *  one's context that does not answer. */
+const TIMED = Symbol('timed');
+function timeMethods(kind: string, one: object): void {
+  const proto = Object.getPrototypeOf(one) as Methods | null;
+  if (!proto || Object.hasOwn(proto, TIMED)) return;
+  Object.defineProperty(proto, TIMED, { value: true });
+  for (const name of Object.getOwnPropertyNames(proto)) {
+    const had = Object.getOwnPropertyDescriptor(proto, name);
+    if (name === 'constructor' || name.startsWith('_') || typeof had?.value !== 'function' || /^(?:on|once|off|addListener|removeListener|removeAllListeners)$/.test(name)) continue;
+    const act = had.value as (...args: unknown[]) => unknown;
+    Object.defineProperty(proto, name, { ...had, value(this: object, ...args: unknown[]) { return timed(`${kind}.${name}`, () => act.apply(this, args)); } });
+  }
+}
 export function limitCalls(pw: Page, silentAt?: SilentAt): void {
   if (silentAt) {
     if (!told.has(pw.context())) follow(pw.context());
@@ -198,6 +211,8 @@ export function limitCalls(pw: Page, silentAt?: SilentAt): void {
   limitMethods('frame', pw.mainFrame());
   limitMethods('locator', pw.locator('html'));
   limitMethods('keyboard', pw.keyboard); limitMethods('mouse', pw.mouse); limitMethods('touchscreen', pw.touchscreen);
+  timeMethods('page', pw); timeMethods('frame', pw.mainFrame()); timeMethods('locator', pw.locator('html'));
+  timeMethods('keyboard', pw.keyboard); timeMethods('mouse', pw.mouse); timeMethods('touchscreen', pw.touchscreen);
 }
 
 /** whileItLasts is an answer to a request, which can come when the page that asked is
