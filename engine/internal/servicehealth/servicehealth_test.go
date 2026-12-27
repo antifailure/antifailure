@@ -817,6 +817,16 @@ func TestALookIsStoppedByTheRunWhenTheRunEndsFirstOrWithIt(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a log that says nothing until our time is over", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			w := Watch(&streams{in: []provider.ServiceInstance{a}, silent: map[string]bool{"a": true}}, "env", time.Now, redact.New().String)
+			w.Look(t.Context(), Repeated)
+			require.Equal(t, []Unread{{
+				Service: "a", What: "The log of the a service could not be read, so nobody knows whether it logged a crash",
+				Why: "one look at all services may take 1m0s, and that time ran out",
+			}}, w.Reading().Unread, "the run goes on, so it did not end")
+		})
+	})
 	t.Run("only the first of two logs is long", func(t *testing.T) {
 		for left, want := range map[time.Duration]report.Level{2 * time.Second: report.LevelFail, time.Hour: report.LevelWarn} {
 			synctest.Test(t, func(t *testing.T) {

@@ -624,7 +624,7 @@ The limits are part of the feature:
 title: Crashes
 description: A service that dies or logs a crash while your change is tested is a finding, even when every page still answered.
 sidebar:
-  order: 23
+  order: 24
 ---
 
 A background worker can die while every page still works. An API can log a crash

@@ -458,10 +458,13 @@ func (w *Watcher) missed(service, what, why string) {
 	w.note(Unread{Service: service, What: what, Why: why})
 }
 
-// failed is missed for an error. One that came from the end of the run says so in
-// words that quote nobody.
+// failed is missed for an error. One that came because the time was over, the run's
+// or ours, says so in words that quote nobody.
 func (w *Watcher) failed(ctx context.Context, service, what string, err error) {
-	if end := ctx.Err(); end != nil {
+	if end := ctx.Err(); w.ours && errors.Is(end, context.DeadlineExceeded) {
+		w.missed(service, what, fmt.Sprintf("one look at all services may take %s, and that time ran out", w.within))
+		return
+	} else if end != nil {
 		w.missed(service, what, "the run ended while it was asked ("+end.Error()+")")
 		return
 	}
