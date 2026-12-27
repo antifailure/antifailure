@@ -44,6 +44,30 @@ func parseVersion(eco, s string) version {
 	return parseSemver(full)
 }
 
+// highest stands for every number a version can have in a place that was left out.
+const highest = "999999999"
+
+// complete gives a version of one or two numbers its missing ones, and takes off
+// the zeros before a number. Any other text stays as it is.
+func complete(s, missing string) string {
+	numbers := strings.Split(s, ".")
+	if len(numbers) > 3 {
+		return s
+	}
+	for i, n := range numbers {
+		if !isNumber(n) {
+			return s
+		}
+		if numbers[i] = strings.TrimLeft(n, "0"); numbers[i] == "" {
+			numbers[i] = "0"
+		}
+	}
+	for len(numbers) < 3 {
+		numbers = append(numbers, missing)
+	}
+	return strings.Join(numbers, ".")
+}
+
 // parseSemver reads the versions npm and Go use.
 func parseSemver(s string) version {
 	s = strings.TrimPrefix(strings.TrimSpace(s), "v")
