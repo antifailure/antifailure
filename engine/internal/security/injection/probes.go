@@ -327,7 +327,7 @@ func slept(sleep time.Duration, payload, effect string) func(asker) (bool, strin
 			}
 			same.add(busy.Latency)
 			tooSlow := func(idle time.Duration) bool {
-				return first.min-idle < sleep*3/5 || second.min != 0 && second.min-idle < sleep*9/25
+				return first.min-idle < sleep*3/5 || second.some && second.min-idle < sleep*9/25
 			}
 			// One harmless answer in the whole proof may stall, as a page that writes
 			// to a busy disk does. It is asked again, and the proof is then a long one.
@@ -385,7 +385,7 @@ func slept(sleep time.Duration, payload, effect string) func(asker) (bool, strin
 			}
 			return got, nil
 		})
-		if errors.Is(err, errTooSlow) && busy.max > 0 {
+		if errors.Is(err, errTooSlow) && busy.some {
 			err = &unevenError{idle: idle, busy: busy, asked: sleep, cause: err}
 		}
 		return ok, effect, err
@@ -401,7 +401,7 @@ type unevenError struct {
 
 func (e *unevenError) Error() string {
 	harmless := "no harmless value was answered"
-	if e.idle.max > 0 {
+	if e.idle.some {
 		harmless = "harmless values took " + e.idle.String()
 	}
 	return fmt.Sprintf("%s, values that ask for a sleep of %s or %s took %s",
@@ -440,14 +440,18 @@ func cutOff(ask asker, wait func(time.Duration) request, sleep time.Duration, bu
 	return err
 }
 
-// span is the shortest and the longest of some times.
-type span struct{ min, max time.Duration }
+// span is the shortest and the longest of some times. A time of 0 is one of them: the
+// clock of Windows is coarse, and a quick answer often measures nothing there.
+type span struct {
+	min, max time.Duration
+	some     bool
+}
 
 func (s *span) add(d time.Duration) {
-	if s.min == 0 || d < s.min {
+	if !s.some || d < s.min {
 		s.min = d
 	}
-	s.max = max(s.max, d)
+	s.max, s.some = max(s.max, d), true
 }
 
 // returnedMore reports whether the second answer holds clearly more than the
