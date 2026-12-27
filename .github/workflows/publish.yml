@@ -71,6 +71,10 @@ permissions:
 # file still stops it. A manual run ignores this and uses its input.
 env:
   AF_CHANNEL: live
+  # Git gives up on a crawling download and checkout tries again. The reason and
+  # the numbers are at the top of ci.yml.
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+  GIT_HTTP_LOW_SPEED_TIME: '30'
 
 # Two runs for one commit must not race each other. Different commits run in
 # parallel, and promotion is serialized separately by its own group below.

@@ -82,6 +82,15 @@ concurrency:
 permissions:
   contents: read
 
+# A checkout normally takes about 6 seconds. About one in 700 got a connection
+# to GitHub that crawled at some 300 KB a second, and the job then lost 4 to 21
+# minutes of its time limit. Git now gives up on a download that stays under
+# 1 MB a second for 30 seconds, and actions/checkout tries again, three times in
+# all. A called workflow does not inherit this, so each file sets it.
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+  GIT_HTTP_LOW_SPEED_TIME: '30'
+
 jobs:
   # Where the heavy jobs of this run go. A pull request from a branch of this
   # repository runs on our own large machine, where dependencies and build
