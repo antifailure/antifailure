@@ -49,6 +49,8 @@ var ruleTexts = map[string]ruleText{
 	gate.RuleMigrationFailed: {"The migrations failed on a test copy of the database.",
 		"Run 'af insights' in a terminal to read the database's message, then fix the migration."},
 	gate.RuleMigrationNotChecked: {"A migration was not checked.", "Run 'af insights' in a terminal to see why."},
+	gate.RuleLockNotChecked: {"Nobody could check how long the migrations held their locks.",
+		"Run the check again. If it comes back, look for a migration that ends other database sessions."},
 	gate.RuleMigrationLock: {"A migration held a lock on this table.",
 		"Split the statement, or take the lock in a transaction that does nothing else."},
 	gate.RuleMigrationRewrite: {"A migration made Postgres rewrite this table, which blocks every read of it.",

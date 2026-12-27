@@ -91,6 +91,8 @@ var migrationWords = map[string]ruleWords{
 		"Fix the statement that failed. It could fail the same way in production."},
 	gate.RuleMigrationNotChecked: {"Nobody could check the migrations, because one of their statements was not run.",
 		"Move the statement that Antifailure does not run out of the migrations, or have a person look at them."},
+	gate.RuleLockNotChecked: {"Nobody could check how long the migrations held their locks.",
+		"Run the check again. If it comes back, look for a migration that ends other database sessions."},
 	gate.RuleMigrationLock: {"A migration held a lock on a table for too long.",
 		"Split the statement, or take the lock in a transaction that does nothing else."},
 	gate.RuleMigrationRewrite: {"Postgres rewrote a table, which copies every row under a lock.",
@@ -157,9 +159,10 @@ func asSentence(s string) string {
 // migrationTitles are the shapes of a title that says more than our own sentence: a
 // name that was checked as Where, one of Postgres's lock modes, and numbers.
 var migrationTitles = map[string]*regexp.Regexp{
-	gate.RuleMigrationLock: regexp.MustCompile(`^A migration held (?:ACCESS SHARE|ROW SHARE|ROW EXCLUSIVE|` +
+	gate.RuleMigrationLock: regexp.MustCompile(`^A migration held locks on ([A-Za-z0-9_.-]{1,63}) ` +
+		`for at least [0-9.ms]{2,12}, the strongest was (?:ACCESS SHARE|ROW SHARE|ROW EXCLUSIVE|` +
 		`SHARE UPDATE EXCLUSIVE|SHARE|SHARE ROW EXCLUSIVE|EXCLUSIVE|ACCESS EXCLUSIVE|` +
-		`(?:Access|Row|Share|Update|Exclusive)+Lock) on ([A-Za-z0-9_.-]{1,63}) for (?:at least )?[0-9.ms]{2,12}\.$`),
+		`(?:Access|Row|Share|Update|Exclusive)+Lock)\.$`),
 	gate.RuleMigrationRewrite: regexp.MustCompile(`^Postgres rewrote [0-9]{1,6} tables?\.$`),
 	gate.RuleQueryRegression: regexp.MustCompile(`^Against the baseline, ` +
 		`(?:[0-9]{1,6} statements? (?:is slower|are slower|runs more often|run more often|is new|are new)(?:, |\.$)){1,3}$`),

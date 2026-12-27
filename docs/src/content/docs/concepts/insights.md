@@ -67,13 +67,25 @@ It also reports each table that Postgres rewrote, which copies every row while
 nothing can read the table. This needs a superuser. Many hosted databases do not
 allow that, and the report then says so.
 
-Locks are sampled every 250 milliseconds, so each time can be off by about that much.
+Antifailure looks at the locks every 50 milliseconds and counts the time between two looks
+that saw the same transaction hold the table. The time covers every lock on the table
+together. The report names the strongest one, and that one may have been held for less.
+
+The time can be short, by about 50 milliseconds plus the time one look takes for each
+transaction. So sixty transactions of 45 milliseconds each can add up to 0. If there was no
+look for more than 250 milliseconds, the report says for how long. If that is also as long as
+your `fail_ms`, or if the connection that looks was lost, the locks count as not checked. The
+report then does not say ready to merge, and `policy.unevaluated` decides whether the check
+fails. With `unevaluated: ignore` the report only keeps the note. A lock shorter than 250
+milliseconds can go unseen without a word, so do not rely on a lower `fail_ms`.
+
 When the rehearsal applies the SQL files itself, it reads the locks once more before each
-`COMMIT`. A table that is seen locked only then is listed as "too short to time":
+`COMMIT`, and the wait for that is not counted. A table that no two looks saw the same
+transaction hold is listed as "not seen long enough to time":
 
 ```
 Locks held while the migrations ran:
-  orders   AccessExclusiveLock for at least 1.2s, with another session waiting on it
+  orders   for at least 1.2s, the strongest was AccessExclusiveLock, with another session waiting on it
 ```
 
 A migrate command of your own commits when it wants, so a lock it holds only briefly can be

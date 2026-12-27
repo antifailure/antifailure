@@ -3,6 +3,7 @@ package insights
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -35,3 +36,36 @@ func IsActiveTransaction(err error) bool {
 // CollectTo is Collect with the number of statements kept in all chosen by the
 // test, so the cut can be reached without recording a thousand statements.
 var CollectTo = collect
+
+// Looks is the lock sampler with the test choosing when it looks.
+type Looks struct{ s *sampler }
+
+// NewLooks is a sampler that nothing drives yet. It leaves out the sessions named.
+func NewLooks(conn *pgx.Conn, exclude ...int32) Looks {
+	return Looks{&sampler{conn: conn, exclude: exclude, holds: map[string]*LockHold{}}}
+}
+
+// Look is one periodic look.
+func (l Looks) Look(ctx context.Context) bool { return l.s.sample(ctx, true) }
+
+// Held is the report so far.
+func (l Looks) Held() []LockHold { return l.s.result() }
+
+// WatchOnce is the sampler as a rehearsal runs it, with no second periodic look.
+// It returns when the first one is done.
+func WatchOnce(ctx context.Context, conn *pgx.Conn) Looks {
+	s := watchLocks(ctx, conn, nil, time.Hour)
+	for looks := 0; looks == 0 && ctx.Err() == nil; looks, _, _ = s.observed() {
+		time.Sleep(time.Millisecond)
+	}
+	return Looks{s}
+}
+
+// BeforeCommit is what an applier calls.
+func (l Looks) BeforeCommit(ctx context.Context) { l.s.beforeCommit(ctx) }
+
+// Unread is the longest time without a look.
+func (l Looks) Unread() time.Duration { return l.s.apart() }
+
+// Finish ends it and returns the report.
+func (l Looks) Finish() []LockHold { return l.s.finish() }

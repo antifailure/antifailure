@@ -73,6 +73,13 @@ type Rehearsal struct {
 	// LocksNotObserved says that Locks is empty because nothing saw the
 	// migrations' locks, not because they took none. Missing says why.
 	LocksNotObserved bool `json:"locks_not_observed,omitempty"`
+	// LocksUnreadMS is the longest time in which nobody looked at the locks while
+	// migrations ran. A lock that long can have gone unseen. LocksCutOff says that
+	// the looks ended before the migrations did.
+	LocksUnreadMS float64 `json:"locks_unread_ms,omitempty"`
+	LocksCutOff   bool    `json:"locks_cut_off,omitempty"`
+	// LocksUnreadWhy is the error of the first look that failed.
+	LocksUnreadWhy string `json:"locks_unread_why,omitempty"`
 	// Lint is what the statements would do to a table this size.
 	Lint []LintFinding `json:"lint,omitempty"`
 	// BranchRows is what the branch held in each table before the migrations
@@ -280,6 +287,16 @@ func Rehearse(
 	// An empty list of locks reads as migrations that locked nothing. Where a
 	// lock could have been missed, that has to be said.
 	looks, refused, sampleErr := locks.observed()
+	ran := len(r.Pending) > 0
+	if !runsTransactions {
+		// A project's own command has no pending files to count. Its history
+		// says whether it applied anything, and where there is none to read,
+		// what the server recorded does.
+		ran = ran || (readable && !same)
+		if !readable {
+			ran = ran || len(r.Statements) > 0 || r.Unseen
+		}
+	}
 	switch {
 	case runsTransactions && refused > 0:
 		r.LocksNotObserved = len(r.Locks) == 0
@@ -295,16 +312,24 @@ func Rehearse(
 			r.Missing = append(r.Missing, notObserved(r.TotalMS, looks, sampleErr))
 		}
 	default:
-		// A project's own command has no pending files to count. Its history
-		// says whether it applied anything, and where there is none to read,
-		// what the server recorded does.
-		ran := len(r.Pending) > 0 || (readable && !same)
-		if !readable {
-			ran = ran || len(r.Statements) > 0 || r.Unseen
-		}
 		if ran {
 			r.LocksNotObserved = true
 			r.Missing = append(r.Missing, notObserved(r.TotalMS, looks, sampleErr))
+		}
+	}
+
+	// Looks that came late, were refused or stopped leave more of a lock unseen.
+	if ran || len(r.Locks) > 0 {
+		apart := locks.apart()
+		r.LocksUnreadMS = float64(apart) / float64(time.Millisecond)
+		r.LocksCutOff = locks.cutOff
+		if sampleErr != nil {
+			r.LocksUnreadWhy = short(sampleErr)
+		}
+		if apart > WideGap {
+			r.Missing = append(r.Missing, fmt.Sprintf(LocksUnread+"%s at a "+
+				"time, so a lock may have been held that much longer than the report says, or not seen",
+				duration(r.LocksUnreadMS)))
 		}
 	}
 
@@ -319,6 +344,10 @@ func Rehearse(
 	}
 	return r, nil
 }
+
+// LocksUnread opens the note about a time without a look. The gate knows the
+// project's limit, and says it as a finding when a lock over it fits in that time.
+const LocksUnread = "pg_locks was not read for up to "
 
 // anyRunsAlone reports whether one of the statements ran outside a transaction.
 func anyRunsAlone(stmts []Statement, major int) bool {
@@ -367,9 +396,9 @@ func annotateLockTimeout(findings []LintFinding, locks []LockHold) {
 				continue
 			}
 			findings[i].Detail += fmt.Sprintf(
-				" This migration test held %s on %s for at least %s, which is how long production's "+
-					"queries would have been queued behind it.",
-				l.Mode, l.Table, duration(l.HeldMS))
+				" This migration test held locks on %s for at least %s, the strongest was %s. In "+
+					"production, a query that one of them blocks waits until it is released.",
+				l.Table, duration(l.HeldMS), l.Mode)
 			if l.Blocking {
 				findings[i].Detail +=
 					" Another session was seen waiting on it even here, on a branch nothing " +

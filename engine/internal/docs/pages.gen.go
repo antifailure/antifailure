@@ -1781,13 +1781,25 @@ It also reports each table that Postgres rewrote, which copies every row while
 nothing can read the table. This needs a superuser. Many hosted databases do not
 allow that, and the report then says so.
 
-Locks are sampled every 250 milliseconds, so each time can be off by about that much.
+Antifailure looks at the locks every 50 milliseconds and counts the time between two looks
+that saw the same transaction hold the table. The time covers every lock on the table
+together. The report names the strongest one, and that one may have been held for less.
+
+The time can be short, by about 50 milliseconds plus the time one look takes for each
+transaction. So sixty transactions of 45 milliseconds each can add up to 0. If there was no
+look for more than 250 milliseconds, the report says for how long. If that is also as long as
+your ` + "`" + `fail_ms` + "`" + `, or if the connection that looks was lost, the locks count as not checked. The
+report then does not say ready to merge, and ` + "`" + `policy.unevaluated` + "`" + ` decides whether the check
+fails. With ` + "`" + `unevaluated: ignore` + "`" + ` the report only keeps the note. A lock shorter than 250
+milliseconds can go unseen without a word, so do not rely on a lower ` + "`" + `fail_ms` + "`" + `.
+
 When the rehearsal applies the SQL files itself, it reads the locks once more before each
-` + "`" + `COMMIT` + "`" + `. A table that is seen locked only then is listed as "too short to time":
+` + "`" + `COMMIT` + "`" + `, and the wait for that is not counted. A table that no two looks saw the same
+transaction hold is listed as "not seen long enough to time":
 
 ` + "`" + "`" + "`" + `
 Locks held while the migrations ran:
-  orders   AccessExclusiveLock for at least 1.2s, with another session waiting on it
+  orders   for at least 1.2s, the strongest was AccessExclusiveLock, with another session waiting on it
 ` + "`" + "`" + "`" + `
 
 A migrate command of your own commits when it wants, so a lock it holds only briefly can be
@@ -4492,7 +4504,7 @@ the verdict.
 
 | Key | The finding |
 | --- | --- |
-| ` + "`" + `migration_lock` + "`" + ` | How long a migration held a lock on one table. Both figures are milliseconds, compared against a sampled lower bound, so a run that breaches one really did hold the lock at least that long. ` + "`" + `fail_ms` + "`" + ` must not be below ` + "`" + `warn_ms` + "`" + `. |
+| ` + "`" + `migration_lock` + "`" + ` | How long a migration held locks on one table. Both figures are milliseconds, compared against a sampled lower bound, so a run that breaches one really did hold locks on the table at least that long. The time covers every lock on it together, and the finding names the strongest, which may have been held for less. The time can be short, for each transaction by about 50 milliseconds plus the time one look at the locks takes. So a lock just over a limit can read as just under it, and many short ones can add up to 0. A lock that no two looks saw has no time and does not reach a limit above 0. ` + "`" + `fail_ms` + "`" + ` must not be below ` + "`" + `warn_ms` + "`" + `. |
 | ` + "`" + `migration_failed` + "`" + ` | The migrations did not apply or the [record comparison](/docs/concepts/insights) found fewer records or fewer filled values in a column. |
 | ` + "`" + `migration_rewrite` + "`" + ` | Postgres reported rewriting a table, which copies every row under a lock nothing can read through. |
 | ` + "`" + `migration_lint` + "`" + ` | Any of the seventeen migration lint rules. The finding names the rule it broke. |
@@ -8509,7 +8521,7 @@ get one answer:
   ok    place an order               passed in 11.7s
 
 Problems
-  fail A migration held AccessExclusiveLock on orders for at least 2.0s.
+  fail A migration held locks on orders for at least 2.0s, the strongest was AccessExclusiveLock.
 
   Not ready to merge
   1 problem to fix.
@@ -30065,7 +30077,7 @@ What each class of finding does to the pull request check. A finding at 'fail' f
 | ` + "`" + `masking` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | The environment's own branch read back with something in it that still parses as real data. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `migration_failed` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A migration that did not apply to a branch with production's shape in it. A migration that fails here is one that would have failed in production. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `migration_lint` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | Any of the seventeen migration lint rules. They share one setting because the rules are already scoped by table size. Defaults to ` + "`" + `warn` + "`" + `. |
-| ` + "`" + `migration_lock` + "`" + ` | object | no | How long a migration may hold a lock on a table. Both figures are compared against a sampled lower bound, so a breach really did hold the lock at least that long. |
+| ` + "`" + `migration_lock` + "`" + ` | object | no | How long a migration may hold locks on a table. Both figures are compared against a sampled lower bound, so a run that breaches one really did hold locks on the table at least that long. The time covers every lock on it together, and the finding names the strongest, which may have been held for less. The time can be short, for each transaction by about 50 milliseconds plus the time one look at the locks takes. So a lock just over a limit can read as just under it, and many short ones can add up to 0. A lock that no two looks saw has no time and does not reach a limit above 0. |
 | ` + "`" + `migration_rewrite` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A statement Postgres reported as rewriting a table, which copies every row under a lock nothing can read through. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `must_happen` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | An invariant with must_happen never returned a new row, so the run never did what it says. It defaults to warn, because this is about how far the run got and not about the change. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `plan_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A query plan that got worse in one of three plan regressions: a table is now read end to end, an index is no longer used, or the planner's estimate grew. Defaults to ` + "`" + `warn` + "`" + `. |
