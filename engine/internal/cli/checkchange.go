@@ -307,9 +307,10 @@ func runChangeCheck(ctx context.Context, e *Env, o checkTarget, m *schema.Manife
 	}
 	out := runPhases(ctx, e, root, o, o, m, opts)
 	// From here on they are printed, or handed to an agent.
-	out.UpErr = cleanError(out.UpErr, out.clean)
-	out.TestErr = cleanError(out.TestErr, out.clean)
-	out.ChecksErr = cleanError(out.ChecksErr, out.clean)
+	reason := reasonCleaner(e)
+	out.UpErr = cleanError(out.UpErr, reason)
+	out.TestErr = cleanError(out.TestErr, reason)
+	out.ChecksErr = cleanError(out.ChecksErr, reason)
 	keepResult(e, root, code, opts, out)
 	return out
 }
@@ -592,8 +593,8 @@ func runPhases(
 		out.Checks, out.ChecksErr = o.RunChecks(ctx, plan.Checks)
 		if out.ChecksErr != nil {
 			run.Unfinished = append(run.Unfinished, report.Unfinished{
-				Check: "The checks did not run", Reason: clean(out.ChecksErr.Error())})
-			e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), clean(out.ChecksErr.Error()))
+				Check: "The checks did not run", Reason: redact.Log(clean(out.ChecksErr.Error()))})
+			e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), reasonCleaner(e)(out.ChecksErr.Error()))
 			return
 		}
 		if len(out.Checks) == 0 {
@@ -632,7 +633,7 @@ func runPhases(
 	if !opts.throwaway {
 		status, err := o.Status(ctx)
 		if err != nil {
-			run.Stopped = clean(err.Error())
+			run.Stopped = redact.Log(clean(err.Error()))
 			out.UpErr = err
 			finish()
 			return out
@@ -689,7 +690,7 @@ func runPhases(
 			// scrubbed, because it is posted where anybody who can read the pull request
 			// can read it.
 			run.Workflows = nil
-			run.Stopped = clean(upErr.Error())
+			run.Stopped = redact.Log(clean(upErr.Error()))
 			out.UpErr = upErr
 			if note := o.MaskedByDefaultNote(ctx); note != "" {
 				run.Notes = append(run.Notes, note)
@@ -832,7 +833,7 @@ func runPhases(
 		})
 	}
 	if out.TestErr != nil && !opts.quietRows {
-		e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), clean(out.TestErr.Error()))
+		e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), reasonCleaner(e)(out.TestErr.Error()))
 	}
 	for _, svc := range out.services {
 		if svc.State == provider.NotStarted {

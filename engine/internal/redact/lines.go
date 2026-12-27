@@ -20,7 +20,7 @@ var (
 	keyBody = regexp.MustCompile(`(?:^|\s)([A-Za-z0-9+/]{60,80}={0,2})$`)
 	allHex  = regexp.MustCompile(`^[0-9a-fA-F]+$`)
 
-	terminalCode = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
+	terminalCode = regexp.MustCompile(`(?:\x1b\[|\x{9b})[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]+[0-~]`)
 )
 
 // PrivateKeys replaces every private key in s with KeyMarker, a cut off one too.

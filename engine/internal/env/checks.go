@@ -247,9 +247,12 @@ func (s serviceExecer) Exec(
 	if err != nil {
 		return check.ExecResult{}, err
 	}
-	return check.ExecResult{
-		ExitCode: oc.ExitCode, Output: out.String(), ImageDigest: oc.ImageID, TimedOut: oc.TimedOut,
-	}, nil
+	return s.o.execResult(oc, out.String()), nil
+}
+
+// execResult is what a check in a container gave. It can read the copy of the data.
+func (o *Orchestrator) execResult(oc local.ExecOutcome, output string) check.ExecResult {
+	return check.ExecResult{ExitCode: oc.ExitCode, Output: o.shareLog(output), ImageDigest: oc.ImageID, TimedOut: oc.TimedOut}
 }
 
 // ImageDigest is the image the service's container was created from. The check

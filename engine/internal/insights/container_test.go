@@ -15,6 +15,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	"github.com/antifailure/antifailure/engine/internal/insights"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 )
 
@@ -246,6 +247,27 @@ func TestContainerApplier_ReportsTheToolsOwnOutputWhenItFails(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "nothing_here",
 		"the tool's own message is the finding, not the exit code")
+}
+
+// The rehearsal runs on production's rows, so the tool can print one. A password can
+// look like the start of a value, so it goes first.
+func TestContainerApplier_AFailedMigrationDoesNotQuoteARow(t *testing.T) {
+	b := requireBranchContainer(t, "applierquote")
+	waitForBranch(t, b)
+	const password = "pa$$w!rd Key (ok)=77"
+	secret := redact.New()
+	require.True(t, secret.Register(password))
+	applier := &insights.ContainerApplier{
+		Image: "postgres:17-alpine", EnvID: "lane6applierquote", Database: b, DatabaseRef: b.id, Share: func(s string) string { return redact.Log(secret.Blob(s)) },
+		Env: map[string]secrets.Value{"SAID": secrets.New("with " + password)},
+		Command: `echo "$SAID"; psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE TEMP TABLE u (email text CONSTRAINT one_each UNIQUE)" ` +
+			`-c "INSERT INTO u VALUES ('zed) (it'), ('zed) (it')"`,
+	}
+	_, err := applier.Apply(context.Background(), b.url, nil)
+	require.ErrorContains(t, err, `"one_each"`)
+	require.ErrorContains(t, err, redact.LeftOut)
+	require.NotContains(t, err.Error(), "zed")
+	require.NotContains(t, err.Error(), "w!rd")
 }
 
 func TestContainerApplier_HasNoRouteOffTheMachine(t *testing.T) {

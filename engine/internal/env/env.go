@@ -224,6 +224,8 @@ type Orchestrator struct {
 	// nothing can recognise it in what a service wrote.
 	unreadSecrets []string
 	learning      sync.Mutex
+	// shown holds what shareLog printed.
+	shown sync.Map
 
 	opts     Options
 	envID    string
@@ -2105,7 +2107,7 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool) (result *Result, r
 			// The error code travels with the event so that the control plane
 			// and the pull request comment can say why without parsing a
 			// sentence written for a terminal.
-			o.eventErr(s, events.EnvFailed, rerr.Error(),
+			o.eventErr(s, events.EnvFailed, redact.Log(o.hide(rerr.Error())),
 				append(o.identity(),
 					startedField(started), events.F("code", string(codeOf(rerr))))...)
 			return
@@ -2483,13 +2485,13 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool) (result *Result, r
 	var env provider.Env
 	err = rec.Run("start", func() error {
 		var serr error
-		env, serr = s.runtime.Up(ctx, spec)
+		env, serr = o.shareStart(s.runtime.Up(ctx, spec))
 		return serr
 	})
 	missed := map[string]string{}
 	for i, svc := range env.Services {
 		if svc.State == provider.NotStarted {
-			reason, _, _ := strings.Cut(strings.TrimSpace(o.hide(svc.Detail)), "\n")
+			reason, _, _ := strings.Cut(strings.TrimSpace(svc.Detail), "\n")
 			missed[svc.Name] = strings.Join(strings.Fields(reason), " ")
 			env.Services[i].Detail = missed[svc.Name]
 		}
@@ -4523,7 +4525,13 @@ func (o *Orchestrator) runSeed(
 	cmd.Dir = o.opts.Root
 	cmd.Env = append(os.Environ(), "DATABASE_URL="+candidate.Reveal())
 	out, err := seedOutput(ctx, cmd)
-	for _, line := range strings.Split(strings.TrimRight(string(out), "\n"), "\n") {
+	// Cut before a line is taken, because a value can hold a line break.
+	said := o.hide(redact.PlainText(string(out)))
+	shared := redact.Log(said)
+	if InCI(o.getenv) {
+		said = shared
+	}
+	for _, line := range strings.Split(strings.TrimRight(said, "\n"), "\n") {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
@@ -4533,7 +4541,7 @@ func (o *Orchestrator) runSeed(
 	}
 	if err != nil {
 		return aferrors.Coded(aferrors.AFDB013,
-			"command", seed, "detail", o.opts.Redactor.String(strings.TrimSpace(lastLine(string(out)))))
+			"command", seed, "detail", o.opts.Redactor.String(strings.TrimSpace(lastLine(shared))))
 	}
 	return nil
 }

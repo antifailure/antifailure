@@ -1,6 +1,7 @@
 package env
 
 import (
+	"cmp"
 	"context"
 	"sort"
 	"testing"
@@ -47,6 +48,8 @@ type ownOrderRuntime struct {
 	*fakeRT
 	started []string
 	missed  []provider.RunningService
+	// fails is what the start answers beside the services.
+	fails error
 	// gone is a service that is no longer there, and unpublished one without an address.
 	gone, unpublished string
 }
@@ -72,7 +75,7 @@ func (r *ownOrderRuntime) list(names []string) []provider.RunningService {
 func (r *ownOrderRuntime) Up(ctx context.Context, spec provider.EnvSpec) (provider.Env, error) {
 	env, err := r.fakeRT.Up(ctx, spec)
 	env.Services = append(r.list(r.started), r.missed...)
-	return env, err
+	return env, cmp.Or(r.fails, err)
 }
 
 func (r *ownOrderRuntime) Status(_ context.Context, envID string) (provider.Env, error) {
