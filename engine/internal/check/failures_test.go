@@ -198,6 +198,10 @@ func TestCheck_ASuiteThatRanSomethingStillPasses(t *testing.T) {
 	} {
 		require.False(t, ranNoTests(out), "%q", out)
 	}
+	require.False(t, ranNoTests("========= 1 passed, 3 skipped in 0.02s =========\n"))
+	require.False(t, ranNoTests("compiled 3 files in 0.2s\n"), "a build is not a test run")
+	require.True(t, ranNoTests("============ 3 skipped in 0.01s ============\n"), "pytest with every test skipped")
+	require.True(t, ranNoTests("2 skipped, 1 warning in 0.01s\n"), "pytest -q")
 	require.True(t, ranNoTests("ℹ tests 5\nℹ skipped 5\n"), "every test skipped is nothing run")
 }
 

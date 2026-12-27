@@ -232,6 +232,8 @@ var (
 	cargoCount  = regexp.MustCompile(`(?m)^test result: ok\. (\d+) passed`)
 	goPackage   = regexp.MustCompile(`(?m)^(?:ok  |\?   )\t\S+\t.*$`)
 	goNoTests   = regexp.MustCompile(`\[no test(?:s to run| files)\]`)
+	pytestCount = regexp.MustCompile(`(?m)^(?:=+ )?((?:\d+ [a-z]+, )*\d+ [a-z]+) in [\d.]+s\b`)
+	pytestRan   = regexp.MustCompile(`\d+ (?:passed|failed|xfailed|xpassed|errors?)\b`)
 	emptyPhrase = regexp.MustCompile(`(?m)^No test(?:s| files) found, exiting with code 0$`)
 )
 
@@ -262,6 +264,12 @@ func ranNoTests(output string) bool {
 	for _, line := range goPackage.FindAllString(text, -1) {
 		summaries++
 		if !goNoTests.MatchString(line) {
+			ran++
+		}
+	}
+	for _, m := range pytestCount.FindAllStringSubmatch(text, -1) {
+		summaries++
+		if pytestRan.MatchString(m[1]) {
 			ran++
 		}
 	}
