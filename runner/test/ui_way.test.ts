@@ -44,6 +44,24 @@ test('a welcome box that shows once is not needed again to reach what is behind 
   });
 });
 
+// Every check has the same account. The first one turned the thing on, and eleven others
+// said they could not get to a page that was standing in front of them.
+test('a button whose effect lasts is not needed again to stand where it led', { timeout: 120_000 }, async () => {
+  let on = false; let broken = false;
+  await serve((q, r) => {
+    if (q.url === '/api/on') { on = true; r.end('{}'); return; }
+    html(page('Alerts', `<p>Checks on a timer.</p><form onsubmit="event.preventDefault();fetch('/api/on',{method:'POST'}).then(()=>location.reload())">${broken ? '<p>Not now.</p>' : on ? '<button>Save</button> <button type="button">Turn off</button>' : '<button>Turn on</button>'}</form>`))(q, r);
+  }, async (url) => {
+    const m = await map(url); assert.equal(on, true, 'the control: it was turned on, and stays on');
+    const there = m.states.find((s) => s.path.some((a) => a.name === 'Turn on')); assert.ok(there, 'the control: the map pressed it');
+    // A copy is a way nobody has gone yet, so the button that is gone is waited for.
+    const took = async (s: FlowState) => { const began = Date.now(); await stand(s, async (pw) => { assert.match(await says(pw), /Turn off/); }); return Date.now() - began; };
+    const fresh = structuredClone(there); const [first, next] = [await took(fresh), await took(fresh)];
+    assert.ok(first > 3_000 && next < first - 1_500, `only the first one waits: ${first} ms, then ${next} ms`);
+    broken = true; await assert.rejects(stand(there, async () => undefined), /"Turn on" is not on the page/);
+  });
+});
+
 test('a first page that is skipped once and leads elsewhere is not needed again either', { timeout: 120_000 }, async () => {
   let skipped = false;
   await serve((q, r) => {

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
 import type { AddressInfo } from 'node:net'
-import { inspectUI } from '../src/ui/inspect.ts'
+import { checksCut, checksEnd, inspectUI } from '../src/ui/inspect.ts'
 
 const PROFILE = '<h1>Home</h1><p><button id="e" onclick="document.getElementById(\'d\').hidden=false">Edit profile</button></p><div id="d" hidden><h2>Your profile</h2><p><label>Name <input name="n"></label></p><p><button onclick="document.getElementById(\'d\').hidden=true">Close profile</button></p></div>'
 
@@ -53,4 +53,15 @@ test('a page with a defect that was seen once is not inspected', { timeout: 300_
     return
   }
   assert.fail('no run saw the button do nothing the first time and work the second')
+})
+
+// Of sixteen minutes, a third was kept for the crowd and the walks, which fill whatever
+// they get, while 70 of 261 checks of a real application were never begun.
+test('the crowd and the walks get their time, and never much of it from the checks', () => {
+  assert.equal(checksEnd(0, 669_000), 579_000)
+  assert.equal(checksEnd(0, 60_000), 42_000)
+  assert.equal(checksEnd(5_000, 65_000), 47_000)
+  assert.equal(checksCut(579_000, 669_000), 624_000, 'one begun last has time to end')
+  assert.equal(checksCut(42_000, 60_000), 57_000, 'a short time is not run past')
+  assert.equal(checksCut(639_000, 669_000), 654_000, 'the report is still written')
 })

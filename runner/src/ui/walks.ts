@@ -15,7 +15,7 @@
 
 import { Seeded } from '../random.ts';
 import { controls } from './control.ts';
-import { newLines, saysFailure } from './words.ts';
+import { newLines, saysFailure, withoutOthers } from './words.ts';
 import { goTo, look, PATIENT, place, take, template, type Action, type FlowMap, type FlowState, type Transition } from './map.ts';
 import { inBatches, type Watched } from './sweep.ts';
 import type { Reading, UIObservation } from './types.ts';
@@ -198,13 +198,13 @@ export async function takeWalks(o: WalkRun): Promise<WalkReport> {
       const want = places.get(last.to!);
       // On the same page only what is new speaks of this step. A list of runs, one of
       // which failed last week, says "failed" whatever is pressed on it.
-      const says = saysFailure(p.pw.url() === before ? newLines(stood, text) : text);
+      const says = saysFailure(withoutOthers(p.pw.url() === before ? newLines(stood, text) : text));
       // A page that has already crashed on the way here has nothing left to press.
       // The crash is the finding, and the shorter walk that ended on it made it.
       // A control that is gone, or that the page has switched off, is the page
       // answering what was done before. Only one that is there and cannot be used
       // is broken.
-      const answered = failed !== undefined && !(await controls(p.pw).catch(() => [])).some((c) => c.name === last.action.name) && !saysFailure(text) && text.trim() !== '';
+      const answered = failed !== undefined && !(await controls(p.pw).catch(() => [])).some((c) => c.name === last.action.name) && !says && text.trim() !== '';
       // The map can have looked before a slow page had changed, and then it says that a
       // link leads nowhere. A link that arrives at its own address has worked. One that
       // the map saw pass on to another page and that stays on its own has not.
