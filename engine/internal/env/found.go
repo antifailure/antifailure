@@ -46,7 +46,7 @@ func (o *Orchestrator) Find(ctx context.Context, onlyDatabase bool) (Found, erro
 			return Found{There: there != ""}, err
 		}
 	}
-	for until := time.Now().Add(startWait); ; {
+	for until := o.opts.Clock.Now().Add(startWait); ; {
 		status, err := o.Status(ctx)
 		if err != nil {
 			return Found{}, err
@@ -71,18 +71,18 @@ func (o *Orchestrator) Find(ctx context.Context, onlyDatabase bool) (Found, erro
 		if why == "" {
 			return Found{There: true}, nil
 		}
-		if !time.Now().Before(until) {
+		if !o.opts.Clock.Now().Before(until) {
 			return Found{There: true, Stopped: why}, nil
 		}
 		select {
 		case <-ctx.Done():
-		case <-time.After(startWait / 60):
+		case <-o.opts.Clock.After(startWait / 60):
 		}
 	}
 }
 
 // startWait is how long a run waits for a service that somebody else is starting.
-var startWait = 30 * time.Second
+const startWait = 30 * time.Second
 
 // notYet says what is missing of the service that a run opens, or nothing.
 //

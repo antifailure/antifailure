@@ -89,10 +89,17 @@ func TestFind(t *testing.T) {
 	}
 }
 
-func shortWait(t *testing.T) {
-	was := startWait
-	startWait = 300 * time.Millisecond
-	t.Cleanup(func() { startWait = was })
+// threeLooks is a clock on which only a wait takes time, and each one half of
+// startWait. So the third look is the last, however slow the machine is.
+type threeLooks struct{ *clock.Fake }
+
+func (c threeLooks) After(time.Duration) <-chan time.Time {
+	c.Advance(startWait / 2)
+	return c.Fake.After(0)
+}
+
+func (c *liveCopy) endsAfterThreeLooks() {
+	c.o.opts.Clock = threeLooks{clock.NewFake(time.Now())}
 }
 
 // Docker calls a container running before the program in it listens.
@@ -129,11 +136,11 @@ func TestFind_AsksTheServiceThatARunOpens(t *testing.T) {
 		"the environment opens no address": {"", false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if tc.want {
-				shortWait(t)
-			}
 			c := newLiveCopy(t, fourManifest)
 			c.up()
+			if tc.want {
+				c.endsAfterThreeLooks()
+			}
 			c.rt.url = tc.url
 			got, err := c.o.Find(context.Background(), false)
 			require.NoError(t, err)
@@ -185,20 +192,20 @@ func TestFind_AsksTheHealthPath(t *testing.T) {
 		"/":        {There: true, Stopped: "web does not answer"},
 	} {
 		t.Run(path, func(t *testing.T) {
-			if want.Stopped != "" {
-				shortWait(t)
-			}
 			c := newLiveCopy(t, strings.Replace(fourManifest, "port: 3000", "port: 3000, health_path: "+path, 1))
 			c.up()
 			c.rt.url = s.URL
+			looks := 1
+			if want.Stopped != "" {
+				c.endsAfterThreeLooks()
+				looks = 3
+			}
 			asked := 0
 			c.rt.onStatus = func() { asked++ }
 			got, err := c.o.Find(context.Background(), false)
 			require.NoError(t, err)
 			require.Equal(t, want, got)
-			if want.Stopped == "" {
-				require.Equal(t, 1, asked, "it is ready at once")
-			}
+			require.Equal(t, looks, asked, "it waits only for what is not ready")
 		})
 	}
 }
@@ -235,11 +242,9 @@ func TestFind_WaitsForAServiceThatIsNotThereYet(t *testing.T) {
 			if tc.manifest == "" {
 				tc.manifest = fourManifest
 			}
-			if !tc.comes && !tc.ends && !tc.once {
-				shortWait(t)
-			}
 			c := newLiveCopy(t, tc.manifest)
 			c.up()
+			c.endsAfterThreeLooks()
 			c.rt.url = answers.URL
 			web := c.rt.runs["web"]
 			for _, n := range tc.gone {
@@ -263,7 +268,7 @@ func TestFind_WaitsForAServiceThatIsNotThereYet(t *testing.T) {
 			if tc.once {
 				require.Equal(t, 1, asked, "it does not wait")
 			} else {
-				require.GreaterOrEqual(t, asked, 3, "it looks again")
+				require.Equal(t, 3, asked, "it looks again")
 			}
 		})
 	}
