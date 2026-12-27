@@ -2,10 +2,13 @@ package insights
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type recordSnapshot struct {
@@ -13,7 +16,10 @@ type recordSnapshot struct {
 	busy   bool
 }
 type recordTable struct {
-	partition                bool
+	partition bool
+	// always is a gap that every run of this project has, and slow a count that needed
+	// more time than there was, which is one if it happens before and after.
+	always, slow, counted    bool
 	oid                      uint32
 	schema, name, label, gap string
 	columns                  []*recordColumn
@@ -36,8 +42,33 @@ WHERE c.relkind IN ('r','p') AND left(n.nspname,3)<>'pg_' AND n.nspname<>'inform
  AND NOT (c.oid=ANY(coalesce($1::oid[],'{}')))
 ORDER BY n.nspname,c.relname,a.attnum`
 
-func snapshotRecords(ctx context.Context, conn *pgx.Conn, helpers []uint32) *recordSnapshot {
-	deadline := time.Now().Add(5 * time.Second)
+// recordShare is how long one table may take while others wait for their turn.
+const recordShare = time.Second
+
+// recordTime is how long the counts before the migrations may take together. The ones
+// after them get three times as long, so a table that was counted once is counted again.
+const recordTime = 5 * time.Second
+
+// recordPatience is how long to wait for a transaction or a lock of somebody else.
+const recordPatience = 2 * time.Second
+
+// settledRecords is snapshotRecords, tried again while another session is in the way.
+func settledRecords(ctx context.Context, conn *pgx.Conn, helpers []uint32, within time.Duration) *recordSnapshot {
+	for until := time.Now().Add(recordPatience); ; {
+		s := snapshotRecords(ctx, conn, helpers, recordShare, within)
+		if s != nil && !s.busy || time.Now().After(until) {
+			return s
+		}
+		select {
+		case <-ctx.Done():
+			return s
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+func snapshotRecords(ctx context.Context, conn *pgx.Conn, helpers []uint32, share, within time.Duration) *recordSnapshot {
+	deadline := time.Now().Add(within)
 	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil
@@ -71,7 +102,7 @@ func snapshotRecords(ctx context.Context, conn *pgx.Conn, helpers []uint32) *rec
 			current = &t
 			s.tables = append(s.tables, current)
 			if restricted {
-				current.gap = "row security can hide records"
+				current.gap, current.always = "row security can hide records", true
 			}
 		}
 		if c.number > 0 {
@@ -81,26 +112,52 @@ func snapshotRecords(ctx context.Context, conn *pgx.Conn, helpers []uint32) *rec
 	if rows.Err() != nil {
 		return nil
 	}
-	for _, t := range s.tables {
-		if t.partition || t.gap != "" {
-			continue
-		}
-		if time.Now().After(deadline) {
-			t.gap = "the time limit ran out"
-			continue
-		}
-		sub, err := tx.Begin(ctx)
-		if err != nil {
-			return nil
-		}
-		if err = t.measure(ctx, sub); err != nil {
-			t.gap = "the full count timed out or the table could not be read"
-		}
-		if sub.Rollback(ctx) != nil {
-			return nil
+	// A share for each table, so that a large one leaves time for the others. What is
+	// left then goes to those that needed longer.
+	for _, limit := range []time.Duration{share, within} {
+		for _, t := range s.tables {
+			if t.partition || t.always || t.counted {
+				continue
+			}
+			limit := min(limit, time.Until(deadline))
+			if limit < time.Millisecond {
+				t.gap, t.slow = "the time limit ran out", true
+				continue
+			}
+			sub, err := tx.Begin(ctx)
+			if err != nil {
+				return nil
+			}
+			t.try(ctx, sub, limit)
+			if sub.Rollback(ctx) != nil {
+				return nil
+			}
 		}
 	}
 	return s
+}
+
+// try counts the table, or says why it could not.
+func (t *recordTable) try(ctx context.Context, tx pgx.Tx, limit time.Duration) {
+	_, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL statement_timeout=%d", limit.Milliseconds()))
+	if err == nil {
+		err = t.measure(ctx, tx)
+	}
+	if t.counted = err == nil; t.counted {
+		t.gap, t.slow = "", false
+		return
+	}
+	var pg *pgconn.PgError
+	code := ""
+	if errors.As(err, &pg) {
+		code = pg.Code
+	}
+	t.gap = "the full count timed out or the table could not be read"
+	t.slow = code == "57014"   // query_canceled, by the time limit
+	t.always = code == "42501" // insufficient_privilege
+	if t.always {
+		t.gap = "this login may not read it"
+	}
 }
 
 // One scan per table. Never cast customer data to another value type.

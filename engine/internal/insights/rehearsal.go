@@ -54,11 +54,14 @@ type StatementTiming struct {
 
 // Rehearsal is what happened when the migrations ran against the branch.
 type Rehearsal struct {
-	RecordNotes []string       `json:"record_notes,omitempty"`
-	External    bool           `json:"external,omitempty"`
-	Records     []RecordChange `json:"records,omitempty"`
-	digests     map[string]string
-	completed   int // Files committed, including ones without statements.
+	RecordNotes []string `json:"record_notes,omitempty"`
+	// RecordsUnread is the part of RecordNotes that a healthy run does not have: records
+	// that should have been counted and were not.
+	RecordsUnread []string       `json:"records_unread,omitempty"`
+	External      bool           `json:"external,omitempty"`
+	Records       []RecordChange `json:"records,omitempty"`
+	digests       map[string]string
+	completed     int // Files committed, including ones without statements.
 	// Tool is the migration tool that was recognised.
 	Tool Tool `json:"tool,omitempty"`
 	// Applier says how the migrations were run.
@@ -239,7 +242,7 @@ func Rehearse(
 				return r, err
 			}
 		}
-		original = snapshotRecords(ctx, conn, helpers)
+		original = settledRecords(ctx, conn, helpers, recordTime)
 	}
 
 	before := Recorded(ctx, conn, set.Tool)
@@ -349,7 +352,7 @@ func Rehearse(
 		r.Declined = errors.As(applyErr, &refused)
 	}
 	if checkRecords {
-		r.compareRecords(original, snapshotRecords(ctx, conn, helpers))
+		r.compareRecords(original, settledRecords(ctx, conn, helpers, 3*recordTime))
 	}
 	return r, nil
 }

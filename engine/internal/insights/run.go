@@ -307,7 +307,8 @@ func (f Full) Clean() bool {
 	if len(f.Skipped) > 0 {
 		return false
 	}
-	if f.Rehearsal != nil && (f.Rehearsal.Failed || len(f.Rehearsal.Lint) > 0 || len(f.Rehearsal.Records) > 0) {
+	if f.Rehearsal != nil && (f.Rehearsal.Failed || len(f.Rehearsal.Lint) > 0 || len(f.Rehearsal.Records) > 0 ||
+		len(f.Rehearsal.RecordsUnread) > 0) {
 		return false
 	}
 	if f.Regression != nil && !f.Regression.Empty() {

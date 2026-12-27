@@ -39,8 +39,8 @@ var CollectTo = collect
 
 // CountsRecords reports whether the records of every table could be counted, and whether
 // another session was changing some.
-func CountsRecords(ctx context.Context, conn *pgx.Conn) (counted, busy bool) {
-	s := snapshotRecords(ctx, conn, nil)
+func CountsRecords(ctx context.Context, conn *pgx.Conn, share time.Duration) (counted, busy bool) {
+	s := snapshotRecords(ctx, conn, nil, share, recordTime)
 	if s == nil {
 		return false, false
 	}
