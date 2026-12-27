@@ -52,3 +52,20 @@ func TestServicesJSON_AlwaysCarriesACount(t *testing.T) {
 	require.Equal(t, 3, out[0].Instances)
 	require.Equal(t, 1, out[1].Instances)
 }
+
+func TestOptionalStartOrder(t *testing.T) {
+	var buf bytes.Buffer
+	e := &Env{Out: NewOutput(&buf, &buf)}
+	services := []provider.RunningService{{Name: "helper", State: provider.NotStarted, Detail: "missing file"}, {Name: "app", State: "exited", Detail: "bad command"}}
+	renderUpServices(e, services, false)
+	require.Contains(t, buf.String(), "missing file")
+	require.Contains(t, buf.String(), "bad command")
+	require.Less(t, strings.Index(buf.String(), "bad command"), strings.Index(buf.String(), "missing file"))
+	buf.Reset()
+	services[1].Ready = true
+	services[1].State = "running"
+	renderUpServices(e, services, true)
+	require.Contains(t, buf.String(), "Started without helper: missing file")
+	require.Equal(t, 1, strings.Count(buf.String(), "helper"))
+	require.Zero(t, servicesJSON(services)[0].Instances)
+}

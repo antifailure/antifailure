@@ -24,11 +24,13 @@ func TestManifestRoutes(t *testing.T) {
 				{Name: "web", Kind: schema.ServiceWeb, Port: 3000, HealthPath: "/api/health"},
 				{Name: "nightly", Kind: schema.ServiceCron, HealthPath: "/api/cron/nightly?token=x", Method: "post"},
 				{Name: "daily", Kind: schema.ServiceCron, HealthPath: "/api/cron/daily/"},
+				{Name: "clean", Kind: schema.ServiceCron, Args: []string{"clean"}, HealthPath: "/ignored"},
 				{Name: "reindex", Kind: schema.ServiceCron, Command: "node scripts/reindex.js"},
 			}},
 			want: []string{
 				"cron POST /api/cron/nightly manifest:nightly",
 				"cron GET /api/cron/daily manifest:daily",
+				"cron EXEC cron:clean manifest:clean",
 				"cron EXEC cron:reindex manifest:reindex",
 			},
 		},

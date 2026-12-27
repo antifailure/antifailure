@@ -52,9 +52,11 @@ what it deliberately does not cover.
 | `name` | string | Required. |
 | `kind` | string | `web`, `worker`, or `cron`. A `web` service gets a URL. |
 | `path` | string | Directory, for a monorepo. |
-| `command` | string | How to start it. |
+| `command` | string | Run this line with `/bin/sh -c` in place of the image's start command. |
+| `args` | list | Keep the image's entrypoint and replace its default arguments. For example, `args: [start-single-node]`. Each item is one word. There is no shell, so `$PORT` stays as written. Use either `args` or `command`. |
 | `port` | int | What it listens on. `PORT` is set for you. |
-| `health_path` | string | Readiness check, default `/`. On a `kind: cron` service with no `command` it is the route the schedule calls. |
+| `health_path` | string | Readiness check, default `/`. On a `kind: cron` service with no `command` or `args` it is the route the schedule calls. |
+| `optional` | boolean | Default `false`. With `true`, `af up` tries to start the service and keeps going if it fails. `af status` gives the reason. Checks list what did not start. The first web service and anything a required service names in `depends_on` must start. |
 | `health_timeout` | duration | Default `180s`. |
 | `migrate` | string | Runs to completion before the service starts, with an elevated connection. See below. |
 | `schedule` | cron | For `kind: cron`. |
@@ -64,6 +66,14 @@ what it deliberately does not cover.
 | `env` | list | Variables this service needs, by name. |
 | `resources` | block | `cpu` and `memory`, the size one instance is given. Each is the request and the limit on both runtimes. See below. |
 | `build` | block | See below. |
+
+`af init` marks a port it guessed with a comment. On Docker, if the service
+doesn't answer, `af up` checks which ports it listens on. If it finds one
+clear choice on all addresses, it tries that port for this run. It keeps
+the same URL and leaves `PORT` alone. To keep the change, edit `port` and
+remove the comment. If the service listens only on `localhost`, set it to
+listen on `0.0.0.0`. A port without that comment is yours. If the service
+listens somewhere else, `af up` stops and names the port it found.
 
 ### What a service is given
 

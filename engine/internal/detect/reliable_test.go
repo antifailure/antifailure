@@ -1,6 +1,7 @@
 package detect_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -23,18 +24,38 @@ func TestReliablePrerequisite(t *testing.T) {
 func TestReliableArgument(t *testing.T) {
 	for _, cmd := range []string{"node token-server.js", "serve /auth/token", "serve --tokenizer fast", "serve --token $TOKEN --verbose", "serve token list"} {
 		res := run(t, "site", map[string]string{"compose.yml": "services:\n  api:\n    build: .\n    command: " + cmd + "\n    ports: [8080]\n"})
-		require.Equal(t, cmd, serviceNamed(t, res.Draft, "api").Command)
+		svc := serviceNamed(t, res.Draft, "api")
+		require.Empty(t, svc.Command)
+		if strings.Contains(cmd, "$TOKEN") {
+			require.Empty(t, svc.Args)
+		} else {
+			require.Equal(t, strings.Fields(cmd), svc.Args)
+		}
 	}
 }
 func TestReliableImageCommand(t *testing.T) {
 	res := run(t, "site", map[string]string{"Dockerfile": "FROM node\nCMD [\"node\",\"app.js\"]", "Dockerfile.prod": "FROM node\nCMD [\"node\",\"prod.js\"]"})
 	svc := serviceNamed(t, res.Draft, "site")
-	require.Equal(t, "node prod.js", svc.Command)
+	require.Equal(t, "Dockerfile.prod", svc.Build.Dockerfile)
+	require.Empty(t, svc.Command)
+	require.Empty(t, svc.Args)
 }
 
 func TestReliableMigrationContext(t *testing.T) {
 	res := run(t, "site", map[string]string{"migrations/alembic.ini": "[alembic]", "Dockerfile": "FROM python\nCOPY . /app\nCMD [\"serve\"]\nEXPOSE 8080\n", "dashboard/package.json": `{"name":"ui","dependencies":{"next":"15"}}`})
-	require.Equal(t, "alembic upgrade head", serviceNamed(t, res.Draft, "site").Migrate)
+	require.Equal(t, "alembic -c migrations/alembic.ini upgrade head", serviceNamed(t, res.Draft, "site").Migrate)
+}
+
+func TestFlaskMigration(t *testing.T) {
+	files := map[string]string{
+		"Dockerfile":             "FROM python\nCOPY . /app\nCMD [\"serve\"]\nEXPOSE 8080\n",
+		"manage.py":              "manager()",
+		"migrations/alembic.ini": "[alembic]",
+		"migrations/env.py":      `target_metadata = current_app.extensions["migrate"].db.metadata`,
+	}
+	require.Equal(t, "python manage.py db upgrade", serviceNamed(t, run(t, "site", files).Draft, "site").Migrate)
+	delete(files, "migrations/env.py")
+	require.Equal(t, "alembic -c migrations/alembic.ini upgrade head", serviceNamed(t, run(t, "site", files).Draft, "site").Migrate)
 }
 func TestReliableComposeFile(t *testing.T) {
 	res := run(t, "site", map[string]string{"dev/docker/Dockerfile": "FROM alpine\nENTRYPOINT [\"/server\"]\nEXPOSE 9090\n", "compose.yaml": "services:\n  app:\n    build:\n      context: .\n      dockerfile: dev/docker/Dockerfile\n"})
@@ -52,6 +73,7 @@ func TestReliableArgumentValue(t *testing.T) {
 	for _, arg := range []string{"API_TOKEN=example", "--token=example", "--token example"} {
 		res := run(t, "site", map[string]string{"compose.yml": "services:\n  api:\n    build: .\n    command: serve " + arg + " --verbose\n    ports: [8080]\n"})
 		require.Empty(t, serviceNamed(t, res.Draft, "api").Command)
+		require.Empty(t, serviceNamed(t, res.Draft, "api").Args)
 	}
 }
 
@@ -93,7 +115,7 @@ func TestLastCI(t *testing.T) {
 }
 func TestLastScoped(t *testing.T) {
 	res := run(t, "site", map[string]string{"compose.yaml": "services:\n  api:\n    build: .\n    command: npx @company/server\n    ports: [8080]\n"})
-	require.Equal(t, "npx @company/server", serviceNamed(t, res.Draft, "api").Command)
+	require.Equal(t, []string{"npx", "@company/server"}, serviceNamed(t, res.Draft, "api").Args)
 }
 func TestLastHelper(t *testing.T) {
 	files := map[string]string{"script/hassfest/docker/Dockerfile": "FROM alpine\nCMD [\"check\"]\n"}

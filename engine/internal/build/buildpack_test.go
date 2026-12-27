@@ -364,7 +364,7 @@ func TestNodeBuildpack_InstallsFromAWorkspaceBelowTheRoot(t *testing.T) {
 		"web/apps/api/package.json": `{"name":"api","scripts":{"start":"node .","build":"tsc"},"dependencies":{"db":"*"}}`,
 	}
 	bp := detect(t, files, "web/apps/api", "", 3000)
-	require.Contains(t, bp.Dockerfile, "WORKDIR /app\nCOPY . .\nWORKDIR /app/web\nRUN npm ci\n")
+	require.Contains(t, bp.Dockerfile, "WORKDIR /app\nCOPY . .\nWORKDIR /app/web\nRUN npm ci --include=dev\n")
 	require.Contains(t, bp.Dockerfile, "RUN cd \"apps/api\" && npm run build\nWORKDIR /app/web/apps/api\n")
 	require.Contains(t, bp.Why, "web/apps/api/package.json and the npm workspace in web")
 
@@ -551,4 +551,113 @@ func TestLastVersion(t *testing.T) {
 	} {
 		require.Contains(t, detect(t, files, "", "", 3000).Dockerfile, "FROM node:24-")
 	}
+}
+
+func TestLocalPnpmSettings(t *testing.T) {
+	files := mapFS{
+		"package.json":            `{"packageManager":"yarn@1.22.22"}`,
+		"yarn.lock":               "",
+		"api/package.json":        `{"packageManager":"pnpm@10.7.0+sha512.abc"}`,
+		"api/pnpm-lock.yaml":      "lockfileVersion: '9.0'",
+		"api/pnpm-workspace.yaml": "allowBuilds:\n  esbuild: true",
+		"api/.npmrc":              "auto-install-peers=false",
+	}
+	df := detect(t, files, "api", "", 0).Dockerfile
+	require.Contains(t, df, "COPY api/package.json api/pnpm-lock.yaml api/.npmrc api/pnpm-workspace.yaml ./\nRUN mkdir -p node_modules && pnpm install")
+	require.Contains(t, df, "RUN npm install -g pnpm@10.7.0 --prefix /opt/corepack")
+	require.Equal(t, 2, strings.Count(df, "ENV PATH=/opt/corepack/bin:$PATH"))
+	files["api/package.json"] = "{}"
+	require.Contains(t, detect(t, files, "api", "", 0).Dockerfile, "npm install -g pnpm@10 ")
+	files["api/pnpm-lock.yaml"] += "\n    packageManagerDependencies:\n      pnpm:\n        specifier: 12.4.2\n"
+	require.Contains(t, detect(t, files, "api", "", 0).Dockerfile, "npm install -g pnpm@12.4.2 ")
+}
+
+func TestPnpmServiceInstall(t *testing.T) {
+	files := workspaceFS()
+	files["pnpm-lock.yaml"] = "lockfileVersion: '9.0'"
+	df := detect(t, files, "apps/web", "", 0).Dockerfile
+	require.Contains(t, df, "COPY --chown=node:node . .\nUSER node\nRUN pnpm install --frozen-lockfile\n")
+	require.Contains(t, df, `RUN pnpm --filter "@argus/web..." run build`)
+}
+
+func TestRootWorkspaceInstall(t *testing.T) {
+	df := detect(t, workspaceFS(), "", "", 0).Dockerfile
+	require.Contains(t, df, "COPY . .\nRUN mkdir -p /app/node_modules && pnpm install")
+	require.Contains(t, df, "COPY --from=deps /app /app")
+}
+
+func TestBuildTools(t *testing.T) {
+	files := mapFS{"package.json": pkgWithBuild, "package-lock.json": "{}", ".npmrc": "omit=dev"}
+	require.Contains(t, detect(t, files, "", "", 0).Dockerfile, "npm ci --include=dev")
+	files["package.json"] = "{}"
+	require.NotContains(t, detect(t, files, "", "", 0).Dockerfile, "--include=dev")
+}
+
+func TestKeepInstallOutputs(t *testing.T) {
+	for _, dir := range []string{"", "site"} {
+		files := mapFS{
+			at(dir, "package.json"):      `{"scripts":{"postinstall":"cd ui && npm ci","build":"cd ui && npm run build"}}`,
+			at(dir, "package-lock.json"): "{}",
+		}
+		df := detect(t, files, dir, "", 0).Dockerfile
+		require.Contains(t, df, "COPY --from=deps /app /app")
+		require.Less(t, strings.Index(df, "COPY --from=deps /app /app"), strings.Index(df, "RUN npm run build"))
+	}
+}
+
+func TestWorkspaceNode(t *testing.T) {
+	files := workspaceFS()
+	files["package.json"] = `{"engines":{"node":">=22.18"}}`
+	files["apps/web/package.json"] = `{"engines":{"node":"18 || >=20"}}`
+	require.Contains(t, detect(t, files, "apps/web", "", 0).Dockerfile, "FROM node:22-")
+	files["apps/web/package-lock.json"] = "{}"
+	require.Contains(t, detect(t, files, "apps/web", "", 0).Dockerfile, "FROM node:18-")
+}
+
+func TestIndependentNodeVersion(t *testing.T) {
+	files := mapFS{
+		"package.json":          `{"engines":{"node":"18"}}`,
+		"api/package-lock.json": "{}",
+		"api/.nvmrc":            "22",
+		"api/package.json":      `{"scripts":{"build":"node build.js"}}`,
+		"api/build.js":          "require('node:sqlite')",
+	}
+	require.Equal(t, 2, strings.Count(detect(t, files, "api", "", 0).Dockerfile, "FROM node:22-"))
+	files["package.json"] = `{"workspaces":["api"],"engines":{"node":"18"}}`
+	require.Contains(t, detect(t, files, "api", "", 0).Dockerfile, "FROM node:22-")
+	files["package.json"] = `{"volta":{"node":"18"}}`
+	files[".nvmrc"] = "18"
+	delete(files, "api/.nvmrc")
+	require.Contains(t, detect(t, files, "api", "", 0).Dockerfile, "FROM node:18-")
+	files["api/.node-version"] = "24"
+	require.Contains(t, detect(t, files, "api", "", 0).Dockerfile, "FROM node:24-")
+	delete(files, "api/package-lock.json")
+	files["package.json"] = `{"workspaces":["other/*"],"engines":{"node":"18"}}`
+	require.Contains(t, detect(t, files, "api", "", 0).Dockerfile, "FROM node:24-")
+}
+
+func TestNodeEngineChoices(t *testing.T) {
+	for spec, want := range map[string]string{
+		">20.0.0 <21": "20", "18": "18", ">=18": "18", "^20.9": "20",
+		"18.x || 20.x": "18", "lts/*": "22", ">=20 <23": "20", "20.11.1": "20", "": "22",
+		"<=20.x": "20", ">= 18 < 21": "18", ">= 20.0.0 < 21": "20", "16 - 18": "16", ">=18 <=20.x": "18", "20.x.x": "20", "20.*": "20",
+		">=18 !=19": "18", "<23": "20",
+	} {
+		t.Run(spec, func(t *testing.T) {
+			files := mapFS{"package.json": "{}", ".npmrc": "engine-strict=true"}
+			if spec != "" {
+				files["package.json"] = `{"engines":{"node":"` + spec + `"}}`
+			}
+			require.Equal(t, 2, strings.Count(detect(t, files, "", "", 0).Dockerfile, "FROM node:"+want+"-"))
+		})
+	}
+}
+
+func TestWorkspaceNodeConflict(t *testing.T) {
+	files := workspaceFS()
+	files["package.json"] = `{"engines":{"node":"18"}}`
+	files["apps/web/package.json"] = `{"engines":{"node":"22"}}`
+	bp := detect(t, files, "apps/web", "", 0)
+	require.Contains(t, bp.Dockerfile, "FROM node:22-")
+	require.Contains(t, bp.Why, "The Node versions do not overlap")
 }

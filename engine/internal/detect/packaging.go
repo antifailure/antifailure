@@ -29,8 +29,8 @@ func (own ownImage) publishedBuild(r *Repo, name, kind, p, image, detail string)
 	if !ok {
 		return own.findings(name, kind, p, image, detail)
 	}
-	df := parseDockerfile(body)
-	if len(df.ports) == 1 && kind == "worker" {
+	df := dockerStage(body, own.target)
+	if len(df.ports) > 0 && kind == "worker" {
 		kind = "web"
 	}
 	if !helper && own.target == "" && slices.Contains(dockerfileNames, path.Base(file)) {
@@ -47,6 +47,7 @@ func (own ownImage) publishedBuild(r *Repo, name, kind, p, image, detail string)
 		own.why += fmt.Sprintf(" It selects stage %s.", own.target)
 	}
 	out := own.findings(name, kind, p, image, detail)
+	out = append(out, df.portFindings(name, file)...)
 	return append(out, Finding{Kind: KindBuild, Subject: name, Value: "dockerfile", Evidence: file, Confidence: High, Extra: map[string]string{"dockerfile": file, "target": own.target, "published_target": own.target}})
 }
 

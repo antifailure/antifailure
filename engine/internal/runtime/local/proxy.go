@@ -359,12 +359,10 @@ func (r *Runtime) ensureProxyImage(ctx context.Context, progress func(string)) e
 	return job.obtain(ctx)
 }
 
-// copyInto writes a file into a container that is not running yet.
+// copyInto writes a file into a sidecar.
 //
-// Used for the policy, so that one sidecar image serves every environment on
-// the machine and editing a rule rebuilds nothing. The container has to exist
-// and must not have started, which is why the create and start are separated
-// around this call.
+// The proxy gets its policy before it starts. The forwarder can get a
+// new port while it runs.
 func (r *Runtime) copyInto(ctx context.Context, id, path string, mode int64, body []byte) error {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
@@ -388,7 +386,7 @@ func (r *Runtime) copyInto(ctx context.Context, id, path string, mode int64, bod
 	})
 	if err != nil {
 		return aferrors.Wrap(err, aferrors.AFRUN040,
-			"detail", "writing the policy into the proxy: "+err.Error())
+			"detail", "writing "+path+" into the proxy: "+err.Error())
 	}
 	return nil
 }

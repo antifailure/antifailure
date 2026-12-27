@@ -170,7 +170,16 @@
         "command": {
           "type": "string",
           "maxLength": 4096,
-          "description": "Command that starts the service, overriding the image's own. Executed with an argument vector, never through a shell."
+          "description": "Run this line with /bin/sh -c in place of the image's start command."
+        },
+        "args": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "description": "Keep the image's entrypoint and pass these words as they are. Use either args or command."
         },
         "port": {
           "type": "integer",
@@ -183,6 +192,11 @@
           "maxLength": 512,
           "default": "/",
           "description": "HTTP path that reports readiness. A service is not considered up until this returns a 2xx or 3xx status."
+        },
+        "optional": {
+          "type": "boolean",
+          "default": false,
+          "description": "If this service cannot start, keep going and say what was not checked. The first web service and anything a required service depends on must start."
         },
         "health_timeout": {
           "type": "string",

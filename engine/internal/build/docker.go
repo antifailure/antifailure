@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -440,7 +441,62 @@ func buildFailure(err error, req Request, duration string, log ...string) error 
 			failure.Entry.NextStep = "Fix the failing build step shown above and run af up again."
 		}
 	}
+	if req.Context != nil {
+		if hint := missingInput(req.Context, strings.Join(log, "\n")+"\n"+reason); hint != "" {
+			failure.Entry.NextStep = hint
+		}
+	}
 	return failure
+}
+
+var missingCopy = regexp.MustCompile(`can't copy ['"]([\w.-]+)['"]: doesn't exist`)
+var missingOutput = regexp.MustCompile(`["']/(build|dist)/?["']: not found`)
+var missingEmbed = regexp.MustCompile(`([\w.-]+)/[\w.-]+\.go:\d+:\d+: pattern (build|dist)/\*: no matching files found`)
+var beforeDocker = regexp.MustCompile(`^((?:npm|pnpm|yarn|bun) run (build[\w:-]*)) && docker (?:buildx )?build `)
+
+func missingInput(c *Context, log string) string {
+	if match := missingCopy.FindStringSubmatch(log); match != nil && !c.Has(match[1]) && c.Has(".dockerignore") {
+		if info, err := os.Stat(filepath.Join(c.Root, match[1])); err == nil && info.Mode().IsRegular() {
+			return match[1] + " is on disk but was left out of the build. Check .dockerignore."
+		}
+	}
+	var dir, output string
+	if match := missingEmbed.FindStringSubmatch(log); match != nil {
+		dir, output = match[1], match[2]
+	} else if match := missingOutput.FindStringSubmatch(log); match != nil {
+		output = match[1]
+	} else if strings.Contains(log, "tar: dist: Cannot stat: No such file or directory") {
+		output = "dist"
+	} else {
+		return ""
+	}
+	file := at(dir, "package.json")
+	raw, _ := c.Read(file)
+	var pkg struct{ Scripts map[string]string }
+	if json.Unmarshal(raw, &pkg) != nil {
+		return ""
+	}
+	var step string
+	for _, script := range pkg.Scripts {
+		if match := beforeDocker.FindStringSubmatch(script); match != nil && pkg.Scripts[match[2]] != "" {
+			if step != "" && step != match[1] {
+				return ""
+			}
+			step = match[1]
+		}
+	}
+	if step != "" {
+		return fmt.Sprintf("Docker needs %s. %s runs '%s' before Docker. Run that step first.", at(dir, output), file, step)
+	}
+	if pkg.Scripts["build"] != "" {
+		for _, mgr := range nodeManagers {
+			if c.Has(at(dir, mgr.lockfile)) {
+				return fmt.Sprintf("The build needs %s. %s lists '%s run build'. Check that it makes this folder before you run af up.",
+					at(dir, output), file, mgr.name)
+			}
+		}
+	}
+	return ""
 }
 
 var diagnostic = regexp.MustCompile(`(?i)(?:^|\s)(?:error:|error obtaining VCS status|fatal:|E: |npm (?:err!|error)|ERR_PNPM_|failed to |cannot find|unable to locate|exec format error)|: (?:not found|no such file|permission denied|exec format error)`)

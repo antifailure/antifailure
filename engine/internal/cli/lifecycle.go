@@ -496,7 +496,7 @@ It ends with a table of how long each phase took.
 				// there panicked and printed a Go stack trace over the error
 				// that had just been diagnosed correctly.
 				if res != nil {
-					renderServices(e, res.Services)
+					renderUpServices(e, res.Services, false)
 					upErr = withDegraded(e, res.Degraded, upErr)
 					// The time is most useful exactly here: a run that failed
 					// in one phase still says how long each earlier phase took.
@@ -520,7 +520,7 @@ It ends with a table of how long each phase took.
 			}
 
 			e.Out.Println("")
-			renderServices(e, res.Services)
+			renderUpServices(e, res.Services, true)
 			for _, note := range untestedProviders(m) {
 				e.Out.Note(StyleWarn, note)
 			}
@@ -702,7 +702,7 @@ func servicesJSON(services []provider.RunningService) []ServiceJSON {
 	out := make([]ServiceJSON, 0, len(services))
 	for _, s := range services {
 		instances := s.Instances
-		if instances < 1 {
+		if instances < 1 && s.State != provider.NotStarted {
 			// A runtime that predates instance counts reports none, and none
 			// is not what it is running.
 			instances = 1
@@ -742,12 +742,34 @@ func appliedSize(s provider.RunningService) string {
 	return ""
 }
 
+// Show the app first, even when a side service failed earlier.
+func renderUpServices(e *Env, services []provider.RunningService, started bool) {
+	for _, svc := range services {
+		if svc.State != provider.NotStarted {
+			renderServices(e, []provider.RunningService{svc})
+		}
+	}
+	for _, svc := range services {
+		if svc.State != provider.NotStarted {
+			continue
+		}
+		if started {
+			e.Out.Printf("  Started without %s: %s\n", svc.Name, svc.Detail)
+		} else {
+			renderServices(e, []provider.RunningService{svc})
+		}
+	}
+}
+
 func renderServices(e *Env, services []provider.RunningService) {
 	if e.Out.Format == FormatJSON || len(services) == 0 {
 		return
 	}
 	for _, s := range services {
 		symbol := SymbolFail
+		if s.State == provider.NotStarted {
+			symbol = SymbolSkip
+		}
 		if s.Ready {
 			symbol = SymbolOK
 		}

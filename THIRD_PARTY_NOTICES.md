@@ -25,7 +25,7 @@ people on every other one.
 Platforms: darwin/amd64, darwin/arm64, linux/amd64, linux/arm64,
 windows/amd64, windows/arm64.
 
-### Go modules (110)
+### Go modules (111)
 
 - `filippo.io/edwards25519` v1.2.0, BSD-3-Clause
 - `github.com/Microsoft/go-winio` v0.6.4, MIT
@@ -80,6 +80,7 @@ windows/amd64, windows/arm64.
 - `github.com/mattn/go-isatty` v0.0.24, MIT
 - `github.com/mattn/go-localereader` v0.0.1, MIT (declared in its README.md, no licence file shipped)
 - `github.com/mattn/go-runewidth` v0.0.27, MIT
+- `github.com/mattn/go-shellwords` v1.0.12, MIT
 - `github.com/moby/docker-image-spec` v1.3.1, Apache-2.0
 - `github.com/moby/moby/api` v1.57.1, Apache-2.0
 - `github.com/moby/moby/client` v0.6.4, Apache-2.0

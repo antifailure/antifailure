@@ -36,7 +36,8 @@ type forwarderDaemon struct {
 	created map[string][2]string
 	labels  map[string]string
 	// cmds is the command line of each create, in order.
-	cmds [][]string
+	cmds        [][]string
+	entrypoints [][]string
 }
 
 func newForwarderDaemon(t *testing.T, refusals int) *forwarderDaemon {
@@ -118,6 +119,7 @@ func (d *forwarderDaemon) create(w http.ResponseWriter, r *http.Request) {
 	defer d.mu.Unlock()
 	var body struct {
 		Cmd        []string
+		Entrypoint []string
 		HostConfig struct {
 			PortBindings map[string][]struct{ HostPort string }
 		}
@@ -134,6 +136,7 @@ func (d *forwarderDaemon) create(w http.ResponseWriter, r *http.Request) {
 	d.created[id] = [2]string{name, port}
 	d.asked = append(d.asked, port)
 	d.cmds = append(d.cmds, body.Cmd)
+	d.entrypoints = append(d.entrypoints, body.Entrypoint)
 	d.note("create %s on %s", name, port)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
@@ -349,4 +352,22 @@ func TestPublishServices_TheForwarderIsToldToDialOnlyInsideTheEnvironmentsNetwor
 	require.Contains(t, cmd, "-forward-to web:8080")
 	require.Contains(t, cmd, "-forward-within 10.89.0.0/24",
 		"the forwarder may dial a name resolved outside the environment before its service exists")
+}
+
+func TestCreateKeepsImageArgs(t *testing.T) {
+	d := newForwarderDaemon(t, 0)
+	r := runtimeForPublishing(t)
+	s := provider.ServiceSpec{Name: "db", Image: "db:1", Args: []string{"start-single-node", "a b", "$PORT", ""}}
+	spec := provider.EnvSpec{EnvID: "shop-main-1a2b3c"}
+	for _, override := range []string{"", "apply"} {
+		_, err := r.create(t.Context(), spec, s, networks{inner: "inner"}, "10.0.0.2", "db", override, "", nil)
+		require.NoError(t, err)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	require.Equal(t, [][]string{s.Args, {"/bin/sh", "-c", "apply"}}, d.cmds)
+	require.Nil(t, d.entrypoints[0])
+	before := r.serviceFingerprint(spec, s, "", "")
+	s.Args[1] = "other"
+	require.NotEqual(t, before, r.serviceFingerprint(spec, s, "", ""))
 }
