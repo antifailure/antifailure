@@ -119,6 +119,9 @@ These are the defaults.
   such as a database that did not answer or a lockfile that is broken. An entry
   that says two different things is here too, such as an address of another
   package than its name says. The check also looks up the names it can read.
+  So is an advisory whose versions cannot be read, when your change brings in the
+  package it is about. When you had that version before, the report only names the
+  advisory, and your change can still be ready.
 
 ## Packages it cannot answer for
 

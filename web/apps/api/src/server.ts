@@ -221,6 +221,8 @@ export interface ServerOptions {
   clock?: Clock
   /** Set false only for local HTTP development. The cookie is Secure otherwise. */
   secureCookies?: boolean
+  /** How many times the declared limits a test environment allows. See rateLimitFactorFrom. */
+  rateLimitFactor?: number
   /** How many proxies every request passes through before it reaches this
    *  process, and so how many X-Forwarded-For entries were written by something
    *  trusted, counted from the end. One is the ingress alone. See
@@ -768,7 +770,8 @@ export function createServer(options: ServerOptions) {
     const signature = `${limit.key}:${limit.rate}:${limit.burst}`
     let limiter = buckets.get(signature)
     if (!limiter) {
-      limiter = new RateLimiter(clock, { rate: limit.rate, burst: limit.burst })
+      const times = options.rateLimitFactor ?? 1
+      limiter = new RateLimiter(clock, { rate: limit.rate * times, burst: limit.burst * times })
       buckets.set(signature, limiter)
     }
     return limiter

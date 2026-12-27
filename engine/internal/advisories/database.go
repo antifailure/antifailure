@@ -60,8 +60,12 @@ type key struct{ ecosystem, name string }
 
 type database struct {
 	records map[key][]*record
-	// broken is how many records could not be read.
-	broken       int
+	// broken are the records that could not be read at all, by name. Which package
+	// they are about, nobody can say.
+	broken []string
+	// unsure are the advisories about a package that do not say in a way this check
+	// can read which versions they mean.
+	unsure       map[key][]string
 	hasEcosystem bool
 }
 
@@ -101,7 +105,7 @@ func loadOnce(ctx context.Context, client *http.Client, url, eco string, names m
 		return database{}, fmt.Errorf("the %s vulnerability database held no advisories", eco)
 	}
 	db, err := readRecords(file, entries, names, eco)
-	if err == nil && !db.hasEcosystem && db.broken == 0 {
+	if err == nil && !db.hasEcosystem && len(db.broken) == 0 {
 		return database{}, fmt.Errorf("the %s vulnerability database held no records for that ecosystem", eco)
 	}
 	return db, err
@@ -110,7 +114,7 @@ func loadOnce(ctx context.Context, client *http.Client, url, eco string, names m
 // readRecords gives each worker its own stretch of the file, so that the
 // stretches are transferred side by side.
 func readRecords(file *remoteFile, entries []*zip.File, names map[key]bool, eco string) (database, error) {
-	db := database{records: map[key][]*record{}}
+	db := database{records: map[key][]*record{}, unsure: map[key][]string{}}
 	var mu sync.Mutex
 	stretches := slices.Collect(slices.Chunk(entries, len(entries)/readers+1))
 	err := each(readers, stretches, func(stretch []*zip.File) error {
@@ -122,7 +126,7 @@ func readRecords(file *remoteFile, entries []*zip.File, names map[key]bool, eco 
 					return failed
 				}
 				mu.Lock()
-				db.broken++
+				db.broken = append(db.broken, strings.TrimSuffix(f.Name, ".json"))
 				mu.Unlock()
 				continue
 			}
@@ -149,7 +153,7 @@ func (db *database) add(r *record, names map[key]bool, eco string) {
 		}
 		listed := slices.ContainsFunc(a.Versions, func(v string) bool { return parseVersion(k.ecosystem, v).ok })
 		if !listed && !slices.ContainsFunc(a.Ranges, func(span affectedRange) bool { return span.readable(k.ecosystem) }) {
-			db.broken++
+			db.unsure[k] = union(db.unsure[k], []string{r.ID})
 		}
 		if !slices.Contains(db.records[k], r) {
 			db.records[k] = append(db.records[k], r)

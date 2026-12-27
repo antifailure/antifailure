@@ -51,6 +51,7 @@ func FuzzAnalyzers(f *testing.F) {
 		if res.Draft == nil {
 			t.Fatal("Run returned no draft")
 		}
+		checkDeploymentAddition(t, "fuzz", fsys, res)
 		// Whatever came out has to be a manifest the rest of the engine can
 		// hold, so the invariants the merger promises must survive any input.
 		if res.Draft.Egress == nil || res.Draft.Database == nil {

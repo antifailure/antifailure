@@ -1,6 +1,7 @@
 package advisories
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 )
@@ -35,6 +36,31 @@ type affected struct {
 		// fix. Without it the range reads as every later version.
 		LastKnown string `json:"last_known_affected_version_range"`
 	} `json:"database_specific"`
+}
+
+// UnmarshalJSON also completes the versions people wrote short. The advisories of
+// npm say 13.0 and 2026.04.1, which are no exact versions, and npm reads them as
+// 13.0.0 and 2026.4.1. As the last affected one, 1.3 is every 1.3.
+func (a *affected) UnmarshalJSON(raw []byte) error {
+	type plain affected
+	if err := json.Unmarshal(raw, (*plain)(a)); err != nil || a.Package.Ecosystem != npm {
+		return err
+	}
+	for _, r := range a.Ranges {
+		for i, e := range r.Events {
+			if e.Introduced != "0" {
+				e.Introduced = complete(e.Introduced, "0")
+			}
+			e.Fixed, e.LastAffected = complete(e.Fixed, "0"), complete(e.LastAffected, highest)
+			r.Events[i] = e
+		}
+	}
+	if op, end, found := strings.Cut(a.Database.LastKnown, " "); found && op == "<=" {
+		a.Database.LastKnown = op + " " + complete(end, highest)
+	} else if found {
+		a.Database.LastKnown = op + " " + complete(end, "0")
+	}
+	return nil
 }
 
 type affectedRange struct {
