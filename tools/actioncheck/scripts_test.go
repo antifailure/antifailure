@@ -364,6 +364,79 @@ func TestTheActionsPublishStepCannotSwallowARefusal(t *testing.T) {
 	}
 }
 
+// A run whose pull request was merged, closed or pushed to meanwhile is refused too, and
+// nobody waits for it. It must not turn red, and every other refusal still has to.
+func TestARunThatOutlivedItsPullRequestIsNotRed(t *testing.T) {
+	step := stepCalling(t, actionSteps(t), "/v1/pr/report")
+	const head = "c78bc279185f9ab7ddb69ffb3a6bce5f43639041"
+	const newer = "550534a6aa0e5c9b5f1a0f2e1d4c3b2a19087766"
+
+	for _, c := range []struct {
+		name, pr, github string // github is what the pull request looks like now, empty when GitHub does not answer
+		code, wantExit   int
+		wantOver         string
+	}{
+		{name: "merged or closed", pr: "7", github: "closed " + head, code: 409, wantOver: "closed"},
+		{name: "a newer commit", pr: "7", github: "open " + newer, code: 409, wantOver: "moved"},
+		{name: "a newer commit, then closed", pr: "7", github: "closed " + newer, code: 409, wantOver: "moved"},
+		{name: "still open at this commit", pr: "7", github: "open " + head, code: 409, wantExit: 1},
+		{name: "GitHub does not answer", pr: "7", code: 409, wantExit: 1},
+		{name: "an answer that says nothing", pr: "7", github: "null null", code: 409, wantExit: 1},
+		{name: "no pull request", github: "closed " + head, code: 409, wantExit: 1},
+		{name: "the report landed", pr: "7", github: "closed " + head, code: 200},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cp := plane("/v1/pr/report", c.code, `{"error":"That credential does not belong to any commit."}`)
+			defer cp.Close()
+			bin := t.TempDir()
+			stub := "#!/usr/bin/env bash\n[ \"$2\" = repos/o/r/pulls/7 ] && [ -n \"$STUB\" ] || exit 1\necho \"$STUB\"\n"
+			if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(stub), 0o755); err != nil { //nolint:gosec // a stub to run
+				t.Fatal(err)
+			}
+			report := filepath.Join(bin, "report.md")
+			if err := os.WriteFile(report, []byte("### Antifailure: it ran\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			exit, log, written, _ := runActionScript(t, "echo '{}' > report.json\n"+step.Run, map[string]string{
+				"PATH":             bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+				"AF_CONTROL_PLANE": cp.URL, "AF_REPORT": report, "TOKEN": "callback-credential", "HEAD_SHA": head,
+				"GITHUB_REPOSITORY": "o/r", "PR": c.pr, "STUB": c.github,
+			})
+			if exit != c.wantExit {
+				t.Errorf("exited %d, want %d:\n%s", exit, c.wantExit, log)
+			}
+			if over, _ := actionOutput(written, "over"); over != c.wantOver {
+				t.Errorf("recorded over=%q, want %q:\n%s", over, c.wantOver, log)
+			}
+			if handled, _ := actionOutput(written, "handled"); (handled == "true") != (c.code == 200) {
+				t.Errorf("handled=%q for a report that was answered with %d", handled, c.code)
+			}
+		})
+	}
+
+	// The steps hand these to each other, which the runs above set by hand.
+	if step.Env["PR"] != "${{ github.event.pull_request.number }}" || step.Env["GH_TOKEN"] != "${{ github.token }}" {
+		t.Errorf("the publish step cannot ask GitHub about the pull request: %v", step.Env)
+	}
+	last := stepCalling(t, actionSteps(t), "delivered no")
+	if last.Env["OVER"] != "${{ steps.publish.outputs.over }}" {
+		t.Errorf("the last step does not know that the pull request moved on: %v", last.Env)
+	}
+	exit, log, _, _ := runActionScript(t, last.Run, map[string]string{
+		"OUTCOME": "claimed", "REASON": "", "DELIVERED": "", "OVER": "closed", "HEAD_SHA": head, "ON_A_PULL_REQUEST": "true",
+	})
+	if exit != 0 || strings.Contains(log, "::warning::") || !strings.Contains(log, "moved on") {
+		t.Errorf("a run nobody waits for ends in a warning, or without a word (exit %d):\n%s", exit, log)
+	}
+
+	// An older commit's report must not be written over the newer one's.
+	for _, s := range actionSteps(t) {
+		if strings.Contains(s.Run, "antifailure:report") && !strings.Contains(s.If, "steps.publish.outputs.over != 'moved'") {
+			t.Errorf("the comment is written for a commit that was replaced: %q", s.If)
+		}
+	}
+}
+
 // af ci decides by itself what a change needs, and its exit code is worth nothing
 // on a pull request where a condition keeps it from running.
 func TestTheActionRunsTheCheckWithNoCondition(t *testing.T) {

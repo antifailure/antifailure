@@ -377,6 +377,8 @@ runs:
         AF_REPORT: ${{ inputs.report }}
         TOKEN: ${{ steps.claim.outputs.token }}
         HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        GH_TOKEN: ${{ github.token }}
+        PR: ${{ github.event.pull_request.number }}
       run: |
         set -euo pipefail
         jq -n --arg sha "$HEAD_SHA" \
@@ -418,6 +420,25 @@ runs:
         # the place to learn about it.
         case "$code" in
           4??)
+            # A pull request that was merged, closed or pushed to while this ran has no check
+            # that waits, and the refusal is right. That is no failure of this run. GitHub is
+            # asked, and only a clear answer counts: with none, the job is red as before.
+            now=''
+            if [ -n "${PR:-}" ]; then
+              now=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.state + " " + .head.sha' 2>/dev/null || true)
+            fi
+            if [[ "$now" =~ ^(open|closed)\ [0-9a-f]{40}$ ]]; then
+              if [ "${now#* }" != "$HEAD_SHA" ]; then
+                echo "over=moved" >> "$GITHUB_OUTPUT"
+                echo "::notice::a newer commit was pushed while this run checked ${HEAD_SHA}, so its result is no longer waited for"
+                exit 0
+              fi
+              if [ "${now%% *}" = closed ]; then
+                echo "over=closed" >> "$GITHUB_OUTPUT"
+                echo "::notice::this pull request was merged or closed before this run ended, so no check waits for its result"
+                exit 0
+              fi
+            fi
             echo "::error::this run checked ${HEAD_SHA} and the control plane refused its report:" \
               "${reason}. The check on the commit therefore says nothing about this run, so this" \
               "job is red rather than green and silent"
@@ -448,6 +469,7 @@ runs:
         && hashFiles(inputs.report) != ''
         && steps.change.outputs.comment != 'false'
         && steps.publish.outputs.handled != 'true'
+        && steps.publish.outputs.over != 'moved'
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
@@ -497,6 +519,7 @@ runs:
         OUTCOME: ${{ steps.claim.outputs.outcome }}
         REASON: ${{ steps.claim.outputs.reason }}
         DELIVERED: ${{ steps.publish.outputs.handled }}
+        OVER: ${{ steps.publish.outputs.over }}
         HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         ON_A_PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
       run: |
@@ -505,6 +528,10 @@ runs:
           claimed)
             if [ "$DELIVERED" = "true" ]; then
               echo "The control plane has this run's verdict on ${HEAD_SHA}."
+              exit 0
+            fi
+            if [ -n "${OVER:-}" ]; then
+              echo "The pull request moved on before this run ended, so nothing waits for its verdict on ${HEAD_SHA}."
               exit 0
             fi
             # One innocent way to get here and two that are not, and this step
