@@ -359,6 +359,66 @@ func TestComparedWithTheBase(t *testing.T) {
 	require.Equal(t, report.LevelWarn, found[0].Level)
 }
 
+// Docker sometimes ends a container at its memory limit and never says so. The
+// same end then has a reason on one side and none on the other.
+func TestAMemoryKillWithoutItsNameIsNotBlamedOnTheChange(t *testing.T) {
+	end := func(code int, memory bool) Reading {
+		in := ended("s", "worker", code, 5)
+		in.Ended.OutOfMemory = memory
+		return story(t, in)
+	}
+	named, nameless := end(137, true), end(137, false)
+	require.Equal(t, []string{RuleOutOfMemory}, rules(named))
+	require.Equal(t, []string{RuleStopped}, rules(nameless))
+	elsewhere := end(137, true)
+	elsewhere.Events[0].Service = "other"
+	short := end(137, true)
+	short.Watched = 2 * time.Second
+	stuck := end(137, true)
+	stuck.DroveLess = "a workflow did not finish"
+	aside := end(137, false)
+	aside.Events[0].Part = Alone
+	quiet := Reading{Watched: time.Minute}
+
+	const mayBeOlder = "so this may be older than the change."
+	for name, c := range map[string]struct {
+		change, base Reading
+		level        report.Level
+		notChecked   bool
+		says         string
+	}{
+		"only the base has the reason": {nameless, named, report.LevelWarn, false,
+			"On the base branch it ran out of memory and ended with the same exit code, " + mayBeOlder},
+		"only the change has the reason": {named, nameless, report.LevelWarn, false,
+			"On the base branch it was killed with the same exit code and no reason was given, " + mayBeOlder},
+		"a base that ended early":     {nameless, short, report.LevelWarn, false, "On the base branch it ran out of memory"},
+		"a base that was driven less": {nameless, stuck, report.LevelWarn, true, "On the base branch it ran out of memory"},
+		"a part the base does not get": {aside, named, report.LevelWarn, true,
+			"was not driven through that part"},
+		"both have the reason":           {named, named, report.LevelWarn, false, "as it does on the base branch"},
+		"neither has it":                 {nameless, nameless, report.LevelWarn, false, "as it does on the base branch"},
+		"a kill and a base that lives":   {nameless, quiet, report.LevelFail, false, "The base branch did not do this."},
+		"memory and a base that lives":   {named, quiet, report.LevelFail, false, "The base branch did not do this."},
+		"another service on the base":    {nameless, elsewhere, report.LevelFail, false, "The base branch did not do this."},
+		"told to stop, which is no kill": {end(143, false), named, report.LevelFail, false, "The base branch did not do this."},
+		"memory with a code of its own":  {nameless, end(1, true), report.LevelFail, false, "The base branch did not do this."},
+		"a crash with a code of its own": {end(1, false), named, report.LevelFail, false, "The base branch did not do this."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			found, notes := Findings(c.change, &c.base, gate(report.LevelFail))
+			require.Len(t, found, 1)
+			require.Empty(t, notes)
+			require.Equal(t, c.level, found[0].Level)
+			require.Equal(t, c.notChecked, found[0].NotChecked)
+			said := found[0].Title + " " + found[0].Detail
+			require.Contains(t, said, c.says)
+			fails := c.level == report.LevelFail
+			require.Equal(t, fails, found[0].NewHere)
+			require.Equal(t, fails, strings.Contains(said, "did not do this"))
+		})
+	}
+}
+
 func TestAServiceThatFinished(t *testing.T) {
 	quiet := &Reading{Watched: time.Minute}
 	stopped := func(kind string) Reading { return story(t, ended("s", kind, 0, 5)) }

@@ -679,6 +679,11 @@ gives such a new crash a row of its own, apart from the old one. It keeps the
 service and not the message, so it says "cannot tell" about where else the new
 crash was seen.
 
+Docker sometimes kills a service at its memory limit and does not say that memory
+was the reason. The report then has ` + "`" + `service.stopped` + "`" + ` with exit code 137. When only
+one of the two environments has the reason, the finding is a warning, and the report
+says that it may be older than your change.
+
 The base branch is not always measured. A change that touches no code has no
 second environment, for example. A crash then fails the check, and the report
 says that nothing was compared. When the last run of the base branch had a crash

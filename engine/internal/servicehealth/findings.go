@@ -21,6 +21,10 @@ const (
 	// unsure: the base's log could not be read, or the base did not get as far as
 	// the change, so its silence proves nothing.
 	unsure
+	// unnamed: one side ran out of memory and the other was killed with the same
+	// exit code and no reason. Docker sometimes leaves the reason out, so nobody
+	// can say whether it is the same end.
+	unnamed
 	// alone: seen in a part of the run the base is not driven through, or not
 	// with the same load. Nobody asked the base, so the change is not blamed, and
 	// nobody can say that it is ready either.
@@ -28,6 +32,10 @@ const (
 	// old: the base does it too.
 	old
 )
+
+// killed is the exit code of a process that was killed. Running out of memory
+// gives it, and so does anything else that kills.
+const killed = 137
 
 type groupKey struct {
 	service, rule string
@@ -91,10 +99,10 @@ func Findings(change Reading, base *Reading, gate report.Policy) ([]report.Findi
 		for _, e := range events {
 			f.Count += e.Count
 		}
-		if k.verdict == unsure || k.verdict == alone || k.verdict == old {
+		if k.verdict == unsure || k.verdict == unnamed || k.verdict == alone || k.verdict == old {
 			f.Level = report.LevelWarn
 		}
-		f.NotChecked = (k.verdict == alone && k.rule != RuleLogged) || (k.verdict == unsure && base.DroveLess != "")
+		f.NotChecked = (k.verdict == alone && k.rule != RuleLogged) || ((k.verdict == unsure || k.verdict == unnamed) && base.DroveLess != "")
 		out = append(out, f)
 	}
 	for _, u := range change.Unread {
@@ -150,6 +158,7 @@ func finished(e Event, v verdict, base *Reading) string {
 }
 
 func judge(e Event, base *Reading) verdict {
+	nameless := false
 	if base != nil {
 		for _, b := range base.Events {
 			if b.Service != e.Service {
@@ -160,6 +169,7 @@ func judge(e Event, base *Reading) verdict {
 				return old
 			}
 			if b.Rule != e.Rule {
+				nameless = nameless || maybeTheSameKill(b, e)
 				continue
 			}
 			if b.Signature == e.Signature || (b.ExitCode == e.ExitCode && (b.Unexplained || e.Unexplained)) {
@@ -172,6 +182,8 @@ func judge(e Event, base *Reading) verdict {
 		return alone
 	case base == nil:
 		return uncompared
+	case nameless:
+		return unnamed
 	case e.Rule != RuleLogged && base.Watched < e.After:
 		return uncompared
 	case e.Rule == RuleLogged && base.missed(e.Service):
@@ -181,6 +193,17 @@ func judge(e Event, base *Reading) verdict {
 	default:
 		return fresh
 	}
+}
+
+// maybeTheSameKill says whether two ends differ only in that one of them has
+// memory as its reason and the other has none. Both have to have the exit code of a
+// kill: an application that fails with a code of its own is not one Docker forgot
+// to explain.
+func maybeTheSameKill(a, b Event) bool {
+	if a.ExitCode != killed || b.ExitCode != killed {
+		return false
+	}
+	return (a.Rule == RuleOutOfMemory && b.Rule == RuleStopped) || (a.Rule == RuleStopped && b.Rule == RuleOutOfMemory)
 }
 
 // missed says whether something of this service could not be looked at.
@@ -235,7 +258,7 @@ func detail(k groupKey, events []Event, base *Reading) string {
 		default:
 			parts = append(parts, "Nothing started it again.")
 		}
-		if k.rule == RuleStopped && events[0].ExitCode == 137 {
+		if k.rule == RuleStopped && events[0].ExitCode == killed {
 			// Seen on a Docker daemon that had been up for days: it ended a
 			// container at its memory limit and did not say that it had.
 			parts = append(parts, "A service at its memory limit ends with this code too, and Docker does not always say so.")
@@ -258,6 +281,14 @@ func detail(k groupKey, events []Event, base *Reading) string {
 			break
 		}
 		parts = append(parts, "A log of the base branch could not be read, so this may be older than the change.")
+	case unnamed:
+		if k.rule == RuleOutOfMemory {
+			parts = append(parts, "On the base branch it was killed with the same exit code and no reason was given, "+
+				"so this may be older than the change.")
+			break
+		}
+		parts = append(parts, "On the base branch it ran out of memory and ended with the same exit code, "+
+			"so this may be older than the change.")
 	case alone:
 		parts = append(parts, "The base branch was not driven through that part of the run in the same way, so nobody "+
 			"can say whether this is older than the change.")
