@@ -18151,7 +18151,7 @@ OVH, an internal server behind a bastion, a managed Postgres whose vendor has
 no provider in this repository. If ` + "`" + `psql` + "`" + ` can reach it, this can copy it.
 
 It knows nothing about any vendor. It needs two connection strings and a role
-that may create databases.
+that may create databases and roles.
 
 ` + "`" + "`" + "`" + `yaml
 database:
@@ -18176,8 +18176,14 @@ database per golden and one database per environment on it. A spare box, a
 second instance beside production, or a container on the machine running ` + "`" + `af` + "`" + `
 are all fine. Production is not.
 
-Copies on one server are not kept apart from each other: a migration or a service in one
-can reach the others. So keep nothing else on that server.
+Use a dedicated server with password authentication for every client. Give
+the admin login a strong, unique password in the URL. Keep the server free
+of other databases and do not allow connections without a password.
+Before you make a copy, grant any operators who need it explicit access
+to ` + "`" + `postgres` + "`" + `. The provider revokes ` + "`" + `CONNECT` + "`" + ` from ` + "`" + `PUBLIC` + "`" + ` on ` + "`" + `postgres` + "`" + `
+and ` + "`" + `template1` + "`" + `. Other databases that allow everyone to connect remain
+open, including a custom database named in the admin URL. Restrict access
+to those databases yourself.
 
 There is no ` + "`" + `project` + "`" + `. A manifest that sets one for ` + "`" + `pgurl` + "`" + ` is refused at
 validation rather than ignored, because a field that is accepted and never read
@@ -18187,15 +18193,14 @@ is a field somebody writes and believes.
 
 | Name | What it is |
 | --- | --- |
-| ` + "`" + `af_c_<nanoseconds>` + "`" + ` | A candidate: the empty database a refresh fills, masks and verifies. Removed whether the refresh succeeds or fails, and any left by a killed run are swept by the next one. |
+| ` + "`" + `af_c_<nanoseconds>` + "`" + ` | A candidate: the empty database a refresh fills, masks and verifies. A later refresh can remove an abandoned candidate once it is over six hours old and no refresh holds the lock. |
 | ` + "`" + `af_g_<version>` + "`" + ` | A golden. Marked ` + "`" + `IS_TEMPLATE` + "`" + `, with connections refused. |
 | ` + "`" + `af_b_<environment>` + "`" + ` | One environment's branch, made with ` + "`" + `CREATE DATABASE ... TEMPLATE` + "`" + `. |
+| the role ` + "`" + `af_b_<environment>` + "`" + ` | The login of that branch. It goes when the branch goes. |
 
-Every one of them carries a JSON marker in its database comment, and that
-marker is what the provider reads before it drops anything. A database whose
-name matches the scheme and whose comment does not is refused, not adopted and
-not deleted: names collide, and a provider that trusted the prefix would
-eventually destroy data it never created.
+The provider checks a database's comment before removing it. During
+creation it can remove a staging database before it has a comment, but
+only under its keyed temporary name, while closed and owned by the admin login.
 
 The golden is sealed once it is published, and both halves are load bearing. A
 template database cannot be dropped until something unmarks it on purpose, so
@@ -18203,6 +18208,56 @@ a golden cannot go while an environment is still using its copy.
 ` + "`" + `ALLOW_CONNECTIONS false` + "`" + ` stops it drifting from what was verified, and stops
 one forgotten ` + "`" + `psql` + "`" + ` session breaking every branch made after it, because
 Postgres refuses to copy a template while a session is connected to it.
+
+## Each copy has a login of its own
+
+Your services, migrations and checks open a copy with a login made for that copy. It owns
+the tables, functions and types in it. It cannot open another copy or a golden, and it cannot
+create or drop a database. The login in ` + "`" + `PGURL_ADMIN_URL` + "`" + ` stays with ` + "`" + `af` + "`" + `.
+
+| Permission missing from the admin login | Result |
+| --- | --- |
+| ` + "`" + `CREATEDB` + "`" + ` | The provider refuses to start. |
+| ` + "`" + `CREATEROLE` + "`" + ` | A refresh can run. Making a copy stops because the server cannot keep copies apart. |
+| Permission to close the maintenance databases | Ask the owner to revoke public access before making copies. |
+| A password in the URL | The provider cannot seal a golden or issue a login. |
+
+A copy used to run as the server login. If it was a superuser or had
+` + "`" + `BYPASSRLS` + "`" + `, it skipped row level security even on tables with
+` + "`" + `FORCE ROW LEVEL SECURITY` + "`" + `. The new login has neither right. As table
+owner it still skips ordinary row policies.
+Forced row security hides rows during rehearsal unless a policy lets the copy login see them.
+
+Here is what changes for migrations and services.
+
+| A migration or service that | Now |
+| --- | --- |
+| creates a role | fails. The copy login can change its own role settings. |
+| switches roles | On PostgreSQL 14 a role can switch to any role it belongs to. |
+| installs an extension that Postgres does not trust, such as ` + "`" + `postgis` + "`" + ` | fails, unless the golden has it already |
+| runs ` + "`" + `ALTER DATABASE` + "`" + ` or ` + "`" + `COMMENT ON DATABASE` + "`" + ` on its own copy | fails. Set the parameter in your connection string. |
+| reads a table with ` + "`" + `FORCE ROW LEVEL SECURITY` + "`" + ` | sees what the policies allow for the copy owner |
+| uses ` + "`" + `COPY ... PROGRAM` + "`" + `, server files, or an event trigger | fails |
+
+Migrations that need a superuser fail in rehearsal, just as on hosted databases without superuser rights.
+
+A copy login cannot remove or update an extension installed by the server administrator.
+
+The statement times for Rails, Django, Alembic and Knex need an event trigger, so with this
+provider the report does not have them.
+
+### Upgrading
+
+Stop older environments with ` + "`" + `af down` + "`" + `. Rotate the server password, run
+` + "`" + `af golden refresh` + "`" + ` and then run ` + "`" + `af up` + "`" + `. Older copies cannot issue a
+private login. An old golden can still be removed. It cannot supply new
+copies until you refresh.
+
+The provider authenticates the scan record with a key derived from the
+admin password. The seal lasts 60 days. After a password change or when
+the seal expires, run ` + "`" + `af golden refresh` + "`" + ` to make a new golden. Keep
+seed commands and source dumps under your control. They run during
+refresh, before a copy has its own login.
 
 ## Branch time is not flat, and that is the trade
 
@@ -18241,7 +18296,7 @@ until the day it does not.
 
 ## What it needs, and what it refuses
 
-The role in ` + "`" + `PGURL_ADMIN_URL` + "`" + ` needs ` + "`" + `CREATEDB` + "`" + `. That is checked when the
+The role in ` + "`" + `PGURL_ADMIN_URL` + "`" + ` needs ` + "`" + `CREATEDB` + "`" + `, and ` + "`" + `CREATEROLE` + "`" + ` to keep copies apart. The first is checked when the
 provider starts, not when the first ` + "`" + `CREATE DATABASE` + "`" + ` runs, so the refusal
 arrives before a refresh has read production rather than after.
 
@@ -20662,6 +20717,7 @@ af golden refresh
 | Flag | Default | What it does |
 | --- | --- | --- |
 | ` + "`" + `--branch` + "`" + ` | - | Git branch to use (default: the current branch). |
+| ` + "`" + `--json` + "`" + ` | ` + "`" + `false` + "`" + ` | Print the refresh result as JSON. |
 
 ### ` + "`" + `af golden verify` + "`" + `
 

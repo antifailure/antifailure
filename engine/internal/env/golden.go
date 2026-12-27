@@ -20,6 +20,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/antifailure/antifailure/engine/internal/db/pgcopy"
+	"github.com/antifailure/antifailure/engine/internal/db/pgurl"
 	supabasedb "github.com/antifailure/antifailure/engine/internal/db/supabase"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/events"
@@ -1414,14 +1415,19 @@ func (o *Orchestrator) MaskVerify(ctx context.Context) (verify.Report, error) {
 	}
 	defer closeConn()
 
+	return o.scanCopy(ctx, conn)
+}
+
+func (o *Orchestrator) scanCopy(ctx context.Context, conn *pgx.Conn) (verify.Report, error) {
 	unruled, err := o.unruledColumns(ctx, conn)
 	if err != nil {
 		return verify.Report{}, err
 	}
-	return verify.Scan(ctx, conn, verify.Options{
-		Now:     func() time.Time { return o.opts.Clock.Now() },
-		Unruled: unruled,
-	})
+	opts := verify.Options{Now: o.opts.Clock.Now, Unruled: unruled}
+	if db := o.opts.Manifest.Database; db != nil && db.Provider == schema.DBPgURL {
+		return pgurl.ScanCopy(ctx, conn, opts)
+	}
+	return verify.Scan(ctx, conn, opts)
 }
 
 // connectBranch opens a reading session and a connection to this
@@ -1457,6 +1463,14 @@ func connectSession(ctx context.Context, o *Orchestrator, s *session) (*pgx.Conn
 	conn, err := pgx.Connect(ctx, url.Reveal())
 	if err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFDB004, "env", o.envID)
+	}
+	// A diagnostic read must fail if it would silently see only some rows.
+	// This setting does not bypass a policy or change the service login.
+	if s.dbProv.Name() == "pgurl" {
+		if _, err := conn.Exec(ctx, "SET row_security = off"); err != nil {
+			_ = conn.Close(context.WithoutCancel(ctx))
+			return nil, err
+		}
 	}
 	return conn, nil
 }
@@ -1732,6 +1746,9 @@ func (o *Orchestrator) VerifyGolden(ctx context.Context, version string) (verify
 	defer s.close()
 
 	verifyEnv := o.envID + "-verify"
+	if s.dbProv.Name() == "pgurl" {
+		verifyEnv = "verify/" + rand.Text()
+	}
 	branch, _, err := o.guardedBranch(ctx, s, version, verifyEnv, false, nil)
 	if err != nil {
 		return verify.Report{}, err
@@ -1762,14 +1779,7 @@ func (o *Orchestrator) VerifyGolden(ctx context.Context, version string) (verify
 	}
 	defer func() { _ = conn.Close(context.Background()) }()
 
-	unruled, err := o.unruledColumns(ctx, conn)
-	if err != nil {
-		return verify.Report{}, err
-	}
-	return verify.Scan(ctx, conn, verify.Options{
-		Now:     func() time.Time { return o.opts.Clock.Now() },
-		Unruled: unruled,
-	})
+	return o.scanCopy(ctx, conn)
 }
 
 // platformRulesAfterCopy decides which platform tables the rules may leave

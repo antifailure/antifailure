@@ -237,6 +237,12 @@ func (o *Orchestrator) guardedBranch(
 				return provider.Branch{}, false, err
 			}
 		}
+		if fresh, ok := s.dbProv.(interface {
+			BranchForCheck(context.Context, string, string) (provider.Branch, error)
+		}); ok && !mayKeep {
+			b, err := fresh.BranchForCheck(ctx, version, branchEnvID)
+			return b, false, err
+		}
 		b, err := s.dbProv.Branch(ctx, version, branchEnvID)
 		return b, false, err
 	}

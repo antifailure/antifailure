@@ -362,3 +362,12 @@ load:
 		"a delete almost always carries an id, so an unsafe list that only blocks the "+
 			"top level blocks the one case nobody sends")
 }
+
+func TestServiceCannotRequestPgurlAdmin(t *testing.T) {
+	for _, body := range []string{
+		minimal + "    env:\n      - name: PGURL_ADMIN_URL\ndatabase:\n  provider: pgurl\n",
+		minimal + "    env:\n      - name: OTHER\n        from: MY_ADMIN\ndatabase:\n  provider: pgurl\n  api_key_env: MY_ADMIN\n",
+	} {
+		require.Contains(t, messages(problems(t, mustFail(t, body))), "pgurl admin login")
+	}
+}

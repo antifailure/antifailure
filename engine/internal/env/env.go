@@ -1685,6 +1685,7 @@ func (o *Orchestrator) newDatabaseProvider(ctx context.Context) (provider.Databa
 				"sources", strings.Join(o.secretChain().Considered(ctx), ", "))
 		}
 		p, err := pgurldb.New(ctx, pgurldb.Options{
+			Register:    o.opts.Redactor.Register,
 			AdminURL:    adminURL,
 			Variable:    name,
 			Clock:       o.opts.Clock,
@@ -2936,6 +2937,11 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 				aferrors.Coded(aferrors.AFDB016,
 					"variable", o.opts.Manifest.Database.SourceURLEnv)
 		}
+		for _, g := range goldens {
+			if g.RefreshReason != "" && g.Provenance == want {
+				return "", zero, secrets.Value{}, secrets.Value{}, false, pgurldb.RefreshRequired(g.ID, g.RefreshReason)
+			}
+		}
 		return "", zero, secrets.Value{}, secrets.Value{}, false,
 			aferrors.Coded(aferrors.AFDB012, "count", fmt.Sprint(refused))
 	}
@@ -3136,6 +3142,9 @@ func (o *Orchestrator) branchFrom(
 		if err := s.journal.Commit(ctx, rec.ID, branch.ProviderRef); err != nil {
 			return "", zero, secrets.Value{}, secrets.Value{}, err
 		}
+	}
+	if branch.From != "" {
+		version = branch.From
 	}
 	direct, err := s.dbProv.ConnString(ctx, branch, provider.ConnDirect)
 	if err != nil {

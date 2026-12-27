@@ -3,9 +3,15 @@ package env
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/moby/moby/client"
+
+	"github.com/antifailure/antifailure/engine/internal/dockerutil"
+	"github.com/antifailure/antifailure/engine/pkg/provider"
 
 	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
@@ -266,6 +272,22 @@ func (s serviceExecer) ImageDigest(ctx context.Context, service string) (string,
 func (s serviceExecer) container(
 	ctx context.Context, service string,
 ) (lr *local.Runtime, containerID string, done func(), err error) {
+	var expected *url.URL
+	if db := s.o.opts.Manifest.Database; db != nil && db.Provider == schema.DBPgURL {
+		p, e := s.o.newDatabaseProvider(ctx)
+		if e != nil {
+			return nil, "", nil, fmt.Errorf("cannot verify the pgurl login: %w", e)
+		}
+		defer func() { _ = p.Close() }()
+		conn, e := p.ConnString(ctx, provider.Branch{EnvID: s.o.envID}, provider.ConnDirect)
+		if e != nil {
+			return nil, "", nil, fmt.Errorf("cannot verify the pgurl login: %w", e)
+		}
+		expected, e = url.Parse(conn.ServiceDatabaseURL().Reveal())
+		if e != nil || expected.User == nil {
+			return nil, "", nil, fmt.Errorf("cannot verify the pgurl login")
+		}
+	}
 	rt, err := s.o.newRuntime(ctx)
 	if err != nil {
 		return nil, "", nil, err
@@ -293,7 +315,39 @@ func (s serviceExecer) container(
 		release()
 		return nil, "", nil, fmt.Errorf("service %q is not running in this environment", service)
 	}
+	if expected != nil && !matchesCopy(ctx, containerID, expected) {
+		release()
+		return nil, "", nil, fmt.Errorf("cannot verify the pgurl login in the running service. Run af down and af up")
+	}
 	return lr, containerID, release, nil
+}
+
+// The relay rewrites the host and port. The login and database must still
+// match, even for an older service that was already running.
+func matchesCopy(ctx context.Context, id string, expected *url.URL) bool {
+	cli, err := dockerutil.Client()
+	if err != nil {
+		return false
+	}
+	defer func() { _ = cli.Close() }()
+	info, err := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if err != nil || info.Container.Config == nil {
+		return false
+	}
+	return sameCopyLogin(info.Container.Config.Env, expected)
+}
+func sameCopyLogin(vars []string, expected *url.URL) bool {
+	matched := false
+	for _, v := range vars {
+		if raw, ok := strings.CutPrefix(v, "DATABASE_URL="); ok {
+			u, err := url.Parse(raw)
+			if matched || err != nil || u.User == nil || u.User.String() != expected.User.String() || u.Path != expected.Path || u.RawQuery != expected.RawQuery || u.Scheme != expected.Scheme {
+				return false
+			}
+			matched = true
+		}
+	}
+	return matched
 }
 
 // runtimeKind names the runtime this environment runs on, the way newRuntime

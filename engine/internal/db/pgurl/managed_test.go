@@ -106,9 +106,8 @@ func TestTheRoleProbeReachesTheVendorAwareRefusal(t *testing.T) {
 	ctx := context.Background()
 	requireSuperuser(t, admin)
 
-	const role = "af_pgurl_test_vendor_nocreate"
-	execAdmin(t, admin, "DROP ROLE IF EXISTS "+role)
-	execAdmin(t, admin, fmt.Sprintf("CREATE ROLE %s LOGIN PASSWORD 'test' NOCREATEDB", role))
+	role := testRole()
+	execAdmin(t, admin, fmt.Sprintf("CREATE ROLE %s LOGIN PASSWORD %s NOCREATEDB", role, testVerifier(t, "test")))
 	t.Cleanup(func() { execAdmin(t, admin, "DROP ROLE IF EXISTS "+role) })
 
 	tiger, ok := managed.Recognize("service.project.tsdb.cloud.timescale.com:30477")

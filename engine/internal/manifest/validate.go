@@ -612,6 +612,19 @@ func (v *validator) database(m *schema.Manifest) {
 			"The database declares both a source and a seed command.",
 			"A golden is built either from production or from a seed, not both. Remove one.")
 	}
+	if d.Provider == schema.DBPgURL {
+		admin := d.APIKeyEnv
+		if admin == "" {
+			admin = pgurl.DefaultVariable
+		}
+		for i, svc := range m.Services {
+			for j, e := range svc.Env {
+				if strings.EqualFold(e.StoredName(svc.Name), admin) {
+					v.add(fmt.Sprintf("services[%d].env[%d]", i, j), "A service requests the pgurl admin login.", "Remove this variable. The service receives its own database login.")
+				}
+			}
+		}
+	}
 	if d.Provider == schema.DBPgURL && d.Project != "" {
 		// Refused rather than ignored, which is the rule this repository
 		// learned from replicas, resources.cpu and resources.memory: a field
