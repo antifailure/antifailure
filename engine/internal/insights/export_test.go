@@ -64,5 +64,8 @@ func WatchOnce(ctx context.Context, conn *pgx.Conn) Looks {
 // BeforeCommit is what an applier calls.
 func (l Looks) BeforeCommit(ctx context.Context) { l.s.beforeCommit(ctx) }
 
+// Unread is the longest time without a look.
+func (l Looks) Unread() time.Duration { return l.s.apart() }
+
 // Finish ends it and returns the report.
 func (l Looks) Finish() []LockHold { return l.s.finish() }

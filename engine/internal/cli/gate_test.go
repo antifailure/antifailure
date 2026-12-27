@@ -8,6 +8,7 @@ package cli
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -15,6 +16,7 @@ import (
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 func defaultGate() report.Policy { return report.Configure(nil) }
@@ -63,6 +65,71 @@ func TestGate_ALockBetweenTheThresholdsWarnsAndDoesNotFail(t *testing.T) {
 		Workflows: []report.Workflow{{Name: "checkout", Verdict: report.VerdictPass}}}
 	require.Equal(t, report.VerdictWarn, r.Verdict())
 	require.NoError(t, ciExit(r), "a warning must not fail the build")
+}
+
+// A time without a look in which a lock over the limit fits is a check that did not
+// run. A shorter one is a normal limit.
+func TestGate_LocksNobodyLookedAtForAsLongAsTheLimitAreNotChecked(t *testing.T) {
+	t.Parallel()
+	project := report.Configure(&schema.Policy{MigrationLock: &schema.LockPolicy{WarnMS: 100, FailMS: 5000}})
+	strict := report.Configure(&schema.Policy{MigrationLock: &schema.LockPolicy{WarnMS: 100, FailMS: 700}})
+	tiny := report.Configure(&schema.Policy{MigrationLock: &schema.LockPolicy{WarnMS: 45, FailMS: 50}})
+	accepts := report.Configure(&schema.Policy{Unevaluated: schema.PolicyWarn})
+	for _, c := range []struct {
+		name    string
+		unread  float64
+		cutOff  bool
+		policy  report.Policy
+		level   report.Level
+		says    string
+		checked bool
+	}{
+		{name: "below", unread: 1999, policy: defaultGate(), checked: true},
+		{name: "equal", unread: 2000, policy: defaultGate(), level: report.LevelFail, says: "was not read for 2.0s, and the limit for a lock is 2.0s"},
+		{name: "above", unread: 4300, policy: defaultGate(), level: report.LevelFail, says: "was not read for 4.3s, and the limit for a lock is 2.0s"},
+		{name: "below the project's higher limit", unread: 4300, policy: project, checked: true},
+		{name: "above the project's lower limit", unread: 800, policy: strict, level: report.LevelFail, says: "the limit for a lock is 700ms"},
+		{name: "a normal time, over a very low limit", unread: 250, policy: tiny, checked: true},
+		{name: "more than a normal time, over a very low limit", unread: 251, policy: tiny, level: report.LevelFail, says: "the limit for a lock is 50ms"},
+		{name: "the project accepts what was not checked", unread: 4300, policy: accepts, level: report.LevelWarn, says: "4.3s"},
+		{name: "lost, and below", unread: 900, cutOff: true, policy: defaultGate(), level: report.LevelFail, says: "was lost before the migrations ended, and for up to 900ms"},
+	} {
+		full := lockRun(40, false)
+		note := insights.LocksUnread + "1.9s at a time, so a lock may have been held that much longer"
+		full.Rehearsal.LocksUnreadMS, full.Rehearsal.LocksCutOff = c.unread, c.cutOff
+		full.Missing = []string{note}
+		findings, migration := migrationFindings(full, c.policy)
+		run := report.Run{Findings: findings, Migration: migration,
+			Workflows: []report.Workflow{{Name: "checkout", Verdict: report.VerdictPass}}}
+		out := run.Markdown()
+		if c.checked {
+			require.Empty(t, findings, c.name)
+			require.Contains(t, migration.Notes, note, c.name)
+			require.Contains(t, out, "Ready to merge", c.name)
+			continue
+		}
+		require.Len(t, findings, 1, c.name)
+		require.Equal(t, "migration_lock_not_checked", findings[0].Rule, c.name)
+		require.Equal(t, c.level, findings[0].Level, c.name)
+		require.Contains(t, findings[0].Detail, c.says, c.name)
+		require.NotContains(t, migration.Notes, note, "%s: the note calls it a normal limit", c.name)
+		require.NotContains(t, out, "Ready to merge", c.name)
+		require.Equal(t, c.level == report.LevelFail, ciExit(run) != nil, c.name)
+	}
+}
+
+// What was seen over the limit fails, whatever went unseen beside it.
+func TestGate_ALockSeenOverTheLimitFailsBesideATimeWithoutALook(t *testing.T) {
+	t.Parallel()
+	full := lockRun(4200, false)
+	full.Rehearsal.LocksUnreadMS = 3000
+	findings, _ := migrationFindings(full, report.Configure(&schema.Policy{Unevaluated: schema.PolicyWarn}))
+	require.Len(t, findings, 2)
+	i := slices.IndexFunc(findings, func(f report.Finding) bool { return f.Rule == ruleMigrationLock })
+	require.GreaterOrEqual(t, i, 0)
+	require.Equal(t, report.LevelFail, findings[i].Level)
+	run := report.Run{Findings: findings, Workflows: []report.Workflow{{Name: "checkout", Verdict: report.VerdictPass}}}
+	require.Contains(t, run.Markdown(), "Not ready to merge")
 }
 
 func TestGate_TheReportSaysHowOftenLocksAreLookedAt(t *testing.T) {

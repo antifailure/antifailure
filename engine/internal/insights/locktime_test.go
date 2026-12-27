@@ -18,7 +18,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	afgate "github.com/antifailure/antifailure/engine/internal/gate"
 	"github.com/antifailure/antifailure/engine/internal/insights"
+	afreport "github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 )
 
@@ -262,6 +264,8 @@ type endsSessions struct {
 	watcher uint32
 	seen    time.Duration
 	after   time.Duration
+	// then is a table to lock when nobody looks any more, in a transaction of its own.
+	then string
 }
 
 func (*endsSessions) Name() string { return "container" }
@@ -285,25 +289,128 @@ func (e *endsSessions) Apply(
 	if _, err := tx.Exec(ctx, "SELECT pg_terminate_backend($1)", e.watcher); err != nil {
 		return nil, err
 	}
+	if e.then != "" {
+		if err := tx.Commit(ctx); err != nil {
+			return nil, err
+		}
+		if tx, err = conn.Begin(ctx); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, "LOCK TABLE "+e.then+" IN ACCESS EXCLUSIVE MODE"); err != nil {
+			return nil, err
+		}
+	}
 	time.Sleep(e.after)
 	return nil, tx.Commit(ctx)
 }
 
 func TestLockTime_AWatcherThatIsCutOffIsSaid(t *testing.T) {
-	db, done := requireDatabase(t, "locktimecut")
+	for _, c := range []struct {
+		name        string
+		seen, after time.Duration
+		cutOff      bool
+	}{
+		{"early", 2 * between, 11 * between, true},
+		{"before the end", 2 * between, 5 * between, true},
+		{"in the last moment", 2 * between, between / 4, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			db, done := requireDatabase(t, "locktimecut")
+			defer done()
+			command := &endsSessions{watcher: db.watch.PgConn().PID(), seen: c.seen, after: c.after}
+			r, err := insights.Rehearse(context.Background(), db.conn, db.watch, db.url,
+				insights.Discover(migrationsFS(map[string]string{"001_x.sql": "SELECT 1;"})),
+				command, insights.LargeTableRows)
+			require.NoError(t, err)
+			require.False(t, r.Failed, r.Error)
+			require.Less(t, holdOn(t, r.Locks, "orders").HeldMS, inMS(c.seen+c.after),
+				"the watcher was not cut off, so this shows nothing")
+
+			t.Logf("not read for %.0fms", r.LocksUnreadMS)
+			require.GreaterOrEqual(t, r.LocksUnreadMS, inMS(c.after))
+			if !c.cutOff {
+				// A slow machine can need longer than the last moment for its COMMIT.
+				require.False(t, r.LocksCutOff && r.LocksUnreadMS <= 250, "%.0fms", r.LocksUnreadMS)
+				return
+			}
+			require.True(t, r.LocksCutOff)
+			require.Contains(t, strings.Join(r.Missing, "\n"), "pg_locks was not read for up to ")
+		})
+	}
+}
+
+// While the migration waits for a look it runs nothing, so that is no time in which a
+// lock goes unseen. A look at a catalogue that the migration locked waits a second.
+func TestLockTime_TheWaitForALookIsNotATimeWithoutOne(t *testing.T) {
+	for name, another := range map[string]bool{"the last look": false, "a look before another": true} {
+		t.Run(name, func(t *testing.T) {
+			db, done := requireDatabase(t, "locktimeown")
+			defer done()
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			watch, late := watchLate(t, ctx, db)
+			defer func() { _ = watch.Close(context.Background()) }()
+			looks := insights.WatchOnce(ctx, watch)
+
+			const wait = 10 * between
+			late.by.Store(int64(wait))
+			late.refused = time.Now().Add(time.Hour)
+			from := time.Now()
+			looks.BeforeCommit(ctx)
+			require.GreaterOrEqual(t, time.Since(from), wait, "the look did not keep anybody waiting")
+			if another {
+				late.by.Store(0)
+				late.refused = time.Time{}
+				looks.BeforeCommit(ctx)
+				require.Less(t, looks.Unread(), wait)
+			}
+			looks.Finish()
+			require.Less(t, looks.Unread(), wait)
+		})
+	}
+}
+
+// Some locks were seen, then nobody looked any more. The long lock that came then is
+// in no list, so the answer has to come from the time without a look.
+func TestLockTime_ALongLockAfterTheWatcherIsLostIsNotReadyToMerge(t *testing.T) {
+	db, done := requireDatabase(t, "locktimelong")
 	defer done()
-	command := &endsSessions{watcher: db.watch.PgConn().PID(), seen: 2 * between, after: 5 * between}
+	command := &endsSessions{watcher: db.watch.PgConn().PID(), seen: between, after: 11 * between, then: "users"}
 	r, err := insights.Rehearse(context.Background(), db.conn, db.watch, db.url,
 		insights.Discover(migrationsFS(map[string]string{"001_x.sql": "SELECT 1;"})),
 		command, insights.LargeTableRows)
 	require.NoError(t, err)
 	require.False(t, r.Failed, r.Error)
+	require.Len(t, r.Locks, 1, "only the short lock was seen")
+	require.Equal(t, "orders", r.Locks[0].Table)
 
-	hold := holdOn(t, r.Locks, "orders")
-	require.Less(t, hold.HeldMS, inMS(command.seen+command.after),
-		"the watcher was not cut off, so this shows nothing")
-	require.Contains(t, strings.Join(r.Missing, "\n"), "pg_locks was not read for up to ",
-		"%.0fms and not a word about the time after that", hold.HeldMS)
+	findings, migration := afgate.MigrationFindings(insights.Full{Rehearsal: &r, Missing: r.Missing}, afreport.Configure(nil))
+	out := afreport.Run{Findings: findings, Migration: migration,
+		Workflows: []afreport.Workflow{{Name: "checkout", Verdict: afreport.VerdictPass}}}.Markdown()
+	require.NotContains(t, out, "Ready to merge")
+	require.Contains(t, out, "Nobody could check how long the migrations held their locks.")
+	// A write to a connection that is gone can fail before anybody reads the server's
+	// last words. That happened on Windows.
+	require.Regexp(t, "The first look that failed said: .*(terminating connection due to administrator command|"+
+		"connection was forcibly closed by the remote host|connection reset by peer|broken pipe)", out, "and why")
+}
+
+// A read that is refused, with a connection that lives, is not one that is lost.
+func TestLockTime_AWatcherThatWasRefusedIsNotCutOff(t *testing.T) {
+	db, done := requireDatabase(t, "locktimeback")
+	defer done()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	watch, late := watchLate(t, ctx, db)
+	defer func() { _ = watch.Close(context.Background()) }()
+	late.refused = time.Now().Add(time.Hour)
+
+	r, err := insights.Rehearse(ctx, db.conn, watch, db.url, insights.Discover(migrationsFS(
+		map[string]string{"001_slow.sql": "LOCK TABLE orders IN SHARE MODE;\nSELECT pg_sleep(0.6);\n"})),
+		&insights.SQLApplier{}, insights.LargeTableRows)
+	require.NoError(t, err)
+	require.False(t, r.LocksCutOff)
+	require.GreaterOrEqual(t, r.LocksUnreadMS, 600.0, "no look ever came back, and that time counts")
 }
 
 // waitFor waits until somebody waits for a lock on orders.

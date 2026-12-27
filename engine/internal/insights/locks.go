@@ -23,8 +23,9 @@ import (
 // percent faster and 8 percent slower, so a smaller cost would not have shown.
 const LockSampleInterval = 50 * time.Millisecond
 
-// wideGap is how long there may be no look before the report says so.
-const wideGap = 5 * LockSampleInterval
+// WideGap is how long there may be no look before the report says so. A shorter time
+// is normal, however low the project's limit for a lock is.
+const WideGap = 5 * LockSampleInterval
 
 // LockHold is the strongest lock one table was seen under, and for how long.
 type LockHold struct {
@@ -85,8 +86,12 @@ type sampler struct {
 	asked time.Time
 	ours  time.Duration
 
+	// failed says that the last look did, and cutOff that no look could come after
+	// it and that it was not the end of the run anyway.
+	failed, cutOff bool
 	// widest is the longest time without a look, also before the first and
-	// after the last.
+	// after the last. The migration's wait for a look is not in it: it runs
+	// nothing then, so no lock of its own goes unseen.
 	widest time.Duration
 
 	// looks counts the samples that read pg_locks, and refused the looks before
@@ -145,9 +150,23 @@ func (s *sampler) finish() []LockHold {
 	// Looks that failed until the end, a lost connection for one, have no later
 	// look that could say how long nobody looked.
 	s.mu.Lock()
-	s.widest = max(s.widest, time.Since(s.last.sent))
+	gap := time.Since(s.last.sent) - s.ours
+	s.widest = max(s.widest, gap)
+	failed := s.failed
 	s.mu.Unlock()
+	// The last look can also have failed for a moment, over a lock the migration had
+	// on the catalogue. That is gone now, so only a dead connection fails again.
+	if failed && gap > WideGap {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		s.cutOff = !s.answers(ctx)
+	}
 	return s.result()
+}
+
+// answers reports whether the server still answers the watching connection.
+func (s *sampler) answers(ctx context.Context) bool {
+	return s.conn.Ping(ctx) == nil
 }
 
 // beforeCommit looks once, and returns when it has.
@@ -408,6 +427,7 @@ func (s *sampler) sample(ctx context.Context, periodic bool) bool {
 	// meanwhile has to be able to say since when it waits.
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.failed = err != nil
 	if err != nil {
 		// Keep the first error. A cancelled context at the end of the run
 		// produces one every tick and the first is the informative one.
@@ -506,7 +526,7 @@ func (s *sampler) count(now look) {
 	// The server's clock can be set while the migration runs. The two looks
 	// were never further apart than this process saw.
 	proven = min(proven, now.done.Sub(before.sent)) - s.ours
-	s.widest = max(s.widest, now.done.Sub(before.sent))
+	s.widest = max(s.widest, now.done.Sub(before.sent)-s.ours)
 	s.last, s.ours = now, 0
 	if proven <= 0 {
 		return

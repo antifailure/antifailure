@@ -73,7 +73,11 @@ together. The report names the strongest one, and that one may have been held fo
 
 The time can be short, by about 50 milliseconds plus the time one look takes for each
 transaction. So sixty transactions of 45 milliseconds each can add up to 0. If there was no
-look for more than 250 milliseconds, the report says for how long.
+look for more than 250 milliseconds, the report says for how long. If that is also as long as
+your `fail_ms`, or if the connection that looks was lost, the locks count as not checked. The
+report then does not say ready to merge, and `policy.unevaluated` decides whether the check
+fails. With `unevaluated: ignore` the report only keeps the note. A lock shorter than 250
+milliseconds can go unseen without a word, so do not rely on a lower `fail_ms`.
 
 When the rehearsal applies the SQL files itself, it reads the locks once more before each
 `COMMIT`, and the wait for that is not counted. A table that no two looks saw the same

@@ -12,6 +12,7 @@ package gate
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -31,10 +32,13 @@ const (
 	// not run. It has a name of its own so that a refusal never reads as a failure.
 	RuleMigrationNotChecked = "migration_not_checked"
 	RuleMigrationLock       = "migration_lock"
-	RuleMigrationRewrite    = "migration_rewrite"
-	RuleMigrationLint       = "migration_lint"
-	RulePlanRegression      = "plan_regression"
-	RuleQueryRegression     = "query_regression"
+	// RuleLockNotChecked is nobody having looked at the locks for so long that one
+	// over the limit can have gone unseen. It is no lock that was seen.
+	RuleLockNotChecked   = "migration_lock_not_checked"
+	RuleMigrationRewrite = "migration_rewrite"
+	RuleMigrationLint    = "migration_lint"
+	RulePlanRegression   = "plan_regression"
+	RuleQueryRegression  = "query_regression"
 	// RuleRollingBreak is the previous release breaking on the migrated
 	// database. RuleRollingUnverified is nobody knowing whether it does. It has
 	// a name of its own so that a gap never reads as a break.
@@ -98,6 +102,19 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 				f.Rule, f.Level, f.Fix = RuleRecordLoss, p.MigrationFailed, "Keep the original records until you have verified the replacement."
 			}
 			out = append(out, f)
+		}
+		if why := locksUnread(r, p); why != "" && p.Unevaluated != report.LevelIgnore {
+			// The finding says it, and the note calls it a normal limit.
+			m.Notes = slices.DeleteFunc(m.Notes, func(n string) bool {
+				return strings.HasPrefix(n, insights.LocksUnread)
+			})
+			out = append(out, report.Finding{
+				Rule: RuleLockNotChecked, Level: p.Unevaluated, NotChecked: true, FromPage: true,
+				Title:  "Nobody could check how long the migrations held their locks.",
+				Detail: why,
+				Fix: "Run the check again. If this comes back, look for a migration that ends other " +
+					"database sessions, or give the database more CPU time.",
+			})
 		}
 		for _, l := range r.Locks {
 			level := p.LockLevel(l.HeldMS)
@@ -220,6 +237,27 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 			Fix: fix})
 	}
 	return out, m
+}
+
+// locksUnread says why a lock over the project's limit can have gone unseen, and
+// nothing when it cannot. The limit is inclusive for a lock, so it is here too.
+func locksUnread(r *insights.Rehearsal, p report.Policy) string {
+	why := ""
+	if r.LocksUnreadWhy != "" {
+		why = " The first look that failed said: " + sentence(strings.TrimSuffix(r.LocksUnreadWhy, "."))
+	}
+	// Every run has an interval between two looks, so a limit as short as that would
+	// fail them all, and running the check again would not help.
+	wide := r.LocksUnreadMS > float64(insights.WideGap.Milliseconds())
+	switch {
+	case wide && p.LockFailMS > 0 && r.LocksUnreadMS >= p.LockFailMS:
+		return fmt.Sprintf("pg_locks was not read for %s, and the limit for a lock is %s, so a lock "+
+			"over the limit can have gone unseen.", msWord(r.LocksUnreadMS), msWord(p.LockFailMS)) + why
+	case r.LocksCutOff:
+		return fmt.Sprintf("The connection that reads pg_locks was lost before the migrations ended, "+
+			"and for up to %s nobody saw their locks.", msWord(r.LocksUnreadMS)) + why
+	}
+	return ""
 }
 
 // rollingFindings is what running the previous release on the migrated database
