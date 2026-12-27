@@ -86,7 +86,7 @@ func Findings(change Reading, base *Reading, gate report.Policy) ([]report.Findi
 		f := report.Finding{
 			FromPage: true, Rule: k.rule, Level: gate.ServiceCrash, Where: k.service,
 			Title: title(k, events), Detail: detail(k, events, base), Quoted: wrote(events), Fix: fixes[k.rule],
-			NewHere: k.verdict == fresh,
+			NewHere: k.verdict == fresh, Uncompared: k.verdict != fresh && k.verdict != old,
 		}
 		for _, e := range events {
 			f.Count += e.Count

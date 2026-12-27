@@ -680,7 +680,8 @@ could not tell the new crash from the old one.
 
 The base branch is not always measured. A change that touches no code has no
 second environment, for example. A crash then fails the check, and the report
-says that nothing was compared.
+says that nothing was compared. When the last run of the base branch had a crash
+of that service, the report says so, and says that nobody compared the reasons.
 
 A worker that ended with exit code 0 may be meant to finish. It is only a note
 when it ended on the base branch too, however it ended there, when the base

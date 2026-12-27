@@ -482,6 +482,9 @@ func (c *Comparison) sentences(checks []HistoryCheck) string {
 	places := map[string][]string{}
 	for _, check := range checks {
 		said := c.sentence(check.Key)
+		if check.Of.Uncompared && c.Relations[check.Key] == "known" {
+			said = strings.Replace(said, " Already ", " This service already crashed ", 1) + " Whether for the same reason was not compared."
+		}
 		if _, seen := places[said]; !seen {
 			order = append(order, said)
 		}

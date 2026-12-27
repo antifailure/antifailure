@@ -219,33 +219,61 @@ func TestWhatAServiceWroteStaysOnTheMachineOfTheRun(t *testing.T) {
 	require.NotContains(t, notes, "private", "a note goes into every report")
 }
 
-// Whether the base branch has the same crash is asked before the run is shared, and
-// it is still said in every copy that leaves the machine.
-func TestACrashThatIsOnTheBaseBranchIsSaidToBeThereWhereverItIsRead(t *testing.T) {
-	e := &Env{Redactor: redact.New()}
-	var run report.Run
-	run.Findings = (&heldBaseline{}).serviceFindings(e, &run, servicehealth.Reading{Watched: time.Minute, Events: []servicehealth.Event{
-		{Service: "api", Kind: "web", Rule: servicehealth.RuleCrashed, ExitCode: 3, Count: 1, Signature: "a", Lines: []string{"privateline"}},
-	}}, report.Configure(nil))
-	h := run.History(report.HistoryOptions{Policy: report.Configure(nil)})
-	relations := map[string]string{}
-	for _, c := range h.Checks {
-		relations[c.Key] = "known"
+// What the history knows about a crash is asked before the run is shared, and it is
+// still said in every copy that leaves the machine. It says that main has the same
+// crash only when this run compared the two.
+func TestWhatIsSaidAboutACrashOnTheBaseBranchIsTrueWhereverItIsRead(t *testing.T) {
+	const (
+		already    = "Already on `main`."
+		uncompared = "This service already crashed on `main`. Whether for the same reason was not compared."
+	)
+	crash := func(rule, signature string, part servicehealth.Part) servicehealth.Event {
+		return servicehealth.Event{Service: "api", Kind: "web", Rule: rule, ExitCode: 3, Count: 1,
+			Signature: signature, Part: part, After: time.Second, Lines: []string{"privateline"}}
 	}
-	run.Compare(h, &report.Comparison{Base: &report.ComparisonBase{Branch: "main"}, Relations: relations})
+	twin := func(r servicehealth.Reading) *env.BaselineTwin { return &env.BaselineTwin{Services: r} }
+	for name, c := range map[string]struct {
+		twin *env.BaselineTwin
+		rule string
+		part servicehealth.Part
+		says string
+	}{
+		"compared, and it is the same": {twin(servicehealth.Reading{Watched: time.Hour, Events: []servicehealth.Event{crash(servicehealth.RuleCrashed, "a", 0)}}), servicehealth.RuleCrashed, 0, already},
+		"compared, and it is another":  {twin(servicehealth.Reading{Watched: time.Hour, Events: []servicehealth.Event{crash(servicehealth.RuleCrashed, "b", 0)}}), servicehealth.RuleCrashed, 0, ""},
+		"no base":                      {nil, servicehealth.RuleCrashed, 0, uncompared},
+		"base watched too short":       {twin(servicehealth.Reading{}), servicehealth.RuleCrashed, 0, uncompared},
+		"base not driven through it, which nobody could check": {twin(servicehealth.Reading{Watched: time.Hour}), servicehealth.RuleCrashed, servicehealth.Alone, ""},
+		"base not driven through it, and it kept running":      {twin(servicehealth.Reading{Watched: time.Hour}), servicehealth.RuleLogged, servicehealth.Alone, uncompared},
+		"log of the base not read":                             {twin(servicehealth.Reading{Watched: time.Hour, Unread: []servicehealth.Unread{{Service: "api"}}}), servicehealth.RuleLogged, 0, uncompared},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := &Env{Redactor: redact.New()}
+			var run report.Run
+			run.Findings = (&heldBaseline{twin: c.twin}).serviceFindings(e, &run, servicehealth.Reading{
+				Watched: time.Minute, Events: []servicehealth.Event{crash(c.rule, "a", c.part)},
+			}, report.Configure(nil))
+			run = run.Redacted(redact.New().String)
+			h := run.History(report.HistoryOptions{Policy: report.Configure(nil)})
+			run.Compare(h, &report.Comparison{Base: &report.ComparisonBase{Branch: "main"}, Relations: map[string]string{
+				report.HistoryKey("finding", c.rule, "api"): "known",
+			}})
 
-	outputs := runOutputs(t, run)
-	outputs["comment of the run"] = run.Comment()
-	var log bytes.Buffer
-	ci := checkEnv(t, &log)
-	ci.Getenv = func(k string) string { return map[string]string{"CI": "1"}[k] }
-	writeReport(ci, run, "", "")
-	outputs["job log"] = log.String()
-	for _, name := range []string{"comment", "comment of the run", "job summary", "job log", "terminal, text"} {
-		require.Contains(t, outputs[name], "Already on `main`.", name)
-		require.Equal(t, name == "terminal, text", strings.Contains(outputs[name], "privateline"), name)
+			outputs := runOutputs(t, run)
+			outputs["comment of the run"] = run.Comment()
+			var log bytes.Buffer
+			ci := checkEnv(t, &log)
+			ci.Getenv = func(k string) string { return map[string]string{"CI": "1"}[k] }
+			writeReport(ci, run, "", "")
+			outputs["job log"] = log.String()
+			for _, name := range []string{"comment", "comment of the run", "job summary", "job log", "terminal, text"} {
+				for _, sentence := range []string{already, uncompared} {
+					require.Equal(t, sentence == c.says, strings.Contains(outputs[name], sentence), "%s: %s", name, sentence)
+				}
+				require.Equal(t, name == "terminal, text", strings.Contains(outputs[name], "privateline"), name)
+			}
+			require.NotContains(t, outputs["report JSON"], "privateline", "the key of the sentence is written there too")
+		})
 	}
-	require.NotContains(t, outputs["report JSON"], "privateline", "the key of the sentence is written there too")
 }
 
 // The history knows a crash by its rule and its service only. When this run has

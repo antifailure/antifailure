@@ -339,10 +339,13 @@ type Finding struct {
 	// only, so it takes another crash of the same service for this one. Such a
 	// finding is left out of it: the comparison in this run is the better answer.
 	NewHere bool `json:"-"`
-	Rule    string
-	Level   Level
-	Title   string
-	Detail  string
+	// Uncompared says that nobody could compare this with the base branch in this
+	// run. The history can then say that main has one, and not that it is the same.
+	Uncompared bool `json:"-"`
+	Rule       string
+	Level      Level
+	Title      string
+	Detail     string
 	// Quoted is what somebody else wrote and Detail does not repeat: the lines of a
 	// service, the message of a runtime. ForSharing puts a sentence of ours in its
 	// place, which says where to read it, and leaves Detail as it is. A place that
