@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/coverage"
+	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/uiinspect"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
@@ -303,8 +304,8 @@ func TestAShortKeyIsHiddenInWhatEveryAppShowed(t *testing.T) {
 	env, _, _ := twoApps(t)
 	env.o.learn("PIN", pin)
 	rep, findings, err := env.o.inspectApps(context.Background(), func(_ context.Context, service string, _ []coverage.Route) (*uiinspect.Report, error) {
-		return &uiinspect.Report{Verdict: "fail", Findings: []uiinspect.Finding{{
-			Kind: "uncaught_error", Severity: "blocking", Confidence: "high", URL: "http://shop.test/",
+		return &uiinspect.Report{Verdict: "fail", Inspected: []string{"/orders/" + pin}, Findings: []uiinspect.Finding{{
+			Kind: "uncaught_error", Severity: "blocking", Confidence: "high", URL: "/orders/" + pin, Control: "Pay " + pin,
 			Detail: "the page of " + service + " showed " + pin + " to everybody",
 		}}}, nil
 	})
@@ -314,4 +315,11 @@ func TestAShortKeyIsHiddenInWhatEveryAppShowed(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(said), "to everybody", "the finding itself stays")
 	require.NotContains(t, string(said), pin)
+
+	checks, looked := uiinspect.History(rep, nil, report.Configure(nil))
+	require.NotEmpty(t, checks)
+	require.Contains(t, looked, checks[0].GoneScope, "the page is the same page in both")
+	kept, err := json.Marshal([]any{checks, looked})
+	require.NoError(t, err)
+	require.NotContains(t, string(kept), pin)
 }

@@ -1045,9 +1045,9 @@ you saved from your base branch.
 If a migration removes something, it also runs your previous release against the
 migrated database. During a rolling deploy, both releases use that database.
 
-Exits 5 when a migration fails and 8 when the previous release breaks. Exits 7
-when your migrations could not be tested. Checks you turned off are listed by
-name.
+Exits 5 when a migration fails. Exits 8 when the previous release breaks or
+record loss fails the project policy. Exits 7 when your migrations could not
+be tested. Checks you turned off are listed by name.
 
 'af test' runs this for you when your change needs it.
 

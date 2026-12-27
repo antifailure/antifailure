@@ -113,7 +113,7 @@ the verdict.
 | Key | The finding |
 | --- | --- |
 | `migration_lock` | How long a migration held a lock on one table. Both figures are milliseconds, compared against a sampled lower bound, so a run that breaches one really did hold the lock at least that long. `fail_ms` must not be below `warn_ms`. |
-| `migration_failed` | The migrations did not apply to a branch with production's shape in it. |
+| `migration_failed` | The migrations did not apply or the [record comparison](/docs/concepts/insights) found fewer records or fewer filled values in a column. |
 | `migration_rewrite` | Postgres reported rewriting a table, which copies every row under a lock nothing can read through. |
 | `migration_lint` | Any of the seventeen migration lint rules. The finding names the rule it broke. |
 | `plan_regression` | A query plan got worse in one of three plan regressions: a table is now read end to end, an index is no longer used, or the planner's estimate grew. |

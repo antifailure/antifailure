@@ -25,6 +25,8 @@ import (
 // command line aliases these rather than keeping a second spelling.
 const (
 	RuleMigrationFailed = "migration_failed"
+	RuleRecordLoss      = "migration_record_loss"
+	RuleRecordRemoval   = "migration_record_removal"
 	// RuleMigrationNotChecked is a migration with a statement that Antifailure does
 	// not run. It has a name of its own so that a refusal never reads as a failure.
 	RuleMigrationNotChecked = "migration_not_checked"
@@ -50,14 +52,17 @@ const (
 // important one.
 func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *report.Migration) {
 	var out []report.Finding
-	m := &report.Migration{Notes: append([]string(nil), full.Missing...)}
+	m := &report.Migration{Pending: -1, Notes: append([]string(nil), full.Missing...)}
 	for _, off := range full.Off {
 		m.Notes = append(m.Notes, "turned off in the manifest: "+off)
 	}
 
 	if r := full.Rehearsal; r != nil {
 		m.Tool = string(r.Tool)
-		m.Pending = len(r.Pending)
+		m.RecordNotes = r.RecordNotes
+		if !r.External {
+			m.Pending = len(r.Pending)
+		}
 		m.TotalMS = r.TotalMS
 
 		if r.Declined {
@@ -78,6 +83,22 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 			})
 		}
 
+		if r.External {
+			m.Notes = append(m.Notes, "The number of pending files was unknown.")
+		}
+		for _, c := range r.Records {
+			f := report.Finding{Where: c.Table, Title: c.Detail, FromPage: true, Level: report.LevelWarn}
+			if c.Table != "" {
+				f.Count = 1
+			}
+			switch c.Kind {
+			case insights.RecordRemoval:
+				f.Rule, f.Fix = RuleRecordRemoval, "Confirm the removal is intended."
+			case insights.RecordLoss:
+				f.Rule, f.Level, f.Fix = RuleRecordLoss, p.MigrationFailed, "Keep the original records until you have verified the replacement."
+			}
+			out = append(out, f)
+		}
 		for _, l := range r.Locks {
 			level := p.LockLevel(l.HeldMS)
 			if level == report.LevelIgnore && !l.Blocking {

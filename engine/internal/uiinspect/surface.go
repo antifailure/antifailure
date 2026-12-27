@@ -40,6 +40,15 @@ func (r *Report) said(sentence string) string {
 	return r.Service + ": " + sentence
 }
 
+// TitleIn is the title of a finding in a web service. The report and the history of
+// its checks both use it, because the title is how one finds the other.
+func TitleIn(service, title string) string {
+	if service == "" {
+		return title
+	}
+	return title + " in " + service
+}
+
 // NotInspected opens the sentence that says why an inspection failed. got is what came
 // back all the same, from another web service.
 func NotInspected(got *Report) string {

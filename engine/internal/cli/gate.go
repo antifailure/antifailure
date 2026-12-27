@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/antifailure/antifailure/engine/internal/coverage"
 	"github.com/antifailure/antifailure/engine/internal/egress"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/gate"
@@ -425,7 +426,7 @@ func gateError(f report.Finding) error {
 		}
 		// Every migration finding, including the seventeen lint rules, which have
 		// rule names of their own.
-		return aferrors.Coded(aferrors.AFDB031, "rule", f.Rule, "detail", f.Title)
+		return aferrors.Coded(aferrors.AFDB031, "rule", f.Rule, "detail", coverage.Flatten(f.Title))
 	}
 }
 

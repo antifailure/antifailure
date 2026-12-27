@@ -489,7 +489,7 @@ function driveThroughAPipe(
       } else {
         settle({
           cause: 'page-unreadable',
-          detail: undecidedAdvice(workflow.expect, output, 'terminal') ?? 'Nothing in the output confirmed or contradicted what was expected.',
+          detail: undecidedAdvice(workflow.expect, output, 'terminal') ?? 'Nothing in the output confirmed or contradicted what was expected. Put the exact output in quotes.',
           output,
         });
       }
@@ -1027,7 +1027,7 @@ async function driveOnAScreen(
   }
   return {
     cause: 'page-unreadable',
-    detail: undecidedAdvice(workflow.expect, transcript, 'terminal') ?? 'Nothing on the screen confirmed or contradicted what was expected.',
+    detail: undecidedAdvice(workflow.expect, transcript, 'terminal') ?? 'Nothing on the screen confirmed or contradicted what was expected. Put the exact output in quotes.',
     output: transcript,
   };
 }

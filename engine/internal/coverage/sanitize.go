@@ -25,7 +25,7 @@ func Flatten(s string) string {
 	var b strings.Builder
 	inRun := false
 	for _, r := range s {
-		if unicode.IsControl(r) || isBidiOrFormat(r) {
+		if unicode.IsControl(r) || r == 0x2028 || r == 0x2029 || isBidiOrFormat(r) {
 			r = ' '
 		}
 		if r == ' ' {

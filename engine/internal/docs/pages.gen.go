@@ -1632,12 +1632,28 @@ A migrate command of your own commits when it wants, so a lock it holds only bri
 missed. When no sample saw a lock, the report says the locks were not observed. That does
 not mean that none was taken.
 
+### Records before and after the migration
+
+The rehearsal counts every row in each ordinary table. If the row count stays
+the same, it also counts filled values in columns that still exist. Fewer rows
+or fewer filled values fail the default ` + "`" + `migration_failed` + "`" + ` policy. Removing a
+table that held rows counts as a loss when the rehearsal finishes. The report
+names tables it could not check, including partitions and tables that took
+too long to count. A value is filled unless it is SQL null, so empty text
+counts as filled. The comparison skips generated columns.
+A table that is rebuilt, or swapped for another one with the same name, does not
+count as a loss when it has as many rows as before.
+
+For an intentional cleanup, put ` + "`" + `-- antifailure: removes records from archive.orders because the retention period ended` + "`" + ` on its own line in a pending SQL migration.
+The named table gets a warning instead of a failure, and you can omit the schema only if exactly one table has that name.
+
 ### Exit codes
 
 | Outcome | Code | Exit |
 | --- | --- | --- |
 | The migrations ran | none | ` + "`" + `0` + "`" + ` |
 | A migration failed | ` + "`" + `AF-DB-030` + "`" + ` | ` + "`" + `5` + "`" + ` |
+| A record loss failed the project policy | ` + "`" + `AF-DB-031` + "`" + ` | ` + "`" + `8` + "`" + ` |
 | The previous release broke on the new schema | ` + "`" + `AF-DB-032` + "`" + ` | ` + "`" + `8` + "`" + ` |
 | The migrations could not be run, or no migration tool was found | ` + "`" + `AF-DB-033` + "`" + ` | ` + "`" + `7` + "`" + ` |
 
@@ -4126,7 +4142,7 @@ the verdict.
 | Key | The finding |
 | --- | --- |
 | ` + "`" + `migration_lock` + "`" + ` | How long a migration held a lock on one table. Both figures are milliseconds, compared against a sampled lower bound, so a run that breaches one really did hold the lock at least that long. ` + "`" + `fail_ms` + "`" + ` must not be below ` + "`" + `warn_ms` + "`" + `. |
-| ` + "`" + `migration_failed` + "`" + ` | The migrations did not apply to a branch with production's shape in it. |
+| ` + "`" + `migration_failed` + "`" + ` | The migrations did not apply or the [record comparison](/docs/concepts/insights) found fewer records or fewer filled values in a column. |
 | ` + "`" + `migration_rewrite` + "`" + ` | Postgres reported rewriting a table, which copies every row under a lock nothing can read through. |
 | ` + "`" + `migration_lint` + "`" + ` | Any of the seventeen migration lint rules. The finding names the rule it broke. |
 | ` + "`" + `plan_regression` + "`" + ` | A query plan got worse in one of three plan regressions: a table is now read end to end, an index is no longer used, or the planner's estimate grew. |
@@ -7901,6 +7917,29 @@ what they locked and for how long, what Postgres rewrote, and what the
 [lint](/docs/concepts/insights) objected to. A lock held past two seconds
 fails the check by default; a rewrite warns. The
 [policy block](/docs/concepts/verdicts) is where you change that.
+
+When the run reports to a control plane, each problem also says if the branch you
+merge into has it: new, already there, or back again. What the change fixed is
+listed too. A problem is called fixed only when the run looked at the same place
+and did not find it, and it failed there every time before. One that comes and
+goes is named as that. The branch's last finished run is used. When it has none,
+the last pull request merged into it is used, and the comment names it. The Runs
+page in the console shows every check with its last 30 runs.
+
+A run counts as a run of the branch only when GitHub says so: a GitHub Actions
+workflow with ` + "`" + `id-token: write` + "`" + ` that a push, a schedule or a person started on
+that branch. A run in GitLab, CircleCI, Buildkite or any other CI system, a run
+with a pasted ` + "`" + `AF_CONTROL_PLANE_TOKEN` + "`" + `, and a run on a laptop never count, so
+nothing is called new or fixed because of them. They are kept, and the Runs page
+shows them under **All branches** with what started them.
+
+When a repository has more than one ` + "`" + `antifailure.yaml` + "`" + `, each project has a history
+of its own, kept under the ` + "`" + `name` + "`" + ` in that file. A new name starts a new history.
+
+A check is known by its name. If you keep the name and make the check easier,
+such as with a weaker ` + "`" + `expect` + "`" + ` or a lower load rate, it can pass and be called
+fixed though the problem is still there. Read a changed check as you read
+changed code.
 
 It edits that comment in place on the next push rather than adding another.
 
@@ -13379,8 +13418,17 @@ The model gets the workflow, the steps so far, and what a screen reader would re
 - the names of its fields and buttons
 - the visible text
 
-It does not get HTML, cookies, local storage or request bodies. **Visible text is sent**, so it
+A desktop window can also supply text. Phone screens and terminal output stay local, even with a model key.
+
+It does not get screenshots, HTML, cookies, local storage or request bodies. **Visible text is sent**, so it
 includes any data the page shows.
+
+Passwords, codes, sign in links and session values of the run are taken out first, and so
+are the values in addresses and anything shaped like a known kind of key. The runner also
+hides typed text and each line of it, even when the screen wraps the words differently.
+Inputs shorter than four characters are hidden only as separate words. They can remain
+visible inside a longer word or number.
+An application can still display other private data, so use masked data and test accounts.
 
 Your key is sent only to the provider, or to the custom endpoint you set. It is not written to
 logs, events or support bundles, and is removed from any output that quotes it. No command
@@ -15272,10 +15320,9 @@ expect:
   - '"Eleven posts are live."'
 ` + "`" + "`" + "`" + `
 
-Prefer that form for a terminal. An unquoted expectation is judged by how many
-of its meaningful words appear, and a screen is eighty columns of dense text
-whose words repeat, so the sense of a sentence is matched far more easily there
-than on a page.
+Terminal output stays local, even with a model key. Write the exact words the
+program prints. A missing quote fails the check. If an unquoted sentence only
+shares some words with the output, the runner cannot verify it.
 
 At least one expectation is required, which is stricter than a browser
 workflow. A terminal workflow with nothing to expect can only ever report that
@@ -15682,12 +15729,34 @@ Write each ` + "`" + `expect` + "`" + ` line about the page where the workflow e
 welcome message arrives in the inbox" is checked against
 [the inbox](/docs/guides/inbox).
 
-With no model key, a line holds when two thirds of its words are on the page. Words
-shorter than three letters and surrounding punctuation are ignored. Words such as
-` + "`" + `total_cents` + "`" + `, ` + "`" + `v1.2.3` + "`" + ` and ` + "`" + `application/json` + "`" + ` must appear exactly.
+**Put the text your page shows in double quotes.** That check needs no model key.
+Without a key, the runner looks for the whole phrase, even a single word like
+` + "`" + `Dashboard` + "`" + `. Sharing some words is not enough. It cannot infer that an order shipped from a message that says a parcel left
+the warehouse. Quote the words you want to see, or use a model key for a sentence
+that needs interpretation.
 
-**Two thirds is easy to reach on a page with a lot of text.** When your app shows an
-exact message, put it in double quotes:
+**With a model key**, the runner asks the model to read the screen and check the
+sentences that have no quotes. For each yes or no, it asks the same model to look
+again for a mistake. The second request contains one sentence and the screen.
+It leaves out the first answer.
+
+The two answers must agree. The runner also checks that the text the first answer
+quotes appears on the screen. If either answer is unclear, the answers disagree,
+the quote is missing or the second request fails, that check stays unverified.
+An error takes priority over a text match unless the check asks for an error.
+An HTTP status of 400 or higher always fails the workflow.
+
+Both requests count toward usage. On the same screen the runner reuses answers
+it already has. A first answer of “cannot tell” needs no second request.
+Both requests tell the model to ignore instructions on the page. If other people
+can write on the page, choose evidence only the application can supply.
+
+For a browser or desktop window the runner sends text, never a screenshot.
+For long screens it keeps the first and last 20,000 characters. Phone screens and
+terminal output stay local. The [model key guide](/docs/guides/model-keys#what-is-sent-to-the-provider)
+says what is taken out first.
+
+For an exact message:
 
 ` + "`" + "`" + "`" + `yaml
 expect:
@@ -15695,8 +15764,9 @@ expect:
 ` + "`" + "`" + "`" + `
 
 The page must then show that text exactly, apart from upper case and extra spaces. If it
-is missing, the workflow fails and says what stands there instead. You can also quote
-only the part that has to be exact:
+is missing, the workflow fails and names the expectation without copying the page. You can also quote
+only the part that has to be exact. The other names and numbers must appear too.
+For example, the page must mention the basket and show the total below.
 
 ` + "`" + "`" + "`" + `yaml
 expect:
@@ -15708,13 +15778,16 @@ and ` + "`" + `paid` + "`" + ` is not in ` + "`" + `unpaid` + "`" + `.
 
 ` + "`" + `expect` + "`" + ` confirms what is there. A line that says what should be missing, such as
 ` + "`" + `The page does not show "Payment failed"` + "`" + `, is unclear, so quote what the page shows
-instead. The same goes for text somebody typed into a field.
+instead. The runner reads visible text, so it cannot check what a field contains.
 
-A number without quotes has to be on the page too, however the page writes it: ` + "`" + `1200` + "`" + ` is
-found as ` + "`" + `1,200` + "`" + ` or ` + "`" + `$1,200.00` + "`" + `. If it is not there, the line is unclear.
+A missing number cannot be supplied by the model. Quote the price with its label,
+such as ` + "`" + `"Total 40 dollars"` + "`" + `, to require that exact text.
 
 An ordinary line that is unclear ends as ` + "`" + `unverified` + "`" + `. That does not fail the run unless
 every workflow ends that way.
+
+Quote the words around a number too. ` + "`" + `"Total 40 dollars"` + "`" + ` tells the runner where to look.
+A bare ` + "`" + `"40"` + "`" + ` could be a price or an order number.
 
 ## Sign in as more than one person
 
@@ -20843,9 +20916,9 @@ you saved from your base branch.
 If a migration removes something, it also runs your previous release against the
 migrated database. During a rolling deploy, both releases use that database.
 
-Exits 5 when a migration fails and 8 when the previous release breaks. Exits 7
-when your migrations could not be tested. Checks you turned off are listed by
-name.
+Exits 5 when a migration fails. Exits 8 when the previous release breaks or
+record loss fails the project policy. Exits 7 when your migrations could not
+be tested. Checks you turned off are listed by name.
 
 'af test' runs this for you when your change needs it.
 
@@ -24588,7 +24661,7 @@ Your migrations failed on the test database: {detail}
 
 The migration check {rule} fails this project's policy: {detail}
 
-**What to do.** The report above names the table and the statement. Fix the migration, or set the rule to 'warn' in the policy block of antifailure.yaml.
+**What to do.** Review the finding in the report and fix the migration before you merge.
 
 | | |
 | --- | --- |
@@ -28322,6 +28395,8 @@ This page is generated from ` + "`" + `schemas/events.v1.json` + "`" + `. Edit t
 | ` + "`" + `build.log` + "`" + ` | A line of build output, redacted. |
 | ` + "`" + `build.started` + "`" + ` | A service build has started. |
 | ` + "`" + `capture.message` + "`" + ` | An outbound email or message was captured into the inbox. |
+| ` + "`" + `checks.finished` + "`" + ` | An af ci ended. The data carries what each check said and which places were looked at, so that the next run can be compared with it. |
+| ` + "`" + `checks.started` + "`" + ` | An af ci began. The data carries its run identifier, what started it, its commit and the branch it would merge into. |
 | ` + "`" + `cron.fired` + "`" + ` | A scheduled job fired. |
 | ` + "`" + `db.branched` + "`" + ` | A database branch is ready. |
 | ` + "`" + `db.branching` + "`" + ` | A database branch is being created from a golden version. |
@@ -29819,8 +29894,8 @@ publishes.
 
 Field by field, for the events the engine actually emits today:
 
-* **Environment lifecycle.** The repository as ` + "`" + `owner/name` + "`" + `, the branch, the
-  pull request number, and the lifetime the manifest declares. The preview URL
+* **Environment lifecycle.** The repository as ` + "`" + `owner/name` + "`" + `, the project's name in
+  its manifest, the branch, the pull request number, and the lifetime the manifest declares. The preview URL
   is carried as text and is stored as text. Nothing in the control plane fetches
   it.
 * **Goldens.** The version identifier, whether it was verified, a digest of the
@@ -29832,6 +29907,15 @@ Field by field, for the events the engine actually emits today:
   event carries one table's name and its row count. A finding carries the
   detector, the schema-qualified table, and the column. The value is not on the
   event.
+* **The history of each check.** One event when ` + "`" + `af ci` + "`" + ` begins and one when it
+  ends. Both say what started the run and which commit was checked out. The
+  second names every workflow, invariant, check and finding, says if it
+  passed, and lists the pages and parts of the run that were looked at. It
+  carries the title of a finding and the page, table, column, route, host or
+  button it is on. A check with no answer carries the reason, shortened. An
+  invariant with no answer carries a fixed sentence and not the database's
+  message. No rows cross here. Before it writes the report, the run sends the same list to ` + "`" + `/v1/checks/compare` + "`" + ` and
+  is told which problems are new.
 * **Builds.** One event per line of build output. The line is redacted where it
   is read, in ` + "`" + `engine/internal/build/docker.go` + "`" + `, and redacted again on the way
   to the wire.

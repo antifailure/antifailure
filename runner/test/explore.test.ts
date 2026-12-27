@@ -1077,3 +1077,11 @@ test('a steered run replays with the same steering', () => {
   // And an unsteered run adds nothing, so the line stays the one people know.
   assert.ok(reproduction(goal(), [], 'explored').includes('af explore --only upgrade --seed seed-one'));
 });
+
+test('an exploration does not reach a different order count', async () => {
+  const clock = new FakeClock();
+  const { explorer } = await pursue(goal({ goal: 'Show 3 orders' }), new Site({
+    '/': { title: 'Home', text: 'Show 2 orders' },
+  }, clock), clock);
+  assert.ok(kinds(explorer.findings).includes('goal_unreached'));
+});

@@ -259,6 +259,8 @@ export const runs = pgTable('runs', {
   finishedAt: timestamp('finished_at', { withTimezone: true }),
   lastSequence: bigint('last_sequence', { mode: 'number' }).notNull().default(0),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  // Who may write to it. Null for a run from before 0053.
+  beganBy: text('began_by'),
 }, (t) => [index('runs_env_idx').on(t.environmentId, t.createdAt)])
 
 export const verdicts = pgTable('verdicts', {
@@ -389,6 +391,8 @@ export const engineTokens = pgTable('engine_tokens', {
   bindingId: uuid('binding_id'),
   mcpClientId: text('mcp_client_id'),
   mcpResource: text('mcp_resource'),
+  // What GitHub signed about the job this token was given to. See 0053.
+  workflow: jsonb('workflow'),
 }, (t) => [index('engine_tokens_org_idx').on(t.orgId)])
 
 // Which organization a GitHub repository may report as.
@@ -1725,6 +1729,55 @@ export const customRoleGrants = pgTable('custom_role_grants', {
   index('custom_role_grants_role_idx').on(t.roleId),
 ])
 
+/* The history of each check (0053). One row for each `af ci`, and one for what
+ * each check said in it. `looked` is what makes an absence mean something: see
+ * the migration. */
+export const checkRuns = pgTable('check_runs', {
+  id: uuid('id').primaryKey(),
+  orgId: uuid('org_id').notNull(),
+  repositoryId: uuid('repository_id').notNull(),
+  project: text('project').notNull().default(''),
+  envId: text('env_id'),
+  branch: text('branch').notNull(),
+  baseBranch: text('base_branch'),
+  pullRequest: integer('pull_request'),
+  commitSha: text('commit_sha'),
+  trigger: text('trigger'),
+  ofBranch: boolean('of_branch').notNull().default(false),
+  ofPullRequest: boolean('of_pull_request').notNull().default(false),
+  otherCommit: boolean('other_commit').notNull().default(false),
+  beganBy: text('began_by').notNull(),
+  state: text('state').notNull(),
+  reason: text('reason'),
+  truncated: boolean('truncated').notNull().default(false),
+  looked: textArray('looked').notNull(),
+  startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
+  finishedAt: timestamp('finished_at', { withTimezone: true }),
+  reportedAt: timestamp('reported_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index('check_runs_branch_idx').on(t.orgId, t.repositoryId, t.project, t.branch, t.startedAt),
+  index('check_runs_repository_idx').on(t.orgId, t.repositoryId, t.startedAt),
+])
+
+export const checkResults = pgTable('check_results', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  orgId: uuid('org_id').notNull(),
+  checkRunId: uuid('check_run_id').notNull(),
+  key: text('key').notNull(),
+  kind: text('kind').notNull(),
+  name: text('name').notNull(),
+  place: text('place').notNull().default(''),
+  title: text('title').notNull().default(''),
+  result: text('result').notNull(),
+  reason: text('reason'),
+  newScope: text('new_scope').notNull().default(''),
+  goneScope: text('gone_scope').notNull().default(''),
+}, (t) => [
+  index('check_results_org_idx').on(t.orgId),
+  uniqueIndex('check_results_check_run_id_key_key').on(t.checkRunId, t.key),
+])
+
 export const tenantScopedTables = [
   environmentUsage, environmentUsageDaily, usageRollupState,
   members, githubInstallations, repositories, environments, goldenVersions,
@@ -1747,6 +1800,8 @@ export const tenantScopedTables = [
 
   customRoles, customRolePermissions, repositoryGroups, repositoryGroupMembers,
   customRoleGrants,
+
+  checkRuns, checkResults,
 ] as const
 
 /* ---------------------------------------------------------------------------

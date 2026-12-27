@@ -66,16 +66,21 @@ test('an unreachable model with no fallback is stuck, which is blocked', async (
   const planner = new ModelPlanner(config, failing);
   const action = await planner.next(workflow, snapshot, []);
   assert.equal(action.kind, 'stuck');
-  assert.match(action.why, /connection refused/);
+  assert.match(action.why, /The provider did not answer/);
 });
 
-test('a page that already satisfies the workflow never reaches the model', async () => {
+test('a page that shows what is quoted never reaches the model, and any other sentence is read', async () => {
   // Every request not made is a second and a fraction of a cent nobody spends.
-  let called = false;
-  const planner = new ModelPlanner(config, async () => { called = true; return '{}'; });
-  const action = await planner.next(workflow, { ...snapshot, text: 'The account shows the paid plan.' }, []);
-  assert.equal(action.kind, 'done');
-  assert.equal(called, false);
+  const text = 'The account shows the paid plan.';
+  let calls = 0;
+  const planner = new ModelPlanner(config, async () => { calls += 1; return '{}'; });
+  const quoted = await planner.next({ ...workflow, expect: [`"${text}"`] }, { ...snapshot, text }, []);
+  assert.equal(quoted.kind, 'done');
+  assert.equal(calls, 0);
+  // The words alone are no pass: a stranger can write them, so they are read, and
+  // an answer without evidence finishes nothing.
+  assert.notEqual((await planner.next(workflow, { ...snapshot, text }, [])).kind, 'done');
+  assert.ok(calls > 0);
 });
 
 test('it reads JSON out of prose and out of a code fence', () => {
@@ -145,9 +150,9 @@ test('a bare string answer reports an unreported call to the meter', async () =>
   // A string answer carries no usage figures. The call still happened, so it
   // is counted as unreported at zero tokens rather than as a free call.
   const meter = new UsageMeter();
-  const planner = new ModelPlanner(config, answering('{"action":"done","why":"x"}'), undefined, undefined, meter);
+  const planner = new ModelPlanner(config, answering('{"action":"stuck","why":"x"}'), undefined, undefined, meter);
   const action = await planner.next(workflow, snapshot, []);
-  assert.equal(action.kind, 'done');
+  assert.equal(action.kind, 'stuck');
   const usage = meter.snapshot();
   assert.ok(usage);
   assert.equal(usage.calls, 1);

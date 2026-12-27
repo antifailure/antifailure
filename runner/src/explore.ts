@@ -494,7 +494,7 @@ export class Explorer {
       if (text.includes(word)) this.#everSeen.add(word);
     }
 
-    if (judge(this.#goal.goal, snapshot.text) === 'met') {
+    if (judge(this.#goal.goal, snapshot.text, true) === 'met') {
       this.#reached = true;
       return true;
     }
