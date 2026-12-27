@@ -354,7 +354,7 @@ func proveInvariantViolationIsNamed(t *testing.T) bool {
 
 	run := saysNoRun(nil)
 	run.Invariants = reportInvariants(
-		env.InvariantResults(invariant.Run(ctx, conn, invs, invariant.Options{}), redact.New()))
+		env.InvariantResults(invariant.Run(ctx, conn, invs, invariant.Options{Redact: redact.New()}), redact.New()))
 	require.Len(t, run.Invariants, 1)
 	require.Empty(t, run.Invariants[0].Error,
 		"the invariant could not be asked, so nothing here is a verdict on the data")
@@ -380,7 +380,7 @@ func proveInvariantViolationIsNamed(t *testing.T) bool {
 	require.NoError(t, err)
 	restored := saysNoRun(nil)
 	restored.Invariants = reportInvariants(
-		env.InvariantResults(invariant.Run(ctx, conn, invs, invariant.Options{}), redact.New()))
+		env.InvariantResults(invariant.Run(ctx, conn, invs, invariant.Options{Redact: redact.New()}), redact.New()))
 	require.Equal(t, 0, restored.InvariantsViolated(),
 		"an invariant whose statement returns no rows was reported violated, so the case "+
 			"is permanently red and proves nothing")

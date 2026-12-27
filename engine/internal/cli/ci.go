@@ -21,6 +21,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/load"
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/verify"
@@ -199,6 +200,33 @@ and exits zero, so a gap in the app copy does not read as a broken change.
 func browserNotes(notes, said, unwatched []string) []string {
 	notes = slices.DeleteFunc(notes, func(n string) bool { return slices.Contains(said, n) || slices.Contains(unwatched, n) })
 	return append(notes, said...)
+}
+
+// showData prints here what the report has no place for: the rows of a break that
+// healed, and why something could not be asked while the workflows ran. The report
+// sends its reader to a run on their own machine for them. The log of a CI job is
+// read by more people than that, so there nothing is printed.
+func showData(e *Env, rep *env.TestReport, clean func(string) string) {
+	if sharedLog(e) {
+		return
+	}
+	here, shown := e.besideTheReport(), redact.Copy(rep, clean, printedAsWritten)
+	shown.Invariants = slices.DeleteFunc(slices.Clone(shown.Invariants), func(i env.InvariantResult) bool {
+		return i.Violated() || i.Healed == nil && i.WatchError == ""
+	})
+	printInvariants(here, shown)
+	printMustHappen(here, shown)
+}
+
+// besideTheReport is where a sentence goes that only this machine may have. It is
+// the output, and the error stream when the output is a document or is kept quiet.
+func (e *Env) besideTheReport() *Env {
+	if e.Out.Format != FormatJSON && !e.Out.Quiet {
+		return e
+	}
+	beside := *e
+	beside.Out = NewOutput(e.Out.Err, e.Out.Err)
+	return &beside
 }
 
 func recordChaosFailure(run *report.Run, chaos *env.ChaosRun, err error, gate report.Policy) []report.Finding {
@@ -560,7 +588,8 @@ func reportInvariants(in []env.InvariantResult) []report.Invariant {
 	for _, i := range in {
 		out = append(out, report.Invariant{
 			Name: i.Name, Description: i.Description, Held: i.Held,
-			Columns: i.Columns, Rows: i.Rows, More: i.More, Error: i.Error, Note: i.Note,
+			Columns: i.Columns, Rows: i.Rows, WithheldRows: i.WithheldRows, More: i.More,
+			Error: i.Error, OwnError: i.OwnError, WatchError: i.WatchError, Note: i.Note,
 			Attempts: i.Attempts, Waited: i.Waited(), TimedOut: i.TimedOut,
 		})
 	}

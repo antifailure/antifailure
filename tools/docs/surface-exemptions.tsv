@@ -45,6 +45,7 @@ SaveIncident	cli-only	Approves an immutable scenario and its outcome assertion f
 # These three write files a person reviews, and each would be a new decision.
 MaskDraft	cli-only	Classifies a schema with the built in rules alone so af mask init can write masking.yaml into the checkout for a person to edit and commit. It needs the production database, and set_up_project, the one MCP tool that writes into the repository, never opens that.
 RecordTraffic	cli-only	Reads a traffic export and produces the profile af traffic record writes into the repository with traffic.Write. The profile is a file for a person to review, and no MCP tool writes one.
+AskMustHappen	cli-only	Lets af invariants show whether such a row is there while no run is going on, which helps while writing the statement and decides nothing. An agent gets the answer that counts, for a run, in the findings of run_browser_workflows.
 RecordVolume	cli-only	Measures the environment's data volume and produces the profile af volume record writes into the repository. Same reason as RecordTraffic, and assess_environment_fidelity is how this surface reports what the copy's volume actually is.
 
 # Values the caller already has. None of these takes a context and none of them

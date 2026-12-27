@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/env"
@@ -171,11 +172,18 @@ func startLoad(fn func() loadOutcome) (wait func() loadOutcome) {
 // path that returns before load starts can hold one and join it for free.
 type pendingLoad struct {
 	wait func() loadOutcome
+	// sending is true from start until the load has finished, which can be
+	// long before join. The invariants are asked less often while it is.
+	sending atomic.Bool
 }
 
 // start begins the load phase beside the agents.
 func (p *pendingLoad) start(fn func() loadOutcome) {
-	p.wait = startLoad(fn)
+	p.sending.Store(true)
+	p.wait = startLoad(func() loadOutcome {
+		defer p.sending.Store(false)
+		return fn()
+	})
 }
 
 // join waits for the load phase and applies its outcome to the run. It runs

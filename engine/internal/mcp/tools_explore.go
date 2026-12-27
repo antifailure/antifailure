@@ -201,6 +201,8 @@ func runWorkflows(
 	if f := unevaluatedFinding(run, p.Gate); f != nil {
 		findings = append(findings, *f)
 	}
+	// A break that healed and a thing that never happened, without the rows.
+	findings = append(findings, env.InvariantFindings(rep, p.Gate)...)
 	// What the inspection of the interface found, already ranked by the policy.
 	// Without it a run that saw the page break would answer PASS.
 	findings = append(findings, rep.UIFindings...)
@@ -666,7 +668,7 @@ func workflowEvidence(rep *env.TestReport) []Evidence {
 		out = append(out, Evidence{
 			URI: "af://invariants", Kind: "command",
 			Note: fmt.Sprintf(
-				"%d %s asked of the data. Run af invariants to see the rows behind a "+
+				"%d %s asked of the data. Run af test to see the rows behind a "+
 					"violation, which this result withholds.",
 				len(rep.Invariants), plural(len(rep.Invariants), "invariant was", "invariants were")),
 		})

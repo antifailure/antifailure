@@ -95,21 +95,7 @@ func windowOf(inv schema.Invariant) (window, error) {
 // new fields behaves byte for byte as it did. Only an eventual invariant is
 // polled.
 func check(ctx context.Context, s *session, inv schema.Invariant, o Options) Result {
-	// One evaluation, on the run's connection. A connection class failure drops
-	// that connection here, not in the caller, so the poll that retries it and
-	// the next invariant both open a fresh one.
-	eval := func(c context.Context) Result {
-		conn, err := s.current(c)
-		if err != nil {
-			return Result{Name: inv.Name, Description: inv.Description,
-				Err: fmt.Errorf("invariant %s: %w", inv.Name, err)}
-		}
-		res := one(c, conn, inv, o)
-		if res.Err != nil && connectionClass(res.Err) {
-			s.drop()
-		}
-		return res
-	}
+	eval := func(c context.Context) Result { return ask(c, s, inv, o) }
 	if inv.Timeout == "" {
 		return eval(ctx)
 	}
@@ -118,6 +104,24 @@ func check(ctx context.Context, s *session, inv schema.Invariant, o Options) Res
 		return Result{Name: inv.Name, Description: inv.Description, Err: err}
 	}
 	return poll(ctx, inv.Name, inv.Description, w, eval, o.clock())
+}
+
+// ask makes one evaluation on the run's connection. A connection class failure
+// drops that connection here, not in the caller, so the poll that retries it
+// and the next invariant both open a fresh one.
+func ask(ctx context.Context, s *session, inv schema.Invariant, o Options) Result {
+	conn, err := s.current(ctx)
+	if err != nil {
+		return Result{
+			Name: inv.Name, Description: inv.Description,
+			Err: fmt.Errorf("invariant %s: %w", inv.Name, err),
+		}
+	}
+	res := one(ctx, conn, inv, o)
+	if res.Err != nil && connectionClass(res.Err) {
+		s.drop()
+	}
+	return res
 }
 
 // poll evaluates an invariant until it holds, fails, or the timeout passes.
@@ -209,7 +213,8 @@ func poll(ctx context.Context, name, description string, w window, eval evaluato
 				return settle(res, attempts, waited, true)
 			case seenViolation:
 				out := lastViolation
-				out.Note = fmt.Sprintf("The last %d checks could not reach the database: %v", droppedInARow, lastErr)
+				out.Note = fmt.Sprintf("The last %d checks could not reach the database, so the rows are from the last one that did.", droppedInARow)
+				out.WatchErr = lastErr
 				return settle(out, attempts, waited, true)
 			default:
 				return settle(res, attempts, waited, false)

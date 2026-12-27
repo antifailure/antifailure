@@ -462,7 +462,7 @@ func TestCompare_WhatADataCheckReadStaysOnTheMachine(t *testing.T) {
 	}
 	run := report.Run{
 		Invariants: []report.Invariant{
-			{Name: "broken", Description: row, Columns: []string{row}, Rows: [][]string{{row}}, Note: row},
+			{Name: "broken", Description: row, Columns: []string{row}, Rows: [][]string{{row}}, Note: "Our own words.", WatchError: row},
 			{Name: "unasked", Error: "invalid input syntax for type integer: " + row},
 		},
 		Findings: []report.Finding{
@@ -486,6 +486,7 @@ func TestCompare_WhatADataCheckReadStaysOnTheMachine(t *testing.T) {
 	body := run.Comment()
 	require.NotContains(t, body, row)
 	require.Contains(t, body, "**Invariant `broken` does not hold.** New: `main` does not have it.")
+	require.Contains(t, body, "Our own words.", "a note is ours, and what the database said stands in WatchError")
 	require.Contains(t, body, "on `fault kill`. New: `main` does not have it.")
 	kept, err := json.Marshal(run.ForSharing())
 	require.NoError(t, err)
