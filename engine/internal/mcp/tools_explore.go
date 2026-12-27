@@ -225,7 +225,7 @@ func runWorkflows(
 	// stops a merge, so the same run reads FAIL under the default policy and
 	// INCONCLUSIVE under an ignoring one, and in both cases the caller has to
 	// be told that the application was never actually driven.
-	body.Summary = workflowSummary(rep, run.NothingVerified(), hypothesis)
+	body.Summary = oldRunner(rep.Notes) + workflowSummary(rep, run.NothingVerified(), hypothesis)
 	return native, body, nil
 }
 
@@ -931,7 +931,7 @@ func runExploration(
 	if summary.Incomplete() {
 		native = report.VerdictBlocked
 	}
-	body.Summary = explorationSummary(rep, declared, native)
+	body.Summary = oldRunner(rep.Notes) + explorationSummary(rep, declared, native)
 	return native, body, nil
 }
 

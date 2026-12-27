@@ -119,11 +119,16 @@ func (o *Orchestrator) Explore(ctx context.Context, opts ExploreOptions) (*explo
 		job.AF = self
 	}
 
+	oldRunner := o.OldRunnerNote(opts.RunnerPath)
 	out, err := o.invokeRunner(ctx, opts.RunnerPath, job)
 	if err != nil {
 		return nil, err
 	}
-	return o.explored(ctx, out)
+	report, err := o.explored(ctx, out)
+	if err == nil && oldRunner != "" {
+		report.Notes = append(report.Notes, oldRunner)
+	}
+	return report, err
 }
 
 // explored is how an exploration and an access probe are both read, and it says where

@@ -28,11 +28,12 @@ func TestGapTexts_CoverEveryKind(t *testing.T) {
 		report.GapSkipped, report.GapStopped, report.GapUnfinished, report.GapNeverRan, report.GapNoWorkflow,
 		report.GapWorkflow, report.GapFlaky, report.GapCheck, report.GapInvariant, report.GapLoad, report.GapExploration,
 		report.GapMasking, report.GapChaos, report.GapFault, report.GapFinding, report.GapNote,
+		report.GapOldRunner,
 	} {
 		require.NotEmpty(t, gapTexts[kind].says, kind)
 		require.NotEmpty(t, gapTexts[kind].do, kind)
 	}
-	require.Len(t, gapTexts, 16)
+	require.Len(t, gapTexts, 17)
 }
 
 func TestPlaceOf_KeepsTheUsefulPlaces(t *testing.T) {

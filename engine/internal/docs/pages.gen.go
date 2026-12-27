@@ -175,6 +175,11 @@ af runner check    # check that it can start
 ` + "`" + `check` + "`" + ` exit with an error and say why. On Linux the usual cause is missing system
 libraries, and ` + "`" + `install` + "`" + ` prints the command to add them.
 
+The installed runner is a copy of the one that came with ` + "`" + `af` + "`" + `. If the two differ,
+for example after an update, a run still uses the copy. The report then says that the
+browser checks of this version did not run, and does not say the change is ready to
+merge. ` + "`" + `af runner install` + "`" + ` replaces the copy.
+
 A runner found inside your repository is code from that repository, so its browser is
 not started by default. Pass ` + "`" + `--probe-checkout-runner` + "`" + ` only if you trust it.
 
@@ -8114,12 +8119,14 @@ You need permission to write to the folder without ` + "`" + `sudo` + "`" + `. B
 
 ` + "`" + "`" + "`" + `bash
 af update
-af runner install
 ` + "`" + "`" + "`" + `
 
-The first command installs the newest build after checking its checksum. The
-second updates the test browser's runner. To look without changing anything, run
-` + "`" + `af update --check` + "`" + `.
+This installs the newest build after checking its checksum. If you installed the
+test browser's runner, it installs the new runner too, and ends with an error if
+that fails. To look without changing anything, run ` + "`" + `af update --check` + "`" + `.
+
+If you update with the install command, run ` + "`" + `af runner install` + "`" + ` after it. Until you
+do, the browser checks of the old version run, and the report says so.
 
 If a package manager installed ` + "`" + `af` + "`" + `, update it there. The enterprise edition has
 its own download, and ` + "`" + `af update` + "`" + ` does not replace it.
@@ -23504,8 +23511,9 @@ af up --rebuild --hud
 Update af to the newest version.
 
 Downloads the newest community build and checks its SHA256 checksum. It replaces
-this program and the runner source that ships with it. Your shell profile and
-project files are not changed.
+this program and the runner source that ships with it. If you installed the
+browser runner, it installs the new one too, and exits with an error when that
+fails. Your shell profile and project files are not changed.
 
 If you installed af with a package manager, update it there. Enterprise builds are updated through their own distribution. Use --check to see the newest version without changing anything. Use --prefix only for an old install that keeps the program in a separate directory.
 

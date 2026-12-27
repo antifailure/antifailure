@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/coverage"
+	"github.com/antifailure/antifailure/engine/internal/runnerpath"
 )
 
 func good() Run { return Run{Workflows: []Workflow{{Name: "a", Verdict: VerdictPass}}} }
@@ -52,6 +53,7 @@ func TestEveryGapHasARow(t *testing.T) {
 			r.Findings = []Finding{{Rule: "security.secret_exposure.not_checked", Level: LevelWarn, Title: "Some files were not checked."}}
 		}), "1 finding that says something could not be checked"},
 		{gapNote, couldNotTell, with(func(r *Run) { r.Notes = []string{"the security access probe could not run"} }), "1 other check that did not run"},
+		{gapOldRunner, couldNotTell, with(func(r *Run) { r.Notes = []string{runnerpath.OldNote + ". It is old."} }), "the browser checks of this af, because another runner was used"},
 
 		{gapExpectedNote, ready, with(func(r *Run) { r.Notes = []string{"no baseline, so query counts are not compared. Save one"} }), "**Normal limits:** 1, listed below"},
 		{gapExpectedChecks, ready, with(func(r *Run) {

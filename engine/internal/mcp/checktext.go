@@ -3,6 +3,7 @@ package mcp
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/canaryleak"
@@ -14,6 +15,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/pgcrash"
 	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/internal/runnerpath"
 	"github.com/antifailure/antifailure/engine/internal/security"
 	"github.com/antifailure/antifailure/engine/internal/security/authz"
 	injectionrules "github.com/antifailure/antifailure/engine/internal/security/injection"
@@ -290,7 +292,24 @@ var gapTexts = map[string]ruleText{
 		"Open inject_declared_faults with find_tools."},
 	report.GapFinding: {"A finding says that something could not be checked. The name is its rule.",
 		"Read the finding with that rule."},
-	report.GapNote: {"Another part of the check did not run.", readInTerminal},
+	report.GapOldRunner: {oldRunnerSays, oldRunnerNext},
+	report.GapNote:      {"Another part of the check did not run.", readInTerminal},
+}
+
+// oldRunnerSays and oldRunnerNext are the words for a run that used a copy of the
+// runner that did not come with this af.
+const (
+	oldRunnerSays = "The browser checks ran with the copy of the runner in ~/.antifailure/runner, and " +
+		"it is not the one that came with this af. So the checks of this af did not run."
+	oldRunnerNext = "Run 'af runner install' in a terminal, then check again."
+)
+
+// oldRunner says so in front of a summary when the notes of a run have it.
+func oldRunner(notes []string) string {
+	if slices.ContainsFunc(notes, func(n string) bool { return strings.HasPrefix(n, runnerpath.OldNote) }) {
+		return oldRunnerSays + " " + oldRunnerNext + " "
+	}
+	return ""
 }
 
 // unknownGap is the text for a kind that is not in this file.

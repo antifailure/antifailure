@@ -137,6 +137,8 @@ func (o *Orchestrator) rollingCheck(
 			"workflows: "+err.Error())
 	}
 
+	oldRunner := o.OldRunnerNote(in.RunnerPath)
+
 	// Built before anything is branched, so a build failure costs no database.
 	// It is also the failure most likely to happen, because the previous
 	// commit's build is one nothing in this run has exercised.
@@ -204,7 +206,7 @@ func (o *Orchestrator) rollingCheck(
 
 	graded := insights.GradeRolling(outcomes, control, changes, output, shortSHA(ref))
 	graded.Against, graded.How = ref, how
-	graded.Missing = append(graded.Missing, notMeasured(migrated.cold, unreadable, controlFailed)...)
+	graded.Missing = append(graded.Missing, notMeasured(oldRunner, migrated.cold, unreadable, controlFailed)...)
 	return &graded
 }
 

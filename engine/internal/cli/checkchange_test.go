@@ -29,6 +29,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/internal/runnerpath"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/security/sideeffect"
 	"github.com/antifailure/antifailure/engine/internal/servicehealth"
@@ -50,7 +51,8 @@ type fakeCopy struct {
 
 	changeErr, statusErr, upErr, testErr, checksErr error
 	// refused is an upErr from before anything was made.
-	refused bool
+	refused   bool
+	oldRunner string
 	// during is called when the workflows run, for a test that interrupts them.
 	during func()
 	// stopping is called while the copy is removed.
@@ -171,8 +173,14 @@ func (f *fakeCopy) CheckPages(context.Context, env.PageCheck) (env.PageSample, e
 
 func (f *fakeCopy) Thresholds() (float64, float64)             { return 0, 0 }
 func (f *fakeCopy) MaskedByDefaultNote(context.Context) string { return f.maskedNote }
-func (f *fakeCopy) BrowserNotes() []string                     { return f.browserNotes }
-func (f *fakeCopy) BrowserUnwatched() []string                 { return f.unwatched }
+func (f *fakeCopy) OldRunnerNote(override string) string {
+	if override != "" {
+		return ""
+	}
+	return f.oldRunner
+}
+func (f *fakeCopy) BrowserNotes() []string     { return f.browserNotes }
+func (f *fakeCopy) BrowserUnwatched() []string { return f.unwatched }
 
 func (f *fakeCopy) result() *env.Result {
 	if !f.up {
@@ -1419,6 +1427,37 @@ func TestCheckChange_ReturnsTheReportOfAFailedChangeWithoutAnError(t *testing.T)
 	require.NoError(t, err)
 	require.NoError(t, couldNotCheck(out))
 	require.Equal(t, report.VerdictFail, out.Run.Verdict())
+}
+
+// The note comes with the results of the tasks. When there are none, the old copy is
+// a likely reason, so the run still says it, and once.
+func TestCheckChange_SaysThatTheRunnerIsOldWhenTheTasksDidNotRun(t *testing.T) {
+	for _, c := range []struct {
+		name, named string
+		broken      bool
+		want        int
+	}{
+		{"the runner broke", "", true, 1},
+		{"the runner broke, and was named", "mine", true, 0},
+		{"the tasks ran, and their report has it", "", false, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFakeCopy("web/page.tsx")
+			f.oldRunner = runnerpath.OldNote + ". It is old."
+			if c.broken {
+				f.testErr = errors.New("no answer")
+			}
+			e := checkEnv(t, &bytes.Buffer{})
+			out, _ := testCopy(context.Background(), e, f, f.m, e.WorkDir, CheckOptions{Runner: c.named})
+			got := 0
+			for _, n := range out.Run.Notes {
+				if n == f.oldRunner {
+					got++
+				}
+			}
+			require.Equal(t, c.want, got, out.Run.Notes)
+		})
+	}
 }
 
 // What stopped a run is printed and handed to an agent, and a database, a build

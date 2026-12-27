@@ -304,6 +304,8 @@ func (e Exploration) Setting() string {
 // Report is every exploration one run produced.
 type Report struct {
 	Explorations []Exploration `json:"explorations"`
+	// Notes is what the engine has to say about the run as a whole.
+	Notes []string `json:"notes,omitempty"`
 }
 
 // Findings is every finding across every exploration, worst first.

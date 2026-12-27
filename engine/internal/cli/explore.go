@@ -19,6 +19,13 @@ type ExploreJSON struct {
 	Explorations []explore.Exploration `json:"explorations"`
 	Findings     []explore.Finding     `json:"findings"`
 	Blocked      int                   `json:"blocked"`
+	Notes        []string              `json:"notes,omitempty"`
+}
+
+func exploreJSON(r *explore.Report) ExploreJSON {
+	return ExploreJSON{
+		Headline: r.Headline(), Explorations: r.Explorations, Findings: r.Findings(), Blocked: r.Blocked(), Notes: r.Notes,
+	}
 }
 
 // exploreFlags is what the command line adds to the manifest's goal.
@@ -101,12 +108,7 @@ a time such as 5m. --persona takes a test user from antifailure.yaml.
 			}
 
 			if e.Out.Format == FormatJSON {
-				return e.Out.JSON(ExploreJSON{
-					Headline:     report.Headline(),
-					Explorations: report.Explorations,
-					Findings:     report.Findings(),
-					Blocked:      report.Blocked(),
-				})
+				return e.Out.JSON(exploreJSON(report))
 			}
 
 			printExplorations(e, report)
@@ -141,6 +143,9 @@ a time such as 5m. --persona takes a test user from antifailure.yaml.
 // finding is which run saw it and what it was trying to do at the time.
 func printExplorations(e *Env, report *explore.Report) {
 	e.Out.Println("")
+	for _, n := range report.Notes {
+		e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), e.Out.Wrap(n, 4))
+	}
 	for _, x := range report.Explorations {
 		symbol, style := verdictStyle(e, x.Outcome.Verdict)
 		e.Out.Status(symbol, x.Name, style)

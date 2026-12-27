@@ -247,6 +247,9 @@ func testSelfUpdateVerifiedArchive(t *testing.T, goos, defect string) {
 		if !result.Applied {
 			t.Fatal("successful update not reported")
 		}
+		if result.runnerSource != runner {
+			t.Fatalf("the browser runner would be installed from %q, not %q", result.runnerSource, runner)
+		}
 		binary, _ := os.ReadFile(executable)
 		if string(binary) != "new af" {
 			t.Fatalf("binary was not replaced: %q", binary)

@@ -578,6 +578,8 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 	if err != nil {
 		return nil, err
 	}
+	// Asked before the browser opens, because an install may end while it is open.
+	oldRunner := o.OldRunnerNote(opts.RunnerPath)
 	artifacts := filepath.Join(o.opts.Root, StateDir, "artifacts", o.envID)
 	if err := os.MkdirAll(artifacts, 0o755); err != nil {
 		return nil, aferrors.Wrap(err, aferrors.AFAGT001, "detail", err.Error())
@@ -645,6 +647,11 @@ func (o *Orchestrator) Test(ctx context.Context, opts TestOptions) (*TestReport,
 		// verdicts under it says the opposite.
 		o.reportRunFinished(rs, id, runStartedAt, nil, "failed")
 		return nil, err
+	}
+
+	// First, because a reader who sees only some of the notes has to see this one.
+	if oldRunner != "" {
+		report.Notes = append([]string{oldRunner}, report.Notes...)
 	}
 
 	// The diversity plan is reported as a note, so a reader learns how much
@@ -1187,6 +1194,15 @@ func (o *Orchestrator) findRunner(override string) (string, error) {
 	}
 	return "", aferrors.Coded(aferrors.AFAGT004,
 		"detail", "looked in "+strings.Join(candidates, ", "))
+}
+
+// OldRunnerNote is the note for a run that findRunner gives a copy of the runner that
+// is not the one that came with this af. A runner that was named is left alone.
+func (o *Orchestrator) OldRunnerNote(override string) string {
+	if override != "" {
+		return ""
+	}
+	return runnerpath.Choose(o.opts.Root).Runner.OldNote()
 }
 
 func (o *Orchestrator) workflowDocs(only []string) []workflowDoc {
