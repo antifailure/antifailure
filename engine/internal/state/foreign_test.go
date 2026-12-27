@@ -167,7 +167,13 @@ func TestEveryNameWrittenInTheStateDirectoryIsKnown(t *testing.T) {
 	constants := map[string]string{}
 	var files []*ast.File
 	fset := token.NewFileSet()
-	for _, tree := range []string{"..", "../../../ee/engine"} {
+	trees, seen := []string{".."}, []string{"README.md"}
+	// The community edition is built without ee/. Where the folder is, it counts.
+	require.FileExists(t, "../../../engine/go.mod", "this test looks from the wrong folder")
+	if _, err := os.Stat("../../../ee"); !os.IsNotExist(err) {
+		trees, seen = append(trees, "../../../ee/engine"), append(seen, "ecs-containment-evidence.json")
+	}
+	for _, tree := range trees {
 		require.NoError(t, filepath.WalkDir(tree, func(path string, d os.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return err
@@ -281,7 +287,7 @@ func TestEveryNameWrittenInTheStateDirectoryIsKnown(t *testing.T) {
 		})
 	}
 	require.Greater(t, len(uses), 12, "the scan reads the code")
-	for _, known := range []string{"README.md", "ecs-containment-evidence.json"} {
+	for _, known := range seen {
 		require.True(t, slices.ContainsFunc(uses, func(u use) bool { return u.name == known }), "the scan sees %s", known)
 	}
 	for _, u := range uses {
