@@ -302,6 +302,9 @@ const ONWARD = /^(next|continue|proceed)\b/i;
  *  submits as far as the markup is concerned, so Cancel needs naming. */
 const BACKWARD = /\b(cancel|back|close|clear|reset|discard|dismiss|undo|previous|start over)\b/i;
 
+/** NUMBER is a whole number, so 3 is not found in 30 or in 3.5. */
+const NUMBER = /(?<![\w.,])\d+(?:[.,]\d+)*(?![\w]|[.,]\d)/g;
+
 /** Words that phrase a goal rather than name what it is about. Nobody writes
  *  "find" or "somebody" on the page that satisfies the goal, so their absence
  *  means nothing. */
@@ -328,6 +331,8 @@ export class Explorer {
   readonly #rng: Seeded;
   readonly #slowMs: number;
   readonly #goalWords: readonly string[];
+  /** numbers are the ones the goal gives. A page with another one is not it. */
+  readonly #numbers: readonly string[];
   readonly #focusWords: readonly string[];
   /** subject is the goal's words without the ones that only phrase it. */
   readonly #subject: readonly string[];
@@ -383,6 +388,7 @@ export class Explorer {
     this.#identity = freshIdentity(goal.seed);
     this.#slowMs = goal.slowMs ?? DEFAULT_SLOW_MS;
     this.#goalWords = keywords(goal.goal);
+    this.#numbers = [...new Set(goal.goal.match(NUMBER) ?? [])];
     this.#focusWords = keywords(goal.focus ?? '');
     this.#subject = this.#goalWords.filter((w) => !PHRASING.has(w));
   }
@@ -493,6 +499,7 @@ export class Explorer {
     for (const word of this.#goalWords) {
       if (text.includes(word)) this.#everSeen.add(word);
     }
+    for (const number of text.match(NUMBER) ?? []) this.#everSeen.add(number);
 
     if (judge(this.#goal.goal, snapshot.text, true) === 'met') {
       this.#reached = true;
@@ -796,6 +803,7 @@ export class Explorer {
       return;
     }
 
+    never.push(...this.#numbers.filter((n) => !never.includes(n) && !this.#everSeen.has(n)));
     this.#missing.push(
       'The goal was not judged: no page shows enough of its words, which does not prove it was ' +
       'missed.' + (never.length > 0 ? ` Seen on no page: ${never.join(', ')}.` : ''),

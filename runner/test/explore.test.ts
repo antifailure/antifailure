@@ -1085,6 +1085,7 @@ test('an exploration does not reach a different order count', async () => {
   assert.equal(other.reached, false);
   // Other words do not prove that the goal cannot be reached, so the run says which one is missing.
   const [note, ...more] = goalNote(other.missing);
-  assert.match(note ?? '', /\b3\b/); assert.deepEqual(more, []);
+  assert.match(note ?? '', /Seen on no page: 3\.$/); assert.deepEqual(more, []);
+  assert.match(goalNote((await shows('Show 30 orders and 3.5 stars')).missing)[0] ?? '', /Seen on no page: 3\.$/);
   assert.equal((await shows('Show 3 orders')).reached, true);
 });
