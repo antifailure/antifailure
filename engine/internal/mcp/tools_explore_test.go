@@ -192,7 +192,7 @@ func TestRunWorkflows_InvariantRowsAreWithheldAndTheirCountIsNot(t *testing.T) {
 				{"41", "jazmin@example.com"},
 				{"42", "vir@example.com"},
 			},
-			More: true,
+			More: true, Note: "The last 3 checks could not reach the database.", WatchError: "privateerror",
 		}},
 	}
 	h := newToolHarness(t)
@@ -203,6 +203,7 @@ func TestRunWorkflows_InvariantRowsAreWithheldAndTheirCountIsNot(t *testing.T) {
 
 	encoded, err := json.Marshal(body)
 	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "privateerror")
 	require.NotContains(t, string(encoded), "jazmin@example.com",
 		"a row out of the masked branch must never reach a caller")
 	require.NotContains(t, string(encoded), "vir@example.com")
@@ -580,4 +581,33 @@ func TestRunWorkflows_ADefectInTheInterfaceIsNotAPass(t *testing.T) {
 	native, body = run(report.LevelWarn)
 	require.Equal(t, report.VerdictWarn, native, "a page the change cannot reach is a warning")
 	require.Len(t, body.Findings.Items, 1, "and it is still said")
+}
+
+// A model gets the rule's name, our own words and a count, and nothing that was
+// read out of the database. The other readers are tested in internal/cli.
+func TestWorkflows_WhatTheWatchReadIsWithheld(t *testing.T) {
+	broken := &env.HealedBreak{Rows: 1, Columns: []string{"marker-column"}, Evidence: [][]string{{"marker-cell"}}}
+	rep := &env.TestReport{
+		Passed: 1, Results: []env.WorkflowResult{{Workflow: "a"}},
+		Invariants: []env.InvariantResult{
+			{Name: "healed", Held: true, Healed: broken},
+			{Name: "never", Healed: broken, Columns: broken.Columns, Rows: broken.Evidence},
+			{Name: "unwatched", Error: "it is not known", WatchError: "marker-error"},
+		},
+		MustHappen: []env.MustHappenResult{{Name: "asked", Error: "marker-error"}},
+	}
+	rep.Results[0].Outcome.Verdict = "pass"
+
+	p := evidenceProject(nil)
+	body, err := json.Marshal(struct {
+		Findings any
+		Detail   any
+		Summary  string
+	}{
+		safeWorkflowFindings(env.InvariantFindings(rep, p.Gate)), describeWorkflows(rep), workflowSummary(rep, false, ""),
+	})
+	require.NoError(t, err)
+	require.Contains(t, string(body), "healed")
+	require.Contains(t, string(body), env.RuleMustHappen)
+	require.NotContains(t, string(body), "marker-")
 }

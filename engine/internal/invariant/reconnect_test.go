@@ -118,7 +118,10 @@ func TestPoll_ADropAfterAViolationIsTheViolationWithANote(t *testing.T) {
 	require.True(t, r.Violated())
 	require.True(t, r.TimedOut)
 	require.Equal(t, [][]string{{"poll-1"}}, r.Rows, "the evidence is the last violating evaluation's rows")
-	require.Contains(t, r.Note, "The last 3 checks could not reach the database")
+	require.Equal(t, "The last 3 checks could not reach the database, so the rows are from the last one that did.", r.Note,
+		"a note leaves the machine of the run, so it is ours alone")
+	require.ErrorIs(t, r.WatchErr, connErr, "what the database said stays beside it")
+	require.ErrorIs(t, Combine(r, start(), Seen{}, false).WatchErr, connErr)
 }
 
 // The database never answered, so nothing was shown either way. The verdict is

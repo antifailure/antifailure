@@ -106,7 +106,7 @@ func TestReportJSONIsNotWrittenUnlessAskedFor(t *testing.T) {
 
 func TestInvariantEvidenceStaysLocal(t *testing.T) {
 	run := report.Run{Invariants: []report.Invariant{
-		{Name: "missing-owner", Columns: []string{"privatecolumn"}, Rows: [][]string{{"privatecell"}}, More: true, Note: "privatenote"},
+		{Name: "missing-owner", Columns: []string{"privatecolumn"}, Rows: [][]string{{"privatecell"}}, More: true, Note: "The last 3 checks could not reach the database.", WatchError: "privatenote"},
 		{Name: "unavailable", Error: "privateerror"},
 	}}
 	run.Findings = []report.Finding{*unevaluatedFinding(run, report.Policy{Unevaluated: report.LevelFail})}
@@ -154,7 +154,7 @@ func TestAfTestInvariantEvidence(t *testing.T) {
 			e.Out.Format = format
 			e.Getenv = func(k string) string { return map[string]string{marker: "1"}[k] }
 			rep := &env.TestReport{Invariants: []env.InvariantResult{
-				{Name: "unowned", Columns: []string{"privatecolumn"}, Rows: [][]string{{"privatecell"}}, More: true, Note: "privatenote"},
+				{Name: "unowned", Columns: []string{"privatecolumn"}, Rows: [][]string{{"privatecell"}}, More: true, Note: "First seen earlier.", WatchError: "privatenote"},
 				{Name: "unasked", Error: "privateerror"},
 			}}
 			fault := report.Finding{Rule: "chaos.invariant.broken_by_fault", Level: report.LevelFail, Title: "broken", Detail: "invariant no-orphans returned no rows before the fault and 2 rows violate it after the recovery.", Count: 2}
@@ -165,6 +165,7 @@ func TestAfTestInvariantEvidence(t *testing.T) {
 			if marker == "" {
 				require.Contains(t, b.String(), "privatecell")
 				require.Contains(t, b.String(), "privateerror")
+				require.Contains(t, b.String(), "privatenote")
 			} else {
 				require.NotContains(t, b.String(), "private")
 				require.Contains(t, b.String(), "unowned")

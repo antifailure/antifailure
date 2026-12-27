@@ -38,9 +38,11 @@ func runPipeline(ctx context.Context, source secrets.Value, dump, restore *exec.
 	}
 	restore.Stdin = pipe
 
-	var dumpErr, restoreErr strings.Builder
+	var dumpErr strings.Builder
 	dump.Stderr = &dumpErr
-	restore.Stderr = &restoreErr
+	if restore.Stderr == nil {
+		restore.Stderr = &restoreErrors{}
+	}
 
 	if err := dump.Start(); err != nil {
 		return fmt.Errorf("pgcopy: start pg_dump: %w", err)
@@ -62,8 +64,8 @@ func runPipeline(ctx context.Context, source secrets.Value, dump, restore *exec.
 		results <- waitResult{program: "pg_dump", err: err, stderr: dumpErr.String()}
 	}()
 	go func() {
-		err := restore.Wait()
-		results <- waitResult{program: "pg_restore", err: err, stderr: restoreErr.String()}
+		text, err := restoreResult(restore, restore.Wait())
+		results <- waitResult{program: "pg_restore", err: err, stderr: text}
 	}()
 
 	// Whichever command exits first decides the outcome. Close the read end

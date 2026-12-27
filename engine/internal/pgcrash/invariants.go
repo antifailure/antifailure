@@ -120,10 +120,10 @@ func runInvariants(ctx context.Context, opts Options) []InvariantSide {
 	conn, err := pgx.Connect(ctx, opts.URL)
 	if err != nil {
 		return unevaluatedSides(opts.Invariants,
-			fmt.Errorf("connecting to the database to ask it: %w", err))
+			"connecting to the database to ask it", err, opts.Redact)
 	}
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
-	return sidesOf(invariant.Run(ctx, conn, opts.Invariants, invariant.Options{}))
+	return sidesOf(invariant.Run(ctx, conn, opts.Invariants, invariant.Options{Redact: opts.Redact}), opts.Redact)
 }
 
 // sidesOf carries what the statements said into this package's shape.
@@ -134,23 +134,33 @@ func runInvariants(ctx context.Context, opts Options) []InvariantSide {
 // million rows does not pull a million rows back, and keeps "could not ask"
 // apart from "asked and violated". A second implementation of that would be a
 // second set of answers to drift from this one.
-func sidesOf(s invariant.Summary) []InvariantSide {
+func sidesOf(s invariant.Summary, red invariant.Redactor) []InvariantSide {
 	out := make([]InvariantSide, 0, len(s.Results))
 	for _, r := range s.Results {
 		side := InvariantSide{Held: r.Held, Columns: r.Columns, Rows: r.Rows, More: r.More}
 		if r.Err != nil {
-			side.Error = r.Err.Error()
+			side.Error = said(r.Err, red)
 		}
 		out = append(out, side)
 	}
 	return out
 }
 
-// unevaluatedSides is one side per invariant, each saying why it was not asked.
-func unevaluatedSides(invs []schema.Invariant, err error) []InvariantSide {
+// said is what an error says. Postgres quotes values in its messages, so
+// without a redactor nothing of it is told.
+func said(err error, red invariant.Redactor) string {
+	if red == nil {
+		return "it could not be asked"
+	}
+	return invariant.Quote(err.Error(), 500, red)
+}
+
+// unevaluatedSides is one side per invariant, each saying why it was not asked:
+// what was being done, in our words, and the error.
+func unevaluatedSides(invs []schema.Invariant, what string, err error, red invariant.Redactor) []InvariantSide {
 	out := make([]InvariantSide, 0, len(invs))
 	for range invs {
-		out = append(out, InvariantSide{Error: err.Error()})
+		out = append(out, InvariantSide{Error: what + ": " + said(err, red)})
 	}
 	return out
 }

@@ -244,10 +244,15 @@ func collectQueries(ctx context.Context, conn *pgx.Conn, limit int) ([]Query, er
 	// OIDs and so each statement's queryid, so a twin's statement arrived as a
 	// second row with this database's queryid and the twin's call count.
 	// sqlload.readStatements filters the same way for the same reason.
+	//
+	// The engine's own invariants are left out by the alias it puts in each of
+	// them, invariant.StatementMark. Asked again and again while the workflows
+	// run, one of them is otherwise the first statement in the project's report.
 	const query = `
 SELECT COALESCE(queryid, 0), query, calls, total_exec_time, mean_exec_time, rows
 FROM pg_stat_statements
 WHERE query NOT LIKE '%pg_stat_statements%'
+  AND query NOT LIKE '%af_invariant%'
   AND query NOT LIKE 'COMMIT%' AND query NOT LIKE 'BEGIN%'
   AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
 ORDER BY total_exec_time DESC

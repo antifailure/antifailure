@@ -200,9 +200,13 @@ func printChaos(e *Env, run *env.ChaosRun) {
 // the fault after the recovery" on the one screen this arm exists for.
 func printChaosInvariants(e *Env, f report.ChaosFault) {
 	for _, i := range f.Invariants {
-		e.Out.Printf("      invariant      %s\n", e.Out.Wrap(
-			fmt.Sprintf("%s: before the fault %s; after the recovery %s",
-				i.Name, i.BeforeSays(), i.AfterSays()), chaosValueIndent))
+		text := e.Out.Wrap(fmt.Sprintf("%s: before the fault %s; after the recovery %s",
+			i.Name, i.BeforeSays(), i.AfterSays()), chaosValueIndent)
+		lines := strings.Split(text, "\n")
+		for n := range lines {
+			lines[n] = oneLineOnly(lines[n])
+		}
+		e.Out.Printf("      invariant      %s\n", strings.Join(lines, "\n"))
 	}
 }
 

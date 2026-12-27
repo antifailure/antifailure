@@ -266,6 +266,7 @@ func ownFindings(run report.Run) []report.Finding {
 		switch {
 		case f.Level == report.LevelIgnore,
 			f.Rule == ruleWorkflowsUnverified, f.Rule == ruleCheckFailed, f.Rule == ruleUnevaluated,
+			f.Rule == env.RuleMustHappen, f.Rule == env.RuleInvariantHealed,
 			strings.HasPrefix(f.Rule, "ui."):
 			continue
 		}
@@ -394,7 +395,7 @@ func redactedTest(e *Env, rep *env.TestReport, out *checked) (*env.TestReport, *
 		// The answer reads the run. The table and JSON read the runner's
 		// results separately, including on a run of just one workflow.
 		printed.Run = out.Run.ForSharing()
-		rep.Invariants = env.SharedInvariants(rep.Invariants)
+		rep.Invariants, rep.MustHappen = env.SharedInvariants(rep.Invariants), env.SharedMustHappen(rep.MustHappen)
 	}
 	return rep, &printed
 }
@@ -407,6 +408,7 @@ func documentOf(rep *env.TestReport, out *checked, clean func(string) string) te
 			Duration:   rep.Duration.Round(time.Millisecond).String(),
 			Results:    rep.Results,
 			Invariants: rep.Invariants,
+			MustHappen: rep.MustHappen,
 			Checks:     rep.Checks,
 			Phases:     testPhases(out.Run.Phases),
 			Usage:      rep.Usage,
@@ -445,6 +447,7 @@ func printTest(e *Env, rep *env.TestReport, out *checked, warning string, stoppe
 	}
 
 	printInvariants(e, rep)
+	printMustHappen(e, rep)
 	printInterface(e, rep)
 	printFindings(e, ownFindings(out.Run))
 

@@ -82,6 +82,7 @@
     "test/ui_limit.test.ts": 184.3,
     "test/ui_looks.test.ts": 0.7,
     "test/ui_map.test.ts": 222.5,
+    "test/ui_opening.test.ts": 25,
     "test/ui_outage.test.ts": 11.5,
     "test/ui_population.test.ts": 31.1,
     "test/ui_probe.test.ts": 2.8,

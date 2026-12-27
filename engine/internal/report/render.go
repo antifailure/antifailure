@@ -389,6 +389,9 @@ func violated(i Invariant, since string) string {
 	if i.Note != "" {
 		fmt.Fprintf(&b, "%s\n\n", prose(i.Note))
 	}
+	if i.WatchError != "" {
+		fmt.Fprintf(&b, "The database said: %s\n\n", prose(i.WatchError))
+	}
 	if i.WithheldRows > 0 {
 		b.WriteString(i.RowSummary() + "\n\n")
 	} else {

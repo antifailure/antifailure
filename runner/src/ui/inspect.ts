@@ -32,7 +32,7 @@ import { changedStates, knownKey, takeWalks, type WalkReport } from './walks.ts'
 import { duringOutage, outageOver } from './outage.ts';
 import { FILES, Kept, unpacked } from './kept.ts';
 import { heldBack, type Moves, Watch } from './watch.ts';
-import { answerWithin, limitCalls, PageSilent, silences, whileItLasts } from './limit.ts';
+import { answerWithin, limitCalls, NotOpened, openWindow, PageSilent, shut, silences, whileItLasts } from './limit.ts';
 
 export const VIEWPORTS: readonly Viewport[] = [
   { name: 'phone', width: 390, height: 844, mobile: true },
@@ -66,6 +66,13 @@ export interface Found { readonly o: UIObservation; readonly viewport?: string; 
  *  application, ten reached 164 and sixteen 165, with the same findings. */
 export const checksAtOnce = (processors: number): number => Math.max(3, Math.min(30, Math.round(processors * 2.5)));
 
+/** checksEnd is when the last check of a page begins. */
+export const checksEnd = (now: number, end: number): number => end - Math.min((end - now) * 0.3, 90_000);
+
+/** checksCut is when a check that is still running is given up. The slowest take
+ *  about forty seconds. */
+export const checksCut = (stop: number, end: number): number => Math.max(stop + 15_000, Math.min(stop + 45_000, end - 15_000));
+
 export async function inspectUI(job: UIJob): Promise<UIReport> {
   const began = Date.now();
   const { doc } = job;
@@ -93,6 +100,8 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   const ahead = new Set(['the map of the application', 'the checks of each page', 'the crowd', 'the longer walks', 'what people see while the database is stopped', 'signing out']);
   /** silent are the pages that did not answer, wherever it happened. */
   const silent = silences();
+  /** unopened is every tab that was never opened, whoever asked for it. */
+  const unopened: string[] = [];
   const inspect = async (): Promise<void> => {
     let state: Awaited<ReturnType<Session['signedInState']>> | undefined;
     const persona = doc.persona ? job.personas.find((p) => p.name === doc.persona) : job.personas[0];
@@ -180,22 +189,22 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
         ...(['Document', 'XHR', 'Fetch', ...FILES] as const).map((resourceType) => ({ urlPattern: '*', resourceType, requestStage: 'Response' as const })),
       ] });
     };
-    const open = async (o: OpenOptions): Promise<Watched> => {
-      const context = await browser.newContext({
+    const open = (o: OpenOptions): Promise<Watched> => openWindow(
+      () => browser.newContext({
         viewport: { width: o.viewport.width, height: o.viewport.height }, ignoreHTTPSErrors: true, ...throughGate(),
         // One of these answers and asks where nothing here can see it.
         serviceWorkers: 'block',
         ...(o.viewport.mobile ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2, userAgent: devices['iPhone 13']!.userAgent } : {}),
         ...(o.colorScheme ? { colorScheme: o.colorScheme } : {}), ...(o.reducedMotion ? { reducedMotion: o.reducedMotion } : {}), ...(o.timezone ? { timezoneId: o.timezone } : {}),
         ...(state ? { storageState: state } : {}),
-      });
+      }), async (context, step) => {
       // The browser's own patience is half a minute for anything that is not
       // there, which is most of a budget spent on one missing field.
-      await context.route((u) => !ours(u), whileItLasts((route) => elsewhere(route, () => route.fallback())));
+      await step('getting a window ready', context.route((u) => !ours(u), whileItLasts((route) => elsewhere(route, () => route.fallback()))));
       // A window the page opens asks before anything can be attached to it. Its
       // first request is made here, and a hop that leads to somebody else is not
       // taken.
-      await context.route((u) => ours(u), whileItLasts(async (route) => {
+      await step('getting a window ready', context.route((u) => ours(u), whileItLasts(async (route) => {
         const r = route.request();
         if (!r.isNavigationRequest()) return await files.give(route) ? undefined : route.fallback();
         try { r.frame(); return await route.fallback(); } catch { /* A window that is not there yet. */ }
@@ -206,16 +215,16 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
         const next = new URL(to, r.url());
         // Asked for afresh, which brings it through here again.
         return route.fulfill({ contentType: 'text/html', body: ours(next) ? `<!doctype html><script>location.replace(${JSON.stringify(next.href).replaceAll('<', '\\u003c')})</script>` : ELSEWHERE });
-      }));
+      })));
       watchRefusals(context, lacks);
-      await context.routeWebSocket((u) => !ours(u), (ws) => ws.close());
+      await step('getting a window ready', context.routeWebSocket((u) => !ours(u), (ws) => ws.close()));
       context.setDefaultTimeout(5_000); context.setDefaultNavigationTimeout(30_000);
       // A window the page opens by itself as well, or it is shut.
       context.on('page', (p) => { void keepIn(p).catch(() => p.close().catch(() => undefined)); });
-      const pw = await context.newPage(); limitCalls(pw, (url, back) => { silent.hear(template(url), back); });
-      await keepIn(pw);
-      return { pw, watch: await Watch.attach(context, pw, moves), close: () => context.close() };
-    };
+      const pw = await step('opening a tab', context.newPage()); limitCalls(pw, (url, back) => { silent.hear(template(url), back); });
+      await step('listening to a tab', keepIn(pw));
+      return { pw, watch: await step('listening to a tab', Watch.attach(context, pw, moves)), close: () => shut(context) };
+    }).catch((e: unknown) => { if (e instanceof NotOpened) unopened.push(e.message); throw e; });
     const laptop = () => open({ viewport: LAPTOP });
     const left = () => end - Date.now();
     const base = job.baseURL.replace(/\/+$/, '');
@@ -288,16 +297,19 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
     work.sort((a, b) => Number(b.near) - Number(a.near) || a.tier - b.tier);
     const unfinished = (w: Work) => { const page = pageOf.get(w); if (page !== undefined) unsure.add(page); };
     const late: string[] = [];
-    // A fifth of the time is kept for the crowd and the walks, or a wide
-    // application would never have either.
-    const later = Date.now() + left() * 0.7;
+    // Some of the time is kept for the crowd and the walks, or a wide application
+    // would never have either. They fill whatever they are given, and a check that is
+    // left out for them leaves its page without an answer, so it is never much.
+    const later = checksEnd(Date.now(), end);
     const judge = async (some: readonly Work[], stop: number) => {
+      // One that began at the last moment is seen to its end, where there is time for it.
+      const cut = checksCut(stop, end);
       const again: { w: Work; first: Found[] }[] = [];
       await inBatches(some, atOnce, async (w) => {
         if (Date.now() > stop) { late.push(w.name); unfinished(w); return; }
         // One that could not be made at all is tried once more: a machine that is
         // out of sockets for a moment has said nothing about the page.
-        const got = await within(stop + 15_000, w.run().catch(async () => { await new Promise((r) => setTimeout(r, 1_000)); return w.run(); }))
+        const got = await within(cut, w.run().catch(async () => { await new Promise((r) => setTimeout(r, 1_000)); return w.run(); }))
           .catch((e: unknown): Found[] => { missing.push(`Did not finish ${w.name}: ${why(e)}`); unfinished(w); return []; });
         if (w.twice && got.some((f) => f.o.severity === 'defect')) again.push({ w, first: got }); else found.push(...got);
       });
@@ -357,6 +369,8 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   // The engine reads what begins like this as unfinished, so a page nobody could
   // look at is not one that passed.
   for (const url of silent.named()) missing.push(`Did not finish ${url}: the page did not answer.`);
+  // Said here for all of them, because most of who asks for a tab carries on without it.
+  if (unopened.length > 0) missing.push(`Did not finish every check, because ${unopened[0]}${unopened.length === 1 ? '' : `, ${unopened.length} times`}.`);
   const quiet = new Set(silent.named().map(template));
   inspected = inspected.filter((page) => !quiet.has(template(page)));
 

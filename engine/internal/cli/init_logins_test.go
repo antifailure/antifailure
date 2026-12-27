@@ -158,6 +158,10 @@ func TestStartLoginGaps(t *testing.T) {
 		{"quoted-tail", `[sh, -c, 'serve --password "$$X"rest']`, "", "rest"},
 		{"variable-tail", `[sh, -c, 'serve --password $$X-rest']`, "", "$X-rest"},
 		{"default", "serve ${DB_PASSWORD:-hunter2}", "", "hunter2"},
+		{"default-one-word", "", "web: serve ${PGPASSWORD:-hunter2}", "hunter2"},
+		{"postgres-variable", `[sh, -c, "PGPASSWORD=canarytext psql -h db"]`, "", "canarytext"},
+		{"mysql-variable", `[sh, -c, "MYSQL_PWD=canarytext mysql -h db"]`, "", "canarytext"},
+		{"redis-variable", `[sh, -c, "wait;REDISCLI_AUTH=canarytext redis-cli ping"]`, "", "canarytext"},
 		{"mysql", "\n      - mysql\n      - -uroot\n      - -pcanarytext", "", "canarytext"},
 		{"mysql-line", "mysqldump -h db -pcanarytext shop", "", "canarytext"},
 		{"mysql-quoted", `[sh, -c, 'mysql -e "select 1;" "-pcanarytext"']`, "", "canarytext"},
@@ -188,5 +192,15 @@ func TestStartLoginGaps(t *testing.T) {
 			require.NotContains(t, string(body), "command:")
 			require.NotContains(t, string(body), "args:")
 		})
+	}
+}
+
+// Names that only look like a login, and a login read from a variable.
+func TestStartWithoutLoginStays(t *testing.T) {
+	for _, cmd := range []string{"COMPASS=north serve", "AUTHOR=ada serve", "PWD=/app serve", "ENABLE_AUTH=true serve", "PGPASSWORD=$$DB_PASSWORD psql"} {
+		dir := repoWith(t, map[string]string{"Dockerfile": "FROM alpine\nEXPOSE 8000\n", "compose.yaml": "services:\n  web:\n    build: .\n    ports: [8000]\n    command: [sh, -c, '" + cmd + "']\n"})
+		got := runCLI(t, dir, nil, "init", "--non-interactive")
+		require.Zero(t, got.code, got.stderr)
+		require.NotContains(t, got.stdout, "omitted", cmd)
 	}
 }
