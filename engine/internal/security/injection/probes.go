@@ -298,7 +298,7 @@ func slept(sleep time.Duration, payload, effect string) func(asker) (bool, strin
 		seconds := strconv.FormatFloat(d.Seconds(), 'f', -1, 64)
 		return request{value: strings.ReplaceAll(payload, timeUnits, seconds)}
 	}
-	return func(ask asker) (bool, string, error) {
+	prove := func(ask asker) (bool, string, error) {
 		var slowestIdle time.Duration
 		var first, second span // the answers to each length
 		stalled := false
@@ -368,6 +368,56 @@ func slept(sleep time.Duration, payload, effect string) func(asker) (bool, strin
 		}
 		return true, effect, nil
 	}
+	return func(ask asker) (bool, string, error) {
+		// What was measured goes with the reason, so that a reader can tell a slow
+		// machine from a page with a time limit.
+		var idle, busy span
+		harmless := wait(0)
+		ok, effect, err := prove(func(r request) (Response, error) {
+			got, err := ask(r)
+			if err != nil {
+				return got, err
+			}
+			if r == harmless {
+				idle.add(got.Latency)
+			} else {
+				busy.add(got.Latency)
+			}
+			return got, nil
+		})
+		if errors.Is(err, errTooSlow) && busy.max > 0 {
+			err = &unevenError{idle: idle, busy: busy, asked: sleep, cause: err}
+		}
+		return ok, effect, err
+	}
+}
+
+// unevenError is an errTooSlow with the times that led to it.
+type unevenError struct {
+	idle, busy span
+	asked      time.Duration
+	cause      error
+}
+
+func (e *unevenError) Error() string {
+	harmless := "no harmless value was answered"
+	if e.idle.max > 0 {
+		harmless = "harmless values took " + e.idle.String()
+	}
+	return fmt.Sprintf("%s, values that ask for a sleep of %s or %s took %s",
+		harmless, short(e.asked), short(e.asked*3/5), e.busy)
+}
+
+func (e *unevenError) Unwrap() error { return e.cause }
+
+// short writes a time to the millisecond.
+func short(d time.Duration) string { return d.Round(time.Millisecond).String() }
+
+func (s span) String() string {
+	if short(s.min) == short(s.max) {
+		return short(s.min)
+	}
+	return short(s.min) + " to " + short(s.max)
 }
 
 // cutOff looks at an answer that came sooner than its sleep. It returns

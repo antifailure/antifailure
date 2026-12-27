@@ -1,16 +1,22 @@
 package injection
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -55,11 +61,141 @@ func TestShell_AnUnsafeCommandIsFoundInEveryPlace(t *testing.T) {
 	}
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
-	got := found(t, srv.URL, routes, only(RuleCommand))
+	// The product's own sleep. Each answer starts a program, which takes a tenth of
+	// a second or more on a busy Windows machine, and a shorter sleep leaves less
+	// room for that than the product does.
+	sleep := New().(*family).sleep
+	got, unjudged := foundWithSleep(t, srv.URL, routes, only(RuleCommand), sleep)
 	for path, name := range names {
 		_, ok := got[path]
-		require.Equal(t, strings.HasSuffix(name, "safe false"), ok, name)
+		require.Equal(t, strings.HasSuffix(name, "safe false"), ok, "%s (named as not tested: %v)", name, unjudged[path])
 	}
+}
+
+// A page whose shell runs what stands outside single quotes, so one of the two values
+// that the prober sends. at says how long a request with that one takes, by its
+// number, for the sleep that it was asked for.
+func shellPage(t *testing.T, seen *[]string, at map[string]func(n int, asked time.Duration) time.Duration) (string, []security.Route) {
+	t.Helper()
+	var mu sync.Mutex
+	asked := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		value := r.URL.Query().Get("q")
+		if strings.Contains(value, "'") {
+			return
+		}
+		_, rest, _ := strings.Cut(value, "$(sleep ")
+		seconds, _, _ := strings.Cut(rest, ")")
+		d, err := strconv.ParseFloat(seconds, 64)
+		if err != nil {
+			t.Errorf("no sleep in %q", r.URL.RawQuery)
+		}
+		mu.Lock()
+		asked[r.URL.Path]++
+		n := asked[r.URL.Path]
+		*seen = append(*seen, r.URL.Path)
+		mu.Unlock()
+		time.Sleep(at[r.URL.Path](n, time.Duration(d*float64(time.Second))))
+	}))
+	t.Cleanup(srv.Close)
+	var routes []security.Route
+	for _, path := range slices.Sorted(maps.Keys(at)) {
+		routes = append(routes, security.Route{Method: http.MethodGet, Path: path, Params: []string{"q"}})
+	}
+	return srv.URL, routes
+}
+
+func TestProbe_APageThatWasUnevenIsLookedAtAgain(t *testing.T) {
+	const long = 600 * time.Millisecond
+	asTold := func(_ int, d time.Duration) time.Duration { return d }
+	quick := func(int, time.Duration) time.Duration { return 0 }
+	// The numbered requests take longer than they were told to.
+	stallAt := func(late ...int) func(int, time.Duration) time.Duration {
+		return func(n int, d time.Duration) time.Duration {
+			if slices.Contains(late, n) {
+				return d + long
+			}
+			return d
+		}
+	}
+	// The harmless answers of a proof are the second, the fourth and so on, and one
+	// that stalls is asked for again.
+	twoStalls := stallAt(4, 5)
+	sleptOnce := func(n int, d time.Duration) time.Duration {
+		if n > 2 {
+			return 0
+		}
+		return d
+	}
+	slowAtRest := func(_ int, d time.Duration) time.Duration { return max(d, long) }
+	stallsLater := func(n int, d time.Duration) time.Duration {
+		if d == 0 && n > 2 {
+			return long
+		}
+		return d
+	}
+	for name, tc := range map[string]struct {
+		at    func(int, time.Duration) time.Duration
+		found bool
+		named bool
+	}{
+		"uneven for a moment":                   {twoStalls, true, false},
+		"slow for a moment, from the start":     {stallAt(2, 3), true, false},
+		"even from the start":                   {asTold, true, false},
+		"it slept once and then never again":    {sleptOnce, false, true},
+		"uneven in the second look as well":     {stallsLater, false, true},
+		"always slow":                           {slowAtRest, false, true},
+		"a page that does not run what it gets": {quick, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var seen []string
+			base, routes := shellPage(t, &seen, map[string]func(int, time.Duration) time.Duration{"/a": tc.at, "/b": quick})
+			got, err := newTestFamily().Probe(context.Background(), inputWithRoutes(base, routes, only(RuleCommand)))
+			if tc.named {
+				require.ErrorContains(t, err, `could not test /a parameter "q"`)
+				require.Regexp(t, `not ruled out\. At /a parameter "q" harmless values took \d+(\.\d+)?(ms|µs|s)( to [\d.]+m?s)?, `+
+					`values that ask for a sleep of 400ms or 240ms took [\d.]+m?s( to [\d.]+m?s)?$`, err.Error())
+				if name == "uneven in the second look as well" {
+					require.Regexp(t, `harmless values took [6-9]\d\dms.* took [45]\d\dms`, err.Error(), "each kind has its own times")
+				}
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tc.found, len(got) == 1, "%v", got)
+			t.Logf("%d requests to /a", strings.Count(strings.Join(seen, " "), "/a"))
+			if !strings.Contains(name, "for a moment") {
+				return
+			}
+			require.Equal(t, "/a", got[0].Where)
+			require.Equal(t, "/a", seen[len(seen)-1], "the second look comes after the first look at the other address")
+			first := slices.Index(seen, "/b")
+			require.Less(t, first, len(seen)-8, "and is a whole proof")
+		})
+	}
+	t.Run("there is no time for a second look", func(t *testing.T) {
+		var seen []string
+		base, routes := shellPage(t, &seen, map[string]func(int, time.Duration) time.Duration{"/a": twoStalls})
+		f := newTestFamily()
+		f.lookAgainFor = 0
+		got, err := f.Probe(context.Background(), inputWithRoutes(base, routes, only(RuleCommand)))
+		require.Empty(t, got)
+		require.ErrorContains(t, err, `could not test /a parameter "q"`)
+	})
+	t.Run("the run stops before the second look ends", func(t *testing.T) {
+		var seen []string
+		ctx, stop := context.WithCancel(context.Background())
+		defer stop()
+		base, routes := shellPage(t, &seen, map[string]func(int, time.Duration) time.Duration{
+			"/a": func(n int, d time.Duration) time.Duration {
+				if n == 8 {
+					stop()
+				}
+				return twoStalls(n, d)
+			}, "/b": quick})
+		got, err := newTestFamily().Probe(ctx, inputWithRoutes(base, routes, only(RuleCommand)))
+		require.Empty(t, got)
+		require.ErrorContains(t, err, `could not test /a parameter "q"`)
+	})
 }
 
 // A real directory, deeper than most, and a real system file.

@@ -3854,9 +3854,13 @@ One case is counted wrongly. If a page answers 400 because its database refused 
 value, and a firewall in front of it answers attacks with 400 as well, the page counts as
 tested although no attack reached it.
 
-If only some addresses refused every attack, the report does not list which ones. A page
-that was too slow or too uneven to judge, ended the wait early, or did not answer, is
-named as not tested.
+If only some addresses refused every attack, the report does not list which ones.
+
+A page can be too slow or too uneven to judge, for example because the machine is busy.
+It gets a second look after all the other addresses, and these second looks have two
+minutes together. A second look can find a flaw and never clears a page. A page that
+still cannot be judged, ended the wait early, or did not answer, is named as not tested.
+The report says how long its answers took.
 
 The values do not write to the database. A page that saves what it receives still
 saves them, in the copy that the run deletes.
