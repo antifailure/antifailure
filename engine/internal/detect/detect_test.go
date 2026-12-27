@@ -34,10 +34,12 @@ func tree(files map[string]string) fstest.MapFS {
 
 func run(t *testing.T, name string, files map[string]string) *detect.Result {
 	t.Helper()
-	res, err := detect.Run(context.Background(), tree(files), name, detect.Options{
+	fsys := tree(files)
+	res, err := detect.Run(context.Background(), fsys, name, detect.Options{
 		Clock: clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)),
 	})
 	require.NoError(t, err)
+	checkDeploymentAddition(t, name, fsys, res)
 	return res
 }
 

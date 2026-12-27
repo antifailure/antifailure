@@ -19,6 +19,9 @@ const UNANIMATED = /^(?:Uncaught (?:\(in promise\) )?)?(?:(?:AbortError|InvalidS
  *  runs on changed, as it does whenever another job starts or stops a container.
  *  The application did nothing, and its next visitor gets the file. */
 const MACHINE = /ERR_(?:NETWORK_CHANGED|INTERNET_DISCONNECTED)/;
+/** CUT is a connection that the other side closed. The browser asks again by itself when
+ *  it had only kept an old connection for too long, so one that is heard of here was new. */
+const CUT = /ERR_(?:EMPTY_RESPONSE|CONNECTION_(?:RESET|CLOSED))/;
 /** BROKEN_BY_IT are the findings that a page without its file brings about. */
 const BROKEN_BY_IT: ReadonlySet<string> = new Set(['uncaught_error', 'hydration_mismatch', 'script_failed']);
 
@@ -28,6 +31,8 @@ export class Watch {
   #action = 'opening the page';
   #injecting = false;
   readonly #ours = new WeakSet<Request>();
+  /** answered are the requests whose answer had begun. */
+  readonly #answered = new WeakSet<Request>();
   /** from is the page each request was asked by, noted while it was still there. */
   readonly #from = new WeakMap<Request, string>();
   /** parts are the scripts, styles and workers. What one of them asks for names it as
@@ -82,6 +87,7 @@ export class Watch {
     pw.on('pageerror', (e) => { if (!UNANIMATED.test(e.message)) w.#error(e.message, e.stack); });
     pw.on('console', (m) => { if (m.type() === 'error' && HYDRATION.test(m.text())) w.#error(m.text(), undefined); });
     pw.on('response', (r) => {
+      w.#answered.add(r.request());
       if (r.status() < 400) return;
       const q = r.request();
       // Being asked too fast is said about this inspection, which is many people
@@ -101,12 +107,20 @@ export class Watch {
       const type = q.resourceType();
       // An aborted request is a page that moved on, not a file that is missing.
       if (w.#ours.has(q) || !w.#sameOrigin(q) || /ERR_ABORTED/.test(q.failure()?.errorText ?? '')) return;
+      const how = q.failure()?.errorText ?? 'failed to load';
+      if (/^(?:document|xhr|fetch)$/.test(type) && CUT.test(how) && !w.#answered.has(q)) {
+        w.#add({
+          kind: 'server_error', severity: 'defect', url: w.#where(q), control: `${q.method()} ${path(q.url())}`, confidence: 'high',
+          detail: `${q.method()} ${path(q.url())} was cut off without an answer while ${w.#action}, with nothing made to fail on purpose.`,
+          fix: 'Read af logs for the request. Something closes the connection before an answer is written.', measured: { cut: 1, action: w.#action, at: Date.now() },
+        });
+      }
       if (type !== 'script' && type !== 'stylesheet') return;
-      if (MACHINE.test(q.failure()?.errorText ?? '')) {
+      if (MACHINE.test(how)) {
         w.#dropped.add(w.#load); w.#unsaid.push(`${path(w.#where(q))} lost its ${type} ${path(q.url())}`);
         return;
       }
-      w.#asset(q, q.failure()?.errorText ?? 'failed to load');
+      w.#asset(q, how);
     });
     return w;
   }

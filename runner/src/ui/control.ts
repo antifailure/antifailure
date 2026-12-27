@@ -53,6 +53,14 @@ function helper(harm: readonly { readonly source: string; readonly flags: string
     return by || tidy(e.getAttribute('aria-label')) || tidy(own.labels?.[0]?.innerText) || tidy(own.innerText) || (/^(?:submit|button|reset)$/.test(own.type ?? '') ? tidy(own.value) : '')
       || tidy([...e.querySelectorAll('img[alt], svg title')].map((i) => i.getAttribute('alt') ?? i.textContent).join(' ')) || tidy(e.getAttribute('title'));
   };
+  // The tab that is open often says so in its class alone. It counts when one of the
+  // same kind stands beside it and does not have the word: a button that is always
+  // "active" says nothing about what is chosen.
+  const chosen = (e: Element) => {
+    const word = (c: Element) => [...c.classList].some((t) => /^(?:.*--|is-)?(?:active|selected|current)$/.test(t));
+    const group = [e, e.parentElement?.matches('li:has(> :only-child)') ? e.parentElement : e].find(word);
+    return !!group && [...(group.parentElement?.children ?? [])].some((c) => c !== group && c.tagName === group.tagName && !word(c) && [...c.classList].every((t) => group.classList.contains(t)) && (group === e || c.querySelector(e.tagName) !== null));
+  };
   const list = () => {
     // Behind an open dialog nothing can be pressed.
     const open = [...document.querySelectorAll('dialog[open], [aria-modal=true], [role=alertdialog]')].filter((d) => d.checkVisibility({ visibilityProperty: true })).at(-1);
@@ -75,7 +83,7 @@ function helper(harm: readonly { readonly source: string; readonly flags: string
         ...(alone ? { alone } : {}),
         name: says, role, nth, href: link ? e.href : '',
         form: !link && (e as HTMLButtonElement).type === 'submit' && !!(e as HTMLButtonElement).form,
-        state: same || (role !== 'switch' && ['aria-selected', 'aria-pressed', 'aria-current', 'aria-checked'].some((a) => { const v = e.getAttribute(a); return v !== null && v !== 'false'; })),
+        state: same || (role !== 'switch' && ['aria-selected', 'aria-pressed', 'aria-current', 'aria-checked'].some((a) => { const v = e.getAttribute(a); return v !== null && v !== 'false'; })) || chosen(e),
         away: link && (e.origin !== location.origin || e.hasAttribute('download') || !/^https?:$/.test(e.protocol)),
       } });
     }
@@ -133,6 +141,22 @@ export function waiting(pw: PWPage, patienceMs = 4_000): boolean {
   if (!open) return false;
   const now = Date.now();
   return [...open.values()].some((t) => now - t < patienceMs);
+}
+/** asking is every question a page still has out, however long ago it was asked,
+ *  except those known to have no end. */
+export function asking(pw: PWPage, endless: ReadonlySet<string>): string[] {
+  return [...(pending.get(pw)?.keys() ?? [])].map((r) => `${r.method()} ${r.url().split('?')[0]}`).filter((q) => !endless.has(q));
+}
+/** answered waits until a page has had its answers, for a moment and not just between
+ *  two questions. What is still out at the limit is a stream or a poll, and is added
+ *  to endless, so that nobody waits for it again. */
+export async function answered(pw: PWPage, limitMs: number, endless: Set<string>): Promise<void> {
+  const end = Date.now() + limitMs;
+  for (let since = Date.now(); Date.now() < end;) {
+    if (asking(pw, endless).length > 0) since = Date.now(); else if (Date.now() - since >= 400) return;
+    await pw.waitForTimeout(100);
+  }
+  for (const q of asking(pw, endless)) endless.add(q);
 }
 
 /** help puts the helper above on a page that was opened without it. */

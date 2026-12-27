@@ -670,6 +670,28 @@ stated anywhere in a repository. A file name is not a fact, and this is the one
 section of the manifest that describes production rather than the copy, so
 nothing downstream could catch a wrong answer.
 
+## Cloud deployments
+
+` + "`" + `af init` + "`" + ` reads AWS ECS task JSON, Google Cloud Run and Azure Container
+Apps YAML, and literal Terraform resources for those platforms.
+It keeps the local draft and questions. It can add one process for an
+unused Dockerfile when the image name matches the folder and the final
+stage has its own ` + "`" + `CMD` + "`" + ` or ` + "`" + `ENTRYPOINT` + "`" + `.
+
+The copy uses the image command. In all three examples, move startup
+from the cloud file into the Dockerfile. The port comes from ` + "`" + `EXPOSE` + "`" + `
+or the container's declared port. Azure ingress counts only for a single
+container. A Cloud Run service without a port gets 8080, and any other
+process without one is a worker. When the files allow
+more than one port or build folder, the app is not added. A project
+with checks and no web service stays as it is.
+
+An app that has its own command in the cloud file is added only when the
+project has no other service and the app has a port.
+
+The summary lists setting names without values and points out command
+overrides. No cloud command is copied.
+
 ## What it says it is unsure about
 
 ` + "`" + "`" + "`" + `
@@ -4492,6 +4514,9 @@ These are the defaults.
   such as a database that did not answer or a lockfile that is broken. An entry
   that says two different things is here too, such as an address of another
   package than its name says. The check also looks up the names it can read.
+  So is an advisory whose versions cannot be read, when your change brings in the
+  package it is about. When you had that version before, the report only names the
+  advisory, and your change can still be ready.
 
 ## Packages it cannot answer for
 
@@ -20299,14 +20324,22 @@ Bring an environment up, run everything, write a report, tear it down.
 
 The whole check in one command, for a pull request. It checks:
 
-- migrations: if they apply to your data, what they lock, and if the release that
-  is still running can work with them
+- migrations: if they apply to your data, what they lock, if a query of your app
+  now reads the whole table, and if the release that is still running can work
+  with them
+- access rules in migrations: a table left open to every tenant or every role
 - user flows: your workflows, in a real browser
 - screens: the pages your change can reach, on a phone and a laptop
 - data: your invariants, and personal data left in the copy
 - customers: if one can read what belongs to another, for the objects you list
   under security.access
-- outside calls: addresses your app called that antifailure.yaml does not name
+- injection: if a value in an address runs as SQL, as a command or as a template
+- dependencies: a new package that runs a script when it is installed, or that comes
+  from a new place
+- leaks: keys and personal data that a page shows
+- side effects: more charges, emails or deletions than before your change
+- outside calls: addresses your app called that antifailure.yaml does not name, and
+  calls to internal addresses
 
 The agents drive the workflows, the invariants are asked of the data, the
 migrations are rehearsed against a throwaway branch of the golden, and what the
@@ -22597,14 +22630,22 @@ is up, it starts one. The environment stays up. Run af down to remove it.
 
 It checks:
 
-- migrations: if they apply to your data, what they lock, and if the release that
-  is still running can work with them
+- migrations: if they apply to your data, what they lock, if a query of your app
+  now reads the whole table, and if the release that is still running can work
+  with them
+- access rules in migrations: a table left open to every tenant or every role
 - user flows: your workflows, in a real browser
 - screens: the pages your change can reach, on a phone and a laptop
 - data: your invariants, and personal data left in the copy
 - customers: if one can read what belongs to another, for the objects you list
   under security.access
-- outside calls: addresses your app called that antifailure.yaml does not name
+- injection: if a value in an address runs as SQL, as a command or as a template
+- dependencies: a new package that runs a script when it is installed, or that comes
+  from a new place
+- leaks: keys and personal data that a page shows
+- side effects: more charges, emails or deletions than before your change
+- outside calls: addresses your app called that antifailure.yaml does not name, and
+  calls to internal addresses
 
 The change decides which of these run. A change to your app runs your workflows,
 your invariants, the screens and the security checks. A migration is also applied
@@ -23119,6 +23160,7 @@ has the order for the four features whose credential Terraform must not hold.
 | ` + "`" + `AF_SIGNIN_ALLOWLIST` + "`" + ` | unset | GitHub logins, comma or whitespace separated, that may sign in. **Unset means any GitHub account may sign in**, which is the default and is what Antifailure's own hosted plane runs: it is the right answer both for an installation whose network already decides who reaches it, and for a product people sign themselves up to. **Set but empty means nobody**, not everybody: a deployment that lost this value should close, not open. The mode is printed at startup. To close sign-ups on a self-hosted installation, name the logins here, or set it to an empty string to admit nobody at all. |
 | ` + "`" + `AF_SELF_SERVE_SIGNUP` + "`" + ` | unset | Set to ` + "`" + `1` + "`" + ` to give somebody who signs in with no organization one of their own, on the free plan, owned by them. Unset, that person lands in no organization and waits for a GitHub App installation or an invitation, which is what happened before this existed. **Off by default**, and the direction is the argument rather than an opinion about convenience: what it grants is a tenant with real quotas and real compute against them, so on an installation where ` + "`" + `AF_SIGNIN_ALLOWLIST` + "`" + ` is unset it grants that to anybody who can reach the address, and forgetting the variable has to close the door rather than open it. The organization is named after the GitHub account and carries its login, so installing the App on that account later **adopts** the same organization rather than creating a second one beside it. The mode is printed at startup next to the allowlist's, because the two are one sentence: who may sign in, and whether there is anything on the other side of the door. Any value other than ` + "`" + `1` + "`" + `, ` + "`" + `0` + "`" + `, ` + "`" + `true` + "`" + `, ` + "`" + `false` + "`" + ` or unset stops the process. |
 | ` + "`" + `AF_INSECURE_COOKIES` + "`" + ` | unset | Set to ` + "`" + `1` + "`" + ` to drop the ` + "`" + `Secure` + "`" + ` attribute from cookies. For local development over plain HTTP and nothing else. |
+| ` + "`" + `AF_RATE_LIMIT_FACTOR` + "`" + ` | ` + "`" + `1` + "`" + ` | Multiplies every declared rate limit, from 1 to 100. For a test environment, where one address opens the console like many people at once. The process refuses to start with more than ` + "`" + `1` + "`" + ` unless ` + "`" + `AF_INSECURE_COOKIES` + "`" + ` is ` + "`" + `1` + "`" + `, so an installation behind HTTPS always keeps its limits. |
 | ` + "`" + `AF_TRUSTED_PROXY_HOPS` + "`" + ` | ` + "`" + `1` + "`" + ` | How many proxies every request passes through before it reaches the process, which decides which entry of ` + "`" + `X-Forwarded-For` + "`" + ` is believed. Every proxy **appends** the peer address it saw to the end of that header and leaves whatever the caller sent in front, so the entries a deployment can trust are the last ones, one per proxy, and the client is the entry this many places from the end. ` + "`" + `1` + "`" + ` is the Azure Container Apps ingress alone, which is what the Terraform module builds, and one ingress controller, which is what the Helm chart assumes; Microsoft documents that only the rightmost entry is provided by Container Apps and everything else must be treated as the caller's. Set ` + "`" + `2` + "`" + ` when a Front Door, an Application Gateway or a WAF that also appends to the header sits in front of the ingress. It must be the number of proxies that **every** request passes through: a proxy some requests can skip is not a trusted hop, because a caller who reaches the inner one directly gets to write the entry this count attributes to the outer one. The address chosen here keys the sign-in, magic link, device code and OAuth callback rate limits and is what the sign-in audit trail records, so a count that is too high hands every caller their own limit and lets them write their own audit entry; a count that is too low limits everybody behind the same outer proxy together. When the header is absent, as it is for a direct connection or the local twin, or when the chosen entry is not an address, the request is limited in one shared bucket rather than exempted, and nothing is recorded as its address. A value that is not a whole number from 1 to 16 stops the process at startup. |
 | ` + "`" + `AF_ARTIFACT_ORG_QUOTA_MIB` + "`" + ` | ` + "`" + `256` + "`" + ` | How many MiB of uploaded run recordings each organization may keep at once, counted across every file it holds that has not been removed. The recordings are stored in this control plane's own database, so the quota is what keeps one organization from filling the volume every other organization's runs and audit log share: at the default, a 64 GiB database holds the full quota of 256 organizations. Raise it only with the database's storage. An upload that would pass it is refused with the sizes, and room comes back as files expire. The value is printed at startup. A value that is not a whole number from 1 to 1048576 stops the process at startup. See [run recordings](/docs/guides/run-recordings). |
 | ` + "`" + `AF_MIGRATE` + "`" + ` | unset | Set to ` + "`" + `1` + "`" + ` to apply migrations at startup. Requires ` + "`" + `AF_MIGRATION_DATABASE_URL` + "`" + `. |
