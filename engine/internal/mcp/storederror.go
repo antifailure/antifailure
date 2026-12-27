@@ -20,7 +20,8 @@ func storedError(text, command string) string {
 	if m := codeAtStart.FindStringSubmatch(text); m != nil {
 		for _, e := range aferrors.All() {
 			if string(e.Code) == m[1] {
-				return fmt.Sprintf("%s: %s Next: %s The words in braces are held back. Run '%s' in a terminal to read them.",
+				return fmt.Sprintf("%s: %s Next: %s The words in braces are left out. Run "+
+					"'%s' in a terminal to read them.",
 					e.Code, e.Message, e.NextStep, command)
 			}
 		}

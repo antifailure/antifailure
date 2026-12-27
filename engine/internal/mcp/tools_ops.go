@@ -295,9 +295,9 @@ func checkPrerequisites(
 			// reads as a section that passed, and this build genuinely did
 			// not look.
 			out.NotChecked = append(out.NotChecked,
-				"the machine: this build did not wire the machine checks into this server, "+
-					"so nothing here says whether a container daemon, disk or a route out is "+
-					"available. Run af doctor at a terminal.")
+				"the machine: this server was built without these checks, so nothing here "+
+					"says whether Docker, disk space or the internet is available. Run af "+
+					"doctor in a terminal.")
 			out.Verdict = worseVerdict(out.Verdict, verdictUndetermined)
 		} else if d, err := diagnose(ctx); err != nil {
 			out.NotChecked = append(out.NotChecked, withCause(
@@ -316,14 +316,14 @@ func checkPrerequisites(
 	if scope == "browser_agents" || scope == "both" {
 		if runner == nil {
 			out.NotChecked = append(out.NotChecked,
-				"the browser agents: this build did not wire the runner check into this "+
-					"server, so nothing here says whether a browser can be driven. Run "+
-					"af runner check at a terminal.")
+				"the browser agents: this server was built without this check, so nothing "+
+					"here says whether a browser can be used. Run af runner check in a "+
+					"terminal.")
 			out.Verdict = worseVerdict(out.Verdict, verdictUndetermined)
 		} else if r, err := runner(ctx); err != nil {
 			out.NotChecked = append(out.NotChecked, withCause(
-				"the browser agents: the runner could not be inspected, so nothing here "+
-					"says whether a browser can be driven.", err))
+				"the browser agents: the program that runs the browser could not be checked, "+
+					"so nothing here says whether a browser can be used.", err))
 			out.Verdict = worseVerdict(out.Verdict, verdictUndetermined)
 		} else {
 			section := runnerSectionDoc{sectionDoc: describeDiagnosticChecks(r.Checks)}
@@ -343,11 +343,10 @@ func checkPrerequisites(
 
 	out.Summary = prerequisitesSummary(out)
 	if out.Verdict != verdictReady {
-		out.Note = "A support bundle collects this and the rest of the machine's state, " +
-			"redacted, for somebody to look at: run af support bundle at a terminal. It is " +
-			"not offered as a tool here, because a bundle carries the application's own " +
-			"logs and every outbound request it made, and that is not content to put " +
-			"through a model's context."
+		out.Note = "A person can run af support bundle in a terminal to collect this and more " +
+			"about the machine in one file, with known secrets removed. There is no tool " +
+			"for it here, because the file has your app's logs and every outside call it " +
+			"made, and an AI model should not read those."
 	}
 	return out, nil
 }
@@ -460,15 +459,15 @@ func prerequisitesSummary(out prerequisitesResult) string {
 	case verdictBlocked:
 		b.WriteString("BLOCKED: something here has to be fixed before a run can work. ")
 	default:
-		b.WriteString("UNDETERMINED: a question that decides whether this can run was not " +
-			"answered, so nothing here claims it can. That is not the same as a pass. ")
+		b.WriteString("UNDETERMINED: a check that decides whether this can run gave no " +
+			"answer. This is not a pass. ")
 	}
 	if out.Machine != nil {
 		fmt.Fprintf(&b, "The machine checks are %s over %d %s",
 			out.Machine.Verdict, out.Machine.Total,
 			plural(out.Machine.Total, "check", "checks"))
 		if n := len(out.Machine.Blocked); n > 0 {
-			fmt.Fprintf(&b, ", %d of which %s in the way: %s",
+			fmt.Fprintf(&b, ", and %d of them %s in the way: %s",
 				n, plural(n, "is", "are"), namesOf(out.Machine.Blocked))
 		}
 		b.WriteString(". ")
@@ -476,17 +475,16 @@ func prerequisitesSummary(out prerequisitesResult) string {
 	if out.Runner != nil {
 		fmt.Fprintf(&b, "The browser agents are %s", out.Runner.Verdict)
 		if n := len(out.Runner.Blocked); n > 0 {
-			fmt.Fprintf(&b, ", held by %s", namesOf(out.Runner.Blocked))
+			fmt.Fprintf(&b, ", stopped by %s", namesOf(out.Runner.Blocked))
 		}
 		b.WriteString(". ")
 	}
 	if len(out.NotChecked) > 0 {
-		fmt.Fprintf(&b, "%d %s not checked at all, and what was not looked at is listed "+
-			"rather than assumed. ", len(out.NotChecked),
+		fmt.Fprintf(&b, "%d %s not checked at all. The result lists what was not checked. ", len(out.NotChecked),
 			plural(len(out.NotChecked), "thing was", "things were"))
 	}
 	if out.Verdict != verdictReady {
-		b.WriteString("Each check above carries what to do about it.")
+		b.WriteString("Each check above says what to do about it.")
 	}
 	return strings.TrimSpace(b.String())
 }
@@ -561,24 +559,24 @@ type providerBudgetDoc struct {
 }
 
 const credentialNote = "No tool on this server reads, returns, creates or removes a " +
-	"credential. This result carries a token prefix and, for a model provider key, the " +
-	"last four characters and a fingerprint, which is what the control plane publishes " +
-	"to identify them. Signing in, signing out, and storing or removing any key are done " +
-	"by a person at a terminal, and there is no argument here that would do them."
+	"credential. This result has the start of a token and, for a model provider key, the " +
+	"last four characters and a fingerprint. The control plane shows these so that people " +
+	"can tell keys apart. Only a person in a terminal can sign in, sign out, or store or " +
+	"remove a key."
 
 func newDescribeAccountTool(p *Project, read readAccount) *Tool {
 	return &Tool{
 		Name:     "describe_control_plane_account",
 		Title:    "See who this machine is signed in as",
 		ReadOnly: true,
-		Description: "Report which control plane account this machine is signed in to, its " +
-			"organization, what it may do and when the sign-in expires. Call it when " +
-			"something is refused and the cause may be a missing permission or an " +
-			"expired sign-in. It asks the control plane, so the answer is current. " +
-			"Not being signed in is normal, because most tools work without a control " +
-			"plane. It can also list the AI provider keys stored there and what each " +
-			"may still spend this month. It never returns a token or a key, and it " +
-			"changes nothing.",
+		Description: "Report which account this machine is signed in to on the control plane, " +
+			"the hosted or self-hosted server, its organization, what it may do and when " +
+			"the sign-in expires. Call it when something is refused and the cause may be " +
+			"a missing permission or an expired sign-in. It asks the control plane, so " +
+			"the answer is current. Not being signed in is normal, because most tools " +
+			"work without a control plane. It can also list the AI provider keys stored " +
+			"there and what each may still spend this month. It never returns a token or " +
+			"a key, and it changes nothing.",
 		Input: &Schema{
 			Type:     "object",
 			Required: []string{"project_id"},
@@ -603,9 +601,8 @@ func newDescribeAccountTool(p *Project, read readAccount) *Tool {
 			if err != nil {
 				return nil, &Fault{
 					Code: FaultSafetyUnavailable,
-					Detail: "The control plane could not be asked, so this says nothing " +
-						"about who this machine is. It is reachable over the network or it " +
-						"is not.",
+					Detail: "The control plane could not be reached, so this says nothing " +
+						"about who this machine is signed in as. Check the network.",
 					Retryable: true, wrapped: err,
 				}
 			}
@@ -625,10 +622,10 @@ func describeAccount(a Account) accountResult {
 	}
 	if !a.SignedIn {
 		out.Summary = fmt.Sprintf(
-			"This machine is not signed in to %s. That is normal and most of this product "+
-				"works without it: what needs it is reading an environment's record, and "+
-				"the model provider keys and their spending caps. Somebody has to run "+
-				"af login at a terminal; nothing here can.", orNotRecorded(out.ControlPlane))
+			"This machine is not signed in to %s. That is normal, and most tools work without "+
+				"it. You need it to read the record of an app copy, and to see the model "+
+				"provider keys and their spending limits. A person has to run af login in "+
+				"a terminal.", orNotRecorded(out.ControlPlane))
 		return out
 	}
 
@@ -697,10 +694,10 @@ func accountSummary(out accountResult) string {
 	}
 	b.WriteString(". ")
 	if len(out.Scopes) > 0 {
-		fmt.Fprintf(&b, "The credential carries %s. ", clip(strings.Join(out.Scopes, ", "), 300))
+		fmt.Fprintf(&b, "This sign-in may do this: %s. ", clip(strings.Join(out.Scopes, ", "), 300))
 	}
 	if out.ExpiresAt != "" {
-		fmt.Fprintf(&b, "It expires at %s. ", out.ExpiresAt)
+		fmt.Fprintf(&b, "The sign-in expires at %s. ", out.ExpiresAt)
 	}
 	if out.Providers == nil {
 		return strings.TrimSpace(b.String())
@@ -710,11 +707,11 @@ func accountSummary(out accountResult) string {
 		fmt.Fprintf(&b, "The model provider keys could not be read, so nothing here says "+
 			"what may be spent: %s", out.Providers.Unavailable)
 	case !out.Providers.Sealing:
-		b.WriteString("This control plane has no sealing secret, so it cannot store a " +
-			"model provider key at all.")
+		b.WriteString("This control plane has no secret to encrypt keys with, so it cannot " +
+			"store a model provider key.")
 	case len(out.Providers.Keys) == 0:
 		b.WriteString("No model provider key is stored there, so a run that needs one is " +
-			"refused rather than falling back to somebody else's key.")
+			"refused. It never uses another person's key.")
 	default:
 		exhausted := 0
 		for _, budget := range out.Providers.Budgets {
@@ -725,11 +722,10 @@ func accountSummary(out accountResult) string {
 		fmt.Fprintf(&b, "%d model provider %s stored. ", len(out.Providers.Keys),
 			plural(len(out.Providers.Keys), "key is", "keys are"))
 		if exhausted > 0 {
-			fmt.Fprintf(&b, "%d of them can spend nothing more this month, and a run "+
-				"needing one is refused before the key is even decrypted. ", exhausted)
+			fmt.Fprintf(&b, "%d of them can spend nothing more this month, and a run that "+
+				"needs one is refused before the key is used. ", exhausted)
 		}
-		b.WriteString("A cap is set by a person at a terminal or in the console; nothing " +
-			"on this server can raise one.")
+		b.WriteString("Only a person can change a limit, in a terminal or in the console.")
 	}
 	return strings.TrimSpace(b.String())
 }
@@ -801,9 +797,8 @@ func (f *orchestratorFactory) account(ctx context.Context, includeProviders bool
 		// somebody is because of it would be the wrong trade.
 		switch {
 		case errors.Is(err, auth.ErrScopeMissing):
-			spend.Unavailable = "this credential does not carry the capability to read " +
-				"model provider keys. Somebody has to sign in again asking for it, at a " +
-				"terminal."
+			spend.Unavailable = "this sign-in may not read model provider keys. A person has " +
+				"to sign in again in a terminal and ask for that permission."
 		default:
 			spend.Unavailable = withCause(
 				"the control plane did not answer with the stored keys.", err)

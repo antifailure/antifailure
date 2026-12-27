@@ -328,7 +328,7 @@ func TestRunLoadTest_RecordsTheHypothesisWithoutActingOnIt(t *testing.T) {
 
 	require.Nil(t, fault)
 	require.Equal(t, report.VerdictPass, native)
-	require.Contains(t, body.Summary, "unevaluated")
+	require.Contains(t, body.Summary, "which nothing checked")
 	require.Contains(t, body.Summary, "the cart page will be slow")
 }
 

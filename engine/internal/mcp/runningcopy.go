@@ -132,10 +132,10 @@ func (f *orchestratorFactory) compare(ctx context.Context, c theCopy) {
 	case err != nil:
 		_, _ = fmt.Fprintf(f.cfg.Log, "af mcp: comparing the copy with the code: %v\n", err)
 		doc.Code = codeUnknown
-		doc.Note = "This server could not tell if the running copy has the code that is on disk."
+		doc.Note = "This server could not tell if the app copy has the code that is on disk."
 	case len(older) > 0:
 		doc.Code = codeOlder
-		doc.Note = fmt.Sprintf("The running copy is older than the code on disk: %s changed since. "+
+		doc.Note = fmt.Sprintf("The app copy is older than the code on disk: %s changed since. "+
 			"This call rebuilt nothing. check_change, or any tool that tests the application, brings "+
 			"it up to date.", listed(safeNames(older)))
 	}
@@ -184,7 +184,7 @@ func notCurrentFault(err error) *Fault {
 	if !errors.As(err, &stale) {
 		return nil
 	}
-	return &Fault{Code: FaultSafetyUnavailable, Detail: "The running copy could not be brought up to date.",
+	return &Fault{Code: FaultSafetyUnavailable, Detail: "The app copy could not be brought up to date.",
 		Retryable: true, wrapped: err}
 }
 
@@ -206,8 +206,8 @@ func (u *copyUse) settle(ctx context.Context, native string, oldSettings func() 
 	doc, why, anything := *u.doc, u.unproven, true
 	switch {
 	case drift.Replaced:
-		why, anything = "Something else replaced services of the running copy while this ran, so nobody can "+
-			"say which code it tested. "+askAgain, false
+		why, anything = "Something else replaced services of the app copy while this ran, so "+
+			"nobody can say which code it tested. "+askAgain, false
 		doc.Code = codeUnknown
 	case err != nil || oldSettings():
 		why = "After the run it could not be shown that the copy still had the code on disk. " + askAgain
@@ -273,7 +273,7 @@ func refineCopyFault(f *Fault) *Fault {
 	if f == nil || f.Code == FaultBranchLocked || !errors.As(f.wrapped, &stale) {
 		return f
 	}
-	why := "The running copy could not be brought up to date with the code on disk, so nothing was " +
+	why := "The app copy could not be brought up to date with the code on disk, so nothing was " +
 		"tested and this says nothing about the change. "
 	if errors.Is(stale.err, errOldSettings) {
 		why += "antifailure.yaml changed after this server started, and the server still has the old " +

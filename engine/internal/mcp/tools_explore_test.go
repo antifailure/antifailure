@@ -396,7 +396,7 @@ func TestExplore_AnIncompleteExplorationIsBlockedRatherThanClean(t *testing.T) {
 	require.Nil(t, fault)
 	require.Equal(t, report.VerdictBlocked, native)
 	require.Equal(t, VerdictInconclusive, verdictFor(native))
-	require.Contains(t, body.Summary, "incomplete")
+	require.Contains(t, body.Summary, "this exploration is not complete. It is INCONCLUSIVE")
 }
 
 func TestExplore_ACompleteExplorationPasses(t *testing.T) {

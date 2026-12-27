@@ -350,7 +350,7 @@ func statementReference(rule string, m *report.Migration) string {
 	if m.Pending <= 0 {
 		return ""
 	}
-	return fmt.Sprintf(" The rehearsal stopped before it finished the %d pending migrations.", m.Pending)
+	return fmt.Sprintf(" The test stopped before it finished the %d pending migrations.", m.Pending)
 }
 
 // safeMigration renders the migration evidence with every statement withheld.
@@ -367,9 +367,9 @@ func safeMigration(m *report.Migration) *migrationDoc {
 		Tool: tool, Pending: m.PendingCount(), TotalMS: m.TotalMS,
 		Skipped: m.Skipped, Edited: m.Edited,
 		StatementsMeasured: len(m.Slowest), SQLWithheld: true,
-		Note: "Statements are identified by position and duration. Their text is not " +
-			"reproduced, because a migration is written by whoever opened the pull " +
-			"request and this result is read by a model.",
+		Note: "Statements are named by their position and time. Their text is not shown, " +
+			"because anyone who opens a pull request can write it, and an AI model reads " +
+			"this result.",
 	}
 	for _, l := range m.Locks {
 		table, _ := safeIdentifier(l.Table)

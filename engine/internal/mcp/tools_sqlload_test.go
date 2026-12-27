@@ -320,7 +320,7 @@ func TestSQLWorkloadFindings_AnInertThresholdIsReportedAsItsOwnFinding(t *testin
 	findings := sqlWorkloadFindings(out, nil, true)
 	require.Len(t, findings, 1)
 	require.Equal(t, "mean_increase", findings[0].Where)
-	require.Contains(t, findings[0].Title, "measured nothing")
+	require.Contains(t, findings[0].Title, "checked nothing")
 	require.Empty(t, sqlWorkloadFindings(out, nil, false),
 		"a threshold that was evaluated must not be reported as inert")
 }
@@ -345,7 +345,7 @@ func TestSQLWorkloadMetrics_DoNotTurnAnUnwatchedRunIntoProvenConcurrency(t *test
 	doc := describeSQLWorkload(out, nil, false)
 	require.False(t, doc.Observation.Observed)
 	require.Nil(t, doc.Observation.PeakOpenTransactions)
-	require.Contains(t, doc.Observation.Note, "does not say whether any two transactions")
+	require.Contains(t, doc.Observation.Note, "does not say whether two transactions")
 
 	// And the other direction, or an implementation that dropped the
 	// observation entirely would pass the assertions above.
@@ -556,7 +556,7 @@ func TestRunSQLWorkload_RecordsTheHypothesisWithoutActingOnIt(t *testing.T) {
 
 	require.Nil(t, fault)
 	require.Equal(t, report.VerdictPass, native)
-	require.Contains(t, body.Summary, "unevaluated")
+	require.Contains(t, body.Summary, "which nothing checked")
 	require.Contains(t, body.Summary, "the index will not help")
 }
 

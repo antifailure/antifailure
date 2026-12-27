@@ -106,9 +106,9 @@ func compareFault(req loadRequest, err error) *Fault {
 	}
 	return &Fault{
 		Code: FaultSafetyUnavailable,
-		Detail: "The comparison did not finish, so it says nothing about the speed of this change. " +
-			"Run 'af load compare' in a terminal to read why. The base environment may still be there: " +
-			"inspect_environments lists it.",
+		Detail: "The comparison did not finish, so it says nothing about the speed of this " +
+			"change. Run 'af load compare' in a terminal to read why. The base branch's " +
+			"app copy may still be there: inspect_environments lists it.",
 		Retryable: true,
 		wrapped:   err,
 	}
@@ -178,8 +178,9 @@ func describeLoadComparison(c *loadComparison, hypothesis string) (string, *Resu
 		Limits: []comparisonLimitDoc{}, LimitsTotal: len(c.Limits),
 		Notes: []string{
 			"A change is a fraction: 0.5 is 50 percent slower than on the base branch. Low and high are the margin of error.",
-			"Both sides start from the same masked data and get the same requests. They take turns on one machine, " +
-				"so other work on it can still move a number.",
+			"Both sides start from the same safe database copy and get the same requests. " +
+				"They take turns on one machine, so other work on it can still move a " +
+				"number.",
 		},
 	}
 	for _, r := range c.Routes {
@@ -213,7 +214,8 @@ func describeLoadComparison(c *loadComparison, hypothesis string) (string, *Resu
 		doc.Limits = doc.Limits[:maxRoutesReported]
 	}
 	if c.BaseLeft {
-		doc.Notes = append(doc.Notes, "The base environment could not be deleted. inspect_environments lists it.")
+		doc.Notes = append(doc.Notes, "The base branch's app copy could not be deleted. "+
+			"inspect_environments lists it.")
 	}
 
 	native := knownVerdict(c.Verdict)
@@ -248,7 +250,7 @@ func describeLoadComparison(c *loadComparison, hypothesis string) (string, *Resu
 	}
 	body.Findings = boundFindings(findings)
 	if hypothesis != "" {
-		says += fmt.Sprintf(" Your stated hypothesis, unevaluated: %q.", neutralize(hypothesis, 500))
+		says += fmt.Sprintf(" What you said you expected, which nothing checked: %q.", neutralize(hypothesis, 500))
 	}
 	body.Summary = strings.TrimSpace(says)
 	return native, body

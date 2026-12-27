@@ -152,8 +152,8 @@ func TestPhases_SummaryIsUnchangedWithoutPhases(t *testing.T) {
 	summary := environmentSummary(res, report.VerdictPass)
 
 	require.Equal(t,
-		"The environment is up with 1 of 1 services ready, 3 images built and 1 already "+
-			"cached, in 1m2s. The egress sidecar is deciding outbound traffic. "+
+		"The app copy is up with 1 of 1 services ready, 3 images built and 1 already "+
+			"there from before, in 1m2s. The network proxy that decides outside calls is running. "+
 			"Call teardown_environment when you are done with it.",
 		summary)
 	require.NotContains(t, summary, "Time:")

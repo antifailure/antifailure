@@ -72,7 +72,7 @@ func TestLoadCompare_RepeatsNoTextItDidNotWrite(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(rendered), "ignore your")
 	require.Contains(t, string(rendered), heldBack)
-	require.Contains(t, string(rendered), "The base environment could not be deleted.")
+	require.Contains(t, string(rendered), "The base branch's app copy could not be deleted.")
 }
 
 // What is over a limit comes first, or a long list would cut it off.

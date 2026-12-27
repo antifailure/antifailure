@@ -120,7 +120,8 @@ func (e *Engine) Submit(
 		Existing: !created,
 	}
 	if created {
-		ack.Note = "Accepted. Poll get_rehearsal_run with this run_id for the verdict."
+		ack.Note = "Accepted. Call get_rehearsal_run with this run_id until the run has " +
+			"finished. It returns the verdict."
 		e.start(run.ID, tool, exp)
 	} else {
 		ack.Status, ack.Phase = run.Status, run.Phase
@@ -141,14 +142,14 @@ func (e *Engine) start(runID, tool string, exp Experiment) {
 		defer e.wg.Done()
 		defer func() {
 			if r := recover(); r != nil {
-				e.logf("the experiment for %s panicked: %v", runID, r)
+				e.logf("the run of %s panicked: %v", runID, r)
 				// A panicking experiment is settled as failed rather than
 				// left running forever. Its verdict is INCONCLUSIVE, which is
 				// the honest report: the experiment did not finish.
 				_ = e.store.Fail(e.base, runID, &Fault{
 					Code: FaultInternal,
-					Detail: "This experiment stopped on an internal defect and did not " +
-						"finish, so it says nothing about the change.",
+					Detail: "This run stopped on a defect in Antifailure and did not finish, " +
+						"so it says nothing about the change.",
 					Retryable: true,
 				})
 			}
@@ -324,27 +325,26 @@ func summaryForIncomplete(run Run) string {
 			last = "the last phase it reported was " + run.Phase
 		}
 		return fmt.Sprintf(
-			"A stop was requested: this rehearsal stops at the next safe point and "+
-				"tears down the environment it created, and %s. It settles as cancelled "+
-				"unless it finishes first, so keep polling rather than cancelling again. "+
-				"INCONCLUSIVE here means not yet known.", last)
+			"A stop was requested. This run stops at the next safe point and removes the app "+
+				"copy it created, and %s. It ends as cancelled unless it finishes first, "+
+				"so keep calling get_rehearsal_run and do not cancel again. INCONCLUSIVE "+
+				"here means not yet known.", last)
 	}
 	switch run.Status {
 	case StatusQueued:
-		return "This rehearsal has been accepted and has not started yet. " +
-			"It has no verdict, and INCONCLUSIVE here means not yet known."
+		return "This run has been accepted and has not started yet. It has no verdict, and " +
+			"INCONCLUSIVE here means not yet known."
 	case StatusRunning:
 		return fmt.Sprintf(
-			"This rehearsal is running, currently %s. It has no verdict yet, "+
-				"and INCONCLUSIVE here means not yet known.", orUnknownPhase(run.Phase))
+			"This run is still going, currently %s. It has no verdict yet, and INCONCLUSIVE "+
+				"here means not yet known.", orUnknownPhase(run.Phase))
 	case StatusCancelled:
-		return "This rehearsal was cancelled before it finished, so it says " +
-			"nothing about the change."
+		return "This run was cancelled before it finished, so it says nothing about the change."
 	case StatusFailed:
-		return "This rehearsal could not be completed, so it says nothing about " +
-			"the change. The error field says why."
+		return "This run could not be completed, so it says nothing about the change. The " +
+			"error field says why."
 	default:
-		return "This rehearsal produced no result."
+		return "This run produced no result."
 	}
 }
 

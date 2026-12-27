@@ -86,7 +86,7 @@ func TestTeardown_RefusesABranchThisCheckoutDoesNotHaveOpen(t *testing.T) {
 	require.NotNil(t, fault)
 	require.Equal(t, FaultInvalidArgument, fault.Code)
 	require.Equal(t, "branch", fault.Field)
-	require.Contains(t, fault.Detail, "Nothing was destroyed")
+	require.Contains(t, fault.Detail, "Nothing was deleted")
 }
 
 func TestTeardown_TheAssertionIsCheckedAgainstTheRealCheckout(t *testing.T) {
@@ -404,7 +404,7 @@ func TestReadLogs_AnUnreadableLogIsNotAnEmptyOne(t *testing.T) {
 	}
 	out, _ = readServiceLogs(context.Background(), empty, "", 100)
 	require.True(t, out.(logsResult).Observed)
-	require.Contains(t, out.(logsResult).Summary, "real observation")
+	require.Contains(t, out.(logsResult).Summary, "The log could be read and it is empty")
 }
 
 func TestReadLogs_BoundsTheTotalSizeAndSaysThatItCut(t *testing.T) {
@@ -427,7 +427,7 @@ func TestReadLogs_BoundsTheTotalSizeAndSaysThatItCut(t *testing.T) {
 	require.True(t, res.Truncated)
 	require.Equal(t, 2000, res.LinesRead, "the true total must survive the truncation")
 	require.Less(t, res.LinesShown, res.LinesRead)
-	require.Contains(t, res.Summary, "size cap")
+	require.Contains(t, res.Summary, "limits the size")
 
 	body, err := json.Marshal(res)
 	require.NoError(t, err)

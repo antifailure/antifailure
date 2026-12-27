@@ -103,7 +103,7 @@ func TestInspectEgress_AnOrdinaryHostIsStillNamed(t *testing.T) {
 	}
 	require.ElementsMatch(t, hosts, shown)
 	require.Equal(t, []string{"broker.example.com"}, out.Containment.StreamHosts)
-	require.Contains(t, out.Summary, "broker.example.com were decided on the name in the TLS handshake")
+	require.Contains(t, out.Summary, "broker.example.com were decided by the host name alone")
 
 	require.Len(t, out.Findings.Items, 1)
 	require.Equal(t,
@@ -130,7 +130,7 @@ func TestInspectEgress_TheHostsNothingLookedInsideAreBounded(t *testing.T) {
 	require.Equal(t, "broker-000.example.com", out.Containment.StreamHosts[0])
 	require.Equal(t, names, out.Containment.Stream, "the count is of everything, shown or not")
 	require.Contains(t, out.Containment.Note,
-		fmt.Sprintf("%d hosts were decided without inspection and the first %d are listed",
+		fmt.Sprintf("For %d hosts only the name was checked and not the content of the calls. The first %d are listed",
 			names, maxHostsReported))
 	require.Contains(t, out.Summary, fmt.Sprintf("and %d more", names-maxHostsReported))
 	require.NotContains(t, out.Summary, "broker-299.example.com")
@@ -166,7 +166,7 @@ func TestInspectEgress_HostsThatAreWithheldAreNamedOnceAndStillCounted(t *testin
 	require.NotContains(t, streamed[1:], withheldName, "the marker is listed once")
 	require.Equal(t, "broker-038.example.com", streamed[maxHostsReported-1])
 	require.Contains(t, out.Containment.Note, fmt.Sprintf(
-		"%d hosts were decided without inspection and the first %d are listed",
+		"For %d hosts only the name was checked and not the content of the calls. The first %d are listed",
 		len(hosts), maxHostsReported))
 	// broker-039 to broker-044. The two after them are the marker's, and the
 	// marker is already in the list.

@@ -285,8 +285,8 @@ func (s *Store) Submit(
 				if existing.InputsSHA != sum {
 					return fieldFault(FaultIdempotencyConflict, "idempotency_key",
 						"This key was already used for a call to %s with different arguments. "+
-							"Use a new key for a different experiment, or repeat the original "+
-							"arguments to poll the existing run.", tool)
+							"Use a new key for a new run, or repeat the original "+
+							"arguments to get the run that exists.", tool)
 				}
 				run, created = existing, false
 				return nil
@@ -596,8 +596,8 @@ WHERE id = ? AND status IN (?, ?)`,
 // stopped" about a server that did not stop cannot tell a crash from a second
 // window, and the one remedy it names, resubmitting, is the one thing that
 // makes a second window worse.
-const interruptedDetail = "The server stopped while this run was in progress, so the experiment " +
-	"did not finish and proves nothing about the change. Submit it again."
+const interruptedDetail = "The server stopped while this run was in progress, so the run did " +
+	"not finish and proves nothing about the change. Start it again."
 
 // phase names are stable strings a caller may branch on.
 const (

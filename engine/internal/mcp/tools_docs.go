@@ -267,7 +267,7 @@ func searchSummary(query, section string, found docs.Results) string {
 	}
 	if len(found.Terms) == 0 {
 		return strings.TrimSpace(b.String() +
-			"The query carried no searchable word, so nothing was looked up.")
+			"The question has no word to search for, so nothing was looked up.")
 	}
 	if found.PagesMatched == 0 {
 		fmt.Fprintf(&b, "No page of %s matches %q. The words searched for were %s. "+
@@ -275,8 +275,8 @@ func searchSummary(query, section string, found docs.Results) string {
 			"what is here.", where, clip(query, 100), strings.Join(found.Terms, ", "))
 		return strings.TrimSpace(b.String())
 	}
-	fmt.Fprintf(&b, "%d %s matched and %d %s shown, best first, as excerpts rather than "+
-		"whole pages. ",
+	fmt.Fprintf(&b, "%d %s matched and %d %s shown, best first. These are parts of pages and "+
+		"not whole pages. ",
 		found.PagesMatched, plural(found.PagesMatched, "page", "pages"),
 		len(found.Hits), plural(len(found.Hits), "is", "are"))
 	if found.NotShownTotal > 0 {
@@ -300,12 +300,12 @@ func searchOmissionNote(found docs.Results, maxResults int) string {
 		return ""
 	case found.NotShownTotal == 0 && !found.Truncated:
 		return fmt.Sprintf(
-			"Nothing was withheld: all %d matching %s shown in full.",
+			"Nothing is left out: all %d matching %s shown in full.",
 			found.PagesMatched, plural(found.PagesMatched, "page is", "pages are"))
 	case found.NotShownTotal == 0:
-		return "Every matching page is shown, and at least one excerpt was cut to fit " +
-			"the character budget. Raise max_chars, or read the section with " +
-			"read_documentation_page and the anchor beside it."
+		return "Every matching page is shown, and at least one part was cut to fit max_chars. " +
+			"Raise max_chars, or read the section with read_documentation_page and the " +
+			"anchor beside it."
 	}
 	note := fmt.Sprintf(
 		"%d of the %d matching pages were not shown, because max_results is %d and the "+
@@ -471,8 +471,7 @@ func listDocumentation(args map[string]any) (any, *Fault) {
 			})
 		}
 		out.Summary = fmt.Sprintf(
-			"%d %s in the %s section, with a description each. Nothing else is withheld: "+
-				"this is the whole section.",
+			"%d %s in the %s section, with a description each. This is the whole section.",
 			len(out.Pages), plural(len(out.Pages), "page", "pages"), section)
 		out.NextStep = "search_documentation with a query, or list_documentation with " +
 			"path set to one of these paths for its headings."
@@ -491,8 +490,8 @@ func listDocumentation(args map[string]any) (any, *Fault) {
 			listed += counts[name]
 		}
 		out.Summary = fmt.Sprintf(
-			"%d pages in %d sections, all %d listed here as \"path title\" and none "+
-				"withheld. No page content is returned.",
+			"%d pages in %d sections, all %d listed here as \"path title\". No page content is "+
+				"returned.",
 			len(listing), len(out.Sections), listed)
 		out.Note = "Descriptions, headings and content are not in this listing. Pass " +
 			"section for one section's descriptions, path for one page's headings, or " +
@@ -657,7 +656,7 @@ func readDocumentationPage(args map[string]any) (any, *Fault) {
 				"the rest.", reading.Path)
 	} else {
 		out.Withheld.Note = fmt.Sprintf(
-			"Nothing was withheld: %s is %d characters and all of it is here.",
+			"Nothing is left out: %s is %d characters and all of it is here.",
 			what, reading.TotalChars)
 		out.Summary = fmt.Sprintf("%s of %s, %d characters, complete.",
 			strings.ToUpper(what[:1])+what[1:], reading.Path, reading.TotalChars)

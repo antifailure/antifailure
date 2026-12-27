@@ -335,7 +335,7 @@ func TestLifecycle_ARunBeingStoppedSaysSoWhileItTearsDown(t *testing.T) {
 	require.Equal(t, true, mid["cancel_requested"])
 	require.Equal(t, string(VerdictInconclusive), mid["verdict"])
 	require.Contains(t, mid["summary"], "A stop was requested")
-	require.Contains(t, mid["summary"], "keep polling rather than cancelling again")
+	require.Contains(t, mid["summary"], "do not cancel again")
 
 	close(h.release)
 	h.engine.Wait()

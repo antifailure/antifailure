@@ -154,8 +154,8 @@ func (p *Project) checkAssertion(args map[string]any) *Fault {
 			serves = fmt.Sprintf("the project %q", name)
 		}
 		return fieldFault(FaultProjectMismatch, "project_id",
-			"This server serves %s. It cannot run an experiment against "+
-				"another project; start a server in that repository instead.", serves)
+			"This server serves %s. It cannot test another project. Start a server in that "+
+				"repository instead.", serves)
 	}
 	return nil
 }

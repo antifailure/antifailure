@@ -97,7 +97,7 @@ func TestSeparateMetrics(t *testing.T) {
 func TestSeparateWording(t *testing.T) {
 	full := insights.Full{Rehearsal: &insights.Rehearsal{Failed: true, Pending: []insights.Migration{{}, {}}}}
 	findings, m := gate.MigrationFindings(full, report.Configure(nil))
-	require.Contains(t, migrationSummary(full, m, findings, "", 0, nil, ""), "Rehearsed 2 pending migrations")
+	require.Contains(t, migrationSummary(full, m, findings, "", 0, nil, ""), "Tested 2 pending migrations")
 	require.Equal(t, 2, migrationNumbers(m).Pending)
 	require.Contains(t, report.Run{Migration: m, Findings: findings}.Markdown(), "2 migrations tried on a copy")
 }

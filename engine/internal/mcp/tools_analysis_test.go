@@ -119,7 +119,7 @@ func TestExplainError_AnExitStatusNamesItsClass(t *testing.T) {
 	res := callExplainError(t, args("exit_code", json.Number("3")))
 
 	require.NotNil(t, res.ExitCode)
-	require.Contains(t, res.ExitCode.Means, "configuration")
+	require.Contains(t, res.ExitCode.Means, "antifailure.yaml or another setting is wrong")
 }
 
 func TestExplainError_ExitNineCoversEveryCodeThatProducesIt(t *testing.T) {
@@ -130,7 +130,7 @@ func TestExplainError_ExitNineCoversEveryCodeThatProducesIt(t *testing.T) {
 
 	require.NotNil(t, res.ExitCode)
 	require.Contains(t, res.ExitCode.Codes, "AF-AGT-007")
-	require.Contains(t, res.ExitCode.Means, "nothing was verified")
+	require.Contains(t, res.ExitCode.Means, "nothing was checked")
 	require.Contains(t, res.ExitCode.Means, "interrupted")
 	require.NotContains(t, res.ExitCode.Means, "everything it created was removed")
 }
@@ -365,13 +365,13 @@ func profileWith(plan []change.Selection, facts []change.Fact) *change.Profile {
 func TestPlanChecks_ACheckSelectedAndUnavailableIsSurfacedInTheSummary(t *testing.T) {
 	t.Parallel()
 	// The most useful line in the whole report: the change touched something
-	// and nothing is going to look at it.
+	// and nothing will look at it.
 	doc, _ := callPlanChecks(t, profileWith([]change.Selection{
 		{Check: change.CheckMigration, Selected: true, Available: false,
 			Unavailable: "no database is configured"},
 	}, nil), nil, nil)
 
-	require.Contains(t, doc.Summary, "nothing is going to look at it")
+	require.Contains(t, doc.Summary, "nothing will look at it")
 }
 
 func TestPlanChecks_TheProjectsOwnChecksRun(t *testing.T) {
@@ -473,7 +473,7 @@ func TestPlanChecks_TheFailureNamesTheShallowCloneCause(t *testing.T) {
 	_, fault := callPlanChecks(t, nil, errors.New("bad revision"), nil)
 
 	require.NotNil(t, fault)
-	require.Contains(t, fault.Detail, "shallow clone")
+	require.Contains(t, fault.Detail, "clone is shallow")
 }
 
 func TestPlanChecks_TheFailureDoesNotForwardTheEngineErrorToTheCaller(t *testing.T) {

@@ -154,7 +154,7 @@ func TestSearchDocs_NothingWithheldIsAlsoStated(t *testing.T) {
 	got := searchDocs(t, map[string]any{
 		"query": "topology", "max_results": 5, "max_chars": 20000})
 	require.Equal(t, 0, got.Omitted.PagesNotShown)
-	require.Contains(t, got.Omitted.Note, "Nothing was withheld")
+	require.Contains(t, got.Omitted.Note, "Nothing is left out")
 }
 
 func TestSearchDocs_AQueryThatMatchesNothingSaysSoAndSuggestsTheNextCall(t *testing.T) {
@@ -209,7 +209,7 @@ func TestReadDocsPage_ASectionIsReadOnItsOwn(t *testing.T) {
 		"a section has to be smaller than the page, or the anchor bought nothing")
 	require.Contains(t, section.Content, "immutable")
 	require.Equal(t, "versions-are-immutable", section.Anchor)
-	require.Contains(t, section.Withheld.Note, "Nothing was withheld")
+	require.Contains(t, section.Withheld.Note, "Nothing is left out")
 }
 
 func TestReadDocsPage_ASectionThatDoesNotExistIsADifferentRefusal(t *testing.T) {
