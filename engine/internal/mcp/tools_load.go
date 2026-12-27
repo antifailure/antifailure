@@ -1,9 +1,11 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -809,6 +811,11 @@ func loadSummary(
 		}
 	}
 
+	if route, ok := slowestUnjudged(out); ok {
+		fmt.Fprintf(&b, "No limit on speed was checked, so only failures were judged and these times were "+
+			"not. The slowest was %s, p95 %.0fms. ", breachedPlace(route.Route), route.Latency.P95Ms)
+	}
+
 	if len(out.Refused) > 0 {
 		fmt.Fprintf(&b,
 			"%d %s not sent, because load.safe_routes in antifailure.yaml does not list %s. "+
@@ -835,6 +842,17 @@ func loadSummary(
 		fmt.Fprintf(&b, "What you said you expected, which nothing checked: %q.", neutralize(hypothesis, 500))
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// slowestUnjudged is the slowest route of a run whose times nothing judged. A pass
+// of such a run is about failures alone, and an agent reads it as fast enough.
+func slowestUnjudged(out loadOutcome) (load.RouteResult, bool) {
+	if out.Mix == nil || out.Compare != nil || out.P95Increase > 0 || out.Mix.Source == "default" || len(out.Mix.Routes) == 0 {
+		return load.RouteResult{}, false
+	}
+	return slices.MaxFunc(out.Mix.Routes, func(a, b load.RouteResult) int {
+		return cmp.Compare(a.Latency.P95Ms, b.Latency.P95Ms)
+	}), true
 }
 
 // sendLoadThrough runs one profile through the orchestrator.

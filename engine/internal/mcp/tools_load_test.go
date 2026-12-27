@@ -189,6 +189,32 @@ func TestLoadVerdict_AMixThatOnlyOpenedTheStartPageIsNotAPass(t *testing.T) {
 	require.NotContains(t, loadSummary(mix, out, nil, report.VerdictPass, ""), "Only the start page")
 }
 
+// A coding agent asked whether a shop can take a crowd, got PASS, and the orders page
+// had needed 11 seconds. No limit on speed was set, so nothing had judged the time.
+func TestDescribeLoad_SaysWhenNothingJudgedTheSpeed(t *testing.T) {
+	req := loadRequest{Profile: profileMix}
+	page := func(route string, p95 float64) load.RouteResult {
+		return load.RouteResult{Route: route, Sent: 10, Latency: load.Latency{P95Ms: p95}}
+	}
+	run := func(change func(*loadOutcome)) string {
+		out := loadOutcome{Mix: &load.Result{Sent: 30, Source: "safe_routes",
+			Routes: []load.RouteResult{page("GET /", 5), page("GET /orders", 6500), page("GET /checkout", 4500)}}}
+		change(&out)
+		return loadSummary(req, out, nil, report.VerdictPass, "")
+	}
+	const said = "No limit on speed was checked"
+	require.Contains(t, run(func(*loadOutcome) {}), said+", so only failures were judged and these times were not. "+
+		"The slowest was GET /orders, p95 6500ms. ")
+	hostile := run(func(o *loadOutcome) { o.Mix.Routes[1].Route = hostileOrder })
+	require.Contains(t, hostile, "The slowest was "+withheldName+", p95 6500ms. ")
+	requireNoneOfIt(t, "the slowest page", hostile)
+	require.NotContains(t, run(func(o *loadOutcome) { o.P95Increase = 0.25 }), said)
+	require.NotContains(t, run(func(o *loadOutcome) { o.Compare = &loadComparison{} }), said)
+	require.NotContains(t, run(func(o *loadOutcome) { o.Mix.Source = "default" }), said)
+	require.NotContains(t, run(func(o *loadOutcome) { o.Mix.Routes = nil }), said)
+	require.NotContains(t, run(func(o *loadOutcome) { o.Mix = nil }), said)
+}
+
 // The description names the rate an agent gets when nobody set one.
 func TestRunLoadTest_SaysTheRateItReallyUses(t *testing.T) {
 	t.Parallel()

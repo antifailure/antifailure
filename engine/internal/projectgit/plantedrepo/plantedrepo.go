@@ -22,11 +22,13 @@ type Repo struct {
 	t                *testing.T
 }
 
-// Git runs plain git for a test and returns what it printed.
+// Git runs plain git for a test and returns what it printed. A commit starts git's
+// maintenance in the background, whose lock comes and goes in the folder that New
+// adds to another repository, so it is off.
 func Git(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.test", //nolint:gosec // a test
-		"-c", "commit.gpgsign=false", "-c", "protocol.file.allow=always", "-c", "safe.bareRepository=all"}, args...)...)
+		"-c", "commit.gpgsign=false", "-c", "maintenance.auto=false", "-c", "protocol.file.allow=always", "-c", "safe.bareRepository=all"}, args...)...)
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "git %v: %s", args, out)
 	return strings.TrimSpace(string(out))
