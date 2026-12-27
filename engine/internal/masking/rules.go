@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -122,10 +123,14 @@ func compileGlob(pattern string) (*regexp.Regexp, error) {
 func (r Rule) matches(table Table, col ColumnInfo) (int, bool) {
 	score := 0
 	if r.table != nil {
-		if !r.table.MatchString(table.String()) && !r.table.MatchString(table.Name) {
+		switch {
+		case r.table.MatchString(table.String()) || r.table.MatchString(table.Name):
+			score += 100
+		case r.matchesAbove(col):
+			score += 50 // A rule for the table itself is closer.
+		default:
 			return 0, false
 		}
-		score += 100
 	}
 	if r.column != nil {
 		if !r.column.MatchString(col.Name) {
@@ -144,6 +149,16 @@ func (r Rule) matches(table Table, col ColumnInfo) (int, bool) {
 		score += 10
 	}
 	return score, true
+}
+
+// matchesAbove reports whether the rule names a table the column is inherited from.
+// Leaving a column as it is does not carry down: the table below has rows of its own,
+// and nobody has said that those are safe.
+func (r Rule) matchesAbove(col ColumnInfo) bool {
+	return r.Transform != PreserveTransform && slices.ContainsFunc(col.Above, func(parent string) bool {
+		_, name, _ := strings.Cut(parent, ".")
+		return r.table.MatchString(parent) || r.table.MatchString(name)
+	})
 }
 
 // RuleSet is the rules plus the defaults they sit on top of.

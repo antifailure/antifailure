@@ -451,6 +451,10 @@ func dumpArgs(opts CopyOptions) []string {
 		// because a Supabase schema depends on them and restoring without them
 		// produces a database where every query returns nothing.
 		"--quote-all-identifiers",
+		// A subscription holds the connection string of the server it follows,
+		// password included, and once enabled it fetches that server's rows into
+		// the copy, where nothing masks them.
+		"--no-subscriptions",
 	}
 	if opts.SchemaOnly {
 		args = append(args, "--schema-only")
@@ -463,7 +467,7 @@ func dumpArgs(opts CopyOptions) []string {
 		// because the two are the same case: a target the platform has already
 		// furnished. A database with no platform behind it has neither, so
 		// nothing is lost by the pairing.
-		args = append(args, "--no-publications", "--no-subscriptions")
+		args = append(args, "--no-publications")
 	}
 	for _, schema := range opts.ExcludeSchemas {
 		args = append(args, "--exclude-schema="+schema)

@@ -29,6 +29,15 @@ func (postgresDialect) QuoteIdent(name string) string { return quoteIdent(name) 
 
 func (postgresDialect) Qualify(t Table) string { return t.Qualified() }
 
+// alone is the word that keeps a statement on a table's own rows when other
+// tables inherit from it (Table.Inherited).
+func alone(t Table) string {
+	if t.Inherited {
+		return "ONLY "
+	}
+	return ""
+}
+
 // Placeholder is Postgres's own positional parameter.
 func (postgresDialect) Placeholder(n int) string { return fmt.Sprintf("$%d", n) }
 
@@ -173,7 +182,7 @@ func (d postgresDialect) SelectChunk(tp TablePlan, after []string) Query {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "SELECT %s FROM %s", strings.Join(cols, ", "), d.Qualify(tp.Table))
+	fmt.Fprintf(&b, "SELECT %s FROM %s%s", strings.Join(cols, ", "), alone(tp.Table), d.Qualify(tp.Table))
 	if len(tp.OrderBy) == 0 {
 		// No key, so no order a resume could rely on. The plan masks such a
 		// table in one statement, and a preview only needs some rows.
@@ -250,8 +259,8 @@ func (d postgresDialect) Update(tp TablePlan) Statement {
 		where = d.keyColumns(tp) + " = " + d.keyParameters(tp, 1)
 	}
 	return Statement{
-		SQL: fmt.Sprintf("UPDATE %s SET %s WHERE %s",
-			d.Qualify(tp.Table), strings.Join(sets, ", "), where),
+		SQL: fmt.Sprintf("UPDATE %s%s SET %s WHERE %s",
+			alone(tp.Table), d.Qualify(tp.Table), strings.Join(sets, ", "), where),
 		Table: tp.Table.String(), Columns: names,
 		Keyed: len(tp.OrderBy) > 0,
 	}

@@ -164,7 +164,10 @@ func TestScan_AViewIsHiddenFromARoleExactlyWhenATableWouldBe(t *testing.T) {
 
 	report, err := verify.Scan(ctx, conn, verify.Options{SampleSize: 100})
 	require.NoError(t, err)
-	require.Empty(t, report.Skipped, "the scan listed a column the role cannot read")
+	require.NotEmpty(t, report.Skipped, "what the role cannot read did not pass, and nothing said so")
+	for _, s := range report.Skipped {
+		require.Contains(t, s, "this role may not read", "the scan listed a column the role cannot read")
+	}
 	var found []string
 	for _, f := range report.Findings {
 		found = append(found, f.Table+"."+f.Column+"/"+f.Detector)

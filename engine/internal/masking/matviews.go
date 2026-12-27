@@ -264,13 +264,14 @@ func (e *AfterRewriteError) Unwrap() error { return e.Cause }
 // is inside a table: reported as a view that could not be refreshed, it would
 // tell the person to change roles or rules when all they did was stop the run,
 // and it would exit as a configuration error that is never retried.
-func (e *Executor) refreshMaterializedViews(ctx context.Context, conn *pgx.Conn, plan Plan, rows int64) error {
-	if len(rewrittenColumns(plan)) == 0 {
+func (e *Executor) refreshMaterializedViews(ctx context.Context, conn *pgx.Conn, plan Plan, res *Result) error {
+	// A view can also show a large object, or what stood behind a way to another server.
+	if len(rewrittenColumns(plan)) == 0 && res.Left.LargeObjects == 0 && len(res.Left.Removed) == 0 {
 		return nil
 	}
 	// Everything from here on fails after the tables were rewritten.
 	failed := func(err error, at string) error {
-		if err := interruption(ctx, err, at, rows, false); ctx.Err() != nil {
+		if err := interruption(ctx, err, at, res.Rows, false); ctx.Err() != nil {
 			return err
 		}
 		return &AfterRewriteError{Cause: err}

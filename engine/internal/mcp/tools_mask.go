@@ -596,7 +596,11 @@ type maskingVerifyDoc struct {
 	// covered them. They hold exactly what production holds.
 	Unruled      []string `json:"unruled,omitempty"`
 	UnruledTotal int      `json:"unruled_total"`
-	Metrics      []Metric `json:"metrics,omitempty"`
+	// Definitions names the parts of the schema that hold what looks like real
+	// data, and NotLookedAt the places the scan did not look at.
+	Definitions []string `json:"definitions_with_real_looking_data,omitempty"`
+	NotLookedAt []string `json:"not_looked_at,omitempty"`
+	Metrics     []Metric `json:"metrics,omitempty"`
 	// ExamplesWithheld is always true. The scanner no longer keeps any part of
 	// a value it recognised (it keeps the kind of pattern, as a sentence), and
 	// this result carries neither, so nothing here could be one.
@@ -641,6 +645,18 @@ func maskingVerification(ctx context.Context, readers maskingReaders) (any, *Fau
 			break
 		}
 		out.Unread = append(out.Unread, safeProse(u.String(), 300))
+	}
+	for i, d := range rep.Definitions {
+		if i >= maxMaskingFindings {
+			break
+		}
+		out.Definitions = append(out.Definitions, safeProse(d, 300))
+	}
+	for i, n := range rep.NotLooked {
+		if i >= maxMaskingFindings {
+			break
+		}
+		out.NotLookedAt = append(out.NotLookedAt, safeProse(n, 300))
 	}
 	for i, u := range rep.Unruled {
 		if i >= maxMaskingFindings {

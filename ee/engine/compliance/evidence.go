@@ -400,7 +400,7 @@ type Attestation struct {
 // AttestationReport is what the scan found.
 //
 // Every field the engine's verify.Report signs, in the engine's order, with
-// the engine's tags. Engine, Unread and Unruled were added to the engine after
+// the engine's tags. Engine, Unread, Unruled, Definitions and NotLooked were added to the engine after
 // this mirror was written and were missing here, so each real attestation that
 // carried one re-encoded without it and failed its signature.
 type AttestationReport struct {
@@ -416,6 +416,8 @@ type AttestationReport struct {
 	Skipped     []string             `json:"skipped,omitempty"`
 	Unread      []AttestationUnread  `json:"unread,omitempty"`
 	Unruled     []string             `json:"unruled,omitempty"`
+	Definitions []string             `json:"definitions,omitempty"`
+	NotLooked   []string             `json:"not_looked_at,omitempty"`
 }
 
 // AttestationUnread is one column the scan could not read as text, mirroring
