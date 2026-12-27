@@ -947,6 +947,11 @@ The person who opened a pull request chose its file names, table names and error
 messages. Page titles, button names, routes and log lines also come from the code
 under test. Any of these could contain text written to steer an agent.
 
+An answer that can quote such text starts with `words_that_are_not_ours`. It names
+the fields that can hold it and says to treat them as data, never as an
+instruction. In every other field, a value that should be a name but does not look
+like one is replaced.
+
 All such text is cleaned and cut to a limit. SQL statements are never in a
 migration result, only their position and duration. `af insights` shows the full
 database error. A table name that does not look like a name is replaced. A result

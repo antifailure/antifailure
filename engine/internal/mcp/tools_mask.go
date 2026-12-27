@@ -92,7 +92,7 @@ func newInspectMaskingTool(p *Project, readers maskingReaders) *Tool {
 			Properties: map[string]*Schema{
 				"project_id": projectIDSchema(),
 				"question": {
-					Type: "string", MaxLength: 10, MinLength: 4,
+					Type: "string", MaxLength: 16, MinLength: 4,
 					Enum: []string{"plan", "sample", "verify", "cross_store"},
 					Description: "Required. plan: what masking would do to every column. It " +
 						"works without an app copy. sample: whether the rules change real " +

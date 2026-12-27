@@ -807,7 +807,7 @@ func loadSummary(
 				"pages. So this says nothing about any other page. To test them, list them under " +
 				"load.safe_routes, such as \"GET /orders\", and ask again. ")
 		default:
-			fmt.Fprintf(&b, "The mix of requests came from %s. ", neutralize(out.Mix.Source, 120))
+			fmt.Fprintf(&b, "The mix of requests came from %s. ", aName(out.Mix.Source))
 		}
 	}
 

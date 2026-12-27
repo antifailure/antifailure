@@ -141,7 +141,7 @@ func replayResultBody(scenarioID string, report *replay.Report) *ResultBody {
 		issues = append(issues, safeText(issue, 300))
 	}
 	return &ResultBody{
-		Summary: "The saved agent replay is " + report.Verdict + ". Read the local attempt for full evidence.",
+		Summary: "The saved agent replay is " + aName(report.Verdict) + ". Read the local attempt for full evidence.",
 		Detail: map[string]any{
 			"attempt_id": report.ID, "scenario_id": scenarioID, "verdict": report.Verdict,
 			"issues":              issues,
@@ -151,7 +151,51 @@ func replayResultBody(scenarioID string, report *replay.Report) *ResultBody {
 	}
 }
 
-func newInspectAgentIncidentTool(p *Project, build func() (*env.Orchestrator, error)) *Tool {
+// What the three replay tools read. They are function values so that a test can give
+// a tool any record.
+type (
+	readIncident   func(id string) (replay.Incident, error)
+	runAgentReplay func(ctx context.Context, scenario, candidate string) (*replay.Report, error)
+	recoverAReplay func(ctx context.Context, attempt string) (*replay.Report, error)
+)
+
+func (f *orchestratorFactory) incident(id string) (replay.Incident, error) {
+	return readIncidentWith(f.buildReplay)(id)
+}
+
+func readIncidentWith(build func() (*env.Orchestrator, error)) readIncident {
+	return func(id string) (replay.Incident, error) {
+		var incident replay.Incident
+		o, err := build()
+		if err != nil {
+			return incident, err
+		}
+		body, err := o.ReplayStore().Read("incidents", id)
+		if err != nil {
+			return incident, err
+		}
+		err = replay.Decode(body, &incident)
+		return incident, err
+	}
+}
+
+func (f *orchestratorFactory) replayAgent(ctx context.Context, scenario, candidate string) (*replay.Report, error) {
+	o, err := f.buildReplay()
+	if err != nil {
+		return nil, err
+	}
+	return o.Replay(ctx, scenario, candidate)
+}
+
+func (f *orchestratorFactory) recoverReplay(ctx context.Context, attempt string) (*replay.Report, error) {
+	o, err := f.buildReplay()
+	if err != nil {
+		return nil, err
+	}
+	return o.RecoverReplay(ctx, attempt)
+}
+
+func newInspectAgentIncidentTool(p *Project, read readIncident) *Tool {
 	return &Tool{Name: "inspect_agent_incident", Title: "Read a recorded agent failure", ReadOnly: true,
 		Description: "Read a recorded failure of your AI agent, called an incident, from this " +
 			"machine. Call it before replay_agent_incident to see what was recorded " +
@@ -166,17 +210,9 @@ func newInspectAgentIncidentTool(p *Project, build func() (*env.Orchestrator, er
 			if fault := p.checkAssertion(args); fault != nil {
 				return nil, fault
 			}
-			o, err := build()
-			if err != nil {
-				return nil, asFault(err)
-			}
 			id, _ := args["incident_id"].(string)
-			body, err := o.ReplayStore().Read("incidents", id)
+			incident, err := read(id)
 			if err != nil {
-				return nil, asFault(err)
-			}
-			var incident replay.Incident
-			if err = replay.Decode(body, &incident); err != nil {
 				return nil, asFault(err)
 			}
 			if incident.Project != p.ID {
@@ -204,7 +240,7 @@ func newInspectAgentIncidentTool(p *Project, build func() (*env.Orchestrator, er
 		}}
 }
 
-func newReplayAgentIncidentTool(p *Project, engine *Engine, build func() (*env.Orchestrator, error)) *Tool {
+func newReplayAgentIncidentTool(p *Project, engine *Engine, run runAgentReplay) *Tool {
 	return &Tool{Name: "replay_agent_incident", Title: "Test a fix for a saved agent failure",
 		Description: "Repeat a saved agent failure, then check whether a code change fixes " +
 			"it. Call it after you change the agent. It first repeats the failure on the " +
@@ -224,17 +260,13 @@ func newReplayAgentIncidentTool(p *Project, engine *Engine, build func() (*env.O
 			id, _ := args["scenario_id"].(string)
 			candidate, _ := args["candidate"].(string)
 			return engine.Submit(call, "replay_agent_incident", args, func(ctx context.Context, runID string) (string, *ResultBody, *Fault) {
-				o, err := build()
-				if err != nil {
-					return "unverified", nil, asFault(err)
-				}
 				bounded, cancel := context.WithTimeout(ctx, 20*time.Minute)
 				defer cancel()
-				report, err := o.Replay(bounded, id, candidate)
+				report, err := run(bounded, id, candidate)
 				if err != nil {
 					return "unverified", nil, asFault(err)
 				}
-				native := strings.ToLower(report.Verdict)
+				native := aName(strings.ToLower(report.Verdict))
 				if native == "inconclusive" {
 					native = "unverified"
 				}
@@ -243,7 +275,7 @@ func newReplayAgentIncidentTool(p *Project, engine *Engine, build func() (*env.O
 		}}
 }
 
-func newRecoverAgentReplayTool(p *Project, build func() (*env.Orchestrator, error)) *Tool {
+func newRecoverAgentReplayTool(p *Project, run recoverAReplay) *Tool {
 	return &Tool{Name: "recover_agent_replay", Title: "Clean up an interrupted agent replay",
 		Description: "Delete the two app copies left by an interrupted agent replay, and " +
 			"nothing else. Call it when a replay stopped before it cleaned up. A replay " +
@@ -255,14 +287,10 @@ func newRecoverAgentReplayTool(p *Project, build func() (*env.Orchestrator, erro
 			if fault := p.checkAssertion(args); fault != nil {
 				return nil, fault
 			}
-			o, err := build()
-			if err != nil {
-				return nil, asFault(err)
-			}
 			id, _ := args["attempt_id"].(string)
 			bounded, cancel := context.WithTimeout(ctx, 5*time.Minute)
 			defer cancel()
-			report, err := o.RecoverReplay(bounded, id)
+			report, err := run(bounded, id)
 			if err != nil {
 				return nil, asFault(err)
 			}

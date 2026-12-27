@@ -360,7 +360,7 @@ func fidelitySummary(
 		}
 	}
 	if weakestName != "" {
-		fmt.Fprintf(&b, "The weakest area is %s, which is %s. ", weakestName, weakest)
+		fmt.Fprintf(&b, "The weakest area is %s, which is %s. ", aName(weakestName), aName(weakest))
 	}
 	if only != "" {
 		fmt.Fprintf(&b, "Only the area %s is listed, as you asked. The score and the "+
@@ -380,15 +380,15 @@ func fidelitySummary(
 		var broken []string
 		for _, r := range require {
 			if !r.Met {
-				broken = append(broken, string(r.Dimension))
+				broken = append(broken, aName(string(r.Dimension)))
 			}
 		}
 		fmt.Fprintf(&b, "antifailure.yaml says that these areas must match production: %s. "+
 			"These do not: %s.",
-			joinNames(requiredNames(require)), joinNames(broken))
+			joinNames(checkedNames(requiredNames(require))), joinNames(broken))
 	default:
 		fmt.Fprintf(&b, "Every area that antifailure.yaml says must match production does: %s.",
-			joinNames(requiredNames(require)))
+			joinNames(checkedNames(requiredNames(require))))
 	}
 	return strings.TrimSpace(b.String())
 }

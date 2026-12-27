@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -508,7 +509,7 @@ func (s *Server) handleToolsCall(ctx context.Context, req request) {
 		s.respondToolFault(req.ID, fault)
 		return
 	}
-	s.respondToolResult(req.ID, result)
+	s.respondToolResult(req.ID, p.Name, result)
 }
 
 // respondToolResult sends a successful tool result.
@@ -518,15 +519,19 @@ func (s *Server) handleToolsCall(ctx context.Context, req request) {
 // that only renders text. Encoding it twice rather than picking one keeps the
 // server useful across client versions, and the two are the same bytes so they
 // cannot disagree.
-func (s *Server) respondToolResult(id json.RawMessage, doc any) {
-	body, err := json.MarshalIndent(doc, "", "  ")
+func (s *Server) respondToolResult(id json.RawMessage, tool string, answer any) {
+	doc, err := deliver(tool, answer)
+	var body bytes.Buffer
+	if err == nil {
+		err = json.Indent(&body, doc, "", "  ")
+	}
 	if err != nil {
 		s.logf("encoding a result: %v", err)
 		s.respondToolFault(id, internalFault(err))
 		return
 	}
 	s.respond(id, map[string]any{
-		"content":           []any{map[string]any{"type": "text", "text": string(body)}},
+		"content":           []any{map[string]any{"type": "text", "text": body.String()}},
 		"structuredContent": doc,
 		"isError":           false,
 	})

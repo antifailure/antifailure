@@ -705,7 +705,7 @@ func describeChecks(m *schema.Manifest) *checksDoc {
 			FailOn: neutralize(o.FailOn, 20),
 		}
 		if oc.FailOn == "" {
-			oc.FailOn = "none, so every difference is reported and none of them fails"
+			oc.FailOn = nothingFails
 		}
 		for i, pr := range o.Probes {
 			if i >= maxProbesReported {
@@ -768,10 +768,10 @@ func describePolicyConfig(p report.Policy) *policyDoc {
 func configurationSummary(p *Project, doc *configurationDoc, section string) string {
 	var b strings.Builder
 	m := p.Manifest
-	fmt.Fprintf(&b, "%s declares %d %s", doc.Application,
+	fmt.Fprintf(&b, "%s declares %d %s", aName(doc.Application),
 		len(m.Services), plural(len(m.Services), "service", "services"))
 	if m.Database != nil {
-		fmt.Fprintf(&b, " against %s Postgres %d", m.Database.Provider, m.Database.Version)
+		fmt.Fprintf(&b, " against %s Postgres %d", aName(string(m.Database.Provider)), m.Database.Version)
 	}
 	rules := 0
 	def := "deny"
@@ -779,7 +779,7 @@ func configurationSummary(p *Project, doc *configurationDoc, section string) str
 		rules, def = len(m.Egress.Rules), string(m.Egress.Default)
 	}
 	fmt.Fprintf(&b, ". Outside calls are set to %s by default, and %d %s listed. ",
-		def, rules, plural(rules, "rule for a host is", "rules for hosts are"))
+		aName(def), rules, plural(rules, "rule for a host is", "rules for hosts are"))
 
 	if doc.Checks != nil && len(doc.Checks.Off) > 0 {
 		fmt.Fprintf(&b, "Turned off in antifailure.yaml: %s. ", strings.Join(doc.Checks.Off, "; "))
@@ -985,7 +985,7 @@ func changeSummary(profile *change.Profile, doc *changePlanDoc) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d changed %s between %s and %s. ",
 		profile.Files, plural(profile.Files, "path", "paths"),
-		orUnnamed(doc.Base), orUnnamed(doc.Head))
+		aName(orUnnamed(doc.Base)), aName(orUnnamed(doc.Head)))
 
 	willRun, gaps := slices.Clone(profile.OwnChecks), []string(nil)
 	for _, s := range doc.Plan {
@@ -999,13 +999,13 @@ func changeSummary(profile *change.Profile, doc *changePlanDoc) string {
 	if len(willRun) == 0 {
 		b.WriteString("No check will run for this change. ")
 	} else {
-		fmt.Fprintf(&b, "These will run: %s. ", strings.Join(willRun, ", "))
+		fmt.Fprintf(&b, "These will run: %s. ", strings.Join(checkedNames(willRun), ", "))
 	}
 	if len(gaps) > 0 {
 		fmt.Fprintf(&b,
 			"This change touches something that %s %s would cover, and this project has not "+
 				"set that up, so nothing will look at it. ",
-			plural(len(gaps), "the check", "the checks"), strings.Join(gaps, " and "))
+			plural(len(gaps), "the check", "the checks"), strings.Join(checkedNames(gaps), " and "))
 	}
 	if doc.EverythingSelected {
 		b.WriteString("Every check is selected, because some changed files could not be " +
@@ -1275,7 +1275,7 @@ func invariantsSummary(out invariantsResult) string {
 		var broken []string
 		for _, r := range out.Results {
 			if r.Violated && len(broken) < 5 {
-				broken = append(broken, r.Name)
+				broken = append(broken, aName(r.Name))
 			}
 		}
 		fmt.Fprintf(&b, "%s returned rows. ", strings.Join(broken, ", "))
@@ -1441,7 +1441,7 @@ func comparisonFindings(in []oracle.Finding, threshold oracle.Severity) []report
 		where, _ := safeIdentifier(f.Where)
 		out = append(out, report.Finding{
 			Rule: "oracle_" + string(f.Kind), Level: level,
-			Title: fmt.Sprintf("%s: %s.", f.SeverityName, comparisonTitle(f.Kind)),
+			Title: fmt.Sprintf("%s: %s.", aName(f.SeverityName), comparisonTitle(f.Kind)),
 			Where: where,
 			Detail: comparisonDetail(f) +
 				" The two values are not shown here, because they come from a response or a " +

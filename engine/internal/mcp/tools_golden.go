@@ -676,8 +676,8 @@ func goldenSummary(outcome goldenOutcome, doc goldenDoc) string {
 			"it. ")
 	}
 	if outcome.Published != "" {
-		fmt.Fprintf(&b, "It was published to %s, so other machines can download it and do not "+
-			"have to read production.", doc.PublishedTo)
+		b.WriteString("It was published to the store in published_to, so other machines can " +
+			"download it and do not have to read production.")
 	}
 	return strings.TrimSpace(b.String())
 }
@@ -810,7 +810,7 @@ func removeOldGoldens(
 	}
 	if unseen != nil {
 		out.NotLookedAt = unseen.Names
-		out.Note = "The copies of these datastores could not be looked at: " + strings.Join(unseen.Names, ", ") + ". "
+		out.Note = "The copies of these datastores could not be looked at: " + strings.Join(checkedNames(unseen.Names), ", ") + ". "
 	}
 	var planned []string
 	for _, d := range decisions {
