@@ -332,6 +332,8 @@ func (r *Repo) InDir(dir string) []string {
 
 // Result is everything detection found.
 type Result struct {
+	// CloudNotes lists cloud overrides, omitted processes and setting names.
+	CloudNotes []string
 	// Findings are sorted so that two runs produce identical output.
 	Findings []Finding
 	// Draft is the manifest the findings merge into.
@@ -508,6 +510,9 @@ func Run(ctx context.Context, fsys fs.FS, root string, opts Options) (*Result, e
 	res.Env = proposals.Env
 	res.Published = proposals.Published
 	res.LeftOut, res.Unapplied = proposals.LeftOut, proposals.Unapplied
+	if opts.Analyzers == nil && !res.Partial && opts.Clock.Now().Before(deadline) {
+		res.addCloud(ctx, repo)
+	}
 	assigned := map[string]bool{}
 	for _, svc := range res.Draft.Services {
 		if svc.Build != nil {

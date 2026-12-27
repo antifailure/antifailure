@@ -124,6 +124,8 @@ type InitReport struct {
 	// environment with "no rule matches" rather than by name, and naming it
 	// here is the only moment it is cheap to fix.
 	CloudGaps []string `json:"cloud_gaps,omitempty"`
+	// DeploymentNotes records what the cloud files could not carry over.
+	DeploymentNotes []string `json:"deployment_notes,omitempty"`
 	// Written is every file the command wrote, the manifest first.
 	Written []string `json:"written"`
 	// IgnoreChanged says that .gitignore was made or got a line for .antifailure/.
@@ -293,7 +295,12 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 	// A repository with checks and no service is still a manifest: its checks
 	// run on this machine and no environment is brought up for them.
 	if len(res.Draft.Services) == 0 && len(res.Draft.Checks) == 0 {
-		return aferrors.Coded(aferrors.AFDET001, "path", env.WorkDir)
+		err := aferrors.Coded(aferrors.AFDET001, "path", env.WorkDir)
+		if notes := res.CloudNotes; len(notes) > 0 {
+			err.Entry.Message += " {deployment}"
+			err.Fields["deployment"] = strings.Join(notes, " ")
+		}
+		return err
 	}
 
 	// assumed was fed only by resolveQuestions, so a guess that never became a
@@ -402,6 +409,7 @@ func runInit(ctx context.Context, env *Env, opts initOptions) error {
 		Checks:           res.Checks,
 		Env:              res.Env,
 		CloudGaps:        cloudGaps(res.Findings),
+		DeploymentNotes:  res.CloudNotes,
 		PublishedImages:  res.Published,
 		Withheld:         withheldServices(res.Findings),
 		LeftOut:          res.LeftOut,
@@ -965,6 +973,12 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 	renderLeftOut(env, res.LeftOut)
 	for _, line := range imageSources(res) {
 		env.Out.Note(line.style, line.text)
+	}
+	if len(report.DeploymentNotes) > 0 {
+		env.Out.Section("Not added")
+		for _, note := range report.DeploymentNotes {
+			env.Out.Note(StyleWarn, strings.Replace(note, ": Not added: ", ": ", 1))
+		}
 	}
 	if len(res.Checks) > 0 {
 		env.Out.Section("Checks")
