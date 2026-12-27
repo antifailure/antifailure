@@ -98,8 +98,13 @@ func TestNoAnswerLeavesTheAddressAndTheAnswerOut(t *testing.T) {
 	}
 	slow := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
 	defer slow.Close()
-	gone := httptest.NewServer(http.NotFoundHandler())
-	gone.Close()
+	// Its port is free again once it is closed, and a server that starts after that
+	// can be given it. So the table below asks for it after the last raw one.
+	gone := func() string {
+		s := httptest.NewServer(http.NotFoundHandler())
+		s.Close()
+		return s.URL
+	}
 
 	for name, tc := range map[string]struct{ url, want string }{
 		"a redirect nobody can read": {raw("HTTP/1.1 302 Found\r\nLocation: http://%zz/?code=" + token + "\r\n\r\n"),
@@ -107,7 +112,7 @@ func TestNoAnswerLeavesTheAddressAndTheAnswerOut(t *testing.T) {
 		"a broken header":      {raw("HTTP/1.1 200 OK\r\nSet-Cookie " + token + "\r\n\r\n"), "the answer was not valid HTTP"},
 		"a broken status line": {raw(token + "\r\n\r\n"), "the answer was not valid HTTP"},
 		"no answer at all":     {raw(""), "the connection ended before the answer did"},
-		"nobody listening":     {gone.URL, "connection refused"},
+		"nobody listening":     {gone(), "connection refused"},
 		"too slow":             {slow.URL, "no answer in time"},
 		"a broken address":     {"http://%zz", "the address is not valid"},
 	} {
