@@ -26,10 +26,10 @@ type reported struct {
 	at         string
 }
 
-// green is the eleven required contexts, all successful, plus the two that are
-// NOT required and are red. That pairing is deliberate: the ordinary state of a
-// pull request in this repository is eleven green and Dogfood red, and a command
-// that refused it would be a command nobody could merge with.
+// green is the twelve required contexts, all successful, plus two that are NOT
+// required and are red. That pairing is deliberate: a red check that protection
+// does not require is ordinary in this repository, and a command that refused it
+// would be a command nobody could merge with.
 func green() []reported {
 	var out []reported
 	for _, name := range required {
@@ -37,7 +37,7 @@ func green() []reported {
 	}
 	out = append(out,
 		reported{"Antifailure", "completed", "action_required", when},
-		reported{"dogfood, against the control plane", "completed", "failure", when},
+		reported{"dogfood / dogfood, our own test suites", "completed", "failure", when},
 	)
 	return out
 }
@@ -84,7 +84,8 @@ const noStatuses = `{"state":"pending","statuses":[],"total_count":0}`
 const protectionBody = `{"required_status_checks":{"strict":false,"contexts":` +
 	`["engine","control plane","edition boundary","enterprise","runner","www",` +
 	`"known vulnerabilities","no credentials in the tree",` +
-	`"commits are attributed to their author","engine on Windows","runner on Windows"]}}`
+	`"commits are attributed to their author","engine on Windows","runner on Windows",` +
+	`"dogfood / dogfood, against the control plane"]}}`
 
 // The two payloads below are the bytes `gh pr view --json ...` really returned,
 // for pull request 235 while it was open and for 228 after it was merged, with
@@ -265,7 +266,7 @@ func TestAGreenPullRequestMerges(t *testing.T) {
 	f := ready(green(), "CLEAN")
 	out, err := attempt(f)
 	if err != nil {
-		t.Fatalf("a pull request with all eleven required contexts green was refused: %v\n%s", err, out)
+		t.Fatalf("a pull request with all twelve required contexts green was refused: %v\n%s", err, out)
 	}
 	if !f.merged() {
 		t.Fatal("it reported success without ever issuing a merge")
@@ -342,10 +343,10 @@ func TestAMissingRequiredContextIsRefused(t *testing.T) {
 	}
 }
 
-// THE OTHER DIRECTION, and it matters as much. `Antifailure` and Dogfood are
-// not required contexts, three agents in one session read a red mark on one of
-// them as a block, and a command that refused on them would have refused every
-// pull request this repository has open.
+// THE OTHER DIRECTION, and it matters as much. `Antifailure` and the run of
+// our own test suites are not required contexts, three agents in one session read
+// a red mark on a check like these as a block, and a command that refused on them
+// would refuse pull requests that protection lets through.
 func TestOnlyANonRequiredContextRedStillMerges(t *testing.T) {
 	red := append(green(),
 		reported{"site", "completed", "failure", when},
@@ -365,7 +366,7 @@ func TestOnlyANonRequiredContextRedStillMerges(t *testing.T) {
 	if !strings.Contains(out, "not required by protection") {
 		t.Errorf("it never mentioned the red checks it ignored:\n%s", out)
 	}
-	for _, name := range []string{"Antifailure", "dogfood, against the control plane", "site"} {
+	for _, name := range []string{"Antifailure", "dogfood / dogfood, our own test suites", "site"} {
 		if !strings.Contains(out, name) {
 			t.Errorf("the ignored check %q is not named in the output:\n%s", name, out)
 		}
@@ -401,7 +402,7 @@ func TestAMergeThatCannotBeConfirmedIsNotASuccess(t *testing.T) {
 // The merge has to name the commit whose contexts were read. Without
 // `--match-head-commit` the command means whatever the head is when GitHub
 // gets to it, so a push landing between the reads and the merge can be
-// squashed onto main with eleven green contexts that were all about the commit
+// squashed onto main with twelve green contexts that were all about the commit
 // before it. Whoever runs this could read protection, so they are an
 // administrator, and protection lets an administrator through unless it has
 // been told not to.
@@ -911,8 +912,33 @@ func TestTheNewestReportUnderANameIsTheOneThatCounts(t *testing.T) {
 	})
 }
 
+// The product's own run stops a merge while it is red, while it has not ended and
+// when it never ran. It is a job of a called workflow, and the short name of that
+// job is not the check that protection waits for.
+func TestTheProductsOwnRunIsRequired(t *testing.T) {
+	const name = "dogfood / dogfood, against the control plane"
+	for what, checks := range map[string][]reported{
+		"red":          with(name, "completed", "failure"),
+		"running":      with(name, "in_progress", ""),
+		"skipped":      with(name, "completed", "skipped"),
+		"never ran":    without(name),
+		"a short name": append(without(name), reported{"dogfood, against the control plane", "completed", "success", when}),
+	} {
+		t.Run(what, func(t *testing.T) {
+			f := ready(checks, "UNSTABLE")
+			out, err := attempt(f)
+			if err == nil || f.merged() {
+				t.Fatalf("it was merged without the product's own run:\n%s", out)
+			}
+			if !strings.Contains(err.Error(), name) {
+				t.Errorf("the refusal does not name the check: %v", err)
+			}
+		})
+	}
+}
+
 // A required context can arrive as a commit status rather than as a check run.
-// None of the eleven does today, and a command that read only check runs would
+// None of the twelve does today, and a command that read only check runs would
 // report such a context as never having run and refuse a pull request that was
 // green, so both endpoints are read.
 func TestARequiredContextArrivingAsACommitStatusIsRead(t *testing.T) {
@@ -1129,7 +1155,7 @@ func TestCheckFieldsRefusesAResponseMissingAKeyItAskedFor(t *testing.T) {
 	}
 }
 
-// The check run shape, which is where the eleven required contexts are read from.
+// The check run shape, which is where the twelve required contexts are read from.
 func TestCheckFieldsRefusesACheckRunMissingAFieldItReads(t *testing.T) {
 	f := fieldsFake()
 	f.checkRuns = `{"total_count":1,"check_runs":[{"id":1,"name":"engine","status":"completed"}]}`
