@@ -170,6 +170,7 @@ func NewContext(opts ContextOptions) (*Context, error) {
 	var total int64
 	excluded := 0
 	var worktrees []string
+	var refs bool
 
 	walkErr := filepath.WalkDir(absRoot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -228,6 +229,9 @@ func NewContext(opts ContextOptions) (*Context, error) {
 			// af up into a refusal at the size limit for a context whose
 			// actual source was a small fraction of that. Docker would send
 			// them; nothing in them can be what the image is built from.
+			if rel == ".git/refs" {
+				refs = true
+			}
 			if isNestedWorktree(p) {
 				excluded++
 				worktrees = append(worktrees, rel)
@@ -330,6 +334,13 @@ func NewContext(opts ContextOptions) (*Context, error) {
 	sum := sha256.New()
 	tw := tar.NewWriter(io.MultiWriter(hashOnly{sum}, &buf))
 
+	// A detached checkout can have no loose refs. Git still requires
+	// this directory for status and Go version stamping.
+	if refs {
+		if err := tw.WriteHeader(&tar.Header{Name: ".git/refs/", Typeflag: tar.TypeDir, Mode: 0755, ModTime: epoch}); err != nil {
+			return nil, err
+		}
+	}
 	files := make([]string, 0, len(entries))
 	for _, e := range entries {
 		hdr := &tar.Header{

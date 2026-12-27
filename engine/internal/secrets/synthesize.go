@@ -53,7 +53,7 @@ var generatedExact = map[string]bool{
 	"SECRET": true, "SESSION_SECRET": true, "COOKIE_SECRET": true, "JWT_SECRET": true,
 	"AUTH_SECRET": true, "NEXTAUTH_SECRET": true, "SECRET_KEY_BASE": true,
 	"TOKEN_SEAL_KEY": true, "ENCRYPTION_KEY": true, "WORKER_TOKEN": true,
-	"CRON_SECRET": true,
+	"CRON_SECRET": true, "SECRET_KEY": true,
 }
 
 // Synthesizable reports whether af may generate a random value for the name.
