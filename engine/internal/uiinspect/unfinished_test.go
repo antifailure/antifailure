@@ -17,6 +17,12 @@ func TestUnfinishedIsWhatWasPlannedAndHasNoAnswer(t *testing.T) {
 	broke := "Did not finish the walk through /plan: the page closed"
 	require.Equal(t, []string{late, broke}, Unfinished(&Report{Verdict: "pass", Missing: []string{late, broke}}))
 
+	// A tab that never opened, by the words of the runner's test ui_opening.
+	unseen := "Did not finish every check, because the browser did not finish opening a tab within 15 seconds, 2 times."
+	require.Equal(t, []string{unseen}, Unfinished(&Report{Verdict: "pass", Missing: []string{
+		`Could not take "Prices" on /: the browser did not finish opening a tab within 15 seconds`, unseen,
+	}}))
+
 	// A defect keeps the verdict at fail, and then nothing else says it stopped.
 	require.Len(t, Unfinished(&Report{Verdict: "fail", Detail: "The inspection stopped: the browser closed 1 defect"}), 1)
 }

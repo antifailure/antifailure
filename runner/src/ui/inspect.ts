@@ -31,7 +31,7 @@ import { changedStates, knownKey, takeWalks, type WalkReport } from './walks.ts'
 import { duringOutage, outageOver } from './outage.ts';
 import { FILES, Kept, unpacked } from './kept.ts';
 import { heldBack, type Moves, Watch } from './watch.ts';
-import { answerWithin, limitCalls, PageSilent, silences, whileItLasts } from './limit.ts';
+import { answerWithin, limitCalls, NotOpened, openWindow, PageSilent, shut, silences, whileItLasts } from './limit.ts';
 
 export const VIEWPORTS: readonly Viewport[] = [
   { name: 'phone', width: 390, height: 844, mobile: true },
@@ -99,6 +99,8 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   const ahead = new Set(['the map of the application', 'the checks of each page', 'the crowd', 'the longer walks', 'what people see while the database is stopped', 'signing out']);
   /** silent are the pages that did not answer, wherever it happened. */
   const silent = silences();
+  /** unopened is every tab that was never opened, whoever asked for it. */
+  const unopened: string[] = [];
   const inspect = async (): Promise<void> => {
     let state: Awaited<ReturnType<Session['signedInState']>> | undefined;
     const persona = doc.persona ? job.personas.find((p) => p.name === doc.persona) : job.personas[0];
@@ -186,22 +188,22 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
         ...(['Document', 'XHR', 'Fetch', ...FILES] as const).map((resourceType) => ({ urlPattern: '*', resourceType, requestStage: 'Response' as const })),
       ] });
     };
-    const open = async (o: OpenOptions): Promise<Watched> => {
-      const context = await browser.newContext({
+    const open = (o: OpenOptions): Promise<Watched> => openWindow(
+      () => browser.newContext({
         viewport: { width: o.viewport.width, height: o.viewport.height }, ignoreHTTPSErrors: true, ...throughGate(),
         // One of these answers and asks where nothing here can see it.
         serviceWorkers: 'block',
         ...(o.viewport.mobile ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2, userAgent: devices['iPhone 13']!.userAgent } : {}),
         ...(o.colorScheme ? { colorScheme: o.colorScheme } : {}), ...(o.reducedMotion ? { reducedMotion: o.reducedMotion } : {}), ...(o.timezone ? { timezoneId: o.timezone } : {}),
         ...(state ? { storageState: state } : {}),
-      });
+      }), async (context, step) => {
       // The browser's own patience is half a minute for anything that is not
       // there, which is most of a budget spent on one missing field.
-      await context.route((u) => !ours(u), whileItLasts((route) => elsewhere(route, () => route.fallback())));
+      await step('getting a window ready', context.route((u) => !ours(u), whileItLasts((route) => elsewhere(route, () => route.fallback()))));
       // A window the page opens asks before anything can be attached to it. Its
       // first request is made here, and a hop that leads to somebody else is not
       // taken.
-      await context.route((u) => ours(u), whileItLasts(async (route) => {
+      await step('getting a window ready', context.route((u) => ours(u), whileItLasts(async (route) => {
         const r = route.request();
         if (!r.isNavigationRequest()) return await files.give(route) ? undefined : route.fallback();
         try { r.frame(); return await route.fallback(); } catch { /* A window that is not there yet. */ }
@@ -212,16 +214,16 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
         const next = new URL(to, r.url());
         // Asked for afresh, which brings it through here again.
         return route.fulfill({ contentType: 'text/html', body: ours(next) ? `<!doctype html><script>location.replace(${JSON.stringify(next.href).replaceAll('<', '\\u003c')})</script>` : ELSEWHERE });
-      }));
+      })));
       watchRefusals(context, lacks);
-      await context.routeWebSocket((u) => !ours(u), (ws) => ws.close());
+      await step('getting a window ready', context.routeWebSocket((u) => !ours(u), (ws) => ws.close()));
       context.setDefaultTimeout(5_000); context.setDefaultNavigationTimeout(30_000);
       // A window the page opens by itself as well, or it is shut.
       context.on('page', (p) => { void keepIn(p).catch(() => p.close().catch(() => undefined)); });
-      const pw = await context.newPage(); limitCalls(pw, (url, back) => { silent.hear(template(url), back); });
-      await keepIn(pw);
-      return { pw, watch: await Watch.attach(context, pw, moves), close: () => context.close() };
-    };
+      const pw = await step('opening a tab', context.newPage()); limitCalls(pw, (url, back) => { silent.hear(template(url), back); });
+      await step('listening to a tab', keepIn(pw));
+      return { pw, watch: await step('listening to a tab', Watch.attach(context, pw, moves)), close: () => shut(context) };
+    }).catch((e: unknown) => { if (e instanceof NotOpened) unopened.push(e.message); throw e; });
     const laptop = () => open({ viewport: LAPTOP });
     const left = () => end - Date.now();
     const base = job.baseURL.replace(/\/+$/, '');
@@ -366,6 +368,8 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   // The engine reads what begins like this as unfinished, so a page nobody could
   // look at is not one that passed.
   for (const url of silent.named()) missing.push(`Did not finish ${url}: the page did not answer.`);
+  // Said here for all of them, because most of who asks for a tab carries on without it.
+  if (unopened.length > 0) missing.push(`Did not finish every check, because ${unopened[0]}${unopened.length === 1 ? '' : `, ${unopened.length} times`}.`);
   const quiet = new Set(silent.named().map(template));
   inspected = inspected.filter((page) => !quiet.has(template(page)));
 
