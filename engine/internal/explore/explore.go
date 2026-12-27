@@ -35,7 +35,8 @@ const (
 	KindNoEffect Kind = "no_effect"
 	// KindDeadEnd is a page that offered nothing not already tried.
 	KindDeadEnd Kind = "dead_end"
-	// KindRevisit is a path that came back to a page it had already left.
+	// KindRevisit is a circle made only of steps that should lead forward. A
+	// menu link back to an earlier page is navigation, and is not this.
 	KindRevisit Kind = "revisit"
 	// KindUnnamedControl is an interactive element with no accessible name.
 	KindUnnamedControl Kind = "unnamed_control"
@@ -44,7 +45,10 @@ const (
 	// KindUnpressableControl is a control that could not be pressed because
 	// something covered it or the page would not let it be reached.
 	KindUnpressableControl Kind = "unpressable_control"
-	// KindGoalUnreached is an exploration that never found what it sought.
+	// KindGoalUnreached is a goal something proves could not be reached: the
+	// control it names is broken, or everything was explored and nothing
+	// mentions it. A goal whose words were merely absent is listed in Missing
+	// as not judged.
 	KindGoalUnreached Kind = "goal_unreached"
 )
 
@@ -218,9 +222,21 @@ type EvidenceRecord struct {
 	Failed     []string `json:"failed"`
 	DOM        []string `json:"dom,omitempty"`
 	Responses  []string `json:"responses,omitempty"`
+	// DOMFrom and ResponsesFrom say where each of those came from, at the same
+	// places in the same order. Absent from an older runner, so a reader checks
+	// the length before it pairs them.
+	DOMFrom       []Source `json:"domFrom,omitempty"`
+	ResponsesFrom []Source `json:"responsesFrom,omitempty"`
 }
 
-// MarshalJSON writes every field but DOM and Responses. The alias type drops the
+// Source is where one captured text came from: a path and parameter names,
+// never a value.
+type Source struct {
+	Method string `json:"method,omitempty"`
+	URL    string `json:"url"`
+}
+
+// MarshalJSON writes every field but DOM, Responses and where they came from. The alias type drops the
 // method so the encoder does not recurse, and decoding stays the default: the
 // tags above read the runner's document unchanged.
 func (e EvidenceRecord) MarshalJSON() ([]byte, error) {
@@ -228,6 +244,8 @@ func (e EvidenceRecord) MarshalJSON() ([]byte, error) {
 	p := plain(e)
 	p.DOM = nil
 	p.Responses = nil
+	p.DOMFrom = nil
+	p.ResponsesFrom = nil
 	return json.Marshal(p)
 }
 

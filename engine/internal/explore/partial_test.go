@@ -1,6 +1,7 @@
 package explore
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -26,5 +27,30 @@ func TestPartialExplorationNeverCountsBlockedGoalsAsObserved(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// Where a captured text came from is read by the security families and is not
+// written back out, like the text itself.
+func TestTheSourceOfCapturedTextIsReadAndNeverWritten(t *testing.T) {
+	var e EvidenceRecord
+	raw := `{"dom":["a"],"responses":["b"],"domFrom":[{"url":"/me"}],"responsesFrom":[{"method":"GET","url":"/api/me?id="}]}`
+	if err := json.Unmarshal([]byte(raw), &e); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.DOMFrom) != 1 || e.DOMFrom[0] != (Source{URL: "/me"}) {
+		t.Fatalf("domFrom was read as %+v", e.DOMFrom)
+	}
+	if len(e.ResponsesFrom) != 1 || e.ResponsesFrom[0] != (Source{Method: "GET", URL: "/api/me?id="}) {
+		t.Fatalf("responsesFrom was read as %+v", e.ResponsesFrom)
+	}
+	out, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kept := range []string{"domFrom", "responsesFrom", "/me"} {
+		if strings.Contains(string(out), kept) {
+			t.Fatalf("%s was written: %s", kept, out)
+		}
 	}
 }
