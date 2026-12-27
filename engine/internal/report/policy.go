@@ -337,7 +337,8 @@ type Finding struct {
 	// NewHere says that this run measured the base branch too, and that the base did
 	// not do this. The history of the checks knows a finding by its rule and place
 	// only, so it takes another crash of the same service for this one. Such a
-	// finding is left out of it: the comparison in this run is the better answer.
+	// finding has a key of its own there, and the report never asks the history about
+	// it: the comparison in this run is the better answer.
 	NewHere bool `json:"-"`
 	// Uncompared says that nobody could compare this with the base branch in this
 	// run. The history can then say that main has one, and not that it is the same.

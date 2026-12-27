@@ -201,9 +201,8 @@ func (r Run) History(opts HistoryOptions) History {
 	for i := range r.Findings {
 		f := &r.Findings[i]
 		// A finding that says nobody looked is a gap and not a problem, and one
-		// from a page has come in above. One that this run compared itself, and found
-		// to be new, would get the answer about another one with the same key.
-		if couldNotLook(*f) || f.NewHere || slices.Contains(counted, f.Rule) || strings.HasPrefix(f.Rule, "ui.") {
+		// from a page has come in above.
+		if couldNotLook(*f) || slices.Contains(counted, f.Rule) || strings.HasPrefix(f.Rule, "ui.") {
 			continue
 		}
 		result := historyResult(f.Level)
@@ -212,8 +211,14 @@ func (r Run) History(opts HistoryOptions) History {
 		}
 		for _, place := range r.places(*f) {
 			newScope, goneScope := r.scopes(f.Rule, place, opts)
+			key := HistoryKey(historyFinding, f.Rule, place)
+			if f.NewHere {
+				// Not the old one with the same rule and place. The branch keeps it one
+				// row over the runs of a pull request, and apart from the next one's.
+				key = HistoryKey(historyFinding, f.Rule, place, "new here", r.Branch)
+			}
 			add(HistoryCheck{
-				Key: HistoryKey(historyFinding, f.Rule, place), Kind: historyFinding, Name: f.Rule,
+				Key: key, Kind: historyFinding, Name: f.Rule,
 				Place: place, Title: clipped(titleAt(*f, place)), Result: result,
 				NewScope: newScope, GoneScope: goneScope, Of: f,
 			})
@@ -482,8 +487,14 @@ func (c *Comparison) sentences(checks []HistoryCheck) string {
 	places := map[string][]string{}
 	for _, check := range checks {
 		said := c.sentence(check.Key)
-		if check.Of.Uncompared && c.Relations[check.Key] == "known" {
-			said = strings.Replace(said, " Already ", " This service already crashed ", 1) + " Whether for the same reason was not compared."
+		if check.Of.NewHere {
+			said = ""
+		} else if check.Of.Uncompared && c.Relations[check.Key] == "known" {
+			did := " This service already crashed "
+			if check.Name == "service.stopped" {
+				did = " This service already stopped "
+			}
+			said = strings.Replace(said, " Already ", did, 1) + " Whether for the same reason was not compared."
 		}
 		if _, seen := places[said]; !seen {
 			order = append(order, said)

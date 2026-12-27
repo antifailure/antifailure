@@ -226,6 +226,7 @@ func TestWhatIsSaidAboutACrashOnTheBaseBranchIsTrueWhereverItIsRead(t *testing.T
 	const (
 		already    = "Already on `main`."
 		uncompared = "This service already crashed on `main`. Whether for the same reason was not compared."
+		stopped    = "This service already stopped on `main`. Whether for the same reason was not compared."
 	)
 	crash := func(rule, signature string, part servicehealth.Part) servicehealth.Event {
 		return servicehealth.Event{Service: "api", Kind: "web", Rule: rule, ExitCode: 3, Count: 1,
@@ -238,10 +239,11 @@ func TestWhatIsSaidAboutACrashOnTheBaseBranchIsTrueWhereverItIsRead(t *testing.T
 		part servicehealth.Part
 		says string
 	}{
-		"compared, and it is the same": {twin(servicehealth.Reading{Watched: time.Hour, Events: []servicehealth.Event{crash(servicehealth.RuleCrashed, "a", 0)}}), servicehealth.RuleCrashed, 0, already},
-		"compared, and it is another":  {twin(servicehealth.Reading{Watched: time.Hour, Events: []servicehealth.Event{crash(servicehealth.RuleCrashed, "b", 0)}}), servicehealth.RuleCrashed, 0, ""},
-		"no base":                      {nil, servicehealth.RuleCrashed, 0, uncompared},
-		"base watched too short":       {twin(servicehealth.Reading{}), servicehealth.RuleCrashed, 0, uncompared},
+		"compared, and it is the same":                         {twin(servicehealth.Reading{Watched: time.Hour, Events: []servicehealth.Event{crash(servicehealth.RuleCrashed, "a", 0)}}), servicehealth.RuleCrashed, 0, already},
+		"compared, and it is another":                          {twin(servicehealth.Reading{Watched: time.Hour, Events: []servicehealth.Event{crash(servicehealth.RuleCrashed, "b", 0)}}), servicehealth.RuleCrashed, 0, ""},
+		"no base":                                              {nil, servicehealth.RuleCrashed, 0, uncompared},
+		"no base, and it only stopped":                         {nil, servicehealth.RuleStopped, 0, stopped},
+		"base watched too short":                               {twin(servicehealth.Reading{}), servicehealth.RuleCrashed, 0, uncompared},
 		"base not driven through it, which nobody could check": {twin(servicehealth.Reading{Watched: time.Hour}), servicehealth.RuleCrashed, servicehealth.Alone, ""},
 		"base not driven through it, and it kept running":      {twin(servicehealth.Reading{Watched: time.Hour}), servicehealth.RuleLogged, servicehealth.Alone, uncompared},
 		"log of the base not read":                             {twin(servicehealth.Reading{Watched: time.Hour, Unread: []servicehealth.Unread{{Service: "api"}}}), servicehealth.RuleLogged, 0, uncompared},
@@ -254,9 +256,11 @@ func TestWhatIsSaidAboutACrashOnTheBaseBranchIsTrueWhereverItIsRead(t *testing.T
 			}, report.Configure(nil))
 			run = run.Redacted(redact.New().String)
 			h := run.History(report.HistoryOptions{Policy: report.Configure(nil)})
-			run.Compare(h, &report.Comparison{Base: &report.ComparisonBase{Branch: "main"}, Relations: map[string]string{
-				report.HistoryKey("finding", c.rule, "api"): "known",
-			}})
+			relations := map[string]string{}
+			for _, check := range h.Checks {
+				relations[check.Key] = "known"
+			}
+			run.Compare(h, &report.Comparison{Base: &report.ComparisonBase{Branch: "main"}, Relations: relations})
 
 			outputs := runOutputs(t, run)
 			outputs["comment of the run"] = run.Comment()
@@ -266,7 +270,7 @@ func TestWhatIsSaidAboutACrashOnTheBaseBranchIsTrueWhereverItIsRead(t *testing.T
 			writeReport(ci, run, "", "")
 			outputs["job log"] = log.String()
 			for _, name := range []string{"comment", "comment of the run", "job summary", "job log", "terminal, text"} {
-				for _, sentence := range []string{already, uncompared} {
+				for _, sentence := range []string{already, uncompared, stopped} {
 					require.Equal(t, sentence == c.says, strings.Contains(outputs[name], sentence), "%s: %s", name, sentence)
 				}
 				require.Equal(t, name == "terminal, text", strings.Contains(outputs[name], "privateline"), name)
@@ -293,11 +297,14 @@ func TestANewCrashIsNotSaidToBeOnTheBaseBranchBecauseAnotherOneIs(t *testing.T) 
 				run.Findings = base.serviceFindings(&Env{Redactor: redact.New()}, &run,
 					servicehealth.Reading{Watched: time.Minute, Events: events}, report.Configure(nil))
 				run = run.Redacted(redact.New().String)
+				run.Branch = "feature"
 				h := run.History(report.HistoryOptions{Policy: report.Configure(nil)})
-				run.Compare(h, &report.Comparison{
-					Base:      &report.ComparisonBase{Branch: "main"},
-					Relations: map[string]string{report.HistoryKey("finding", rule, "worker"): "known"},
-				})
+				relations := map[string]string{}
+				for _, c := range h.Checks {
+					// The last pull request merged can have had a new crash as well.
+					relations[c.Key] = "known"
+				}
+				run.Compare(h, &report.Comparison{Base: &report.ComparisonBase{Branch: "main"}, Relations: relations})
 				return run, h
 			}
 
@@ -306,18 +313,25 @@ func TestANewCrashIsNotSaidToBeOnTheBaseBranchBecauseAnotherOneIs(t *testing.T) 
 			require.Equal(t, report.LevelFail, run.Findings[0].Level)
 			require.Contains(t, run.Comment(), "The base branch did not do this.")
 			require.NotContains(t, run.Comment(), already)
-			require.Empty(t, h.Checks, "the console would say that the base branch has it")
+			require.Len(t, h.Checks, 1, "without a row the console says that this run found no problem")
+			require.Equal(t, "fail", h.Checks[0].Result)
+			require.Equal(t, report.HistoryKey("finding", rule, "worker", "new here", "feature"), h.Checks[0].Key)
 
 			run, h = compared(crash(rule, "old"))
 			require.Len(t, run.Findings, 1)
 			require.Contains(t, run.Comment(), already)
 			require.Len(t, h.Checks, 1)
+			require.Equal(t, report.HistoryKey("finding", rule, "worker"), h.Checks[0].Key)
 
 			run, h = compared(crash(rule, "new"), crash(rule, "old"))
 			require.Len(t, run.Findings, 2)
 			require.Equal(t, 1, strings.Count(run.Comment(), already), "only the old one is there")
-			require.Len(t, h.Checks, 1)
-			require.Equal(t, "warn", h.Checks[0].Result, "the new crash must not make the old one worse")
+			require.Len(t, h.Checks, 2)
+			results := map[string]string{}
+			for _, c := range h.Checks {
+				results[c.Key] = c.Result
+			}
+			require.Equal(t, "warn", results[report.HistoryKey("finding", rule, "worker")], "the new crash must not make the old one worse")
 		})
 	}
 }

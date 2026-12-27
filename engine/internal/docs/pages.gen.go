@@ -675,8 +675,9 @@ base branch crashes in the same way, the report says it was already there and
 the finding is a warning. The same way means the same service, the same exit
 code and the same message. A service that already crashed and now crashes for
 another reason fails the check. The history of your checks on the control plane
-leaves out such a new crash. It keeps the service and not the message, so it
-could not tell the new crash from the old one.
+gives such a new crash a row of its own, apart from the old one. It keeps the
+service and not the message, so it says "cannot tell" about where else the new
+crash was seen.
 
 The base branch is not always measured. A change that touches no code has no
 second environment, for example. A crash then fails the check, and the report
