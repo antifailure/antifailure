@@ -495,6 +495,9 @@ func (o *Orchestrator) refreshDatastore(
 			// one, and a reader cannot tell which assignment wins by looking.
 			var maskErr error
 			masked, maskErr = o.maskStore(ctx, h.decl, candidate, source, key, rules, hash)
+			for _, r := range masked.ReplacedKeys {
+				o.progress("the datastore " + h.decl.Name + ": " + r.String())
+			}
 			return maskErr
 		},
 		Verify: func(ctx context.Context, candidate secrets.Value) (string, error) {
@@ -518,6 +521,7 @@ func (o *Orchestrator) refreshDatastore(
 				return "", aferrors.Coded(aferrors.AFMSK011,
 					"table", table, "column", column, "detail", detail)
 			}
+			report.ReplacedKeys = masked.ReplacedKeys
 			return signDatastoreReport(report, hash, want)
 		},
 	})
@@ -539,6 +543,7 @@ type maskedStore struct {
 	Rows            int64
 	Tables          int
 	CopiedUnchanged []string
+	ReplacedKeys    []verify.ReplacedKeys
 }
 
 // maskStore masks a golden candidate with the engine's own executor.
@@ -556,7 +561,7 @@ func (o *Orchestrator) maskStore(
 		res, err := clickhouse.Mask(ctx, candidate, clickhouse.MaskOptions{
 			Key: key, Rules: rules, RulesHash: hash, Progress: progress,
 		})
-		return maskedStore{Rows: res.Rows, Tables: res.Tables, CopiedUnchanged: res.CopiedUnchanged}, err
+		return maskedStore{Rows: res.Rows, Tables: res.Tables, CopiedUnchanged: res.CopiedUnchanged, ReplacedKeys: res.ReplacedKeys}, err
 	case "mysql":
 		// The schema masking derives every key from is the source database's
 		// name, so the same address masks the same way on every refresh. A
@@ -569,7 +574,7 @@ func (o *Orchestrator) maskStore(
 		res, err := mysql.Mask(ctx, candidate, mysql.MaskOptions{
 			Key: key, Rules: rules, RulesHash: hash, Schema: schemaName, Progress: progress,
 		})
-		return maskedStore{Rows: res.Rows, Tables: res.Tables, CopiedUnchanged: res.CopiedUnchanged}, err
+		return maskedStore{Rows: res.Rows, Tables: res.Tables, CopiedUnchanged: res.CopiedUnchanged, ReplacedKeys: res.ReplacedKeys}, err
 	default:
 		return maskedStore{}, fmt.Errorf(
 			"the datastore %s declares the engine %s and this build has no masking executor for it",

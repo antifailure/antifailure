@@ -70,6 +70,9 @@ func fixedAttestation(t *testing.T) verify.Attestation {
 		Unruled:     []string{"public.users.plan"},
 		Definitions: []string{"the function public.notify holds what looks like real data (email)"},
 		NotLooked:   []string{"the server's log"},
+		ReplacedKeys: []verify.ReplacedKeys{{
+			Column: "public.users.settings", Keys: 1000, More: true, Keep: "keep_keys: true",
+		}},
 	}
 	a, err := verify.Sign(report, "gv_20260913120000000000_c47a6bd6", "c47a6bd655fef26e",
 		"gp1-0123456789abcdef0123", key)
@@ -109,6 +112,8 @@ func TestTheFixtureSetsEveryFieldOfTheSignedShape(t *testing.T) {
 	requireEveryField(t, "Finding", reflect.ValueOf(a.Report.Findings[0]))
 	require.NotEmpty(t, a.Report.Unread)
 	requireEveryField(t, "UnreadColumn", reflect.ValueOf(a.Report.Unread[0]))
+	require.NotEmpty(t, a.Report.ReplacedKeys)
+	requireEveryField(t, "ReplacedKeys", reflect.ValueOf(a.Report.ReplacedKeys[0]))
 }
 
 func requireEveryField(t *testing.T, name string, v reflect.Value) {

@@ -64,6 +64,7 @@ rules:
 | `link` | Columns with the same link mask the same value to the same result. |
 | `why` | One sentence for the next reader. `af mask plan` prints it. |
 | `satisfies_checks` | `true` says you checked that the result passes the column's `CHECK` constraints. |
+| `keep_keys` | `true` says that the keys inside the JSON of this column are names of fields, not of people. They stay, and the values are still masked. Only for `phone`, `string_fpe` and `postcode`. |
 
 The most specific rule wins, and the order in the file does not matter. Your rules
 always win over the built in ones.

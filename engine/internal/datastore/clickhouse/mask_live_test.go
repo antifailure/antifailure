@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 
 	"github.com/antifailure/antifailure/engine/internal/datastore/clickhouse"
 	"github.com/antifailure/antifailure/engine/internal/masking"
@@ -361,6 +362,50 @@ func TestMaskLive_RefusesToEmptyAColumnThatCannotHoldNothing(t *testing.T) {
 	require.Contains(t, err.Error(), "AF-MSK-010")
 	require.Equal(t, []string{"1"}, s.column(
 		"SELECT toString(count()) FROM events WHERE distinct_id = 'ada@lovelace-analytics.co.uk'"))
+}
+
+// The copy says which column with JSON the app may not be able to read.
+func TestMaskLive_SaysWhereKeysInsideJSONWereReplaced(t *testing.T) {
+	s := newScratch(t, requireServer(t), "jsonkeys")
+	s.exec("CREATE TABLE people (id UInt32, phone String, code String) ENGINE = MergeTree ORDER BY id")
+	s.exec(`INSERT INTO people VALUES (1, '{"tilda":"0770","home":null}', '{"tilda":"0770"}')`)
+	rules, err := masking.NewRuleSet([]masking.Rule{
+		{Column: "phone", Transform: "phone", Why: "a number"},
+		{Column: "code", Transform: "string_fpe", Why: "a code", KeepKeys: true},
+	})
+	require.NoError(t, err)
+	res, err := clickhouse.Mask(context.Background(), s.url, clickhouse.MaskOptions{Key: testKey(t), Rules: rules, RulesHash: "live"})
+	require.NoError(t, err)
+	require.Len(t, res.ReplacedKeys, 1)
+	require.Contains(t, res.ReplacedKeys[0].Column, "people.phone")
+	require.Equal(t, 1, res.ReplacedKeys[0].Keys)
+	require.NotContains(t, s.column("SELECT phone FROM people")[0], "tilda")
+	code := s.column("SELECT code FROM people")[0]
+	require.Contains(t, code, `"tilda"`)
+	require.NotContains(t, code, "0770")
+}
+
+// The line in the message works at the next refresh, which is a database of another name.
+func TestMaskLive_TheLineForKeysInsideJSONKeepsThem(t *testing.T) {
+	server := requireServer(t)
+	mask := func(name string, rules []masking.Rule) (clickhouse.MaskResult, string) {
+		s := newScratch(t, server, name)
+		s.exec("CREATE TABLE people (id UInt32, phone String) ENGINE = MergeTree ORDER BY id")
+		s.exec(`INSERT INTO people VALUES (1, '{"tilda":"0770"}')`)
+		set, err := masking.NewRuleSet(rules)
+		require.NoError(t, err)
+		res, err := clickhouse.Mask(context.Background(), s.url, clickhouse.MaskOptions{Key: testKey(t), Rules: set, RulesHash: "live"})
+		require.NoError(t, err)
+		return res, s.column("SELECT phone FROM people")[0]
+	}
+	res, _ := mask("keysone", nil)
+	require.Len(t, res.ReplacedKeys, 1)
+	var added []masking.Rule
+	require.NoError(t, yaml.Unmarshal([]byte(res.ReplacedKeys[0].Keep), &added))
+	res, got := mask("keystwo", added)
+	require.Empty(t, res.ReplacedKeys)
+	require.Contains(t, got, `"tilda"`)
+	require.NotContains(t, got, "0770")
 }
 
 // TestEngineNameIsTheSameInAllThreePlaces is the check that keeps a dialect

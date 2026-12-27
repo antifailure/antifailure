@@ -90,6 +90,8 @@ type VerifyJSON struct {
 	// NotLooked the places the scan did not look at.
 	Definitions []string `json:"definitions,omitempty"`
 	NotLooked   []string `json:"not_looked_at,omitempty"`
+	// ReplacedKeys names the columns with JSON that the app may not be able to read.
+	ReplacedKeys []verify.ReplacedKeys `json:"replaced_keys,omitempty"`
 }
 
 // UnreadJSON is one column the scanner could not read.
@@ -109,6 +111,7 @@ func verifyJSON(report verify.Report) VerifyJSON {
 		RowsSampled: report.RowsSampled, SampleSize: report.SampleSize,
 		Skipped: report.Skipped, Unruled: report.Unruled, UnruledCount: len(report.Unruled),
 		Definitions: report.Definitions, NotLooked: report.NotLooked,
+		ReplacedKeys: report.ReplacedKeys,
 	}
 	for _, f := range report.Findings {
 		doc.Findings = append(doc.Findings, FindingJSON{
@@ -172,6 +175,9 @@ func printVerifyCoverage(env *Env, report verify.Report) {
 		env.Out.Printf("  %s %s (%s)\n", env.Out.S(StyleWarn, SymbolWarn), u, ruled)
 	}
 	env.Out.Printf("  %d columns copied unchanged with no rule.\n", len(report.Unruled))
+	for _, r := range report.ReplacedKeys {
+		env.Out.Printf("  %s %s\n      %s\n", env.Out.S(StyleWarn, SymbolWarn), env.Out.Wrap(r.Explain(), 4), r.Keep)
+	}
 	printDefinitions(env, report.Definitions)
 	for _, place := range report.NotLooked {
 		// What no scan ever looks at is in the documentation and in the signed

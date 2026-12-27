@@ -39,11 +39,19 @@
     ],
     "not_looked_at": [
       "the server's log"
+    ],
+    "replaced_keys": [
+      {
+        "column": "public.users.settings",
+        "keys": 1000,
+        "more": true,
+        "keep": "keep_keys: true"
+      }
     ]
   },
   "golden": "gv_20260913120000000000_c47a6bd6",
   "rules_hash": "c47a6bd655fef26e",
   "provenance": "gp1-0123456789abcdef0123",
   "public_key": "GX9rI+FshTLGq8g4+s1ep4m+DHaykgM0A5v6iz02jWE=",
-  "signature": "gZTVx3t4ctmKJ8bh+ph6/A4QtP/6TXR8ilYIJ62t8oM/9K7hyFr91q78ATfQH0acVANpbobde5sIfXRMRRC8BA=="
+  "signature": "LdIw6OaIf1nPFpdcWb6KGM+BVUH5NKg9IsK/wfUo9+6NH0yb68sci2X8sMjUJJJ3/1aBEKe6lRJRtt43qfm9AA=="
 }

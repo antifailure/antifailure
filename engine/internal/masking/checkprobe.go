@@ -560,6 +560,8 @@ func sampleOutputsWithInputs(transform string, a Assignment, inputs []*string, p
 		Table:  a.Table.Name,
 		Name:   a.Column.Name,
 		Link:   transform,
+
+		keepKeys: a.KeepKeys, json: holdsJSON(a.Column),
 	}
 
 	var outputs []*string

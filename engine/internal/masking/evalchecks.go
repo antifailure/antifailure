@@ -113,6 +113,8 @@ func evaluateTransform(ctx context.Context, p CheckProber, a Assignment, t Table
 			Table:  a.Table.Name,
 			Name:   a.Column.Name,
 			Link:   transform,
+
+			keepKeys: a.KeepKeys, json: holdsJSON(a.Column),
 		}
 		return tf.Apply(key, col, in)
 	}
