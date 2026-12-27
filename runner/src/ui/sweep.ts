@@ -4,12 +4,14 @@
 // at all: each control is pressed twice in a hurry and each search box is typed
 // into faster than the server answers, whatever the dice say.
 
-import type { Locator, Page as PWPage, Request } from 'playwright';
+import type { Locator, Page as PWPage, Request, Route } from 'playwright';
 import { destructive } from '../explore.ts';
 import { answered, asking, click, controls, find, patiently, type Control } from './control.ts';
-import { fillForm, settle } from './conditions.ts';
+import { fillForm, readState, settle } from './conditions.ts';
 import type { OpenedPage, Reading, UIObservation } from './types.ts';
+import { ofTheBrowser } from './limit.ts';
 import { holding, type Watch } from './watch.ts';
+import { saysLoading } from './words.ts';
 
 export type Watched = OpenedPage & { readonly watch: Watch };
 
@@ -65,14 +67,14 @@ async function clockOf(pw: PWPage): Promise<{ note: (r: Request, p: Posted | und
   const times = new Map<string, { sent: number; told?: number }[]>(); const open = new Map<string, { sent: number; told?: number }>();
   const note = (r: Request, p: Posted | undefined) => { const k = name(r.method(), r.url()); const n = heard.get(k) ?? 0; heard.set(k, n + 1); if (p) place.set(p, [k, n]); };
   try {
-    const cdp = await pw.context().newCDPSession(pw);
+    const cdp = await ofTheBrowser('opening a line to a page', pw.context().newCDPSession(pw));
     const told = (e: { requestId: string; timestamp: number }) => { const t = open.get(e.requestId); if (t) t.told ??= e.timestamp * 1_000; };
     cdp.on('Network.requestWillBeSent', (e) => {
       told(e); const t = { sent: e.timestamp * 1_000 }; open.set(e.requestId, t);
       const k = name(e.request.method, e.request.url); times.set(k, [...(times.get(k) ?? []), t]);
     });
     cdp.on('Network.responseReceived', told); cdp.on('Network.loadingFailed', told);
-    await cdp.send('Network.enable');
+    await ofTheBrowser('listening to the network', cdp.send('Network.enable'));
   } catch { /* Without the browser's clock ours has to do. */ }
   const seen = (p: Posted) => { const [k, n] = place.get(p) ?? ['', 0]; const all = times.get(k); return all && all.length === heard.get(k) ? all[n] : undefined; };
   return { note, times: async (all) => {
@@ -208,18 +210,45 @@ async function answers(pw: PWPage, it: Locator): Promise<boolean> {
     return props?.onClick !== undefined;
   });
   if (react) return true;
-  const cdp = await pw.context().newCDPSession(pw);
+  const cdp = await ofTheBrowser('opening a line to a page', pw.context().newCDPSession(pw));
   try {
-    const { result } = await cdp.send('Runtime.evaluate', { expression: 'window.__afControl' });
+    const { result } = await ofTheBrowser('finding a control', cdp.send('Runtime.evaluate', { expression: 'window.__afControl' }));
     if (!result.objectId) return false;
-    const { listeners } = await cdp.send('DOMDebugger.getEventListeners', { objectId: result.objectId });
+    const { listeners } = await ofTheBrowser('reading what a control listens to', cdp.send('DOMDebugger.getEventListeners', { objectId: result.objectId }));
     return listeners.some((l) => /^(?:click|mousedown|mouseup|pointerdown|pointerup)$/.test(l.type));
-  } finally { await cdp.detach().catch(() => undefined); }
+  } finally { void cdp.detach().catch(() => undefined); }
 }
 
 /** ANSWER is how long a page is given for its answers before a control on it is called
  *  dead. A question refused for coming too fast is held for up to 25 seconds. */
 const ANSWER = 30_000;
+
+/** LATE is how long two presses are waited for on a slow machine, before it is said that
+ *  they could not be compared. */
+const LATE = 10_000;
+const TOO_LATE = 'the first had been answered before the second came';
+const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** upTo waits for something, and no longer than a time. */
+const upTo = (ms: number, it: Promise<void>) => new Promise<void>((r) => { const t = setTimeout(r, ms); void it.then(() => { clearTimeout(t); r(); }); });
+
+/** hold puts something between a page and what it asks for. */
+const hold = (pw: PWPage, act: (route: Route) => Promise<void>) => ofTheBrowser('holding requests', pw.route('**/*', act));
+
+/** works is whether a page says that it is still at work. */
+async function works(pw: PWPage): Promise<boolean> { const s = await readState(pw); return s.busy || saysLoading(s.text); }
+/** cameBy waits for what a press sends. Most presses send nothing, so it is over soon,
+ *  unless something is known to come: this control has sent before, or the page began to
+ *  say that it is at work. When that does not come, nobody can say what the press did. */
+async function cameBy(pw: PWPage, came: () => boolean, soon: number, expected: boolean, idle: boolean): Promise<boolean> {
+  const from = Date.now();
+  while (!came()) {
+    const over = Date.now() - from;
+    if (over >= soon && !expected && !(idle && await works(pw))) return came();
+    if (over >= LATE) throw new Error(`what a press sends did not come within ${LATE / 1_000} seconds`);
+    await pause(50);
+  }
+  return true;
+}
 
 export interface SweepRun { readonly open: () => Promise<Watched>; readonly url: string; readonly seed: string; readonly maxControls?: number; readonly enter?: (pw: PWPage) => Promise<void> }
 
@@ -243,6 +272,8 @@ export async function sweep(o: SweepRun): Promise<Reading> {
   if (safe.length > cap) missing.push(`Only the first ${cap} of ${safe.length} controls on ${o.url} were pressed.`);
 
   const endless = new Set<string>();
+  // What one press of a control sent, by its name: something new, or a question.
+  const sends = new Set<string>(); const questions = new Set<string>();
   await inBatches(chosen, 4, async (c) => {
     const at = (pw: PWPage) => find(pw, { name: c.name, role: c.as });
     // Once and once more, for a control that does nothing. The form is left
@@ -251,18 +282,29 @@ export async function sweep(o: SweepRun): Promise<Reading> {
       try {
         let wired = false;
         const press = (patient: boolean) => visit(async ({ pw }) => {
+          // The answer to what was asked before the press.
+          const since = new Set<Request>(); let told = false; const old = (r: Request) => { if (!since.has(r) && /^(?:fetch|xhr)$/.test(r.resourceType())) told = true; };
           if (patient) { await answered(pw, ANSWER, endless); await settle(pw); }
           // Found before the watching begins, because finding it leaves a mark.
           const it = await at(pw);
           const early = asking(pw, endless).length > 0;
-          for (let i = 0; i < 2; i++) if (await effectOf(pw, () => click(it, 3_000, { noWaitAfter: true }))) return 'alive';
+          pw.on('request', (r) => { since.add(r); }); pw.on('response', (r) => { old(r.request()); }); pw.on('requestfailed', old);
+          pw.on('request', (r) => { if (!/^(?:fetch|xhr)$/.test(r.resourceType())) return; if (posted(r)) sends.add(c.name); else if (r.method() === 'GET') questions.add(c.name); });
+          for (let i = 0; i < 2; i++) if (await effectOf(pw, () => click(it, 3_000, { noWaitAfter: true }))) {
+            // What changed may be that answer, drawn just after the press, and says nothing
+            // of the control. We may hear of the answer later than of the change.
+            if (early && !patient) return 'early';
+            if (told) throw new Error('an answer the page had asked for before came while it was pressed, so nobody can say what the press did');
+            return 'alive';
+          }
           wired = await answers(pw, it).catch(() => false);
           return early ? 'early' : 'dead';
         });
         // A link may have asked for its page before anybody pressed it. Until the
         // answer is there, a press asks nothing more and changes nothing. So it is
-        // pressed again on a page that has its answers, and that press decides. A
-        // new page, because on this one the first press may still open the other.
+        // pressed again on a page that has its answers, and that press decides, also when
+        // something changed: it may have been the answer. A new page, because on this one
+        // the first press may still open the other.
         let came = await press(false);
         if (came === 'early') came = await press(true);
         if (came !== 'alive') {
@@ -282,61 +324,77 @@ export async function sweep(o: SweepRun): Promise<Reading> {
       for (const how of c.form ? ['press', 'enter'] as const : ['press'] as const) if (await visit(async ({ pw }) => {
         if (c.form) await fillForm(pw, o.seed);
         const posts = await trackPosts(pw);
-        // The answer is held back for the length of an ordinary slow one. On a
-        // local machine it comes back between the two presses and hides this.
-        await pw.route('**/*', async (route) => {
-          if (posted(route.request())) await new Promise((r) => setTimeout(r, 700));
+        // The answer is held back until both presses are made, and then for the length of
+        // an ordinary slow one. It would come back between the two on a local machine, and
+        // on one that is slow to press, and hide this.
+        let twice = false; let late = false; let both: () => void = () => undefined; const made = new Promise<void>((ok) => { both = ok; });
+        await hold(pw, async (route) => {
+          if (posted(route.request())) { await upTo(LATE, made); late ||= !twice; await pause(700); }
           await route.fallback().catch(() => undefined);
         });
         const it = await at(pw);
         await patiently(it, (timeout) => it.scrollIntoViewIfNeeded({ timeout }), 3_000);
         const box = await it.boundingBox();
-        if (!box) return false;
+        if (!box) throw new Error('it was not to be seen');
         const field = how === 'enter' ? it.locator('xpath=ancestor::form[1]').locator('input:not([type=checkbox]):not([type=radio]):not([type=hidden])').filter({ visible: true }).last() : undefined;
         if (field && await field.count() === 0) return false;
         if (field) await patiently(field, (timeout) => field.focus({ timeout }), 2_000, { by: 'keyboard' });
+        const idle = !await works(pw); const begun = Date.now();
         for (let i = 0; i < 2; i++) { if (field) await field.press('Enter', { timeout: 2_000 }); else await pw.mouse.click(box.x + box.width / 2, box.y + box.height / 2); if (i === 0) await pw.waitForTimeout(60); }
+        twice = true; both(); const pressed = Date.now();
         await pw.waitForTimeout(1_200);
+        // The second press takes as long to send something as the first one did.
+        if (await cameBy(pw, () => posts.sent.length > 0, 0, sends.has(c.name), idle)) await pause(Math.min(LATE, pressed + 2 * (posts.sent[0]!.began - begun) - Date.now()));
         const hit = await sentTwice(posts, c.as);
+        if (!hit && late) throw new Error(TOO_LATE);
         if (hit) observations.push(doubleSubmit(o.url, c.name, hit, how));
         return !!hit;
       })) break;
-    } catch (e) { missing.push(`Could not press "${c.name}" twice on ${o.url}: ${why(e)}`); }
+    } catch (e) { missing.push(`Could not compare two quick presses of "${c.name}" on ${o.url}: ${why(e)}`); }
   });
 
   // Two choices made one after the other, with the first answered last. What is
   // on the screen has to be about the second.
   try {
     const asks = new Map<string, Listed[]>();
-    for (const c of chosen.filter((c) => c.role === 'button' && !c.form).slice(0, 8)) {
-      const path = await visit(async ({ pw }) => { let got: string | undefined; pw.on('request', (r) => { if (r.method() === 'GET' && /^(?:fetch|xhr)$/.test(r.resourceType())) got ??= new URL(r.url()).pathname.replace(/[^/]*\d[^/]*/g, '#'); }); await click(await find(pw, { name: c.name, role: c.as }), 3_000); await pw.waitForTimeout(250); return got; }).catch((e: unknown) => {
-        // Said once for each control, or the page would count as one that was looked at.
-        const not = `Could not press "${c.name}" `; if (!missing.some((m) => m.startsWith(not))) missing.push(`${not}before another choice on ${o.url}: ${why(e)}`);
-        return undefined;
-      });
-      if (path) asks.set(path, [...(asks.get(path) ?? []), c]);
-    }
+    const some = chosen.filter((c) => c.role === 'button' && !c.form).slice(0, 8);
+    const paths = await inBatches(some, 4, (c) => visit(async ({ pw }) => {
+      let got: string | undefined; let any = false;
+      pw.on('request', (r) => { if (!/^(?:fetch|xhr)$/.test(r.resourceType())) return; any = true; if (r.method() === 'GET') got ??= new URL(r.url()).pathname.replace(/[^/]*\d[^/]*/g, '#'); });
+      const it = await find(pw, { name: c.name, role: c.as }); const idle = !await works(pw);
+      await click(it, 3_000); await pw.waitForTimeout(250);
+      await cameBy(pw, () => any, 1_250, questions.has(c.name), idle);
+      return got;
+    }).catch((e: unknown) => {
+      // Said once for each control, or the page would count as one that was looked at.
+      const not = `Could not press "${c.name}" `; if (!missing.some((m) => m.startsWith(not))) missing.push(`${not}before another choice on ${o.url}: ${why(e)}`);
+      return undefined;
+    }));
+    some.forEach((c, i) => { const path = paths[i]; if (path) asks.set(path, [...(asks.get(path) ?? []), c]); });
     for (const [path, all] of asks) {
       if (all.length < 2) continue;
       const [a, b] = [all[0]!, all[1]!];
       const ask = (hurried: boolean) => visit(async ({ pw }) => {
-        let n = 0; let second: () => void = () => undefined; const answered = new Promise<void>((ok) => { second = ok; });
-        await pw.route('**/*', async (route) => {
+        let n = 0; let twice = false; let late = false; let second: () => void = () => undefined; const answered = new Promise<void>((ok) => { second = ok; });
+        await hold(pw, async (route) => {
           if (!hurried || !/^(?:fetch|xhr)$/.test(route.request().resourceType()) || route.request().method() !== 'GET') { await route.fallback(); return; }
           const mine = n++;
-          if (mine === 0) await Promise.race([answered, new Promise((r) => setTimeout(r, 6_000))]).then(() => new Promise((r) => setTimeout(r, 600)));
+          if (mine === 0) { await upTo(6_000, answered); late ||= !twice; await pause(600); }
           await route.fallback().catch(() => undefined);
         });
         await click(await find(pw, { name: a.name, role: a.as }), 3_000);
         if (hurried) await pw.waitForTimeout(120); else await settle(pw, 6_000);
         const got = pw.waitForResponse((r) => /^(?:fetch|xhr)$/.test(r.request().resourceType()), { timeout: 5_000 }).catch(() => undefined);
         await click(await find(pw, { name: b.name, role: b.as }), 3_000);
-        await got; second();
+        const answer = await got; twice = answer !== undefined || n < 2; second();
         await pw.waitForTimeout(900); await settle(pw, 6_000);
-        return pw.evaluate(() => document.body.innerText);
+        // The second may also have asked only after the first was let go.
+        return { text: await pw.evaluate(() => document.body.innerText), late: late || (hurried && !answer && n > 1) };
       });
-      const [quick, calm, again] = await Promise.all([ask(true), ask(false), ask(false)]);
-      if (calm === again && quick !== calm) observations.push({
+      const [{ text: quick, late }, { text: calm }, { text: again }] = await Promise.all([ask(true), ask(false), ask(false)]);
+      if (calm !== again) missing.push(`The page shows something different each time "${a.name}" and then "${b.name}" are pressed on ${o.url}, so late answers could not be told apart.`);
+      else if (quick === calm && late) missing.push(`Could not compare "${a.name}" and then "${b.name}" pressed quickly on ${o.url}: ${TOO_LATE}.`);
+      else if (quick !== calm) observations.push({
         kind: 'stale_response', severity: 'defect', url: o.url, control: b.name, confidence: 'high',
         detail: `Pressing "${a.name}" and then "${b.name}" before the first has been answered leaves the page showing something other than "${b.name}" does by itself, because the late answer is drawn over the later choice.`,
         fix: 'Cancel the earlier request, or ignore an answer that is not to the latest choice.', measured: { request: path, first: a.name },
@@ -357,7 +415,7 @@ export async function sweep(o: SweepRun): Promise<Reading> {
       const ask = (type: boolean) => visit(async ({ pw }) => {
         const box = pw.locator(SEARCH).nth(index);
         let n = 0; let open = 0;
-        await pw.route('**/*', async (route) => {
+        await hold(pw, async (route) => {
           if (!/^(?:fetch|xhr)$/.test(route.request().resourceType())) { await route.fallback(); return; }
           open++;
           // The first question is held the longest, which is the order answers
