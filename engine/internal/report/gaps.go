@@ -110,6 +110,7 @@ var expectedNotes = []struct {
 	starts *regexp.Regexp
 	why    string
 }{
+	{regexp.MustCompile(`^Cloud setup files that could not be read: `), "no check reads these formats, and the note names the files"},
 	{regexp.MustCompile(`^no baseline, so query counts are not compared`), "nobody has saved a baseline to compare with"},
 	{regexp.MustCompile(`^\d+ statements? this run shows could not be compared: `), "the saved baseline is too old or too short to hold them"},
 	{regexp.MustCompile(`^\d+ statements? reported as new may have run before`), "the comparison ran, and this says how sure it is"},

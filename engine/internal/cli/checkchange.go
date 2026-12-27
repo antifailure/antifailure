@@ -457,6 +457,10 @@ func runPhases(
 			out.files = append(out.files, vulnerablePackageFindings(ctx, e, gate, run)...)
 			return nil
 		})
+		_ = rec.Run("cloud-setup", func() error {
+			out.files = append(out.files, cloudSetupFindings(ctx, e, gate, run, head)...)
+			return nil
+		})
 	}
 
 	// The static code reviewer runs here, before the environment is brought up,

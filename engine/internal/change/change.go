@@ -887,8 +887,9 @@ func blindSpots(p *Profile, files []File, m *schema.Manifest) []string {
 		out = append(out, plural(n, "infrastructure file", "infrastructure files")+
 			" changed. Nothing in a run applies infrastructure as code: the app copy is built from "+
 			"antifailure.yaml, so the checks above exercise the application in an app copy that stands in "+
-			"for what this change describes, and not the change itself. What the added lines say about the "+
-			"database, the capacity and the network is read, and every conclusion drawn from one is above.")
+			"for what this change describes, and not the change itself. Terraform, Kubernetes "+
+			"and kustomize files are read before and after the change and compared, and every conclusion drawn from "+
+			"that is above. Files in other formats are not compared. Nobody asked the cloud what it runs now.")
 	}
 
 	// The surfaces that exercise nothing, counted from the one table that

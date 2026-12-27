@@ -170,6 +170,7 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"the drafted manifest assumed db: postgres", "../cli/draft.go", "the drafted manifest assumed "},
 		{"drafted checks, no environment will be brought up: the", "../cli/draft.go", "drafted checks, no environment will be brought up"},
 		{"Known vulnerabilities: 1 accepted in antifailure-advisories.yaml.", "../advisories/advisories.go", "Known vulnerabilities: "},
+		{"Cloud setup files that could not be read: main.bicep. Helm", "../cloudchange/cloudchange.go", "Cloud setup files that could not be read: "},
 		{"Antifailure has no supply chain rules for these files yet: go.mod changed", "../supply/files.go", "Antifailure has no supply chain rules for these files yet: "},
 		{"Keys marked as made up for a test: 2, at a.ts:1", "../credentials/credentials.go", "Keys marked as made up for a test: "},
 		{"Git LFS pointers read: 3. The files", "../credentials/credentials.go", "Git LFS pointers read: "},

@@ -46,6 +46,9 @@ One check runs whatever changed: every run reads the files in the repository for
 [leaked keys](/docs/concepts/leaked-keys). It needs no environment, so it also
 reports on a run whose environment did not start.
 
+A change to Terraform, Kubernetes or kustomize files is read as well, for what it
+would do to [the real setup](/docs/concepts/cloud-setup).
+
 A docs only or test only change routes none of the other security families,
 exactly as it routes no workflow today, which is what keeps the check fast. A change to a route runs
 the families that read a route; a change to a guard, a policy or a migration

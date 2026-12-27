@@ -154,6 +154,10 @@ func walk(ctx context.Context, root string, cfg *config, out *Reading) error {
 		dirs = append(dirs, dir)
 	}
 	sort.Strings(dirs)
+	if cfg.detail != nil {
+		readDetail(cfg, byDir, dirs, out)
+		return nil
+	}
 	var kustomizations []*candidate
 	for _, dir := range dirs {
 		files := byDir[dir]

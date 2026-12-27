@@ -82,7 +82,8 @@ func unusableManifest(
 	return stoppedExit(e, cause, run.Findings)
 }
 
-// fileFindings runs both file checks when there is no phase recorder.
+// fileFindings runs both file checks when there is no phase recorder. A change that
+// comes here is only prose, so it has no cloud setup file to compare.
 func fileFindings(ctx context.Context, e *Env, gate report.Policy, run *report.Run) []report.Finding {
 	keys := leakedKeyFindings(ctx, e, gate, run)
 	return append(keys, vulnerablePackageFindings(ctx, e, gate, run)...)
@@ -112,7 +113,10 @@ func filesWithoutPolicy(ctx context.Context, e *Env, run *report.Run) []report.F
 		}
 		keys = append(keys, f)
 	}
-	return keys
+	if run.Commit == "" {
+		return keys
+	}
+	return append(keys, cloudSetupFindings(ctx, e, report.Configure(nil), run, "HEAD")...)
 }
 
 // touchedFiles asks git which files the change touches. The names are compared

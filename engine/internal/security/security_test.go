@@ -129,6 +129,7 @@ func TestExitFor_ProvenIsVerificationRefusedIsPolicyDenial(t *testing.T) {
 	for _, key := range []report.PolicyKey{
 		"security.headers.permissive_cors",
 		"security.supply_chain.known_vuln",
+		"security.cloud_setup.data_loss",
 		"security.side_effect.external_call",
 		"security.db_security.broad_grant",
 	} {

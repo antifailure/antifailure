@@ -152,7 +152,7 @@ func newReadSecurityFindingsTool(p *Project, store *Store) *Tool {
 					Type: "string", MaxLength: 40,
 					Enum: []string{
 						"authz", "injection", "ssrf", "side_effect", "canary_leak",
-						"db_security", "headers", "supply_chain", "secret_exposure",
+						"db_security", "headers", "supply_chain", "secret_exposure", "cloud_setup",
 					},
 					Description: "Optional. Only findings from this family. The family is the middle part " +
 						"of a rule: security.authz.idor is in the authz family.",
