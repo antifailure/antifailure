@@ -201,8 +201,9 @@ func (r Run) History(opts HistoryOptions) History {
 	for i := range r.Findings {
 		f := &r.Findings[i]
 		// A finding that says nobody looked is a gap and not a problem, and one
-		// from a page has come in above.
-		if couldNotLook(*f) || slices.Contains(counted, f.Rule) || strings.HasPrefix(f.Rule, "ui.") {
+		// from a page has come in above. One that this run compared itself, and found
+		// to be new, would get the answer about another one with the same key.
+		if couldNotLook(*f) || f.NewHere || slices.Contains(counted, f.Rule) || strings.HasPrefix(f.Rule, "ui.") {
 			continue
 		}
 		result := historyResult(f.Level)

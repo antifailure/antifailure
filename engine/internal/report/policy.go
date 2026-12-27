@@ -334,10 +334,15 @@ type Finding struct {
 	// and not something that was looked at and is wrong. The report then never
 	// says ready to merge, at any level.
 	NotChecked bool `json:"not_checked,omitempty"`
-	Rule       string
-	Level      Level
-	Title      string
-	Detail     string
+	// NewHere says that this run measured the base branch too, and that the base did
+	// not do this. The history of the checks knows a finding by its rule and place
+	// only, so it takes another crash of the same service for this one. Such a
+	// finding is left out of it: the comparison in this run is the better answer.
+	NewHere bool `json:"-"`
+	Rule    string
+	Level   Level
+	Title   string
+	Detail  string
 	// Quoted is what somebody else wrote and Detail does not repeat: the lines of a
 	// service, the message of a runtime. ForSharing puts a sentence of ours in its
 	// place, which says where to read it, and leaves Detail as it is. A place that

@@ -247,3 +247,49 @@ func TestACrashThatIsOnTheBaseBranchIsSaidToBeThereWhereverItIsRead(t *testing.T
 	}
 	require.NotContains(t, outputs["report JSON"], "privateline", "the key of the sentence is written there too")
 }
+
+// The history knows a crash by its rule and its service only. When this run has
+// measured the base branch, a new crash must not get the answer about an old one.
+func TestANewCrashIsNotSaidToBeOnTheBaseBranchBecauseAnotherOneIs(t *testing.T) {
+	crash := func(rule, signature string) servicehealth.Event {
+		return servicehealth.Event{Service: "worker", Kind: "worker", Rule: rule, ExitCode: 1, Count: 1, Signature: signature}
+	}
+	const already = "Already on `main`."
+	for _, rule := range []string{servicehealth.RuleCrashed, servicehealth.RuleLogged} {
+		t.Run(rule, func(t *testing.T) {
+			compared := func(events ...servicehealth.Event) (report.Run, report.History) {
+				base := &heldBaseline{twin: &env.BaselineTwin{Services: servicehealth.Reading{
+					Watched: time.Hour, Events: []servicehealth.Event{crash(rule, "old")},
+				}}}
+				var run report.Run
+				run.Findings = base.serviceFindings(&Env{Redactor: redact.New()}, &run,
+					servicehealth.Reading{Watched: time.Minute, Events: events}, report.Configure(nil))
+				run = run.Redacted(redact.New().String)
+				h := run.History(report.HistoryOptions{Policy: report.Configure(nil)})
+				run.Compare(h, &report.Comparison{
+					Base:      &report.ComparisonBase{Branch: "main"},
+					Relations: map[string]string{report.HistoryKey("finding", rule, "worker"): "known"},
+				})
+				return run, h
+			}
+
+			run, h := compared(crash(rule, "new"))
+			require.Len(t, run.Findings, 1)
+			require.Equal(t, report.LevelFail, run.Findings[0].Level)
+			require.Contains(t, run.Comment(), "The base branch did not do this.")
+			require.NotContains(t, run.Comment(), already)
+			require.Empty(t, h.Checks, "the console would say that the base branch has it")
+
+			run, h = compared(crash(rule, "old"))
+			require.Len(t, run.Findings, 1)
+			require.Contains(t, run.Comment(), already)
+			require.Len(t, h.Checks, 1)
+
+			run, h = compared(crash(rule, "new"), crash(rule, "old"))
+			require.Len(t, run.Findings, 2)
+			require.Equal(t, 1, strings.Count(run.Comment(), already), "only the old one is there")
+			require.Len(t, h.Checks, 1)
+			require.Equal(t, "warn", h.Checks[0].Result, "the new crash must not make the old one worse")
+		})
+	}
+}
