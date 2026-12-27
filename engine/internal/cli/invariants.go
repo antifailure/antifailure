@@ -17,6 +17,9 @@ type InvariantsJSON struct {
 	Violated   int                   `json:"violated"`
 	Blocked    int                   `json:"blocked"`
 	Invariants []env.InvariantResult `json:"invariants"`
+	// MustHappen says whether such a row is there now. No run is going on, so
+	// it never counts against anything.
+	MustHappen []env.MustHappenResult `json:"mustHappen,omitempty"`
 }
 
 func newInvariantsCommand(e *Env) *cobra.Command {
@@ -29,13 +32,17 @@ A data rule (invariants in antifailure.yaml) is a SQL query that must return no
 rows, such as "orders with no customer". It catches a flow that looks fine on
 screen and saves bad data. List them under invariants in antifailure.yaml.
 
-'af test' and 'af ci' run them after your tasks (workflows in antifailure.yaml).
-Use this command to run them on their own. Each query runs in a read-only
-transaction with its own time limit, so it cannot change data.
+'af test' and 'af ci' run them while your tasks (workflows in antifailure.yaml)
+run, and again after them. Use this command to run them on their own. Each query
+runs in a read-only transaction with its own time limit, so it cannot change
+data.
 
 If a query returns rows, the command exits 8. It prints the rows on your own
 computer, and only the rule name and the count in CI. If a query could not run,
 policy.unevaluated decides whether the command fails.
+
+A data rule with must_happen says what a run should have done. There is no run
+here, so the command only says whether such a row is there now.
 `),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -48,7 +55,11 @@ policy.unevaluated decides whether the command fails.
 			if err != nil {
 				return err
 			}
-			if len(results) == 0 {
+			must, err := o.AskMustHappen(cmd.Context())
+			if err != nil {
+				return err
+			}
+			if len(results)+len(must) == 0 {
 				if e.Out.Format == FormatJSON {
 					return e.Out.JSON(InvariantsJSON{Skipped: "This manifest declares no invariants."})
 				}
@@ -64,39 +75,66 @@ policy.unevaluated decides whether the command fails.
 				return nil
 			}
 
-			if sharedLog(e) {
-				results = env.SharedInvariants(results)
-			}
-			rep := &env.TestReport{Invariants: results}
-			violated, blocked := rep.InvariantsViolated(), rep.InvariantsBlocked()
-			// The exit status is decided once, for both outputs, so a script that
-			// reads the JSON and a person who reads the text get the same answer.
-			note, exit := invariantsVerdict(m, rep)
-
-			if e.Out.Format == FormatJSON {
-				if err := e.Out.JSON(InvariantsJSON{
-					Held: violated == 0 && blocked == 0, Violated: violated,
-					Blocked: blocked, Invariants: results,
-				}); err != nil {
-					return err
-				}
-				return exit
-			}
-
-			e.Out.Section("Asking the data")
-			printInvariants(e, rep)
-
-			e.Out.Println("")
-			e.Out.Printf("  %d held, %d violated, %d could not be checked\n",
-				len(results)-violated-blocked, violated, blocked)
-			if note != "" {
-				e.Out.Note(StyleDim, note)
-			}
-			return exit
+			return finishInvariants(e, m, results, must)
 		},
 	}
 	cmd.Flags().StringVar(&branch, "branch", "", "Git branch whose app copy to check (default: the current branch)")
 	return cmd
+}
+
+// finishInvariants prints what the data said and turns it into the exit status.
+func finishInvariants(e *Env, m *schema.Manifest, results []env.InvariantResult, must []env.MustHappenResult) error {
+	if sharedLog(e) {
+		results, must = env.SharedInvariants(results), env.SharedMustHappen(must)
+	}
+	rep := &env.TestReport{Invariants: results}
+	violated, blocked := rep.InvariantsViolated(), rep.InvariantsBlocked()
+	// The exit status is decided once, for both outputs, so a script that
+	// reads the JSON and a person who reads the text get the same answer.
+	note, exit := invariantsVerdict(m, rep)
+
+	if e.Out.Format == FormatJSON {
+		if err := e.Out.JSON(InvariantsJSON{
+			Held: violated == 0 && blocked == 0, Violated: violated,
+			Blocked: blocked, Invariants: results, MustHappen: must,
+		}); err != nil {
+			return err
+		}
+		return exit
+	}
+
+	e.Out.Section("Asking the data")
+	printInvariants(e, rep)
+	printThereNow(e, must)
+
+	e.Out.Println("")
+	e.Out.Printf("  %d held, %d violated, %d could not be checked\n",
+		len(results)-violated-blocked, violated, blocked)
+	if note != "" {
+		e.Out.Note(StyleDim, note)
+	}
+	return exit
+}
+
+// printThereNow writes what a run must do, asked while no run is going on.
+func printThereNow(e *Env, must []env.MustHappenResult) {
+	if len(must) == 0 {
+		return
+	}
+	e.Out.Println("")
+	e.Out.Printf("  %s\n", e.Out.S(StyleDim, "must happen during a run"))
+	for _, m := range must {
+		switch {
+		case m.Error != "":
+			e.Out.Status(e.Out.S(StyleAccent, SymbolSkip), m.Name, "could not be asked")
+			e.Out.Printf("      %s\n", asData(e.Out.Wrap(m.Error, 8), 6))
+		case m.Happened:
+			e.Out.Status(e.Out.S(StyleDim, SymbolSkip), m.Name, "such a row is there now")
+			printRows(e, m.Columns, m.Rows)
+		default:
+			e.Out.Status(e.Out.S(StyleDim, SymbolSkip), m.Name, "no such row is there now")
+		}
+	}
 }
 
 // invariantsVerdict is what the invariants mean for the exit status of af

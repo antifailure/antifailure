@@ -42,7 +42,8 @@ export function unlessSilent<T>(instead: T): (e: unknown) => T {
 }
 
 /** OWN are the calls whose waiting is the point, and which always end by a limit
- *  the client itself holds: a navigation, a wait, and closing. */
+ *  the client itself holds, or that is put on it where it is called: a navigation, a
+ *  wait, and closing. */
 const OWN = /^(?:goto|reload|goBack|goForward|setContent|waitFor\w*|pause|close|route\w*|unroute\w*|on|once|off|addListener|removeListener|removeAllListeners|expect\w*)$/;
 
 /** ARRIVES are the calls that end on another document, which has not been asked
@@ -136,6 +137,53 @@ export async function answerWithin<T>(what: string, ms: number, asked: Promise<T
   const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new PageSilent(what, ms)), ms); });
   asked.catch(() => undefined);
   try { return await Promise.race([asked, late]); } finally { clearTimeout(timer); }
+}
+
+/** OPENING is how long one thing may take that has to happen before there is a page to
+ *  ask: a window, a tab, or what is attached to them. A machine that has everything to
+ *  do opens a tab within a few seconds. */
+const OPENING = 15_000;
+/** CLOSING is how long anybody waits for a window to be gone. Nothing is read from it. */
+const CLOSING = 10_000;
+let opening = OPENING; let closing = CLOSING;
+/** setOpening is for tests, which cannot wait that long. */
+export function setOpening(ms?: number): void { opening = ms ?? OPENING; closing = ms ?? CLOSING; }
+
+/** NotOpened is a browser that did not do its part. No page was asked anything, so
+ *  none is to blame, and this is no PageSilent. */
+export class NotOpened extends Error {
+  constructor(what: string, ms: number) {
+    super(`the browser did not finish ${what} within ${ms >= 1_000 ? `${Math.round(ms / 1_000)} seconds` : `${ms} ms`}`);
+    this.name = 'NotOpened';
+  }
+}
+
+/** Step is one thing asked of the browser on the way to a page. Its name is in the
+ *  message when it does not end. */
+export type Step = <T>(what: string, asked: Promise<T>) => Promise<T>;
+const step: Step = async (what, asked) => {
+  const ms = opening;
+  try { return await answerWithin(what, ms, asked); } catch (e) { throw e instanceof PageSilent ? new NotOpened(what, ms) : e; }
+};
+type Closes = { close(): Promise<unknown> };
+
+/** shut closes a window and does not wait for it for ever. One that never closes has
+ *  nothing more to say, and what was found in it is not held up. */
+export async function shut(window: Closes): Promise<void> {
+  try { await answerWithin('closing a window', closing, window.close()); } catch (e) { if (!(e instanceof PageSilent)) throw e; }
+}
+
+/** openWindow opens a window and gets it ready. The client has no limit for either, and
+ *  a browser with too much to do has left a tab unopened for as long as anybody waited.
+ *  One that does not come is tried once more, and then it is said. What comes after all,
+ *  when nobody waits for it, is closed, or each try would leave a window behind. */
+export async function openWindow<W extends Closes, T>(open: () => Promise<W>, ready: (window: W, step: Step) => Promise<T>): Promise<T> {
+  const once = async (): Promise<T> => {
+    const asked = open();
+    const window = await step('opening a window', asked).catch((e: unknown) => { void asked.then(shut).catch(() => undefined); throw e; });
+    try { return await ready(window, step); } catch (e) { void shut(window).catch(() => undefined); throw e; }
+  };
+  return once().catch((e: unknown) => { if (e instanceof NotOpened) return once(); throw e; });
 }
 
 const LIMITED = Symbol('limited');

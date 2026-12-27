@@ -251,6 +251,11 @@ type Invariant struct {
 	WithheldRows int `json:",omitempty"`
 	More         bool
 	Error        string
+	// OwnError is true when Error is a sentence of the engine and quotes nothing.
+	OwnError bool `json:",omitempty"`
+	// WatchError is what the database said when it stopped answering and the
+	// verdict comes from the answers before that.
+	WatchError string `json:",omitempty"`
 	// Attempts is how many checks a polled invariant needed. Zero or one means
 	// a single check, which is every invariant without a timeout.
 	Attempts int
@@ -262,7 +267,8 @@ type Invariant struct {
 	TimedOut bool
 	// Note says what a reader would otherwise miss about a violation: that the
 	// database stopped answering before the timeout, so the rows are the last
-	// ones that were seen.
+	// ones that were seen, or when the workflows were seen to break the rule. It
+	// is always in our words, so it may leave this machine.
 	Note string
 }
 
@@ -1200,7 +1206,11 @@ func SharedSettings(m *schema.Manifest) *schema.Manifest {
 
 const seeQuoted = "Run af ci locally on this commit to see what it wrote or answered."
 
-const retryInvariant = "Run af ci locally on this commit to see the database message."
+// SeeError and SeeRows stand where the words of the database and its rows were.
+const (
+	SeeError = "Run af ci locally on this commit to see the database message."
+	SeeRows  = "Run af ci locally on this commit to see the rows."
+)
 
 // RowCount is the sample size, including after sharing removed the rows.
 func RowCount(rows [][]string, withheld int) int { return max(len(rows), withheld) }
@@ -1208,7 +1218,7 @@ func RowCount(rows [][]string, withheld int) int { return max(len(rows), withhel
 var (
 	failedStatement = regexp.MustCompile(`(?s)^([^:"'\n]* statement \d+): (?:.*\(SQLSTATE ([0-9A-Z]{5})\)$)?`)
 	alreadyShared   = regexp.MustCompile(`^(?:[^:"'\n]* statement \d+ failed(?: with SQLSTATE [0-9A-Z]{5})?\. |The migration command exited \d+\. )?` +
-		regexp.QuoteMeta(retryInvariant) + `$`)
+		regexp.QuoteMeta(SeeError) + `$`)
 	// These sentences of Postgres hold only names of tables, columns and constraints.
 	brokenConstraint = regexp.MustCompile(strings.ReplaceAll(`^ERROR: (?:null value in column N of relation N violates not-null constraint|`+
 		`column N of relation N contains null values|duplicate key value violates unique constraint N|could not create unique index N|`+
@@ -1238,24 +1248,21 @@ func SharedMigrationError(s string) string {
 		} else {
 			m[1] += " failed"
 		}
-		return m[1] + ". " + retryInvariant
+		return m[1] + ". " + SeeError
 	}
 	if m := failedCommand.FindString(s); m != "" {
-		return strings.ToUpper(m[:1]) + m[1:] + ". " + retryInvariant
+		return strings.ToUpper(m[:1]) + m[1:] + ". " + SeeError
 	}
-	return retryInvariant
+	return SeeError
 }
 
-// ForSharing keeps the verdict and the size of the sample. A polling note
-// can quote the last database error even when the query returned rows.
+// ForSharing keeps the verdict and the size of the sample.
 func (i Invariant) ForSharing() Invariant {
 	i.WithheldRows = RowCount(i.Rows, i.WithheldRows)
 	i.Description, i.Columns, i.Rows = "", nil, nil
-	if i.Error != "" {
-		i.Error = retryInvariant
-	}
-	if i.Note != "" {
-		i.Note = "The database stopped answering. The count is from the last successful query."
+	i.WatchError = ""
+	if i.Error != "" && !i.OwnError {
+		i.Error = SeeError
 	}
 	return i
 }
@@ -1268,7 +1275,7 @@ func (r Run) ForSharing() Run {
 	blocked := false
 	for n := range r.Invariants {
 		r.Invariants[n] = r.Invariants[n].ForSharing()
-		blocked = blocked || r.Invariants[n].Error != ""
+		blocked = blocked || r.Invariants[n].Error != "" && !r.Invariants[n].OwnError
 	}
 	if r.Chaos != nil {
 		c := *r.Chaos
@@ -1281,10 +1288,10 @@ func (r Run) ForSharing() Run {
 				i.WithheldRows = RowCount(i.Rows, i.WithheldRows)
 				i.Description, i.Columns, i.Rows = "", nil, nil
 				if i.BeforeError != "" {
-					i.BeforeError = retryInvariant
+					i.BeforeError = SeeError
 				}
 				if i.AfterError != "" {
-					i.AfterError = retryInvariant
+					i.AfterError = SeeError
 				}
 			}
 		}
@@ -1305,9 +1312,9 @@ func (r Run) ForSharing() Run {
 			f.Quoted = seeQuoted
 		}
 		if f.Rule == pgcrash.RuleInvariantUnevaluated || (blocked && f.Rule == "unevaluated") {
-			f.Detail = retryInvariant
+			f.Detail = SeeError
 			if f.Invariant != nil {
-				f.Detail = f.Invariant.Summary(f.Invariant.Name) + " " + retryInvariant
+				f.Detail = f.Invariant.Summary(f.Invariant.Name) + " " + SeeError
 			}
 		}
 	}

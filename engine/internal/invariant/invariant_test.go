@@ -13,6 +13,7 @@ import (
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
 	"github.com/antifailure/antifailure/engine/internal/invariant"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -39,7 +40,7 @@ func TestMain(m *testing.M) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	conn, err := pgx.Connect(ctx, shared.url)
 	if err != nil {
-		shared.skip = fmt.Sprintf("no Postgres at %s: %v", redact(shared.url), err)
+		shared.skip = fmt.Sprintf("no Postgres at %s: %v", hide(shared.url), err)
 	} else {
 		_ = conn.Close(ctx)
 	}
@@ -58,7 +59,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func redact(u string) string {
+func hide(u string) string {
 	if i := strings.Index(u, "@"); i > 0 {
 		if j := strings.Index(u, "://"); j >= 0 && j+3 < i {
 			return u[:j+3] + "..." + u[i:]
@@ -133,7 +134,7 @@ func TestAnInvariantThatHoldsReturnsNoRowsAndSaysSo(t *testing.T) {
 
 	s := invariant.Run(t.Context(), conn, []schema.Invariant{
 		{Name: "no-orphan-orders", SQL: noOrphanOrders},
-	}, invariant.Options{})
+	}, invariant.Options{Redact: redact.New()})
 
 	require.Len(t, s.Results, 1)
 	r := s.Results[0]
@@ -152,7 +153,7 @@ func TestAViolatedInvariantCarriesTheRowsAsEvidence(t *testing.T) {
 
 	s := invariant.Run(t.Context(), conn, []schema.Invariant{
 		{Name: "no-orphan-orders", Description: "Every order belongs to a user that exists.", SQL: noOrphanOrders},
-	}, invariant.Options{})
+	}, invariant.Options{Redact: redact.New()})
 
 	r := s.Results[0]
 	require.NoError(t, r.Err)
@@ -228,7 +229,7 @@ $$;`)
 
 	s := invariant.Run(t.Context(), conn, []schema.Invariant{
 		{Name: "sneaky", SQL: sql},
-	}, invariant.Options{})
+	}, invariant.Options{Redact: redact.New()})
 
 	r := s.Results[0]
 	require.Error(t, r.Err)
@@ -260,7 +261,7 @@ func TestAnInvariantThatRunsTooLongIsATimeoutAndNotAViolation(t *testing.T) {
 		// and would never reach the timeout at all.
 		{Name: "slow", SQL: `SELECT count(*) FROM generate_series(1, 200000000) a
 		                     CROSS JOIN generate_series(1, 200000) b`},
-	}, invariant.Options{Timeout: 300 * time.Millisecond})
+	}, invariant.Options{Redact: redact.New(), Timeout: 300 * time.Millisecond})
 
 	r := s.Results[0]
 	require.Error(t, r.Err)
@@ -294,7 +295,7 @@ func TestOneBadInvariantNeverStopsTheOthers(t *testing.T) {
 		{Name: "broken-sql", SQL: "SELECT * FROM a_table_that_is_not_there"},
 		{Name: "no-orphan-orders", SQL: noOrphanOrders},
 		{Name: "no-negative-totals", SQL: "SELECT id FROM orders WHERE total_cents < 0"},
-	}, invariant.Options{})
+	}, invariant.Options{Redact: redact.New()})
 
 	require.Len(t, s.Results, 3, "every invariant produced a result")
 	require.Equal(t, []string{"broken-sql", "no-orphan-orders", "no-negative-totals"},
@@ -319,7 +320,7 @@ func TestAnInvariantThatCouldNotRunIsNotEvidenceThatItHeld(t *testing.T) {
 	s := invariant.Run(t.Context(), conn, []schema.Invariant{
 		{Name: "no-orphan-orders", SQL: noOrphanOrders},
 		{Name: "broken-sql", SQL: "SELECT * FROM a_table_that_is_not_there"},
-	}, invariant.Options{})
+	}, invariant.Options{Redact: redact.New()})
 
 	require.True(t, s.Results[0].Held)
 	require.False(t, s.Held(), "one unanswered question is enough to withhold the claim")
@@ -328,7 +329,7 @@ func TestAnInvariantThatCouldNotRunIsNotEvidenceThatItHeld(t *testing.T) {
 
 func TestNoInvariantsIsAHeldRunAndNotAFailure(t *testing.T) {
 	conn := connect(t)
-	s := invariant.Run(t.Context(), conn, nil, invariant.Options{})
+	s := invariant.Run(t.Context(), conn, nil, invariant.Options{Redact: redact.New()})
 	require.Empty(t, s.Results)
 	require.True(t, s.Held())
 	require.Empty(t, s.Violated())
@@ -343,7 +344,7 @@ func TestNullsAndTimestampsRenderReadablyInTheEvidence(t *testing.T) {
 
 	s := invariant.Run(t.Context(), conn, []schema.Invariant{
 		{Name: "shape", SQL: "SELECT id, note, at FROM t"},
-	}, invariant.Options{})
+	}, invariant.Options{Redact: redact.New()})
 
 	r := s.Results[0]
 	require.NoError(t, r.Err)

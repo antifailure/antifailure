@@ -68,6 +68,42 @@ func TestSpan_EndsAtTheLastClosingEvent(t *testing.T) {
 	}
 }
 
+// Each start of an environment is timed by itself, and the slowest one counts.
+//
+// A pull request's run starts one, takes it down, and starts more for the
+// scenarios and the comparison. Timed from the first start to the last ready, an
+// environment that was ready after 89 seconds was reported as 1540 and turned the
+// run red.
+func TestSpan_TimesEachStartByItself(t *testing.T) {
+	base := time.Date(2026, 12, 27, 8, 44, 23, 0, time.UTC)
+	at := func(seconds int, kind string) logEvent {
+		return logEvent{TS: base.Add(time.Duration(seconds) * time.Second), Type: kind}
+	}
+	quick := []logEvent{at(1518, "env.creating"), at(1525, "env.ready")}
+	slow := []logEvent{at(0, "env.creating"), at(89, "env.ready")}
+	later := []logEvent{at(1536, "env.creating"), at(3136, "env.ready")}
+	for _, c := range []struct {
+		name   string
+		events []logEvent
+		want   time.Duration
+	}{
+		{"the slowest came first", append(append([]logEvent{}, slow...), quick...), 89 * time.Second},
+		{"the slowest came last", append(append([]logEvent{}, slow...), later...), 1600 * time.Second},
+		{"the last one never got ready", append(append([]logEvent{}, slow...), quick[0]), 89 * time.Second},
+		{"one that failed is part of the wait for the next", []logEvent{slow[0], quick[0], quick[1]}, 1525 * time.Second},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			from, to, ok := span(c.events, "env.creating", "env.ready")
+			if !ok {
+				t.Fatal("no span")
+			}
+			if got := to.Sub(from); got != c.want {
+				t.Errorf("up took %s, want %s", got, c.want)
+			}
+		})
+	}
+}
+
 // An unfinished phase is absent rather than zero.
 func TestSpan_RefusesAPhaseThatNeverClosed(t *testing.T) {
 	base := time.Date(2026, 8, 29, 12, 0, 0, 0, time.UTC)

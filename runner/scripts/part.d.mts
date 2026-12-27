@@ -6,3 +6,4 @@ export function deal(files: readonly string[], seconds: Readonly<Record<string, 
   gone: string[];
   average: number;
 };
+export const company: (platform: string) => string[];

@@ -219,6 +219,43 @@ func TestTheOrderThingsHappenIn(t *testing.T) {
 	})
 }
 
+// Docker can say that a service has ended before it says that memory was why.
+func TestMemoryIsBlamedWhenTheRuntimeSaysSoLater(t *testing.T) {
+	ctx := context.Background()
+	for _, kind := range []string{"worker", "cron"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newFake(running("s", kind))
+			w := Watch(f, "env", f.now, redact.New().String)
+			w.Look(ctx, Repeated)
+			f.in = []provider.ServiceInstance{ended("s", kind, 137, 5)}
+			f.logs["s"] = []logLine{{4, "one more row"}}
+			w.Look(ctx, Loaded)
+			require.NotContains(t, rules(w.Reading()), RuleOutOfMemory, "nobody has said so yet")
+
+			f.in[0].Ended.OutOfMemory = true
+			w.Look(ctx, Alone)
+			w.Look(ctx, Alone)
+			r := w.Reading()
+			require.Equal(t, []string{RuleOutOfMemory}, rules(r), "one end is told once")
+			require.Equal(t, Loaded, r.Events[0].Part, "it ended while load ran")
+			require.Equal(t, 1, r.Events[0].Count)
+			require.Equal(t, []string{"one more row"}, r.Events[0].Lines)
+			require.False(t, r.Events[0].Unexplained)
+		})
+	}
+	for kind, want := range map[string][]string{"worker": {RuleStopped}, "cron": {}} {
+		t.Run("never said of a "+kind, func(t *testing.T) {
+			f := newFake(running("s", kind))
+			w := Watch(f, "env", f.now, redact.New().String)
+			w.Look(ctx, Repeated)
+			f.in = []provider.ServiceInstance{ended("s", kind, 137, 5)}
+			w.Look(ctx, Repeated)
+			w.Look(ctx, Repeated)
+			require.Equal(t, want, rules(w.Reading()), "a kill alone does not blame memory")
+		})
+	}
+}
+
 func TestWhatCouldNotBeReadIsSaid(t *testing.T) {
 	ctx := context.Background()
 	f := newFake(running("a", "web"), running("b", "worker"))

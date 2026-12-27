@@ -218,6 +218,7 @@ func (o *Orchestrator) crashProof(
 	timeout, _ := time.ParseDuration(cr.RecoveryTimeout)
 
 	res, err := pgcrash.Verify(ctx, pgcrash.Options{
+		Redact:  redactWith(o.opts.Redactor),
 		URL:     url,
 		Runner:  shellRunner{sh},
 		DataDir: dataDir,

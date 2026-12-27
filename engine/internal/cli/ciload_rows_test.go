@@ -173,3 +173,17 @@ func TestLoadRowG_CompletedLoadKeepsItsFigures(t *testing.T) {
 	require.Equal(t, 40, out.report.Sent)
 	require.Empty(t, out.report.Unavailable)
 }
+
+// The invariants are not asked while load is being sent, and they are asked
+// again as soon as it has finished, which can be long before it is joined.
+func TestPendingLoad_SaysWhetherLoadIsBeingSentRightNow(t *testing.T) {
+	t.Parallel()
+	var pending pendingLoad
+	require.False(t, pending.sending.Load())
+	finish := make(chan struct{})
+	pending.start(func() loadOutcome { <-finish; return loadOutcome{} })
+	require.True(t, pending.sending.Load())
+	close(finish)
+	require.Eventually(t, func() bool { return !pending.sending.Load() }, 5*time.Second, time.Millisecond)
+	pending.wait()
+}

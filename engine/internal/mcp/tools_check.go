@@ -333,6 +333,8 @@ func changeFindings(run report.Run) FindingPage {
 		if !i.Violated() {
 			continue
 		}
+		// One that was seen broken while the workflows ran is as broken as one that
+		// was broken after them, so the title does not say when.
 		n := report.RowCount(i.Rows, i.WithheldRows)
 		count := fmt.Sprintf("%d %s", n, plural(n, "row", "rows"))
 		if i.More {
@@ -340,9 +342,9 @@ func changeFindings(run report.Run) FindingPage {
 		}
 		in = append(in, report.Finding{
 			Rule: "invariant", Level: report.LevelFail, Count: n, Where: checkedName(i.Name),
-			Title:  "This data rule did not hold after the workflows ran.",
+			Title:  "This data rule did not hold in this run.",
 			Detail: count + " returned, and the rule allows none.",
-			Fix:    "Read the statement in antifailure.yaml. Run 'af invariants' in a terminal to see the rows.",
+			Fix:    "Read the statement in antifailure.yaml. Run 'af test' in a terminal to see the rows.",
 		})
 	}
 	for _, f := range run.Findings {

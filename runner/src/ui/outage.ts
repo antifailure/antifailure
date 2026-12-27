@@ -77,8 +77,9 @@ export async function duringOutage(o: OutageRun): Promise<OutageReading> {
   // healthy reading, and one page per form with the form already filled in,
   // the way a person is caught half way through.
   const ready = await inBatches(urls, 3, async (s) => {
-    const p = await o.open(); const forms: { name: string; p: Watched }[] = [];
+    const forms: { name: string; p: Watched }[] = []; let p: Watched | undefined;
     try {
+      p = await o.open();
       await p.pw.goto(s.url, { waitUntil: 'load', timeout: 30_000 }); await settle(p.pw);
       const healthy = await readState(p.pw);
       for (const c of (await listControls(p.pw)).filter((c) => c.form && !destructive(c.name)).slice(0, 2)) {
@@ -87,7 +88,7 @@ export async function duringOutage(o: OutageRun): Promise<OutageReading> {
         forms.push({ name: c.name, p: f });
       }
       return { s, healthy, forms };
-    } catch (e) { missing.push(`Could not get ${s.url} ready for the outage: ${why(e)}`); await Promise.all(forms.map((f) => f.p.close())); return undefined; } finally { await p.close(); }
+    } catch (e) { missing.push(`Could not get ${s.url} ready for the outage: ${why(e)}`); await Promise.all(forms.map((f) => f.p.close())); return undefined; } finally { await p?.close(); }
   });
   const pages = ready.filter((r) => r !== undefined);
   const leaks = async (pw: PWPage) => { const r = await o.readText?.(pw).catch(() => undefined); for (const f of r?.observations ?? []) if (f.kind === 'raw_error') observations.push({ ...f, detail: `${f.detail} It appears when ${WHAT}.` }); };
@@ -133,13 +134,14 @@ export async function duringOutage(o: OutageRun): Promise<OutageReading> {
   await inBatches(pages, 3, async ({ s, healthy }) => {
     const until = Date.now() + recoverMs; let last: { state: PageState; bad: boolean } | undefined;
     do {
-      const p = await o.open(); p.watch.injecting = true;
+      let p: Watched | undefined;
       try {
+        p = await o.open(); p.watch.injecting = true;
         const heard = listen(p.pw);
         await p.pw.goto(s.url, { waitUntil: 'load', timeout: 10_000 }).catch(() => undefined); await settle(p.pw, 4_000);
         const state = await readState(p.pw);
         last = { state, bad: heard.failed.length > 0 || heard.open.size > 0 || (saysFailure(state.text) && !saysFailure(healthy.text)) || (saysLoading(state.text) && !saysLoading(healthy.text)) };
-      } catch (e) { unread(e, s.url, 'after the database came back'); return; } finally { await p.close(); }
+      } catch (e) { unread(e, s.url, 'after the database came back'); return; } finally { await p?.close(); }
       if (!last.bad) return;
       await new Promise((r) => setTimeout(r, 1_500));
     } while (Date.now() < until);

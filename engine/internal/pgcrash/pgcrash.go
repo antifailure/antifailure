@@ -38,6 +38,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/invariant"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -104,6 +105,8 @@ type Options struct {
 	// Empty means the arm does not run: no connection is opened for it and
 	// nothing about it reaches any output.
 	Invariants []schema.Invariant
+	// Redact is applied to what they return. Without it no value is read.
+	Redact invariant.Redactor
 	// ExpectCrash says whether this fault is supposed to crash the database.
 	//
 	// Written down rather than inferred from what happened, because inferring
@@ -361,6 +364,9 @@ func Verify(ctx context.Context, opts Options) (Result, error) {
 	if err := Prepare(ctx, opts.URL, opts.Workload); err != nil {
 		return res, err
 	}
+	// What a run must do is not a rule a fault can break.
+	opts.Invariants = invariant.Rules(opts.Invariants)
+
 	// The manifest's invariants are asked here, before anything is broken and
 	// before the writers start. An invariant that was already violated is not
 	// something this fault did, and a run that asked only afterwards could not
@@ -433,6 +439,9 @@ func Verify(ctx context.Context, opts Options) (Result, error) {
 	}
 	w.Stop()
 	res.WriteErrors, res.LastWriteError = w.Errors()
+	if res.LastWriteError != "" {
+		res.LastWriteError = said(errors.New(res.LastWriteError), opts.Redact)
+	}
 	if recoverErr != nil {
 		return res, recoverErr
 	}
@@ -449,11 +458,11 @@ func Verify(ctx context.Context, opts Options) (Result, error) {
 		// a silent pass would do the most harm.
 		res.Invariants = pairInvariants(opts.Invariants, beforeInvariants,
 			unevaluatedSides(opts.Invariants,
-				fmt.Errorf("the database did not answer a query after the fault: %w", err)))
+				"the database did not answer a query after the fault", err, opts.Redact))
 		res.judgeInvariants()
 		return res, aferrors.Wrap(err, aferrors.AFCHS006,
 			"timeout", opts.ReadyTimeout.String(), "fault", opts.FaultName,
-			"detail", err.Error())
+			"detail", said(err, opts.Redact))
 	}
 	// Asked of the recovered database as soon as it answers a query, and
 	// before anything else reads it. Judged below, in judge, with everything
@@ -469,7 +478,7 @@ func Verify(ctx context.Context, opts Options) (Result, error) {
 		res.Unverified = append(res.Unverified, Problem{
 			Rule:   RuleNoReplay,
 			Title:  "The database's log could not be read",
-			Detail: "Nothing can be said about whether the write ahead log replayed: " + err.Error(),
+			Detail: "Nothing can be said about whether the write ahead log replayed: " + said(err, opts.Redact),
 			Fix:    "Check that the engine can read the database container's log, then run the fault again.",
 		})
 	}
@@ -561,7 +570,7 @@ func (r *Result) judge(opts Options, beforeErr, afterErr error, warmCommits int)
 		r.Unverified = append(r.Unverified, Problem{
 			Rule:   RuleControlUnreadable,
 			Title:  "The control file could not be read " + which,
-			Detail: err.Error(),
+			Detail: said(err, opts.Redact),
 			Fix:    "Check that pg_controldata is present in the database image and that the data directory is the one the manifest names.",
 		})
 	}

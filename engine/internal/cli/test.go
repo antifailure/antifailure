@@ -26,6 +26,8 @@ type TestJSON struct {
 	Duration   string                `json:"duration"`
 	Results    []env.WorkflowResult  `json:"results"`
 	Invariants []env.InvariantResult `json:"invariants,omitempty"`
+	// MustHappen is what the run was meant to do at least once.
+	MustHappen []env.MustHappenResult `json:"mustHappen,omitempty"`
 	// Phases is where the time went during the run, one entry per phase.
 	// Always an array, never null, so a consumer can read it without a check.
 	Phases []phasetime.Timing `json:"phases"`
@@ -213,13 +215,32 @@ func printInvariants(e *Env, report *env.TestReport) {
 				text = fmt.Sprintf("could not be checked (after %d checks)", inv.Attempts)
 			}
 			e.Out.Status(e.Out.S(StyleAccent, SymbolSkip), inv.Name, text)
-			e.Out.Printf("      %s\n", e.Out.Wrap(inv.Error, 6))
-		case inv.Held && inv.Attempts > 1:
-			e.Out.Status(e.Out.S(StyleGood, SymbolOK), inv.Name,
-				fmt.Sprintf("held after %d checks in %s", inv.Attempts, inv.WaitedText()))
+			e.Out.Printf("      %s\n", asData(e.Out.Wrap(inv.Error, 8), 6))
+			if inv.WatchError != "" {
+				e.Out.Printf("      %s\n", asData(e.Out.Wrap("While the workflows ran: "+inv.WatchError, 8), 6))
+			}
+			if inv.Healed != nil {
+				e.Out.Printf("      %s\n", e.Out.Wrap("It was "+inv.Healed.Text()+".", 6))
+				printRows(e, inv.Healed.Columns, inv.Healed.Evidence)
+			}
+		case inv.Held && inv.Healed != nil:
+			e.Out.Status(e.Out.S(StyleWarn, SymbolWarn), inv.Name, inv.Healed.Text())
+			if inv.Description != "" {
+				e.Out.Printf("      %s\n", e.Out.Wrap(inv.Description, 6))
+			}
+			printNote(e, inv)
+			printRows(e, inv.Healed.Columns, inv.Healed.Evidence)
 		case inv.Held:
-			e.Out.Status(e.Out.S(StyleGood, SymbolOK), inv.Name,
-				fmt.Sprintf("held in %s", (time.Duration(inv.DurationMs)*time.Millisecond).Round(time.Millisecond)))
+			text := fmt.Sprintf("held in %s", (time.Duration(inv.DurationMs) * time.Millisecond).Round(time.Millisecond))
+			if inv.Attempts > 1 {
+				text = fmt.Sprintf("held after %d checks in %s", inv.Attempts, inv.WaitedText())
+			} else if inv.Asked > 0 {
+				text = fmt.Sprintf("held at the end, asked %d times while the workflows ran", inv.Asked)
+			}
+			e.Out.Status(e.Out.S(StyleGood, SymbolOK), inv.Name, text)
+			if inv.WatchError != "" {
+				printNote(e, inv)
+			}
 		default:
 			text := "does not hold"
 			if inv.TimedOut {
@@ -229,17 +250,75 @@ func printInvariants(e *Env, report *env.TestReport) {
 			if inv.Description != "" {
 				e.Out.Printf("      %s\n", e.Out.Wrap(inv.Description, 6))
 			}
-			if len(inv.Columns) > 0 {
-				e.Out.Printf("      %s\n", e.Out.S(StyleDim, strings.Join(inv.Columns, "  ")))
-			}
-			if inv.Note != "" {
-				e.Out.Printf("      %s\n", e.Out.S(StyleDim, e.Out.Wrap(inv.Note, 6)))
-			}
-			for _, row := range inv.Rows {
-				e.Out.Printf("      %s\n", strings.Join(row, "  "))
-			}
+			printNote(e, inv)
+			printRows(e, inv.Columns, inv.Rows)
 			if inv.More {
 				e.Out.Printf("      %s\n", e.Out.S(StyleDim, "and more; run the statement to see them all"))
+			}
+		}
+	}
+}
+
+// printNote writes what is ours to say about a result, and under it what the
+// database said.
+func printNote(e *Env, inv env.InvariantResult) {
+	if inv.Note != "" {
+		e.Out.Printf("      %s\n", e.Out.S(StyleDim, e.Out.Wrap(inv.Note, 6)))
+	}
+	if inv.WatchError != "" {
+		e.Out.Printf("      %s\n", asData(e.Out.Wrap("The database said: "+inv.WatchError, 8), 6))
+	}
+}
+
+func printRows(e *Env, columns []string, rows [][]string) {
+	if len(rows) == 0 {
+		return
+	}
+	e.Out.Printf("      %s\n", e.Out.S(StyleDim, asData(strings.Join(columns, "  "), 6)))
+	for _, row := range rows {
+		e.Out.Printf("      %s\n", asData(strings.Join(row, "  "), 6))
+	}
+}
+
+// asData marks every line of text that a database had a part in, for a place that is
+// indent wide. What we print goes into the log of a CI job, and GitHub Actions and
+// Azure Pipelines obey some lines of it: "::name::" at the start of one, and "##[name]"
+// or "##vso[name]" anywhere. Nobody who can write a row may do that, so each line goes
+// through oneLineOnly. Wrap the text for indent+2 before this and colour it after: a
+// change to it in between could put a command together again.
+func asData(text string, indent int) string {
+	pad := strings.Repeat(" ", indent)
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = "| " + oneLineOnly(strings.TrimPrefix(line, pad+"  "))
+	}
+	return strings.Join(lines, "\n"+pad)
+}
+
+// printMustHappen writes what the run was meant to do and whether it did.
+func printMustHappen(e *Env, rep *env.TestReport) {
+	if len(rep.MustHappen) == 0 {
+		return
+	}
+	e.Out.Println("")
+	e.Out.Printf("  %s\n", e.Out.S(StyleDim, "must happen"))
+	for _, m := range rep.MustHappen {
+		switch {
+		case m.NotJudged != "":
+			e.Out.Status(e.Out.S(StyleDim, SymbolSkip), m.Name, "not asked: "+m.NotJudged)
+		case m.Error != "":
+			e.Out.Status(e.Out.S(StyleAccent, SymbolSkip), m.Name, "could not be asked")
+			e.Out.Printf("      %s\n", asData(e.Out.Wrap(m.Error, 8), 6))
+		case m.Happened:
+			e.Out.Status(e.Out.S(StyleGood, SymbolOK), m.Name, "happened")
+		default:
+			text := "this run never did it"
+			if m.WasThere > 0 {
+				text += fmt.Sprintf("; %s there before it started", plural(int(m.WasThere), "row was", "rows were"))
+			}
+			e.Out.Status(e.Out.S(StyleWarn, SymbolWarn), m.Name, text)
+			if m.Description != "" {
+				e.Out.Printf("      %s\n", e.Out.Wrap(m.Description, 6))
 			}
 		}
 	}
@@ -296,6 +375,9 @@ const budgetExhausted = "budget-exhausted"
 func failure(report *env.TestReport) error {
 	if report.Failed > 0 {
 		return aferrors.Coded(aferrors.AFAGT002, "workflow", firstFailing(report))
+	}
+	if f := report.InvariantsFailed(); f != nil && report.InvariantsViolated() == 0 {
+		return aferrors.Coded(aferrors.AFAGT012, "invariant", f.Where, "detail", f.Title+" "+f.Detail)
 	}
 	if f := report.UIFailed(); f != nil && report.InvariantsViolated() == 0 {
 		return aferrors.Coded(aferrors.AFAGT026, "check", "the interface", "detail", f.Title+". "+f.Detail)

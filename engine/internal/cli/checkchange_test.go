@@ -87,6 +87,13 @@ type fakeCopy struct {
 	secret string
 	// checkSays, when set, is why every check fails.
 	checkSays string
+	// asked is what the rules of the data said, and chaos what the faults did.
+	asked env.TestReport
+	chaos *env.ChaosRun
+	// before is what was handed out before the workflows, and seenTest what they
+	// were started with.
+	rowsBefore *env.InvariantsBefore
+	seenTest   env.TestOptions
 	// browserNotes and unwatched are what the test browser had to say.
 	browserNotes, unwatched []string
 	// maskedNote names the columns that were replaced only because no rule names them.
@@ -222,8 +229,15 @@ func (f *fakeCopy) RunningCopy(context.Context) (env.RunningCopy, error) {
 
 func (f *fakeCopy) OlderThanCode(context.Context) ([]string, error) { return f.older, f.olderErr }
 
+func (f *fakeCopy) AskBeforeWorkflows(context.Context) *env.InvariantsBefore {
+	f.did("rows before")
+	f.rowsBefore = &env.InvariantsBefore{}
+	return f.rowsBefore
+}
+
 func (f *fakeCopy) Test(ctx context.Context, opts env.TestOptions) (*env.TestReport, error) {
 	f.did("workflows")
+	f.seenTest = opts
 	f.seenOnly = opts.Only
 	if f.during != nil {
 		f.during()
@@ -235,7 +249,8 @@ func (f *fakeCopy) Test(ctx context.Context, opts env.TestOptions) (*env.TestRep
 		return nil, f.testErr
 	}
 	rep := &env.TestReport{Results: f.results, Phases: []phasetime.Timing{{Phase: "status"}, {Phase: "agents"}},
-		Notes: slices.Concat(f.browserNotes, f.unwatched)}
+		Notes:      slices.Concat(f.browserNotes, f.unwatched),
+		Invariants: f.asked.Invariants, MustHappen: f.asked.MustHappen, InvariantFindings: f.asked.InvariantFindings}
 	for _, r := range f.results {
 		switch r.Outcome.Verdict {
 		case report.VerdictPass:
@@ -273,7 +288,7 @@ func (f *fakeCopy) RunChecks(_ context.Context, only []string) ([]check.Result, 
 
 func (f *fakeCopy) RunChaos(context.Context, report.Policy) (*env.ChaosRun, error) {
 	f.did("faults")
-	return nil, f.fails("faults")
+	return f.chaos, f.fails("faults")
 }
 
 func (f *fakeCopy) Decisions(context.Context, int) ([]local.Decision, error) {
@@ -428,12 +443,60 @@ func unwrapped(s string) string { return strings.Join(strings.Fields(s), " ") }
 // afCI is af ci against the same fake.
 func afCI(t *testing.T, ctx context.Context, f *fakeCopy) (*checked, error) {
 	t.Helper()
-	e := checkEnv(t, &bytes.Buffer{})
+	return afCIIn(checkEnv(t, &bytes.Buffer{}), ctx, f)
+}
+
+func afCIIn(e *Env, ctx context.Context, f *fakeCopy) (*checked, error) {
 	out := runChangeCheck(ctx, e, f, f.m, checkOptions{
 		command: "af ci", plan: everything(f.m, false), throwaway: true, fresh: true, oneAtATime: true,
 		attempts: defaultAttempts,
 	})
 	return out, ciEnd(e, out)
+}
+
+// ciReport is af ci with the files it writes, read back: the comment, the JSON
+// that the control plane gets, the job summary, and the history of the checks that
+// it is asked about and keeps. These leave the machine, and nothing here cleans them.
+// main has the break that healed already, which every copy of the report has to say.
+func ciReport(t *testing.T, e *Env, f *fakeCopy) (*checked, map[string]string, error) {
+	t.Helper()
+	dir, getenv := t.TempDir(), e.Getenv
+	comment, asJSON, summary := filepath.Join(dir, "c.md"), filepath.Join(dir, "r.json"), filepath.Join(dir, "s.md")
+	e.Getenv = func(k string) string {
+		if k == "GITHUB_STEP_SUMMARY" {
+			return summary
+		}
+		return getenv(k)
+	}
+	history := &fakeHistory{answer: &report.Comparison{Base: &report.ComparisonBase{Branch: "main"}, Relations: map[string]string{
+		report.HistoryKey("finding", env.RuleInvariantHealed, "paid"): "known",
+	}}}
+	out := runChangeCheck(context.Background(), e, f, f.m, checkOptions{
+		command: "af ci", plan: everything(f.m, false), throwaway: true, fresh: true, oneAtATime: true,
+		attempts: defaultAttempts, report: func(run report.Run) { writeReport(e, run, comment, asJSON) },
+		history: history,
+	})
+	require.Len(t, history.asked, 1)
+	require.Len(t, history.record, 1)
+	sent, err := json.Marshal([][]report.History{history.asked, history.record})
+	require.NoError(t, err)
+	left := map[string]string{"history of the checks": string(sent)}
+	for name, path := range map[string]string{"comment": comment, "report.json": asJSON, "job summary": summary} {
+		raw, err := os.ReadFile(path)
+		require.NoError(t, err, name)
+		left[name] = string(raw)
+	}
+	return out, left, ciEnd(e, out)
+}
+
+// kept is the result that a run left on the disk for af status.
+func kept(t *testing.T, e *Env) string {
+	t.Helper()
+	rec, err := lastrun.Load(e.WorkDir, "shop-1")
+	require.NoError(t, err)
+	raw, err := json.Marshal(rec)
+	require.NoError(t, err)
+	return string(raw)
 }
 
 // exitOf is the exit status a command that returned err ends with.
@@ -734,6 +797,169 @@ func TestTheServicesAreLookedAtAfterEachPartOfTheRun(t *testing.T) {
 	_, _, err = afTest(t, context.Background(), named, CheckOptions{Only: []string{"pay"}})
 	require.NoError(t, err)
 	require.Empty(t, named.looks, "a run of named workflows does not answer for the change")
+}
+
+// Both commands go through one path, so both say what the watching found, and
+// neither puts a row or what the database said into the run it sends.
+func TestBothCommandsSayWhatTheRulesDidWhileTheWorkflowsRan(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, c := range []struct {
+		level report.Level
+		exit  aferrors.ExitCode
+	}{{report.LevelWarn, 0}, {report.LevelFail, 8}} {
+		plant := func() *fakeCopy {
+			f := newFakeCopy("app.js")
+			f.asked.Invariants = []env.InvariantResult{{Name: "paid", Held: true, Healed: &env.HealedBreak{
+				From: at, Until: at.Add(3 * time.Second), Rows: 1, Columns: []string{"id"}, Evidence: [][]string{{"row-4711"}}}}}
+			f.asked.MustHappen = []env.MustHappenResult{{Name: "refunded"}}
+			f.asked.InvariantFindings = env.InvariantFindings(&f.asked,
+				report.Policy{InvariantHealed: c.level, MustHappen: report.LevelWarn})
+			f.m.Chaos = &schema.Chaos{Enabled: true}
+			f.chaos = &env.ChaosRun{Report: report.Chaos{Faults: []report.ChaosFault{{Name: "crash", Injected: true, Undone: true,
+				Invariants: []report.ChaosInvariant{{Name: "ids", BeforeHeld: true, AfterError: "row-0815"}}}}}}
+			return f
+		}
+		printed, forTest, err := afTest(t, context.Background(), plant(), CheckOptions{})
+		require.Equal(t, c.exit, exitOf(err), "af test: %v", err)
+		require.Contains(t, printed, "broken from 03:04:05 to 03:04:08 UTC")
+		require.Contains(t, printed, "row-4711", "the rows are for this terminal")
+		require.Contains(t, printed, "refunded this run never did it")
+		require.NotContains(t, printed, "Invariant paid was broken for a while", "its row says it already")
+
+		forCI, left, err := ciReport(t, checkEnv(t, &bytes.Buffer{}), plant())
+		require.Equal(t, c.exit, exitOf(err), "af ci: %v", err)
+		for name, run := range map[string]report.Run{"af test": forTest.Run, "af ci": forCI.Run} {
+			var rules []string
+			for _, f := range run.Findings {
+				rules = append(rules, f.Rule)
+			}
+			require.Subset(t, rules, []string{env.RuleInvariantHealed, env.RuleMustHappen}, name)
+			require.NotNil(t, run.Chaos, name)
+		}
+
+		// The same two commands in a CI job, whose log is read by more people.
+		inCI := func(log *bytes.Buffer) *Env {
+			e := checkEnv(t, log)
+			e.Getenv = func(k string) string { return map[string]string{"CI": "1"}[k] }
+			return e
+		}
+		var ciLog, testLog bytes.Buffer
+		e := inCI(&ciLog)
+		_, leftInCI, err := ciReport(t, e, plant())
+		require.Equal(t, c.exit, exitOf(err), "af ci in CI: %v", err)
+		for name, text := range leftInCI {
+			left[name+", in CI"] = text
+		}
+		left["log of af ci"], left["result kept by af ci"] = ciLog.String(), kept(t, e)
+		e = inCI(&testLog)
+		f := plant()
+		tested, err := testCopy(context.Background(), e, f, f.m, e.WorkDir, CheckOptions{})
+		require.NoError(t, err)
+		require.Equal(t, c.exit, exitOf(finishTest(e, f.m, tested)), "af test in CI")
+		left["log of af test"], left["result kept by af test"] = testLog.String(), kept(t, e)
+		require.Len(t, left, 12)
+		for _, name := range []string{"comment", "comment, in CI", "job summary", "job summary, in CI", "log of af ci"} {
+			require.Contains(t, left[name], "Already on `main`.", name)
+		}
+		for name, text := range left {
+			require.Contains(t, text, "paid", "%s: it says nothing, so this proves nothing", name)
+			for _, row := range []string{"row-4711", "row-0815"} {
+				require.NotContains(t, text, row, name)
+			}
+		}
+	}
+}
+
+// The report that is shared has a count and sends its reader to a run on their own
+// machine, and the environment is gone when the command ends. So the rows and the
+// reasons are in the output there, each in one stream. As JSON the output is the
+// report itself, which on this machine has the rows of a broken rule. What the
+// report has no place for goes to the error stream beside it.
+func TestAfCI_PrintsTheRowsAndTheReasonsThatTheReportLeavesOut(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	all := []string{"row-4711", "reason-0815", "reason-0816", "reason-0817", "row-4712"}
+	for _, c := range []struct {
+		format         Format
+		ci             string
+		output, errors []string
+	}{
+		{FormatText, "", all, nil},
+		{FormatJSON, "", []string{"row-4711", "reason-0815", "reason-0817"}, []string{"reason-0816", "row-4712"}},
+		{FormatText, "1", nil, nil},
+		{FormatJSON, "1", nil, nil},
+	} {
+		t.Run(string(c.format)+" CI="+c.ci, func(t *testing.T) {
+			f := newFakeCopy("app.js")
+			f.asked.Invariants = []env.InvariantResult{
+				{Name: "paid", Columns: []string{"id"}, Rows: [][]string{{"row-4711"}, {plantedShown}}, WatchError: "reason-0817"},
+				{Name: "ids", Error: "relation reason-0815 is missing"},
+				{Name: "dip", Held: true, Healed: &env.HealedBreak{
+					From: at, Until: at.Add(3 * time.Second), Rows: 2, Columns: []string{"id"}, Evidence: [][]string{{"row-4712"}, {plantedShown}}}},
+			}
+			f.asked.MustHappen = []env.MustHappenResult{{Name: "refunded", Error: "column reason-0816 is missing: " + plantedShown}}
+			var output, errors bytes.Buffer
+			e := checkEnv(t, &output)
+			e.Out.Err, e.Out.Format = &errors, c.format
+			e.Getenv = func(k string) string { return map[string]string{"CI": c.ci}[k] }
+			e.Redactor.Register(plantedShown)
+			_, left, err := ciReport(t, e, f)
+			require.Error(t, err)
+			for _, text := range all {
+				for stream, in := range map[string]struct {
+					text string
+					has  []string
+				}{"the output": {output.String(), c.output}, "the error stream": {errors.String(), c.errors}} {
+					n := strings.Count(in.text, text)
+					require.Equal(t, slices.Contains(in.has, text), n > 0, "%s in %s", text, stream)
+					if strings.HasPrefix(text, "row-") {
+						require.LessOrEqual(t, n, 1, "%s twice in %s", text, stream)
+					}
+				}
+				for name, file := range left {
+					require.NotContains(t, file, text, name)
+				}
+			}
+			require.NotContains(t, output.String()+errors.String(), plantedShown, "cleaned as in af test")
+			require.Contains(t, left["comment"], "The query returned 2 rows. Run `af ci` locally on this commit to see the rows.")
+		})
+	}
+}
+
+const plantedShown = "sk-planted-value-in-a-row"
+
+func TestAfTest_JSONHasWhatHadToHappen(t *testing.T) {
+	f := newFakeCopy("app.js")
+	f.asked.MustHappen = []env.MustHappenResult{{Name: "refunded", Happened: true}}
+	var printed bytes.Buffer
+	e := checkEnv(t, &printed)
+	e.Out.Format = FormatJSON
+	out, err := testCopy(context.Background(), e, f, f.m, e.WorkDir, CheckOptions{})
+	require.NoError(t, err)
+	require.NoError(t, finishTest(e, f.m, out))
+	var got testDocument
+	require.NoError(t, json.Unmarshal(printed.Bytes(), &got), printed.String())
+	require.Equal(t, f.asked.MustHappen, got.MustHappen)
+}
+
+// What is there already is asked before the load starts, and only then: without
+// load the workflows ask it themselves.
+func TestRunChangeCheck_TheRowsBeforeAreAskedBeforeTheLoad(t *testing.T) {
+	f := newFakeCopy("app.js")
+	f.m.Load = &schema.Load{Enabled: true, DuringAgents: true}
+	_, err := afCI(t, context.Background(), f)
+	require.NoError(t, err)
+	require.Less(t, slices.Index(f.calls, "rows before"), slices.Index(f.calls, "load"), "%v", f.calls)
+	require.Less(t, slices.Index(f.calls, "rows before"), slices.Index(f.calls, "workflows"), "%v", f.calls)
+	require.True(t, f.didIt("rows before") && f.seenTest.LoadOverlap)
+	require.Same(t, f.rowsBefore, f.seenTest.Before)
+	require.NotNil(t, f.seenTest.LoadRunning)
+	require.False(t, f.seenTest.LoadRunning(), "the load is over")
+
+	f.m.Load, f.calls = nil, nil
+	_, err = afCI(t, context.Background(), f)
+	require.NoError(t, err)
+	require.False(t, f.didIt("rows before"))
+	require.Nil(t, f.seenTest.Before)
 }
 
 func TestAfCI_LooksAtEverythingWhateverTheChangeIs(t *testing.T) {
