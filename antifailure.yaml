@@ -412,13 +412,13 @@ workflows:
       - "Recent runs"
       - "Environment"
       - "Verdicts"
-      # Two column headings the runs table alone carries, for the reason given
-      # on `Created` above. "Recent runs" is a card title, "Environment" labels
+      # Column headings the runs table alone carries side by side, for the reason
+      # given on `Created` above. "Recent runs" is a card title, "Environment" labels
       # a field of the "Start a run" form, and "Verdicts" is in this page's own
       # lede, "A run with failing verdicts is one that found something", so all
       # three survived the table being renamed away and the workflow passed
       # over a card reading "That did not load".
-      - "Kind Started"
+      - '"Kind Repository Environment"'
       - '"preview/storefront"'
       - '"af-storefront-checkout"'
     tags: [smoke]
