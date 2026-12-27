@@ -384,7 +384,7 @@ describe('the emergency switches actually stop things', { concurrency: 1 }, asyn
       const r = await call()
       assert.match(
         JSON.stringify(r.body),
-        /New runs and environments are paused on this installation: the runtime is down/,
+        /New runs and app copies are paused on this installation: the runtime is down/,
         `${label} started work while runs were frozen`,
       )
     }

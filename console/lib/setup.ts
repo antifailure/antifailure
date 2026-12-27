@@ -47,7 +47,7 @@ export function describeSetup(row: RepositorySetup): SetupLine {
         detail: "Merge it and every pull request gets a check.",
       };
     case "present":
-      return { label: "Workflow present", tone: "pass", href: null, detail: null };
+      return { label: "Set up", tone: "pass", href: null, detail: null };
     case "needs_permission":
       return {
         label: "Needs Contents: write on the App installation",

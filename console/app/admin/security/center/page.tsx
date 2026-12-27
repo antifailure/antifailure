@@ -59,8 +59,8 @@ const FLAG_COPY: Record<CredentialFlag, string> = {
 const KINDS = [
   { value: "", label: "All credentials" },
   { value: "engine_token", label: "Access tokens" },
-  { value: "provider_key", label: "Provider keys" },
-  { value: "oidc_binding", label: "OIDC bindings" },
+  { value: "provider_key", label: "AI provider keys" },
+  { value: "oidc_binding", label: "GitHub sign-ins" },
 ];
 
 const STATES = [
@@ -72,8 +72,8 @@ const STATES = [
 
 const KIND_LABEL: Record<string, string> = {
   engine_token: "Access token",
-  provider_key: "Provider key",
-  oidc_binding: "OIDC binding",
+  provider_key: "AI provider key",
+  oidc_binding: "GitHub sign-in",
 };
 
 export default function SecurityCenterPage() {
@@ -107,12 +107,12 @@ export default function SecurityCenterPage() {
                     note: `${data.engineTokens.neverExpiring.toLocaleString()} never expire`,
                   },
                   {
-                    label: "Provider keys",
+                    label: "AI provider keys",
                     value: data.providerKeys.live,
                     note: "Customer keys stored here, encrypted",
                   },
                   {
-                    label: "OIDC bindings",
+                    label: "GitHub sign-ins",
                     value: data.oidcBindings.live,
                     note: "Repositories that can sign in without a token",
                   },
@@ -167,7 +167,7 @@ export default function SecurityCenterPage() {
                 metrics={[
                   { label: "Operator accounts", value: data.operators.total },
                   {
-                    label: "Not provisioned",
+                    label: "No password yet",
                     value: data.operators.unprovisioned,
                     note: "No password has ever been set, so they cannot sign in",
                   },
@@ -318,7 +318,7 @@ function Credentials() {
             empty={
               state === "flagged" ? (
                 <EmptyList title="Nothing is worth a look">
-                  Every live credential was used recently, and every provider key has been
+                  Every live credential was used recently, and every AI provider key has been
                   rotated. Choose another state to see the rest.
                 </EmptyList>
               ) : (
@@ -331,7 +331,7 @@ function Credentials() {
                 >
                   {kind
                     ? "Nothing of that kind is in that state. Clear the kind filter to see the other two."
-                    : "Nothing on this installation is in that state. Customers create access tokens and provider keys. An OIDC binding is created when a repository is trusted."}
+                    : "Nothing on this installation is in that state. Customers create access tokens and AI provider keys. A GitHub sign-in appears when a customer connects a repository's workflows."}
                 </EmptyList>
               )
             }
@@ -546,8 +546,8 @@ function PostureSkeleton() {
       <MetricRow
         metrics={[
           { label: "Access tokens", value: null },
-          { label: "Provider keys", value: null },
-          { label: "OIDC bindings", value: null },
+          { label: "AI provider keys", value: null },
+          { label: "GitHub sign-ins", value: null },
           { label: "Worth a look", value: null },
         ]}
       />

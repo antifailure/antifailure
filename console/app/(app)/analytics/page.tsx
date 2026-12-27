@@ -188,7 +188,7 @@ function Analytics() {
             ) : (
               <>
                 It counts visits and activity for everyone here, so only the people who run this
-                installation can see it. Your own runs and environments are in the menu.
+                installation can see it. Your own runs and app copies are in the menu.
               </>
             )}
           </Empty>
@@ -524,12 +524,12 @@ function Analytics() {
             </div>
 
             <Card
-              title="How long environments live"
-              note="Grouped into ranges, so that no single environment can be identified."
+              title="How long app copies live"
+              note="Grouped into ranges, so that no single app copy can be identified."
             >
               {data.environments.length === 0 ? (
-                <Empty title="No environments deleted in this window">
-                  An environment is counted here when it is reported as deleted.
+                <Empty title="No app copies deleted in this window">
+                  An app copy is counted here when it is reported as deleted.
                 </Empty>
               ) : (
                 <div className="space-y-1 px-4 py-4">

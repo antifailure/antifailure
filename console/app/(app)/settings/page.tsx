@@ -225,8 +225,8 @@ function ArtifactStorageCard({ csrf, mayEdit }: { csrf: string; mayEdit: boolean
 
   return (
     <Card
-      title="Artifact storage"
-      note="Keep each workflow's video, trace and screenshot here after a run, so you can see why it failed."
+      title="Recordings"
+      note="Keep each task's video, trace and screenshot here after a run, so you can see why it failed."
     >
       <Loaded state={state} framed skeleton={<CardSkeleton count={1} />}>
         {(loaded) => {

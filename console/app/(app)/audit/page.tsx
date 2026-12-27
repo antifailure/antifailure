@@ -216,7 +216,7 @@ function Audit() {
                 <Table>
                   <thead>
                     <tr>
-                      <Th numeric>Seq</Th>
+                      <Th numeric>No.</Th>
                       <Th>Action</Th>
                       <Th>Actor</Th>
                       <Th>Target</Th>
@@ -227,8 +227,8 @@ function Audit() {
                   <tbody>
                     {rows.map((e) => (
                       <Row key={e.seq}>
-                        <Td label="Seq" numeric mono>{e.seq}</Td>
-                        <Td mono>{e.action}</Td>
+                        <Td label="No." numeric mono>{e.seq}</Td>
+                        <Td mono className="max-sm:order-first">{e.action}</Td>
                         <Td label="Actor">{e.actor_label}</Td>
                         <Td label="Target" className="max-w-[28ch] truncate">
                           {e.target_type}

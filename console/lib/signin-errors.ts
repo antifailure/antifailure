@@ -38,7 +38,7 @@ const LONGEST_WAIT = 3600;
 
 export const SEND_FAILED = "Could not send a link just now. Try again.";
 export const UNREACHABLE =
-  "Could not reach the control plane to send a link. Check your connection and try again.";
+  "Could not reach Antifailure to send a link. Check your connection and try again.";
 
 export function sendFailure(error: unknown): SendFailure {
   const refusal = (typeof error === "object" && error !== null ? error : {}) as Refusal;

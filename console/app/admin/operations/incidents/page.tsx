@@ -43,7 +43,6 @@
 import { useState } from "react";
 import Link from "next/link";
 import {
-  Badge,
   Button,
   Card,
   CardSkeleton,
@@ -65,7 +64,7 @@ export default function OperationsIncidentsPage() {
   return (
     <AdminPage
       href="/admin/operations/incidents"
-      lede="Three switches stop parts of this installation for everybody. Each one says what it stops, what keeps working, and how to turn it back on."
+      lede="Three switches stop parts of this installation for everybody. Each one says what it stops, what keeps working, and how to turn it off."
     >
       <Loaded state={state} skeleton={<CardSkeleton count={3} />} framed>
         {(controls) => (
@@ -112,8 +111,8 @@ function Summary({ controls, mayEngage }: { controls: ControlState[]; mayEngage:
       <p className="text-[14px] font-semibold tracking-extra-tight text-ink">
         {paused
           ? engaged.length === 1
-            ? `One switch is engaged: ${engaged[0]!.definition.title}.`
-            : `${engaged.length} switches are engaged: ${engaged
+            ? `One switch is on: ${engaged[0]!.definition.title}.`
+            : `${engaged.length} switches are on: ${engaged
                 .map((c) => c.definition.title)
                 .join(", ")}.`
           : "Nothing is paused."}
@@ -122,12 +121,12 @@ function Summary({ controls, mayEngage }: { controls: ControlState[]; mayEngage:
         {paused
           ? `${engaged.length === 1 ? "It is" : "They are"} in force for every organization on this installation. ${
               engaged.length === 1 ? "The card" : "The cards"
-            } below carr${engaged.length === 1 ? "ies" : "y"} the reason and the way to release it.`
-          : "Sign-ups, runs and changes all work normally. No switch is engaged."}
+            } below carr${engaged.length === 1 ? "ies" : "y"} the reason and how to turn it off.`
+          : "Sign-ups, runs and changes all work normally. No switch is on."}
       </p>
       {!mayEngage ? (
         <p className="mt-2 max-w-[62ch] text-[12.5px] leading-5 text-dim">
-          Your role can see these switches but cannot change them. Engaging or releasing one needs{" "}
+          Your role can see these switches but cannot change them. Turning one on or off needs{" "}
           <code className="font-mono text-[12px] text-muted">admin.emergency.engage</code>, which
           only the owner and super admin roles hold.
         </p>
@@ -184,7 +183,7 @@ function ControlCard({
       title={d.title}
       actions={
         <StatusChip
-          value={control.engaged ? "engaged" : "released"}
+          value={control.engaged ? "on" : "off"}
           tone={control.engaged ? "fail" : "pass"}
         />
       }
@@ -192,14 +191,14 @@ function ControlCard({
       <div className="space-y-4 px-4 py-4">
         <div>
           <p className="text-[11.5px] font-medium uppercase tracking-[0.08em] text-dim">
-            What engaging it does
+            What it does when on
           </p>
           <p className="mt-1.5 max-w-[70ch] text-[13px] leading-6 text-ink">{d.effect}</p>
         </div>
 
         <div>
           <p className="text-[11.5px] font-medium uppercase tracking-[0.08em] text-dim">
-            How to put it back
+            How to turn it off
           </p>
           <p className="mt-1.5 max-w-[70ch] text-[13px] leading-6 text-muted">{d.release}</p>
         </div>
@@ -223,14 +222,14 @@ function ControlCard({
                     <span className="text-warn">No reason was recorded.</span>
                   ),
                 },
-                { label: "Engaged by", value: control.engagedBy, mono: true },
-                { label: "Engaged", value: <When value={control.engagedAt} /> },
+                { label: "Turned on by", value: control.engagedBy, mono: true },
+                { label: "Turned on", value: <When value={control.engagedAt} /> },
               ]}
             />
           </div>
         ) : control.updatedAt ? (
           <p className="text-[12.5px] leading-5 text-dim">
-            Last released <When value={control.updatedAt} />
+            Last turned off <When value={control.updatedAt} />
             {control.engagedBy ? ` by ${control.engagedBy}` : ""}.
           </p>
         ) : null}
@@ -238,7 +237,7 @@ function ControlCard({
         {mayEngage ? (
           control.engaged ? (
             <div className="flex flex-wrap items-center gap-3">
-              <Button onClick={() => setConfirming("release")}>Release {d.title}</Button>
+              <Button onClick={() => setConfirming("release")}>Turn it off</Button>
               <span className="text-[12.5px] text-muted">
                 Takes effect on the next request. Nothing has to be restarted.
               </span>
@@ -246,8 +245,8 @@ function ControlCard({
           ) : (
             <div className="space-y-3">
               <Field
-                label="Why you are engaging this"
-                hint="Required, and recorded. The next person on call reads it before releasing the switch."
+                label="Why you are turning this on"
+                hint="Required, and recorded. The next person on call reads it before turning the switch off."
               >
                 <input
                   className={inputClass}
@@ -263,7 +262,7 @@ function ControlCard({
                 disabled={trimmed === ""}
                 onClick={() => setConfirming("engage")}
               >
-                Engage {d.title}
+                Turn it on
               </Button>
             </div>
           )
@@ -272,13 +271,13 @@ function ControlCard({
 
       <Confirm
         open={confirming === "engage"}
-        title={`Engage ${d.title}?`}
+        title={`Turn on this switch: ${d.title}?`}
         // The control's OWN name, typed. Not the word "confirm": typing that
         // proves you can read a label, and typing `new_runs` proves you know
         // which of the three switches is under your finger, which is the
         // mistake that actually happens on a page with three of them.
         phrase={control.name}
-        confirmLabel={`Engage ${d.title}`}
+        confirmLabel="Turn it on"
         busy={busy}
         error={error}
         onConfirm={() => run(true)}
@@ -292,7 +291,7 @@ function ControlCard({
         <p className="text-ink">{d.effect}</p>
         <p>
           This applies to every organization on this installation, immediately, and stays until
-          somebody releases it.
+          somebody turns it off.
         </p>
         <p>
           <span className="text-dim">Recorded reason: </span>
@@ -302,11 +301,11 @@ function ControlCard({
 
       <Confirm
         open={confirming === "release"}
-        title={`Release ${d.title}?`}
+        title={`Turn off this switch: ${d.title}?`}
         // No phrase. Releasing is the safe direction and the one an operator
         // may be doing under pressure; making them type an identifier to STOP
         // an outage would be ceremony pointed the wrong way.
-        confirmLabel={`Release ${d.title}`}
+        confirmLabel="Turn it off"
         busy={busy}
         error={error}
         onConfirm={() => run(false)}
@@ -320,7 +319,7 @@ function ControlCard({
         <p className="text-ink">{d.release}</p>
         {control.reason ? (
           <p>
-            <span className="text-dim">It was engaged because: </span>
+            <span className="text-dim">It was turned on because: </span>
             <span className="break-words text-ink">{control.reason}</span>
           </p>
         ) : null}
@@ -346,8 +345,7 @@ function NotAnIncidentLog() {
           on-call rotas. This page shows only the three switches and their current state.
         </p>
         <p className="max-w-[70ch]">
-          Every engage and release is recorded with its reason and operator, at critical and
-          high severity. The history is on{" "}
+          Each time a switch is turned on or off is recorded, with the reason and the operator. The history is on{" "}
           <Link
             href="/admin/security/audit"
             className="underline decoration-[rgba(16,16,16,0.35)] underline-offset-4"
@@ -361,7 +359,7 @@ function NotAnIncidentLog() {
           Flags. These three switches affect the whole installation.
         </p>
         <p className="max-w-[70ch] text-dim">
-          <Badge tone="neutral">what would change this</Badge> An incident record needs a new table, written when a switch is engaged or a health
+          <span className="font-medium text-ink">What would change this:</span> An incident record needs a new table, written when a switch is turned on or a health
           check fails, and a place for notes.
         </p>
       </div>

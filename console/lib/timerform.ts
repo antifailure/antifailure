@@ -78,6 +78,6 @@ export function afterSave(draft: Draft, sent: TimerFields, saved: NonNullable<Sa
 /** The saved timer in one sentence, for the person who has to choose. */
 export function savedSentence(saved: Saved): string {
   if (saved === null) return "It is now off.";
-  const which = saved.workflows.length === 0 ? "all workflows" : saved.workflows.join(", ");
+  const which = saved.workflows.length === 0 ? "all tasks" : saved.workflows.join(", ");
   return `It now runs at ${saved.time}, ${saved.timeZone.replaceAll("_", " ")}, with ${which}, from ${saved.workflowFile}.`;
 }

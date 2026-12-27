@@ -8,8 +8,8 @@ export interface McpConsent {
 }
 
 export const mcpScopeLabels: Record<string, string> = {
-  "mcp:read": "Read projects, environments, runs and reported network activity.",
-  "mcp:write": "Start environments and test workflows, and request environment cleanup.",
+  "mcp:read": "Read projects, app copies, runs and the outside calls they reported.",
+  "mcp:write": "Start app copies, run tasks, and ask for app copies to be deleted.",
 };
 
 export function consentParameters(query: string): URLSearchParams {

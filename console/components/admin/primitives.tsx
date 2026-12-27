@@ -23,6 +23,7 @@
  * a console nobody can act on.
  */
 
+import { wordFor } from "@/lib/tone";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   Badge,
@@ -226,7 +227,7 @@ export function StatusChip({ value, tone }: { value: string | null | undefined; 
   if (value === null || value === undefined || value === "") {
     return <span className="text-dim">Unknown</span>;
   }
-  return <Badge tone={tone ?? toneFor(value)}>{value.replace(/_/g, " ")}</Badge>;
+  return <Badge tone={tone ?? toneFor(value)}>{wordFor(value)}</Badge>;
 }
 
 /* -------------------------------------------------------------------------
@@ -423,6 +424,8 @@ export interface Column<T> {
   /** Right aligned with tabular figures, which is the only way a column of
    *  numbers can be compared down its length. */
   numeric?: boolean;
+  /** The column of buttons, set against the right edge. */
+  action?: boolean;
   mono?: boolean;
   /** Set only on columns the SERVER can order by. See the note on `sort`. */
   sortable?: boolean;
@@ -596,6 +599,7 @@ export function DataTable<T>({
                       // way it leads the row.
                       label={i === 0 ? undefined : c.header}
                       numeric={c.numeric}
+                      action={c.action}
                       mono={c.mono}
                     >
                       {i === 0 && href ? (
@@ -655,7 +659,11 @@ function SortableTh<T>({
 }) {
   const active = sort?.key === column.key;
   if (!onSort || !column.sortable) {
-    return <Th numeric={column.numeric}>{column.header}</Th>;
+    return (
+      <Th numeric={column.numeric} action={column.action}>
+        {column.header}
+      </Th>
+    );
   }
   const next: SortDirection = active && sort.direction === "asc" ? "desc" : "asc";
   return (

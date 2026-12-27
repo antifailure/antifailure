@@ -64,6 +64,6 @@ test("ORDER saved, typed while the answer is on its way: what was typed stays, a
 test("what is saved is said without the next run, and in one sentence", () => {
   assert.deepEqual(savedOf({ ...at("02:30"), nextAt: "2026-12-23T01:30:00Z" }), at("02:30"));
   assert.equal(savedSentence(at("04:00", { timeZone: "America/New_York" })),
-    "It now runs at 04:00, America/New York, with all workflows, from antifailure.yml.");
+    "It now runs at 04:00, America/New York, with all tasks, from antifailure.yml.");
   assert.equal(savedSentence(null), "It is now off.");
 });

@@ -197,12 +197,12 @@ export default function AdminOverviewPage() {
           </div>
         </Card>
       ) : (
-        // Each row shares a bottom edge even when its groups contain different
-        // numbers of links. Mobile keeps the natural single-column height.
+        // The two cards of a row share a bottom edge. The links keep one height,
+        // so a shorter group ends in space and not in stretched rows.
         <div className="mt-3 grid gap-5 lg:grid-cols-2">
           {groups.map((group) => (
             <Card key={group.slug} title={group.label} className="flex flex-col">
-              <ul className="lg:grid lg:flex-1 lg:auto-rows-fr">
+              <ul>
                 {group.items.map((item) => (
                   <SectionLink key={item.href} item={item} />
                 ))}
@@ -256,17 +256,17 @@ function Standing({
   const headline =
     engaged.length > 0
       ? engaged.length === 1
-        ? `${engaged[0]!.title} is engaged.`
-        : `${engaged.length} installation switches are engaged.`
+        ? `Emergency switch on: ${engaged[0]!.title}`
+        : `${engaged.length} emergency switches are on.`
       : stuckDeletions.length > 0
         ? `${count(stuckDeletions.length, "customer deletion", "customer deletions")} stopped part way.`
         : suspended.length > 0
           ? `${count(suspended.length, "organization is", "organizations are")} suspended.`
           : unprovisioned.length > 0
-            ? `${count(unprovisioned.length, "operator account has", "operator accounts have")} never been provisioned.`
+            ? `${count(unprovisioned.length, "operator account has", "operator accounts have")} no password yet.`
             : unread.length > 0
               ? "Nothing found in the checks that answered."
-              : "Nothing is engaged and nothing is waiting.";
+              : "No emergency switch is on, and nothing is waiting.";
 
   // The badge follows the SAME cascade as the headline, and that is not a
   // refactor for tidiness. An earlier version derived the tone from a shorter
@@ -291,16 +291,16 @@ function Standing({
 
   const found =
     engaged.length > 0
-      ? `While a switch is engaged, Antifailure refuses some work. ${engaged
+      ? `While it is on, Antifailure refuses some work: ${engaged
           .map((c) => c.title)
-          .join(", ")}. Release it from Incidents & Kill Switches.`
+          .join(", ")}. Turn it off under Incidents & Kill Switches.`
       : stuckDeletions.length > 0
         ? "A customer asked to be deleted, and the deletion failed. The rest of the product can look normal while this is true."
         : suspended.length > 0
-          ? "A suspended organization cannot start new work. Environments it already has keep running."
+          ? "A suspended organization cannot start new work. App copies it already has keep running."
           : unprovisioned.length > 0
             ? "Nobody can sign in to an account with no password."
-            : `This covers ${count(standing.organizations.total, "organization", "organizations")} and ${count(standing.environments.live, "live environment", "live environments")}.`;
+            : `This covers ${count(standing.organizations.total, "organization", "organizations")} and ${count(standing.environments.live, "live app copy", "live app copies")}.`;
 
   // The unread clause is appended to EVERY branch, not only to the one where
   // nothing was found. A reader who sees "Partly read" beside a real finding
@@ -406,10 +406,10 @@ function Attention({
     items.push({
       key: "controls",
       count: engaged.length,
-      title: engaged.length === 1 ? "An installation switch is engaged" : "Installation switches are engaged",
+      title: engaged.length === 1 ? "An emergency switch is on" : "Emergency switches are on",
       detail: engaged
-        .map((c) => `${c.title}${c.reason ? `, because ${c.reason}` : ""}`)
-        .join(". "),
+        .map((c) => `${c.title}${c.reason ? `: ${c.reason.replace(/\.+$/, "")}` : ""}.`)
+        .join(" "),
       href: "/admin/operations/incidents",
       action: "Review the switches",
       tone: "fail",
@@ -448,8 +448,8 @@ function Attention({
           : "Organizations are suspended",
       detail: standing.suspended
         .slice(0, 3)
-        .map((o) => `${o.slug}${o.reason ? `, ${o.reason}` : ""}`)
-        .join(". "),
+        .map((o) => `${o.slug}${o.reason ? `, ${o.reason.replace(/\.+$/, "")}` : ""}.`)
+        .join(" "),
       href: "/admin/customers/users",
       action: "Open organizations",
       tone: "warn",
@@ -462,8 +462,8 @@ function Attention({
       count: unprovisioned.length,
       title:
         unprovisioned.length === 1
-          ? "An operator account is waiting to be provisioned"
-          : "Operator accounts are waiting to be provisioned",
+          ? "An operator account has no password yet"
+          : "Some operator accounts have no password yet",
       detail: `${unprovisioned
         .slice(0, 3)
         .map((o) => o.email)
@@ -479,7 +479,7 @@ function Attention({
     return (
       <Empty title="Nothing needs an operator right now">
         Checked: organizations suspended, customer deletions that stopped part way
-        {checkedOperators ? ", operator accounts waiting to be provisioned" : ""}
+        {checkedOperators ? ", operator accounts with no password" : ""}
         {checkedControls ? ", and installation switches" : ""}.
         {checkedOperators && checkedControls
           ? ""
@@ -539,7 +539,7 @@ function Figures({
   const rows: { label: string; value: string; note?: string }[] = [
     { label: "Organizations", value: standing.organizations.total.toLocaleString() },
     { label: "Suspended", value: standing.organizations.suspended.toLocaleString() },
-    { label: "Live environments", value: standing.environments.live.toLocaleString() },
+    { label: "Live app copies", value: standing.environments.live.toLocaleString() },
   ];
 
   if (activity) {
@@ -666,7 +666,7 @@ function SectionLink({ item }: { item: AdminNavItem }) {
     <li className="border-b border-rule last:border-b-0">
       <NavLink
         href={item.href}
-        className="flex min-h-11 items-start gap-3 px-4 py-3 transition-colors hover:bg-[rgba(16,16,16,0.035)] lg:h-full lg:items-center"
+        className="flex min-h-11 items-start gap-3 px-4 py-3 transition-colors hover:bg-[rgba(16,16,16,0.035)]"
       >
         <Icon className="mt-0.5 h-4 w-4 shrink-0 text-muted" />
         <span className="min-w-0">

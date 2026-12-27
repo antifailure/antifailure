@@ -123,7 +123,7 @@ export function Fact({ label, children }: { label: string; children: React.React
   return (
     <div className="min-w-0">
       <dt className="text-[11px] font-medium uppercase tracking-[0.08em] text-dim">{label}</dt>
-      <dd className="mt-1 truncate text-[13px] text-ink">{children}</dd>
+      <dd className="mt-1 break-words text-[13px] text-ink">{children}</dd>
     </div>
   );
 }
@@ -193,7 +193,7 @@ export function Sessions({ csrf }: { csrf: string }) {
                       <Th>From</Th>
                       <Th>Last used</Th>
                       <Th>Expires</Th>
-                      <Th>
+                      <Th action>
                         <span className="sr-only">Sign out</span>
                       </Th>
                     </tr>
@@ -230,7 +230,7 @@ export function Sessions({ csrf }: { csrf: string }) {
                         <Td label="Expires">
                           <When value={row.expiresAt} />
                         </Td>
-                        <Td label="Sign out">
+                        <Td label="Sign out" action>
                           <Button
                             variant="danger"
                             busy={busy === row.id}
@@ -293,7 +293,7 @@ export function ExportCard({ csrf, slug }: { csrf: string; slug: string }) {
     >
       <div className="space-y-4 px-4 py-4">
         <p className="max-w-[62ch] text-[13px] leading-6 text-muted">
-          People, repositories, masking rules, network rules, environments, runs, results,
+          People, repositories, masking rules, network rules, app copies, runs, results,
           billing history and the audit log. It uses the names you know, with no internal
           identifiers. You can commit the masking and network files inside it as they are.
         </p>
@@ -347,8 +347,8 @@ const STEPS: { key: Deletion["step"]; label: string; detail: (d: Deletion) => st
     label: "Stop what is running",
     detail: (d) =>
       d.stoppedWork
-        ? `${count(d.stoppedWork.environments, "environment")} deleted, ${count(d.stoppedWork.runs, "run")} cancelled`
-        : "Environments are deleted and queued runs are cancelled",
+        ? `${count(d.stoppedWork.environments, "app copy", "app copies")} deleted, ${count(d.stoppedWork.runs, "run")} cancelled`
+        : "App copies are deleted and queued runs are cancelled",
   },
   {
     key: "cancel_subscription",
@@ -375,11 +375,11 @@ const STEPS: { key: Deletion["step"]; label: string; detail: (d: Deletion) => st
       d.revokedCredentials
         ? [
             count(d.revokedCredentials.engineTokens, "access token"),
-            count(d.revokedCredentials.providerKeys, "provider key"),
+            count(d.revokedCredentials.providerKeys, "AI provider key"),
             count(d.revokedCredentials.sessions, "session"),
             count(d.revokedCredentials.installations, "App installation"),
           ].join(", ")
-        : "Access tokens, provider keys, sessions and the GitHub App installation",
+        : "Access tokens, AI provider keys, sessions and the GitHub App installation",
   },
   {
     key: "export",
@@ -614,7 +614,7 @@ export function Deleting({
           }}
         >
           <p>
-            The organization stays. Environments already deleted stay deleted. Credentials
+            The organization stays. App copies already deleted stay deleted. Credentials
             already revoked stay revoked, and you can create new ones.
           </p>
           <p>
@@ -643,7 +643,7 @@ export function Deleting({
           <li>Everything running is deleted, and nothing new can start.</li>
           <li>The subscription is cancelled at Stripe, at the end of the period you paid for.</li>
           <li>Nothing else happens until that period ends. You keep what you bought.</li>
-          <li>Access tokens, provider keys, sessions and the GitHub App installation are revoked.</li>
+          <li>Access tokens, AI provider keys, sessions and the GitHub App installation are revoked.</li>
           <li>
             A complete copy is made and you get a link to it, kept for{" "}
             {org.exportRetentionDays} days.
@@ -710,19 +710,18 @@ export function Deleting({
           {org.counts ? (
             <>
               This deletes {count(org.counts.repositories, "repository", "repositories")},{" "}
-              {count(org.counts.members, "person", "people")}, every environment, every run and result, the masking rules, the network rules, the
+              {count(org.counts.members, "person", "people")}, every app copy, every run and result, the masking rules, the network rules, the
               billing history and the audit log.
             </>
           ) : (
             <>
-              This deletes every repository, every membership, every environment, every run and result, the masking rules, the network rules, the
+              This deletes every repository, every membership, every app copy, every run and result, the masking rules, the network rules, the
               billing history and the audit log.
             </>
           )}
         </p>
         <p>
-          Your own database is not touched. No snapshot, masked copy or captured request body is
-          ever sent here.
+          Your own database is not touched. No snapshot, database copy or captured request body is ever sent here.
         </p>
         <p>You can call it off at any point before it finishes.</p>
       </Confirm>

@@ -96,7 +96,7 @@ test("the banner counts what happened rather than only that nothing did", () => 
   const notice = nothingWasVerifiedNotice(["blocked", "unverified", "unverified"]);
   assert.notEqual(notice, null);
   assert.match(notice!, /3 results/);
-  assert.match(notice!, /One never reached your app\./);
+  assert.match(notice!, /One could not be finished\./);
   assert.match(notice!, /2 ran, but nothing was checked\./);
   // The load view's sentence, on purpose, so two screens describing one outcome
   // do not teach a reader two vocabularies.
@@ -214,7 +214,7 @@ test("the empty state stops telling a finished run it is probably still going", 
 
   const unknown = noVerdictsReason("something_new");
   assert.doesNotMatch(unknown, /still going/);
-  assert.match(unknown, /not one this console recognizes/);
+  assert.match(unknown, /not one this page recognizes/);
 });
 
 /* -------------------------------------------------------------------------
@@ -460,7 +460,7 @@ test("a report that names no environment says why there is no run, rather than s
 
   const finished = runForReport({ envId: null, pending: false }, [{ id: "x", env_id: "web-1" }]);
   assert.equal(finished.kind, "none");
-  assert.match((finished as { reason: string }).reason, /without naming an environment/);
+  assert.match((finished as { reason: string }).reason, /without naming an app copy/);
 });
 
 test("an environment with no run row says so, and never borrows another environment's run", () => {

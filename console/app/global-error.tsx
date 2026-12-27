@@ -12,7 +12,7 @@ export default function GlobalError({ error, reset }: { error: Error & { digest?
     <html lang="en">
       <body className="bg-paper text-ink">
         <div className="px-6 py-16 text-center" role="alert">
-          <p className="text-[14px] font-medium">The console stopped working</p>
+          <p className="text-[14px] font-medium">The dashboard stopped working</p>
           <p className="mx-auto mt-2 max-w-[52ch] text-[13px] leading-6 text-muted">
             {error.digest
               ? "The page failed to load. Try again. If it fails again, send us the reference below."

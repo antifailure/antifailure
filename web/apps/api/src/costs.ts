@@ -116,8 +116,8 @@ export function checkCostCap(
       current: round(runHours),
       limit: caps.perRunHours,
       reason:
-        `This run would hold an environment for ${hours(runHours)}, and the ${plan} plan allows ` +
-        `${hours(caps.perRunHours)} in one run. Lower runtime.ttl in the manifest, or ask an owner ` +
+        `This run would keep an app copy for ${hours(runHours)}, and the ${plan} plan allows ` +
+        `${hours(caps.perRunHours)} in one run. Lower runtime.ttl in antifailure.yaml, or ask an owner ` +
         `of this organization to change the plan. Nothing was created and nothing was removed.`,
     }
   }

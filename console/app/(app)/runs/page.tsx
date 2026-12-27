@@ -1,5 +1,6 @@
 "use client";
 
+import { runKindWord, wordFor } from "@/lib/tone";
 import { Fragment, Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { bytes, when } from "@/lib/format";
@@ -207,7 +208,7 @@ function Detail({
         <Loaded state={artifacts} skeleton={<CardSkeleton count={1} />} framed>
           {(rows) => {
             const file = rows.find((a) => a.id === moment.file && a.kind === "video");
-            return <Recording moment={moment} href={file ? artifactHref(file) : null} workflow={file?.workflow || "This workflow"} />;
+            return <Recording moment={moment} href={file ? artifactHref(file) : null} workflow={file?.workflow || "This task"} />;
           }}
         </Loaded>
       ) : null}
@@ -222,9 +223,9 @@ function Detail({
             <dl className="grid gap-x-8 gap-y-4 px-4 py-4 sm:grid-cols-2">
               {[
                 ["Repository", r.repository],
-                ["Environment", r.env_id],
+                ["App copy", r.env_id],
                 ["Branch", r.pull_request ? `${r.branch} #${r.pull_request}` : r.branch],
-                ["Kind", r.kind],
+                ["Kind", runKindWord(r.kind)],
                 ["Started", r.started_at ? when(r.started_at) : "not started"],
                 ["Finished", r.finished_at ? when(r.finished_at) : "not finished"],
               ].map(([k, v]) => (
@@ -236,7 +237,7 @@ function Detail({
               <div>
                 <dt className="text-[11px] uppercase tracking-[0.08em] text-dim">State</dt>
                 <dd className="mt-1">
-                  <Badge tone={toneFor(r.state)}>{r.state}</Badge>
+                  <Badge tone={toneFor(r.state)}>{wordFor(r.state)}</Badge>
                 </dd>
               </div>
             </dl>
@@ -244,7 +245,7 @@ function Detail({
         </Loaded>
       </Card>
 
-      <Card title="Verdicts" note="One result for each workflow in this run.">
+      <Card title="Results" note="One result for each task in this run.">
         <Loaded state={verdicts} skeleton={<TableSkeleton rows={3} cols={4} />}>
           {(rows) =>
             rows.length === 0 ? (
@@ -256,7 +257,7 @@ function Detail({
                 <Table>
                   <thead>
                     <tr>
-                      <Th>Workflow</Th>
+                      <Th>Task</Th>
                       <Th>Test user</Th>
                       <Th>Result</Th>
                       <Th>Summary</Th>
@@ -271,7 +272,7 @@ function Detail({
                           <Td mono>{v.workflow}</Td>
                           <Td label="Test user">{v.persona ?? "--"}</Td>
                           <Td label="Result">
-                            <Badge tone={toneFor(v.value)}>{v.value}</Badge>
+                            <Badge tone={toneFor(v.value)}>{wordFor(v.value)}</Badge>
                           </Td>
                           <Td label="Summary">{v.summary ?? "--"}</Td>
                           <Td label="Steps" numeric>{v.steps ?? "--"}</Td>
@@ -284,7 +285,7 @@ function Detail({
                             still says none was recorded, because there it is
                             the absence somebody needs to know about. */}
                         {v.value === "pass" && reproductionText(v.reproduction) === null ? null : (
-                          <RowDetail span={VERDICT_COLUMNS} label="Reproduction">
+                          <RowDetail span={VERDICT_COLUMNS} label="How to see it yourself">
                             <Reproduction value={v.reproduction} />
                           </RowDetail>
                         )}
@@ -304,23 +305,20 @@ function Detail({
       {changes ? <RunChanges key={String(inFlight)} of={{ runId }} /> : null}
 
       <Card
-        title="Artifacts"
-        note="The recordings uploaded for each workflow. One that was not kept is marked."
+        title="Recordings" note="The video, trace and screenshots kept for each task. A file that was not kept is marked."
       >
         <Loaded state={artifacts} skeleton={<TableSkeleton rows={3} cols={5} />}>
           {(rows) =>
             rows.length === 0 ? (
-              <Empty title="No artifacts">
-                Nothing was stored for this run. Recordings stay on the machine that ran it when
-                artifact storage is off in Settings, when it is full, and for a pull request from
-                a fork.
+              <Empty title="No recordings">
+                Nothing was stored for this run. Recordings stay on the machine that ran the test when keeping them is off in Settings, when the space is full, and for a pull request from a fork.
               </Empty>
             ) : (
               <TableWrap>
                 <Table>
                   <thead>
                     <tr>
-                      <Th>Workflow</Th>
+                      <Th>Task</Th>
                       <Th>Kind</Th>
                       <Th numeric>Step</Th>
                       <Th>Type</Th>
@@ -470,7 +468,7 @@ function PullRequestReport({
                 ) : null}
                 <dl className="grid gap-x-8 gap-y-3 sm:grid-cols-3">
                   {[
-                    ["Environment", r.environment ?? r.envId ?? "--"],
+                    ["App copy", r.environment ?? r.envId ?? "--"],
                     ["Duration", r.duration ?? "--"],
                     ["Finished", r.finishedAt ? when(r.finishedAt) : pending ? "running" : "--"],
                   ].map(([k, v]) => (
@@ -605,15 +603,15 @@ function Start({ onStarted }: { onStarted: () => void }) {
   return (
     <Card
       title="Start a run"
-      note="Starts the GitHub workflow in your repository, on the environment's branch."
+      note="Starts the GitHub workflow in your repository, on the app copy's branch."
     >
       <Loaded state={environments} skeleton={<TableSkeleton rows={1} cols={3} />}>
         {(data) => {
           const live = data.environments.filter((e) => e.state !== "torn_down");
           if (live.length === 0) {
             return (
-              <Empty title="Create an environment first" action={<LinkButton href="/environments" variant="secondary">Set up an environment</LinkButton>}>
-                A run tests your workflows in an environment, a temporary copy of your app.
+              <Empty title="Create an app copy first" action={<LinkButton href="/environments" variant="secondary">Set up an app copy</LinkButton>}>
+                A run tests your tasks in an app copy, a temporary copy of your app.
                 Create one, then come back here to start a run.
               </Empty>
             );
@@ -649,33 +647,32 @@ function Start({ onStarted }: { onStarted: () => void }) {
                 }
               }}
             >
-              <div className="grid gap-3 sm:grid-cols-[2fr_1fr_auto] sm:items-end">
-                <Field label="Environment">
-                  <select
-                    className={inputClass}
-                    value={chosen}
-                    onChange={(e) => setEnvId(e.target.value)}
-                  >
-                    {live.map((e) => (
-                      <option key={e.env_id} value={e.env_id}>
-                        {e.env_id} ({e.branch})
-                      </option>
-                    ))}
-                  </select>
-                </Field>
+              <div className="grid gap-3 sm:grid-cols-4">
+                <div className="sm:col-span-3">
+                  <Field label="App copy">
+                    <select
+                      className={inputClass}
+                      value={chosen}
+                      onChange={(e) => setEnvId(e.target.value)}
+                    >
+                      {live.map((e) => (
+                        <option key={e.env_id} value={e.env_id}>
+                          {e.env_id} ({e.branch})
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                </div>
                 <Field label="Run">
                   <select
                     className={inputClass}
                     value={kind}
                     onChange={(e) => setKind(e.target.value === "load" ? "load" : "agents")}
                   >
-                    <option value="agents">agents</option>
-                    <option value="load">load</option>
+                    <option value="agents">Tasks</option>
+                    <option value="load">Load test</option>
                   </select>
                 </Field>
-                <Button type="submit" variant="primary" busy={busy}>
-                  {busy ? "Asking" : "Start"}
-                </Button>
               </div>
               {/* The knobs for the chosen run. Every one is optional: left
                   blank it is not sent, so the command falls back to its own
@@ -683,7 +680,7 @@ function Start({ onStarted }: { onStarted: () => void }) {
               {kind === "agents" ? (
                 <div className="mt-3 grid gap-3 sm:grid-cols-4">
                   <div className="sm:col-span-3">
-                    <Field label="Workflows">
+                    <Field label="Tasks">
                       <input
                         className={inputClass}
                         value={workflows}
@@ -742,6 +739,11 @@ function Start({ onStarted }: { onStarted: () => void }) {
                   </Field>
                 </div>
               )}
+              <div className="mt-4">
+                <Button type="submit" variant="primary" busy={busy}>
+                  {busy ? "Asking" : "Start"}
+                </Button>
+              </div>
               {/* Under the row rather than in a Field: a hint inside one grid
                   cell makes it taller, and items-end then lifts that input
                   clear of the ones beside it. */}
@@ -753,7 +755,7 @@ function Start({ onStarted }: { onStarted: () => void }) {
                 <p role={asked ? "status" : undefined} className="mt-2.5 text-[12px] leading-5 text-dim">
                   {asked ??
                     (kind === "agents"
-                      ? "Separate workflows with commas, or leave empty to run all. Use the same seed to compare two runs."
+                      ? "Separate tasks with commas, or leave empty to run all. Use the same seed to compare two runs."
                       : "Every field is optional. A run lasts one minute by default. Scale multiplies production's rate, and concurrency caps requests in flight. The same seed sends the same sequence.")}
                 </p>
               )}
@@ -855,7 +857,7 @@ function Runs() {
   return (
     <Page
       title="Runs"
-      lede="Every run across every environment, newest first. A run with failing verdicts is one that found something."
+      lede="Every time Antifailure tested an app copy, newest first. A run with a failed result found a problem."
     >
       {views}
       {may(session.data?.role, "agents.run") ? (
@@ -868,8 +870,8 @@ function Runs() {
         <Loaded state={state} skeleton={<TableSkeleton rows={6} cols={5} />}>
           {(data) =>
             data.length === 0 ? (
-              <Empty title="No runs yet" action={<LinkButton href="/cli#first-run" variant="secondary">Run your first workflow</LinkButton>}>
-                Run the workflows in antifailure.yaml, and the results appear here.
+              <Empty title="No runs yet" action={<LinkButton href="/cli#first-run" variant="secondary">Run your first task</LinkButton>}>
+                Run the tasks in antifailure.yaml, and the results appear here.
               </Empty>
             ) : (
               <>
@@ -879,9 +881,9 @@ function Runs() {
                     <tr>
                       <Th>Kind</Th>
                       <Th>Repository</Th>
-                      <Th>Environment</Th>
+                      <Th>App copy</Th>
                       <Th>State</Th>
-                      <Th numeric>Verdicts</Th>
+                      <Th numeric>Results</Th>
                       <Th>Started</Th>
                     </tr>
                   </thead>
@@ -896,14 +898,14 @@ function Runs() {
                       return (
                         <Row key={r.id} onClick={() => router.push(`/runs?run=${r.id}`)}>
                           <Td>
-                            <CellLink href={`/runs?run=${r.id}`}>{r.kind}</CellLink>
+                            <CellLink href={`/runs?run=${r.id}`}>{runKindWord(r.kind)}</CellLink>
                           </Td>
                           <Td label="Repository">{r.repository}</Td>
-                          <Td label="Environment" mono>{r.env_id}</Td>
+                          <Td label="App copy" mono>{r.env_id}</Td>
                           <Td label="State">
-                            <Badge tone={toneFor(r.state)}>{r.state}</Badge>
+                            <Badge tone={toneFor(r.state)}>{wordFor(r.state)}</Badge>
                           </Td>
-                          <Td label="Verdicts" numeric>
+                          <Td label="Results" numeric>
                             {summary === null ? (
                               <span className="text-dim">--</span>
                             ) : (

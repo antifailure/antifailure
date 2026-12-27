@@ -52,7 +52,7 @@ test("a refused value is told beside its field, in words", () => {
     workflowFile: "Enter the name of the file alone, such as antifailure.yml, without its folder.",
     time: "Enter a time, such as 02:30.",
   });
-  assert.deepEqual(refusedFields(refusal(["workflows"])), { workflows: "Name 50 workflows at most, or leave it empty for all." });
+  assert.deepEqual(refusedFields(refusal(["workflows"])), { workflows: "Name 50 tasks at most, or leave it empty for all." });
   assert.deepEqual(refusedFields(refusal(["workflows", 1])), {
     workflows: "Name 2 is too long. A name has 200 characters at most.",
   });

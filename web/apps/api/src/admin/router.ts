@@ -279,7 +279,7 @@ export const adminRouter = router({
             suspended: true,
             // Said in the response as well as in the console, because this is
             // the sentence an operator repeats to whoever asked for it.
-            effect: 'No new environments, agent runs or events. Anything already running keeps running.',
+            effect: 'No new app copies, agent runs or events. Anything already running keeps running.',
           }
         })
       }),

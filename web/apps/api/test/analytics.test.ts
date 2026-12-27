@@ -1081,9 +1081,9 @@ describe('the analytics stream', { skip: hasDatabase ? false : 'no Postgres at A
       )
       const by = new Map(steps.map((s) => [s.step, s.organizations]))
       assert.equal(by.get('Organizations'), 1, 'the one day window did not hold exactly the orphan')
-      assert.equal(by.get('Environment up'), 0)
+      assert.equal(by.get('App copy started'), 0)
       assert.equal(
-        by.get('Proven run'),
+        by.get('First real result'),
         0,
         'an organization with a proven run and no environment was counted at the proven step, ' +
           'so the funnel is not nested and the caption on the page is false',

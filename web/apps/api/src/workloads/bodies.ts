@@ -197,7 +197,7 @@ export function parseBody(kind: WorkloadKind, raw: unknown): ParsedBody {
     const first = parsed.error.issues[0]
     const where = first?.path.length ? first.path.join('.') : 'the body'
     throw new BodyRefused(
-      `a ${kind} workload cannot say that: ${where}, ${first?.message ?? 'is not valid'}`,
+      `a saved test of this kind cannot say that: ${where}, ${first?.message ?? 'is not valid'}`,
     )
   }
   const body = parsed.data as WorkloadBody

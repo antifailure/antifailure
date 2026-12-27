@@ -19,7 +19,7 @@ export function Recording({ moment, href, workflow }: { moment: Moment; href: st
         <Empty title={href === null ? "This recording is gone" : "This recording could not be played"}>
           {href === null
             ? "Recordings are deleted after the time set in Settings. The results of the run are below."
-            : "Reload the page to try again. The file is also listed under Artifacts."}
+            : "Reload the page to try again. The file is also listed under Recordings."}
         </Empty>
       </Card>
     );

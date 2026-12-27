@@ -36,6 +36,8 @@ export function More({
   error: ApiError | null;
   onMore: () => void;
 }) {
+  // An empty list already says so above. "All 0 requests." under it says nothing.
+  if (shown === 0 && !hasMore && !error) return null;
   const things = `${shown} ${shown === 1 ? noun.one : noun.many}`;
   return (
     <div className="border-t border-rule px-4 py-3">

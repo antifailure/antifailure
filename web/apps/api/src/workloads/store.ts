@@ -399,8 +399,8 @@ export async function startRun(db: Db, input: StartInput): Promise<StartOutcome>
     throw new TRPCError({
       code: 'PRECONDITION_FAILED',
       message:
-        `This workload is already ${live[0].state} against that environment, as run ` +
-        `${live[0].id}. Two copies of one workload against one environment measure ` +
+        `This saved test is already ${live[0].state} against that app copy, as run ` +
+        `${live[0].id}. Two copies of one saved test against one app copy measure ` +
         `each other rather than the application. Cancel it, or wait for it to finish.`,
     })
   }

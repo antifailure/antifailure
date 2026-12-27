@@ -20,7 +20,7 @@ import {
   When,
   inputClass,
 } from "@/components/ui";
-import { Fact, Facts, KindMark, StateBadge, VerdictBadge } from "@/components/load/primitives";
+import { Fact, Facts, KindMark, RunOutcome } from "@/components/load/primitives";
 import {
   BodyFields,
   BodyView,
@@ -99,13 +99,13 @@ function Start({
   return (
     <Card
       title="Start a run"
-      note="Starts the GitHub workflow in your repository, against an environment that is already up."
+      note="Starts the GitHub workflow in your repository, against an app copy that is already up."
     >
       {environments.status === "error" && environments.error ? (
         <LoadError
           error={environments.error}
           retry={environments.reload}
-          reading="this organization's environments"
+          reading="this organization's app copies"
           needs="environments.view"
         />
       ) : environments.status === "loading" || environments.data === null ? (
@@ -121,19 +121,19 @@ function Start({
             ).length;
             return (
               <Empty
-                title="No environment to run against"
+                title="No app copy to run against"
                 action={
                   <a
                     className="inline-flex h-11 items-center justify-center rounded-md bg-ink px-4 text-[14px] font-medium text-white transition-colors hover:bg-[#2b2b2b]"
                     href="/environments"
                   >
-                    Start an environment
+                    Start an app copy
                   </a>
                 }
               >
                 {otherRepos > 0
-                  ? `This workload belongs to ${detail.workload.repository ?? "its own repository"} and needs an environment from that repository. The ones that are up belong to others.`
-                  : "This needs an environment to run against. Ask for one, and it appears here when it is up."}
+                  ? `This saved test belongs to ${detail.workload.repository ?? "its own repository"} and needs an app copy from that repository. The ones that are up belong to others.`
+                  : "This needs an app copy to run against. Ask for one, and it appears here when it is up."}
               </Empty>
             );
           }
@@ -171,7 +171,7 @@ function Start({
               }}
             >
               <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="Environment">
+                <Field label="App copy">
                   <select
                     className={inputClass}
                     value={chosen}
@@ -199,7 +199,7 @@ function Start({
                     {detail.versions.map((v) => (
                       <option key={v.id} value={String(v.version)}>
                         v{v.version}
-                        {v.source === "promoted" ? " (promoted)" : ""}
+                        {v.source === "promoted" ? " (from an exploration)" : ""}
                       </option>
                     ))}
                   </select>
@@ -230,7 +230,7 @@ function Start({
               <p className="mt-4 max-w-[74ch] border-t border-rule pt-3 text-[12px] leading-6 text-dim">
                 This asks GitHub to run{" "}
                 <code className="font-mono">.github/workflows/antifailure.yml</code> on the
-                environment's branch, so your database and credentials stay in your own cloud. A
+                app copy's branch, so your database and credentials stay in your own cloud. A
                 scenario or an exploration needs the inputs in the current{" "}
                 <code className="font-mono">examples/github-workflow.yml</code>. With an older
                 copy, GitHub refuses and the run says so.
@@ -327,7 +327,7 @@ function NewVersion({
 
         {promoted ? (
           <p className="mt-3 max-w-[74ch] text-[12px] leading-6 text-dim">
-            This workload came from an exploration, so it has a block to paste into your
+            This saved test came from an exploration, so it has a block to paste into your
             repository. A version saved here keeps that block.
           </p>
         ) : null}
@@ -372,7 +372,7 @@ function Versions({ versions }: { versions: Version[] }) {
   if (versions.length === 0) {
     return (
       <Empty title="No versions">
-        Every workload has at least one version, so this record is incomplete.
+        Every saved test has at least one version, so this record is incomplete.
       </Empty>
     );
   }
@@ -386,7 +386,7 @@ function Versions({ versions }: { versions: Version[] }) {
               <Th>Where it came from</Th>
               <Th>Created</Th>
               <Th>Note</Th>
-              <Th>Definition</Th>
+              <Th action>Definition</Th>
             </tr>
           </thead>
           <tbody>
@@ -395,7 +395,7 @@ function Versions({ versions }: { versions: Version[] }) {
                 <Td>v{v.version}</Td>
                 <Td label="Where it came from">
                   {v.source === "promoted" ? (
-                    <Badge tone="neutral">Promoted</Badge>
+                    <Badge tone="neutral">From an exploration</Badge>
                   ) : (
                     <span className="text-muted">Written here</span>
                   )}
@@ -406,7 +406,7 @@ function Versions({ versions }: { versions: Version[] }) {
                 <Td label="Note" className="max-w-[40ch]">
                   {v.notes ?? "--"}
                 </Td>
-                <Td label="Definition">
+                <Td label="Definition" action>
                   <Button onClick={() => setOpen(open === v.id ? null : v.id)}>
                     {open === v.id ? "Hide" : "Show"}
                   </Button>
@@ -460,14 +460,14 @@ function RunsCard({
   onOpen: (runId: string) => void;
 }) {
   return (
-    <Card title="Runs" note="Every run of this workload, newest first.">
+    <Card title="Runs" note="Every run of this saved test, newest first.">
       {state.status === "error" && state.error ? (
         <LoadError error={state.error} retry={state.reload} />
       ) : state.status === "loading" ? (
         <TableSkeleton rows={4} cols={5} />
       ) : state.items.length === 0 ? (
         <Empty title="Never run">
-          Start this workload above, and its result appears here.
+          Start this saved test above, and its result appears here.
         </Empty>
       ) : (
         <>
@@ -481,9 +481,8 @@ function RunsCard({
                       a word that got cut off. */}
                   <Th>Requested</Th>
                   <Th>Result</Th>
-                  <Th>State</Th>
                   <Th>Version</Th>
-                  <Th>Environment</Th>
+                  <Th>App copy</Th>
                   <Th>Finished</Th>
                 </tr>
               </thead>
@@ -496,13 +495,10 @@ function RunsCard({
                       </CellLink>
                     </Td>
                     <Td label="Result">
-                      <VerdictBadge verdict={r.verdict} />
-                    </Td>
-                    <Td label="State">
-                      <StateBadge state={r.state} />
+                      <RunOutcome verdict={r.verdict} state={r.state} />
                     </Td>
                     <Td label="Version">{r.version === null ? "--" : `v${r.version}`}</Td>
-                    <Td label="Environment" mono>
+                    <Td label="App copy" mono>
                       {r.envId ?? "--"}
                     </Td>
                     <Td label="Finished">
@@ -525,7 +521,7 @@ function RunsCard({
             widening={state.widening}
             widenError={state.widenError}
             onWiden={state.widen}
-            narrow="Older runs of this workload are not reachable from here yet."
+            narrow="Older runs of this saved test are not reachable from here yet."
           />
         </>
       )}
@@ -555,7 +551,7 @@ function Archive({ slug, onArchived }: { slug: string; onArchived: () => void })
         </p>
       ) : (
         <p className="text-[12.5px] leading-6 text-muted">
-          This hides the workload. You can still read every run of it.
+          This hides the saved test. You can still read every run of it.
         </p>
       )}
       <Button
@@ -615,10 +611,10 @@ export function WorkloadDetailView({
   if (detail === null || detail === undefined) {
     return (
       <Empty
-        title="That workload is not here"
+        title="That saved test is not here"
         action={<Button onClick={onClose}>Back to Load</Button>}
       >
-        This workload does not exist, was archived, or belongs to another organization.
+        This saved test does not exist, was archived, or belongs to another organization.
       </Empty>
     );
   }
@@ -712,16 +708,16 @@ export function WorkloadDetailView({
 
       {detail.workload.kind === "exploration" ? (
         <Card
-          title="Turn what it found into a workflow"
-          note="A workflow repeats the path an exploration found."
+          title="Turn what it found into a task"
+          note="A task repeats the path an exploration found."
         >
           <div className="px-4 py-4">
             <p className="max-w-[74ch] text-[12.5px] leading-6 text-muted">
               On the Load page, paste what <code className="font-mono">af explore --json</code>{" "}
-              printed. It becomes a browser workflow, with a list of anything left out.
+              printed. It becomes a browser task, with a list of anything left out.
             </p>
             <div className="mt-3">
-              <Button onClick={() => onPromote(detail.workload.slug)}>Promote an exploration</Button>
+              <Button onClick={() => onPromote(detail.workload.slug)}>Turn it into a task</Button>
             </div>
           </div>
         </Card>
@@ -798,7 +794,7 @@ export function NewWorkload({ onCreated }: { onCreated: (slug: string) => void }
         <TableSkeleton rows={2} cols={3} />
       ) : repositories.data.length === 0 ? (
         <Empty title="No repository connected">
-          A workload belongs to a repository. Install the GitHub App on at least one first.
+          A saved test belongs to a repository. Install the GitHub App on at least one first.
         </Empty>
       ) : (
         (() => {

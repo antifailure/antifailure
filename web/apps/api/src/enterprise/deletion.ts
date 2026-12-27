@@ -672,7 +672,7 @@ async function cancelSubscription(deps: DeletionDeps, orgId: string): Promise<bo
       // at all. The other two are named because they are what makes the whole
       // configuration resolve, which is the condition being reported.
       throw new DeletionError(
-        'This organization has a live subscription and this control plane is not configured to ' +
+        'This organization has a live subscription and this installation is not configured to ' +
           'talk to Stripe, so the subscription cannot be cancelled from here. Cancelling needs ' +
           'AF_STRIPE_SECRET_KEY; billing turns on only when AF_STRIPE_WEBHOOK_SECRET and ' +
           'AF_STRIPE_PRICE_TEAM are set with it. Set those three, or cancel the subscription in ' +

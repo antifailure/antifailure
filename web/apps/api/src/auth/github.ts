@@ -114,9 +114,9 @@ export function blockerFor(cause: DispatchCause, s: Subject, said = ''): Dispatc
   const owner = s.repository.split('/')[0] ?? s.repository
   const messages: Record<DispatchCause, string> = {
     'no-app-configured':
-      'This control plane has no GitHub App configured, so it cannot ask GitHub to run ' +
+      'This installation has no GitHub App configured, so it cannot ask GitHub to run ' +
       'anything. Set AF_GITHUB_APP_ID, AF_GITHUB_APP_PRIVATE_KEY and ' +
-      'AF_GITHUB_APP_WEBHOOK_SECRET on the control plane and restart it.',
+      'AF_GITHUB_APP_WEBHOOK_SECRET on the server and restart it.',
     'app-not-installed':
       `The Antifailure GitHub App is not installed on ${s.repository}. Add that repository ` +
       `to the App's installation in the ${owner} organization on GitHub, under Settings, ` +

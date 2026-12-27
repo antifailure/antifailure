@@ -243,7 +243,7 @@ function Invitations({ csrf, mayManage }: { csrf: string; mayManage: boolean }) 
                       <Th>Role</Th>
                       <Th>Invited by</Th>
                       <Th>Expires</Th>
-                      <Th>
+                      <Th action>
                         <span className="sr-only">Actions</span>
                       </Th>
                     </tr>
@@ -271,9 +271,9 @@ function Invitations({ csrf, mayManage }: { csrf: string; mayManage: boolean }) 
                                 something that is still going to happen. */}
                             {isOpen ? <When value={row.expiresAt} /> : <span className="text-dim">--</span>}
                           </Td>
-                          <Td label="Actions">
+                          <Td label="Actions" action>
                             {mayManage && isOpen ? (
-                              <span className="flex flex-wrap gap-2">
+                              <span className="flex flex-wrap gap-2 sm:justify-end">
                                 <Button
                                   busy={busy === `resend-${row.id}`}
                                   onClick={async () => {
@@ -564,7 +564,7 @@ function Members() {
                         <Th>Source</Th>
                         <Th>Joined</Th>
                         {mayManage ? (
-                          <Th>
+                          <Th action>
                             <span className="sr-only">Remove</span>
                           </Th>
                         ) : null}
@@ -622,7 +622,7 @@ function Members() {
                             <When value={m.created_at} />
                           </Td>
                           {mayManage ? (
-                            <Td label={manageableLogin(m) !== null ? "Remove" : undefined}>
+                            <Td label={manageableLogin(m) !== null ? "Remove" : undefined} action>
                               {manageableLogin(m) !== null ? (
                                 <Button variant="danger" onClick={() => setRemoving(m)}>
                                   Remove

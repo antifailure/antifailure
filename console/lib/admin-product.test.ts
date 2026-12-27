@@ -23,7 +23,7 @@
 
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { expiryPhrase, metricsFor, toneForStanding } from "./productshapes.ts";
+import { expiryPhrase, metricsFor, stateBeside, toneForStanding } from "./productshapes.ts";
 
 describe("how long a twin has left", () => {
   const now = new Date("2026-09-02T12:00:00.000Z");
@@ -149,5 +149,17 @@ describe("the colour a standing gets", () => {
     assert.equal(toneForStanding("cancelled"), "neutral");
     assert.equal(toneForStanding("failed"), "fail");
     assert.equal(toneForStanding("passed"), "pass");
+  });
+});
+
+describe("the state beside an outcome", () => {
+  test("is said only when it adds something", () => {
+    assert.equal(stateBeside("passed", "complete", "complete"), null);
+    assert.equal(stateBeside("failed", "complete", "complete"), null);
+    assert.equal(stateBeside("failed", "failed", "failed"), null);
+    assert.equal(stateBeside("failed", "blocked", "blocked"), "blocked");
+    assert.equal(stateBeside("failed", "timed_out", "timed out"), "timed out");
+    assert.equal(stateBeside("unknown", "complete", "complete"), "complete");
+    assert.equal(stateBeside("running", "queued", "queued"), "queued");
   });
 });

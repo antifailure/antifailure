@@ -59,7 +59,7 @@ function notFound(slugOrId: string): TRPCError {
     // The same message whether it belongs to another tenant or does not exist,
     // for the reason routers/index.ts gives: a distinguishing message is a way
     // to ask what another organization has.
-    message: `No workload named ${slugOrId} in this organization.`,
+    message: `No saved test named ${slugOrId} in this organization.`,
   })
 }
 
@@ -187,7 +187,7 @@ export const workloadsRouter = router({
         if (!run) {
           throw new TRPCError({
             code: 'NOT_FOUND',
-            message: `No workload run ${input.runId} in this organization.`,
+            message: `No saved test run ${input.runId} in this organization.`,
           })
         }
         const [result] = await db.execute(sql`
@@ -285,7 +285,7 @@ export const workloadsRouter = router({
           throw new TRPCError({
             code: 'BAD_REQUEST',
             message:
-              `${input.repository} already has a workload called ${input.slug}. ` +
+              `${input.repository} already has a saved test called ${input.slug}. ` +
               `Archive that one or choose another name.`,
           })
         }
@@ -457,15 +457,14 @@ export const workloadsRouter = router({
           if (!source[0]) {
             throw new TRPCError({
               code: 'NOT_FOUND',
-              message: `No workload run ${input.fromRunId} in this organization.`,
+              message: `No saved test run ${input.fromRunId} in this organization.`,
             })
           }
           if (source[0].kind !== 'exploration') {
             throw new TRPCError({
               code: 'BAD_REQUEST',
               message:
-                `Run ${input.fromRunId} is a ${source[0].kind} workload, and only an exploration ` +
-                `produces the discovery a workflow can be compiled from.`,
+                `Run ${input.fromRunId} is not an exploration, and only an exploration ` + `finds a path that can become a task.`,
             })
           }
         }
@@ -476,9 +475,7 @@ export const workloadsRouter = router({
           throw new TRPCError({
             code: 'BAD_REQUEST',
             message:
-              `${target} is a ${workload.kind} workload. A promotion produces a browser workflow, ` +
-              `and a workload cannot change kind: the versions already written are in the old ` +
-              `kind's shape.`,
+              `${target} is the name of a saved test of another kind. An exploration becomes a browser task, ` + `and a saved test cannot change its kind. ` + `Choose another name.`,
           })
         }
         if (!workload) {
@@ -578,13 +575,13 @@ export const workloadsRouter = router({
         if (!environment) {
           throw new TRPCError({
             code: 'NOT_FOUND',
-            message: `No environment named ${input.envId} in this organization.`,
+            message: `No app copy named ${input.envId} in this organization.`,
           })
         }
         if (environment.state === 'torn_down') {
           throw new TRPCError({
             code: 'PRECONDITION_FAILED',
-            message: `${input.envId} has been torn down, so there is nothing left to run against.`,
+            message: `${input.envId} was deleted, so there is nothing left to run against.`,
           })
         }
         if (environment.repository !== workload.repository) {
@@ -592,9 +589,8 @@ export const workloadsRouter = router({
             code: 'PRECONDITION_FAILED',
             message:
               `${input.slug} belongs to ${workload.repository} and ${input.envId} is an ` +
-              `environment of ${environment.repository}. A workload names routes and workflows ` +
-              `out of one repository's manifest, so running it against another one measures ` +
-              `nothing.`,
+              `app copy of ${environment.repository}. A saved test names routes and tasks ` +
+              `from one repository's antifailure.yaml, so running it against another one measures ` + `nothing.`,
           })
         }
 
@@ -674,10 +670,9 @@ export const workloadsRouter = router({
           throw new TRPCError({
             code: 'PRECONDITION_FAILED',
             message:
-              `${error.message} A ${prepared.workload.kind} workload needs the workflow inputs added ` +
-              `for Studio: copy the current examples/github-workflow.yml over ` +
+              `${error.message} This saved test needs a newer GitHub workflow file: ` + `copy the current examples/github-workflow.yml over ` +
               `.github/workflows/${input.workflow} on the default branch. The run is recorded ` +
-              `either way and an engine can still claim it.`,
+              `either way, and a runner can still pick it up.`,
           })
         }
         throw error
@@ -718,7 +713,7 @@ export const workloadsRouter = router({
         if (outcome === 'not_found') {
           throw new TRPCError({
             code: 'NOT_FOUND',
-            message: `No workload run ${input.runId} in this organization.`,
+            message: `No saved test run ${input.runId} in this organization.`,
           })
         }
         if (outcome === 'already_finished') {
@@ -810,7 +805,7 @@ export const workloadsRouter = router({
         if (!original) {
           throw new TRPCError({
             code: 'NOT_FOUND',
-            message: `No workload run ${input.runId} in this organization.`,
+            message: `No saved test run ${input.runId} in this organization.`,
           })
         }
         if (!(TERMINAL_STATES as readonly string[]).includes(original.state)) {
@@ -818,7 +813,7 @@ export const workloadsRouter = router({
             code: 'PRECONDITION_FAILED',
             message:
               `Run ${input.runId} is still ${original.state}. Retrying now would put two copies ` +
-              `of one workload against one environment, which measure each other rather than the ` +
+              `of one saved test against one app copy, which measure each other rather than the ` +
               `application.`,
           })
         }
@@ -834,7 +829,7 @@ export const workloadsRouter = router({
         if (original.environment_state === 'torn_down') {
           throw new TRPCError({
             code: 'PRECONDITION_FAILED',
-            message: `${original.env_id} has been torn down, so there is nothing left to run against.`,
+            message: `${original.env_id} was deleted, so there is nothing left to run against.`,
           })
         }
 

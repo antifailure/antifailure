@@ -217,7 +217,7 @@ describe('compiling an exploration into a workflow', () => {
 
   it('lists the friction it will not assert, once each, and not the unreached goal twice', () => {
     const c = compileExploration({ ...exploration, reached: false }, null)
-    const friction = c.dropped.filter((d) => /friction finding/.test(d))
+    const friction = c.dropped.filter((d) => /which this task will not check\. It is something to fix/.test(d))
     assert.equal(friction.length, 1, 'goal_unreached was listed as a friction finding as well')
     assert.ok(friction[0]!.includes('a control that did nothing'))
     assert.ok(friction[0]!.includes('"Compare plans"'))
@@ -335,7 +335,7 @@ describe('workload definitions', { skip: hasDatabase ? false : 'no Postgres at A
     await create({ slug })
     const second = await create({ slug })
     assert.equal(errorCode(second.body), 'BAD_REQUEST')
-    assert.match(JSON.stringify(second.body), /already has a workload called/)
+    assert.match(JSON.stringify(second.body), /already has a saved test called/)
   })
 
   it('lets an archived name be used again, because a slug is not a tombstone', async () => {
@@ -538,7 +538,7 @@ describe('workload definitions', { skip: hasDatabase ? false : 'no Postgres at A
       exploration: { name: 'x', goal: 'y', journey: [] },
     })
     assert.equal(errorCode(refused.body), 'BAD_REQUEST')
-    assert.match(JSON.stringify(refused.body), /cannot change kind/)
+    assert.match(JSON.stringify(refused.body), /cannot change its kind/)
   })
 
   it('refuses to promote from a run that is not an exploration', async () => {
