@@ -240,6 +240,8 @@ const hold = (pw: PWPage, act: (route: Route) => Promise<void>) => ofTheBrowser(
 /** works is whether a page says that it is still at work. */
 async function works(pw: PWPage): Promise<boolean> { const s = await readState(pw); return s.busy || saysLoading(s.text); }
 const NOT_COME = `what a press sends did not come within ${LATE / 1_000} seconds`;
+/** listed names them, the first twenty of very many. */
+const listed = (names: readonly string[]) => { const some = names.slice(0, 20).map((n) => `"${n}"`); const last = names.length > 20 ? `${names.length - 20} more` : some.pop()!; return some.length > 0 ? `${some.join(', ')} and ${last}` : last; };
 /** Unkept is a control that is named with the others of its kind, in one line. */
 class Unkept extends Error {}
 /** cameBy waits for what a press sends. Most presses send nothing, so it is over soon,
@@ -285,6 +287,8 @@ export async function sweep(o: SweepRun): Promise<Reading> {
   const endless = new Set<string>();
   // What one press of a control sent, by its name: something new, or a question.
   const sends = new Set<string>(); const questions = new Set<string>(); const unkept = new Set<string>();
+  // Which of those were not compared, and which were not tried before another choice.
+  const notTwice = new Set<string>(); const notChosen = new Set<string>();
   await inBatches(chosen, 4, async (c) => {
     const at = (pw: PWPage) => find(pw, { name: c.name, role: c.as });
     // Once and once more, for a control that does nothing. The form is left
@@ -364,7 +368,7 @@ export async function sweep(o: SweepRun): Promise<Reading> {
         if (hit) observations.push(doubleSubmit(o.url, c.name, hit, how));
         return !!hit;
       })) break;
-    } catch (e) { if (!(e instanceof Unkept)) missing.push(`Could not compare two quick presses of "${c.name}" on ${o.url}: ${why(e)}`); }
+    } catch (e) { if (e instanceof Unkept) notTwice.add(c.name); else missing.push(`Could not compare two quick presses of "${c.name}" on ${o.url}: ${why(e)}`); }
   });
 
   // Two choices made one after the other, with the first answered last. What is
@@ -380,7 +384,7 @@ export async function sweep(o: SweepRun): Promise<Reading> {
       await cameBy(pw, c.name, unkept, () => any, 1_250, questions.has(c.name), idle);
       return got;
     }).catch((e: unknown) => {
-      if (e instanceof Unkept) return undefined;
+      if (e instanceof Unkept) { notChosen.add(c.name); return undefined; }
       // Said once for each control, or the page would count as one that was looked at.
       const not = `Could not press "${c.name}" `; if (!missing.some((m) => m.startsWith(not))) missing.push(`${not}before another choice on ${o.url}: ${why(e)}`);
       return undefined;
@@ -417,11 +421,13 @@ export async function sweep(o: SweepRun): Promise<Reading> {
     }
   } catch (e) { missing.push(`Could not try two choices in a hurry on ${o.url}: ${why(e)}`); }
 
-  if (unkept.size > 0) {
-    // In the order of the page, so that a second try says the same.
-    const [first, ...others] = chosen.filter((c) => unkept.has(c.name)).map((c) => c.name); const more = others.length === 0 ? '' : ` and of ${others.length} other control${others.length === 1 ? '' : 's'}`;
-    missing.push(`Could not compare two quick presses of "${first}"${more} on ${o.url}: the page says that it is at work, and ${NOT_COME}.${more && ' The others were not waited for that long.'}`);
-  }
+  // In the order of the page, so that a second try says the same.
+  const named = (some: (name: string) => boolean) => chosen.map((c) => c.name).filter(some);
+  const work = (names: readonly string[]) => `on ${o.url}: the page says that it is at work, and ${NOT_COME}.${names.length > 1 ? ' After one of them the others were not waited for that long.' : ''}`;
+  const pressed = named((n) => notTwice.has(n)); if (pressed.length > 0) missing.push(`Could not compare two quick presses of ${listed(pressed)} ${work(pressed)}`);
+  // One that was compared all the same was still not tried here. Alone it has no other choice.
+  const before = named((n) => notChosen.has(n) && !notTwice.has(n));
+  if (before.length > 0 && chosen.filter((c) => c.role === 'button' && !c.form).length > 1) missing.push(`Could not try ${listed(before)} before another choice ${work(before)}`);
 
   for (const index of found.searches) {
     try {

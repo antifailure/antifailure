@@ -127,6 +127,9 @@ const pending = new WeakMap<PWPage, Map<Request, number>>();
 interface Had { last: number; readonly answered: Set<string>; readonly again: Set<string> }
 const had = new WeakMap<PWPage, Had>();
 const question = (r: Request) => `${r.method()} ${r.url().split('?')[0]}`;
+/** whole is all that is asked. Two different questions may go to one address. A long number
+ *  is most often the time, which many pages put into a question they ask again. */
+const whole = (r: Request) => `${r.method()} ${r.url()} ${r.postData() ?? ''}`.replace(/\d{10,}/g, '');
 
 /** equip prepares a context before its first page: the helper above, and a count
  *  of the requests each page is still waiting for. */
@@ -137,8 +140,8 @@ export function follow(pw: PWPage): void {
   if (pending.has(pw)) return;
   const open = new Map<Request, number>(); pending.set(pw, open);
   const h: Had = { last: 0, answered: new Set(), again: new Set() }; had.set(pw, h);
-  pw.on('request', (r) => { if (!/^(?:fetch|xhr)$/.test(r.resourceType())) return; open.set(r, Date.now()); if (h.answered.has(question(r))) h.again.add(question(r)); });
-  const over = (r: Request) => { if (!open.delete(r)) return; h.answered.add(question(r)); if (!repeats(pw, r)) h.last = Date.now(); };
+  pw.on('request', (r) => { if (!/^(?:fetch|xhr)$/.test(r.resourceType())) return; open.set(r, Date.now()); if (h.answered.has(whole(r))) h.again.add(whole(r)); });
+  const over = (r: Request) => { if (!open.delete(r)) return; h.answered.add(whole(r)); if (!repeats(pw, r)) h.last = Date.now(); };
   pw.on('requestfinished', over); pw.on('requestfailed', over);
 }
 /** waiting is whether a page still has a question out. One that has been out for
@@ -151,7 +154,7 @@ export function waiting(pw: PWPage, patienceMs = 4_000): boolean {
 }
 /** repeats is whether the page asks this again and again, as one does that keeps itself
  *  up to date. There is no end to its answers. */
-export const repeats = (pw: PWPage, r: Request): boolean => had.get(pw)?.again.has(question(r)) ?? false;
+export const repeats = (pw: PWPage, r: Request): boolean => had.get(pw)?.again.has(whole(r)) ?? false;
 /** toldWithin is whether a page had an answer within a time that has just gone by. */
 export const toldWithin = (pw: PWPage, ms: number): boolean => Date.now() - (had.get(pw)?.last ?? 0) < ms;
 /** asking is every question a page still has out, however long ago it was asked,
