@@ -3120,7 +3120,7 @@ jobs:
           check equal "the command output" scenario "$COMMAND"
           check calls scenario \
             "af change --write report.md" \
-            "af load scenario --only checkout --only signup --seed 7 --concurrency 3"
+            "af workload run --kind scenario --select checkout,signup --duration '' --scale '' --seed 7 --concurrency 3 --run-id '' --result workload-result.json"
           exit "$status"
 
       # 6. Load, which passes every value positionally, so an empty one must
@@ -3181,7 +3181,7 @@ jobs:
           check calls explore \
             "af runner install" \
             "af change --write report.md" \
-            "af explore --only checkout --seed 11"
+            "af workload run --kind explore --select checkout --duration '' --scale '' --seed 11 --concurrency '' --run-id '' --result workload-result.json"
           exit "$status"
 
       # 8. `null`, which is what `toJSON` makes of an absent object, falls back

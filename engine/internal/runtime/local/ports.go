@@ -136,7 +136,7 @@ func (r *Runtime) tryPort(ctx context.Context, envID string, s provider.ServiceS
 	if helperPort(port) && s.HealthPath == "" {
 		s.HealthPath = "/"
 	}
-	if r.probe(ctx, hc, page, s, hostPort) {
+	if ask(ctx, hc, page, s.HealthPath, hostPort) == nil {
 		return true, nil
 	}
 	return false, r.forwardPort(ctx, id, s.Port)

@@ -392,6 +392,48 @@ func TestTheActionsCheckStepFailsWithTheCodeAfCiExitedWith(t *testing.T) {
 	}
 }
 
+// Every button that needs an environment reaches the command that starts one
+// when none is up. The two commands a person types do not start one.
+func TestEachButtonRunsTheCommandThatFindsOrStartsAnEnvironment(t *testing.T) {
+	step := stepCalling(t, actionSteps(t), "af ci --report")
+	bin := t.TempDir()
+	calls := filepath.Join(bin, "calls")
+	stub := "#!/usr/bin/env bash\nprintf '%s ' \"$@\" >> \"$STUB_CALLS\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "af"), []byte(stub), 0o755); err != nil { //nolint:gosec // a stub to run
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ command, workflows, want string }{
+		{"agents", "", "workload run --kind agents "},
+		{"load", "", "workload run --kind load "},
+		{"sql", "", "workload run --kind sql "},
+		{"scenario", "checkout", "workload run --kind scenario --select checkout "},
+		{"explore", "sign-up", "workload run --kind explore --select sign-up "},
+		{"scenario", "", "load scenario --seed 7 "},
+		{"explore", "", "explore --seed 7 "},
+		{"up", "", "up "},
+		{"down", "", "workload teardown "},
+	} {
+		if err := os.WriteFile(calls, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, log, _, _ := runActionScript(t, step.Run, map[string]string{
+			"PATH":       bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+			"STUB_CALLS": calls, "AF_COMMAND": c.command, "AF_WORKFLOWS": c.workflows, "AF_SEED": "7",
+			"AF_CONCURRENCY": "", "AF_DURATION": "", "AF_SCALE": "", "AF_RUN_ID": "", "AF_REPORT": "report.md",
+		})
+		if code != 0 {
+			t.Errorf("%s %q exited %d: %s", c.command, c.workflows, code, log)
+		}
+		got, err := os.ReadFile(calls)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(string(got), c.want) {
+			t.Errorf("%s %q ran %q, want %q", c.command, c.workflows, got, c.want)
+		}
+	}
+}
+
 // The steps are wired to each other, which neither test above can see.
 func TestTheActionsReportingStepsAreWiredToEachOther(t *testing.T) {
 	steps := actionSteps(t)

@@ -1000,8 +1000,7 @@ func (r *Runtime) waitReady(
 	// Any status means ready, so a redirect does too. Only one to another page of
 	// the service's own is followed, because that page may still be starting and
 	// what runs next would measure it.
-	hc := airgap.SameOriginClient(airgap.SiteServiceProbe, 5*time.Second, 0)
-	page := airgap.SameOriginClient(airgap.SiteServiceProbe, 5*time.Second, 5)
+	hc, page := askers()
 	wait := readyFirstWait
 	lastReport := r.clock.Now()
 	nextCheck := lastReport.Add(2 * time.Second)
@@ -1012,7 +1011,7 @@ func (r *Runtime) waitReady(
 		if err != nil {
 			return err
 		}
-		if r.probe(ctx, hc, page, s, hostPort) {
+		if ask(ctx, hc, page, s.HealthPath, hostPort) == nil {
 			// Asked again, because the service can exit between the first
 			// question and the answer.
 			_, err := r.confirmStillRunning(ctx, s, id)
@@ -1078,14 +1077,25 @@ func (r *Runtime) waitReady(
 	}
 }
 
-// probe reports whether the service answered.
+func askers() (hc, page *http.Client) {
+	return airgap.SameOriginClient(airgap.SiteServiceProbe, 5*time.Second, 0),
+		airgap.SameOriginClient(airgap.SiteServiceProbe, 5*time.Second, 5)
+}
+
+// Ask asks a service that runs already the question that a start waits for.
+func Ask(ctx context.Context, healthPath string, hostPort int) error {
+	hc, page := askers()
+	return ask(ctx, hc, page, healthPath, hostPort)
+}
+
+// ask returns nil when the service answered, and otherwise why it did not.
 //
 // Any HTTP status counts, including a 500. Readiness here means the process is
 // listening and routing, not that the application is healthy: a service that
 // answers 500 has started, and reporting it as never having started would send
 // somebody looking at the runtime instead of at their own handler.
-func (r *Runtime) probe(ctx context.Context, hc, page *http.Client, s provider.ServiceSpec, hostPort int) bool {
-	path := s.HealthPath
+func ask(ctx context.Context, hc, page *http.Client, healthPath string, hostPort int) error {
+	path := healthPath
 	if path == "" {
 		path = "/"
 	}
@@ -1095,7 +1105,7 @@ func (r *Runtime) probe(ctx context.Context, hc, page *http.Client, s provider.S
 	target := fmt.Sprintf("http://127.0.0.1:%d%s", hostPort, path)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
-		return false
+		return err
 	}
 	resp, err := hc.Do(req)
 	if err == nil && airgap.LeadsInside(resp) {
@@ -1109,14 +1119,17 @@ func (r *Runtime) probe(ctx context.Context, hc, page *http.Client, s provider.S
 		conn, dialErr := airgap.Dial(airgap.SiteServiceProbe, "tcp",
 			net.JoinHostPort("127.0.0.1", strconv.Itoa(hostPort)), 2*time.Second)
 		if dialErr != nil {
-			return false
+			return dialErr
 		}
 		defer func() { _ = conn.Close() }()
-		return s.HealthPath == "" && staysOpen(conn)
+		if healthPath == "" && staysOpen(conn) {
+			return nil
+		}
+		return err
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	_ = resp.Body.Close()
-	return true
+	return nil
 }
 
 // openFor is how long a connection has to stay open to count as answered.

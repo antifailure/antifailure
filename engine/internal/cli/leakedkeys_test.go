@@ -117,7 +117,7 @@ func TestCI_ALeakedKeyIsReportedWhenTheEnvironmentCannotStart(t *testing.T) {
 	require.Empty(t, leaked(run))
 	require.NotZero(t, code)
 	require.NotEqual(t, int(aferrors.ExitVerification), code, "without a key the exit is the environment's own")
-	require.Contains(t, printed, "AF-")
+	require.Contains(t, printed, run.Stopped, "what stopped it, whole")
 
 	code, md, run, printed := ciOn(t, with(brokenService, "old.env", "A=1\nTOKEN=gh"+"p_"+plantedSecret+"\n"))
 	require.NotEmpty(t, run.Stopped)
@@ -126,7 +126,7 @@ func TestCI_ALeakedKeyIsReportedWhenTheEnvironmentCannotStart(t *testing.T) {
 	require.Contains(t, md, "A live key is written in a file in the repository.")
 	require.Contains(t, md, "old.env:2")
 	require.Contains(t, md, "The app copy did not start.")
-	require.Contains(t, printed, "AF-", "the reason the environment stopped is still printed")
+	require.Contains(t, printed, run.Stopped, "the reason the environment stopped is still printed")
 }
 
 // Which files a change touches is read from git, on a real branch: a mark in one

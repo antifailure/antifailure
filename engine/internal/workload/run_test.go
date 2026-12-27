@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -1115,8 +1116,7 @@ func TestARunBringsItsEnvironmentUpFirst(t *testing.T) {
 			r := &fakeRunner{envID: "main-1", testReport: &env.TestReport{Passed: 1}}
 			up := 0
 			res := execute(t, context.Background(), r, workload.Request{Kind: "agents"}, func(o *workload.Options) {
-				o.Teardown = true
-				o.BringUp = func(context.Context) error { up++; return c.err }
+				o.BringUp = func(context.Context) (bool, string, error) { up++; return true, "", c.err }
 			})
 			require.Equal(t, 1, up)
 			require.Equal(t, c.state, res.State)
@@ -1125,6 +1125,83 @@ func TestARunBringsItsEnvironmentUpFirst(t *testing.T) {
 				require.Equal(t, workload.VerdictBlocked, res.Verdict)
 				require.Nil(t, res.Measured.Workflows, "the work ran against nothing")
 			}
+			if c.state == workload.StateFailed {
+				require.Equal(t, "the run could not get an environment: web did not start", res.Detail)
+			}
+		})
+	}
+}
+
+// An environment that somebody else brought up is theirs, however the run ends.
+func TestARunLeavesAnEnvironmentItDidNotMake(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		stopped bool
+		err     error
+	}{
+		{"it passes", false, nil},
+		{"it cannot be used", false, errors.New("web is exited")},
+		{"it is stopped", true, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := &fakeRunner{envID: "main-1", testReport: &env.TestReport{Passed: 1}}
+			ctx, stop := context.WithCancel(context.Background())
+			defer stop()
+			execute(t, ctx, r, workload.Request{Kind: "agents"}, func(o *workload.Options) {
+				o.BringUp = func(context.Context) (bool, string, error) {
+					if c.stopped {
+						stop()
+					}
+					return false, "", c.err
+				}
+			})
+			require.Zero(t, r.downCalls, "it removed an environment that was there before")
+		})
+	}
+}
+
+// Stopped while the environment starts, and stopped while the work runs: what
+// this run made goes away in both.
+func TestAStoppedRunRemovesWhatItMade(t *testing.T) {
+	for _, during := range []string{"the start", "the work"} {
+		t.Run(during, func(t *testing.T) {
+			ctx, stop := context.WithCancel(context.Background())
+			defer stop()
+			r := &fakeRunner{envID: "main-1", testReport: &env.TestReport{Passed: 1}}
+			res := execute(t, ctx, r, workload.Request{Kind: "agents"}, func(o *workload.Options) {
+				o.BringUp = func(ctx context.Context) (bool, string, error) {
+					stop()
+					if during == "the start" {
+						return true, "", ctx.Err()
+					}
+					return true, "", nil
+				}
+			})
+			require.Equal(t, 1, r.downCalls)
+			require.True(t, r.downSawAlive, "the removal was cancelled together with the run")
+			require.NotEqual(t, workload.VerdictPass, res.Verdict)
+		})
+	}
+}
+
+func TestARunNamesWhatItLeaves(t *testing.T) {
+	for name, c := range map[string]struct {
+		err      error
+		teardown bool
+		says     bool
+	}{
+		"it passes":               {says: true},
+		"it does not start":       {err: errors.New("web did not start"), says: true},
+		"it was told to clean up": {teardown: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := &fakeRunner{envID: "main-1", testReport: &env.TestReport{Passed: 1}}
+			res := execute(t, context.Background(), r, workload.Request{Kind: "agents"}, func(o *workload.Options) {
+				o.Teardown = c.teardown
+				o.BringUp = func(context.Context) (bool, string, error) { return false, "the database br-7", c.err }
+			})
+			require.Equal(t, c.teardown, res.Teardown != nil)
+			require.Equal(t, c.says, strings.Contains(res.Detail, "the database br-7 was there before this run"), res.Detail)
 		})
 	}
 }

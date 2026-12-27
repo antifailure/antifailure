@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -80,9 +79,17 @@ Reads a workload definition, runs it and writes a result document. The result
 includes the command to repeat the run yourself.
 
 A setting that kind of workload does not support is refused before anything is
-sent. For example, observed_load does not accept a concurrency.`),
+sent. For example, observed_load does not accept a concurrency.
+
+The run uses the environment of this branch when there is one, and leaves it up.
+When there is none, it starts one and removes it at the end.`),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			// Before anything is looked for, started or claimed. A fork that may not
+			// start an environment may not send its work to one that is up either.
+			if fork := forkGate(e); fork.Refused {
+				return refuseFork(fork)
+			}
 			plan, parseErr := workload.Parse(workload.Request{
 				RunID: runID, Kind: kind, Select: selection,
 				Duration: duration, Scale: scale, Seed: seed, Concurrency: concurrency,
@@ -134,16 +141,6 @@ sent. For example, observed_load does not accept a concurrency.`),
 			// its lease. Nothing else can carry either fact to work that is
 			// already going.
 			work := reporter.Start(cmd.Context(), plan.Kind)
-			// A run of the timer is alone on a new machine. There is no
-			// environment to find, and nobody comes back to remove one.
-			var bringUp func(context.Context) error
-			if scheduledRun(runID) {
-				teardown = true
-				bringUp = func(ctx context.Context) error {
-					_, err := o.Up(ctx)
-					return err
-				}
-			}
 			// Asked of the running binary, for the same reason af version
 			// asks. This read a package variable that no build ever stamped,
 			// so every result document an enterprise run wrote recorded the
@@ -157,10 +154,12 @@ sent. For example, observed_load does not accept a concurrency.`),
 				Root:           root,
 				ManifestDigest: manifestDigest(manifestPath),
 				Timeout:        timeout,
-				BringUp:        bringUp,
+				BringUp:        bringUpIfNone(e, o, plan.Kind == workload.SQLWorkload),
 				Teardown:       teardown,
 			})
+			clean := reasonCleaner(e)
 			if err != nil {
+				err = cleanError(err, clean)
 				// A run with no document to write still has to say what
 				// happened to it. Returning here without a word would leave
 				// the claimed run to abandon at its deadline, which says
@@ -169,6 +168,7 @@ sent. For example, observed_load does not accept a concurrency.`),
 				return err
 			}
 			noteHostedStop(res, reporter.StoppedBy())
+			cleanWorkloadResult(res, clean)
 
 			// The report goes out before the document is written and before the
 			// exit code is decided, so that a failure to write a file, or a
@@ -440,7 +440,9 @@ Exits 10 when something is left.`),
 			}
 			e.Out.Section("Removing the environment")
 			td, downErr := o.Down(cmd.Context())
+			downErr = cleanError(downErr, reasonCleaner(e))
 			ack := workload.TearDownResultOf(td, downErr)
+			cleanTeardown(ack, reasonCleaner(e))
 
 			if result != "" {
 				body, marshalErr := json.MarshalIndent(ack, "", "  ")

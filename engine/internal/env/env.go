@@ -496,6 +496,11 @@ func (o *Orchestrator) phaseEmitter(s *session, command string) func(phasetime.E
 // Result is what Up produced.
 type Result struct {
 	EnvID string
+	// Made says that this call made a part of the environment, or began to, also
+	// when it failed later. Without it there is nothing new of this call to remove.
+	// A golden or an image does not count: they outlive every environment, and Down
+	// leaves them.
+	Made bool
 	// URL is where the first web service can be reached, if there is one.
 	URL string
 	// Services is what came up.
@@ -568,6 +573,9 @@ type session struct {
 	temporary string
 	// unsure is why nobody could say whose environment this is.
 	unsure error
+	// began says that this start asked for its database and was not refused. The
+	// answer can get lost, and an older open record says nothing about this start.
+	began bool
 }
 
 func (s *session) close() {
@@ -2074,17 +2082,25 @@ func (o *Orchestrator) checkPolicy(ctx context.Context) error {
 // with empty fields would send it down a branch it currently skips, and
 // deciding what it should do there is a real change rather than a mechanical
 // one. Whoever takes it should start with that caller.
-func (o *Orchestrator) Up(ctx context.Context) (*Result, error) { return o.up(ctx, false) }
+func (o *Orchestrator) Up(ctx context.Context) (*Result, error) { return o.up(ctx, false, nil) }
 
 // up is Up. With onlyIfUp it starts nothing: a branch with no copy up is ErrNotUp.
 // That is asked under the lock, so an af down that ran a moment ago is seen.
-func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool) (result *Result, rerr error) {
+//
+// first runs under the lock before anything else, and its error ends the call.
+func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool, first func() error) (result *Result, rerr error) {
 	started := o.opts.Clock.Now()
 	s, err := o.open(ctx, "af up")
 	if err != nil {
 		return nil, err
 	}
 	defer s.close()
+	if first != nil {
+		if err := first(); err != nil {
+			return nil, err
+		}
+	}
+	locked := o.opts.Clock.Now()
 	var before []provider.RunningService
 	if onlyIfUp {
 		s.keep = true
@@ -2100,6 +2116,11 @@ func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool) (result *Result, r
 	ctx = s.tel.StartCommand(ctx, "af up")
 
 	result = &Result{EnvID: o.envID}
+	defer func() {
+		if result != nil {
+			result.Made = s.began || o.madeSince(ctx, s, locked)
+		}
+	}()
 
 	// Before the first event, and before the cleanup log has a line about it:
 	// another checkout's environment under the same id is not this one's to use,
@@ -3277,11 +3298,13 @@ func (o *Orchestrator) branchFrom(
 	// did.
 	var rec journal.Record
 	begunHere := false // the record is this call's own, and not one an earlier run left open
+	began := s.began
 	before := func(c context.Context) error {
 		earlier, e := o.mayHaveMadeBranch(c, s, o.envID)
 		begunHere = e == nil && !earlier
 		rec, e = s.journal.Intent(
 			c, o.envID, s.dbProv.Name(), journal.KindDatabaseBranch, o.envID, nil)
+		s.began = began || e == nil
 		return e
 	}
 	branch, kept, err := o.guardedBranch(ctx, s, version, o.envID, true, before)
@@ -3296,6 +3319,9 @@ func (o *Orchestrator) branchFrom(
 		return "", zero, secrets.Value{}, secrets.Value{}, fmt.Errorf("the existing database is from %q, but this run requires %q. Run af down before retrying", branch.From, pin)
 	}
 	if err != nil {
+		if branch.ProviderRef == "" && refusedBeforeMaking(err) {
+			s.began = began
+		}
 		if rec.ID != 0 && branch.ProviderRef != "" {
 			journalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			commitErr := s.journal.Commit(journalCtx, rec.ID, branch.ProviderRef)
