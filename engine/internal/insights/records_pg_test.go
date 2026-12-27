@@ -3,6 +3,7 @@ package insights_test
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -10,7 +11,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	afgate "github.com/antifailure/antifailure/engine/internal/gate"
 	"github.com/antifailure/antifailure/engine/internal/insights"
+	afreport "github.com/antifailure/antifailure/engine/internal/report"
+	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 func TestRecordTool(t *testing.T) {
@@ -129,6 +134,7 @@ func TestRecordTimeout(t *testing.T) {
 	if r.Failed || !strings.Contains(r.RecordSummary(), "Not checked: public.locked, because the full count timed out") {
 		t.Error("missing timeout gap", r.RecordSummary())
 	}
+	require.Contains(t, strings.Join(r.RecordsUnread, " "), "public.locked", "the lock is not the project's own")
 }
 
 // A session in another database of the same server can lock what all of them share. The
@@ -149,9 +155,128 @@ func TestRecordCountWhileTheLoginsAreLocked(t *testing.T) {
 		require.NoError(t, err)
 		_, err = tx.Exec(ctx, "UPDATE orders SET note=note WHERE id=1; LOCK TABLE pg_catalog.pg_authid IN ACCESS EXCLUSIVE MODE")
 		require.NoError(t, err)
-		counted, busy := insights.CountsRecords(ctx, db.conn)
+		counted, busy := insights.CountsRecords(ctx, db.conn, time.Second)
 		require.NoError(t, tx.Rollback(ctx))
 		require.True(t, counted, name)
 		require.Equal(t, c.busy, busy, name)
+	}
+}
+
+// A table that needs more than its share is counted with the time that is left.
+func TestRecordCountOfALargerTable(t *testing.T) {
+	db, done := requireDatabase(t, "record_share")
+	defer done()
+	counted, _ := insights.CountsRecords(context.Background(), db.conn, time.Millisecond)
+	require.True(t, counted)
+}
+
+// Somebody else's transaction that ends soon costs a moment, and not the comparison.
+func TestRecordCountWaitsForAShortTransaction(t *testing.T) {
+	db, done := requireDatabase(t, "record_short")
+	defer done()
+	ctx := context.Background()
+	other, err := pgx.Connect(ctx, db.url.Reveal())
+	require.NoError(t, err)
+	defer func() { _ = other.Close(ctx) }()
+	tx, err := other.Begin(ctx)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, "UPDATE users SET full_name=full_name WHERE id=1")
+	require.NoError(t, err)
+	ended := make(chan error, 1)
+	time.AfterFunc(300*time.Millisecond, func() { ended <- tx.Commit(ctx) })
+
+	r := rehearse(t, db, map[string]string{"001_delete.sql": "DELETE FROM orders WHERE id=1"})
+	require.NoError(t, <-ended)
+	require.False(t, r.Failed, r.Error)
+	require.Contains(t, r.RecordSummary(), "public.orders lost 1 record")
+	require.Empty(t, r.RecordsUnread)
+}
+
+// leavesOneOpen is a migrate command that ends while a session it started still writes.
+type leavesOneOpen struct {
+	opaqueApplier
+	left pgx.Tx
+}
+
+func (a *leavesOneOpen) Apply(ctx context.Context, url secrets.Value, m []insights.Migration) ([]insights.StatementTiming, error) {
+	conn, err := pgx.Connect(ctx, url.Reveal())
+	if err != nil {
+		return nil, err
+	}
+	if a.left, err = conn.Begin(ctx); err != nil {
+		return nil, err
+	}
+	if _, err := a.left.Exec(ctx, "UPDATE users SET full_name=full_name WHERE id=1"); err != nil {
+		return nil, err
+	}
+	return a.opaqueApplier.Apply(ctx, url, m)
+}
+
+func TestRecordCountBesideASessionThatIsLeftOpen(t *testing.T) {
+	db, done := requireDatabase(t, "record_left")
+	defer done()
+	ctx := context.Background()
+	command := &leavesOneOpen{opaqueApplier: opaqueApplier{url: db.url, sql: []string{"DELETE FROM orders WHERE id=1"}}}
+	r, err := insights.Rehearse(ctx, db.conn, db.watch, db.url, insights.MigrationSet{Tool: insights.ToolRails}, command, 0)
+	require.NoError(t, err)
+	defer func() { _ = command.left.Conn().Close(ctx) }()
+	require.False(t, r.Failed, r.Error)
+	require.Empty(t, r.Records)
+	require.Equal(t, []string{"Not checked: lost records, because another session had an open transaction on this copy."}, r.RecordsUnread)
+
+	for level, want := range map[schema.PolicyLevel]afreport.Level{"": afreport.LevelFail, schema.PolicyWarn: afreport.LevelWarn, "ignore": ""} {
+		p := afreport.Configure(&schema.Policy{Unevaluated: level})
+		findings, migration := afgate.MigrationFindings(insights.Full{Rehearsal: &r}, p)
+		run := afreport.Run{Findings: findings, Migration: migration,
+			Workflows: []afreport.Workflow{{Name: "checkout", Verdict: afreport.VerdictPass}}}
+		out := run.Markdown()
+		require.Equal(t, 1, strings.Count(out, "another session had an open transaction"), out)
+		i := slices.IndexFunc(findings, func(f afreport.Finding) bool { return f.Rule == afgate.RuleRecordNotChecked })
+		if want == "" {
+			require.Equal(t, -1, i)
+			continue
+		}
+		require.GreaterOrEqual(t, i, 0, "%+v", findings)
+		require.Equal(t, want, findings[i].Level)
+		require.NotContains(t, out, "Ready to merge")
+	}
+}
+
+// An owner still sees every record of a table under row security, so the usual way to turn
+// it on is no gap. A migration that hides the records from the owner too is one.
+func TestRecordCountAfterTheMigrationChangedWhoMayRead(t *testing.T) {
+	db, done := requireDatabase(t, "record_owner")
+	defer done()
+	ctx := context.Background()
+	exec := func(sql string) { t.Helper(); _, err := db.conn.Exec(ctx, sql); require.NoError(t, err) }
+	exec("CREATE ROLE test_rows_owner; GRANT ALL ON SCHEMA public TO test_rows_owner")
+	defer exec("RESET ROLE; DROP OWNED BY test_rows_owner; DROP ROLE test_rows_owner")
+	const remove = "DELETE FROM kept WHERE i=1;"
+	for name, c := range map[string]struct{ sql, finds, unread string }{
+		"row security":              {sql: "ALTER TABLE kept ENABLE ROW LEVEL SECURITY"},
+		"row security and a delete": {sql: remove + "ALTER TABLE kept ENABLE ROW LEVEL SECURITY", finds: "public.kept lost 1 record"},
+		"row security also for the owner": {sql: remove + "ALTER TABLE kept ENABLE ROW LEVEL SECURITY; ALTER TABLE kept FORCE ROW LEVEL SECURITY",
+			unread: "since the migration, row security can hide records"},
+		"the right taken away": {sql: remove + "REVOKE ALL ON kept FROM test_rows_owner",
+			unread: "since the migration, this login may not read it"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			exec("RESET ROLE; DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO test_rows_owner; SET ROLE test_rows_owner")
+			exec("CREATE TABLE kept(i int); INSERT INTO kept VALUES(1),(2)")
+			r := rehearse(t, db, map[string]string{"001_change.sql": c.sql})
+			require.False(t, r.Failed, r.Error)
+			if c.finds == "" {
+				require.Empty(t, r.Records)
+			} else {
+				require.Contains(t, r.RecordSummary(), c.finds)
+			}
+			got := strings.Join(r.RecordsUnread, " ")
+			if c.unread == "" {
+				require.Empty(t, got)
+				return
+			}
+			require.Contains(t, got, "public.kept, because "+c.unread)
+			require.Contains(t, got, "set policy.unevaluated to warn for this change.")
+		})
 	}
 }

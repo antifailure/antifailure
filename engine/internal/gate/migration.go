@@ -28,6 +28,8 @@ const (
 	RuleMigrationFailed = "migration_failed"
 	RuleRecordLoss      = "migration_record_loss"
 	RuleRecordRemoval   = "migration_record_removal"
+	// RuleRecordNotChecked is records that should have been counted and were not.
+	RuleRecordNotChecked = "migration_record_not_checked"
 	// RuleMigrationNotChecked is a migration with a statement that Antifailure does
 	// not run. It has a name of its own so that a refusal never reads as a failure.
 	RuleMigrationNotChecked = "migration_not_checked"
@@ -102,6 +104,20 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 				f.Rule, f.Level, f.Fix = RuleRecordLoss, p.MigrationFailed, "Keep the original records until you have verified the replacement."
 			}
 			out = append(out, f)
+		}
+		if len(r.RecordsUnread) > 0 && p.Unevaluated != report.LevelIgnore {
+			// The finding says it, and the notes are normal limits.
+			m.RecordNotes = slices.DeleteFunc(slices.Clone(m.RecordNotes), func(n string) bool {
+				return slices.Contains(r.RecordsUnread, n)
+			})
+			out = append(out, report.Finding{
+				Rule: RuleRecordNotChecked, Level: p.Unevaluated, NotChecked: true, FromPage: true,
+				Title:  "Nobody could check whether the migrations lost records.",
+				Detail: strings.Join(r.RecordsUnread, " "),
+				Fix: "Where a line above names a setting, that is the way out. Otherwise run the check again. If " +
+					"this comes back, look for a migration that leaves another database session open. If a " +
+					"table was removed on purpose, say so in the migration.",
+			})
 		}
 		if why := locksUnread(r, p); why != "" && p.Unevaluated != report.LevelIgnore {
 			// The finding says it, and the note calls it a normal limit.

@@ -1919,6 +1919,12 @@ counts as filled. The comparison skips generated columns.
 A table that is rebuilt, or swapped for another one with the same name, does not
 count as a loss when it has as many rows as before.
 
+If records should have been counted and were not, the report has the finding
+` + "`" + `migration_record_not_checked` + "`" + `, and ` + "`" + `policy.unevaluated` + "`" + ` decides whether the check
+fails. This happens when another session still had an open transaction, when the
+migration hid a table from the login that counts, and when it removed a table that
+nobody had counted.
+
 For an intentional cleanup, put ` + "`" + `-- antifailure: removes records from archive.orders because the retention period ended` + "`" + ` on its own line in a pending SQL migration.
 The named table gets a warning instead of a failure, and you can omit the schema only if exactly one table has that name.
 
