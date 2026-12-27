@@ -345,7 +345,7 @@ func (e *Executor) applyParallel(
 	}
 	// On the main connection, once every worker has finished: a view can read
 	// tables from several units.
-	if err := e.refreshMaterializedViews(ctx, conn, plan, res.Rows); err != nil {
+	if err := e.clearLeftovers(ctx, conn, plan, &res); err != nil {
 		return res, err
 	}
 	return res, nil

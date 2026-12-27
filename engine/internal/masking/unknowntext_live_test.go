@@ -125,34 +125,38 @@ CREATE UNIQUE INDEX ON u (a, b); CREATE UNIQUE INDEX ON u (lower(c)); CREATE IND
 	require.Equal(t, map[string]bool{"a": true, "b": true, "c": true, "d": false, "e": false}, got)
 }
 
-// A row that sits in an inheriting table is read through its parent. Without a key it
-// was not reached by the parent's update, and stayed real. It is addressed by the table
-// it sits in now.
-func TestApply_ARowInAnInheritingTableIsMaskedThroughItsParent(t *testing.T) {
-	conn, done := openLiveDatabase(t, `CREATE TABLE swallowed (id int NOT NULL, word text NOT NULL);
-INSERT INTO swallowed SELECT i, 'Zanzibar ' || i FROM generate_series(1, 5) i;
-CREATE TABLE swallowed_more () INHERITS (swallowed);
-INSERT INTO swallowed_more SELECT i, 'Zanzibar ' || i FROM generate_series(6, 9) i;`)
+// A parent is written alone and the table below it by its own plan, where a rule for the
+// parent holds as well. The number has no default, so only that rule masks it, and a
+// column the table below adds is none of the rule's business. Leaving a column of the
+// parent as it is says nothing about the rows below.
+func TestApply_ARuleForAParentCoversTheTablesThatInherit(t *testing.T) {
+	conn, done := openLiveDatabase(t, `CREATE SCHEMA far;
+CREATE TABLE staff (id int, pay int, word text NOT NULL, note text NOT NULL);
+CREATE TABLE far.manager (bonus int) INHERITS (staff);
+CREATE TABLE director (pay int) INHERITS (far.manager);
+INSERT INTO staff SELECT i, 987654, 'Zanzibar ' || i, 'Zanzibar kept' FROM generate_series(1, 5) i;
+INSERT INTO far.manager SELECT i, 987654, 'Zanzibar ' || i, 'Zanzibar ' || i, 987654 FROM generate_series(6, 9) i;
+INSERT INTO director SELECT i, 987654, 'Zanzibar ' || i, 'Zanzibar ' || i, 987654 FROM generate_series(10, 12) i;`)
 	defer done()
 	ctx := context.Background()
 	tables, err := masking.ReadCatalog(ctx, conn)
 	require.NoError(t, err)
-	var mine []masking.Table
-	for _, tb := range tables {
-		if tb.Name == "swallowed" {
-			mine = append(mine, tb)
-		}
-	}
-	rs, err := masking.NewRuleSet(nil)
+	rs, err := masking.NewRuleSet([]masking.Rule{
+		{Table: "staff", Column: "pay", Transform: "nullify"}, {Table: "staff", Column: "note", Transform: "preserve"},
+	})
 	require.NoError(t, err)
 	exec, err := masking.NewExecutor(masking.ExecutorOptions{Key: testKey(t), Clock: clock.New()})
 	require.NoError(t, err)
-	_, err = exec.Apply(ctx, conn, masking.BuildPlan(mine, rs.Assign(mine), "test"))
+	_, err = exec.Apply(ctx, conn, masking.BuildPlan(tables, rs.Assign(tables), "test"))
 	require.NoError(t, err)
-	var rows, real int
-	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE word LIKE 'Zanzibar%') FROM swallowed`).Scan(&rows, &real))
-	require.Equal(t, 9, rows)
-	require.Zero(t, real, "rows of the inheriting table kept what production had")
+	var rows, pay, words, notes, bonus int
+	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*), count(pay), count(*) FILTER (WHERE word LIKE 'Zanzibar%'), count(*) FILTER (WHERE note LIKE 'Zanzibar%') FROM staff`).Scan(&rows, &pay, &words, &notes))
+	require.NoError(t, conn.QueryRow(ctx, `SELECT count(bonus) FROM far.manager`).Scan(&bonus))
+	require.Equal(t, 12, rows)
+	require.Zero(t, pay, "a table that inherits kept the numbers a rule for its parent names")
+	require.Zero(t, words)
+	require.Equal(t, 5, notes, "only the parent's own rows are left as they are")
+	require.Equal(t, 7, bonus)
 }
 
 // A rule that swallows every update is switched off while the values are written and is

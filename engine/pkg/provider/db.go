@@ -50,6 +50,11 @@ type GoldenVersion struct {
 	// an unverified version; that rule is the product's central promise and it
 	// is enforced here rather than in a checklist.
 	Verified bool
+	// SealUnknown means the provider cannot authenticate an existing seal.
+	// Retention must not treat this as proof the copy was never scanned.
+	SealUnknown bool
+	// RefreshReason explains why the provider needs a fresh masked copy.
+	RefreshReason string
 	// Attestation is the signed statement of what was scanned and found.
 	Attestation string
 	// ProviderRef is the provider's own identifier for the version, opaque to

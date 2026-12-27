@@ -117,6 +117,17 @@ const BUILT_IN_SEALED_TABLES: readonly SealedTable[] = [
     revokedColumn: 'revoked_at',
     what: "a customer's provider key",
   },
+  {
+    // The address of a webhook, and the secret that signs what is sent to it.
+    // See alerts/store.ts. A row for mail has nothing sealed in it.
+    table: 'alert_channels',
+    keyColumn: 'id',
+    orgColumn: 'org_id',
+    boundColumn: 'id',
+    boundPrefix: 'alert:',
+    revokedColumn: null,
+    what: 'the address a repository sends its alerts to',
+  },
 ]
 
 const registeredSealedTables = new Map<string, SealedTable>()
@@ -462,7 +473,8 @@ async function oneTable(pool: Pool, spec: SealedTable, pass: Pass): Promise<Tabl
 async function versionCounts(pool: Pool, spec: SealedTable): Promise<Record<string, number>> {
   const rows = await pool.withoutTenant((db) =>
     db.execute<{ key_version: string; n: string }>(
-      sql`SELECT key_version, count(*)::text AS n FROM ${sql.identifier(spec.table)} GROUP BY key_version`,
+      sql`SELECT key_version, count(*)::text AS n FROM ${sql.identifier(spec.table)}
+        WHERE ciphertext IS NOT NULL GROUP BY key_version`,
     ),
   )
   const out: Record<string, number> = {}
@@ -487,7 +499,7 @@ async function readBatch(pool: Pool, spec: SealedTable, pass: Pass, cursor: stri
              ${sql.identifier(spec.boundColumn)}::text AS bound,
              ciphertext, nonce, key_version, fingerprint
       FROM ${sql.identifier(spec.table)}
-      WHERE ${notCurrent} AND ${live} AND ${key} > ${cursor}::uuid
+      WHERE ${notCurrent} AND ${live} AND ciphertext IS NOT NULL AND ${key} > ${cursor}::uuid
       ORDER BY ${key}
       LIMIT ${pass.batchSize}`),
   )

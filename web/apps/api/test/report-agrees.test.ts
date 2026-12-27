@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { decodeReport, titleFacts } from '../src/github/lifecycle.ts'
-import { ACCEPTED_TITLE, checkOutputFor } from '../src/github/render.ts'
+import { ACCEPTED_TITLE, checkOutputFor, PARTLY_TITLE } from '../src/github/render.ts'
 import { stateFromReport } from '../src/github/states.ts'
 
 interface Row {
@@ -61,9 +61,21 @@ test('the table of comment and check is the one that was read', () => {
   assert.equal(text, readFileSync(table, 'utf8').replaceAll('\r\n', '\n'))
 })
 
-test('the check holds a change that the engine calls ready only for a flaky workflow', () => {
+test('the check never holds a change that the comment calls ready', () => {
   const held = reports.filter((r) => r.heading === 'Ready to merge' && !hosted(r.report).green).map((r) => r.name)
-  assert.deepEqual([...new Set(held.map((n) => n.replace(/^\w+, /, '')))], ['flaky beside a pass'])
+  assert.deepEqual(held, [])
+})
+
+test('the title does not say that nothing was verified when something passed', () => {
+  const partly = reports.filter((r) => hosted(r.report).title === PARTLY_TITLE)
+  assert.ok(partly.length > 0)
+  for (const r of reports) {
+    const { counts } = decodeReport(r.report)
+    const { title } = hosted(r.report)
+    const nothing = /^(Nothing was verified|Blocked before)/.test(title)
+    assert.ok(!(nothing && counts.passed > 0), `${r.name}: ${title}, and ${counts.passed} passed`)
+    assert.ok(!(title === PARTLY_TITLE && (counts.passed === 0 || counts.failed > 0)), `${r.name}: ${title}`)
+  }
 })
 
 // An engine between two versions wrote its answer in the comment and had no

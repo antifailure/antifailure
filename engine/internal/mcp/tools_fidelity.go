@@ -102,6 +102,8 @@ type fidelityResult struct {
 	Excluded     []exclusionDoc    `json:"not_measured,omitempty"`
 	Metrics      []Metric          `json:"metrics,omitempty"`
 	EvidenceNote string            `json:"evidence_note,omitempty"`
+	// Copy says if the running copy has the code on disk. Absent when none is up.
+	Copy *copyDoc `json:"copy,omitempty"`
 }
 
 // fidelityScoreDoc carries the definition with the number, every time.
@@ -171,6 +173,7 @@ func assessFidelity(
 		return out, nil
 	}
 
+	ctx, use := withCopyUse(ctx)
 	inv, available, obsErr := observe(ctx)
 	out.Measured = available
 	if !available {
@@ -228,7 +231,7 @@ func assessFidelity(
 
 	out.Verdict = fidelityVerdict(require)
 	out.Metrics = fidelityMetrics(score, require)
-	out.Summary = fidelitySummary(inv, score, require, out.Verdict, only)
+	out.Summary, out.Copy = fidelitySummary(inv, score, require, out.Verdict, only)+use.said(), use.answer()
 	out.EvidenceNote = "Run af fidelity for the same inventory as a table, and af fidelity " +
 		"-o json for every component without the bounds this result applies."
 	return out, nil
@@ -441,5 +444,6 @@ func (f *orchestratorFactory) fidelity(ctx context.Context) (fidelity.Inventory,
 	if err != nil {
 		return fidelity.Inventory{}, false, err
 	}
+	f.compare(ctx, o)
 	return inv, true, nil
 }

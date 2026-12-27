@@ -482,6 +482,11 @@ type Result struct {
 	Golden string
 	// Built counts images built, and Cached counts those already present.
 	Built, Cached int
+	// Images is what each service was made from, by service. Up fills it in.
+	Images map[string]string
+	// Replaced are the services that ran when a run that brings a copy up to date
+	// got the lock, and run in another container now.
+	Replaced []string
 	// Duration is how long the whole thing took.
 	Duration time.Duration
 	// Proxied reports whether the egress sidecar is deciding outbound traffic.
@@ -499,6 +504,9 @@ type Result struct {
 	// succeeds, but "ok" must not be the only thing it says when nobody can
 	// sign in.
 	Degraded []string
+	// OpenDatabase is the one entry of Degraded that says that other containers
+	// can open the database. Nothing that was measured is wrong because of it.
+	OpenDatabase string
 	// EmptySource reports that the golden this environment branched holds no
 	// production data, because database.source_url_env names nothing and no
 	// seed command was run. The report says so at the top, because an
@@ -529,6 +537,9 @@ type session struct {
 	stores  []*datastoreHandle
 	runtime provider.Runtime
 	builder *build.DockerBuilder
+	// keep is a run that brings a copy that is up to date and touches nothing else:
+	// its database stays, and production is not read. See BringUpToDate.
+	keep bool
 }
 
 func (s *session) close() {
@@ -993,6 +1004,23 @@ func (o *Orchestrator) codeWords(resolved *secrets.Resolved) codewords.List {
 		}
 	}
 	return codewords.Gather(o.opts.Root, slices.DeleteFunc(known, func(v string) bool { return v == "" }))
+}
+
+// currentAuthority is the certificate authority of the environment that is up, and nil
+// when there is none to keep. A new one on every af up replaced every service, and the
+// sidecar with the record of what the environment had called.
+func (o *Orchestrator) currentAuthority(ctx context.Context, s *session) *envcert.Authority {
+	rt, ok := s.runtime.(interface {
+		Authority(context.Context, string) (*envcert.Authority, error)
+	})
+	if !ok {
+		return nil
+	}
+	ca, err := rt.Authority(ctx, o.envID)
+	if err != nil || !ca.Current(o.envID, o.opts.Clock.Now()) {
+		return nil
+	}
+	return ca
 }
 
 // needsInspection reports whether any rule requires reading inside TLS.
@@ -1685,6 +1713,7 @@ func (o *Orchestrator) newDatabaseProvider(ctx context.Context) (provider.Databa
 				"sources", strings.Join(o.secretChain().Considered(ctx), ", "))
 		}
 		p, err := pgurldb.New(ctx, pgurldb.Options{
+			Register:    o.opts.Redactor.Register,
 			AdminURL:    adminURL,
 			Variable:    name,
 			Clock:       o.opts.Clock,
@@ -1999,13 +2028,29 @@ func (o *Orchestrator) checkPolicy(ctx context.Context) error {
 // with empty fields would send it down a branch it currently skips, and
 // deciding what it should do there is a real change rather than a mechanical
 // one. Whoever takes it should start with that caller.
-func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
+func (o *Orchestrator) Up(ctx context.Context) (*Result, error) { return o.up(ctx, false) }
+
+// up is Up. With onlyIfUp it starts nothing: a branch with no copy up is ErrNotUp.
+// That is asked under the lock, so an af down that ran a moment ago is seen.
+func (o *Orchestrator) up(ctx context.Context, onlyIfUp bool) (result *Result, rerr error) {
 	started := o.opts.Clock.Now()
 	s, err := o.open(ctx, "af up")
 	if err != nil {
 		return nil, err
 	}
 	defer s.close()
+	var before []provider.RunningService
+	if onlyIfUp {
+		s.keep = true
+		now, err := s.runtime.Status(ctx, o.envID)
+		if err != nil {
+			return nil, err
+		}
+		if !CopyIsUp(&Result{URL: o.openedURL(now), Services: now.Services}) {
+			return nil, ErrNotUp
+		}
+		before = now.Services
+	}
 	ctx = s.tel.StartCommand(ctx, "af up")
 
 	result = &Result{EnvID: o.envID}
@@ -2156,6 +2201,7 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	storeVars, providedStores, platform := p.storeVars, p.providedStores, p.platform
 	specs := p.specs
 	result.Built, result.Cached = p.built, p.cached
+	result.Images = imagesOf(specs)
 
 	// The production mail provider was cleared from the branch inside
 	// prepareDatabases, straight after the branch was returned: before the
@@ -2392,13 +2438,16 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 			return serr
 		}
 		if needsInspection(o.opts.Manifest.Egress) {
-			ca, caErr := envcert.Generate(o.envID, o.opts.Clock.Now())
-			if caErr != nil {
-				return caErr
+			ca := o.currentAuthority(ctx, s)
+			if ca == nil {
+				var caErr error
+				if ca, caErr = envcert.Generate(o.envID, o.opts.Clock.Now()); caErr != nil {
+					return caErr
+				}
+				o.progress("issued an environment certificate so the proxy can read inside TLS where the policy needs it")
 			}
 			spec.CACertPEM, spec.CAKeyPEM = ca.CertPEM, ca.KeyPEM
 			o.opts.Redactor.Register(ca.KeyPEM.Reveal())
-			o.progress("issued an environment certificate so the proxy can read inside TLS where the policy needs it")
 		}
 		if serr := installDatabaseTrust(&spec, trust); serr != nil {
 			return serr
@@ -2495,6 +2544,8 @@ func (o *Orchestrator) Up(ctx context.Context) (result *Result, rerr error) {
 	result.URL = o.openedURL(env)
 	result.Proxied = env.ProxyReady
 	result.Duration = o.opts.Clock.Since(started)
+	result.Replaced = ReplacedServices(before, result.Services)
+	o.rememberUp(result, resolved)
 	return result, nil
 }
 
@@ -2740,14 +2791,18 @@ func sameNames(a, b []string) bool {
 // same three places as recordPersonaFailure.
 func (o *Orchestrator) recordBranchWarning(ctx context.Context, s *session, result *Result, b provider.Branch) {
 	p, ok := s.dbProv.(interface {
-		BranchWarning(context.Context, provider.Branch) string
+		BranchWarning(context.Context, provider.Branch) (said string, open bool)
 	})
 	if !ok || b.ProviderRef == "" {
 		return
 	}
-	msg := o.opts.Redactor.String(p.BranchWarning(ctx, b))
+	msg, open := p.BranchWarning(ctx, b)
+	msg = o.opts.Redactor.String(msg)
 	if msg == "" {
 		return
+	}
+	if open {
+		result.OpenDatabase = msg
 	}
 	o.progress(msg)
 	o.emit(s, events.LevelWarn, events.Warning, msg)
@@ -2900,6 +2955,15 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 		return "", zero, secrets.Value{}, secrets.Value{}, false, provErr
 	}
 	want := prov.digest()
+	if s.keep {
+		// The database is there and stays, so which golden is newest and whether one
+		// is due says nothing about it.
+		version, _, err := o.branchGolden(ctx, s)
+		if err != nil {
+			return "", zero, secrets.Value{}, secrets.Value{}, false, err
+		}
+		return withEmpty(prov.empty())(o.branchFrom(ctx, s, version, "which this environment has already"))
+	}
 	version, refused := pickGolden(goldens, want)
 	if version == "" {
 		if old := o.goldenFromOldDefaults(goldens); old != "" {
@@ -2935,6 +2999,11 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 			return "", zero, secrets.Value{}, secrets.Value{}, false,
 				aferrors.Coded(aferrors.AFDB016,
 					"variable", o.opts.Manifest.Database.SourceURLEnv)
+		}
+		for _, g := range goldens {
+			if g.RefreshReason != "" && g.Provenance == want {
+				return "", zero, secrets.Value{}, secrets.Value{}, false, pgurldb.RefreshRequired(g.ID, g.RefreshReason)
+			}
 		}
 		return "", zero, secrets.Value{}, secrets.Value{}, false,
 			aferrors.Coded(aferrors.AFDB012, "count", fmt.Sprint(refused))
@@ -3136,6 +3205,9 @@ func (o *Orchestrator) branchFrom(
 		if err := s.journal.Commit(ctx, rec.ID, branch.ProviderRef); err != nil {
 			return "", zero, secrets.Value{}, secrets.Value{}, err
 		}
+	}
+	if branch.From != "" {
+		version = branch.From
 	}
 	direct, err := s.dbProv.ConnString(ctx, branch, provider.ConnDirect)
 	if err != nil {

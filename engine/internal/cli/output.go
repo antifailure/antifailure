@@ -771,10 +771,21 @@ type ErrorJSON struct {
 	Retryable bool   `json:"retryable"`
 	ExitCode  int    `json:"exit_code"`
 	Cause     string `json:"cause,omitempty"`
+	// Degraded is what else af up found wrong before it failed.
+	Degraded []string `json:"degraded,omitempty"`
 }
 
 // ErrorDocument converts an error into its JSON form.
 func ErrorDocument(err error) ErrorJSON {
+	doc := errorDocument(err)
+	var also *degradedError
+	if aferrors.As(err, &also) {
+		doc.Degraded = also.degraded
+	}
+	return doc
+}
+
+func errorDocument(err error) ErrorJSON {
 	var coded *aferrors.Error
 	if !aferrors.As(err, &coded) {
 		return ErrorJSON{

@@ -60,6 +60,14 @@ function inputsFor(org: Org): Record<string, unknown> {
     // an allowed role gets an answer here rather than PRECONDITION_FAILED.
     'environments.readiness': { repository: org.repository },
     'agents.run': { envId: org.envId },
+    // Nothing is asked of GitHub and nothing is sent: a worker does both, and this
+    // suite starts none.
+    'alerts.get': { repository: org.repository },
+    'alerts.setTimer': { repository: org.repository, time: '02:30', timeZone: 'UTC' },
+    'alerts.removeTimer': { repository: org.repository },
+    'alerts.addChannel': { repository: org.repository, kind: 'webhook', address: 'https://receiver.example/x' },
+    'alerts.removeChannel': { id: '00000000-0000-0000-0000-000000000000' },
+    'alerts.testChannel': { id: '00000000-0000-0000-0000-000000000000' },
     'load.run': { envId: org.envId },
     'runs.list': { envId: org.envId },
     'runs.recent': { limit: 10 },

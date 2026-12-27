@@ -649,13 +649,11 @@ func TestInvariants_ADatabaseThatCouldNotBeReachedIsInconclusive(t *testing.T) {
 	require.Equal(t, VerdictInconclusive, res.Verdict)
 }
 
-func TestInvariants_TheToolIsMarkedReadOnly(t *testing.T) {
+func TestToolsThatRebuildTheCopyAreNotMarkedReadOnly(t *testing.T) {
 	t.Parallel()
-	// Enforced rather than promised: every statement runs in a transaction
-	// Postgres opened READ ONLY. The hint has to match.
-	tool := newInvariantsTool(evidenceProject(nil), nil)
-
-	require.True(t, tool.ReadOnly)
+	// A client can call a read only tool without asking anybody.
+	require.False(t, newInvariantsTool(evidenceProject(nil), nil).ReadOnly)
+	require.False(t, newInspectEgressTool(evidenceProject(nil), nil).ReadOnly)
 }
 
 func TestInvariants_TheResultStatesThatRowsWereWithheld(t *testing.T) {

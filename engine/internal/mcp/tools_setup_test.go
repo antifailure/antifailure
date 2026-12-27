@@ -81,6 +81,27 @@ func TestSetUp_PassesAnswersAndReportsNames(t *testing.T) {
 	}
 }
 
+func TestSetUp_SaysWhatItFoundAndDidNotAdd(t *testing.T) {
+	t.Parallel()
+	calls := &setUpCalls{out: SetUpOutcome{Project: "shop", LeftOut: []SetUpLeftOut{
+		{"tools/a", "a command line tool"}, {"api", "its image holds a key"}, {"tools/b", "a command line tool"},
+	}}}
+	out, fault := callSetUp(t, repoAt(t, ""), calls, `{}`)
+	require.Nil(t, fault)
+	doc := out.(setUpDoc)
+	require.Equal(t, []notAddedDoc{
+		{Why: "a command line tool", Total: 2, Names: []string{"tools/a", "tools/b"}},
+		{Why: "its image holds a key", Total: 1, Names: []string{"api"}},
+	}, doc.NotAdded)
+	require.Contains(t, doc.Summary, "3 programs were found and not added")
+	require.Contains(t, doc.Next[1], "add it under services in antifailure.yaml")
+
+	calls.out.LeftOut = nil
+	out, _ = callSetUp(t, repoAt(t, ""), calls, `{}`)
+	require.Empty(t, out.(setUpDoc).NotAdded)
+	require.NotContains(t, out.(setUpDoc).Summary, "not added")
+}
+
 func TestSetUp_AQuestionComesBackAsSomethingToAnswer(t *testing.T) {
 	t.Parallel()
 	calls := &setUpCalls{err: &SetUpQuestion{ID: "migration.db.service",
@@ -109,6 +130,7 @@ func TestSetUp_RepeatsNothingThatTheRepositoryWrote(t *testing.T) {
 	h := []string{hostileOrder}
 	for _, calls := range []*setUpCalls{
 		{out: SetUpOutcome{Project: hostileOrder, Written: h, Services: h, Checks: h, Variables: h,
+			LeftOut: []SetUpLeftOut{{Name: hostileOrder, Why: "in a folder for examples"}},
 			Assumed: map[string]string{hostileOrder: "x", "service.web.port": hostileOrder}}},
 		{err: &SetUpQuestion{ID: hostileOrder, Options: h}},
 		{err: &SetUpQuestion{ID: "service.web.command", Options: h}},

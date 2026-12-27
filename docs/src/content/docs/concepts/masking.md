@@ -68,6 +68,10 @@ rules:
 The most specific rule wins, and the order in the file does not matter. Your rules
 always win over the built in ones.
 
+A rule for a table also covers the same columns in tables that inherit from it with
+`INHERITS`, unless you write a rule for that table too. `preserve` is the exception.
+It applies only to the table it names, because the tables below have rows of their own.
+
 `af mask decide <schema.table.column> <transform> --why <reason>` writes one rule for you.
 
 **A rule that matches no column is ignored without a message.** After you edit the
@@ -237,6 +241,37 @@ their parent.
 Masking turns off a table's `UPDATE` triggers while it writes, then restores them.
 This needs the table's owner, or a role that may set `session_replication_role`.
 Without either, the column is refused and the triggers are named.
+
+The same is done for rules on `UPDATE`, for the triggers of partitions, and for
+those of a table that a foreign key updates.
+
+## What is cleaned outside your tables
+
+Rules cover the columns of tables. A copy holds data in other places too, and
+masking takes care of them without a rule:
+
+| Place | What happens in the copy |
+| --- | --- |
+| Materialized views | Refreshed from the masked tables. One that was never filled stays empty. |
+| Large objects | Emptied. Their numbers stay, so a column that points at one still works. |
+| Statistics of the planner | Removed, then taken again from the masked rows. |
+| Foreign servers, with their user mappings and foreign tables | Removed, with every view on top of them. |
+| The `dblink` extension | Removed, with every view that uses it. |
+| Subscriptions | Not copied. |
+
+A foreign server has to go because the copy could reach your production database
+through it. Your app gets an error when it reads a foreign table in the copy.
+
+`af golden refresh` names each thing that it removed. If something cannot be
+cleaned, the refresh stops and says what it is. One example is a materialized view
+that reads another server through a function. Another is a role that is not a
+superuser: it cannot remove the old statistics of an empty table, or of a column
+whose statistics target is 0. The message names the table and the column and says what
+to change.
+
+**Masking does not change your schema.** A default, a comment, a function or an
+enum label keeps its text. `af mask plan` names each one that holds what looks like
+an email address, a phone number, a key or a connection string with a password.
 
 ## Supabase projects
 

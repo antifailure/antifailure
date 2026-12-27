@@ -405,3 +405,30 @@ INSERT INTO people SELECT i, 'person' || i || '@realcorp.com' FROM generate_seri
 	require.Less(t, elapsed, 8*time.Second)
 	_ = io.EOF
 }
+
+// Emptying a column that points at another table takes the replica role, and that is
+// when a trigger enabled for a replica fires. It is held back and is a replica trigger
+// again afterwards, not an ordinary one.
+func TestApply_AReplicaTriggerIsHeldBackAndPutBackAsOne(t *testing.T) {
+	conn, done := openLiveDatabase(t, `CREATE TABLE owners (motto text PRIMARY KEY);
+INSERT INTO owners SELECT 'Zanzibar ' || i FROM generate_series(1, 5) i;
+CREATE TABLE posts (id int PRIMARY KEY, motto text REFERENCES owners (motto));
+INSERT INTO posts SELECT i, 'Zanzibar ' || i FROM generate_series(1, 5) i;
+CREATE TABLE copied (was text);
+CREATE FUNCTION keep() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO copied VALUES (OLD.motto); RETURN NEW; END $$;
+CREATE TRIGGER t AFTER UPDATE ON posts FOR EACH ROW EXECUTE FUNCTION keep();
+ALTER TABLE posts ENABLE REPLICA TRIGGER t;`)
+	defer done()
+	ctx := context.Background()
+	_, err := applyRules(t, conn, []masking.Rule{
+		{Table: "owners", Column: "motto", Transform: "preserve", Why: "decided"},
+		{Table: "posts", Column: "motto", Transform: "nullify", Why: "decided"},
+	})
+	require.NoError(t, err)
+	var kept, copied int
+	var state string
+	require.NoError(t, conn.QueryRow(ctx, `SELECT (SELECT count(motto) FROM posts), (SELECT count(*) FROM copied), (SELECT tgenabled::text FROM pg_trigger WHERE tgname = 't')`).Scan(&kept, &copied, &state))
+	require.Zero(t, kept)
+	require.Zero(t, copied, "the trigger copied real rows while masking ran")
+	require.Equal(t, "R", state)
+}

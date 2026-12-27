@@ -32,7 +32,7 @@ func TestApplyAuthSiteWiringInUp(t *testing.T) {
 	var upDecl *ast.FuncDecl
 	for _, decl := range f.Decls {
 		if fn, ok := decl.(*ast.FuncDecl); ok {
-			if fn.Name.Name == "Up" && fn.Recv != nil && len(fn.Recv.List) > 0 {
+			if fn.Name.Name == "up" && fn.Recv != nil && len(fn.Recv.List) > 0 {
 				if starExpr, ok := fn.Recv.List[0].Type.(*ast.StarExpr); ok {
 					if ident, ok := starExpr.X.(*ast.Ident); ok && ident.Name == "Orchestrator" {
 						upDecl = fn

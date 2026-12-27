@@ -1880,12 +1880,15 @@ every changed file belongs elsewhere and nothing in it uses one of them, and the
 names it with the reason. These open them all:
 
 - a file that nothing assigns to a service, such as a shared package,
-- a migration, ` + "`" + `antifailure.yaml` + "`" + ` and any file it names, ` + "`" + `.dockerignore` + "`" + `, a Dockerfile,
+- a migration, ` + "`" + `antifailure.yaml` + "`" + ` and any file it names, also through a symbolic link, the
+  ` + "`" + `.env` + "`" + ` beside it, ` + "`" + `.dockerignore` + "`" + `, a Dockerfile,
 - a source file outside every service that is too large to read, cannot be read or is a
   link. Inside a service it opens that one.
 
 When every service has a Dockerfile that can be read in full and none of them copies the
-changed file, only the first web service is opened.
+changed file, only the first web service is opened. A submodule counts as copied when
+anything in it is. Every build goes by the ` + "`" + `.dockerignore` + "`" + ` at the top of the project, so one
+in another folder leaves nothing out.
 
 A web service is taken to be an API, and not opened, when no page of it is found and its
 folder has no template or component either. When it has one, the service is opened, and an
@@ -2832,6 +2835,10 @@ rules:
 The most specific rule wins, and the order in the file does not matter. Your rules
 always win over the built in ones.
 
+A rule for a table also covers the same columns in tables that inherit from it with
+` + "`" + `INHERITS` + "`" + `, unless you write a rule for that table too. ` + "`" + `preserve` + "`" + ` is the exception.
+It applies only to the table it names, because the tables below have rows of their own.
+
 ` + "`" + `af mask decide <schema.table.column> <transform> --why <reason>` + "`" + ` writes one rule for you.
 
 **A rule that matches no column is ignored without a message.** After you edit the
@@ -3001,6 +3008,37 @@ their parent.
 Masking turns off a table's ` + "`" + `UPDATE` + "`" + ` triggers while it writes, then restores them.
 This needs the table's owner, or a role that may set ` + "`" + `session_replication_role` + "`" + `.
 Without either, the column is refused and the triggers are named.
+
+The same is done for rules on ` + "`" + `UPDATE` + "`" + `, for the triggers of partitions, and for
+those of a table that a foreign key updates.
+
+## What is cleaned outside your tables
+
+Rules cover the columns of tables. A copy holds data in other places too, and
+masking takes care of them without a rule:
+
+| Place | What happens in the copy |
+| --- | --- |
+| Materialized views | Refreshed from the masked tables. One that was never filled stays empty. |
+| Large objects | Emptied. Their numbers stay, so a column that points at one still works. |
+| Statistics of the planner | Removed, then taken again from the masked rows. |
+| Foreign servers, with their user mappings and foreign tables | Removed, with every view on top of them. |
+| The ` + "`" + `dblink` + "`" + ` extension | Removed, with every view that uses it. |
+| Subscriptions | Not copied. |
+
+A foreign server has to go because the copy could reach your production database
+through it. Your app gets an error when it reads a foreign table in the copy.
+
+` + "`" + `af golden refresh` + "`" + ` names each thing that it removed. If something cannot be
+cleaned, the refresh stops and says what it is. One example is a materialized view
+that reads another server through a function. Another is a role that is not a
+superuser: it cannot remove the old statistics of an empty table, or of a column
+whose statistics target is 0. The message names the table and the column and says what
+to change.
+
+**Masking does not change your schema.** A default, a comment, a function or an
+enum label keeps its text. ` + "`" + `af mask plan` + "`" + ` names each one that holds what looks like
+an email address, a phone number, a key or a connection string with a password.
 
 ## Supabase projects
 
@@ -4283,6 +4321,21 @@ the failure into a note.
 The last line of the result counts columns that were copied unchanged because no
 rule covers them. ` + "`" + `af golden list` + "`" + ` shows the same count. Check those columns
 first.
+
+## Places outside your tables
+
+The scan also reads materialized views and large objects. It fails when the copy has a foreign server, a subscription or the
+` + "`" + `dblink` + "`" + ` extension, because the copy could reach another database through it.
+
+It names the parts of your schema that hold what looks like real data. That is a
+warning, because masking does not change a schema.
+
+At the end it says what it did not look at. That is always the database's own files,
+where rows that masking replaced can still stand, the server's log, the names of
+your schemas, tables and columns, and the statistics of the planner. Masking takes
+those again from the masked rows, or stops. A table that the role may not read is on that list
+too, and so is an extension that can act outside the database, such as ` + "`" + `pg_net` + "`" + ` or
+` + "`" + `pg_cron` + "`" + `.
 
 ## A copy with no scan cannot be used
 
@@ -8275,6 +8328,188 @@ Retirement refuses attempts with unconfirmed cleanup, removes their retained rep
 
 The local golden collector refuses versions referenced by this project's active scenarios. Another checkout or an external Docker administrator can still remove an image; a missing golden then makes replay inconclusive. There is no background retention daemon.
 `,
+	"guides/alerts.md": `---
+title: Timer and alerts
+description: Run your checks at a set time, and be told when one starts to fail and when it is good again.
+sidebar:
+  order: 33
+---
+
+A pull request runs your checks when the code changes. A timer runs them once a
+day, so you also find what broke without a change: an expired test key, a page
+that depends on the date, or a new version of a service you use.
+
+Both are off until you turn them on. An owner or an admin sets them on the
+**Alerts** page of [the console](https://app.antifailure.dev/alerts), for one
+repository at a time. The page shows its forms to those two roles only. With a custom
+role you can make the same changes through the API. That needs ` + "`" + `organization.settings` + "`" + `,
+and for the timer also ` + "`" + `agents.run` + "`" + ` for that repository.
+
+## Turn on the timer
+
+1. Choose a time and a time zone.
+2. Name the workflows to run, or leave the field empty to run all of them.
+3. Press **Turn on**.
+
+At that time Antifailure asks GitHub to run your workflow file on the default
+branch. The job brings up an environment, runs the workflows and
+[invariants](/docs/guides/invariants), reports, and removes the environment. It
+runs in your own GitHub Actions and uses your minutes. It counts toward the
+environment limits of your plan.
+
+Your repository needs the workflow file that ` + "`" + `af init` + "`" + ` writes, on the default
+branch, with the ` + "`" + `run_id` + "`" + ` input in it and the permission ` + "`" + `id-token: write` + "`" + `. If the file is older, copy the current
+[github-workflow.yml](https://github.com/antifailure/antifailure/blob/main/examples/github-workflow.yml).
+
+The timer follows the clock of its time zone. When summer time skips the hour you
+chose, the run starts one hour later that day. When an hour comes twice, the run
+starts the first time.
+
+If Antifailure is down at that time, the run starts when it is back. After six
+hours it does not start, and you get a message that says so. After several days you
+get one message, not one for each day.
+
+The timer starts its runs for the person who saved it last. When that person leaves
+the organization or may no longer start agent runs, it starts nothing, and you get a
+message. Somebody who may start them saves the timer again.
+
+## Choose who is told
+
+| Where | What you enter |
+| --- | --- |
+| Slack | The address of a Slack [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/) |
+| A webhook | Any public ` + "`" + `https://` + "`" + ` address |
+| Mail | A member of your organization |
+
+Each one hears about one branch, the default branch unless you name another. It
+hears about every run of your workflows that GitHub Actions started on that branch.
+
+The address is encrypted when you save it, and nobody can read it back. The page
+shows its host and its last four characters. Press **Send a test** to see a
+message arrive.
+
+An organization can have 50 timers and 50 addresses, and a repository 10 addresses.
+
+## When a message is sent
+
+You get one message when:
+
+- a workflow or an invariant starts to fail
+- it passes again
+- a run of the timer did not start, never reported, stopped early, or left a
+  workflow or a data check without an answer
+
+A missing answer is not told when something else in the same run failed or was flaky,
+because the run then counts as failed or flaky. Once it was told, only a run that passes
+makes it good again.
+
+The same failure the next day sends nothing. In a run that the timer did not start, a
+workflow that was blocked or could not be judged sends nothing either. One that passed
+only on a second try never does. None of these counts as good again.
+
+When a repository has more than one ` + "`" + `antifailure.yaml` + "`" + `, each project has its own
+results, by its ` + "`" + `name` + "`" + `. A pass in one does not clear a failure in the other.
+
+If something in the newest run already fails when you add an address, that address
+is told once.
+
+Only runs of the branch itself count: the timer's, and those that a push, a schedule or
+a person started on that branch in GitHub Actions. We take that from the identity GitHub
+signs for the job, so the job needs ` + "`" + `id-token: write` + "`" + ` and must not set
+` + "`" + `AF_CONTROL_PLANE_TOKEN` + "`" + `. A pull request never sends a message, also when it comes from
+a fork whose branch has the same name. Its result is on the pull request. A job that
+checks out another commit than the one it was started for does not count either. This
+is so for a run of the timer too, and its message says that no job reported. A run on
+somebody's own machine sends none either.
+
+## What a message contains
+
+Names and times. It holds no text from your pages, no data from your database and
+no error from your app. Open the link to see those.
+
+A plain webhook gets this JSON in a ` + "`" + `POST` + "`" + `:
+
+` + "`" + "`" + "`" + `json
+{
+  "id": "8f14e45f...",
+  "created_at": "2026-12-22T01:41:07.000Z",
+  "type": "checks.changed",
+  "repository": "acme/storefront",
+  "branch": "main",
+  "started_failing": [
+    { "kind": "workflow", "project": null, "name": "checkout", "detail": null, "since": "2026-12-22T01:40:52.000Z" }
+  ],
+  "still_failing": [],
+  "good_again": [],
+  "url": "https://app.antifailure.dev/runs"
+}
+` + "`" + "`" + "`" + `
+
+| Field | Meaning |
+| --- | --- |
+| ` + "`" + `id` + "`" + ` | A UUID, the same on every try of one message. Use it to drop a second copy |
+| ` + "`" + `type` + "`" + ` | ` + "`" + `checks.changed` + "`" + `, or ` + "`" + `test` + "`" + ` from the **Send a test** button |
+| ` + "`" + `started_failing` + "`" + ` | What this address is told about for the first time |
+| ` + "`" + `still_failing` + "`" + ` | What it was told about before and has not passed since |
+| ` + "`" + `good_again` + "`" + ` | What it was told about before and passes now |
+| ` + "`" + `kind` + "`" + ` | ` + "`" + `workflow` + "`" + `, ` + "`" + `rule` + "`" + ` for an invariant, or ` + "`" + `run` + "`" + ` for a run of the timer as a whole |
+| ` + "`" + `project` + "`" + ` | The ` + "`" + `name` + "`" + ` of the project a workflow is of, when a repository has more than one. Otherwise ` + "`" + `null` + "`" + ` |
+| ` + "`" + `name` + "`" + ` | The name in ` + "`" + `antifailure.yaml` + "`" + `. ` + "`" + `null` + "`" + ` for a ` + "`" + `run` + "`" + ` |
+| ` + "`" + `detail` + "`" + ` | What went wrong with a ` + "`" + `run` + "`" + `, in one sentence. ` + "`" + `null` + "`" + ` for the others |
+| ` + "`" + `since` + "`" + ` | When it began to fail |
+
+Slack and mail say the same in words.
+
+## Check the signature
+
+When you add a webhook, the page shows a signing secret once. Every request has a
+header made with it:
+
+` + "`" + "`" + "`" + `text
+Antifailure-Signature: t=1797906600,v1=3cea58761801faa1...
+` + "`" + "`" + "`" + `
+
+` + "`" + `v1` + "`" + ` is the HMAC-SHA256 of the time, a dot and the body, in hexadecimal:
+
+` + "`" + "`" + "`" + `js
+import { createHmac, timingSafeEqual } from 'node:crypto'
+
+export function isFromAntifailure(secret, header, body) {
+  const [, t, v1] = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(header) ?? []
+  if (!t || Math.abs(Date.now() / 1000 - Number(t)) > 300) return false
+  const want = createHmac('sha256', secret).update(` + "`" + `${t}.${body}` + "`" + `).digest()
+  return timingSafeEqual(want, Buffer.from(v1, 'hex'))
+}
+` + "`" + "`" + "`" + `
+
+Use the body as it arrived, before you parse it.
+
+## When your receiver is down
+
+Answer with any status from 200 to 299 within ten seconds. For anything else
+Antifailure tries again after 30 seconds, then less and less often, up to every 30
+minutes. It gives up on a message after a day. A check from that message that goes on
+failing is then listed under ` + "`" + `still_failing` + "`" + ` in the next one, although nobody was told
+before. Messages arrive in the order they were written, so later ones wait for the
+first.
+
+A message can arrive twice when a server of ours stops just after sending it. Both
+have the same ` + "`" + `id` + "`" + `.
+
+Nothing starts and nothing is sent while your organization is suspended. The settings
+stay, and a message that was waiting goes when the suspension ends. When you delete
+your organization, its timers and addresses are removed together with its keys.
+
+Antifailure sends only to public addresses. It refuses an address inside a private
+network, also when a public name points at one. It does not follow a redirect.
+
+## Self-hosted
+
+- Slack and webhooks need ` + "`" + `AF_PROVIDER_KEY_SECRET` + "`" + `, which encrypts the address.
+- Mail needs ` + "`" + `AF_MAIL_FROM` + "`" + ` and its key. See
+  [running it in production](/docs/self-hosting/production).
+- The timer needs your own GitHub App with permission to write Actions.
+`,
 	"guides/aws.md": `---
 title: AWS
 description: The AWS surface an environment will answer for itself, the surface it refuses, and how much of it is built.
@@ -11241,6 +11476,7 @@ Antifailure beside an amber Antifailure with nothing to say which to believe.
 | A check failed | ` + "`" + `failure` + "`" + ` | no |
 | Blocked before anything could be checked | ` + "`" + `action_required` + "`" + ` | no |
 | Nothing was verified | ` + "`" + `action_required` + "`" + ` | no |
+| Nothing failed, but some checks have no answer | ` + "`" + `action_required` + "`" + ` | no |
 | One workflow comes and goes | ` + "`" + `action_required` + "`" + ` | no |
 | Nothing was verified: the run never reported back | ` + "`" + `timed_out` + "`" + ` | no |
 | Superseded by a newer commit | ` + "`" + `cancelled` + "`" + ` | no |
@@ -18168,7 +18404,7 @@ OVH, an internal server behind a bastion, a managed Postgres whose vendor has
 no provider in this repository. If ` + "`" + `psql` + "`" + ` can reach it, this can copy it.
 
 It knows nothing about any vendor. It needs two connection strings and a role
-that may create databases.
+that may create databases and roles.
 
 ` + "`" + "`" + "`" + `yaml
 database:
@@ -18193,8 +18429,14 @@ database per golden and one database per environment on it. A spare box, a
 second instance beside production, or a container on the machine running ` + "`" + `af` + "`" + `
 are all fine. Production is not.
 
-Copies on one server are not kept apart from each other: a migration or a service in one
-can reach the others. So keep nothing else on that server.
+Use a dedicated server with password authentication for every client. Give
+the admin login a strong, unique password in the URL. Keep the server free
+of other databases and do not allow connections without a password.
+Before you make a copy, grant any operators who need it explicit access
+to ` + "`" + `postgres` + "`" + `. The provider revokes ` + "`" + `CONNECT` + "`" + ` from ` + "`" + `PUBLIC` + "`" + ` on ` + "`" + `postgres` + "`" + `
+and ` + "`" + `template1` + "`" + `. Other databases that allow everyone to connect remain
+open, including a custom database named in the admin URL. Restrict access
+to those databases yourself.
 
 There is no ` + "`" + `project` + "`" + `. A manifest that sets one for ` + "`" + `pgurl` + "`" + ` is refused at
 validation rather than ignored, because a field that is accepted and never read
@@ -18204,15 +18446,14 @@ is a field somebody writes and believes.
 
 | Name | What it is |
 | --- | --- |
-| ` + "`" + `af_c_<nanoseconds>` + "`" + ` | A candidate: the empty database a refresh fills, masks and verifies. Removed whether the refresh succeeds or fails, and any left by a killed run are swept by the next one. |
+| ` + "`" + `af_c_<nanoseconds>` + "`" + ` | A candidate: the empty database a refresh fills, masks and verifies. A later refresh can remove an abandoned candidate once it is over six hours old and no refresh holds the lock. |
 | ` + "`" + `af_g_<version>` + "`" + ` | A golden. Marked ` + "`" + `IS_TEMPLATE` + "`" + `, with connections refused. |
 | ` + "`" + `af_b_<environment>` + "`" + ` | One environment's branch, made with ` + "`" + `CREATE DATABASE ... TEMPLATE` + "`" + `. |
+| the role ` + "`" + `af_b_<environment>` + "`" + ` | The login of that branch. It goes when the branch goes. |
 
-Every one of them carries a JSON marker in its database comment, and that
-marker is what the provider reads before it drops anything. A database whose
-name matches the scheme and whose comment does not is refused, not adopted and
-not deleted: names collide, and a provider that trusted the prefix would
-eventually destroy data it never created.
+The provider checks a database's comment before removing it. During
+creation it can remove a staging database before it has a comment, but
+only under its keyed temporary name, while closed and owned by the admin login.
 
 The golden is sealed once it is published, and both halves are load bearing. A
 template database cannot be dropped until something unmarks it on purpose, so
@@ -18220,6 +18461,56 @@ a golden cannot go while an environment is still using its copy.
 ` + "`" + `ALLOW_CONNECTIONS false` + "`" + ` stops it drifting from what was verified, and stops
 one forgotten ` + "`" + `psql` + "`" + ` session breaking every branch made after it, because
 Postgres refuses to copy a template while a session is connected to it.
+
+## Each copy has a login of its own
+
+Your services, migrations and checks open a copy with a login made for that copy. It owns
+the tables, functions and types in it. It cannot open another copy or a golden, and it cannot
+create or drop a database. The login in ` + "`" + `PGURL_ADMIN_URL` + "`" + ` stays with ` + "`" + `af` + "`" + `.
+
+| Permission missing from the admin login | Result |
+| --- | --- |
+| ` + "`" + `CREATEDB` + "`" + ` | The provider refuses to start. |
+| ` + "`" + `CREATEROLE` + "`" + ` | A refresh can run. Making a copy stops because the server cannot keep copies apart. |
+| Permission to close the maintenance databases | Ask the owner to revoke public access before making copies. |
+| A password in the URL | The provider cannot seal a golden or issue a login. |
+
+A copy used to run as the server login. If it was a superuser or had
+` + "`" + `BYPASSRLS` + "`" + `, it skipped row level security even on tables with
+` + "`" + `FORCE ROW LEVEL SECURITY` + "`" + `. The new login has neither right. As table
+owner it still skips ordinary row policies.
+Forced row security hides rows during rehearsal unless a policy lets the copy login see them.
+
+Here is what changes for migrations and services.
+
+| A migration or service that | Now |
+| --- | --- |
+| creates a role | fails. The copy login can change its own role settings. |
+| switches roles | On PostgreSQL 14 a role can switch to any role it belongs to. |
+| installs an extension that Postgres does not trust, such as ` + "`" + `postgis` + "`" + ` | fails, unless the golden has it already |
+| runs ` + "`" + `ALTER DATABASE` + "`" + ` or ` + "`" + `COMMENT ON DATABASE` + "`" + ` on its own copy | fails. Set the parameter in your connection string. |
+| reads a table with ` + "`" + `FORCE ROW LEVEL SECURITY` + "`" + ` | sees what the policies allow for the copy owner |
+| uses ` + "`" + `COPY ... PROGRAM` + "`" + `, server files, or an event trigger | fails |
+
+Migrations that need a superuser fail in rehearsal, just as on hosted databases without superuser rights.
+
+A copy login cannot remove or update an extension installed by the server administrator.
+
+The statement times for Rails, Django, Alembic and Knex need an event trigger, so with this
+provider the report does not have them.
+
+### Upgrading
+
+Stop older environments with ` + "`" + `af down` + "`" + `. Rotate the server password, run
+` + "`" + `af golden refresh` + "`" + ` and then run ` + "`" + `af up` + "`" + `. Older copies cannot issue a
+private login. An old golden can still be removed. It cannot supply new
+copies until you refresh.
+
+The provider authenticates the scan record with a key derived from the
+admin password. The seal lasts 60 days. After a password change or when
+the seal expires, run ` + "`" + `af golden refresh` + "`" + ` to make a new golden. Keep
+seed commands and source dumps under your control. They run during
+refresh, before a copy has its own login.
 
 ## Branch time is not flat, and that is the trade
 
@@ -18258,7 +18549,7 @@ until the day it does not.
 
 ## What it needs, and what it refuses
 
-The role in ` + "`" + `PGURL_ADMIN_URL` + "`" + ` needs ` + "`" + `CREATEDB` + "`" + `. That is checked when the
+The role in ` + "`" + `PGURL_ADMIN_URL` + "`" + ` needs ` + "`" + `CREATEDB` + "`" + `, and ` + "`" + `CREATEROLE` + "`" + ` to keep copies apart. The first is checked when the
 provider starts, not when the first ` + "`" + `CREATE DATABASE` + "`" + ` runs, so the refusal
 arrives before a refresh has read production rather than after.
 
@@ -20679,6 +20970,7 @@ af golden refresh
 | Flag | Default | What it does |
 | --- | --- | --- |
 | ` + "`" + `--branch` + "`" + ` | - | Git branch to use (default: the current branch). |
+| ` + "`" + `--json` + "`" + ` | ` + "`" + `false` + "`" + ` | Print the refresh result as JSON. |
 
 ### ` + "`" + `af golden verify` + "`" + `
 
@@ -22326,7 +22618,8 @@ Your checks run as well. A check is a command that passes or fails by its exit
 code. A project that has only checks needs no environment.
 
 --only is the quick path. It runs the workflows and checks you name on the
-environment as it is, and it does not say if the change is ready to merge.
+environment as it is, and it does not say if the change is ready to merge. If
+that environment is older than the code on disk, one line says so.
 
 af ci makes the same checks on an environment of its own, runs all of them, and
 removes the environment.
@@ -27654,6 +27947,44 @@ missing, when a run is cancelled, or when the server restarts during a run.
 Each result also has ` + "`" + `native_verdict` + "`" + `, which gives more detail: ` + "`" + `pass` + "`" + `, ` + "`" + `fail` + "`" + `,
 ` + "`" + `warn` + "`" + `, ` + "`" + `flaky` + "`" + `, ` + "`" + `blocked` + "`" + ` or ` + "`" + `unverified` + "`" + `.
 
+## Which code was tested
+
+You can edit the code and call the same tool again. A tool that tests your app
+first compares the running environment with the code on disk, as ` + "`" + `check_change` + "`" + `
+does. It rebuilds the services that changed and keeps the database. When nothing
+changed, everything keeps running. No tool starts an environment for this. If
+none is up, call ` + "`" + `start_environment` + "`" + `.
+
+These tools do it: ` + "`" + `run_browser_workflows` + "`" + `, ` + "`" + `explore_for_friction` + "`" + `,
+` + "`" + `run_load_test` + "`" + `, ` + "`" + `run_sql_workload` + "`" + `, ` + "`" + `inject_declared_faults` + "`" + `,
+` + "`" + `check_data_invariants` + "`" + `, ` + "`" + `inspect_egress_firewall` + "`" + `, ` + "`" + `send_webhook_event` + "`" + ` and
+` + "`" + `fire_scheduled_route` + "`" + `.
+
+` + "`" + `copy` + "`" + ` in the result says what happened:
+
+| Field | Means |
+| --- | --- |
+| ` + "`" + `rebuilt` + "`" + ` | The services this call replaced. Empty when nothing changed. |
+| ` + "`" + `code` + "`" + ` | ` + "`" + `current` + "`" + `, ` + "`" + `older` + "`" + ` or ` + "`" + `unknown` + "`" + `, compared with the code on disk when the tool ended. |
+| ` + "`" + `note` + "`" + ` | Why, and what to do next. |
+
+A ` + "`" + `PASS` + "`" + ` is only given for ` + "`" + `current` + "`" + `. If you edit the code while a tool runs, a
+` + "`" + `PASS` + "`" + ` becomes ` + "`" + `INCONCLUSIVE` + "`" + ` and a ` + "`" + `FAIL` + "`" + ` stays. If something else replaced the
+services during the run, the result is ` + "`" + `INCONCLUSIVE` + "`" + `. If the new code does not
+build or start, nothing is tested and the error says why.
+
+The server reads ` + "`" + `antifailure.yaml` + "`" + ` once, when it starts. After a change to that
+file these tools test nothing until you restart the server. ` + "`" + `check_change` + "`" + ` reads
+the file again each time.
+
+` + "`" + `describe_environment` + "`" + `, ` + "`" + `inspect_environments` + "`" + `, ` + "`" + `read_service_logs` + "`" + `,
+` + "`" + `read_captured_messages` + "`" + ` and ` + "`" + `assess_environment_fidelity` + "`" + ` rebuild nothing. They
+have the same ` + "`" + `copy` + "`" + ` field, and say when the environment is older than the code.
+They do not see a change to a setting.
+
+A migration that already ran is not run again when you edit it. Start with a new
+database to test the edit: ` + "`" + `af up --fresh` + "`" + `.
+
 ## The tools you see first
 
 A client gets eight tools when it connects. They are about 3,000 tokens.
@@ -27705,6 +28036,8 @@ Reads the repository and writes the same ` + "`" + `antifailure.yaml` + "`" + ` 
 On a checkout with a github.com remote it also writes
 ` + "`" + `.github/workflows/antifailure.yml` + "`" + ` if there is none. It adds ` + "`" + `.antifailure/` + "`" + ` to
 ` + "`" + `.gitignore` + "`" + `. The answer lists every file it wrote and names what it guessed.
+` + "`" + `not_added_as_services` + "`" + ` names the programs it found and did not add, with the
+reason. If one of them is part of your app, add it under ` + "`" + `services` + "`" + `.
 
 It never replaces an ` + "`" + `antifailure.yaml` + "`" + `, runs code from the repository, connects
 to a database or returns the value of a variable. It does not write
@@ -27768,7 +28101,9 @@ server, then run it again.
 ### ` + "`" + `inspect_egress_firewall` + "`" + `
 
 Reports which outside hosts the environment may reach, which it did reach, and
-whether the network rules held. It changes nothing.
+whether the network rules held. Only calls made by the code that runs now count.
+Right after a rebuild the result is ` + "`" + `INCONCLUSIVE` + "`" + `, until the new code has been
+used.
 
 For each call under a ` + "`" + `sandbox` + "`" + ` rule, it says whether your app's own key was
 swapped for a sandbox key. If you did not set a sandbox key, your app's own key
@@ -28041,6 +28376,9 @@ It shows up to 60 results, with broken rules first, then unanswered rules,
 then those that held. It says how many results it left out.
 Run ` + "`" + `af invariants` + "`" + ` locally against the running environment to see the rows,
 column names and database messages.
+
+If this call rebuilt a service, the new code has written no data yet, so a pass
+becomes ` + "`" + `INCONCLUSIVE` + "`" + `. Call ` + "`" + `run_browser_workflows` + "`" + `, then ask again.
 
 A project with no invariants gets ` + "`" + `INCONCLUSIVE` + "`" + `, because nothing was checked.
 

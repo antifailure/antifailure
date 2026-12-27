@@ -33,11 +33,17 @@
     ],
     "unruled": [
       "public.users.plan"
+    ],
+    "definitions": [
+      "the function public.notify holds what looks like real data (email)"
+    ],
+    "not_looked_at": [
+      "the server's log"
     ]
   },
   "golden": "gv_20260913120000000000_c47a6bd6",
   "rules_hash": "c47a6bd655fef26e",
   "provenance": "gp1-0123456789abcdef0123",
   "public_key": "GX9rI+FshTLGq8g4+s1ep4m+DHaykgM0A5v6iz02jWE=",
-  "signature": "P+AJjDj3b8/xEn5R41YJAH8OG8WcplOwsMKfznjzvYghaqp6QkYIcwf7iQDEmvXt2nTl2xGkYOPDmQlaTOtPDQ=="
+  "signature": "gZTVx3t4ctmKJ8bh+ph6/A4QtP/6TXR8ilYIJ62t8oM/9K7hyFr91q78ATfQH0acVANpbobde5sIfXRMRRC8BA=="
 }

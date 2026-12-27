@@ -97,6 +97,8 @@ type checked struct {
 	Started, Up bool
 	// Replaced are the services of a copy that was up which this run restarted.
 	Replaced []string
+	// Degraded is what is wrong with the copy and changes no answer.
+	Degraded []string
 	// LeftOut names the calls in the copy's log that were not judged, and why.
 	LeftOut []skippedPart
 	Took    time.Duration
@@ -142,6 +144,7 @@ type copyTarget interface {
 	Up(context.Context) (*env.Result, error)
 	Down(context.Context) (*env.Teardown, error)
 	RunningCopy(context.Context) (env.RunningCopy, error)
+	OlderThanCode(context.Context) ([]string, error)
 	Test(context.Context, env.TestOptions) (*env.TestReport, error)
 	RunChecks(context.Context, []string) ([]check.Result, error)
 	RunChaos(context.Context, report.Policy) (*env.ChaosRun, error)
@@ -263,12 +266,14 @@ type copyLog struct {
 // left out.
 func (l copyLog) decisions(ctx context.Context) ([]local.Decision, int, error) {
 	all, err := l.o.Decisions(ctx, -1)
-	kept := since(all, l.current)
+	kept := env.DecisionsSince(all, l.current)
 	return kept, len(all) - len(kept), err
 }
 
 // thisRun is the part of decisions made after the run began.
-func (l copyLog) thisRun(ds []local.Decision) []local.Decision { return since(ds, l.began) }
+func (l copyLog) thisRun(ds []local.Decision) []local.Decision {
+	return env.DecisionsSince(ds, l.began)
+}
 
 func (l copyLog) Messages(ctx context.Context, limit int) ([]local.Message, error) {
 	all, err := l.changeReader.Messages(ctx, limit)
@@ -282,45 +287,6 @@ func (l copyLog) Messages(ctx context.Context, limit int) ([]local.Message, erro
 		}
 	}
 	return out, nil
-}
-
-// clockSkew is how far the clock of the containers may be from this one.
-const clockSkew = 2 * time.Second
-
-// since keeps the decisions at or after a time. Nil stays nil, because every
-// reader takes nil for a log that could not be read. A decision with no time on
-// it is kept.
-func since(ds []local.Decision, from time.Time) []local.Decision {
-	if ds == nil || from.IsZero() {
-		return ds
-	}
-	out := []local.Decision{}
-	for _, d := range ds {
-		if d.At.IsZero() || !d.At.Before(from) {
-			out = append(out, d)
-		}
-	}
-	return out
-}
-
-// allReplaced reports that nothing which ran before still runs, which takes
-// knowing what ran on both sides.
-func allReplaced(before, after []string) bool {
-	return len(before) > 0 && len(after) > 0 &&
-		!slices.ContainsFunc(before, func(id string) bool { return slices.Contains(after, id) })
-}
-
-// copyIsUp reports whether anything of this branch is running.
-func copyIsUp(status *env.Result) bool {
-	if status == nil {
-		return false
-	}
-	for _, s := range status.Services {
-		if s.Ready {
-			return true
-		}
-	}
-	return status.URL != ""
 }
 
 // runChangeCheck makes the check and keeps what came out of it.
@@ -360,22 +326,6 @@ func keepResult(e *Env, root, code string, opts checkOptions, out *checked) {
 		e.Out.Printf("  %s af status cannot show this result later: %s\n",
 			e.Out.S(StyleWarn, SymbolWarn), cleanerFor(e)(err.Error()))
 	}
-}
-
-// replacedServices are the services that ran before and run now as something
-// else, in the order they are listed.
-func replacedServices(before, after []provider.RunningService) []string {
-	was := map[string]string{}
-	for _, s := range before {
-		was[s.Name] = s.ContainerID
-	}
-	var out []string
-	for _, s := range after {
-		if id := was[s.Name]; id != "" && s.ContainerID != "" && id != s.ContainerID {
-			out = append(out, s.Name)
-		}
-	}
-	return out
 }
 
 func runPhases(
@@ -651,7 +601,14 @@ func runPhases(
 	// run on the host and the report is written with nothing to tear down. Set
 	// before finish, so the teardown it would otherwise run is a no op. A change
 	// that calls for nothing in the application is the same.
-	if m.ChecksOnly() || !plan.copyNeeded() {
+	// A pgurl service check inherits the running container's login. Even a
+	// single named check must go through Up so an older copy is refused
+	// before any project command runs with its old credentials.
+	pgurl := m.Database != nil && m.Database.Provider == schema.DBPgURL
+	serviceCheck := pgurl && slices.ContainsFunc(m.Checks, func(c schema.Check) bool {
+		return c.Service != "" && (plan.Checks == nil || slices.Contains(plan.Checks, c.Name))
+	})
+	if m.ChecksOnly() || (!plan.copyNeeded() && !serviceCheck) {
 		tornDown = true
 		runChecks()
 		finish()
@@ -670,7 +627,7 @@ func runPhases(
 			finish()
 			return out
 		}
-		wasUp = copyIsUp(status)
+		wasUp = env.CopyIsUp(status)
 		run.URL, before = status.URL, status.Services
 	}
 	out.Started, out.Up = !wasUp, true
@@ -682,13 +639,13 @@ func runPhases(
 			o.MarkFreshDatabase()
 		}
 	}
-	touchedAt := e.Clock.Now().Add(-clockSkew)
+	touchedAt := env.BeforeCopyChanges(e.Clock.Now())
 
 	// The quick path drives the copy as it is. Everything else goes through Up,
 	// which keeps the database and every service whose code is the same, and
 	// replaces the ones that changed. Without it the answer would be about the
 	// code as it was when somebody last ran af up.
-	if !wasUp || whole || opts.fresh {
+	if !wasUp || whole || opts.fresh || pgurl {
 		switch {
 		case opts.throwaway:
 			e.Out.Section("Bringing up " + o.EnvID())
@@ -710,6 +667,12 @@ func runPhases(
 		if up != nil {
 			run.URL, run.Golden, run.EmptySource = up.URL, up.Golden, up.EmptySource
 			out.services = up.Services
+			// Only this one: a check that failed for another entry of Degraded
+			// says so itself, and a note would count as a check that did not run.
+			if up.OpenDatabase != "" {
+				out.Degraded = []string{up.OpenDatabase}
+				run.Notes = append(run.Notes, up.OpenDatabase)
+			}
 		}
 		if upErr != nil {
 			// The environment did not come up, which is not evidence about the change.
@@ -726,13 +689,19 @@ func runPhases(
 			return out
 		}
 	}
+	if wasUp && !whole && !opts.fresh && opts.branch == "" {
+		if line := olderCopy(ctx, o); line != "" {
+			run.Notes = append(run.Notes, line)
+			e.Out.Printf("  %s %s\n", e.Out.S(StyleWarn, SymbolWarn), line)
+		}
+	}
 	if wasUp && whole {
-		if out.Replaced = replacedServices(before, out.services); len(out.Replaced) > 0 {
+		if out.Replaced = env.ReplacedServices(before, out.services); len(out.Replaced) > 0 {
 			e.Out.Printf("  Restarted %s, because the code or its settings changed.\n", englishAnd(out.Replaced))
 		}
 	}
 	log := copyLog{changeReader: o, o: o}
-	if wasUp && whole {
+	if wasUp && (whole || pgurl) {
 		// Up names the masked copy it would branch today. This database can have been
 		// branched earlier, and the base version has to be given the same one.
 		is, err := o.RunningCopy(ctx)
@@ -743,20 +712,7 @@ func runPhases(
 		} else {
 			run.Golden, run.EmptySource = is.Golden, is.EmptySource
 			log.began = touchedAt
-			if allReplaced(was.Containers, is.Containers) {
-				log.current = touchedAt
-			} else if len(is.Containers) > 0 {
-				// What replaced one of them was made in this run, so a moment that held
-				// for the ones before holds for these. It cannot be later than this run.
-				limit := was.Oldest
-				if touchedAt.Before(limit) {
-					limit = touchedAt
-				}
-				log.current = lastrun.LogStart(root, o.EnvID(), was.Containers, limit)
-			}
-			if !log.current.IsZero() {
-				_ = lastrun.SaveLogStart(root, o.EnvID(), log.current, is.Containers)
-			}
+			log.current = env.CurrentSince(root, o.EnvID(), was, is, touchedAt)
 		}
 	}
 

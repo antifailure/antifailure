@@ -120,6 +120,7 @@ type environmentsResult struct {
 	// Record is the control plane's copy, for the control_plane_record scope.
 	Record *controlPlaneEnvironmentDoc `json:"control_plane_record,omitempty"`
 	Note   string                      `json:"note,omitempty"`
+	Copy   *copyDoc                    `json:"copy,omitempty"`
 }
 
 type branchStatusDoc struct {
@@ -230,6 +231,7 @@ func inspectEnvironments(
 
 	switch scope {
 	case "this_branch":
+		ctx, use := withCopyUse(ctx)
 		res, err := status(ctx)
 		if err != nil {
 			return nil, &Fault{
@@ -241,7 +243,7 @@ func inspectEnvironments(
 		}
 		doc := describeBranchStatus(res)
 		out.Branch = &doc
-		out.Summary = branchSummary(doc)
+		out.Summary, out.Copy = branchSummary(doc)+use.said(), use.answer()
 
 	case "this_machine":
 		items, err := inventory(ctx)
@@ -880,8 +882,9 @@ type messagesResult struct {
 	// UntrustedNote says whose words these are. Always present, because a
 	// caller told only once, in the tool description, is a caller that has
 	// forgotten by the time it reads a body.
-	UntrustedNote string `json:"untrusted_content_note"`
-	Note          string `json:"note,omitempty"`
+	UntrustedNote string   `json:"untrusted_content_note"`
+	Note          string   `json:"note,omitempty"`
+	Copy          *copyDoc `json:"copy,omitempty"`
 }
 
 type messageDoc struct {
@@ -969,7 +972,13 @@ func newReadMessagesTool(p *Project, read readMessages, await awaitMessage) *Too
 			if fault := p.checkAssertion(args); fault != nil {
 				return nil, fault
 			}
-			return readCapturedMessages(ctx, read, await, args)
+			ctx, use := withCopyUse(ctx)
+			out, fault := readCapturedMessages(ctx, read, await, args)
+			if doc, ok := out.(messagesResult); ok {
+				doc.Copy, doc.Summary = use.answer(), doc.Summary+use.said()
+				return doc, fault
+			}
+			return out, fault
 		},
 	}
 }
@@ -1306,6 +1315,8 @@ type webhookDeliveryResult struct {
 	// RedirectsTo is where a 3xx leads: a path of the application, or words for
 	// an address that is not shown.
 	RedirectsTo string `json:"redirects_to,omitempty"`
+	// Copy says which code the running copy had. Absent when the call used no copy.
+	Copy *copyDoc `json:"copy,omitempty"`
 }
 
 func newSendWebhookEventTool(p *Project, deliver deliverWebhook) *Tool {
@@ -1371,7 +1382,15 @@ func newSendWebhookEventTool(p *Project, deliver deliverWebhook) *Tool {
 			if fault := p.checkAssertion(args); fault != nil {
 				return nil, fault
 			}
-			return sendWebhookEvent(ctx, deliver, args)
+			ctx, use := withCopyUse(ctx)
+			out, fault := sendWebhookEvent(ctx, deliver, args)
+			if doc, ok := out.(webhookDeliveryResult); ok {
+				// The app did accept it or not, whichever code it had, so only the words
+				// change.
+				_, doc.Summary, doc.Copy = use.settled(ctx, p, VerdictPass, doc.Summary)
+				return doc, fault
+			}
+			return out, fault
 		},
 	}
 }
@@ -1633,7 +1652,11 @@ func (f *orchestratorFactory) status(ctx context.Context) (*env.Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	return o.Status(ctx)
+	res, err := o.Status(ctx)
+	if err == nil && env.CopyIsUp(res) {
+		f.compare(ctx, o)
+	}
+	return res, err
 }
 
 // inventory lists what the runtime is holding, across every project on it.
@@ -1719,7 +1742,11 @@ func (f *orchestratorFactory) messages(ctx context.Context, limit int) ([]local.
 	if err != nil {
 		return nil, err
 	}
-	return o.PersonaMail(ctx, limit)
+	msgs, err := o.PersonaMail(ctx, limit)
+	if err == nil {
+		f.compare(ctx, o)
+	}
+	return msgs, err
 }
 
 // waitForMessage blocks for at most timeout and reports not finding one as an
@@ -1732,6 +1759,9 @@ func (f *orchestratorFactory) waitForMessage(
 		return local.Message{}, false, err
 	}
 	msg, err := o.WaitForMessage(ctx, to, subject, timeout)
+	if err == nil || isCoded(err, aferrors.AFNET011) {
+		f.compare(ctx, o)
+	}
 	if err != nil {
 		// The engine reports a timeout as a coded error, which is right for a
 		// command that must exit non zero. Over this protocol it is an
@@ -1754,15 +1784,16 @@ func (f *orchestratorFactory) waitForMessage(
 func (f *orchestratorFactory) deliver(
 	ctx context.Context, providerName, event string, fields map[string]any,
 ) (local.Delivery, bool, error) {
-	o, err := f.build()
+	path := webhookPathFor(f.project.Manifest, providerName)
+	o, err := f.current(ctx, func(*env.Orchestrator) error {
+		if path == "" {
+			return aferrors.Coded(aferrors.AFNET012, "service", "any",
+				"detail", "no webhook_path is set for "+providerName+" in the manifest")
+		}
+		return nil
+	})
 	if err != nil {
 		return local.Delivery{}, false, err
-	}
-	path := webhookPathFor(f.project.Manifest, providerName)
-	if path == "" {
-		return local.Delivery{}, false, aferrors.Coded(aferrors.AFNET012,
-			"service", "any",
-			"detail", "no webhook_path is set for "+providerName+" in the manifest")
 	}
 	secret := o.WebhookSecretFor(providerName)
 	built, err := webhook.Build(providerName, event, secret, fields, f.cfg.Clock.Now())

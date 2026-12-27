@@ -18,18 +18,21 @@ import (
 type warningDB struct {
 	*fakeDB
 	says string
+	open bool
 }
 
-func (d *warningDB) BranchWarning(context.Context, provider.Branch) string { return d.says }
+func (d *warningDB) BranchWarning(context.Context, provider.Branch) (string, bool) {
+	return d.says, d.open
+}
 
 // A database that works and is open to its neighbours is said on every af up,
 // in the progress lines and in the list every front end prints.
 func TestUpSaysWhatIsWrongWithADatabaseThatWorks(t *testing.T) {
 	const warning = "the database was started by an older af"
-	for name, says := range map[string]string{"a warning": warning, "nothing": ""} {
+	for name, says := range map[string]string{"open": warning, "a warning": warning, "nothing": ""} {
 		t.Run(name, func(t *testing.T) {
 			reg := extension.NewRegistry()
-			reg.AddDatabaseProvider(trustRegistration{&warningDB{newFakeDB("acmedb"), says}})
+			reg.AddDatabaseProvider(trustRegistration{&warningDB{newFakeDB("acmedb"), says, name == "open"}})
 			reg.AddRuntimeProvider(&fakeRTProvider{name: "acmert", rt: &fakeRT{name: "acmert"}})
 			path := filepath.Join(t.TempDir(), "antifailure.yaml")
 			require.NoError(t, os.WriteFile(path, []byte(registeredManifest), 0o644))
@@ -55,6 +58,7 @@ func TestUpSaysWhatIsWrongWithADatabaseThatWorks(t *testing.T) {
 				}
 				require.Contains(t, lines, warning)
 				require.Contains(t, res.Degraded, warning)
+				require.Equal(t, name == "open", res.OpenDatabase == warning)
 			}
 		})
 	}

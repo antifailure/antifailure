@@ -281,13 +281,13 @@ func TestClearMailWiring_PrepareRunsTheClearBeforeTheSerialBuild(t *testing.T) {
 func TestClearMailWiring_UpRemovesOnARefusalAndClearsNothingItself(t *testing.T) {
 	fset, files := parsePackage(t)
 	clears := funcsCalling(fset, files, "clearMailOnBranch", "")
-	if _, ok := clears["Up"]; ok {
+	if _, ok := clears["up"]; ok {
 		t.Fatal("Up calls clearMailOnBranch itself; the clear belongs in prepareDatabases")
 	}
 
-	prepares := callsIn(files, "Up", "prepare", "")
-	removals := callsIn(files, "Up", "removeAfterMailRefusal", "")
-	starts := callsIn(files, "Up", "Up", "runtime")
+	prepares := callsIn(files, "up", "prepare", "")
+	removals := callsIn(files, "up", "removeAfterMailRefusal", "")
+	starts := callsIn(files, "up", "Up", "runtime")
 	if len(prepares) != 1 {
 		t.Fatalf("Up must call prepare exactly once, found %d", len(prepares))
 	}

@@ -103,6 +103,8 @@ type cronFiredResult struct {
 	// RedirectsTo is where a 3xx leads: a path of the application, or words for
 	// an address that is not shown.
 	RedirectsTo string `json:"redirects_to,omitempty"`
+	// Copy says which code the running copy had. Absent when the call used no copy.
+	Copy *copyDoc `json:"copy,omitempty"`
 }
 
 func newFireScheduledRouteTool(p *Project, fire fireCron) *Tool {
@@ -145,6 +147,7 @@ func newFireScheduledRouteTool(p *Project, fire fireCron) *Tool {
 				return nil, fault
 			}
 			name, _ := args["name"].(string)
+			ctx, use := withCopyUse(ctx)
 			run, err := fire(ctx, name)
 			if err != nil {
 				var coded *aferrors.Error
@@ -192,6 +195,12 @@ func newFireScheduledRouteTool(p *Project, fire fireCron) *Tool {
 					out.Summary += " The response below is where it says why."
 				}
 			}
+			verdict := VerdictFail
+			if out.Passed {
+				verdict = VerdictPass
+			}
+			verdict, out.Summary, out.Copy = use.settled(ctx, p, verdict, out.Summary)
+			out.Passed = verdict == VerdictPass
 			return out, nil
 		},
 	}
@@ -207,7 +216,7 @@ func (f *orchestratorFactory) crons(_ context.Context) ([]env.CronJob, error) {
 }
 
 func (f *orchestratorFactory) fireCron(ctx context.Context, name string) (env.CronRun, error) {
-	o, err := f.build()
+	o, err := f.current(ctx, func(o *env.Orchestrator) error { return o.CanFireCron(name) })
 	if err != nil {
 		return env.CronRun{}, err
 	}

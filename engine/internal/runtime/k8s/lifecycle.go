@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,7 +18,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
+	"github.com/antifailure/antifailure/engine/internal/envcert"
 	aferrors "github.com/antifailure/antifailure/engine/internal/errors"
+	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -391,6 +394,23 @@ func (r *Runtime) startProxy(
 				"be told where to resolve names")
 	}
 	return created.Spec.ClusterIP, nil
+}
+
+// Authority reads back the certificate authority a running environment was given, and
+// nil when it has none.
+func (r *Runtime) Authority(ctx context.Context, envID string) (*envcert.Authority, error) {
+	secret, err := r.cli.CoreV1().Secrets(r.namespace(envID)).Get(ctx, ProxyName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, aferrors.Wrap(err, aferrors.AFRUN002, "endpoint", r.rest.Host)
+	}
+	var cfg sidecarConfig
+	if !ownedConfiguration(secret.Labels, envID) || json.Unmarshal(secret.Data[configKey], &cfg) != nil || cfg.CACert == "" {
+		return nil, nil
+	}
+	return &envcert.Authority{CertPEM: cfg.CACert, KeyPEM: secrets.New(cfg.CAKey)}, nil
 }
 
 // createOrReplaceSecret writes a secret, replacing one left by an earlier run.

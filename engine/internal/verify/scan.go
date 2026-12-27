@@ -58,6 +58,9 @@ func (f Finding) String() string {
 			"rule, and its name says it holds a secret",
 			f.Schema, f.Table, f.Column, f.Example)
 	}
+	if f.Detector == DetectorWayOut {
+		return fmt.Sprintf("the %s %s, so the copy can reach another server", f.Table+" "+f.Column, f.Example)
+	}
 	return fmt.Sprintf("%s.%s.%s holds data that %s (%d of the sampled rows)",
 		f.Schema, f.Table, f.Column, f.Example, f.Rows)
 }
@@ -148,6 +151,14 @@ type Report struct {
 	// attestation, the golden listing and the JSON of every command that
 	// reads back a golden.
 	Unruled []string `json:"unruled,omitempty"`
+	// Definitions names the parts of the schema, such as a default or the text of a
+	// function, that hold what looks like somebody's data or a secret. Masking
+	// changes rows and not the application's code, so they are named and stay.
+	Definitions []string `json:"definitions,omitempty"`
+	// NotLooked says which places the scan does not look at, so that "verified" is
+	// never read as a claim about them: what no question to the database answers. A
+	// place it could be asked about, and that was not read, is in Skipped.
+	NotLooked []string `json:"not_looked_at,omitempty"`
 }
 
 // CoverageRecorded reports whether this report was made by a scanner that
@@ -211,7 +222,12 @@ type Options struct {
 // generic path the second engine uses is deliberate: a boundary that the
 // tested path routes around is a boundary that rots.
 func Scan(ctx context.Context, conn *pgx.Conn, opts Options) (Report, error) {
-	return ScanSource(ctx, PostgresSource(conn), opts)
+	report, err := ScanSource(ctx, PostgresSource(conn), opts)
+	if err != nil {
+		return report, err
+	}
+	err = scanOutside(ctx, conn, &report)
+	return report, err
 }
 
 // PostgresSource reads a Postgres through a pgx connection.

@@ -342,8 +342,18 @@ export async function use(o: UseRun): Promise<Reading> {
       const status = (await p.pw.reload({ waitUntil: 'load' }))?.status() ?? 0; await settle(p.pw);
       // Given time, because a page may be drawn from an answer that comes late.
       let lost = undone(first, step, await words());
-      for (const until = Date.now() + 5_000; lost && status < 400 && Date.now() < until;) { await p.pw.waitForTimeout(250); lost = undone(first, step, await words()); }
+      // One that says it is loading is waited for longer. The page of before being back
+      // is an answer, whatever else on it is loading.
+      const loading = async () => { const now = await readState(p.pw); return now.busy || saysLoading(now.text); };
+      const until = Date.now() + 5_000;
+      while (lost && status < 400) {
+        const over = Date.now() >= until && (lost.sure || Date.now() >= until + 25_000 || !await loading());
+        if (!over) await p.pw.waitForTimeout(250);
+        lost = undone(first, step, await words());
+        if (over) break;
+      }
       r = { from, before, after: await read(), status, drawn, lost };
+      if (lost && !lost.sure && status < 400 && !alike(before.title, r.after.title) && await loading()) throw new Error('it was still loading 30 seconds after it was opened again');
     } finally { await p.close(); }
     const [here, from] = [new URL(r.before.url), new URL(r.from)]; const name = o.state.path.at(-1)!.name;
     if (r.status >= 400 && !r.drawn) add('dead_link', name, `"${name}" leads to ${here.pathname}, which answers ${r.status}.`, 'Point it at a page that exists, or take it away.', { status: r.status }, 'high', r.from);

@@ -808,6 +808,7 @@ af golden refresh
 | Flag | Default | What it does |
 | --- | --- | --- |
 | `--branch` | - | Git branch to use (default: the current branch). |
+| `--json` | `false` | Print the refresh result as JSON. |
 
 ### `af golden verify`
 
@@ -2455,7 +2456,8 @@ Your checks run as well. A check is a command that passes or fails by its exit
 code. A project that has only checks needs no environment.
 
 --only is the quick path. It runs the workflows and checks you name on the
-environment as it is, and it does not say if the change is ready to merge.
+environment as it is, and it does not say if the change is ready to merge. If
+that environment is older than the code on disk, one line says so.
 
 af ci makes the same checks on an environment of its own, runs all of them, and
 removes the environment.

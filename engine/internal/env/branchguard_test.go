@@ -1005,9 +1005,14 @@ type ownedOrderDB struct {
 	*orderDB
 	mu       sync.Mutex
 	existing map[string]provider.ExistingBranch
+	// made counts the branches that were asked for, which is what resets one.
+	made int
 }
 
 func (d *ownedOrderDB) Branch(ctx context.Context, version, envID string) (provider.Branch, error) {
+	d.mu.Lock()
+	d.made++
+	d.mu.Unlock()
 	b, err := d.orderDB.Branch(ctx, version, envID)
 	if err != nil {
 		return b, err
