@@ -98,16 +98,13 @@ func (l *LocalClusterLoader) Ensure(ctx context.Context, ref string) (string, er
 		return "", aferrors.Coded(aferrors.AFRUN040,
 			"detail", fmt.Sprintf("unknown local cluster tool %q", l.Tool))
 	}
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		archived, archiveErr := l.viaSinglePlatformArchive(ctx, ref)
-		if archiveErr != nil {
+	if err := copyIn(cmd); err != nil {
+		if archiveErr := l.viaSinglePlatformArchive(ctx, ref); archiveErr != nil {
 			return "", aferrors.Coded(aferrors.AFRUN040,
-				"detail", fmt.Sprintf("copying %s into the %s cluster %q failed: %v: %s\n"+
+				"detail", fmt.Sprintf("copying %s into the %s cluster %q failed: %v\n"+
 					"The single platform archive fallback also failed: %v",
-					ref, l.Tool, l.Cluster, err, strings.TrimSpace(string(out)), archiveErr))
+					ref, l.Tool, l.Cluster, err, archiveErr))
 		}
-		_ = archived
 	}
 	l.mu.Lock()
 	if l.done == nil {
@@ -116,6 +113,24 @@ func (l *LocalClusterLoader) Ensure(ctx context.Context, ref string) (string, er
 	l.done[ref] = true
 	l.mu.Unlock()
 	return ref, nil
+}
+
+// copyIn runs a tool that copies an image into the nodes, and reports a copy that
+// did not arrive.
+//
+// The exit status is not enough. When a node cannot import the image, k3d 5.9.0
+// logs an error, prints "Successfully imported image(s)" and exits 0. The start
+// then waited three minutes for a sidecar whose image was not there.
+func copyIn(cmd *exec.Cmd) error {
+	out, err := cmd.CombinedOutput()
+	said := strings.TrimSpace(string(out))
+	if err != nil {
+		return fmt.Errorf("%w: %s", err, said)
+	}
+	if strings.Contains(said, "failed to import image") || strings.Contains(said, "failed to copy image") {
+		return fmt.Errorf("the tool reported success, and it also said: %s", said)
+	}
+	return nil
 }
 
 // viaSinglePlatformArchive copies an image in as an archive holding one
@@ -140,10 +155,10 @@ func (l *LocalClusterLoader) Ensure(ctx context.Context, ref string) (string, er
 // The platform asked for is this machine's, because a local cluster's nodes
 // are containers on this same machine and there is no other architecture they
 // could be running.
-func (l *LocalClusterLoader) viaSinglePlatformArchive(ctx context.Context, ref string) (string, error) {
+func (l *LocalClusterLoader) viaSinglePlatformArchive(ctx context.Context, ref string) error {
 	f, err := os.CreateTemp("", "af-image-*.tar")
 	if err != nil {
-		return "", err
+		return err
 	}
 	path := f.Name()
 	_ = f.Close()
@@ -159,7 +174,7 @@ func (l *LocalClusterLoader) viaSinglePlatformArchive(ctx context.Context, ref s
 	platform := "linux/" + runtime.GOARCH
 	save := exec.CommandContext(ctx, "docker", "save", "--platform", platform, "-o", path, ref)
 	if out, saveErr := save.CombinedOutput(); saveErr != nil {
-		return "", fmt.Errorf("docker save --platform %s %s: %w: %s",
+		return fmt.Errorf("docker save --platform %s %s: %w: %s",
 			platform, ref, saveErr, strings.TrimSpace(string(out)))
 	}
 
@@ -170,13 +185,12 @@ func (l *LocalClusterLoader) viaSinglePlatformArchive(ctx context.Context, ref s
 	case "kind":
 		load = exec.CommandContext(ctx, "kind", "load", "image-archive", "--name", l.Cluster, path)
 	default:
-		return "", fmt.Errorf("unknown local cluster tool %q", l.Tool)
+		return fmt.Errorf("unknown local cluster tool %q", l.Tool)
 	}
-	if out, loadErr := load.CombinedOutput(); loadErr != nil {
-		return "", fmt.Errorf("loading the %s archive of %s: %w: %s",
-			platform, ref, loadErr, strings.TrimSpace(string(out)))
+	if err := copyIn(load); err != nil {
+		return fmt.Errorf("loading the %s archive of %s: %w", platform, ref, err)
 	}
-	return ref, nil
+	return nil
 }
 
 // LocalClusterLoaderFor recognises a development cluster from its kubeconfig
