@@ -72,13 +72,13 @@ after(async () => { await answerWithin('closing the browser', 60_000, browser.cl
 // Everybody walks with the same account. Once one of them has turned the timer on, the
 // button is gone for the rest, on a page that also lists a run that failed last week.
 test('a button that did its work earlier is not broken because the page lists an old failure', LONG, async () => {
-  const run = async (breaks: boolean) => {
+  const run = async (later: string) => {
     let on = false;
     const app = createServer((q, r) => {
       if (q.url === '/api/on') { on = true; r.end('{}'); return; }
-      const late = `<script>setTimeout(()=>{o.textContent='Something went wrong.'},700)</script>`;
+      const late = `<script>setTimeout(()=>{o.textContent='${later}'},700)</script>`;
       r.writeHead(200, { 'content-type': 'text/html' });
-      r.end(`<!doctype html><html lang="en"><body>${q.url === '/alerts' ? `<h1>Alerts</h1><p>Monday: the run failed.</p><p id="o"></p>${on ? `<button>Turn off</button>${breaks ? late : ''}` : `<button onclick="fetch('/api/on').then(()=>location.reload())">Turn on</button>`}` : '<h1>Home</h1><a href="/alerts">Alerts</a>'}</body></html>`);
+      r.end(`<!doctype html><html lang="en"><body>${q.url === '/alerts' ? `<h1>Alerts</h1><p>Monday: the run failed.</p><p id="o"></p>${on ? `<button>Turn off</button>${later ? late : ''}` : `<button onclick="fetch('/api/on').then(()=>location.reload())">Turn on</button>`}` : '<h1>Home</h1><a href="/alerts">Alerts</a>'}</body></html>`);
     });
     await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok));
     try {
@@ -89,8 +89,9 @@ test('a button that did its work earlier is not broken because the page lists an
       return r.observations.map((f) => `${f.kind} ${f.control ?? ''}`);
     } finally { app.closeAllConnections(); app.close(); }
   };
-  assert.deepEqual(await run(false), []);
-  assert.deepEqual(await run(true), ['breaks_after Turn on'], 'a failure that is new is still one');
+  assert.deepEqual(await run(''), []);
+  assert.deepEqual(await run('Somebody changed this timer after you opened it. Your changes are not saved.'), [], 'the page noticed the other one, as it should');
+  assert.deepEqual(await run('Something went wrong.'), ['breaks_after Turn on'], 'a failure that is new is still one');
 });
 
 test('a change that works and breaks something three steps away', LONG, async () => {
