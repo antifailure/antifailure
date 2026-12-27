@@ -18874,6 +18874,7 @@ The copy starts without groups that have rights in your other databases on the s
 | Permission missing from the admin login | Result |
 | --- | --- |
 | ` + "`" + `CREATEDB` + "`" + ` | The provider refuses to start. |
+| Superuser, on a Postgres 14 server | A refresh stops with ` + "`" + `AF-DB-019` + "`" + `, "must be owner of schema public". From Postgres 15 on, ` + "`" + `CREATEDB` + "`" + ` and ` + "`" + `CREATEROLE` + "`" + ` are enough. |
 | ` + "`" + `CREATEROLE` + "`" + ` | A refresh can run. Making a copy stops because the server cannot keep copies apart. |
 | Permission to close the maintenance databases | Ask the owner to revoke public access before making copies. |
 | A password in the URL | The provider cannot seal a golden or issue a login. |
