@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -92,6 +93,9 @@ func WriteGenerated(root, name, value string) error {
 	// fails that reader with a sharing violation, so concurrent writers outside
 	// the lock failed writes that should have succeeded.
 	if err := ensureDirIgnored(filepath.Dir(path)); err != nil {
+		return err
+	}
+	if err := refuseTracked(root, path); err != nil {
 		return err
 	}
 
@@ -305,4 +309,47 @@ func ensureDirIgnored(dir string) error {
 		return fmt.Errorf("the generated secrets cannot be written until %s exists: %w", path, err)
 	}
 	return nil
+}
+
+// refuseTracked stops a secret from being written into a file that git holds. An
+// ignore rule does nothing for a file that was committed before.
+//
+// Only git's own answer counts as "not tracked", or a folder that is in no
+// repository. When git cannot be asked, because it is missing or does not trust
+// the folder, nobody knows, and nothing is written.
+func refuseTracked(root, file string) error {
+	if !inRepository(root) {
+		return nil
+	}
+	cmd := exec.Command("git", "-C", root, "-c", "core.fsmonitor=false", "--literal-pathspecs", "ls-files", "--error-unmatch", "--", file) //nolint:gosec // fixed arguments and af's own path
+	err := cmd.Run()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return fmt.Errorf("git tracks %s, so a secret made there would be committed: run git rm --cached on it, commit that, and run this again", file)
+	case errors.As(err, &exit) && exit.ExitCode() == 1:
+		return nil
+	}
+	return fmt.Errorf("git could not say whether it tracks %s, so no secret was written there: run git status in %s and fix what it says (%w)", file, root, err)
+}
+
+// inRepository reports whether the folder or one above it holds a repository.
+func inRepository(dir string) bool {
+	if os.Getenv("GIT_DIR") != "" {
+		return true
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return true
+	}
+	for {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil || !os.IsNotExist(err) {
+			return true
+		}
+		above := filepath.Dir(dir)
+		if above == dir {
+			return false
+		}
+		dir = above
+	}
 }

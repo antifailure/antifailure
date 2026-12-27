@@ -3680,21 +3680,14 @@ func (o *Orchestrator) buildOneFrom(
 			return "", false, err
 		}
 		req.DockerfilePath = translated
-		// Named, on disk, and not in the context. The manifest validator
-		// checks the file exists and it does; the build sends a filtered copy
-		// of the tree to the daemon and names the Dockerfile inside it, so a
-		// path the ignore file excludes is simply absent. The daemon then says
-		// "cannot locate specified Dockerfile" about a file anybody can see,
-		// and the next hour is spent looking at the wrong thing.
-		//
-		// `docker build -f` does not have this problem, which is what makes it
-		// so confusing: the same Dockerfile builds by hand and not here,
-		// because -f reads from the host and never consults .dockerignore.
 		if !bctx.Has(req.DockerfilePath) {
-			err := aferrors.Coded(aferrors.AFBLD011,
-				"service", svc.Name, "dockerfile", req.DockerfilePath)
-			o.eventErr(s, events.BuildFailed, err.Error(), events.F("service", svc.Name))
-			return "", false, err
+			req.Dockerfile = ignoredDockerfile(contextRoot, req.DockerfilePath, ig)
+			if req.Dockerfile == "" {
+				err := aferrors.Coded(aferrors.AFBLD011,
+					"service", svc.Name, "dockerfile", req.DockerfilePath)
+				o.eventErr(s, events.BuildFailed, err.Error(), events.F("service", svc.Name))
+				return "", false, err
+			}
 		}
 	case bctx.Has(serviceDir(inContext, dir, "Dockerfile")):
 		req.DockerfilePath = serviceDir(inContext, dir, "Dockerfile")

@@ -294,8 +294,8 @@ func (a *NodeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) {
 			break
 		}
 
-		if !matched && dir == "" && hasStartScript(pkg) {
-			// A root package with a start script and no recognised framework
+		if !matched && hasStartScript(pkg) && (dir == "" || workspaceMember(r, dir)) {
+			// A root or workspace package with a start script and no recognised framework
 			// is still runnable. Reporting it at low confidence lets af init
 			// ask, rather than silently producing a manifest with no services.
 			//

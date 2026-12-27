@@ -3,10 +3,12 @@ package detect
 import (
 	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/antifailure/antifailure/engine/internal/build"
 	"github.com/antifailure/antifailure/engine/internal/policy"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -23,6 +25,10 @@ import (
 // disagreement becomes a question, because a conflict is exactly the case
 // where a silent choice is most likely to be wrong.
 func Merge(findings []Finding, root string) (*schema.Manifest, []Question, Proposals) {
+	return merge(findings, root, nil)
+}
+
+func merge(findings []Finding, root string, ignore *build.Ignore) (*schema.Manifest, []Question, Proposals) {
 	m := &schema.Manifest{
 		Version: schema.ManifestVersion,
 		Name:    sanitizeServiceName(rootName(root)),
@@ -33,7 +39,7 @@ func Merge(findings []Finding, root string) (*schema.Manifest, []Question, Propo
 	// The services are drafted from the application's own findings. Everything
 	// else still reads all of them: a host an example calls is worth a rule.
 	own, aside := setAsideExamples(findings)
-	services, published, silent, unapplied := mergeServices(own, &questions)
+	services, published, silent, unapplied := mergeServices(own, &questions, ignore)
 	m.Services = services
 	proposals.Published = published
 	proposals.LeftOut = append(aside, silent...)
@@ -74,6 +80,9 @@ func Merge(findings []Finding, root string) (*schema.Manifest, []Question, Propo
 		// Web services first, since they are what a reader looks for.
 		if (m.Services[i].Kind == schema.ServiceWeb) != (m.Services[j].Kind == schema.ServiceWeb) {
 			return m.Services[i].Kind == schema.ServiceWeb
+		}
+		if a, b := developmentService(m.Services[i]), developmentService(m.Services[j]); a != b {
+			return !a
 		}
 		return m.Services[i].Name < m.Services[j].Name
 	})
@@ -268,8 +277,10 @@ type candidate struct {
 	cmdConf   Confidence
 	// cmdEvidence is the file the command came from. It breaks a tie between
 	// two commands of equal confidence in favour of the one the image runs.
-	cmdEvidence string
-	migrate     string
+	cmdEvidence     string
+	nativeCommand   bool
+	publishedTarget string
+	migrate         string
 	// sqlDir is the folder a guessed psql command was made from, and sqlFiles
 	// how many files it holds. Both are empty for a migration tool.
 	sqlDir   string
@@ -309,7 +320,7 @@ type candidate struct {
 	publishedAsk bool
 }
 
-func mergeServices(findings []Finding, questions *[]Question) (
+func mergeServices(findings []Finding, questions *[]Question, ignore *build.Ignore) (
 	[]schema.Service, []PublishedImage, []LeftOutService, []string,
 ) {
 	byName := map[string]*candidate{}
@@ -405,8 +416,9 @@ func mergeServices(findings []Finding, questions *[]Question) (
 
 		case KindCommand:
 			c := get(f.Subject)
-			if c.command == "" || f.Confidence > c.cmdConf {
+			if c.command == "" || f.Confidence > c.cmdConf || c.build != nil && c.build.Dockerfile == f.Evidence {
 				c.command, c.cmdConf, c.cmdEvidence = f.Value, f.Confidence, f.Evidence
+				c.nativeCommand = f.Extra["native"] != ""
 			}
 
 		case KindMigration:
@@ -430,12 +442,21 @@ func mergeServices(findings []Finding, questions *[]Question) (
 				}
 				if t := f.Extra["target"]; t != "" {
 					b.Target = t
+					if f.Extra["published_target"] != "" {
+						c.publishedTarget = t
+					}
 				}
 				if ctx := f.Extra["context"]; ctx != "" {
 					b.Context = ctx
 				}
 				if c.build != nil && c.build.Strategy == schema.BuildImage {
 					c.sameNameImage(c.build.Image)
+				}
+				if version := f.Extra["go_version"]; version != "" {
+					b.Args = map[string]string{"GO_VERSION": version}
+				}
+				if c.build != nil && c.build.Strategy == schema.BuildDockerfile && !developmentBuild(c.build) && developmentBuild(b) {
+					continue
 				}
 				c.build = b
 				c.contextWhy = f.Extra["context_why"]
@@ -465,6 +486,29 @@ func mergeServices(findings []Finding, questions *[]Question) (
 	// Two sources describing one service are still one service.
 	order = coalesceServices(byName, order)
 	order, silent := leaveOutSilent(byName, order)
+	// A separate context is built from its own directory. A published
+	// image does not need any files in the root context.
+	if ignore != nil {
+		kept := order[:0]
+		gone := map[string]bool{}
+		for _, name := range order {
+			c := byName[name]
+			dir := normalizeDir(c.dir)
+			excluded, _ := ignore.Excluded(dir, true)
+			usesRoot := c.build == nil || (c.build.Strategy != schema.BuildImage && normalizeDir(c.build.Context) == "" && normalizeDir(c.contextDefault) == "")
+			if usesRoot && dir != "" && excluded && len(c.declaredBy) > 0 && !ignore.MayHoldAnException(dir) {
+				gone[name] = true
+				silent = append(silent, LeftOutService{Name: name, Dir: dir, Why: "the root .dockerignore excludes this directory"})
+				continue
+			}
+			kept = append(kept, name)
+		}
+		order = kept
+		for _, name := range order {
+			c := byName[name]
+			c.dependsOn = slices.DeleteFunc(c.dependsOn, func(dep string) bool { return gone[dep] })
+		}
+	}
 
 	// A migration needs an owner with evidence, not the first service in a
 	// sorted list. An orphan with no unique local owner becomes a question.
@@ -491,6 +535,15 @@ func mergeServices(findings []Finding, questions *[]Question) (
 		}
 		if c.build != nil {
 			s.Build = c.build
+			if c.publishedTarget != "" {
+				s.Build.Target = c.publishedTarget
+				s.Command = ""
+			}
+		}
+		// A shell CMD after an exec entrypoint is an argument to Docker,
+		// not shell text that can be appended to the entrypoint.
+		if c.build != nil && c.cmdEvidence == c.build.Dockerfile && c.nativeCommand {
+			s.Command = ""
 		}
 		if c.kind == schema.ServiceWeb {
 			s.Port = c.port
@@ -885,6 +938,9 @@ func (c *candidate) absorb(o *candidate) {
 	// its own, while an AMBIGUOUS context lived only here, so the question
 	// that should have been asked disappeared exactly when the Dockerfile was
 	// folded into the package that named it, which is the common case.
+	if c.publishedTarget == "" {
+		c.publishedTarget = o.publishedTarget
+	}
 	if c.contextWhy == "" {
 		c.contextWhy = o.contextWhy
 	}
@@ -899,6 +955,7 @@ func (c *candidate) absorb(o *candidate) {
 	fromImage := c.build != nil && c.build.Dockerfile != "" && o.cmdEvidence == c.build.Dockerfile
 	if o.command != "" && (c.command == "" || o.cmdConf > c.cmdConf || (o.cmdConf == c.cmdConf && fromImage)) {
 		c.command, c.cmdConf, c.cmdEvidence = o.command, o.cmdConf, o.cmdEvidence
+		c.nativeCommand = o.nativeCommand
 	}
 	if c.framework == "" {
 		c.framework = o.framework
@@ -966,7 +1023,7 @@ func reassignRepoWideMigration(byName map[string]*candidate, order []string, que
 			orphan.migrate = ""
 			continue
 		}
-		var owners []*candidate
+		var owners, parents []*candidate
 		var options []string
 		for _, other := range order {
 			c := byName[other]
@@ -978,9 +1035,14 @@ func reassignRepoWideMigration(byName map[string]*candidate, order []string, que
 			options = append(options, c.name)
 			if normalizeDir(c.dir) == normalizeDir(orphan.dir) {
 				owners = append(owners, c)
+			} else if orphan.migrate == "alembic upgrade head" && orphan.dir != "" && c.build != nil && c.build.Strategy == schema.BuildDockerfile &&
+				normalizeDir(c.build.Context) == normalizeDir(path.Dir(orphan.dir)) && c.contextAmbiguous == "" {
+				parents = append(parents, c)
 			}
 		}
 		switch {
+		case len(owners) == 0 && len(parents) == 1:
+			parents[0].migrate = orphan.migrate
 		case len(owners) == 1:
 			owners[0].migrate = orphan.migrate
 		case len(owners) == 0 && orphan.sqlDir != "" && normalizeDir(orphan.dir) != "":
@@ -1568,4 +1630,16 @@ func mergeInfrastructure(findings []Finding) *schema.Infrastructure {
 		stacks = append(stacks, schema.InfraStack{Source: schema.InfraTerraform, Path: p})
 	}
 	return &schema.Infrastructure{Stacks: stacks}
+}
+
+func developmentService(s schema.Service) bool {
+	return strings.HasSuffix(s.Name, "-dev") || s.Name == "dev" || developmentBuild(s.Build)
+}
+
+func developmentBuild(b *schema.Build) bool {
+	if b == nil {
+		return false
+	}
+	name := strings.ToLower(path.Base(b.Dockerfile))
+	return strings.HasSuffix(name, ".dev") || strings.HasSuffix(name, "-dev") || name == "dev.dockerfile"
 }

@@ -95,8 +95,11 @@ func TestAGoldenIdentifierMatchesThePatternTheMCPServerPublishes(t *testing.T) {
 	published := regexp.MustCompile(`^gv_[0-9]{8,20}_[0-9a-f]{4,32}$`)
 	at := time.Date(2026, 9, 7, 6, 4, 45, 999_999_999, time.UTC)
 
-	require.Regexp(t, published, provider.NewGoldenVersionID(at, "74234e98"),
-		"the identifier no longer matches the pattern the MCP server accepts")
+	for _, hash := range []string{"74234e98", "seed-0d1f2a3b4c", "empty", "a-b"} {
+		require.Regexp(t, published, provider.NewGoldenVersionID(at, hash),
+			"the identifier no longer matches the pattern the MCP server accepts")
+	}
+	require.NotEqual(t, provider.NewGoldenVersionID(at, "seed-0d1f2a3b4c"), provider.NewGoldenVersionID(at, "seed-0d1f2a3b4d"))
 }
 
 func TestAShortHashIsPaddedAndALongOneIsTruncated(t *testing.T) {

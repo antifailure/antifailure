@@ -62,6 +62,10 @@ func draftEnv(findings []Finding, m *schema.Manifest) ([]schema.EnvVar, []EnvDec
 	var decisions []EnvDecision
 	for _, name := range sortedEnvNames(names) {
 		entry, decision := d.classify(name, names[name])
+		if decision != nil && decision.Class == EnvClassUnknown && localLogin(m.Name, name, names) {
+			entry = &schema.EnvVar{Name: name}
+			decision = newDecision(name, EnvClassGenerated, "generated for the application's local login", names[name])
+		}
 		if entry != nil {
 			entries = append(entries, *entry)
 		}
@@ -429,4 +433,23 @@ func isVendorCredentialName(name, first string) bool {
 		}
 	}
 	return false
+}
+
+// Only the application's own local authentication module can establish
+// this group. Never infer a login from a password name alone.
+func localLogin(project, name string, names map[string]string) bool {
+	prefix := strings.ToUpper(strings.ReplaceAll(project, "-", "_")) + "_"
+	file := names[name]
+	if !strings.Contains("/"+file, "/auth/local/") || !secrets.Synthesizable(prefix+"SECRET") {
+		return false
+	}
+	member := false
+	for _, suffix := range []string{"USERNAME", "PASSWORD", "SECRET_KEY"} {
+		key := prefix + suffix
+		if names[key] != file {
+			return false
+		}
+		member = member || key == name
+	}
+	return member
 }

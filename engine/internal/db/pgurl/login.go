@@ -31,11 +31,18 @@ func (p *Provider) password() string {
 	return secret
 }
 
-// loginPassword is derived and not stored, because af up and af test are two
-// processes and may be two machines. Whoever has the admin URL can make it, and
-// from it nobody can get back to the admin's password.
+// af up and af test must get the same key on separate machines.
+func (p *Provider) deriveLoginKey() []byte {
+	salt := []byte("antifailure-pgurl-login-v1:" + p.hostport)
+	key, err := pbkdf2.Key(sha256.New, p.password(), salt, 600000, sha256.Size)
+	if err != nil {
+		panic(err) // The round count and key size are fixed and valid.
+	}
+	return key
+}
+
 func (p *Provider) loginPassword(role string) string {
-	mac := hmac.New(sha256.New, []byte(p.password()))
+	mac := hmac.New(sha256.New, p.loginKey())
 	_, _ = mac.Write([]byte("antifailure-pgurl-login:" + role))
 	password := hex.EncodeToString(mac.Sum(nil))
 	if p.register != nil {
@@ -107,7 +114,9 @@ func (p *Provider) giveLogin(ctx context.Context, name string) error {
 		}
 	}
 	var missing bool
-	if err := tx.QueryRowContext(ctx, missingMembership, name).Scan(&missing); err != nil {
+	var omitted int
+	var names string
+	if err := tx.QueryRowContext(ctx, missingMembership, name).Scan(&missing, &omitted, &names); err != nil {
 		return err
 	}
 	if missing {
@@ -116,7 +125,28 @@ func (p *Provider) giveLogin(ctx context.Context, name string) error {
 	if err := auditLogin(ctx, tx, name, false); err != nil {
 		return err
 	}
-	return tx.Commit()
+	err = tx.Commit()
+	if err == nil && p.progress != nil && omitted > 0 {
+		p.progress(groupNote(omitted, names))
+	}
+	return err
+}
+
+func groupNote(count int, names string) string {
+	const advice = " For copies, use a separate group with no rights in your other databases."
+	if names == "" {
+		if count == 1 {
+			return "The copy starts without one group with rights in other databases on this server." + advice
+		}
+		return fmt.Sprintf("The copy starts without %d groups with rights in other databases on this server.", count) + advice
+	}
+	if count == 1 {
+		return "The copy starts without the group " + names + ", because it also has rights in other databases on this server." + advice
+	}
+	if more := count - strings.Count(names, ", ") - 1; more > 0 {
+		names += fmt.Sprintf(" and %d more", more)
+	}
+	return "The copy starts without the groups " + names + ", because they also have rights in other databases on this server." + advice
 }
 
 // The password is hexadecimal ASCII, so SCRAM normalization leaves it unchanged.
@@ -215,11 +245,18 @@ func (p *Provider) makeRole(ctx context.Context, name string) error {
 	return tx.Commit()
 }
 
+// A second copy already has its grants before it gets its comment.
+const outsideRoles = `other AS (SELECT * FROM pg_database WHERE datname COLLATE "C" !~ '` + namePattern + `'),
+outside_roles(roleid) AS (
+ SELECT datdba FROM other
+ UNION SELECT unnest(ARRAY[a.grantee,a.grantor]) FROM other CROSS JOIN LATERAL aclexplode(datacl) a
+ UNION SELECT refobjid FROM pg_shdepend JOIN other ON dbid = other.oid WHERE refclassid = 'pg_authid'::regclass)`
+
 // Check effective privileges, including inherited grants. A successful
 // statement can still mean the server only issued a warning.
 func auditLogin(ctx context.Context, q querier, name string, enabled bool) error {
 	var safe bool
-	err := q.QueryRowContext(ctx, `
+	err := q.QueryRowContext(ctx, `WITH `+outsideRoles+`
  SELECT pg_has_role(current_user,r.oid,'MEMBER') AND r.rolcanlogin=$2 AND NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
  AND d.datallowconn AND d.datdba=(SELECT oid FROM pg_roles WHERE rolname=current_user)
  AND NOT pg_has_role(r.oid,d.datdba,'MEMBER')
@@ -230,7 +267,7 @@ func auditLogin(ctx context.Context, q querier, name string, enabled bool) error
  AND (x.datname IN ('postgres','template1') OR (left(x.datname,5) IN ('af_b_','af_g_','af_c_') AND x.datallowconn AND shobj_description(x.oid,'pg_database') IS NOT NULL))
  AND has_database_privilege(r.oid,x.oid,'CONNECT'))
  AND NOT EXISTS (SELECT FROM pg_roles g WHERE g.oid<>r.oid AND pg_has_role(r.oid,g.oid,'MEMBER')
- AND (g.rolsuper OR g.rolcreatedb OR g.rolcreaterole OR g.rolreplication OR g.rolbypassrls OR g.rolcanlogin OR left(g.rolname,3)='pg_'))
+ AND (g.oid IN (SELECT roleid FROM outside_roles) OR g.rolsuper OR g.rolcreatedb OR g.rolcreaterole OR g.rolreplication OR g.rolbypassrls OR g.rolcanlogin OR left(g.rolname,3)='pg_'))
  FROM pg_roles r JOIN pg_database d ON d.datname=r.rolname WHERE r.rolname=$1`, name, enabled).Scan(&safe)
 	if err != nil {
 		return fmt.Errorf("db.pgurl: cannot verify login permissions: %w", err)
@@ -253,7 +290,7 @@ type loginMark struct {
 }
 
 func (p *Provider) loginProof(name string, m loginMark) string {
-	mac := hmac.New(sha256.New, []byte(p.password()))
+	mac := hmac.New(sha256.New, p.loginKey())
 	_, _ = fmt.Fprintf(mac, "pgurl-role-v1:%s:%s:%d:%d:%s", p.hostport, name, m.Role, m.Database, m.Nonce)
 	return hex.EncodeToString(mac.Sum(nil))
 }
@@ -493,6 +530,7 @@ WHERE n.nspname NOT LIKE 'pg\_%' AND n.nspname <> 'information_schema'
 
 const ownershipPlan = `
 WITH me AS (SELECT oid FROM pg_roles WHERE rolname = current_user),
+` + outsideRoles + `,
 schemas AS (SELECT oid, nspname FROM pg_namespace WHERE nspname NOT LIKE 'pg\_%' AND nspname <> 'information_schema'),
 extension AS (SELECT classid, objid FROM pg_depend WHERE deptype = 'e'),
 stmts AS (
@@ -566,7 +604,8 @@ stmts AS (
   UNION ALL
   /* A copy can SET ROLE to a group the schema names. Exclude copy
      logins even while disabled during setup or teardown. */
-  SELECT 10, 'pg_authid'::regclass, r.oid, format('GRANT %I TO %I%s', r.rolname, $1::text,
+  SELECT CASE WHEN EXISTS (SELECT FROM outside_roles x JOIN pg_roles g ON g.oid=x.roleid
+    WHERE pg_has_role(r.oid,g.oid,'MEMBER')) THEN 11 ELSE 10 END, 'pg_authid'::regclass, r.oid, format('GRANT %I TO %I%s', r.rolname, $1::text,
     CASE WHEN current_setting('server_version_num')::int >= 160000 THEN ' WITH INHERIT FALSE, SET TRUE' ELSE '' END)
   FROM pg_roles r
   WHERE NOT (r.rolcanlogin OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls) AND r.rolname NOT LIKE 'pg\_%'
@@ -583,6 +622,13 @@ stmts AS (
       UNION SELECT unnest(polroles) FROM pg_policy)
 )
 `
-const missingMembership = ownershipPlan + `SELECT EXISTS(SELECT FROM stmts WHERE place=10 AND NOT pg_has_role($1::name,oid,'MEMBER'))`
-const handOver = ownershipPlan + `SELECT stmt FROM stmts WHERE NOT EXISTS (SELECT 1 FROM extension e WHERE e.classid = stmts.class AND e.objid = stmts.oid)
+
+// Place 11 lists groups left out only for rights elsewhere. As in sweepLogins,
+// count unexpected names without printing them.
+const missingMembership = ownershipPlan + `
+SELECT EXISTS(SELECT FROM stmts WHERE place=10 AND NOT pg_has_role($1::name,oid,'MEMBER')),
+ count(*), coalesce(array_to_string((array_agg(r.rolname ORDER BY r.rolname COLLATE "C")
+ FILTER (WHERE r.rolname COLLATE "C" ~ '^[a-zA-Z0-9_$-]+$'))[1:5], ', '),'')
+ FROM stmts s JOIN pg_roles r ON r.oid=s.oid WHERE s.place=11`
+const handOver = ownershipPlan + `SELECT stmt FROM stmts WHERE place<>11 AND NOT EXISTS (SELECT 1 FROM extension e WHERE e.classid = stmts.class AND e.objid = stmts.oid)
 ORDER BY place, oid`

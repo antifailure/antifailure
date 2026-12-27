@@ -18,15 +18,18 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
 	"github.com/antifailure/antifailure/engine/internal/redact"
+	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/pkg/extension"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
 // UpJSON is the machine readable form of af up.
 type UpJSON struct {
-	EnvID  string `json:"env_id"`
-	URL    string `json:"url,omitempty"`
-	Golden string `json:"golden,omitempty"`
+	Untested []string `json:"untested,omitempty"`
+	EnvID    string   `json:"env_id"`
+	URL      string   `json:"url,omitempty"`
+	Golden   string   `json:"golden,omitempty"`
 	// EmptySource says the golden was built from nothing, which the text
 	// form says in a sentence during the run.
 	EmptySource bool          `json:"empty_source"`
@@ -214,6 +217,15 @@ func orchestratorWithManifest2(env2 *Env, opts lifecycleOptions) (*env.Orchestra
 	// af test and af down emit events about the same environment and a run that
 	// appeared in the console and then stopped reporting is worse than one that
 	// never appeared.
+	var chain *secrets.Chain
+	blockUnconfigured(m, func(name string) bool {
+		if chain == nil {
+			chain = secrets.LocalChain(root, env2.Getenv, extension.Default, env2.Keyring())
+		}
+		_, _, found, lookupErr := chain.Lookup(context.Background(), name)
+		// Leave a failed lookup to the normal resolution path, which reports it.
+		return found || lookupErr != nil
+	})
 	cpURL, cpToken := signedInControlPlane(env2)
 	o, err := env.New(env.Options{
 		Root: root, Manifest: m, Branch: branch, Clock: env2.Clock,
@@ -448,11 +460,14 @@ It ends with a table of how long each phase took.`),
 					e.Out.Printf("  Only %s, of %d services.\n", strings.Join(kept, ", "), len(m.Services))
 				}
 			}
-			o, err := orchestratorWithManifest3(e, opts)
+			o, m, err := orchestratorWithManifest2(e, opts)
 			if err != nil {
 				return err
 			}
 
+			if m.ChecksOnly() {
+				return fmt.Errorf("this manifest has checks but no application service to start. Run af test to run the checks")
+			}
 			var view *dashboard
 			if live {
 				view = attachDashboard(e, o)
@@ -491,7 +506,8 @@ It ends with a table of how long each phase took.`),
 
 			if e.Out.Format == FormatJSON {
 				return e.Out.JSON(UpJSON{
-					EnvID: res.EnvID, URL: res.URL, Golden: res.Golden, Proxied: res.Proxied,
+					Untested: untestedProviders(m),
+					EnvID:    res.EnvID, URL: res.URL, Golden: res.Golden, Proxied: res.Proxied,
 					EmptySource: res.EmptySource,
 					Built:       res.Built, Cached: res.Cached,
 					Duration: res.Duration.Round(1e9).String(),
@@ -503,6 +519,9 @@ It ends with a table of how long each phase took.`),
 
 			e.Out.Println("")
 			renderServices(e, res.Services)
+			for _, note := range untestedProviders(m) {
+				e.Out.Note(StyleWarn, note)
+			}
 			renderDegraded(e, res.Degraded)
 			e.Out.Println("")
 			if res.URL != "" {
