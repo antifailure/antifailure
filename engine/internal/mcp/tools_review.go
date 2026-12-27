@@ -241,6 +241,10 @@ func reviewProjection(res review.Result, meta reviewMeta) any {
 	byCategory := map[string]map[string]int{}
 	for _, f := range res.Findings {
 		level := string(f.Level)
+		if f.Level != report.LevelFail && f.Level != report.LevelWarn && level != "" && f.Level != report.LevelIgnore {
+			// Not a level of ours. It counts as the worst, so that nobody misses it.
+			level = string(report.LevelFail)
+		}
 		// A finding the policy silenced is dropped, never returned: reporting it
 		// would put back exactly what the manifest turned off, the same rule the
 		// security projection follows.

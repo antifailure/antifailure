@@ -30,7 +30,7 @@ func TestAgentIncidentInspectionIsPaginatedAndProjectBound(t *testing.T) {
 		incident.Exchanges = append(incident.Exchanges, replay.Exchange{Seq: n, Name: "search", Version: "1", Kind: "tool", Key: strings.Repeat("d", 64), Provenance: "recorded"})
 	}
 	require.NoError(t, o.ReplayStore().ImportIncident(context.Background(), incident))
-	tool := newInspectAgentIncidentTool(p, build)
+	tool := newInspectAgentIncidentTool(p, readIncidentWith(build))
 	out := mustInvoke(t, tool, `{"project_id":"test-project","incident_id":"one"}`).(map[string]any)
 	require.Len(t, out["boundaries"], 50)
 	require.Equal(t, "50", out["next_cursor"])
@@ -72,7 +72,7 @@ func TestAgentIncidentInspectionNeverRepeatsTextThatIsNotAToken(t *testing.T) {
 		}},
 	})
 
-	out := mustInvoke(t, newInspectAgentIncidentTool(p, replayBuilder(p)),
+	out := mustInvoke(t, newInspectAgentIncidentTool(p, readIncidentWith(replayBuilder(p))),
 		`{"project_id":"test-project","incident_id":"one"}`).(map[string]any)
 
 	encoded := jsonOf(t, out)
@@ -98,7 +98,7 @@ func TestAgentIncidentInspectionKeepsWhatAnImportedIncidentHolds(t *testing.T) {
 		Exchanges: []replay.Exchange{{Seq: 0, Name: "anthropic:messages.create", Version: "2026-09-01", Kind: "model", Key: strings.Repeat("d", 64), CapturedAt: "2026-09-27T00:00:00.123+02:00", Provenance: "recorded"}}}
 	require.NoError(t, o.ReplayStore().ImportIncident(context.Background(), incident))
 
-	out := mustInvoke(t, newInspectAgentIncidentTool(p, replayBuilder(p)),
+	out := mustInvoke(t, newInspectAgentIncidentTool(p, readIncidentWith(replayBuilder(p))),
 		`{"project_id":"test-project","incident_id":"one"}`).(map[string]any)
 
 	require.Equal(t, strings.Repeat("a", 32), out["trace_id"])
@@ -129,7 +129,7 @@ func TestAgentIncidentInspectionKeepsTheLongestReasonTheSDKWrites(t *testing.T) 
 		Exchanges: []replay.Exchange{{Seq: 0, Name: name, Version: name, Kind: "database", Key: strings.Repeat("d", 64), CapturedAt: "2026-09-27T00:00:00.123Z", Provenance: "recorded"}}}
 	require.NoError(t, o.ReplayStore().ImportIncident(context.Background(), incident))
 
-	out := mustInvoke(t, newInspectAgentIncidentTool(p, replayBuilder(p)),
+	out := mustInvoke(t, newInspectAgentIncidentTool(p, readIncidentWith(replayBuilder(p))),
 		`{"project_id":"test-project","incident_id":"one"}`).(map[string]any)
 
 	require.Equal(t, reason, out["missing"].([]string)[0],
@@ -157,7 +157,7 @@ func TestAgentIncidentInspectionBoundsTheListOfWhatIsMissing(t *testing.T) {
 	}
 	plantIncident(t, p, incident)
 
-	out := mustInvoke(t, newInspectAgentIncidentTool(p, replayBuilder(p)),
+	out := mustInvoke(t, newInspectAgentIncidentTool(p, readIncidentWith(replayBuilder(p))),
 		`{"project_id":"test-project","incident_id":"one"}`).(map[string]any)
 
 	require.Len(t, out["missing"], maxReplayReasons)
@@ -204,7 +204,7 @@ func TestAgentIncidentInspectionHoldsEachFieldToItsShape(t *testing.T) {
 		}},
 	})
 
-	out := mustInvoke(t, newInspectAgentIncidentTool(p, replayBuilder(p)),
+	out := mustInvoke(t, newInspectAgentIncidentTool(p, readIncidentWith(replayBuilder(p))),
 		`{"project_id":"test-project","incident_id":"one"}`).(map[string]any)
 
 	require.Equal(t, withheldName, out["trace_id"])

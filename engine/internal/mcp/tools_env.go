@@ -301,7 +301,7 @@ func inspectEnvironments(
 		out.Summary = fmt.Sprintf(
 			"The control plane records %s on branch %s in state %s. This is what it was "+
 				"told, not what is running now; read scope this_machine for that.",
-			doc.EnvID, orNotRecorded(doc.Branch), orNotRecorded(doc.State))
+			doc.EnvID, aNameOr(doc.Branch), aNameOr(doc.State))
 
 	default:
 		// Unreachable while the enum and this switch agree, and a fault rather
