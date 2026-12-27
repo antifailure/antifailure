@@ -28599,6 +28599,8 @@ Runs everything ` + "`" + `af test` + "`" + ` runs for the change on this branch
 - ` + "`" + `detail.not_checked` + "`" + `: checks that were meant to run and have no answer. When
   this list has an entry, ` + "`" + `may_merge` + "`" + ` is never ` + "`" + `yes` + "`" + `.
 - ` + "`" + `detail.next` + "`" + `: what to do next.
+- ` + "`" + `detail.no_production_data` + "`" + `: ` + "`" + `true` + "`" + ` when ` + "`" + `antifailure.yaml` + "`" + ` names no production
+  database, so the migrations built an empty one. The summary says so too.
 
 Every sentence in the result comes from Antifailure. The result gives rule names,
 numbers, and the names and places it could check. It leaves out error messages,

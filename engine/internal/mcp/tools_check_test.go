@@ -244,6 +244,25 @@ func TestCheckChange_OnlyTheProjectsChecksIsSaidAndIsNoPass(t *testing.T) {
 	require.NotContains(t, string(rendered), "ignore your")
 }
 
+// A coding agent told its person that a change had passed "against a masked copy of
+// production". The project named no production database, and the answer did not say it.
+func TestTheAnswerSaysWhenThereWasNoProductionData(t *testing.T) {
+	t.Parallel()
+	const said = "The database held no production data"
+	for _, empty := range []bool{true, false} {
+		run := passingRun()
+		run.EmptySource = empty
+		native, body := describeChange(run, nil)
+		require.Equal(t, VerdictPass, verdictFor(native))
+		require.Equal(t, empty, strings.Contains(body.Summary, said), body.Summary)
+		require.Equal(t, empty, body.Detail.(changeAnswer).NoProductionData)
+
+		up := environmentSummary(&env.Result{Golden: "gv_1", EmptySource: empty}, report.VerdictPass)
+		require.Equal(t, empty, strings.Contains(up, said), up)
+		require.Equal(t, !empty, strings.Contains(up, "made from your safe database copy"), up)
+	}
+}
+
 // A run that was skipped for another reason has nothing to fix and nothing to repeat.
 func TestCheckChange_ASkippedRunSendsThePersonToTheTerminal(t *testing.T) {
 	t.Parallel()
