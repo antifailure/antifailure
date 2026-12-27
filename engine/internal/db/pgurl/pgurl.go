@@ -1151,26 +1151,66 @@ func (p *Provider) dropDatabase(ctx context.Context, name string) error {
 	if err := p.terminate(ctx, name); err != nil {
 		return err
 	}
-	if err := p.exec(ctx, "DROP DATABASE IF EXISTS "+quoteIdent(name)+" WITH (FORCE)"); err != nil {
+	if err := p.dropNow(ctx, name); err != nil {
 		return p.wrap(err, "drop the database "+name)
 	}
 	return p.dropRole(ctx, name)
 }
 
+// notAllowed is what Postgres answers a login that may not end a session. Its own
+// automatic cleanup is such a session for everybody but a superuser, and a managed
+// server gives nobody a superuser.
+func notAllowed(err error) bool {
+	var refused *pgconn.PgError
+	return errors.As(err, &refused) && refused.Code == "42501"
+}
+
+// dropNow drops a database and closes the sessions still on it. Where FORCE is not
+// allowed, the plain statement stops a cleanup by itself and waits a few seconds for
+// the other sessions. One that stays is named.
+func (p *Provider) dropNow(ctx context.Context, name string) error {
+	drop := "DROP DATABASE IF EXISTS " + quoteIdent(name)
+	err := p.exec(ctx, drop+" WITH (FORCE)")
+	if !notAllowed(err) {
+		return err
+	}
+	if err = p.exec(ctx, drop); err == nil {
+		return nil
+	}
+	db, openErr := p.open()
+	if openErr != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	who, readErr := texts(ctx, db, `
+		SELECT DISTINCT coalesce(usename, 'the server itself') FROM pg_catalog.pg_stat_activity
+		WHERE datname = $1 ORDER BY 1`, name)
+	if readErr != nil || len(who) == 0 {
+		return err
+	}
+	return fmt.Errorf("%w. Still connected, and not ours to close: %s", err, strings.Join(who, ", "))
+}
+
 // terminate closes the sessions on a database, so that a rename or a copy is
-// not refused by one forgotten psql.
+// not refused by one forgotten psql. A session it may not close is left to the
+// statement that follows, which waits for it and says so when it stays.
 func (p *Provider) terminate(ctx context.Context, name string) error {
 	db, err := p.open()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = db.Close() }()
-	_, err = db.ExecContext(ctx, `
-		SELECT pg_catalog.pg_terminate_backend(pid)
-		FROM pg_catalog.pg_stat_activity
+	pids, err := texts(ctx, db, `
+		SELECT pid::text FROM pg_catalog.pg_stat_activity
 		WHERE datname = $1 AND pid <> pg_catalog.pg_backend_pid()`, name)
 	if err != nil {
-		return p.wrap(err, "close the sessions on "+name)
+		return p.wrap(err, "list the sessions on "+name)
+	}
+	for _, pid := range pids {
+		_, err := db.ExecContext(ctx, "SELECT pg_catalog.pg_terminate_backend($1::int)", pid)
+		if err != nil && !notAllowed(err) {
+			return p.wrap(err, "close the sessions on "+name)
+		}
 	}
 	return nil
 }
