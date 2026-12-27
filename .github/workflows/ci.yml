@@ -1719,7 +1719,8 @@ jobs:
           echo "${sha}  vale.tar.gz" | sha256sum -c -
           sudo tar -xzf vale.tar.gz -C /usr/local/bin vale
           rm vale.tar.gz
-          vale sync
+          # It ends with success or not at all, so a download that failed says so.
+          for turn in 1 2 3 4 5; do vale sync && break; [ "$turn" -lt 5 ] || exit 1; sleep $((turn * 5)); done
           vale docs/src/content/docs examples README.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md
 
       - name: Assemble the site
