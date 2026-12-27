@@ -68,6 +68,9 @@ type RefreshJSON struct {
 
 	PublishError string             `json:"publish_error,omitempty"`
 	Phases       []phasetime.Timing `json:"phases,omitempty"`
+	// Error is why the refresh failed. A copy that the scan refused has its reasons
+	// in verification.
+	Error *ErrorJSON `json:"error,omitempty"`
 }
 
 func newGoldenCommand(env *Env) *cobra.Command {
@@ -111,16 +114,7 @@ func newGoldenRefreshCommand(env *Env) *cobra.Command {
 			res, refreshErr := o.RefreshGolden(cmd.Context())
 
 			if env.Out.Format == FormatJSON && res != nil {
-				doc := RefreshJSON{
-					Version: res.Version, Verified: res.Verified,
-					Tables: res.Tables, Rows: res.Rows,
-					Duration: res.Duration.Round(time.Second).String(),
-					Verify:   verifyJSON(res.Report),
-					Phases:   res.Phases,
-
-					PublishError: cleanerFor(env)(res.PublishError),
-				}
-				if err := env.Out.JSON(doc); err != nil {
+				if err := env.Out.JSON(refreshJSON(env, res, refreshErr)); err != nil {
 					return err
 				}
 				if refreshErr != nil {
@@ -159,6 +153,23 @@ func newGoldenRefreshCommand(env *Env) *cobra.Command {
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Print the refresh result as JSON")
 	cmd.Flags().StringVar(&branch, "branch", "", "Git branch to use (default: the current branch)")
 	return cmd
+}
+
+// refreshJSON is the document of a refresh, also of one that failed.
+func refreshJSON(e *Env, res *envpkg.GoldenResult, err error) RefreshJSON {
+	doc := RefreshJSON{
+		Version: res.Version, Verified: res.Verified,
+		Tables: res.Tables, Rows: res.Rows,
+		Duration: res.Duration.Round(time.Second).String(),
+		Verify:   verifyJSON(res.Report),
+		Phases:   res.Phases,
+
+		PublishError: reasonCleaner(e)(res.PublishError),
+	}
+	if err != nil && res.Report.Clean() {
+		doc.Error = errorIn(e, err)
+	}
+	return doc
 }
 
 func newGoldenListCommand(env *Env) *cobra.Command {
@@ -720,6 +731,9 @@ cannot be used.
 						"version": res.Version, "from": res.From,
 						"verified": res.Verified, "bytes": res.Bytes,
 					}
+				}
+				if pullErr != nil {
+					doc["error"] = errorIn(env, pullErr)
 				}
 				if err := env.Out.JSON(doc); err != nil {
 					return err

@@ -796,6 +796,18 @@ func ErrorDocument(err error) ErrorJSON {
 	return doc
 }
 
+// errorIn is ErrorDocument for a command that prints a document of its own and then
+// ends silently, so that why it failed is in that document. It is cleaned as the
+// reason of a failure is, because a database can quote production data in its error.
+func errorIn(e *Env, err error) *ErrorJSON {
+	clean := reasonCleaner(e)
+	doc := ErrorDocument(cleanError(err, clean))
+	for i, d := range doc.Degraded {
+		doc.Degraded[i] = clean(d)
+	}
+	return &doc
+}
+
 func errorDocument(err error) ErrorJSON {
 	var coded *aferrors.Error
 	if !aferrors.As(err, &coded) {
