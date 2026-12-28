@@ -1,3 +1,36 @@
+import { minorUnitsPerUnit } from "./minor-units.ts";
+
+interface PlanPrice {
+  amount: number;
+  currency: string;
+  interval: "day" | "week" | "month" | "year";
+  intervalCount: number;
+}
+
+export type PlanPrices = Partial<Record<string, PlanPrice>>;
+
+export function planPriceNote(price: PlanPrice | null | undefined): string {
+  const unknown = "Stripe shows the price before you pay.";
+  if (!price) return unknown;
+  const { amount, currency, interval, intervalCount } = price;
+  if (
+    !Number.isSafeInteger(amount) || amount < 0 ||
+    typeof currency !== "string" || !/^[a-z]{3}$/i.test(currency) ||
+    !["day", "week", "month", "year"].includes(interval) ||
+    !Number.isSafeInteger(intervalCount) || intervalCount < 1
+  ) return unknown;
+
+  const units = amount / minorUnitsPerUnit(currency);
+  const money = new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency,
+    minimumFractionDigits: Number.isInteger(units) ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(units);
+  const period = intervalCount === 1 ? `a ${interval}` : `every ${intervalCount} ${interval}s`;
+  return `${money} ${period} for the whole organization.`;
+}
+
 /**
  * Which subscription the Plan page treats as the organization's own.
  *

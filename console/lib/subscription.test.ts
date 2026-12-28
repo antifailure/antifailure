@@ -1,7 +1,30 @@
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ENDED_STATUSES, currentSubscription } from "./subscription.ts";
+import { ENDED_STATUSES, currentSubscription, planPriceNote } from "./subscription.ts";
+
+const monthly = { amount: 50000, currency: "usd", interval: "month", intervalCount: 1 } as const;
+
+test("a monthly price leaves out empty cents and keeps real ones", () => {
+  assert.equal(planPriceNote(monthly), "$500 a month for the whole organization.");
+  assert.equal(planPriceNote({ ...monthly, amount: 1250 }), "$12.50 a month for the whole organization.");
+});
+
+test("a year and three months each show the full amount for the period", () => {
+  assert.equal(planPriceNote({ ...monthly, interval: "year" }), "$500 a year for the whole organization.");
+  assert.equal(planPriceNote({ ...monthly, intervalCount: 3 }), "$500 every 3 months for the whole organization.");
+});
+
+test("Stripe sends yen in whole units", () => {
+  assert.equal(planPriceNote({ ...monthly, currency: "jpy" }), "¥50,000 a month for the whole organization.");
+});
+
+test("a missing or unreadable quote leaves the price to Stripe", () => {
+  const fallback = "Stripe shows the price before you pay.";
+  assert.equal(planPriceNote(undefined), fallback);
+  assert.equal(planPriceNote({ ...monthly, currency: "?" }), fallback);
+  assert.equal(planPriceNote({ ...monthly, intervalCount: 0 }), fallback);
+});
 
 const row = (status: string) => ({ status, plan: "team" });
 

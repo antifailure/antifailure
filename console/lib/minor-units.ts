@@ -17,11 +17,16 @@ export const ZERO_DECIMAL: ReadonlySet<string> = new Set([
  *  field counts a hundred to the unit, like a currency with cents. */
 const SENT_AS_TWO_DECIMAL: ReadonlySet<string> = new Set(["UGX"]);
 
+export function minorUnitsPerUnit(currency: string): number {
+  const code = currency.toUpperCase();
+  return ZERO_DECIMAL.has(code) && !SENT_AS_TWO_DECIMAL.has(code) ? 1 : 100;
+}
+
 /** "USD 1.00 is 100", "JPY 1 is 1" for a currency with no minor unit, or
  *  "UGX 1 is 100" for one Stripe still takes in hundredths: the sentence an
  *  amount field in minor units is read by. */
 export function minorUnitHint(currency: string): string {
   const code = currency.toUpperCase();
   if (SENT_AS_TWO_DECIMAL.has(code)) return `${code} 1 is 100`;
-  return ZERO_DECIMAL.has(code) ? `${code} 1 is 1` : `${code} 1.00 is 100`;
+  return minorUnitsPerUnit(code) === 1 ? `${code} 1 is 1` : `${code} 1.00 is 100`;
 }
