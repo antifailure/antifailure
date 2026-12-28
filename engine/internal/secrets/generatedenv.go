@@ -40,8 +40,12 @@ import (
 // af explain says generated.env where a value came from.
 const generatedEnvFile = "generated.env"
 
-// generatedLockWait is how long a writer waits for another af process to finish.
-const generatedLockWait = 10 * time.Second
+// lockWait is how long a writer waits for each writer that is ahead of it, and for all
+// of them. One time for all refused writers while the others were getting done, and told
+// them to remove the lock of the one that was writing.
+type lockWait struct{ each, atMost time.Duration }
+
+var generatedWait = lockWait{each: 10 * time.Second, atMost: 2 * time.Minute}
 
 var generatedNamePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 
@@ -83,7 +87,9 @@ func RandomSecret() (string, error) {
 // crash left behind is taken over, and so is one without an owner, which is what
 // earlier versions wrote. Without the lock, two writers reading the file before either renames would
 // each write back only their own line and one name would be lost.
-func WriteGenerated(root, name, value string) error {
+//
+// An error that is a LockLeftError comes after the value was written.
+func WriteGenerated(root, name, value string) (err error) {
 	if !generatedNamePattern.MatchString(name) {
 		return fmt.Errorf("%q is not a variable name: use capitals, digits and underscores, starting with a letter", name)
 	}
@@ -97,11 +103,20 @@ func WriteGenerated(root, name, value string) error {
 	if err := privatefs.MkdirAll(filepath.Dir(path)); err != nil {
 		return err
 	}
-	unlock, err := lockGenerated(path, generatedLockWait)
+	// Before the lock, because it starts git. That can take half a second on a busy
+	// machine, and everybody who waits for the lock would wait for that as well.
+	if err := refuseTracked(root, path); err != nil {
+		return err
+	}
+	unlock, err := lockGenerated(path, clock.New(), generatedWait)
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer func() {
+		if left := unlock(); left != nil && err == nil {
+			err = &LockLeftError{Name: name, File: path + ".lock", Err: left}
+		}
+	}()
 	// Before any value is written: a repository that never ran af init has no
 	// .gitignore entry for .antifailure, and git add -A would commit the secrets.
 	// Under the lock, because the first writer renames a new .gitignore into
@@ -111,10 +126,6 @@ func WriteGenerated(root, name, value string) error {
 	if err := ensureDirIgnored(filepath.Dir(path)); err != nil {
 		return err
 	}
-	if err := refuseTracked(root, path); err != nil {
-		return err
-	}
-
 	existing, err := readGeneratedFile(path)
 	if err != nil {
 		return err
@@ -131,6 +142,20 @@ func WriteGenerated(root, name, value string) error {
 	body = append(body, []byte(name+"="+value+"\n")...)
 	return writeGeneratedFile(path, body)
 }
+
+// LockLeftError says that a value was written and that the lock beside the file could
+// not be let go of afterwards. It is a warning and no failure.
+type LockLeftError struct {
+	Name, File string
+	Err        error
+}
+
+func (e *LockLeftError) Error() string {
+	return fmt.Sprintf("%s was written to %s, but the lock file %s could not be removed, so another write can fail until this command has ended (%v)",
+		e.Name, generatedEnvFile, e.File, e.Err)
+}
+
+func (e *LockLeftError) Unwrap() error { return e.Err }
 
 // GeneratedNames returns the sorted variable names in the file. Values are
 // never returned. A missing file is nil with no error: nothing has been
@@ -176,20 +201,32 @@ func checkGeneratedValue(name, value string) error {
 }
 
 // lockGenerated takes the lock beside the generated file and returns the release.
-func lockGenerated(path string, wait time.Duration) (func(), error) {
+func lockGenerated(path string, c clock.Clock, wait lockWait) (func() error, error) {
 	file := path + ".lock"
-	held, err := lock.AcquireWithin(context.Background(), file, clock.New(), "af generated secret", wait)
+	held, err := lock.AcquireInTurn(context.Background(), file, c, "af generated secret", wait.each, wait.atMost)
+	if errors.Is(err, lock.ErrStillPassedOn) {
+		// Nothing about removing the file: somebody is writing.
+		return nil, fmt.Errorf("%s was in use for %s, by one af process after another, so nothing was written; run this again when they are done",
+			generatedEnvFile, wait.atMost)
+	}
 	if lock.IsHeld(err) {
 		// The catalog's sentence is about the lock of a branch.
 		var coded *aferrors.Error
 		errors.As(err, &coded)
-		return nil, fmt.Errorf("%s is locked by another af process (process %s); if none is running, remove %s", generatedEnvFile, coded.Fields["pid"], file)
+		// How long is what tells work that goes on from a lock that was left behind.
+		since, _ := time.Parse(time.RFC3339, coded.Fields["since"])
+		return nil, fmt.Errorf("%s is locked by another af process (process %s, which has had it for %s); if none is running, remove %s",
+			generatedEnvFile, coded.Fields["pid"], c.Since(since).Round(time.Second), file)
 	}
 	if err != nil {
 		return nil, err
 	}
-	return func() { _ = held.Release() }, nil
+	return func() error { return release(held) }, nil
 }
+
+// release is replaced by a test, because a lock is only left behind where something
+// else keeps its file.
+var release = (*lock.Lock).Release
 
 // readGeneratedFile returns the bytes, or nil when the file does not exist.
 func readGeneratedFile(path string) ([]byte, error) {

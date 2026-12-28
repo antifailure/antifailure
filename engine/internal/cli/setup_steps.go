@@ -163,7 +163,7 @@ func realSetupDeps(e *Env, branch string) setupDeps {
 			if e.Redactor != nil {
 				e.Redactor.Register(value)
 			}
-			return secrets.WriteGenerated(root, name, value)
+			return warnOfLeftLock(e, secrets.WriteGenerated(root, name, value))
 		},
 		maskInit: func(ctx context.Context) (*maskingWritten, error) {
 			return writeMaskingRules(ctx, e, branch, false)

@@ -65,6 +65,16 @@ func TestAcquire_StopsWaitingForARemoveThatNeverFinishes(t *testing.T) {
 	require.GreaterOrEqual(t, took, settleWithin, "it gave up before its own bound")
 }
 
+// A lock that cannot even be read after two seconds can be left behind, and that is
+// said.
+func TestRelease_SaysWhenItCouldNotReadItsOwnLock(t *testing.T) {
+	path, release := pendingRemove(t, time.Hour)
+	defer release()
+	err := (&Lock{path: path}).Release()
+	require.ErrorIs(t, err, refusal)
+	require.ErrorContains(t, err, path)
+}
+
 // A folder this process may not write to is refused with the same error as a remove
 // in progress, and nobody waits for that one.
 func TestAcquireWithin_ReportsAFolderItMayNotWriteToAtOnce(t *testing.T) {
