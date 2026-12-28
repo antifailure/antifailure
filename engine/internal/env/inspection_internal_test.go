@@ -53,8 +53,8 @@ func TestNeedsInspection(t *testing.T) {
 		}, false},
 		"a capture rule on another port": {&schema.Egress{
 			Default: schema.ModeBlock,
-			Rules:   []schema.EgressRule{{Host: "queue.test:6379", Mode: schema.ModeCapture}},
-		}, false},
+			Rules:   []schema.EgressRule{{Host: "api.test:8443", Mode: schema.ModeCapture}},
+		}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.Equal(t, tc.want, needsInspection(tc.egress))
