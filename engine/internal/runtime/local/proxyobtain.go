@@ -3,16 +3,15 @@ package local
 // Obtaining the egress sidecar image, which is the first thing a new
 // customer's first af up does.
 //
-// THE FAILURE THIS FILE EXISTS FOR. docs/plan/four-stacks/README.md measured
-// `af up` against three published stacks on 2026-09-08 and recorded the same
-// line three times: killed at 25 minutes 32 seconds on "building the egress
+// THE FAILURE THIS FILE EXISTS FOR. A rehearsal of `af up` against three
+// published stacks on 2026-09-08 recorded the same line three times: killed at 25 minutes 32 seconds on "building the egress
 // proxy". Zero of four stacks came up and zero of fifty services reached
 // ready.
 //
 // WHAT THOSE MINUTES WERE. Not a module fetch: the packaged source is standard
 // library only and a test refuses anything else, so the compile downloads
 // nothing. The one network operation inside that build is the pull of its
-// golang base image, on a network the same report says was refusing TLS
+// golang base image, on a network that was refusing TLS
 // handshakes. So it was a stalled base image pull, and it was invisible,
 // because the build's stream was drained into two variables and nothing was
 // shown until it ended. A stalled pull and a slow compile were the same

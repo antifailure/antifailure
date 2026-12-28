@@ -17,11 +17,8 @@ tagged `project=antifailure`:
 | `af-cp-prod-centralus` | The hosted control plane, production | 450 USD per month |
 | `af-tfstate-eastus` | Terraform remote state only | negligible |
 
-These were named `-scus` when this document was written, for South Central US.
-That region is denied on this subscription by a policy assignment called
-`bonfire-allowed-locations`, which permits only `eastus`, `centralus` and
-`global`. Quota was never the constraint; both regions have 65 cores. Note that
-`af-web`, created by the site work, is also ours and also tagged.
+Azure Policy on this subscription permits only `eastus`, `centralus` and
+`global`. `af-web`, created by the site work, is also ours and also tagged.
 
 Nothing outside these five is created, modified, read for configuration, or
 deleted. No role is ever assigned at subscription scope.
@@ -43,10 +40,7 @@ Antifailure and none of them is ever touched.
 
 ## How the boundary is enforced
 
-Each mechanism below says plainly whether it exists today. This document
-previously described all of it in the present tense while none of it was built,
-which is the same bug as a manifest key that reads as configuration and behaves
-as decoration, just written in prose.
+Each mechanism below says plainly whether it exists today.
 
 1. **Terraform refuses the name.** *Built.* `resource_group_name` carries a
    variable validation, and the `foundation` module carries a matching
@@ -74,66 +68,34 @@ as decoration, just written in prose.
 
 3. **Identity is scoped.** *Built, for CI.* The Entra application
    `af-infra-ci` exists, and GitHub Actions federates into it. It holds
-   **no client secret and no certificate at all**: two federated credentials,
-   `repo:antifailure/antifailure:pull_request` and
-   `repo:antifailure/antifailure:ref:refs/heads/main`, both against
-   `https://token.actions.githubusercontent.com`. There is nothing to leak,
+   **no client secret and no certificate at all**, so there is nothing to leak,
    nothing to rotate, and nothing that can be committed by accident. Revoking
    it is deleting a federated credential.
 
-   FOUR credentials rather than two, because GitHub has moved to IMMUTABLE
-   OIDC subjects that carry numeric organisation and repository ids rather than
-   their names, and every example everywhere still shows the name form:
+   Azure trusts it from the `main` branch and from the `staging` and
+   `production` GitHub environments, which only `main` may use. NO PULL REQUEST
+   GETS A LOGIN, because a pull request can edit the workflow that uses the
+   credential in the same commit that runs it. Each subject is registered
+   twice: once with names, and once in GitHub's immutable form that carries
+   numeric organisation and repository ids, which is the one GitHub presents.
 
-       repo:antifailure/antifailure:pull_request                      (name)
-       repo:antifailure@321004801/antifailure@1346757509:pull_request (immutable)
+   It holds nothing at subscription scope. The plan job needs Reader, and the
+   deploy job needs Contributor on the production group, Key Vault Secrets User
+   on production's vault, and write access to the state.
+   `infra/terraform/stacks/control-plane/ci.tf` declares the first three and
+   says why each is needed. The state storage account needs two kinds of role,
+   because Azure splits storage into a control plane and a data plane and a role
+   on one grants nothing on the other.
 
-   Only the second is what this repository actually presents. Entra's refusal,
-   AADSTS700213, quotes the subject it was given and is entirely accurate, and
-   it reads exactly like a typo in your own configuration. Both forms are
-   registered so that a change in either direction does not break the job.
+   Both stacks set `resource_provider_registrations = "none"`: azurerm 4.x
+   otherwise registers providers at startup, and registration is a write at
+   subscription scope.
 
-   Its entire authority, and this is the whole list:
+   The plan job in `infra.yml` still runs with `-lock=false` and
+   `-refresh=false`, so it writes nothing and reads no secret's value.
 
-   | Scope | Role | Why |
-   | --- | --- | --- |
-   | the `af-cp-centralus` group | Reader | refresh the stack, change nothing |
-   | the state storage account | Storage Blob Data Reader | read the bytes of the state |
-   | the state storage account | Reader | see that the account exists at all |
-
-   THE LAST TWO ARE NOT REDUNDANT AND THAT IS THE POINT. Azure splits storage
-   into a control plane and a data plane, and a role on one grants nothing on
-   the other, in BOTH directions. Owner on the subscription cannot read a blob;
-   Storage Blob Data Reader cannot perform `Microsoft.Storage/storageAccounts/read`,
-   which the azurerm backend does before it reads any state at all, to resolve
-   the account's blob endpoint. The failure names a read action while the
-   identity is called a Reader, which is why it takes a moment. Both halves are
-   read-only.
-
-   **Nothing at subscription scope**, which is also why both stacks set
-   `resource_provider_registrations = "none"`: azurerm 4.x otherwise registers
-   providers at startup, and registration is a write at subscription scope, so
-   that one default would have forced a subscription level role.
-
-   Two grants are deliberately absent and each is half of a pair:
-
-   - No **Storage Blob Data Contributor**, so the plan runs `-lock=false`. The
-     azurerm backend locks with a blob lease and a lease is a write. Granting
-     it would let a plan corrupt the record of everything the project owns. The
-     plan runs on `main` only, because a pull request can edit the workflow that
-     uses the credential in the same commit that runs it.
-   - No **Key Vault Secrets User**, so the plan runs `-refresh=false`.
-     Refreshing an `azurerm_key_vault_secret` reads the secret's VALUE, which
-     would put the live database URLs into the job.
-
-   The workstation identity is still unscoped: applies here are run by a
+   The workstation identity is unscoped: applies by hand are run by a
    subscription Owner. That half is *not built*.
-
-   ONE LIMITATION, STATED RATHER THAN DISCOVERED: the `pull_request` subject
-   matches ANY pull request in this repository, so anybody who can push a
-   branch can reach this identity. A fork cannot, because GitHub withholds both
-   the OIDC token and the secrets from forks. Narrowing it further means a
-   GitHub environment with required reviewers, which has not been built.
 
 4. **Terraform state is scoped.** *Built.* The stacks are separate, each with
    its own state key, so one cannot reference the other's resources. The remote

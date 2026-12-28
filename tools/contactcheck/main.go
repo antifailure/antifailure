@@ -235,8 +235,7 @@ var deadEvidence = regexp.MustCompile(`(?i)cannot receive|can never receive|coul
 	`bounces|authorises no sender|authorizes no sender`)
 
 // skipDirs are trees whose contents are not ours to publish or not read by
-// anybody. `docs/plan` is NOT here: it is a working note rather than a
-// published page, but it is in the repository and a reader can open it.
+// anybody.
 var skipDirs = map[string]bool{
 	"node_modules": true, "vendor": true, "dist": true, "out": true,
 	".git": true, "testdata": true, "__pycache__": true,

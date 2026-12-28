@@ -1,13 +1,14 @@
 # Website
 
-Public marketing site, in-product docs, and sign-in for [antifailure.dev](https://antifailure.dev).
+The marketing site at [antifailure.dev](https://antifailure.dev). It is a static export.
 
 ```
 cd www
 npm install
 cp .env.example .env.local
-npx auth secret   # writes AUTH_SECRET into .env.local
 npm run dev
 ```
 
-The home page is the product story. Product, solutions, company, security, pricing, docs, and legal pages live next to it. OAuth providers are optional. With no GitHub, Google, or Microsoft credentials, sign-in still renders and the rest of the site works. Callbacks are `{AUTH_URL}/api/auth/callback/{github,google,microsoft-entra-id}`.
+The `/docs` pages are a separate site, built from `docs/` in the repository root.
+Sign-in happens on the control plane, not here: `/signin` sends people to
+`app.antifailure.dev`.

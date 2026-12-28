@@ -25,10 +25,7 @@ extra="${AF_FORBIDDEN_EXTRA:-$root/tools/docs/forbidden-extra.txt}"
 if [ "$#" -gt 0 ]; then
   targets=("$@")
 else
-  # The pages a user reads, and nothing else. docs/plan is the build log for
-  # this repository rather than product documentation: it exists to record what
-  # is unfinished, so scanning it for the word for unfinished would be a gate
-  # that can only be passed by lying in it.
+  # The pages a user reads, and nothing else.
   targets=(
     "$root/docs/src/content/docs"
     "$root/examples"

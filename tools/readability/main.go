@@ -133,8 +133,7 @@ func overallMean(rs []report) float64 {
 }
 
 // collect finds the pages a reader sees: the documentation site and the
-// examples, whose READMEs are the first prose most people meet. docs/plan is
-// the build log for this repository rather than product documentation.
+// examples, whose READMEs are the first prose most people meet.
 func collect(root string) ([]string, error) {
 	var out []string
 	for _, dir := range []string{

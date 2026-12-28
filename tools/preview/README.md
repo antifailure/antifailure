@@ -89,9 +89,7 @@ mistaken for one.
 
 `shots.sh` writes `<state>/shots/<route>@<width>.png` for every entry in
 `console/lib/admin-nav.ts`, which is the file the portal's own navigation is
-built from, so a section added by any lane is photographed the next time this
-runs. On a branch where that file does not exist yet it is read from
-`origin/w-admin-shell`.
+built from, so a new section is photographed the next time this runs.
 
 It signs in over HTTP and gives the browser the cookie, so the pictures are of
 pages rather than of a sign-in screen, and it exits non zero when any of these
@@ -102,8 +100,7 @@ is true:
   loading state, an error state and a blank screen are all caught at once
 - a skeleton was still on screen when the picture was taken
 - the browser was not signed in
-- the route is not in this build, which is expected on a branch where the
-  section has not landed and is allowed by `AF_PREVIEW_ALLOW_MISSING=1`
+- the route is not in this build, which `AF_PREVIEW_ALLOW_MISSING=1` allows
 
 Overflow is measured with `document.scrollWidth` against `window.innerWidth`
 inside the page, over the DevTools protocol, rather than from the pixel width of

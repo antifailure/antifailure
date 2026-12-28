@@ -28,7 +28,7 @@
 // removed.
 //
 // This paragraph used to say the database half was not done, which was true
-// for long enough that STATUS.md carried it. What made it worth closing is
+// for a long time. What made it worth closing is
 // what the closing found: two behaviours were asserting something other than
 // what they claimed, and neither could have been noticed by a run that stayed
 // green.

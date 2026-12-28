@@ -47,9 +47,8 @@ export default defineConfig({
   // so that was the majority of it pointing an engine at an address it then
   // has to be told again is somewhere else.
   //
-  // The site's own catalogue names this: seo-geo-catalog.md item 8, "pick one
-  // trailing-slash policy and enforce it; mixed policies split signals". Two
-  // policies were in force, one per build, and nothing compared them.
+  // Pick one trailing-slash policy and enforce it, because mixed policies
+  // split signals. Two policies were in force, one per build, and nothing compared them.
   //
   // build.format stays "directory", the default, so the files on disk do not
   // move: a page is still <route>/index.html, which is what SWA resolves the

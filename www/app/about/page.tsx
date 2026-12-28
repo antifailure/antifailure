@@ -73,7 +73,7 @@ export default function Page() {
                 shot="aboutFloor"
                 alt="A floor of green tiles. The few that were not checked are white and have a flag."
                 more="See what works today"
-                href={`${REPO_URL}/blob/main/docs/plan/STATUS.md`}
+                href="/docs/providers/overview#the-matrix"
               />
             </div>
           </Board>

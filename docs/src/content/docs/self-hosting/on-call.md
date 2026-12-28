@@ -37,8 +37,7 @@ Three questions, and any one of them being true is enough on its own.
 **Is a customer's data at risk?** A row-level security failure, a masking
 failure that let raw data leave the boundary it is supposed to stay inside, a
 credential that may have leaked. Wake somebody now, and do not wait for a
-second opinion on whether it is bad enough. `docs/plan/prod_guide.md` has the
-incident that reshaped how this project applies infrastructure changes.
+second opinion on whether it is bad enough.
 
 **Is the whole control plane down, not one organization?** The operations
 page's second and third questions tell you which: many error codes in one

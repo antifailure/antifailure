@@ -1,16 +1,16 @@
 // Package chaos proves the failure paths the product already claims.
 //
 // Everything in here is a claim made somewhere else in the repository, in
-// prose, as though it were settled: an error message's next_step, a package
-// doc, a line in STATUS.md. A claim in prose is a claim nobody has run, and the
-// four in this suite were between them one third true.
+// prose, as though it were settled: an error message's next_step or a package
+// doc. A claim in prose is a claim nobody has run, and the four in this suite
+// were between them one third true.
 //
 // The scenarios, and what each was found to be:
 //
 //	#  Claim                                                       Where it is claimed        Found
 //	-- ----------------------------------------------------------- -------------------------- -------------------------
 //	1  The control plane can go away mid run; events are buffered   AF-CPL-003's next_step     False, then fixed.
-//	   and sent when it returns.                                    STATUS.md                  Nothing had ever attached
+//	   and sent when it returns.                                                               Nothing had ever attached
 //	                                                                                           the sink, and the buffer
 //	                                                                                           did not outlive a process.
 //	2  A provider that fails during a branch leaves nothing         engine/conformance/db.go   Claimed by a test that
@@ -20,7 +20,7 @@
 //	                                                                                           ever creates anything and
 //	                                                                                           every provider passes.
 //	3  A killed engine reconciles through the journal.              internal/journal doc       False, then fixed.
-//	                                                                STATUS.md                  Replay, NewRegistry and
+//	                                                                                           Replay, NewRegistry and
 //	                                                                                           Commit had zero callers.
 //	4  A teardown interrupted by an unreachable provider reports    AF-RUN-030's next_step     True in part. The message
 //	   AF-RUN-030, and a second run finishes it.                                               was right; what finished
