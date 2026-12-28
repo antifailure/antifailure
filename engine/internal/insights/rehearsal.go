@@ -62,6 +62,15 @@ type Rehearsal struct {
 	Records       []RecordChange `json:"records,omitempty"`
 	digests       map[string]string
 	completed     int // Files committed, including ones without statements.
+	// started says that the start of the app is compared, and not a list of
+	// migrations. usual is what the version before the change loses at every start.
+	started bool
+	usual   map[recordPlace]int64
+	// moving are the tables that were still changing when they were counted.
+	moving map[string]bool
+	// RecordsCompared is how many tables with records were compared as a whole, after
+	// something was done to the database. It is zero when a loss was excused.
+	RecordsCompared int `json:"-"`
 	// Tool is the migration tool that was recognised.
 	Tool Tool `json:"tool,omitempty"`
 	// Applier says how the migrations were run.

@@ -140,7 +140,7 @@ func securityFindings(
 	// comparison rather than diffing against a base of zero. Nil here is absent,
 	// never a misleading empty.
 	messages, messagesErr := o.Messages(ctx, securityLogLimit)
-	compared := baselineArtifact(ctx, o, selections, run, m, runner, baseTTL)
+	compared := baselineArtifact(ctx, e, o, selections, run, m, runner, baseTTL)
 	if messagesErr != nil && compared.wanted {
 		compared.changeDidLess = append(compared.changeDidLess, "what the change sent could not be read: "+messagesErr.Error())
 	}
@@ -226,7 +226,7 @@ func securityFindings(
 // the runner are af ci's, so the base env is reaped on the same terms as the
 // candidate and driven through the same runner.
 func baselineArtifact(
-	ctx context.Context, o changeReader, selections []security.Selection,
+	ctx context.Context, e *Env, o changeReader, selections []security.Selection,
 	run *report.Run, m *schema.Manifest, runner string, baseTTL time.Duration,
 ) comparison {
 	if !security.SelectionsWantBaseline(selections) {
@@ -237,6 +237,9 @@ func baselineArtifact(
 	}
 
 	out := comparison{wanted: true, changeDidLess: changeMissed(run, m)}
+	for i, why := range out.changeDidLess {
+		out.changeDidLess[i] = reasonCleaner(e)(why)
+	}
 	twin, err := o.BaselineTwin(ctx, baselineOptions(run, runner, baseTTL))
 	if err != nil {
 		if errors.Is(err, env.ErrBaselineSameCommit) {
@@ -244,16 +247,11 @@ func baselineArtifact(
 				"the base and this change are the same commit, so there was no difference in side effects to look for")
 			return comparison{}
 		}
-		out.baseDidLess = append(out.baseDidLess, "the base could not be measured: "+err.Error())
+		sayNotMeasured(e, err)
+		out.baseDidLess = append(out.baseDidLess, "the base could not be measured (run af ci on your own computer to see why)")
 		return out
 	}
-	if twin != nil && !twin.TornDown && !twin.HeldForPages {
-		// The base env came up and was not removed, which is the leak this
-		// product exists to prevent. Named with the exact command, because the
-		// base env carries a branch suffix a reader would not otherwise guess.
-		run.Notes = append(run.Notes,
-			"the side-effect base environment is still up; run this where it ran: "+twin.Finish)
-	}
+	noteLeftUp(run, twin)
 	base, change := unequalWorkflows(run.Workflows, twin.Workflows)
 	out.baseDidLess = append(out.baseDidLess, base...)
 	out.changeDidLess = append(out.changeDidLess, change...)
@@ -261,6 +259,16 @@ func baselineArtifact(
 		out.base = &security.Baseline{Decisions: twin.Decisions, Messages: twin.Messages}
 	}
 	return out
+}
+
+// noteLeftUp names a base environment that came up and was not removed, which is
+// the leak this product exists to prevent. Named with the exact command, because
+// the base env carries a branch suffix a reader would not otherwise guess.
+func noteLeftUp(run *report.Run, twin *env.BaselineTwin) {
+	if twin != nil && !twin.TornDown && !twin.HeldForPages {
+		run.Notes = append(run.Notes,
+			"the side-effect base environment is still up; run this where it ran: "+twin.Finish)
+	}
 }
 
 // comparison is the base to compare a change with, and why the two were not put

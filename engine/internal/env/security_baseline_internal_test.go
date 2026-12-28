@@ -60,7 +60,7 @@ func (f *fakeDriver) Test(context.Context, TestOptions) (*TestReport, error) {
 }
 
 func drove(ctx context.Context, d baselineDriver, m *schema.Manifest, runner string) error {
-	_, err := driveBaseline(ctx, d, m, runner)
+	_, err := driveBaseline(ctx, d, m, runner, func(drive func()) { drive() })
 	return err
 }
 
@@ -75,7 +75,7 @@ func TestDriveBaseline_DoesWhatTheChangeWasPutThrough(t *testing.T) {
 	d := &fakeDriver{}
 	require.NoError(t, drove(context.Background(), d, driven(), ""))
 	require.Equal(t, []string{"explore", "access", "test"}, d.ran)
-	results, err := driveBaseline(context.Background(), &fakeDriver{}, driven(), "")
+	results, err := driveBaseline(context.Background(), &fakeDriver{}, driven(), "", func(drive func()) { drive() })
 	require.NoError(t, err)
 	require.Len(t, results, 1, "the results of the workflows are handed on")
 

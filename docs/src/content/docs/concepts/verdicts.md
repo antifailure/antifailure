@@ -117,9 +117,9 @@ the verdict.
 | `migration_rewrite` | Postgres reported rewriting a table, which copies every row under a lock nothing can read through. |
 | `migration_lint` | Any of the seventeen migration lint rules. The finding names the rule it broke. |
 | `plan_regression` | A query plan got worse in one of three plan regressions: a table is now read end to end, an index is no longer used, or the planner's estimate grew. |
-| `query_regression` | A statement runs more often, or slower, than the saved baseline did. |
+| `query_regression` | A statement runs more often, or slower, than the saved baseline did. Without a saved baseline, `af ci` compares how often it runs on the base branch. |
 | `load_regression` | A threshold from the `load` block was exceeded. |
-| `egress_surprise` | The app copy tried to reach a host the manifest does not mention. The request was refused either way; this decides whether the attempt stops the merge. |
+| `egress_surprise` | The app copy tried to reach a host the manifest does not mention. The request was refused either way; this decides whether the attempt stops the merge. A host that the base branch calls in the same way only gives a warning. It still counts when your change also edits `antifailure.yaml`, when it is an address and not a name, or when a service runs a published image without `external: true`. Names that are reserved for tests, such as `shop.test` and `example.com`, are listed and never count. |
 | `masking` | The environment's own branch read back with something in it that still parses as real data. |
 | `cleanup` | Teardown left a resource behind. |
 | `review` | The static code reviewer read the change's added lines and flagged a correctness defect. It defaults to `warn` because the reviewer is model backed and its findings are probabilistic, and it runs only when a model key is configured. |

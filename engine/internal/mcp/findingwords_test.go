@@ -184,12 +184,12 @@ func TestOtherFindings_HoldBackWhatIsNotAName(t *testing.T) {
 
 	tool := newInspectEgressTool(&Project{ID: "p", Manifest: &schema.Manifest{}, Gate: report.Configure(nil)},
 		func(context.Context, int) ([]local.Decision, bool, error) {
-			return []local.Decision{{Host: hostileOrder}, {Host: "api.example.test"}}, true, nil
+			return []local.Decision{{Host: hostileOrder}, {Host: "api.shop.corp"}}, true, nil
 		})
 	out, fault := tool.Handler(context.Background(), &Call{}, args("project_id", "p"))
 	require.Nil(t, fault)
 	reached := out.(egressResult).Findings
 	require.NotEmpty(t, reached.Items)
 	requireNoneOfIt(t, "inspect_egress_firewall", reached)
-	require.Contains(t, reached.Items[0].Where, "api.example.test")
+	require.Contains(t, reached.Items[0].Where, "api.shop.corp")
 }

@@ -84,7 +84,7 @@ func TestInspectEgress_AnOrdinaryHostIsStillNamed(t *testing.T) {
 	const long = "internal-payments-gateway-load-balancer-1234567890.eu-central-1.elb.amazonaws.com"
 	hosts := []string{
 		"api.stripe.com", long, "10.0.0.7", "2606:4700:4700::1111", "[2001:db8::1]",
-		"broker.example.com",
+		"broker.acme.corp",
 	}
 
 	var decisions []local.Decision
@@ -92,7 +92,7 @@ func TestInspectEgress_AnOrdinaryHostIsStillNamed(t *testing.T) {
 		decisions = append(decisions, local.Decision{Event: "decision", Host: h, Mode: "block"})
 	}
 	decisions = append(decisions, local.Decision{
-		Event: "decision", Host: "broker.example.com", Mode: "allow", Rule: "*",
+		Event: "decision", Host: "broker.acme.corp", Mode: "allow", Rule: "*",
 		Allowed: true, Stream: true, HostOnly: true,
 	})
 	out := inspectObserved(t, decisions...)
@@ -102,12 +102,12 @@ func TestInspectEgress_AnOrdinaryHostIsStillNamed(t *testing.T) {
 		shown = append(shown, h.Host)
 	}
 	require.ElementsMatch(t, hosts, shown)
-	require.Equal(t, []string{"broker.example.com"}, out.Containment.StreamHosts)
-	require.Contains(t, out.Summary, "broker.example.com were decided by the host name alone")
+	require.Equal(t, []string{"broker.acme.corp"}, out.Containment.StreamHosts)
+	require.Contains(t, out.Summary, "broker.acme.corp were decided by the host name alone")
 
 	require.Len(t, out.Findings.Items, 1)
 	require.Equal(t,
-		"10.0.0.7, 2606:4700:4700::1111, [2001:db8::1], api.stripe.com, broker.example.com, "+long,
+		"10.0.0.7, 2606:4700:4700::1111, [2001:db8::1], api.stripe.com, broker.acme.corp, "+long,
 		out.Findings.Items[0].Where)
 }
 
@@ -296,4 +296,13 @@ func TestSafeHost_HostCharactersAreNotEnoughToBeAHost(t *testing.T) {
 	for _, host := range []string{"[2001:db8::1]:443", "10.0.0.7:5432", "orders_db:5432"} {
 		require.Equal(t, host, safeHost(host), "a host with a port is repeated as it is")
 	}
+}
+
+// af ci only warns about a host that the base branch tries as well. This tool has no base,
+// so it says that it did not ask.
+func TestInspectEgress_ASurpriseMayBeOlderThanTheChange(t *testing.T) {
+	t.Parallel()
+	out := inspectObserved(t, local.Decision{Event: "decision", Host: "new.corp", Mode: "block"})
+	require.Len(t, out.Findings.Items, 1)
+	require.Contains(t, out.Findings.Items[0].Detail, "The base branch was not asked here, so this may be older than the change.")
 }

@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/cli"
+	"github.com/antifailure/antifailure/engine/internal/cli/cilive"
 	"github.com/antifailure/antifailure/engine/internal/clock"
 )
 
@@ -38,7 +39,7 @@ func TestAProgressLineIsAlwaysOneLine(t *testing.T) {
 		"## a heading [x] and #[x]":                        "## a heading [x] and #[x]",
 		"two  spaces   stay":                               "two  spaces   stay",
 	} {
-		var buf syncBuffer
+		var buf cilive.Buffer
 		p := cli.NewProgress(cli.NewOutput(&buf, &buf), clock.NewFake(epoch))
 		p.Step(said)
 		p.Close()

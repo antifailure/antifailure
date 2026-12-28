@@ -138,6 +138,9 @@ type Options struct {
 	// teardown cannot read, and an environment nobody can tear down is the leak
 	// this product exists to prevent.
 	BuildRoot string
+	// SeedRoot is the tree database.seed runs in, when that is not Root. The golden
+	// made there is of no use to anybody else, so it is always a new one.
+	SeedRoot string
 	// PinGolden forces the database branch to come from this golden version
 	// instead of the newest verified one, and suppresses the scheduled refresh.
 	//
@@ -259,6 +262,8 @@ type Orchestrator struct {
 	// is what af up, the oracle's baseline and every long-lived environment
 	// want.
 	ephemeralTTL time.Duration
+	// filled is the golden that this run made from SeedRoot, for the one who deletes it.
+	filled string
 	// noCache is set by MarkNoCache for a run that must execute every check again
 	// rather than answer from an earlier run. See RunChecks.
 	noCache bool
@@ -3101,6 +3106,10 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 		}
 		return withEmpty(prov.empty())(o.branchFrom(ctx, s, version, "which this app copy has already"))
 	}
+	if o.opts.SeedRoot != "" {
+		// One that is there was filled by the old version of another change.
+		goldens = nil
+	}
 	version, refused := pickGolden(goldens, want)
 	// A configured source and nothing to branch is a refusal rather than an
 	// empty database.
@@ -3253,6 +3262,9 @@ func (o *Orchestrator) database(ctx context.Context, s *session) (string, provid
 			return "", zero, secrets.Value{}, secrets.Value{}, false, refreshErr
 		}
 		version = gv.ID
+		if o.opts.SeedRoot != "" {
+			o.filled = version
+		}
 		o.event(s, events.GoldenReady, "database copy "+version+" is ready", o.goldenFields(gv)...)
 	} else {
 		// Reported even though nothing was done, because the display cannot
@@ -4765,7 +4777,7 @@ func (o *Orchestrator) runSeed(
 	if err != nil {
 		return aferrors.Coded(aferrors.AFDB013, "command", seed, "detail", err.Error())
 	}
-	cmd.Dir = o.opts.Root
+	cmd.Dir = orDefault(o.opts.SeedRoot, o.opts.Root)
 	cmd.Env = append(os.Environ(), "DATABASE_URL="+candidate.Reveal())
 	out, err := seedOutput(ctx, cmd)
 	// Cut before a line is taken, because a value can hold a line break.

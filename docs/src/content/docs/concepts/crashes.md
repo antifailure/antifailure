@@ -52,7 +52,10 @@ A crash that your change brings fails the check. When the environment of the
 base branch crashes in the same way, the report says it was already there and
 the finding is a warning. The same way means the same service, the same exit
 code and the same message. A service that already crashed and now crashes for
-another reason fails the check. The history of your checks on the control plane
+another reason fails the check. So does a crash on both sides when your change
+edits `antifailure.yaml` or `.env`, or when the service runs a published image: the
+base runs with the same ones, and they may be the cause. If the image is not yours,
+set `external: true` under its `build`. The history of your checks on the control plane
 gives such a new crash a row of its own, apart from the old one. It keeps the
 service and not the message, so it says "cannot tell" about where else the new
 crash was seen.
@@ -62,7 +65,7 @@ was the reason. The report then has `service.stopped` with exit code 137. When o
 one of the two environments has the reason, the finding is a warning, and the report
 says that it may be older than your change.
 
-The base branch is not always measured. A change that touches no code has no
+The base branch is not always measured. A change to text, tests or styles has no
 second environment, for example. A crash then fails the check, and the report
 says that nothing was compared. When the last run of the base branch had a crash
 of that service, the report says so, and says that nobody compared the reasons.

@@ -3,33 +3,15 @@ package cli_test
 import (
 	"bytes"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/cli"
+	"github.com/antifailure/antifailure/engine/internal/cli/cilive"
 	"github.com/antifailure/antifailure/engine/internal/clock"
 )
-
-// syncBuffer is a writer the status line goroutine and the test can both touch.
-type syncBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
-
-func (s *syncBuffer) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.Write(p)
-}
-
-func (s *syncBuffer) String() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.String()
-}
 
 // The transcript is the same with or without a terminal. This is the property
 // the whole design rests on: the elapsed time is real information a person
@@ -40,7 +22,7 @@ func TestProgress_StepsReadIdenticallyWithAndWithoutATerminal(t *testing.T) {
 	t.Parallel()
 
 	run := func(tty bool) string {
-		var buf syncBuffer
+		var buf cilive.Buffer
 		out := cli.NewOutput(&buf, &buf)
 		out.TTY = tty
 		clk := clock.NewFake(epoch)
@@ -66,7 +48,7 @@ func TestProgress_StepsReadIdenticallyWithAndWithoutATerminal(t *testing.T) {
 // it, which is worth saying out loud.
 func TestProgress_StatusLineCarriesElapsedTimeAndTheWayOut(t *testing.T) {
 	t.Parallel()
-	var buf syncBuffer
+	var buf cilive.Buffer
 	out := cli.NewOutput(&buf, &buf)
 	out.TTY = true
 	clk := clock.NewFake(epoch)
@@ -90,7 +72,7 @@ func TestProgress_StatusLineCarriesElapsedTimeAndTheWayOut(t *testing.T) {
 // line that is still being rewritten underneath it.
 func TestProgress_CloseErasesTheStatusLine(t *testing.T) {
 	t.Parallel()
-	var buf syncBuffer
+	var buf cilive.Buffer
 	out := cli.NewOutput(&buf, &buf)
 	out.TTY = true
 	p := cli.NewProgress(out, clock.NewFake(epoch))
@@ -115,7 +97,7 @@ func TestProgress_DrawsNothingInQuietOrJSONMode(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			var buf syncBuffer
+			var buf cilive.Buffer
 			out := cli.NewOutput(&buf, &buf)
 			out.TTY = true
 			set(out)

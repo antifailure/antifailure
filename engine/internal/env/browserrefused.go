@@ -433,6 +433,9 @@ func (o *Orchestrator) namePreviousRelease(decisions []local.Decision) {
 	if len(e.BrowserSurprises) > 0 {
 		line += ". No rule mentions " + atMost(e.BrowserSurprises)
 	}
+	if len(e.MadeUp) > 0 {
+		line += ". Made-up names that are reserved for tests: " + atMost(e.MadeUp)
+	}
 	o.browser.mu.Lock()
 	defer o.browser.mu.Unlock()
 	o.browser.say(&o.browser.notes, line)

@@ -818,7 +818,10 @@ A crash that your change brings fails the check. When the environment of the
 base branch crashes in the same way, the report says it was already there and
 the finding is a warning. The same way means the same service, the same exit
 code and the same message. A service that already crashed and now crashes for
-another reason fails the check. The history of your checks on the control plane
+another reason fails the check. So does a crash on both sides when your change
+edits ` + "`" + `antifailure.yaml` + "`" + ` or ` + "`" + `.env` + "`" + `, or when the service runs a published image: the
+base runs with the same ones, and they may be the cause. If the image is not yours,
+set ` + "`" + `external: true` + "`" + ` under its ` + "`" + `build` + "`" + `. The history of your checks on the control plane
 gives such a new crash a row of its own, apart from the old one. It keeps the
 service and not the message, so it says "cannot tell" about where else the new
 crash was seen.
@@ -828,7 +831,7 @@ was the reason. The report then has ` + "`" + `service.stopped` + "`" + ` with e
 one of the two environments has the reason, the finding is a warning, and the report
 says that it may be older than your change.
 
-The base branch is not always measured. A change that touches no code has no
+The base branch is not always measured. A change to text, tests or styles has no
 second environment, for example. A crash then fails the check, and the report
 says that nothing was compared. When the last run of the base branch had a crash
 of that service, the report says so, and says that nobody compared the reasons.
@@ -1877,14 +1880,19 @@ These checks also run in ` + "`" + `af ci` + "`" + `, so the results reach your 
 ` + "`" + `af test` + "`" + ` runs them when your change has a migration. All of them are on by
 default.
 
-To compare queries with your base branch, save a report there first:
+` + "`" + `af ci` + "`" + ` also compares how often each query runs with your base branch. You do not have to
+save anything for that. See [Slower queries](#slower-queries).
+
+To compare the time and the plans of your queries as well, save a report on your base
+branch first:
 
 ` + "`" + "`" + "`" + `
 af insights --save baseline.json      # on main
 af insights --baseline baseline.json  # on your branch
 ` + "`" + "`" + "`" + `
 
-In ` + "`" + `af ci` + "`" + ` the same flags are ` + "`" + `--save-baseline` + "`" + ` and ` + "`" + `--baseline` + "`" + `.
+In ` + "`" + `af ci` + "`" + ` the same flags are ` + "`" + `--save-baseline` + "`" + ` and ` + "`" + `--baseline` + "`" + `. When you pass a file,
+` + "`" + `af ci` + "`" + ` uses that file and nothing else.
 
 ## Settings
 
@@ -1998,6 +2006,33 @@ nobody had counted.
 
 For an intentional cleanup, put ` + "`" + `-- antifailure: removes records from archive.orders because the retention period ended` + "`" + ` on its own line in a pending SQL migration.
 The named table gets a warning instead of a failure, and you can omit the schema only if exactly one table has that name.
+
+### Records of an app that migrates when it starts
+
+Some apps run their own migrations when they start, and some seed commands run them. The rehearsal
+cannot see those records go. So ` + "`" + `af ci` + "`" + ` does what a deploy does. It starts the version before your
+change on a database of its own. Then it starts your change on that same database, and compares the
+records before and after.
+
+` + "`" + `af ci` + "`" + ` does this when your change touches a migration or a schema file, or when the database
+of your change is not the same as the one of the version before it. The records are counted before any
+workflow runs. Records that the old version also loses, each time it starts, do not count as a loss.
+
+A table with fewer records is a loss. So is a column with fewer filled values, and a filled column
+that is gone. When a table is still changing at the end of the count, a loss there is a warning,
+because the app may clean it up by itself. A value that changed or got shorter is not found.
+
+A service without a port does not say when it is ready. With one of those, ` + "`" + `af ci` + "`" + ` counts for at least
+20 seconds after each start when your change touches the database schema, and for 5 seconds otherwise.
+It does not see a migration that begins later.
+
+For an intentional cleanup, add the same line in your change. In a code file, put it behind the
+comment sign, such as ` + "`" + `# -- antifailure: removes records from orders because the retention period ended` + "`" + `.
+
+The report says "not compared", with the reason, when the version before your change ran with other
+settings or did not start. It says so too when your seed command uses a file that is not in git, other
+than installed packages, because the old version has no such file. The database holds masked data, so a migration that picks records by a
+masked text can find none of them there.
 
 ### Exit codes
 
@@ -2133,7 +2168,52 @@ time of a run.
 ## Slower queries
 
 Antifailure reads the queries your app ran from ` + "`" + `pg_stat_statements` + "`" + `, so you do not
-list them. Compared with the saved report, it names:
+list them.
+
+### Without a saved report
+
+When your change touches the app, ` + "`" + `af ci` + "`" + ` also starts the version before your change. Both
+versions get the same data and run the same workflows. ` + "`" + `af ci` + "`" + ` counts the queries of both
+while the workflows run. It names:
+
+- a query that runs ` + "`" + `regression_factor` + "`" + ` times more often, and at least 10 times more
+- a new query that runs 10 times or more
+- a query that reads at least 10 times as much of the database each time, and at least 100
+  blocks more. This often means that it no longer uses an index
+
+When ` + "`" + `af ci` + "`" + ` finds such a query, it watches for 10 seconds in which nobody uses the app. A
+query that also runs then belongs to a worker or a timer. It is named only when it runs more than
+twice as often, because a timer can go off once more in one of the versions.
+
+It names 20 queries at most. It does not compare how long a query takes, because the two
+versions share one computer.
+
+The three clearest ones are at the top of the report, as a question to you. These are
+queries that read much more, and queries that run at least 100 times more. The others are
+in the folded part. How much a query reads is not compared when a table has another size in
+one of the versions, or when Postgres cleaned or measured it in only one of them.
+
+Sometimes the two counts cannot be compared fairly. The report then says "query counts are
+not compared" and gives the reason. This happens when:
+
+- the version before your change did not start, or is the same commit
+- a workflow failed, needed a second try or took other steps in one of the versions
+- the workflows ran beside a load test
+- your project uses exploration, because it takes a different way each time
+- an access check did not run on your change
+- Postgres could not give the counts
+- every service runs a published image, because then both versions run the same code
+- less time was left than your version took
+
+Both versions run with the settings of your change. When you edit ` + "`" + `antifailure.yaml` + "`" + ` or
+` + "`" + `.env` + "`" + `, the report says that it cannot show the queries a new setting adds.
+
+A change that touches only text, tests or styles does not start a second version, so
+nothing is compared.
+
+### With a saved report
+
+Compared with the saved report, Antifailure names:
 
 - a query that runs ` + "`" + `regression_factor` + "`" + ` times more often
 - a query whose average time grew by that factor, and by at least ` + "`" + `regression_min_ms` + "`" + `
@@ -4708,9 +4788,9 @@ the verdict.
 | ` + "`" + `migration_rewrite` + "`" + ` | Postgres reported rewriting a table, which copies every row under a lock nothing can read through. |
 | ` + "`" + `migration_lint` + "`" + ` | Any of the seventeen migration lint rules. The finding names the rule it broke. |
 | ` + "`" + `plan_regression` + "`" + ` | A query plan got worse in one of three plan regressions: a table is now read end to end, an index is no longer used, or the planner's estimate grew. |
-| ` + "`" + `query_regression` + "`" + ` | A statement runs more often, or slower, than the saved baseline did. |
+| ` + "`" + `query_regression` + "`" + ` | A statement runs more often, or slower, than the saved baseline did. Without a saved baseline, ` + "`" + `af ci` + "`" + ` compares how often it runs on the base branch. |
 | ` + "`" + `load_regression` + "`" + ` | A threshold from the ` + "`" + `load` + "`" + ` block was exceeded. |
-| ` + "`" + `egress_surprise` + "`" + ` | The app copy tried to reach a host the manifest does not mention. The request was refused either way; this decides whether the attempt stops the merge. |
+| ` + "`" + `egress_surprise` + "`" + ` | The app copy tried to reach a host the manifest does not mention. The request was refused either way; this decides whether the attempt stops the merge. A host that the base branch calls in the same way only gives a warning. It still counts when your change also edits ` + "`" + `antifailure.yaml` + "`" + `, when it is an address and not a name, or when a service runs a published image without ` + "`" + `external: true` + "`" + `. Names that are reserved for tests, such as ` + "`" + `shop.test` + "`" + ` and ` + "`" + `example.com` + "`" + `, are listed and never count. |
 | ` + "`" + `masking` + "`" + ` | The environment's own branch read back with something in it that still parses as real data. |
 | ` + "`" + `cleanup` + "`" + ` | Teardown left a resource behind. |
 | ` + "`" + `review` + "`" + ` | The static code reviewer read the change's added lines and flagged a correctness defect. It defaults to ` + "`" + `warn` + "`" + ` because the reviewer is model backed and its findings are probabilistic, and it runs only when a model key is configured. |
@@ -30336,7 +30416,7 @@ What each class of finding does to the pull request check. A finding at 'fail' f
 | ` + "`" + `migration_rewrite` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A statement Postgres reported as rewriting a table, which copies every row under a lock nothing can read through. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `must_happen` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | An invariant with must_happen never returned a new row, so the run never did what it says. It defaults to warn, because this is about how far the run got and not about the change. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `plan_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A query plan that got worse in one of three plan regressions: a table is now read end to end, an index is no longer used, or the planner's estimate grew. Defaults to ` + "`" + `warn` + "`" + `. |
-| ` + "`" + `query_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A statement that runs more often, or slower, than the saved baseline did. Needs a baseline to compare against. Defaults to ` + "`" + `warn` + "`" + `. |
+| ` + "`" + `query_regression` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A statement that runs more often, or slower, than the saved baseline did. Without a saved baseline, af ci compares how often it runs on the base branch. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `review` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | A finding from the static code reviewer, the model-backed lane that reads the change's added lines and reports the correctness defects a diff introduces: an off-by-one, a nil dereference, an unhandled error, a boundary the new code does not hold, a new code path with no caller. It defaults to warn rather than fail because the reviewer is an LLM reading a diff and its findings are probabilistic, so it advises without blocking a merge on a model's say-so. Raise it to fail once the project trusts it, or set it to ignore to drop the findings. The reviewer runs only when the change touched code and only when a model key is configured; with no key it is skipped and the run says so. Defaults to ` + "`" + `warn` + "`" + `. |
 | ` + "`" + `rolling_compatibility` + "`" + ` | ` + "`" + `ignore` + "`" + `, ` + "`" + `warn` + "`" + `, ` + "`" + `fail` + "`" + ` | no | The previous release breaks on the migrated database. During a deploy both versions use that database. A workflow counts only when it passes without the migrations. Defaults to ` + "`" + `fail` + "`" + `. |
 | ` + "`" + `security` + "`" + ` | object | no | What each dynamic security check finding does to the pull request check, keyed by the finding's rule such as security.authz.idor or security.headers.cookie_not_secure. A finding at fail stops the merge, one at warn is reported and the check still passes, and one at ignore is dropped. The keys are open on purpose: the legal ones are the keys the security check families declare, which the engine knows and this document does not, so a key set here that no family reads is carried until the family that reads it lands. Only the level is constrained, the same three values every other policy key takes. |

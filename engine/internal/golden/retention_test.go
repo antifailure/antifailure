@@ -261,6 +261,29 @@ func TestSweepAll_ContrastWithSweepKeepsNewestVerified(t *testing.T) {
 	require.Contains(t, allDecisions[0].Reason, "newest verified one included")
 }
 
+func TestLeftByStoppedRuns(t *testing.T) {
+	now := time.Date(2026, 1, 9, 0, 0, 0, 0, time.UTC)
+	of := func(id, from string, age time.Duration) provider.GoldenVersion {
+		return provider.GoldenVersion{ID: id, Provenance: from, CreatedAt: now.Add(-age)}
+	}
+	goldens := []provider.GoldenVersion{of("mine", "mine", 90*time.Hour), of("old", "old seed", 25*time.Hour), of("runs", "old seed", time.Hour)}
+	for all, removed := range map[bool][]string{false: {"old"}, true: {"old", "runs"}} {
+		rest, left := golden.LeftByStoppedRuns(goldens, "old seed", now, all)
+		require.Equal(t, goldens[:1], rest)
+		require.Len(t, left, 2)
+		var gone []string
+		for _, d := range left {
+			if d.Remove {
+				gone = append(gone, d.Version.ID)
+			}
+		}
+		require.Equal(t, removed, gone)
+	}
+	rest, left := golden.LeftByStoppedRuns([]provider.GoldenVersion{of("unknown", "", 90*time.Hour)}, "", now, true)
+	require.Len(t, rest, 1, "a project without a seed has none")
+	require.Empty(t, left)
+}
+
 // Two versions of af can share one pool, and then the older one still makes copies that
 // this one cannot use. The newest copy is then not the one to keep.
 func TestSweepProject_KeepsACopyThatCanBeUsed(t *testing.T) {

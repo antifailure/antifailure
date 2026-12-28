@@ -224,3 +224,23 @@ func SweepAll(versions []Version) []Decision {
 	}
 	return out
 }
+
+// LeftByStoppedRuns splits off the goldens that af ci had the version before a change
+// fill, which is what oldSeed names, and removes them whatever the project retains. One
+// of the last day can belong to a run that goes on, so it stays unless everything goes.
+func LeftByStoppedRuns(
+	goldens []provider.GoldenVersion, oldSeed string, now time.Time, all bool,
+) (rest []provider.GoldenVersion, left []Decision) {
+	for _, g := range goldens {
+		if oldSeed == "" || g.Provenance != oldSeed {
+			rest = append(rest, g)
+			continue
+		}
+		d := Decision{Version: ForRetention(g), Reason: "a run of af ci may still use it"}
+		if all || now.Sub(g.CreatedAt) > 24*time.Hour {
+			d.Remove, d.Reason = true, "a run of af ci that was stopped left it"
+		}
+		left = append(left, d)
+	}
+	return rest, left
+}

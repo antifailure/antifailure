@@ -333,6 +333,22 @@ func TestRemoveOldGoldens_NeverConsidersAnotherProjectsVersions(t *testing.T) {
 	}
 }
 
+func TestRemoveOldGoldens_RemovesWhatAStoppedRunLeft(t *testing.T) {
+	t.Parallel()
+	const left, runs = "gv_20260701000000_ffffffff", "gv_20260702000000_ffffffff"
+	versions := append(manyOwnGoldens(1),
+		provider.GoldenVersion{ID: left, CreatedAt: time.Now().Add(-25 * time.Hour), Provenance: "old seed"},
+		provider.GoldenVersion{ID: runs, CreatedAt: time.Now(), Provenance: "old seed"})
+	policy := func() (env.GoldenPolicy, error) { return env.GoldenPolicy{Retain: 1, OldSeed: "old seed"}, nil }
+	tool := newRemoveOldGoldensTool(testProject(t), goldensFrom(versions...), policy, (&destroyRecorder{}).destroy)
+
+	out := mustInvoke(t, tool, `{"project_id":"test-project"}`).(goldenSweepResult)
+
+	require.Equal(t, []string{left}, out.ConfirmWith)
+	require.Zero(t, out.OtherProjects)
+	require.Len(t, out.Decisions, 3, "one that a run may still use is named and kept")
+}
+
 func TestRemoveOldGoldens_NeverProposesTheNewestVerifiedVersion(t *testing.T) {
 	t.Parallel()
 	// A project with nothing left to branch cannot bring an environment up at

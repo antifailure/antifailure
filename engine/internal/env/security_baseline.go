@@ -1,12 +1,14 @@
 package env
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/antifailure/antifailure/engine/internal/explore"
+	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
 	"github.com/antifailure/antifailure/engine/internal/servicehealth"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -59,6 +61,8 @@ type BaselineTwinOptions struct {
 	// Uncommitted says that the candidate runs files no commit holds, so the commit
 	// it stands on is a base to compare it with, and not the same code.
 	Uncommitted bool
+	// Schema is that the change touches the schema of the database.
+	Schema bool
 	// Limit is how many messages to read back. Zero reads the default window.
 	// Decisions are always read whole.
 	Limit int
@@ -79,6 +83,25 @@ type BaselineTwin struct {
 	// Services is what became of the base's own services under the same drive,
 	// so a crash that was there before is not blamed on the change.
 	Services servicehealth.Reading
+	// Queries is what the base asked its database while the workflows ran, and
+	// QueriesErr why that is not known. It fails nothing else: the rest of what is
+	// here was measured.
+	Queries    insights.Work
+	QueriesErr error
+	// Settings is why the base would have run with other settings than it did, or
+	// nothing. It gets those of the change, so what a new setting causes is seen on
+	// both sides and is not older than the change.
+	Settings string
+	// Records is what the database held when the base had started, before anything
+	// used it. Nil when nobody could count.
+	Records *insights.Records
+	// RecordSettings is why the records cannot be compared: Settings for a base that
+	// filled its database itself, or SameCode.
+	RecordSettings string
+	// Published are the services that ran one image on both sides, and SameCode why no
+	// code of this project differed at all, or nothing.
+	Published []string
+	SameCode  string
 	// Rev is the base revision the twin was built from, and How is how that ref
 	// was resolved, for the note the collector writes.
 	Rev string
@@ -157,8 +180,10 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 	// at the end of this call, and this only changes when the process dies first.
 	baseline.MarkEphemeral(opts.TTL)
 
+	published, sameCode := o.published()
 	result = &BaselineTwin{Rev: rev, How: how, Branch: baseline.opts.Branch,
-		Finish: baseline.finishTeardown(securityBaselineSuffix)}
+		Finish: baseline.finishTeardown(securityBaselineSuffix), Settings: o.otherSettings(ctx, rev), Published: published, SameCode: sameCode,
+		RecordSettings: cmp.Or(o.settingsUnlike(ctx, rev, true), sameCode)}
 	baseEnv, upErr := baseline.Up(ctx)
 	// Deferred rather than a later statement, for the reason af ci and the oracle
 	// both give: a statement after a failing one does not run, and a base
@@ -191,8 +216,13 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 
 	services := baseline.WatchServices(ctx)
 	defer services.Close()
+	result.Records = baseline.CountRecords(ctx, opts.Schema)
 
-	workflows, driveErr := driveBaseline(ctx, baseline, o.opts.Manifest, opts.RunnerPath)
+	var queries insights.Work
+	var queriesErr error
+	workflows, driveErr := driveBaseline(ctx, baseline, o.opts.Manifest, opts.RunnerPath, func(drive func()) {
+		queries, queriesErr = baseline.CountQueries(ctx, drive)
+	})
 
 	services.Look(ctx, servicehealth.Repeated)
 
@@ -209,6 +239,7 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 	}
 	result.Decisions, result.Messages, result.Workflows = decisions, messages, workflows
 	result.Services = services.Reading()
+	result.Queries, result.QueriesErr = queries, queriesErr
 	// The short comparison can borrow this copy only after the side-effect
 	// counts are final. The check that supplied the visits owns cleanup.
 	if v, ok := ctx.Value(visitsKey{}).(*PageVisits); ok && len(workflows) > 0 && baseEnv.Golden == opts.Golden {
@@ -234,7 +265,12 @@ type baselineDriver interface {
 // against 24. A pass that did not run is an error for the same reason. The
 // change ran it, so a base without it sent less for a reason that is not the
 // change.
-func driveBaseline(ctx context.Context, d baselineDriver, m *schema.Manifest, runner string) ([]WorkflowResult, error) {
+//
+// count runs the workflows it is given, and counts what the application asks its
+// database meanwhile. It gets no other pass.
+func driveBaseline(
+	ctx context.Context, d baselineDriver, m *schema.Manifest, runner string, count func(drive func()),
+) ([]WorkflowResult, error) {
 	if m.Explore != nil && m.Explore.Enabled && len(m.Explore.Goals) > 0 {
 		got, err := d.Explore(ctx, ExploreOptions{RunnerPath: runner})
 		if err == nil {
@@ -253,7 +289,11 @@ func driveBaseline(ctx context.Context, d baselineDriver, m *schema.Manifest, ru
 			return nil, fmt.Errorf("the access probe: %w", err)
 		}
 	}
-	rep, err := d.Test(ctx, TestOptions{Attempts: 2, RunnerPath: runner, InterfaceLater: true})
+	var rep *TestReport
+	var err error
+	count(func() {
+		rep, err = d.Test(ctx, TestOptions{Attempts: 2, RunnerPath: runner, InterfaceLater: true})
+	})
 	if err != nil {
 		return nil, fmt.Errorf("the workflows: %w", err)
 	}

@@ -595,12 +595,20 @@ type GoldenPolicy struct {
 	Schedule golden.Schedule
 	MaxAge   time.Duration
 	Retain   int
+	// OldSeed is what a golden records that af ci had the version before a change fill.
+	OldSeed string
 }
 
 // GoldenPolicy reads the lifecycle settings out of the manifest.
 func (o *Orchestrator) GoldenPolicy() (GoldenPolicy, error) {
 	var p GoldenPolicy
 	db := o.opts.Manifest.Database
+	if db != nil && db.Seed != "" {
+		var err error
+		if p.OldSeed, err = o.oldSeedIdentity(); err != nil {
+			return p, err
+		}
+	}
 	if db == nil || db.Golden == nil {
 		return p, nil
 	}

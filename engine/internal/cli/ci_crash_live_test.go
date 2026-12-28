@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/cli"
+	"github.com/antifailure/antifailure/engine/internal/cli/cilive"
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/report"
@@ -24,38 +25,14 @@ import (
 // project and judged by the whole of af ci. On main before this, both runs said
 // that the check passed.
 
-const crashManifest = `version: 1
-name: crash-live-test
-services:
-  - name: api
-    kind: web
-    path: .
-    port: 3000
-    health_path: /index.html
-    command: exec httpd -f -p 3000 -h /www
-    build: {strategy: dockerfile, dockerfile: Dockerfile}
-  - name: worker
-    kind: worker
-    path: .
-    command: exec sh /app/worker.sh
-    build: {strategy: dockerfile, dockerfile: Dockerfile}
-terminal_workflows:
-  - name: orders-answer
-    description: Ask for the orders and read that there are none.
-    command: sh
-    args: ["-c", "sleep 4; curl -s $AF_BASE_URL/cgi-bin/orders"]
-    expect: ['"no orders"']
-ui: {enabled: false}
-`
-
-const crashDockerfile = `FROM busybox:1.36
-COPY orders account /www/cgi-bin/
-COPY worker.sh /app/worker.sh
-RUN echo ok > /www/index.html && chmod +x /www/cgi-bin/*
-`
+const (
+	crashManifest   = cilive.Manifest
+	crashDockerfile = cilive.Dockerfile
+	healthyOrders   = cilive.HealthyOrders
+	healthyAccount  = cilive.HealthyAccount
+)
 
 const (
-	healthyOrders = "#!/bin/sh\necho 'served with 0 errors, no panic' >/proc/1/fd/2\nprintf 'content-type: text/plain\\r\\n\\r\\nno orders\\n'\n"
 	healthyWorker = "while true; do echo 'polled, error count 0'; sleep 1; done\n"
 	panicOrders   = "#!/bin/sh\nprintf 'panic: assignment to entry in nil map\\n\\ngoroutine 34 [running]:\\nmain.list()\\n' >/proc/1/fd/2\n" +
 		"printf 'content-type: text/plain\\r\\n\\r\\nno orders\\n'\n"
@@ -64,9 +41,7 @@ const (
 	// base branch is never told.
 	diesWhenTold = "while [ ! -e /tmp/die ]; do sleep 1; done; echo 'Error: told to stop'; exit 3\n"
 	tellsIt      = "checks:\n  - {name: tells-it, service: worker, command: touch, args: [/tmp/die]}\n"
-	// Only the access probe opens an account, as nobody. The base is probed too.
-	healthyAccount = "#!/bin/sh\nprintf 'content-type: text/plain\\r\\n\\r\\nsign in first\\n'\n"
-	panicAccount   = "#!/bin/sh\nprintf 'panic: no session\\n\\ngoroutine 7 [running]:\\nmain.account()\\n' >/proc/1/fd/2\n" +
+	panicAccount = "#!/bin/sh\nprintf 'panic: no session\\n\\ngoroutine 7 [running]:\\nmain.account()\\n' >/proc/1/fd/2\n" +
 		"printf 'content-type: text/plain\\r\\n\\r\\nsign in first\\n'\n"
 	probesIt = "security:\n  access:\n    objects:\n      - {route: '/cgi-bin/account/{id}', id: '1', owner: {tenant: other, user: ann}, " +
 		"object_class: another customer's account, canary: af-canary-ann-4711}\n"
@@ -83,15 +58,8 @@ const (
 	couldNotTell = "Could not tell if this is ready to merge"
 )
 
-type crashReport struct {
-	Findings []struct {
-		Rule, Level, Title, Detail, Quoted, Where string
-		NotChecked                                bool `json:"not_checked"`
-	} `json:"findings"`
-}
-
 func TestCI_ACrashNobodyLookedAtIsAFinding(t *testing.T) {
-	needDaemon(t)
+	cilive.NeedDaemon(t)
 	runner, err := filepath.Abs(filepath.Join("..", "..", "..", "runner", "src", "main.ts"))
 	require.NoError(t, err)
 	if _, err := exec.LookPath("node"); err != nil && os.Getenv("AF_REQUIRE_RUNNER") == "" {
@@ -104,7 +72,7 @@ func TestCI_ACrashNobodyLookedAtIsAFinding(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 		defer cancel()
 		// The base twin reports its progress from a goroutine of its own.
-		var out syncBuffer
+		var out cilive.Buffer
 		code := cli.Execute(ctx, args, cli.Options{
 			Stdout: &out, Stderr: &out, Stdin: strings.NewReader(""),
 			Getenv: func(name string) string {
@@ -213,7 +181,7 @@ func TestCI_ACrashNobodyLookedAtIsAFinding(t *testing.T) {
 			code, out := run(dir, "ci", "--runner", runner, "--report-json", file)
 			raw, err := os.ReadFile(file)
 			require.NoError(t, err, out)
-			var rep crashReport
+			var rep cilive.Report
 			require.NoError(t, json.Unmarshal(raw, &rep))
 
 			require.NotContains(t, string(raw)+out, pinKey, "not in the report, the output or the comment")

@@ -111,6 +111,7 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 	samples := []struct{ note, file, words string }{
 		{"read by the code review with the 40 lines around each added line, because the file is large: a.go", "../review/review.go", "read by the code review with the %d lines around each added line, because the file is large: %s"},
 		{"no baseline, so query counts are not compared. Save one on the base branch", "../cli/ci.go", "no baseline, so query counts are not compared."},
+		{"both versions ran with the settings of this change, so the query counts do not show what a new setting adds: x", "../cli/ciqueries.go", "both versions ran with the settings of this change, so the query counts do not show what a "},
 		{"1 statement this run shows could not be compared: the baseline", "../insights/run.go", "%s this run shows could not be compared: "},
 		{"2 statements reported as new may have run before and cost more now", "../insights/run.go", "%s reported as new may have run before"},
 		{"the base and this change are the same commit, so there was no difference in side effects", "../cli/security.go", "the base and this change are the same commit"},

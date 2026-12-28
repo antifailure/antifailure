@@ -19,14 +19,19 @@ These checks also run in `af ci`, so the results reach your pull request.
 `af test` runs them when your change has a migration. All of them are on by
 default.
 
-To compare queries with your base branch, save a report there first:
+`af ci` also compares how often each query runs with your base branch. You do not have to
+save anything for that. See [Slower queries](#slower-queries).
+
+To compare the time and the plans of your queries as well, save a report on your base
+branch first:
 
 ```
 af insights --save baseline.json      # on main
 af insights --baseline baseline.json  # on your branch
 ```
 
-In `af ci` the same flags are `--save-baseline` and `--baseline`.
+In `af ci` the same flags are `--save-baseline` and `--baseline`. When you pass a file,
+`af ci` uses that file and nothing else.
 
 ## Settings
 
@@ -140,6 +145,33 @@ nobody had counted.
 
 For an intentional cleanup, put `-- antifailure: removes records from archive.orders because the retention period ended` on its own line in a pending SQL migration.
 The named table gets a warning instead of a failure, and you can omit the schema only if exactly one table has that name.
+
+### Records of an app that migrates when it starts
+
+Some apps run their own migrations when they start, and some seed commands run them. The rehearsal
+cannot see those records go. So `af ci` does what a deploy does. It starts the version before your
+change on a database of its own. Then it starts your change on that same database, and compares the
+records before and after.
+
+`af ci` does this when your change touches a migration or a schema file, or when the database
+of your change is not the same as the one of the version before it. The records are counted before any
+workflow runs. Records that the old version also loses, each time it starts, do not count as a loss.
+
+A table with fewer records is a loss. So is a column with fewer filled values, and a filled column
+that is gone. When a table is still changing at the end of the count, a loss there is a warning,
+because the app may clean it up by itself. A value that changed or got shorter is not found.
+
+A service without a port does not say when it is ready. With one of those, `af ci` counts for at least
+20 seconds after each start when your change touches the database schema, and for 5 seconds otherwise.
+It does not see a migration that begins later.
+
+For an intentional cleanup, add the same line in your change. In a code file, put it behind the
+comment sign, such as `# -- antifailure: removes records from orders because the retention period ended`.
+
+The report says "not compared", with the reason, when the version before your change ran with other
+settings or did not start. It says so too when your seed command uses a file that is not in git, other
+than installed packages, because the old version has no such file. The database holds masked data, so a migration that picks records by a
+masked text can find none of them there.
 
 ### Exit codes
 
@@ -275,7 +307,52 @@ time of a run.
 ## Slower queries
 
 Antifailure reads the queries your app ran from `pg_stat_statements`, so you do not
-list them. Compared with the saved report, it names:
+list them.
+
+### Without a saved report
+
+When your change touches the app, `af ci` also starts the version before your change. Both
+versions get the same data and run the same workflows. `af ci` counts the queries of both
+while the workflows run. It names:
+
+- a query that runs `regression_factor` times more often, and at least 10 times more
+- a new query that runs 10 times or more
+- a query that reads at least 10 times as much of the database each time, and at least 100
+  blocks more. This often means that it no longer uses an index
+
+When `af ci` finds such a query, it watches for 10 seconds in which nobody uses the app. A
+query that also runs then belongs to a worker or a timer. It is named only when it runs more than
+twice as often, because a timer can go off once more in one of the versions.
+
+It names 20 queries at most. It does not compare how long a query takes, because the two
+versions share one computer.
+
+The three clearest ones are at the top of the report, as a question to you. These are
+queries that read much more, and queries that run at least 100 times more. The others are
+in the folded part. How much a query reads is not compared when a table has another size in
+one of the versions, or when Postgres cleaned or measured it in only one of them.
+
+Sometimes the two counts cannot be compared fairly. The report then says "query counts are
+not compared" and gives the reason. This happens when:
+
+- the version before your change did not start, or is the same commit
+- a workflow failed, needed a second try or took other steps in one of the versions
+- the workflows ran beside a load test
+- your project uses exploration, because it takes a different way each time
+- an access check did not run on your change
+- Postgres could not give the counts
+- every service runs a published image, because then both versions run the same code
+- less time was left than your version took
+
+Both versions run with the settings of your change. When you edit `antifailure.yaml` or
+`.env`, the report says that it cannot show the queries a new setting adds.
+
+A change that touches only text, tests or styles does not start a second version, so
+nothing is compared.
+
+### With a saved report
+
+Compared with the saved report, Antifailure names:
 
 - a query that runs `regression_factor` times more often
 - a query whose average time grew by that factor, and by at least `regression_min_ms`

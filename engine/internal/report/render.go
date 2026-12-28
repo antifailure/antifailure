@@ -49,6 +49,7 @@ func (r Run) Markdown() string {
 		b.WriteString("**The database was not new.** " + prose(r.OldDatabase) + "\n\n")
 	}
 
+	b.WriteString(r.askSection())
 	b.WriteString(r.problemSection())
 	b.WriteString(r.fixedSection())
 	b.WriteString(r.gapSection(answer))
@@ -67,6 +68,23 @@ func (r Run) Markdown() string {
 	}
 	fmt.Fprintf(&b, ". <a href=\"%s\">Docs</a></sub>\n", docs)
 	return b.String()
+}
+
+// askSection is what changed so much that somebody should say whether it was meant. It
+// is directly under the answer, because the answer can be "ready".
+func (r Run) askSection() string {
+	var b strings.Builder
+	for _, f := range r.asked() {
+		b.WriteString(findingBlock(f, "", r.sinceFinding(f)))
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return "**Different from the base branch. Did you mean to?**\n\n" + b.String()
+}
+
+func (r Run) asked() []Finding {
+	return slices.DeleteFunc(r.findingsAt(LevelWarn, false), func(f Finding) bool { return !f.Ask })
 }
 
 // watchLink is an address that stays a link: nothing in it can end the link and
@@ -251,7 +269,7 @@ func (r Run) warningSection(docs string) string {
 // warnings is every finding at warn that is not already above the fold: the ones
 // that found something, and the ones that could not look and are expected.
 func (r Run) warnings() []Finding {
-	out := r.findingsAt(LevelWarn, false)
+	out := slices.DeleteFunc(r.findingsAt(LevelWarn, false), func(f Finding) bool { return f.Ask })
 	for _, g := range r.openGaps() {
 		if g.expected() && g.finding != nil && g.finding.Level == LevelWarn {
 			out = append(out, *g.finding)
@@ -684,6 +702,10 @@ func (e *Egress) markdown() string {
 			"A page asked for %s, on the machine the test ran on, and was refused. It is not an address of the "+
 				"application, and no rule opens it.\n",
 			AsText(strings.Join(e.BrowserLocal, ", ")))
+	}
+	if len(e.MadeUp) > 0 {
+		fmt.Fprintf(&b, "Refused made-up hosts: %s. These names are reserved for tests, so no real service has one.\n",
+			AsText(strings.Join(e.MadeUp, ", ")))
 	}
 	b.WriteString(browserRules(e.BrowserSurprises))
 	if len(e.Surprises) > 0 {

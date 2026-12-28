@@ -21,6 +21,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/capacity` decides whether a node can hold what an environment asked for, and says what is missing when it cannot.
 - `engine/internal/change` reads the diff of a pull request and says which of this product's checks will exercise what it touched.
 - `engine/internal/check` runs the plain commands a manifest declares: a unit suite, a type checker, a linter.
+- `engine/internal/cli/cilive` is where the whole of af ci runs on real copies of a small project.
 - `engine/internal/cli` implements the command surface.
 - `engine/internal/clock` provides the only source of time the engine is allowed to use.
 - `engine/internal/cloudchange` says what a change to the cloud setup files would do to the real thing: Terraform, Kubernetes YAML and kustomize.

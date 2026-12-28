@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -62,6 +63,18 @@ type fakeCopy struct {
 	// starting is called while the copy is brought up to date.
 	starting func()
 
+	// records is whether the project counts records. lost is what starting the change
+	// on the database of the version before it finds.
+	records       bool
+	counted       *insights.Records
+	baseCounted   *insights.Records
+	lost          env.StartRecords
+	lostErr       error
+	recordsAskFor []string
+	// baseTried is a base twin that came with baseErr.
+	baseTried        *env.BaselineTwin
+	rehearsedRecords bool
+
 	results   []env.WorkflowResult
 	migration []report.Finding
 	decisions []local.Decision
@@ -120,6 +133,27 @@ type fakeCopy struct {
 	services, baseServices servicehealth.Reading
 	looks                  []string
 	watching               bool
+	// queries and baseQueries are what the two databases were asked, with why
+	// nobody knows. baseErr is why there is no base, and baseResults the workflows
+	// there when they went another way. countsLater is what readDatabase was told.
+	queries, baseQueries       insights.Work
+	queriesErr, baseQueriesErr error
+	// idle is what this copy asks by itself, and waited that its records were waited for.
+	idle        insights.Work
+	idleErr     error
+	waited      bool
+	baseErr     error
+	baseResults []env.WorkflowResult
+	countsLater bool
+	baseAsked   []string
+	baseSchema  bool
+	// baseDecisions is what the base tried to reach.
+	baseDecisions []local.Decision
+	// baseSettings is why the settings the base ran with were not its own.
+	baseSettings string
+	// basePublished ran one image on both sides, and baseSameCode is why all did.
+	basePublished []string
+	baseSameCode  string
 }
 
 // fakeWatch is the services of a fakeCopy.
@@ -308,6 +342,32 @@ func (f *fakeCopy) Test(ctx context.Context, opts env.TestOptions) (*env.TestRep
 	return rep, nil
 }
 
+func (f *fakeCopy) CountQueries(_ context.Context, drive func()) (insights.Work, error) {
+	f.reads = append(f.reads, "query counts")
+	drive()
+	return f.queries, f.queriesErr
+}
+
+func (f *fakeCopy) IdleQueries(context.Context) (insights.Work, error) {
+	f.reads = append(f.reads, "idle")
+	return f.idle, f.idleErr
+}
+
+func (f *fakeCopy) CountsRecords() bool { return f.records }
+
+func (f *fakeCopy) CountRecords(_ context.Context, schema bool) *insights.Records {
+	last := f.lastStep()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reads, f.waited = append(f.reads, "records after "+last), schema
+	return f.counted
+}
+
+func (f *fakeCopy) CompareStartRecords(_ context.Context, rev, golden string, _ time.Duration) (env.StartRecords, error) {
+	f.recordsAskFor = append(f.recordsAskFor, rev+" "+golden)
+	return f.lost, f.lostErr
+}
+
 func (f *fakeCopy) RunChecks(_ context.Context, only []string) ([]check.Result, error) {
 	f.seenChecks = only
 	if f.checksErr != nil {
@@ -371,9 +431,21 @@ func (f *fakeCopy) FileContent(context.Context, string, string) (string, bool, e
 }
 
 func (f *fakeCopy) BaselineTwin(_ context.Context, opts env.BaselineTwinOptions) (*env.BaselineTwin, error) {
+	f.mu.Lock()
 	f.seenGolden = opts.Golden
-	return &env.BaselineTwin{TornDown: true, Workflows: f.results, Services: f.baseServices,
-		Decisions: []local.Decision{}, Messages: []local.Message{}}, nil
+	f.baseAsked, f.baseSchema = append(f.baseAsked, "after "+f.calls[len(f.calls)-1]), opts.Schema
+	f.mu.Unlock()
+	if f.baseErr != nil {
+		return f.baseTried, f.baseErr
+	}
+	results := f.results
+	if f.baseResults != nil {
+		results = f.baseResults
+	}
+	return &env.BaselineTwin{TornDown: true, Workflows: results, Services: f.baseServices,
+		Settings: f.baseSettings, Published: f.basePublished, SameCode: f.baseSameCode, Queries: f.baseQueries, QueriesErr: f.baseQueriesErr,
+		Rev: "base", Records: f.baseCounted, RecordSettings: cmp.Or(f.baseSettings, f.baseSameCode),
+		Decisions: append([]local.Decision{}, f.baseDecisions...), Messages: []local.Message{}}, nil
 }
 
 func (f *fakeCopy) InterfaceTwin(context.Context, env.InterfaceTwinOptions) (*env.InterfaceTwin, error) {
@@ -406,11 +478,15 @@ func (f *fakeCopy) verifyMasking(context.Context, *Env, report.Policy, *report.R
 }
 
 func (f *fakeCopy) readDatabase(
-	_ context.Context, _ *Env, _ report.Policy, _ insights.Config, run *report.Run, _, _ string,
+	_ context.Context, _ *Env, _ report.Policy, _ insights.Config, run *report.Run, _, _ string, beside bool,
 ) []report.Finding {
+	f.countsLater = beside
 	f.did("migrations")
 	if err := f.fails("migrations"); err != nil {
 		run.Notes = append(run.Notes, "the database checks did not run: "+err.Error())
+	}
+	if f.rehearsedRecords {
+		run.Migration = &report.Migration{RecordsCompared: true}
 	}
 	return f.migration
 }
@@ -1263,19 +1339,19 @@ func TestAfTest_NoCallInTheLogVanishes(t *testing.T) {
 			}
 			now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 			f.copies[0].Now, f.copies[1].Now = now, now.Add(time.Minute)
-			f.decisions = []local.Decision{{Host: "old.example.net", At: now.Add(-time.Second), Mode: "block"}}
+			f.decisions = []local.Decision{{Host: "old.corp", At: now.Add(-time.Second), Mode: "block"}}
 			f.starting = func() {
-				f.decisions = append(f.decisions, local.Decision{Host: "startup.example.net", At: now.Add(time.Second), Mode: "block"})
+				f.decisions = append(f.decisions, local.Decision{Host: "startup.corp", At: now.Add(time.Second), Mode: "block"})
 			}
 			printed, out, err := afTest(t, context.Background(), f, CheckOptions{})
 			require.Error(t, err, "both are hosts that antifailure.yaml does not name")
 			body, _ := json.Marshal(out.Run.Egress)
-			require.Contains(t, string(body), "startup.example.net")
+			require.Contains(t, string(body), "startup.corp")
 			if c.leftOut {
-				require.NotContains(t, string(body), "old.example.net")
+				require.NotContains(t, string(body), "old.corp")
 				require.Contains(t, printed, "Not judged: 1 earlier outside call, because every service was restarted with new code since.")
 			} else {
-				require.Contains(t, string(body), "old.example.net")
+				require.Contains(t, string(body), "old.corp")
 				require.Empty(t, out.LeftOut)
 			}
 			if c.unknown {
@@ -1340,7 +1416,7 @@ func TestAfTest_ACallOfCodeThatIsGoneStaysLeftOut(t *testing.T) {
 	// Each run is an hour after the one before. The first replaces everything in the same
 	// second in which it began, the third one of the two.
 	hour := func(n int) time.Time { return time.Date(2026, 1, 1, n, 0, 0, 0, time.UTC) }
-	f.decisions = []local.Decision{{Host: "old.example.net", At: hour(0), Mode: "block"}}
+	f.decisions = []local.Decision{{Host: "old.corp", At: hour(0), Mode: "block"}}
 	copyAt := func(now, oldest time.Time, ids ...string) env.RunningCopy {
 		return env.RunningCopy{Database: env.Same, Containers: ids, Oldest: oldest, Now: now}
 	}
@@ -1392,13 +1468,13 @@ func TestAfTest_BelievesNoRecordThatTheAuthorCommitted(t *testing.T) {
 	f := newFakeCopy("app/main.go")
 	f.up = true
 	f.copied = env.RunningCopy{Database: env.Same, Containers: []string{"web-1"}, Oldest: time.Now().Add(-2 * time.Hour), Now: time.Now()}
-	f.decisions = []local.Decision{{Host: "old.example.net", At: time.Now().Add(-time.Hour), Mode: "block"}}
+	f.decisions = []local.Decision{{Host: "old.corp", At: time.Now().Add(-time.Hour), Mode: "block"}}
 	out, err := testCopy(context.Background(), e, f, f.m, e.WorkDir, CheckOptions{})
 	require.NoError(t, err)
 	require.Error(t, finishTest(e, f.m, out))
 	require.Empty(t, out.LeftOut)
 	body, _ := json.Marshal(out.Run.Egress)
-	require.Contains(t, string(body), "old.example.net")
+	require.Contains(t, string(body), "old.corp")
 }
 
 // A moment later than the run itself is wrong, whoever wrote it.
@@ -1409,7 +1485,7 @@ func TestAfTest_AMomentAfterThisRunLeavesNothingOut(t *testing.T) {
 	f := newFakeCopy("app/main.go")
 	f.up = true
 	f.copied = env.RunningCopy{Database: env.Same, Containers: []string{"web-1"}, Oldest: later.Add(time.Hour), Now: time.Now()}
-	f.decisions = []local.Decision{{Host: "old.example.net", At: time.Now().Add(-time.Hour), Mode: "block"}}
+	f.decisions = []local.Decision{{Host: "old.corp", At: time.Now().Add(-time.Hour), Mode: "block"}}
 	out, err := testCopy(context.Background(), e, f, f.m, e.WorkDir, CheckOptions{})
 	require.NoError(t, err)
 	require.Empty(t, out.LeftOut)

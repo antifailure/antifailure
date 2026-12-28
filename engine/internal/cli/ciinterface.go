@@ -123,6 +123,10 @@ func (i *earlyInterface) result(ctx context.Context, o interfaceInspector, runne
 // addLeftover puts another environment's leftovers in the run's own cleanup.
 // What a provider answered is in them, so they are redacted like the rest.
 func addLeftover(e *Env, run *report.Run, leftover []env.Leftover) {
+	addLeftoverOf(e, run, "interface environment", leftover)
+}
+
+func addLeftoverOf(e *Env, run *report.Run, kind string, leftover []env.Leftover) {
 	if len(leftover) == 0 {
 		return
 	}
@@ -131,7 +135,7 @@ func addLeftover(e *Env, run *report.Run, leftover []env.Leftover) {
 	}
 	for _, left := range leftover {
 		run.Cleanup.Pending = append(run.Cleanup.Pending, e.Redactor.String(left.Line))
-		run.Cleanup.Kinds = append(run.Cleanup.Kinds, "interface environment")
+		run.Cleanup.Kinds = append(run.Cleanup.Kinds, kind)
 		if left.Unproven {
 			run.Cleanup.Unproven++
 		}

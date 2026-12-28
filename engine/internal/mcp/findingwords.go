@@ -102,9 +102,8 @@ var migrationWords = map[string]ruleWords{
 	gate.RuleMigrationLint: {"A migration does something that is risky on a large table.", readInsights},
 	gate.RulePlanRegression: {"Postgres now picks a slower way to run a query.",
 		"Check the index the planner stopped using, and the statistics on that table."},
-	gate.RuleQueryRegression: {"Queries are slower, or run more often, than in the report " +
-		"saved from the base branch.",
-		"Run 'af insights' in a terminal to compare them with the base branch."},
+	gate.RuleQueryRegression: {"Queries are slower, or run more often, than on the base branch.",
+		"Look for a loop that asks the database once for each row, and compare with the base branch."},
 	gate.RuleRollingBreak: {"The previous release stops working on the migrated database.",
 		"Split the change: add the new form first, move the code over, and remove the old " +
 			"form when no release uses it. detail.previous_release names the tasks that " +
