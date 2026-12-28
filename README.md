@@ -128,6 +128,30 @@ jobs:
     secrets: inherit
 ```
 
+If a migration stops the app from starting, `af ci` and `af test` check whether
+the previous version starts on the same masked data. When it does and masking
+cannot explain the database error, the default `migration_failed` policy
+blocks the merge with exit code `8`. Otherwise the report explains what kept
+the check from reaching a conclusion. Fetch the base branch and its history
+so the check can compare both versions.
+
+A syntax error or missing table needs no masking check. For a value that is
+too long or a number that overflows, the check uses the migration file and
+line to find the affected columns. When it can identify only the tables, it
+checks the replacements across those tables. For a failed conversion it
+leaves the value out of the report.
+
+If Postgres rolled back a new key, index or `CHECK`, the check reads the definition
+in the failing statement. Without a line number it needs one pending
+definition with the same name. An ambiguous key or an index that uses an
+expression leaves the result open.
+
+For a `CHECK`, Antifailure looks at the columns the expression uses. For
+example, a replacement that keeps the length of a phone number can prove
+that it exceeds a limit. It cannot prove that the number starts with a
+particular digit. A subquery or a function that may read other data leaves
+the result open.
+
 ## Use it from your coding agent
 
 Run one of these in your project:

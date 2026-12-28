@@ -85,6 +85,13 @@ func couldNotCheck(out *checked) error {
 // short is never a pass, whatever it had found by then.
 func ciEnd(e *Env, out *checked) error {
 	if out.UpErr != nil {
+		if e.Out.Format == FormatJSON {
+			// The report already includes the reason. Emit one document.
+			if err := fileExit(out.files); err != nil {
+				return err
+			}
+			return silent(out.UpErr)
+		}
 		return stoppedExit(e, out.UpErr, out.files)
 	}
 	if err := ciExit(out.Run); err != nil {
@@ -121,7 +128,7 @@ func testChange(ctx context.Context, e *Env, opts CheckOptions) (*checked, *sche
 		// checked out branch's.
 		workingTree: opts.Branch == "",
 	}, m, root, opts)
-	if out != nil && out.UpErr != nil && out.Started {
+	if out != nil && (out.UpErr != nil && out.Started || out.failedMigration) {
 		// Asked for in full, because an interrupt is one way to get here.
 		reportStanding(context.WithoutCancel(ctx), e, o)
 	}
@@ -320,7 +327,7 @@ func finishTest(e *Env, m *schema.Manifest, out *checked) error {
 	rep.Checks = env.CheckResultsOf(out.Checks)
 	now := e.Clock.Now()
 	// A run with no workflow to drive has not failed to verify one.
-	noWorkflows := !out.Plan.App || m.ChecksOnly()
+	noWorkflows := !out.Plan.App || m.ChecksOnly() || out.failedMigration
 	warning, failure := checksVerdict(m, out.Checks, now)
 	unevalWarning, unevalFailure := unevaluatedVerdict(m, rep.Invariants, out.Checks, now)
 	if warning == "" {
@@ -340,15 +347,26 @@ func finishTest(e *Env, m *schema.Manifest, out *checked) error {
 	rep, out = redactedTest(e, rep, out)
 	if e.Out.Format == FormatJSON {
 		if stopped != nil {
+			older := slices.ContainsFunc(out.Run.Findings, func(f report.Finding) bool { return f.Older })
+			if len(out.files) == 0 && !older && (out.Run.Stopped == "" || !answered(out)) {
+				return stopped
+			}
+			// Keep the error fields and the answer in one document.
+			doc := documentOf(rep, out, out.clean)
+			if len(out.files) == 0 && !older {
+				if err := e.Out.JSON(struct {
+					*ErrorJSON
+					Answer     string   `json:"answer"`
+					NotChecked []string `json:"not_checked"`
+				}{errorIn(e, stopped), doc.Answer, doc.NotChecked}); err != nil {
+					return err
+				}
+				return silent(stopped)
+			}
 			exit := fileExit(out.files)
 			if exit == nil {
-				if len(out.files) == 0 && !slices.ContainsFunc(out.Run.Findings, func(f report.Finding) bool { return f.Older }) {
-					return stopped
-				}
 				exit = silent(stopped)
 			}
-			// Keep the findings even when the tasks stopped before the inspection did.
-			doc := documentOf(rep, out, out.clean)
 			doc.NotChecked = append(doc.NotChecked, stopped.Error())
 			if err := e.Out.JSON(doc); err != nil {
 				return err
@@ -571,8 +589,9 @@ func printFindings(e *Env, findings []report.Finding) {
 // still running.
 func printAnswer(e *Env, out *checked, stopped bool) {
 	if out.UpErr != nil {
-		// The error that follows is the answer, and what is left standing has been
-		// said.
+		if answered(out) && out.Run.Stopped != "" {
+			e.Out.Printf("  %s\n", e.Out.S(StyleBold, out.Run.Answer().Says))
+		}
 		return
 	}
 	switch {

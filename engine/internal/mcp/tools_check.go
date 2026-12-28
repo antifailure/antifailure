@@ -175,7 +175,7 @@ func runCheckChange(
 
 // foundNothing reports a run that has nothing to say beside its error.
 func foundNothing(run report.Run) bool {
-	return len(run.Workflows)+len(run.Checks)+len(run.Invariants)+len(run.Findings) == 0
+	return run.Stopped == "" && len(run.Workflows)+len(run.Checks)+len(run.Invariants)+len(run.Findings) == 0
 }
 
 // describeChange turns the report into the short answer, and into the engine

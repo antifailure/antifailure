@@ -39,8 +39,9 @@ FROM pg_database WHERE datname = current_database()`).Scan(&s.db, &s.user, &s.re
 // token is one word of a statement. name is what Postgres takes it for when it
 // is the name of something.
 type token struct {
-	name   string
-	quoted bool
+	name           string
+	quoted         bool
+	literal, empty bool
 }
 
 type tokenList []token
@@ -61,12 +62,13 @@ func tokens(sql string) tokenList {
 			out = append(out, token{name: strings.ReplaceAll(name, `""`, `"`), quoted: true})
 			i = end
 		case c == '\'':
+			start := i
 			if isEscapeString(sql, i) {
 				i = scanEscaped(sql, i)
 			} else {
 				i = scanQuoted(sql, i, c)
 			}
-			out = append(out, token{quoted: true})
+			out = append(out, token{quoted: true, literal: true, empty: i == start+2})
 		case isIdentByte(c) || c >= 0x80:
 			start := i
 			for i < len(sql) && (isIdentByte(sql[i]) || sql[i] == '$' || sql[i] >= 0x80) {

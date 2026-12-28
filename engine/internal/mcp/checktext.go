@@ -49,7 +49,7 @@ var unknownRule = ruleText{"A check found a problem that this tool has no descri
 // ruleTexts are the rules outside the families below.
 var ruleTexts = map[string]ruleText{
 	gate.RuleMigrationFailed: {"The migrations failed on a test copy of the database.",
-		"Run 'af insights' in a terminal to read the database's message, then fix the migration."},
+		"Run 'af ci' in a terminal to read the database's message, then fix the migration."},
 	gate.RuleMigrationNotChecked: {"A migration was not checked.", "Run 'af insights' in a terminal to see why."},
 	gate.RuleRecordNotChecked: {"Nobody could check whether the migrations lost records.",
 		"Run the check again. If it comes back, run 'af insights' in a terminal to see which tables and why."},
@@ -197,8 +197,9 @@ func textFor(rule string) (ruleText, bool) {
 // The names and places that may stand beside a sentence.
 var (
 	// branchPattern and commitPattern are a git branch and a commit.
-	branchPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]{0,99}$`)
-	commitPattern = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+	branchPattern     = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]{0,99}$`)
+	commitPattern     = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+	migrationLocation = regexp.MustCompile(`^[A-Za-z0-9_./-]{1,200}(?::[0-9]+| statement [0-9]+)?$`)
 	// routePattern is a route, with or without a method, or a file with a line.
 	// It has no other space, no query and no @, so it is not a sentence and not
 	// an address.
@@ -244,6 +245,9 @@ func checkFindingText(f report.Finding) ruleText {
 // placeOf is where a finding is. A route or a file is accepted only from the
 // families whose place is one. For every other rule it has to be a list of names.
 func placeOf(rule, where string) string {
+	if rule == gate.RuleMigrationFailed {
+		return matching(migrationLocation, where)
+	}
 	if rule == gate.RuleMigrationNotChecked {
 		return matching(migrationFile, where)
 	}

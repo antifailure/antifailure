@@ -315,3 +315,28 @@ func TestWorkflowEvidence_NamesTheCommandThatShowsTheRowsOfAHealedBreak(t *testi
 	found := workflowEvidence(rep)
 	require.Contains(t, found[len(found)-1].Note, "1 data rule was checked. Run af test to see the rows")
 }
+
+func TestCheckChange_MigrationStoppedStartup(t *testing.T) {
+	run := report.Run{Declared: 1, Findings: []report.Finding{{
+		Rule: "migration_failed", Level: report.LevelFail, Where: "migrations/0002.sql:7",
+		Detail: "DETAIL: Failing row contains test-private-row",
+	}}}
+	got := checking(t, run, nil)
+	require.Equal(t, "no", got["detail"].(map[string]any)["may_merge"])
+	require.Equal(t, string(VerdictFail), got["verdict"])
+	raw, err := json.Marshal(got["findings"])
+	require.NoError(t, err)
+	require.Contains(t, string(raw), "migration_failed")
+	require.Contains(t, string(raw), "migrations/0002.sql:7")
+	require.NotContains(t, string(raw), "test-private-row")
+}
+
+func TestCheckChange_NoMigrationProof(t *testing.T) {
+	got := checking(t, report.Run{Stopped: "test-private-row"}, aferrors.Coded(aferrors.AFRUN005, "service", "web migration", "code", "1"))
+	require.Equal(t, string(StatusFinished), got["status"])
+	require.Equal(t, "could_not_tell", got["detail"].(map[string]any)["may_merge"])
+	require.Equal(t, string(VerdictInconclusive), got["verdict"])
+	raw, err := json.Marshal(got)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "test-private-row")
+}
