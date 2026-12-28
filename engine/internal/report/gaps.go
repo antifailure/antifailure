@@ -111,6 +111,8 @@ var expectedNotes = []struct {
 	why    string
 }{
 	{regexp.MustCompile(`^Cloud setup files that could not be read: `), "no check reads these formats, and the note names the files"},
+	{regexp.MustCompile(`^\d+ kinds? of address (was|were) opened as another user`), "the access between users was tested, and this says how far"},
+	{regexp.MustCompile(`^access between users was not tested without setup: `), "the objects the project named were opened, and this is about the check that needs no setup"},
 	{regexp.MustCompile(`^no baseline, so query counts are not compared`), "the note says why there was nothing to compare with"},
 	{regexp.MustCompile(`^both versions ran with the settings of this change, so the query counts do not show `), "the counts were compared, and this says what they cannot show"},
 	{regexp.MustCompile(`^\d+ statements? this run shows could not be compared: `), "the saved baseline is too old or too short to hold them"},

@@ -116,7 +116,7 @@ func (o *Orchestrator) interfaceOrchestrator(golden string) (*Orchestrator, erro
 	if err != nil {
 		return nil, err
 	}
-	side.change = o.change
+	side.change, side.seen = o.change, o.seen
 	return side, nil
 }
 

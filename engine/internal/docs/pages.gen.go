@@ -4155,9 +4155,83 @@ the check does not run, even when a requirements file pulls that file in.
 
 ## Checking that one user cannot read another user's data
 
-` + "`" + `af ci` + "`" + ` opens an object that belongs to one persona as every other persona, and
-as a visitor who is not signed in. It fails the check when the object's own text
-comes back to somebody who should not have it.
+` + "`" + `af ci` + "`" + ` tries this without any setup when your pull request has a base branch and an
+account signs in. It opens the pages of a first user and collects the addresses
+with an id that those pages link to or call. It adds the ones that your workflows and the
+page checks were shown while that user was signed in, such as a download, or a call that
+only a button makes. Then it asks for each address as a second user, and as a visitor who
+is not signed in. It does this on the base branch and on your change, and compares the two:
+
+| Base branch | Your change | Result |
+| --- | --- | --- |
+| Refused every address of the kind | The first user's content is shown | The check fails |
+| Refused | One text of the first user is shown | A warning, because it can be a sentence of the page itself |
+| Refused | Shown to a second user who has another role | A warning, because that role may be allowed to |
+| Refused this one, and gave out another of the kind | Shown | A warning, because the record can be in another state on the two copies |
+| Gave no clear answer, such as an error or a page without content | Shown | A warning, because it is not sure that this is new |
+| Shown to the second user | Also shown | One line in the report, because it can be meant |
+| Shown to everybody | Also shown | Nothing, because the page is public |
+| Was not asked for this address | Shown to the second user | A warning, because it is not sure that this is new |
+| Refused visitors every other address of the kind, and was not asked for this one | Shown to everybody | A warning |
+| The address was not there, or the page had no content | Shown to everybody | One line in the report, because it can be a public page |
+
+It is only a warning, too, when a workflow of one of the two users ended differently on the
+two versions. Then the two copies can hold different records of that user.
+
+It asks for up to three addresses of each kind, and compares an address only when both
+versions were asked for it. When a kind has more addresses, one that only your change was
+asked for is one line in the report. The check stops after a minute, and the report says how many
+kinds were left.
+
+What every record says is not a user's content. The check opens another record of the
+first user, takes the ids out of both answers, and leaves out all that is in both. A single short word never counts. A number
+counts when it has three digits or more and the other record has another one. When nothing
+is left, or only a part comes back, the answer is unclear.
+
+Some pages are the same for every record and get the content with calls. Such a page is
+unclear, and those calls are asked for themselves. When there are more unclear kinds than clear ones, the report still
+says that access between users was not tested, and names the reasons.
+
+If you meant to open it, set the rule named in the report to ` + "`" + `warn` + "`" + ` under
+` + "`" + `policy.security` + "`" + `.
+
+Only reading is tested. The check sends ` + "`" + `GET` + "`" + ` requests to your own app inside its
+temporary copy, and presses no buttons itself. It does not try calls that send something, such
+as ` + "`" + `POST` + "`" + ` or GraphQL. It skips addresses that do something when they
+are opened, such as ` + "`" + `/logout` + "`" + ` or ` + "`" + `/deleteItem/12` + "`" + `, and the ones in ` + "`" + `load.unsafe_routes` + "`" + `. It also skips
+addresses without an id.
+
+The first user is the one in your test data who owns the most, if that user can sign in.
+Otherwise it is your first persona. The second user is another persona with the same
+role. When there is none, one is added to the copy's own database. An account is never
+added at a sign-in provider such as Clerk or Auth0, so there you need two personas.
+
+The report says that this was not tested, and why, when there was nothing to ask for. It
+says that it was not compared when the base copy did not finish or had other settings,
+or when every service runs a published image. A published image is the same code in both
+copies. When the two copies had to use different second users, only what a visitor can
+open is compared.
+
+A refusal counts only when the second user was let in. The check looks for one page or call that
+the second user can read and a visitor cannot, and asks for it again at the end. If there
+is none, the report says that the second user was not let in. A kind of address is unclear
+when that user gets the same refusal where there is no record and the first user does not. An
+account without a workspace is refused like that.
+
+A page can have sentences of its own, such as ` + "`" + `No comments yet` + "`" + `. So the check compares two
+records of the same kind. When the first user has only one, a finding is a warning, unless
+the page shows the e-mail address that this user signs in with.
+
+This check makes no video, screenshot or trace. The report shows an address without
+its ids. A part that only the first user was shown can be a name, so it is cut short, as
+in ` + "`" + `/clients/a.../invoices/:id` + "`" + `.
+
+### Naming an object yourself
+
+You can also name an object. ` + "`" + `af ci` + "`" + ` then opens it as every other persona, and as a
+visitor who is not signed in. It fails the check when the object's own text comes back to
+somebody who should not have it. It does not ask the base branch, so it also fails when
+the leak is older than your change.
 
 It needs at least one object to open, and two personas that sign in. One persona is
 enough when the object belongs to somebody else, such as ` + "`" + `owner: {user: "42"}` + "`" + `:
@@ -4184,9 +4258,8 @@ security:
 
 The canary is compared on your machine, and the report never repeats it.
 
-When a persona signs in and the manifest has no such object, or when only one
-account signs in and every object is its own, the report says under **Normal limits** that access between
-users was not tested, and gives the lines to add. It does not change the result.
+When access between users was not tested, the report says so under **Normal limits**
+and gives the lines to add. It does not change the result.
 A project whose personas all have ` + "`" + `login: none` + "`" + ` does not get that line.
 
 ## What the injection checks try

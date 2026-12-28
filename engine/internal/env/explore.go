@@ -458,7 +458,7 @@ func (o *Orchestrator) runRunner(
 	o.learnSecrets(ctx, job.Personas)
 
 	cmd := exec.CommandContext(ctx, "node", "--experimental-strip-types", runner)
-	defer pagePipe(ctx, cmd, job)()
+	defer pagePipe(ctx, cmd, job, o.seen)()
 	body, err := o.runnerDocument(job)
 	if err != nil {
 		return nil, err

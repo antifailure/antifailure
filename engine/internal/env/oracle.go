@@ -259,7 +259,12 @@ func (o *Orchestrator) baselineOrchestrator(tree, golden, suffix string) (*Orche
 		// streams of "web is starting" and a reader cannot tell which is which.
 		o.progress("baseline: " + line)
 	}
-	return New(opts)
+	base, err := New(opts)
+	if err != nil {
+		return nil, err
+	}
+	base.seen = o.seen
+	return base, nil
 }
 
 // withBranchImage is this same environment, with its database branches opened by

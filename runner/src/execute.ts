@@ -24,12 +24,13 @@ import { UsageMeter, type Usage } from './usage.ts';
 import { agentsFor, traits, type Assignment, type ResolvedDiversity } from './personality.ts';
 import { nullSink, type LiveSink } from './live.ts';
 import { concurrencyFor, schedule, type Task } from './pool.ts';
+import { tell } from './others.ts';
 
 /** The part of a browser session one attempt uses. Everything a run needs from
  *  Session and nothing more, so a test can hand in a fake browser that has these
  *  four members and nothing else. */
 export type SessionLike = Pick<Session, 'page' | 'snapshot' | 'close' | 'reached' | 'markSignedIn'>
-  & Partial<Pick<Session, 'filmed' | 'refused' | 'savePages'>>;
+  & Partial<Pick<Session, 'filmed' | 'refused' | 'savePages' | 'opened'>>;
 
 /** Everything one run needs. */
 export interface Job {
@@ -400,6 +401,9 @@ async function runOne(
         // Collected before the close, while the session still holds what it reached.
         if (marks.signedIn && !interrupted) publishPages = await session.savePages?.(workflow.name, marks.forms).catch(() => undefined);
         observed.reached(marks.signedIn ? session.reached() : []);
+        // With two people in one workflow nobody can say whose an address is.
+        const people = sessionsFor(workflow, job.personas).personas;
+        if (marks.signedIn && people.length === 1) tell(people[0]!.name, session.opened?.() ?? new Map());
         evidence = await session.close(artifactName(workflow, assignment, attempt), { interrupted })
           .catch(() => {
             // What is left is an earlier attempt's video, and these steps are not on it.

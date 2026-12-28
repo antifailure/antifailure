@@ -12,6 +12,9 @@ type AccessNotTested struct {
 	// Block is the lines to add at the top level. Empty when the manifest
 	// already names an object.
 	Block string `json:"block,omitempty"`
+	// Reason is why a run that tried this could not tell, in sentences. Empty when no
+	// run tried.
+	Reason string `json:"reason,omitempty"`
 }
 
 // line is the sentence and the lines to add, as one item of a list. The lines
@@ -19,7 +22,12 @@ type AccessNotTested struct {
 // drafted manifest is in no file, so there is nothing to add the lines to yet.
 func (a AccessNotTested) line(drafted bool) string {
 	var b strings.Builder
-	b.WriteString("This run did not open one user's data as another user.")
+	if a.Reason != "" {
+		b.WriteString(prose(a.Reason))
+		a.Block = ""
+	} else {
+		b.WriteString("This run did not open one user's data as another user.")
+	}
 	if drafted {
 		b.WriteString(" The check is set up in antifailure.yaml, and this project has none yet. `af init` writes one.")
 		return b.String()
