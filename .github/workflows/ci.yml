@@ -120,7 +120,7 @@ jobs:
         && github.actor != 'dependabot[bot]'
         && github.event.pull_request.user.login != 'dependabot[bot]' }}
     steps:
-      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         id: login
         if: env.OURS == 'true'
         continue-on-error: true
@@ -921,7 +921,7 @@ jobs:
         # four deprecated Docker SDK calls, wiring up five symbols that were
         # defined and never used, and fixing three places where an error was
         # formatted instead of wrapped.
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.13.1
           working-directory: engine
@@ -939,7 +939,7 @@ jobs:
         # directory. Two invocations rather than one run over both modules
         # because they are separate Go modules joined by a workspace, and
         # golangci-lint runs against one module's package graph at a time.
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.13.1
           working-directory: tools
