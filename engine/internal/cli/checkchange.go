@@ -20,6 +20,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/redact"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
+	"github.com/antifailure/antifailure/engine/internal/samepage"
 	"github.com/antifailure/antifailure/engine/internal/security"
 	"github.com/antifailure/antifailure/engine/internal/security/authz"
 	"github.com/antifailure/antifailure/engine/internal/security/injection"
@@ -157,6 +158,7 @@ type copyTarget interface {
 	OlderThanCode(context.Context) ([]string, error)
 	AskBeforeWorkflows(context.Context) *env.InvariantsBefore
 	Test(context.Context, env.TestOptions) (*env.TestReport, error)
+	ReadPages(context.Context, env.PageReading) (*samepage.Side, error)
 	CountQueries(context.Context, func()) (insights.Work, error)
 	IdleQueries(context.Context) (insights.Work, error)
 	CountsRecords() bool
@@ -523,6 +525,8 @@ func runPhases(
 	// before the security phase reads it.
 	var visits env.PageVisits
 	defer visits.Release()
+	var pages pageCheck
+	defer func() { pages.both.Release() }()
 	var early *earlyBaseline
 	defer func() { early.stop() }()
 	// The inspection of the interface, once started, on the same terms.
@@ -550,6 +554,7 @@ func runPhases(
 		addLeftover(e, run, inspected.leftover)
 		addLeftoverOf(e, run, "records environment", records.leftover)
 		addLeftover(e, run, visits.Release())
+		addLeftoverOf(e, run, "base environment", append(pages.leftover, pages.both.Release()...))
 		switch {
 		case opts.throwaway:
 			attachCoverage(e, m, run, started, gate)
@@ -811,6 +816,7 @@ func runPhases(
 		queries = newQueryCheck(ctx, o, changed, m, gate, opts.baseline)
 		records = newRecordCheck(ctx, o, changed, queries.wantsBase, m, gate)
 	}
+	pages, baseCtx = newPageCheck(baseCtx, queries.wantsBase)
 	if plan.App && whole && !opts.oneAtATime && canOverlapBaseline(free, concurrentLoad) {
 		record := func(fn func() error) error { return rec.Run("base-twin", fn) }
 		if queries.wantsBase {
@@ -841,6 +847,11 @@ func runPhases(
 	}
 
 	records.counted()
+
+	// Before anything writes, while both copies still hold the same data.
+	if pages.both != nil {
+		_ = rec.Run("pages", func() error { pages.read(ctx, o, opts.runner); return pages.both.Err })
+	}
 
 	// Exploration can submit forms. Run it before Test so the final invariants
 	// observe those writes instead of blessing earlier data.
@@ -952,7 +963,8 @@ func runPhases(
 	pending.join(e, run)
 
 	// Everything from here on is timed against a threshold, so the other
-	// environments are finished and gone before any of it is measured.
+	// environments are finished and gone before any of it is measured. A base whose pages
+	// differ stays for one more look, and nobody uses it meanwhile.
 	if earlyUI != nil {
 		_ = rec.Run("interface-wait", func() error { earlyUI.wait(); return nil })
 	}
@@ -1026,7 +1038,7 @@ func runPhases(
 		// Here and not with the rest of the database checks, because on a small
 		// machine the base twin only came up in the phase above. What this side asked
 		// was counted while the workflows ran, so it does not matter how long ago.
-		if held.twin != nil {
+		if held.twin != nil && !env.PagesOnOneSide(baseCtx) {
 			outside = &egress.Beside{Base: held.twin.Decisions,
 				Settings: cmp.Or(held.twin.Settings, held.twin.SameCode, sameImage(held.twin.Published))}
 		}
@@ -1036,6 +1048,12 @@ func runPhases(
 				migration = append(migration, records.findings(ctx, o, run, gate, held, ttl, migration, clean)...)
 				return nil
 			})
+		}
+
+		// Both copies were read, and nothing was broken on purpose yet.
+		if pages.both != nil {
+			_ = rec.Run("pages-again", func() error { pages.compare(ctx, e, o, opts.runner, held); return nil })
+			pages.leftover = pages.both.Release()
 		}
 
 		// The interface, unless it was inspected in an environment of its own. Here it
@@ -1050,6 +1068,7 @@ func runPhases(
 			}
 			return inspected.err
 		})
+		uiResults = append(uiResults, pages.findings(ctx, e, run, m, gate, uiResults)...)
 	}
 
 	// Run faults only after the checks that need an undisturbed copy.

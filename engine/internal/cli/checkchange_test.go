@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -32,6 +33,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runnerpath"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
+	"github.com/antifailure/antifailure/engine/internal/samepage"
 	"github.com/antifailure/antifailure/engine/internal/security/sideeffect"
 	"github.com/antifailure/antifailure/engine/internal/servicehealth"
 	"github.com/antifailure/antifailure/engine/internal/uiinspect"
@@ -151,6 +153,23 @@ type fakeCopy struct {
 	baseDecisions []local.Decision
 	// baseSettings is why the settings the base ran with were not its own.
 	baseSettings string
+	// pages is what the pages say here.
+	pages *samepage.Side
+	// basePages is what they say on the base, and pagesAfter the step before this copy
+	// was read. inspected is what the inspection of the interface found.
+	basePages *samepage.Side
+	// pagesLater is what they say here when they are opened once more.
+	pagesLater *samepage.Side
+	// basePagesLater is the same for the base, and baseReads how often it was read.
+	basePagesLater *samepage.Side
+	baseReads      int
+	baseRemoved    []string
+	baseLeft       []env.Leftover
+	reopened       []samepage.Visit
+	pagesErr       error
+	commit         string
+	pagesAfter     string
+	inspected      []report.Finding
 	// basePublished ran one image on both sides, and baseSameCode is why all did.
 	basePublished []string
 	baseSameCode  string
@@ -203,8 +222,10 @@ func (f *fakeCopy) MarkNoCache()                    {}
 func (f *fakeCopy) MarkFreshDatabase()              { f.fresh = true }
 
 // CommitOf names the commit after the branch, so that a test can tell the two
-// apart.
-func (f *fakeCopy) CommitOf(_ context.Context, name string) string { return "the commit of " + name }
+// apart. commit is one that the project really has, for what asks git about it.
+func (f *fakeCopy) CommitOf(_ context.Context, name string) string {
+	return cmp.Or(f.commit, "the commit of "+name)
+}
 
 func (f *fakeCopy) took(head string) {
 	f.mu.Lock()
@@ -430,7 +451,17 @@ func (f *fakeCopy) FileContent(context.Context, string, string) (string, bool, e
 	return "", false, nil
 }
 
-func (f *fakeCopy) BaselineTwin(_ context.Context, opts env.BaselineTwinOptions) (*env.BaselineTwin, error) {
+// baseReader is the base of a fakeCopy, as the engine drives it.
+type baseReader struct{ f *fakeCopy }
+
+func (b baseReader) ReadPages(context.Context, env.PageReading) (*samepage.Side, error) {
+	if b.f.baseReads++; b.f.baseReads > 1 && b.f.basePagesLater != nil {
+		return b.f.basePagesLater, nil
+	}
+	return b.f.basePages, nil
+}
+
+func (f *fakeCopy) BaselineTwin(ctx context.Context, opts env.BaselineTwinOptions) (*env.BaselineTwin, error) {
 	f.mu.Lock()
 	f.seenGolden = opts.Golden
 	f.baseAsked, f.baseSchema = append(f.baseAsked, "after "+f.calls[len(f.calls)-1]), opts.Schema
@@ -438,11 +469,19 @@ func (f *fakeCopy) BaselineTwin(_ context.Context, opts env.BaselineTwinOptions)
 	if f.baseErr != nil {
 		return f.baseTried, f.baseErr
 	}
+	f.baseReads, f.baseRemoved = 0, nil
+	if err := env.ReadPagesOfBase(ctx, baseReader{f}, ""); err != nil {
+		return nil, err
+	}
+	held := env.HoldForPages(ctx, baseReader{f}, func() []env.Leftover {
+		f.baseRemoved = append(f.baseRemoved, "after "+strconv.Itoa(f.baseReads)+" readings, before "+strconv.FormatBool(slices.Contains(f.calls, "interface")))
+		return f.baseLeft
+	})
 	results := f.results
 	if f.baseResults != nil {
 		results = f.baseResults
 	}
-	return &env.BaselineTwin{TornDown: true, Workflows: results, Services: f.baseServices,
+	return &env.BaselineTwin{TornDown: !held, HeldForPages: held, Workflows: results, Services: f.baseServices,
 		Settings: f.baseSettings, Published: f.basePublished, SameCode: f.baseSameCode, Queries: f.baseQueries, QueriesErr: f.baseQueriesErr,
 		Rev: "base", Records: f.baseCounted, RecordSettings: cmp.Or(f.baseSettings, f.baseSameCode),
 		Decisions: append([]local.Decision{}, f.baseDecisions...), Messages: []local.Message{}}, nil
@@ -457,7 +496,7 @@ func (f *fakeCopy) InspectInterface(context.Context, env.TestOptions) (*uiinspec
 	if f.last != nil {
 		f.last()
 	}
-	return nil, nil, nil
+	return nil, f.inspected, nil
 }
 
 func (f *fakeCopy) Explore(context.Context, env.ExploreOptions) (*explore.Report, error) {
@@ -467,6 +506,22 @@ func (f *fakeCopy) Explore(context.Context, env.ExploreOptions) (*explore.Report
 func (f *fakeCopy) AccessProbe(context.Context, env.AccessProbeOptions) (*explore.Report, error) {
 	f.reads = append(f.reads, "access")
 	return nil, f.fails("access")
+}
+
+func (f *fakeCopy) ReadPages(_ context.Context, opts env.PageReading) (*samepage.Side, error) {
+	if len(opts.Visits) > 0 {
+		f.reopened = opts.Visits
+		if f.pagesLater != nil {
+			return f.pagesLater, nil
+		}
+		return f.pages, nil
+	}
+	f.reads = append(f.reads, "pages")
+	f.pagesAfter = f.lastStep()
+	if f.pagesErr != nil {
+		return nil, f.pagesErr
+	}
+	return f.pages, f.fails("pages")
 }
 
 func (f *fakeCopy) verifyMasking(context.Context, *Env, report.Policy, *report.Run) *report.Verification {

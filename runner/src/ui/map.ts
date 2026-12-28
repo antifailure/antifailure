@@ -83,6 +83,9 @@ export function template(url: string): string {
   let path = url;
   try { path = new URL(url).pathname; } catch { /* Already a path. */ }
   const parts = path.split('/').filter(Boolean).map((p) => {
+    // Somebody's address or name. Other escapes stay, or every page of a site that is
+    // not in Latin letters would be one page.
+    if (/[@,]|%(?:40|2c|20)/i.test(p)) return ':id';
     if (/^\d+$/.test(p) || /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(p) || /^[0-9a-f]{12,}$/i.test(p)) return ':id';
     // A generated key mixes letters and digits; a word with a year in it does not.
     // Two words with an underscore between them are a page, as /account_settings is.

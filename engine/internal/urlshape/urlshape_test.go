@@ -135,3 +135,12 @@ func TestScrubTextPeelsBacktickAndBrace(t *testing.T) {
 	require.Equal(t, "Open /v/:token", ScrubText("Open /v/{482913}"))
 	require.Equal(t, "fetch({/verify/:token})", ScrubText("fetch({/verify/482913})"))
 }
+
+func TestPublic_KeepsNoEscapedSegment(t *testing.T) {
+	for in, want := range map[string]string{
+		"/orders": "/orders", "/orders/:id?page=": "/orders/:id?page=",
+		"/people/%D0%90%D0%BD%D0%BD%D0%B0/edit?tab=": "/people/:token/edit?tab=",
+	} {
+		require.Equal(t, want, Public(in))
+	}
+}

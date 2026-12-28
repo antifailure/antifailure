@@ -80,18 +80,14 @@ function mintedShape(text: string): boolean {
   return text.length >= 20 && /[A-Za-z]/.test(text) && /\d/.test(text);
 }
 
-/** namesSomebody is an at sign, written or escaped. It is in an email address and
- *  in the handles people go by, and in no word a route is made of. An address
- *  that is itself a part of another is escaped twice. It must agree with
- *  namesSomebody in engine/internal/urlshape. */
-function namesSomebody(text: string): boolean {
-  let now = text;
-  for (let i = 0; i < 3; i++) {
-    if (now.includes('@') || now.includes('%40')) return true;
-    now = decodeSegment(now);
-  }
-  return false;
-}
+/** namesSomebody is what an email address, a handle or a full name puts into an address:
+ *  an at sign, a comma or a space, as written or escaped, and escaped again when the
+ *  address is part of another. It must agree with namesSomebody in
+ *  engine/internal/urlshape. */
+const namesSomebody = (segment: string): boolean => /[@, ]|%(?:25)*(?:40|2c|20)/i.test(segment);
+
+/** PLAIN_NAME is a parameter as a program calls it. Any other can hold a value. */
+const PLAIN_NAME = /^[A-Za-z0-9_-]+$/;
 
 /** trimNonAlnum strips leading and trailing characters that are not ASCII
  *  letters or digits, the wrapping punctuation looksMinted ignores. */
@@ -247,7 +243,7 @@ export function reduceURL(raw: string, secrets: readonly string[]): string {
   for (const name of [...u.searchParams.keys()]) {
     if (name === '') continue;
     const rendered =
-      looksMinted(name) || containsSecret(name, secrets) || containsRedacted(name) || namesSomebody(name)
+      looksMinted(name) || containsSecret(name, secrets) || containsRedacted(name) || !PLAIN_NAME.test(name)
         ? ':token'
         : encodeURIComponent(name);
     if (seen.has(rendered)) continue;

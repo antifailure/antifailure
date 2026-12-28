@@ -149,6 +149,9 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"The pages of site were not opened: no page of it was found in the code.", "../env/ui_apps.go", "The pages of %s were not opened: %s."},
 		{"Interface: / answers with application/json rather than a page, so there is no interface to inspect.", "../../../runner/src/ui/start.ts", "rather than a page, so there is no interface to inspect."},
 		{"personalities: 4 built in used across the run", "../env/test.go", "personalities: %d built in used"},
+		{"The pages were not compared with the version before this change. This change and the base branch are the same commit.", "../cli/cisamepages.go", `"This change and the base branch are the same commit."`},
+		{"The pages were not compared with the version before this change. The version before this change would have run with other settings: x.", "../cli/cisamepages.go", `"The version before this change would have run with other settings: "`},
+		{"Pages compared with the version before this change, over the same data: 4.", "../cli/cisamepages.go", "Pages compared with the version before this change, over the same data: "},
 		{"Pages not measured, because no safe read-only page was available.", "../cli/pagecompare.go", "Pages not measured, because "},
 		{"Pages not measured, because this run includes faults, which only hit the new copy.", "../cli/checkchange.go", "this run includes faults, which only hit the new copy"},
 		{"Pages not measured, because too little time was left (89 seconds, 90 needed).", "../cli/pagecompare.go", "too little time was left (%d seconds, %d needed)"},
@@ -201,6 +204,9 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 
 	for _, note := range []string{
 		"a note nobody has sorted",
+		// A comparison that broke is not one that had nothing to compare.
+		"The pages were not compared with the version before this change. The version before this change could not be measured: x.",
+		"The pages were not compared with the version before this change. The pages could not be read with the change: x.",
 		"two migrations have the same version: V5__a.sql and V5__b.sql are both 5",
 		"the previous release was not run on the migrated database: the image would not build",
 		"the security access probe could not run, so the authenticated authorization differential was not exercised: x",

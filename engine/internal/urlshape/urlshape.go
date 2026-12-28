@@ -180,7 +180,7 @@ func Reduce(raw string) string {
 			continue
 		}
 		rendered := TokenSegment
-		if !looksMinted(name) && !containsRedacted(name) && !namesSomebody(name) {
+		if !looksMinted(name) && !containsRedacted(name) && plainName.MatchString(name) {
 			rendered = encodeComponent(name)
 		}
 		if seen[rendered] {
@@ -305,25 +305,33 @@ func mintedShape(text string) bool {
 	return utf8.RuneCountInString(text) >= 20 && letters.MatchString(text) && digits.MatchString(text)
 }
 
-// namesSomebody reports an at sign, written or escaped. It is in an email address
-// and in the handles people go by, and in no word a route is made of. An address
-// that is itself a part of another is escaped twice. It must agree with
-// namesSomebody in runner/src/observe.ts.
-func namesSomebody(text string) bool {
-	for range 3 {
-		// Escaped counts as well, because the rest of the text may be no escape at
-		// all, and then nothing in it can be decoded.
-		if strings.Contains(text, "@") || strings.Contains(text, "%40") {
-			return true
+// namesSomebody reports what an email address, a handle or a full name puts into an
+// address: an at sign, a comma or a space, as written or escaped, and escaped again when
+// the address is part of another. Other escapes stay, or every page of a site that is
+// not in Latin letters would be one page. It must agree with namesSomebody in
+// runner/src/observe.ts.
+func namesSomebody(segment string) bool { return somebody.MatchString(segment) }
+
+var somebody = regexp.MustCompile(`(?i)[@, ]|%(?:25)*(?:40|2c|20)`)
+
+// Public is a reduced address for a place that anybody can read, such as a comment on a
+// pull request. Every escaped segment leaves too, because a name in other letters is one.
+func Public(reduced string) string {
+	path, query, _ := strings.Cut(reduced, "?")
+	segments := strings.Split(path, "/")
+	for i, segment := range segments {
+		if strings.Contains(segment, "%") {
+			segments[i] = TokenSegment
 		}
-		decoded, err := url.PathUnescape(text)
-		if err != nil {
-			return false
-		}
-		text = decoded
 	}
-	return false
+	if query != "" {
+		query = "?" + query
+	}
+	return strings.Join(segments, "/") + query
 }
+
+// plainName is a parameter as a program calls it. Any other can hold a value.
+var plainName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // trimNonAlnum strips leading and trailing characters that are not ASCII letters
 // or digits, so wrapping punctuation around a segment cannot hide or fake a

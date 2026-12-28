@@ -32,7 +32,7 @@ func (r Run) Markdown() string {
 	answer := r.readiness()
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "### Antifailure: %s\n\n%s\n\n", answer, r.because(answer))
+	fmt.Fprintf(&b, "### Antifailure: %s\n\n%s\n\n", answer, r.because(answer)+r.toRead())
 
 	if r.Skipped != "" {
 		fmt.Fprintf(&b, "**This check did not run.** %s\n\n", proseWithCode(r.Skipped))
@@ -49,6 +49,7 @@ func (r Run) Markdown() string {
 		b.WriteString("**The database was not new.** " + prose(r.OldDatabase) + "\n\n")
 	}
 
+	b.WriteString(r.questionSection())
 	b.WriteString(r.askSection())
 	b.WriteString(r.problemSection())
 	b.WriteString(r.fixedSection())
@@ -198,6 +199,7 @@ func (r Run) expectedSection() string {
 // reason to stop, warnings first, and it drops nothing.
 func (r Run) restSection(docs string) string {
 	var b strings.Builder
+	b.WriteString(r.moreQuestions())
 	b.WriteString(r.comparedSection())
 	b.WriteString(r.warningSection(docs))
 	b.WriteString(r.workflowSection())
