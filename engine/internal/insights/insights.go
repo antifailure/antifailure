@@ -46,6 +46,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/antifailure/antifailure/engine/internal/coverage"
+	"github.com/antifailure/antifailure/engine/internal/redact"
 )
 
 // Report is what the database noticed.
@@ -110,6 +111,9 @@ type Query struct {
 	ID int64 `json:"id,omitempty"`
 	// Text is the normalised statement, with its parameters replaced.
 	Text string `json:"text"`
+	// redacted keeps a display string out of EXPLAIN even when the
+	// replacement fell beyond the display limit.
+	redacted bool
 	// Calls is how many times it ran.
 	Calls int64 `json:"calls"`
 	// TotalMs and MeanMs are what it cost.
@@ -255,6 +259,7 @@ SELECT COALESCE(queryid, 0), query, calls, total_exec_time, mean_exec_time, rows
 FROM pg_stat_statements
 WHERE query NOT LIKE '%pg_stat_statements%'
   AND query NOT LIKE '%af_invariant%'
+  AND strpos(query, '/* af_own_password */') = 0
   AND query NOT LIKE 'COMMIT%' AND query NOT LIKE 'BEGIN%'
   AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
 ORDER BY total_exec_time DESC
@@ -272,7 +277,9 @@ LIMIT $1`
 		if err := rows.Scan(&q.ID, &q.Text, &q.Calls, &q.TotalMs, &q.MeanMs, &q.Rows); err != nil {
 			return nil, err
 		}
-		q.Text = normalise(q.Text)
+		safe := redact.PostgresStatement(q.Text)
+		q.redacted = safe != q.Text
+		q.Text = compactStatement(safe)
 		out = append(out, q)
 	}
 	return out, rows.Err()
@@ -498,8 +505,13 @@ func (d Diff) Empty() bool {
 	return len(d.NewQueries) == 0 && len(d.Busier) == 0 && len(d.Slower) == 0 && len(d.Heavier) == 0
 }
 
-// normalise makes a statement readable in a table.
+// normalise makes a statement safe to show in a table. Redact before folding
+// lines (which loses the end of a line comment) or cutting a literal in two.
 func normalise(q string) string {
+	return compactStatement(redact.PostgresStatement(q))
+}
+
+func compactStatement(q string) string {
 	q = strings.Join(strings.Fields(q), " ")
 	const max = 160
 	if len(q) > max {

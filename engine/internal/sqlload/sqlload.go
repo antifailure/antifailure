@@ -212,6 +212,8 @@ const (
 	// RefusedNotDataChanging is DDL, a utility statement, or anything that is
 	// not a query. Refused under every setting.
 	RefusedNotDataChanging = "not_a_query"
+	// RefusedCredential is a query that would have to replay a credential.
+	RefusedCredential = "contains_credential"
 	// RefusedUnpreparable is a statement the server would not prepare, which
 	// means it does not parse against this branch's schema.
 	RefusedUnpreparable = "will_not_prepare"

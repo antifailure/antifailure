@@ -3,6 +3,7 @@
 package fakes
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgproto3"
 )
 
@@ -64,6 +66,29 @@ type PgWire struct {
 	resetCount  int32
 	rejectCount int32
 	tb          testing.TB
+	rows        func(string) [][]AnswerSpec
+}
+
+// PgRows runs pgx over an in-memory pipe. Each query gets a complete
+// result from answer, with the column types given by the first row.
+func PgRows(t testing.TB, answer func(string) [][]AnswerSpec) *pgx.Conn {
+	t.Helper()
+	w := &PgWire{rows: answer}
+	cfg, err := pgx.ParseConfig("postgres://test@127.0.0.1/test?sslmode=disable&default_query_exec_mode=simple_protocol")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.DialFunc = func(context.Context, string, string) (net.Conn, error) {
+		client, server := net.Pipe()
+		go w.handleConn(server, 1, false)
+		return client, nil
+	}
+	conn, err := pgx.ConnectConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	return conn
 }
 
 // NewPgWire creates a new fake Postgres wire server listening on 127.0.0.1:0.
@@ -296,6 +321,13 @@ func (w *PgWire) handleConn(conn net.Conn, connIdx int, shouldReset bool) {
 				continue
 			}
 
+			if w.rows != nil {
+				if err := sendQueryRows(backend, w.rows(queryStr)); err != nil {
+					return
+				}
+				continue
+			}
+
 			// Check for custom answer with type (longest matching key wins)
 			var answer string
 			var typeOID uint32 = 23 // default int4
@@ -327,7 +359,7 @@ func (w *PgWire) handleConn(conn net.Conn, connIdx int, shouldReset bool) {
 				answer = "1"
 			}
 
-			if err := sendQueryResponseWithType(backend, answer, typeOID); err != nil {
+			if err := sendQueryRows(backend, [][]AnswerSpec{{{Value: answer, Type: typeOID}}}); err != nil {
 				return
 			}
 
@@ -377,35 +409,24 @@ func sendErrorResponse(b *pgproto3.Backend, sqlstate, severity string) error {
 	return b.Flush()
 }
 
-func sendQueryResponseWithType(b *pgproto3.Backend, textValue string, typeOID uint32) error {
-	// RowDescription: one column "?column?" with given type OID
-	rd := &pgproto3.RowDescription{
-		Fields: []pgproto3.FieldDescription{
-			{
-				Name:                 []byte("?column?"),
-				TableOID:             0,
-				TableAttributeNumber: 0,
-				DataTypeOID:          typeOID,
-				DataTypeSize:         4,
-				TypeModifier:         -1,
-				Format:               0,
-			},
-		},
+func sendQueryRows(b *pgproto3.Backend, rows [][]AnswerSpec) error {
+	if len(rows) > 0 {
+		rd := &pgproto3.RowDescription{}
+		for _, col := range rows[0] {
+			rd.Fields = append(rd.Fields, pgproto3.FieldDescription{
+				Name: []byte("?column?"), DataTypeOID: col.Type, DataTypeSize: -1, TypeModifier: -1,
+			})
+		}
+		b.Send(rd)
 	}
-	b.Send(rd)
-
-	// DataRow
-	textBytes := []byte(textValue)
-	dr := &pgproto3.DataRow{
-		Values: [][]byte{textBytes},
+	for _, row := range rows {
+		dr := &pgproto3.DataRow{}
+		for _, col := range row {
+			dr.Values = append(dr.Values, []byte(col.Value))
+		}
+		b.Send(dr)
 	}
-	b.Send(dr)
-
-	// CommandComplete
-	cc := &pgproto3.CommandComplete{CommandTag: []byte("SELECT 1")}
-	b.Send(cc)
-
-	// ReadyForQuery
+	b.Send(&pgproto3.CommandComplete{CommandTag: fmt.Appendf(nil, "SELECT %d", len(rows))})
 	return sendReadyForQuery(b, 'I')
 }
 

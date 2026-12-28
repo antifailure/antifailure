@@ -11,6 +11,7 @@ import (
 
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	dockerdb "github.com/antifailure/antifailure/engine/internal/db/docker"
+	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
 	"github.com/antifailure/antifailure/engine/pkg/provider"
 )
@@ -86,16 +87,34 @@ func TestABranchPreloadsStatementStatistics(t *testing.T) {
 	rows, err := conn.Query(ctx, "SELECT query FROM pg_stat_statements")
 	require.NoError(t, err)
 	defer rows.Close()
-	seen := false
+	seen, startup := false, false
 	for rows.Next() {
 		var q string
 		require.NoError(t, rows.Scan(&q))
 		if strings.Contains(q, "FROM things") {
 			seen = true
 		}
+		if strings.HasPrefix(q, "ALTER ROLE antifailure /* af_own_password */") {
+			startup = true
+		}
 	}
 	require.NoError(t, rows.Err())
 	require.True(t, seen, "the module must record statements run before the view was created")
+	require.True(t, startup, "the module must have recorded the marked password change")
+
+	// An unmarked role command still belongs to the customer. Roll it
+	// back as soon as it has been recorded.
+	tx, err := conn.Begin(ctx)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, "CREATE ROLE test_stats_role PASSWORD 'test_stats_secret'")
+	require.NoError(t, tx.Rollback(ctx))
+	require.NoError(t, err)
+	stats, err := insights.Collect(ctx, conn, insights.BelowDepth)
+	require.NoError(t, err)
+	text := stats.Explain()
+	require.NotContains(t, text, "af_own_password")
+	require.NotContains(t, text, "test_stats_secret")
+	require.Contains(t, text, "CREATE ROLE test_stats_role PASSWORD")
 }
 
 func crashSafety(ctx context.Context, t *testing.T, conn *pgx.Conn) string {

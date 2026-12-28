@@ -359,7 +359,7 @@ func Run(ctx context.Context, opts Options) (Full, error) {
 		if i >= PlanStatementLimit {
 			break
 		}
-		if explainable(q.Text) {
+		if !q.redacted && explainable(q.Text) {
 			toExplain = append(toExplain, q.Text)
 		}
 	}
