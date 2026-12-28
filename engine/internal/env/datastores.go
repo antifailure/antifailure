@@ -502,11 +502,12 @@ func (o *Orchestrator) refreshDatastore(
 		},
 		Verify: func(ctx context.Context, candidate secrets.Value) (string, error) {
 			var scanErr error
-			report, scanErr = o.scanStore(ctx, h.decl, candidate, masked.CopiedUnchanged)
+			report, scanErr = o.scanStore(ctx, h.decl, candidate, masked)
 			if scanErr != nil {
 				return "", aferrors.Wrap(scanErr, aferrors.AFMSK002,
 					"detector", "scan", "table", "any", "column", "any")
 			}
+			o.tellKept("the datastore "+h.decl.Name+": ", report)
 			if !report.Clean() {
 				// The refusal the whole product rests on, arriving for the
 				// second store. A golden that fails here is never published,
@@ -544,6 +545,7 @@ type maskedStore struct {
 	Tables          int
 	CopiedUnchanged []string
 	ReplacedKeys    []verify.ReplacedKeys
+	Masked          *verify.Masked
 }
 
 // maskStore masks a golden candidate with the engine's own executor.
@@ -561,7 +563,7 @@ func (o *Orchestrator) maskStore(
 		res, err := clickhouse.Mask(ctx, candidate, clickhouse.MaskOptions{
 			Key: key, Rules: rules, RulesHash: hash, Progress: progress,
 		})
-		return maskedStore{Rows: res.Rows, Tables: res.Tables, CopiedUnchanged: res.CopiedUnchanged, ReplacedKeys: res.ReplacedKeys}, err
+		return maskedStore{Rows: res.Rows, Tables: res.Tables, CopiedUnchanged: res.CopiedUnchanged, ReplacedKeys: res.ReplacedKeys, Masked: res.Masked}, err
 	case "mysql":
 		// The schema masking derives every key from is the source database's
 		// name, so the same address masks the same way on every refresh. A
@@ -574,7 +576,7 @@ func (o *Orchestrator) maskStore(
 		res, err := mysql.Mask(ctx, candidate, mysql.MaskOptions{
 			Key: key, Rules: rules, RulesHash: hash, Schema: schemaName, Progress: progress,
 		})
-		return maskedStore{Rows: res.Rows, Tables: res.Tables, CopiedUnchanged: res.CopiedUnchanged, ReplacedKeys: res.ReplacedKeys}, err
+		return maskedStore{Rows: res.Rows, Tables: res.Tables, CopiedUnchanged: res.CopiedUnchanged, ReplacedKeys: res.ReplacedKeys, Masked: res.Masked}, err
 	default:
 		return maskedStore{}, fmt.Errorf(
 			"the datastore %s declares the engine %s and this build has no masking executor for it",
@@ -584,17 +586,17 @@ func (o *Orchestrator) maskStore(
 
 // scanStore reads a masked candidate back with the shared detectors.
 func (o *Orchestrator) scanStore(
-	ctx context.Context, ds schema.Datastore, candidate secrets.Value, unruled []string,
+	ctx context.Context, ds schema.Datastore, candidate secrets.Value, masked maskedStore,
 ) (verify.Report, error) {
 	progress := func(line string) { o.progress("verification: " + line) }
 	switch ds.Engine {
 	case "clickhouse":
 		return clickhouse.Scan(ctx, candidate, clickhouse.ScanOptions{
-			Unruled: unruled, Now: o.opts.Clock.Now, Progress: progress,
+			Unruled: masked.CopiedUnchanged, Masked: masked.Masked, Now: o.opts.Clock.Now, Progress: progress,
 		})
 	case "mysql":
 		return mysql.Scan(ctx, candidate, mysql.ScanOptions{
-			Unruled: unruled, Now: o.opts.Clock.Now, Progress: progress,
+			Unruled: masked.CopiedUnchanged, Masked: masked.Masked, Now: o.opts.Clock.Now, Progress: progress,
 		})
 	default:
 		return verify.Report{}, fmt.Errorf(

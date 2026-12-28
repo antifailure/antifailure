@@ -15,7 +15,9 @@
         "column": "email",
         "detector": "email",
         "example": "looks like an email address",
-        "rows": 3
+        "rows": 3,
+        "read": 4,
+        "keep": "- {rule}"
       }
     ],
     "skipped": [
@@ -47,11 +49,27 @@
         "more": true,
         "keep": "keep_keys: true"
       }
+    ],
+    "kept": [
+      {
+        "schema": "public",
+        "table": "users",
+        "column": "nick",
+        "looks": "person-name",
+        "rows": 3,
+        "read": 4,
+        "all": true,
+        "cut": true,
+        "later": {
+          "email": 2
+        },
+        "decided": true
+      }
     ]
   },
   "golden": "gv_20260913120000000000_c47a6bd6",
   "rules_hash": "c47a6bd655fef26e",
   "provenance": "gp1-0123456789abcdef0123",
   "public_key": "GX9rI+FshTLGq8g4+s1ep4m+DHaykgM0A5v6iz02jWE=",
-  "signature": "LdIw6OaIf1nPFpdcWb6KGM+BVUH5NKg9IsK/wfUo9+6NH0yb68sci2X8sMjUJJJ3/1aBEKe6lRJRtt43qfm9AA=="
+  "signature": "hENtE1YSjC1Pmi1+cxqlrqBdwGxhfZdW+scP+m6vZ+qqDWK2CqCXAcRiURnrnU8NLZS+wuT63vsXPypnmvWFAw=="
 }

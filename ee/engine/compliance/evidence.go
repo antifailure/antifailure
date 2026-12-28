@@ -420,6 +420,7 @@ type AttestationReport struct {
 	NotLooked   []string             `json:"not_looked_at,omitempty"`
 
 	ReplacedKeys []AttestationReplacedKeys `json:"replaced_keys,omitempty"`
+	Kept         []AttestationKept         `json:"kept,omitempty"`
 }
 
 // AttestationReplacedKeys is one column with JSON in which keys were replaced. It mirrors
@@ -429,6 +430,20 @@ type AttestationReplacedKeys struct {
 	Keys   int    `json:"keys"`
 	More   bool   `json:"more,omitempty"`
 	Keep   string `json:"keep"`
+}
+
+// AttestationKept is one column that holds real values, mirroring verify.KeptColumn.
+type AttestationKept struct {
+	Schema  string         `json:"schema"`
+	Table   string         `json:"table"`
+	Column  string         `json:"column"`
+	Looks   string         `json:"looks"`
+	Rows    int            `json:"rows"`
+	Read    int            `json:"read"`
+	All     bool           `json:"all"`
+	Cut     bool           `json:"cut,omitempty"`
+	Later   map[string]int `json:"later,omitempty"`
+	Decided bool           `json:"decided"`
 }
 
 // AttestationUnread is one column the scan could not read as text, mirroring
@@ -450,6 +465,8 @@ type AttestationFinding struct {
 	Detector string `json:"detector"`
 	Example  string `json:"example"`
 	Rows     int    `json:"rows"`
+	Read     int    `json:"read,omitempty"`
+	Keep     string `json:"keep,omitempty"`
 }
 
 // ParseAttestation decodes and verifies one attestation.

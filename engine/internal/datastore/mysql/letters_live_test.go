@@ -7,10 +7,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 
 	"github.com/antifailure/antifailure/engine/internal/datastore/mysql"
 	"github.com/antifailure/antifailure/engine/internal/masking"
 	"github.com/antifailure/antifailure/engine/internal/secrets"
+	"github.com/antifailure/antifailure/engine/internal/verify"
 )
 
 // A column in one of the older East Asian encodings holds a few thousand characters.
@@ -110,4 +112,38 @@ func TestMask_SaysWhereKeysInsideJSONWereReplaced(t *testing.T) {
 	require.Contains(t, phone, `"home":null`)
 	require.Contains(t, code, `"tilda"`)
 	require.NotContains(t, code, "0770")
+}
+
+// Names that a broad rule keeps stop the copy, under the name of the copy, and the line in
+// the refusal has the name of the source. It works at the next refresh.
+func TestMask_TheLineKeepsAColumnWithNames(t *testing.T) {
+	server := requireServer(t)
+	rules := []masking.Rule{{Column: "composer", Transform: "preserve", Why: "a shortcut"}, {Column: "notes", Transform: "preserve", Why: "a shortcut"}}
+	refresh := func() verify.Report {
+		name, db := source(t, server)
+		exec(t, db, "CREATE TABLE track (id int PRIMARY KEY, composer varchar(80), notes text)",
+			"INSERT INTO track VALUES (1, 'Maria Quennel', 'we asked Maria Quennel about it'), (2, 'Peter Marrable', 'nothing left to do here at all')")
+		set, err := masking.NewRuleSet(rules)
+		require.NoError(t, err)
+		at, err := url.Parse(server.Reveal())
+		require.NoError(t, err)
+		at.Path = "/" + name
+		res, err := mysql.Mask(context.Background(), secrets.New(at.String()), mysql.MaskOptions{Key: liveKey(t), Rules: set, RulesHash: "live", Schema: "shop"})
+		require.NoError(t, err)
+		report, err := mysql.Scan(context.Background(), secrets.New(at.String()), mysql.ScanOptions{Masked: res.Masked})
+		require.NoError(t, err)
+		return report
+	}
+	report := refresh()
+	require.Len(t, report.Findings, 1)
+	require.Equal(t, verify.LooksPerson, report.Findings[0].Detector)
+	require.Equal(t, 2, report.Findings[0].Rows)
+	require.Len(t, report.Kept, 1)
+	require.Contains(t, report.Findings[0].Keep, `table: "shop.track"`)
+	var added []masking.Rule
+	require.NoError(t, yaml.Unmarshal([]byte(report.Findings[0].Keep), &added))
+	rules = append(added, rules...)
+	report = refresh()
+	require.Empty(t, report.Findings)
+	require.Len(t, report.Kept, 2)
 }

@@ -11,9 +11,9 @@ then run on realistic data that belongs to nobody.
 
 Masking only changes the copy. Antifailure copies your production database once
 with `pg_dump` and never writes to it. After masking,
-[a scan](/docs/concepts/verification) looks for personal data that is left. The
-scan cannot recognize names or street addresses, so your rules have to cover
-those.
+[a scan](/docs/concepts/verification) looks for personal data that is left. It
+also reads the columns that a rule keeps, and refuses the copy when they hold names of
+people or street addresses.
 
 ## Set it up
 
@@ -66,8 +66,10 @@ rules:
 | `satisfies_checks` | `true` says you checked that the result passes the column's `CHECK` constraints. |
 | `keep_keys` | `true` says that the keys inside the JSON of this column are names of fields, not of people. They stay, and the values are still masked. Only for `phone`, `string_fpe` and `postcode`. |
 
-The most specific rule wins, and the order in the file does not matter. Your rules
-always win over the built in ones.
+The most specific rule wins. When two of your rules are equally specific, the one that
+stands first in the file wins. A `*` in `table` does not make a rule less specific, and a
+`type` makes it more specific. So put a rule for one column above the rules for many. Your
+rules always win over the built in ones.
 
 A rule for a table also covers the same columns in tables that inherit from it with
 `INHERITS`, unless you write a rule for that table too. `preserve` is the exception.

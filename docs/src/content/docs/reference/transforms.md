@@ -155,7 +155,8 @@ A key can be the name of a person, so a key stays only when it is made of common
 fields, such as `home`, `country_code` or `line1`. Any other key is replaced too, and then
 your app may not be able to read the column. `af golden refresh` names each column where
 that happened and says how many keys it was. If they are names of fields, add
-`keep_keys: true` to the rule of that column. The values are still masked.
+`keep_keys: true` to the rule of that column. If it has no rule yet, the message holds one:
+add it as the first rule in your masking rules. The values are still masked.
 
 `string_remap` keeps a longer value's punctuation, spaces, length, capitals and
 script. A very typical name or address can then be recognized by its shape, so use

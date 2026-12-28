@@ -379,6 +379,10 @@ type Assignment struct {
 	// tight says that Problem is only that the type has no room for a unique
 	// replacement, which stops mattering when the column follows a kept key.
 	tight bool
+	// exact says that a rule somebody wrote for this one column decided it.
+	exact bool
+	// ruleType is the type that the deciding rule names, which a rule has to name too to win.
+	ruleType string
 	// refusal is set when adaptToReferences refused the column, so the post pass
 	// that WithDeferredKeys turns on can tell that refusal from every other one.
 	refusal *referenceRefusal
@@ -573,7 +577,9 @@ func (rs *RuleSet) Assign(tables []Table) []Assignment {
 				best = score
 				a.Transform, a.Link, a.Why = r.Transform, r.Link, r.Why
 				a.FromDefault = defaults[r.describe()+"/"+r.Transform]
-				a.ChecksSatisfied, a.KeepKeys = r.SatisfiesChecks, r.KeepKeys
+				a.ChecksSatisfied, a.KeepKeys, a.ruleType = r.SatisfiesChecks, r.KeepKeys, r.Type
+				a.exact = i < numUser && r.Table != "" && r.Column != "" && !strings.ContainsAny(r.Table+r.Column, "*?") &&
+					(r.table.MatchString(t.String()) || count(tables, t.Name) == 1)
 			}
 
 			if leaveAlone && best < 0 {

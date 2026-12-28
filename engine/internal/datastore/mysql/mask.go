@@ -52,6 +52,8 @@ type MaskResult struct {
 	CopiedUnchanged []string
 	// ReplacedKeys names the columns with JSON in which keys were replaced.
 	ReplacedKeys []verify.ReplacedKeys
+	// Masked is what the scan of the copy has to know, under the same names.
+	Masked *verify.Masked
 }
 
 // Mask applies a masking plan to the MySQL database a URL names, which is a
@@ -119,6 +121,7 @@ func Mask(ctx context.Context, url secrets.Value, opts MaskOptions) (MaskResult,
 		progress(fmt.Sprintf("masked %s: %d rows", tp.Table.Name, n))
 	}
 	res.ReplacedKeys = keys.Replaced()
+	res.Masked = plan.Masked(s.database)
 	return res, nil
 }
 
