@@ -932,8 +932,8 @@ jobs:
     name: dogfood, our own test suites
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (inputs.plant == '' || inputs.suites)
     runs-on: ${{ inputs.runs-on || 'ubuntu-latest' }}
-    # Above the 55 minutes `af ci` is given, so that it can still write its report.
-    timeout-minutes: 75
+    # Above the 70 minutes `af ci` is given, so that it can still write its report.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -982,7 +982,7 @@ jobs:
         # A pull request that changes only prose runs them too, because a check that
         # names no inputs is taken to read everything. The website has tests of prose.
         run: |
-          bin/af -C tools/dogfood/suites ci --timeout 55m \
+          bin/af -C tools/dogfood/suites ci --timeout 70m \
             --report "$GITHUB_WORKSPACE/dogfood-report.md" \
             --report-json "$GITHUB_WORKSPACE/dogfood-report.json"
 

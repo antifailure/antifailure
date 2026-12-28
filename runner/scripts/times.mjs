@@ -4,6 +4,9 @@
 // up which files ran. Both have to come from a run: a list of what was meant to run says
 // nothing about a file that never started.
 import { relative } from 'node:path';
+// Node loads what `--import` names into the test files and not into the run that collects
+// their results. A reporter is loaded there.
+import './whole.mjs';
 
 /** @param {AsyncIterable<{type: string, data: any}>} source */
 export default async function* times(source) {
