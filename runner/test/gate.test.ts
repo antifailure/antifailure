@@ -20,6 +20,7 @@ import { run as runAll } from '../src/execute.ts';
 import { gateAnswer, gateArgs, names, ownAddress, throughGate, useGate, type RefusedRequest } from '../src/gate.ts';
 import { cleanTrace } from '../src/tracezip.ts';
 import { inspectUI, without } from '../src/ui/inspect.ts';
+import { MACHINE } from '../src/ui/watch.ts';
 
 const ip = Object.values(networkInterfaces()).flat().find((i) => i && !i.internal && i.family === 'IPv4' && !i.address.startsWith('169.254.'))?.address;
 assert.ok(ip, 'this machine has no network address, so nothing here could be checked');
@@ -366,7 +367,9 @@ for (const [name, c] of Object.entries(FIRST_RUNS)) {
 }
 
 /** onPage opens one page of its own at a name, and says what it was refused. */
-async function onPage(html: string, at = '127.0.0.1', then?: (page: import('playwright').Page) => Promise<unknown>): Promise<RefusedRequest[]> {
+/** until is what a test waits for beyond that moment, because a busy machine can take longer.
+ *  What does not come within ten seconds is judged as it is. */
+async function onPage(html: string, at = '127.0.0.1', then?: (page: import('playwright').Page) => Promise<unknown>, until: (got: readonly RefusedRequest[]) => boolean = () => true): Promise<RefusedRequest[]> {
   const site = createServer((_req, res) => { res.setHeader('content-type', 'text/html'); res.end(`<!doctype html><title>x</title><h1>Shop</h1>${html}`); });
   const port = await listen(site, '127.0.0.1');
   behind([`${at}:${port}`]);
@@ -376,7 +379,9 @@ async function onPage(html: string, at = '127.0.0.1', then?: (page: import('play
     await session.page().goto(`http://${at}:${port}/`);
     await then?.((await host.get()).contexts()[0]!.pages()[0]!);
     await new Promise((ok) => setTimeout(ok, 700));
-    return await session.refused();
+    const end = Date.now() + 10_000; let got = await session.refused();
+    while (!until(got) && Date.now() < end) { await new Promise((ok) => setTimeout(ok, 100)); got = await session.refused(); }
+    return got;
   } finally { await session.close('page'); await host.close(); shut(site); }
 }
 
@@ -402,9 +407,16 @@ test('what a page needed is told from what it did without', async () => {
 test('every hop of a redirect is asked about, whatever carries it', async () => {
   allow = (h) => h === 'allowed.test';
   for (const status of [301, 302, 303, 307, 308]) for (const method of ['get', 'post']) for (const target of ['_self', '_blank']) {
-    arrived.clear(); asked.length = 0;
-    const got = await onPage(`<form method="${method}" target="${target}" action="http://allowed.test/hop${status}"><input name="a" value="1"></form>`, '127.0.0.1',
-      (page) => page.evaluate(() => { document.querySelector('form')!.submit(); }));
+    // The browser drops what it sends when a container starts or stops beside this test. It
+    // says so, and only then is the form sent again.
+    let dropped = true; let got: RefusedRequest[] = [];
+    for (let tries = 0; dropped && tries < 5; tries++) {
+      arrived.clear(); asked.length = 0; dropped = false;
+      got = await onPage(`<form method="${method}" target="${target}" action="http://allowed.test/hop${status}"><input name="a" value="1"></form>`, '127.0.0.1', (page) => {
+        page.context().on('requestfailed', (r) => { dropped ||= MACHINE.test(r.failure()?.errorText ?? ''); });
+        return page.evaluate(() => { document.querySelector('form')!.submit(); });
+      }, (list) => dropped || list.some((x) => x.host === 'refused.test'));
+    }
     const which = `${status} ${method} ${target}`;
     assert.deepEqual([...arrived], [`/hop${status}`], which);
     assert.ok(asked.includes('refused.test'), which);
