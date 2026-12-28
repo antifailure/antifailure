@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/env"
-	"github.com/antifailure/antifailure/engine/internal/manifest"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
@@ -66,11 +65,8 @@ func opensAnothers(m *schema.Manifest, p schema.Persona) bool {
 // secondPersona is an account that signs in the way the first one does, under a
 // name no persona has. What has to differ between two accounts differs.
 func secondPersona(all []schema.Persona, first schema.Persona) string {
-	name := "second-user"
-	for n := 2; slices.ContainsFunc(all, func(p schema.Persona) bool { return p.Name == name || p.Email == name+"@example.test" }); n++ {
-		name = fmt.Sprintf("second-user-%d", n)
-	}
-	lines := fmt.Sprintf("- name: %s\n  email: %s@example.test\n", name, name)
+	p := env.SecondPersona(all, first)
+	lines := fmt.Sprintf("- name: %s\n  email: %s\n", p.Name, p.Email)
 	if first.Role != "" {
 		lines += fmt.Sprintf("  role: %q\n", first.Role)
 	}
@@ -84,7 +80,7 @@ func secondPersona(all []schema.Persona, first schema.Persona) string {
 		lines += fmt.Sprintf("  session_storage: %s\n", first.SessionStorage)
 	}
 	if first.Phone != "" {
-		lines += fmt.Sprintf("  phone: %q\n", unusedPhone(all))
+		lines += fmt.Sprintf("  phone: %q\n", p.Phone)
 	}
 	if first.MFA {
 		lines += "  mfa: true\n"
@@ -100,15 +96,4 @@ func secondPersona(all []schema.Persona, first schema.Persona) string {
 		lines += "  # Add attributes with values of its own for " + strings.Join(names, ", ") + ".\n"
 	}
 	return lines
-}
-
-// unusedPhone is a number from the reserved block that no persona has. The inbox
-// routes a text by its number, so two accounts cannot share one.
-func unusedPhone(all []schema.Persona) string {
-	for n := 50; ; n++ {
-		phone := fmt.Sprintf("%s%02d", manifest.DefaultPersonaPhonePrefix, n)
-		if !slices.ContainsFunc(all, func(p schema.Persona) bool { return p.Phone == phone }) {
-			return phone
-		}
-	}
 }

@@ -104,6 +104,7 @@ func (o *Orchestrator) provisionPersonas(
 			o.progress(fmt.Sprintf("emptied %s so no real session reaches the branch", table))
 		}
 	}
+	o.people = result
 	return result, nil
 }
 

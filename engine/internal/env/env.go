@@ -267,6 +267,11 @@ type Orchestrator struct {
 	// noCache is set by MarkNoCache for a run that must execute every check again
 	// rather than answer from an earlier run. See RunChecks.
 	noCache bool
+	// people are the accounts made last, for a pass that must not empty the session
+	// tables again: the page check still uses the sessions of the workflows.
+	people *personas.Result
+	// seen is shared with the copies made for a comparison and for the page checks.
+	seen *seenAddresses
 	// browser is what this run learned about the browsers and devices it drove.
 	browser browserWatch
 	// buildWith replaces the container builder, and is set only by tests. See
@@ -349,7 +354,7 @@ func New(opts Options) (*Orchestrator, error) {
 		defer lineMu.Unlock()
 		unlocked(line)
 	}
-	return &Orchestrator{opts: opts, envID: EnvID(opts.Manifest.Name, opts.Branch), progress: progress}, nil
+	return &Orchestrator{opts: opts, envID: EnvID(opts.Manifest.Name, opts.Branch), progress: progress, seen: &seenAddresses{}}, nil
 }
 
 // EnvID returns the identifier for a project and branch.

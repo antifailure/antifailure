@@ -324,6 +324,8 @@ type jobDocument struct {
 	// runner does no access probing.
 	AccessProbes []accessProbeDoc `json:"accessProbes,omitempty"`
 	Personas     []personaDoc     `json:"personas"`
+	// Others asks for the first user's addresses to be opened as somebody else.
+	Others *othersDoc `json:"others,omitempty"`
 	// Terminal are the command line workflows. Empty for a run that drives
 	// only a browser, which is most runs, and then the runner opens no pseudo
 	// terminal and loads none of the machinery for one.

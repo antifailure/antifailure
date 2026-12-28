@@ -50,16 +50,25 @@ func (v *PageVisits) Record(ctx context.Context) context.Context {
 
 // A private pipe instead of stdout, which a caller may keep as evidence.
 // Older runners simply leave the pipe empty.
-func pagePipe(ctx context.Context, cmd *exec.Cmd, job jobDocument) func() {
+func pagePipe(ctx context.Context, cmd *exec.Cmd, job jobDocument, seen *seenAddresses) func() {
 	v, _ := ctx.Value(visitsKey{}).(*PageVisits)
-	if v == nil || len(job.Workflows) == 0 || job.Gate == nil || runtime.GOOS == "windows" {
+	if len(job.Workflows) == 0 {
+		v = nil
+	}
+	if job.UI == nil && job.Others == nil && len(job.Workflows) == 0 {
+		seen = nil
+	}
+	if v == nil && seen == nil || job.Gate == nil || runtime.GOOS == "windows" {
 		return func() {}
 	}
 	read, write, err := os.Pipe()
 	if err != nil {
 		return func() {}
 	}
-	job.Gate.Pages = job.BaseURL
+	job.Gate.Seen = seen != nil
+	if v != nil {
+		job.Gate.Pages = job.BaseURL
+	}
 	cmd.ExtraFiles = []*os.File{write}
 	done := make(chan struct{})
 	go func() {
@@ -70,8 +79,16 @@ func pagePipe(ctx context.Context, cmd *exec.Cmd, job jobDocument) func() {
 			var page struct {
 				Workflow, Path, Cookie string
 				SignIn                 []string
+				Seen                   *seenAddress
 			}
-			if json.Unmarshal(scan.Bytes(), &page) != nil || !pagePath(page.Path) {
+			if json.Unmarshal(scan.Bytes(), &page) != nil {
+				continue
+			}
+			if page.Seen != nil && seen != nil {
+				seen.add(*page.Seen)
+				continue
+			}
+			if v == nil || !pagePath(page.Path) {
 				continue
 			}
 			headers := http.Header{}

@@ -92,6 +92,11 @@ type BaselineTwin struct {
 	// nothing. It gets those of the change, so what a new setting causes is seen on
 	// both sides and is not older than the change.
 	Settings string
+	// Others is what one user could open of another's. See others.go.
+	Others *OthersReport
+	// OthersDecisions are all decisions once more, after that pass. Decisions
+	// stays what the workflows caused, because that is counted.
+	OthersDecisions []local.Decision
 	// Records is what the database held when the base had started, before anything
 	// used it. Nil when nobody could count.
 	Records *insights.Records
@@ -241,6 +246,7 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 	result.Decisions, result.Messages, result.Workflows = decisions, messages, workflows
 	result.Services = services.Reading()
 	result.Queries, result.QueriesErr = queries, queriesErr
+	result.betweenUsers(ctx, baseline, opts.RunnerPath)
 	// The short comparison can borrow this copy only after the side-effect
 	// counts are final. The check that supplied the visits owns cleanup.
 	release := func() []Leftover { defer cleanTree(); return remove() }

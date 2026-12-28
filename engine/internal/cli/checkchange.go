@@ -159,6 +159,7 @@ type copyTarget interface {
 	AskBeforeWorkflows(context.Context) *env.InvariantsBefore
 	Test(context.Context, env.TestOptions) (*env.TestReport, error)
 	ReadPages(context.Context, env.PageReading) (*samepage.Side, error)
+	OpenAsOthers(context.Context, string, []env.WorkflowResult, *env.OthersReport) *env.OthersReport
 	CountQueries(context.Context, func()) (insights.Work, error)
 	IdleQueries(context.Context) (insights.Work, error)
 	CountsRecords() bool
@@ -1039,7 +1040,7 @@ func runPhases(
 		// machine the base twin only came up in the phase above. What this side asked
 		// was counted while the workflows ran, so it does not matter how long ago.
 		if held.twin != nil && !env.PagesOnOneSide(baseCtx) {
-			outside = &egress.Beside{Base: held.twin.Decisions,
+			outside = &egress.Beside{Base: held.twin.Tried(),
 				Settings: cmp.Or(held.twin.Settings, held.twin.SameCode, sameImage(held.twin.Published))}
 		}
 		migration = append(migration, queries.findings(ctx, o, run, m, gate, held, out.Test, concurrentLoad, reasonCleaner(e))...)
@@ -1049,6 +1050,11 @@ func runPhases(
 				return nil
 			})
 		}
+		_ = rec.Run("between-users", func() error {
+			securityResults = append(securityResults,
+				betweenUsers(ctx, o, m, run, held, out.Test, opts.runner, resolveSecurityPolicy(gate, reg))...)
+			return nil
+		})
 
 		// Both copies were read, and nothing was broken on purpose yet.
 		if pages.both != nil {

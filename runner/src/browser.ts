@@ -183,6 +183,8 @@ export const RAW_LINE_CHARS = MAX_LINE_CHARS + SECRET_SLACK;
  *  fuzzes a de-duplicated set of routes, so this bounds the raw reach before the
  *  dedup, and a page that fetches thousands of times cannot grow it unboundedly. */
 const MAX_REACHED = 1_000;
+/** CALLS are the kinds of request that a page makes to get data. */
+export const CALLS: ReadonlySet<string> = new Set(['xhr', 'fetch']);
 
 /** keepLine adds one line to a bounded list and says whether it was kept. A
  *  line over the raw cap is cut at RAW_LINE_CHARS with no note, because the
@@ -460,6 +462,9 @@ export class Session {
    *  a GET navigation. markSignedIn clears it, so what a sign in reached is never
    *  in the list a workflow reports. */
   readonly #reached = new ReachedLog(MAX_REACHED);
+  /** Every address of the application that answered a GET well, and whether it was a
+   *  call of a page and not a page. */
+  readonly #opened = new Map<string, boolean>();
   /** The origin of the first document this page navigated to, so a third party
    *  the page pulls in (analytics, a font CDN) is never captured as evidence or
    *  fuzzed as a route. Undefined until the first navigation. */
@@ -476,6 +481,7 @@ export class Session {
   /** When this session's video began, on the clock performance.now reads.
    *  Undefined when that is not known closely enough. */
   #filmFrom: number | undefined;
+  #unrecorded = false;
   /** What the egress rules kept this session from. */
   #refusals: Refusals | undefined;
   /** What was asked for outside the application, when this session was told
@@ -562,6 +568,9 @@ export class Session {
      *  the text of somebody else's page is not kept as evidence. What may be
      *  reached at all is for the egress rules, and not decided here. */
     readonly application?: string;
+    /** unrecorded makes no video, no trace and no picture, for a session that opens
+     *  what belongs to somebody and would leave it in a file. */
+    readonly unrecorded?: boolean;
   }): Promise<Session> {
     const host = options.host;
     if (host && options.headless !== undefined && options.headless !== host.headless) {
@@ -649,7 +658,7 @@ export class Session {
     options.stop?.addEventListener('abort', stopped, { once: true });
     const viewport = options.viewport ?? DEFAULT_VIEWPORT;
     const contextMaking = browser.newContext({
-      recordVideo: { dir: options.artifacts },
+      ...(options.unrecorded ? {} : { recordVideo: { dir: options.artifacts } }),
       viewport,
       ...(options.mobile
         ? { isMobile: true, hasTouch: true, deviceScaleFactor: 3, userAgent: PHONE_USER_AGENT }
@@ -670,7 +679,7 @@ export class Session {
     let filmFrom: number | undefined;
     try {
       context = await step(contextMaking);
-      await step(context.tracing.start({ screenshots: true, snapshots: true, sources: false }));
+      if (!options.unrecorded) await step(context.tracing.start({ screenshots: true, snapshots: true, sources: false }));
 
       // The video's clock starts at some moment inside this call. A call that
       // took long leaves that moment unknown, and no second is better than a
@@ -694,7 +703,8 @@ export class Session {
       throw err;
     }
     const session = new Session(browser, !host, context, page, options.artifacts, viewport);
-    session.#filmFrom = filmFrom;
+    session.#filmFrom = options.unrecorded ? undefined : filmFrom;
+    session.#unrecorded = options.unrecorded === true;
     session.#refusals = watchRefusals(context);
     if (options.application !== undefined) {
       const ours = sameHouse(options.application);
@@ -878,6 +888,7 @@ export class Session {
       if (path !== undefined) {
         const method = resp.request().method();
         this.#reached.add(method, path);
+        if (method === 'GET' && resp.ok() && this.#opened.size < MAX_REACHED) this.#opened.set(path, CALLS.has(resp.request().resourceType()));
       }
 
       // The body, for a leak family to scan. Text-like only, bounded per body
@@ -938,8 +949,12 @@ export class Session {
    *  slice away a request the workflow really made after signing in. */
   markSignedIn(): void {
     this.#reached.clear();
+    this.#opened.clear();
     this.#documents.clear();
   }
+
+  /** opened are the addresses that answered well since the sign in. */
+  opened(): ReadonlyMap<string, boolean> { return this.#opened; }
 
   savePages(workflow: string, forms: readonly string[]): Promise<(() => void) | undefined> {
     return savePages(this.#context, workflow, this.#documents, forms);
@@ -957,23 +972,44 @@ export class Session {
    *  stays inside the runner; only whether a canary is in it ever leaves, as a
    *  flag. A transport error is a zero status and an empty body, which the pass
    *  reads as a reach that answered nothing rather than as a read. */
-  async reach(url: string): Promise<{ status: number; body: string }> {
+  async reach(url: string, headers: Record<string, string> = {}, most = MAX_RESPONSE_BYTES): Promise<{ status: number; body: string; to?: string }> {
     try {
       const resp = await this.#context.request.get(url, {
         maxRedirects: 0,
         failOnStatusCode: false,
         timeout: 15_000,
+        headers,
       });
       const status = resp.status();
       const raw = await resp.text().catch(() => '');
-      const body = raw.length > MAX_RESPONSE_BYTES ? raw.slice(0, MAX_RESPONSE_BYTES) : raw;
-      return { status, body };
+      const body = raw.slice(0, most);
+      const to = resp.headers().location;
+      return { status, body, ...(to ? { to } : {}) };
     } catch {
       // A request that never completed says nothing about authorization: a zero
       // status and no body, which the pass classifies as an error reach, never
       // as content the persona was allowed to see.
       return { status: 0, body: '' };
     }
+  }
+
+  /** look opens one page and says what it links to and what it read on the way: each
+   *  GET inside the application that was answered with a 2xx, with the headers it
+   *  was sent with. Nothing is pressed. */
+  async look(url: string, within: (url: string) => boolean): Promise<{ links: string[]; reads: { url: string; headers: Record<string, string> }[] }> {
+    const answers: PWResponse[] = [];
+    const keep = (r: PWResponse) => { if (r.ok() && r.request().method() === 'GET' && within(r.url())) answers.push(r); };
+    this.#page.on('response', keep);
+    try {
+      await this.#page.goto(url, { waitUntil: 'load', timeout: 15_000 }).catch(() => undefined);
+      await settled(this.#page);
+    } finally {
+      this.#page.off('response', keep);
+    }
+    const links = await this.#page.locator('a[href]').evaluateAll((all) => all.map((a) => (a as unknown as { href: unknown }).href))
+      .catch(() => [] as unknown[]);
+    const reads = await Promise.all(answers.slice(0, MAX_REACHED).map(async (r) => ({ url: r.url(), headers: await r.request().allHeaders().catch(() => ({})) })));
+    return { links: links.filter((l) => typeof l === 'string'), reads };
   }
 
   /** signedInState is the cookies and storage this session holds, for opening
@@ -1310,7 +1346,7 @@ export class Session {
     // the time. Bounded, the screenshot is skipped when it cannot be taken and
     // the trace, which is the thing to open, is still kept.
     const screenshot = artifactPath(this.#artifacts, `${safe}.png`);
-    await this.#page.screenshot({
+    if (!this.#unrecorded) await this.#page.screenshot({
       path: screenshot, fullPage: true,
       ...(options.interrupted ? { timeout: INTERRUPTED_SCREENSHOT_MS } : {}),
     }).then(
@@ -1319,7 +1355,7 @@ export class Session {
     );
 
     const trace = artifactPath(this.#artifacts, `${safe}.trace.zip`);
-    await this.#context.tracing.stop({ path: trace }).then(
+    if (!this.#unrecorded) await this.#context.tracing.stop({ path: trace }).then(
       async () => { if (await cleanTrace(trace, gateSecrets())) evidence.trace = trace; },
       () => undefined,
     );

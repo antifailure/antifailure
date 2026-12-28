@@ -716,3 +716,50 @@ func quoteJSON(s string) string {
 	b.WriteByte('"')
 	return b.String()
 }
+
+// BusiestUser is the address of the account that the most rows point at, or nothing.
+// Only declared foreign keys count. role is left out of it when it is empty or the
+// table has none, and the accounts in known are passed over.
+func (a *SQLAdapter) BusiestUser(ctx context.Context, role string, known []string) (string, error) {
+	u := a.scheme.Users
+	rows, err := a.conn.Query(ctx, `
+		SELECT c.conrelid::regclass::text, quote_ident(k.attname)
+		FROM pg_constraint c
+		JOIN pg_attribute k ON k.attrelid = c.conrelid AND k.attnum = c.conkey[1]
+		JOIN pg_attribute i ON i.attrelid = c.confrelid AND i.attnum = c.confkey[1]
+		WHERE c.contype = 'f' AND c.confrelid = to_regclass($1) AND c.conrelid <> c.confrelid
+		  AND cardinality(c.conkey) = 1 AND i.attname = $2
+		ORDER BY 1, 2 LIMIT 40`, u.qualified(), u.ID)
+	if err != nil {
+		return "", err
+	}
+	var counts []string
+	for rows.Next() {
+		var table, column string
+		if err := rows.Scan(&table, &column); err != nil {
+			rows.Close()
+			return "", err
+		}
+		// Both were quoted by the database. A large table is sampled.
+		counts = append(counts, fmt.Sprintf("(SELECT %[2]s::text AS id FROM %[1]s WHERE %[2]s IS NOT NULL LIMIT 20000)", table, column))
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || len(counts) == 0 {
+		return "", err
+	}
+	id, email := pgx.Identifier{u.ID}.Sanitize(), pgx.Identifier{u.Email}.Sanitize()
+	where, args := "", []any{known}
+	if u.Role != "" && role != "" {
+		where, args = " AND u."+pgx.Identifier{u.Role}.Sanitize()+"::text = $2", append(args, role)
+	}
+	var out string
+	err = a.conn.QueryRow(ctx, fmt.Sprintf(`
+		SELECT u.%[2]s::text FROM %[1]s u
+		JOIN (SELECT id, count(*) AS n FROM (%[3]s) x GROUP BY id) o ON o.id = u.%[4]s::text
+		WHERE u.%[2]s IS NOT NULL AND lower(u.%[2]s::text) <> ALL($1::text[])%[5]s
+		ORDER BY o.n DESC, o.id LIMIT 1`, u.qualified(), email, strings.Join(counts, " UNION ALL "), id, where), args...).Scan(&out)
+	if isNoRows(err) {
+		return "", nil
+	}
+	return out, err
+}

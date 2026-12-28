@@ -182,6 +182,8 @@ func TestEveryExpectedNoteIsOneTheEngineWrites(t *testing.T) {
 		{"the MySQL server af-mysql was started by an older af, with a password that is public. Other", "../datastore/access.go", "the %s server %s was started by an older af, "},
 		{"the ClickHouse server af-clickhouse was started by an older af, with a password that is public. Other", "../datastore/access.go", "the %s server %s was started by an older af, "},
 		{"the ClickHouse server af-clickhouse was started by an older af, without a limit on the kinds of table. An", "../datastore/access.go", "the ClickHouse server %s was started by an older af, without a limit on the kinds of table. "},
+		{"access between users was not tested without setup: No", "../cli/ciothers.go", "access between users was not tested without setup: "},
+		{"2 kinds of address were opened as another user and as nobody, on both versions.", "../cli/ciothers.go", "%s opened as another user%s and as nobody, on both versions."},
 		{"the side-effect base environment is still up; run", "../cli/security.go", "the side-effect base environment is still up"},
 	}
 	used := map[int]bool{}

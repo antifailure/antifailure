@@ -8,7 +8,7 @@
 
 import { availableParallelism } from 'node:os';
 import { chromium, devices, type CDPSession, type Page as PWPage, type Request, type Route } from 'playwright';
-import { Session } from '../browser.ts';
+import { Session, CALLS } from '../browser.ts';
 import { signIn, credentialsOf, type Persona } from '../login.ts';
 import { sameHouse } from '../house.ts';
 import { gateArgs, MEASURES, names, throughGate, watchRefusals } from '../gate.ts';
@@ -28,6 +28,7 @@ import { looks, preview } from './looks.ts';
 import { onPhones, use } from './use.ts';
 import { UI_KINDS, type Condition, type OpenOptions, type Reading, type UIFinding, type UIJobDoc, type UIObservation, type UIReport, type UserRate } from './types.ts';
 import { answerOf, begin } from './start.ts';
+import { tell } from '../others.ts';
 import { changedStates, knownKey, takeWalks, type WalkReport } from './walks.ts';
 import { duringOutage, outageOver } from './outage.ts';
 import { FILES, Kept, unpacked } from './kept.ts';
@@ -108,6 +109,8 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   const silent = silences();
   /** unopened is every tab that was never opened, whoever asked for it. */
   const unopened: string[] = [];
+  /** opened are the addresses that answered well, for the check between two users. */
+  const opened = new Map<string, boolean>();
   const inspect = async (): Promise<void> => {
     let state: Awaited<ReturnType<Session['signedInState']>> | undefined;
     const persona = doc.persona ? job.personas.find((p) => p.name === doc.persona) : job.personas[0];
@@ -223,6 +226,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
         return route.fulfill({ contentType: 'text/html', body: ours(next) ? `<!doctype html><script>location.replace(${JSON.stringify(next.href).replaceAll('<', '\\u003c')})</script>` : ELSEWHERE });
       })));
       watchRefusals(context, lacks);
+      context.on('response', (r) => { if (r.request().method() === 'GET' && r.ok() && r.url().startsWith(`${base}/`)) opened.set(r.url().slice(base.length), CALLS.has(r.request().resourceType())); });
       await step('getting a window ready', context.routeWebSocket((u) => !ours(u), (ws) => ws.close()));
       context.setDefaultTimeout(5_000); context.setDefaultNavigationTimeout(30_000);
       // A window the page opens by itself as well, or it is shut.
@@ -374,7 +378,7 @@ export async function inspectUI(job: UIJob): Promise<UIReport> {
   try { await answerWithin('the whole inspection', most, inspect()); } catch (e) {
     blocked = e instanceof PageSilent && Date.now() >= end ? `it was still waiting after ${Math.round((Date.now() - began) / 1_000)} seconds.` : why(e);
     if (ahead.size > 0) missing.push(`Did not finish the inspection, which was stopped. Not looked at: ${[...ahead].join(', ')}.`);
-  } finally { await answerWithin('closing the browser', 15_000, browser.close()).catch(() => undefined); }
+  } finally { if (signedInAs) tell(signedInAs, opened); await answerWithin('closing the browser', 15_000, browser.close()).catch(() => undefined); }
   // The engine reads what begins like this as unfinished, so a page nobody could
   // look at is not one that passed.
   for (const url of silent.named()) missing.push(`Did not finish ${url}: the page did not answer.`);

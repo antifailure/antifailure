@@ -170,9 +170,18 @@ type fakeCopy struct {
 	commit         string
 	pagesAfter     string
 	inspected      []report.Finding
+	// others and baseOthers are what one user could open of another's.
+	others, baseOthers *env.OthersReport
+	// baseTried is what it had tried after the pass between users.
+	baseOthersTried []local.Decision
 	// basePublished ran one image on both sides, and baseSameCode is why all did.
 	basePublished []string
 	baseSameCode  string
+}
+
+func (f *fakeCopy) OpenAsOthers(context.Context, string, []env.WorkflowResult, *env.OthersReport) *env.OthersReport {
+	f.did("between users")
+	return f.others
 }
 
 // fakeWatch is the services of a fakeCopy.
@@ -482,7 +491,7 @@ func (f *fakeCopy) BaselineTwin(ctx context.Context, opts env.BaselineTwinOption
 		results = f.baseResults
 	}
 	return &env.BaselineTwin{TornDown: !held, HeldForPages: held, Workflows: results, Services: f.baseServices,
-		Settings: f.baseSettings, Published: f.basePublished, SameCode: f.baseSameCode, Queries: f.baseQueries, QueriesErr: f.baseQueriesErr,
+		Settings: f.baseSettings, Published: f.basePublished, SameCode: f.baseSameCode, Others: f.baseOthers, OthersDecisions: f.baseOthersTried, Queries: f.baseQueries, QueriesErr: f.baseQueriesErr,
 		Rev: "base", Records: f.baseCounted, RecordSettings: cmp.Or(f.baseSettings, f.baseSameCode),
 		Decisions: append([]local.Decision{}, f.baseDecisions...), Messages: []local.Message{}}, nil
 }
