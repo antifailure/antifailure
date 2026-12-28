@@ -152,9 +152,9 @@ func (s *recordSnapshot) rows() (n int64) {
 // CompareStarts compares the last count of the version before the change with the
 // count after the change was started on the same database. base holds a count after
 // each start of the old version, oldest first. added are the lines the change adds,
-// where an intended removal is declared.
-func CompareStarts(base []*Records, after *Records, added []string) Rehearsal {
-	r := Rehearsal{started: true}
+// where an intended removal is declared. values looked at the same starts, or is nil.
+func CompareStarts(base []*Records, after *Records, values *Values, added []string) Rehearsal {
+	r := Rehearsal{started: true, values: values}
 	var old, now *recordSnapshot
 	if n := len(base); n > 0 && base[n-1] != nil {
 		old = base[n-1].snap

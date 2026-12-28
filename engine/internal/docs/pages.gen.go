@@ -2020,7 +2020,28 @@ workflow runs. Records that the old version also loses, each time it starts, do 
 
 A table with fewer records is a loss. So is a column with fewer filled values, and a filled column
 that is gone. When a table is still changing at the end of the count, a loss there is a warning,
-because the app may clean it up by itself. A value that changed or got shorter is not found.
+because the app may clean it up by itself.
+
+The filled values of each record are compared too, by primary key and inside the database. Two
+changes are a loss:
+
+- values that were emptied
+- values that were cut short because they are too long for the new type of their column
+
+Any other changed value is a question at the top of the report, "Did you mean to?", and does not fail
+the check. A clean up that makes values shorter is one of those. The same comparison runs in the
+migration rehearsal.
+
+Nothing is said about a column that the old version also changes at every start. The same is true
+when records only got new keys, or when a column got a longer text type, a number type that fits the
+same number, or ` + "`" + `jsonb` + "`" + ` for the same JSON. With other new types the report can ask although the value
+means the same, like text that became a time or a boolean. When two records exchanged their values,
+the report asks. When a trigger of the table writes the column, or when the table has another primary
+key now, the report says that the values were not checked.
+
+In a table without a primary key, af can only tell whether every old record is still there. If one is
+not, the report says that the values were not compared. When a very large table takes too long, only
+its first 100,000 records are compared, and the report says so. It never shows a value.
 
 A service without a port does not say when it is ready. With one of those, ` + "`" + `af ci` + "`" + ` counts for at least
 20 seconds after each start when your change touches the database schema, and for 5 seconds otherwise.

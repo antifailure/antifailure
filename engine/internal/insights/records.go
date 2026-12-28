@@ -2,6 +2,7 @@ package insights
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/antifailure/antifailure/engine/internal/coverage"
@@ -18,6 +19,8 @@ const (
 	RecordRemoval = "removal"
 	// RecordMoving is a loss in a table that was still changing.
 	RecordMoving = "moving"
+	// RecordRewrite is filled values that are others now. Somebody has to say if that was meant.
+	RecordRewrite = "rewrite"
 )
 
 func (r Rehearsal) RecordSummary() string {
@@ -52,12 +55,6 @@ func (r *Rehearsal) compareRecords(old, now *recordSnapshot) {
 	}
 	declared := r.declaredRemovals()
 	names := map[string]int{}
-	byOID := map[uint32]*recordTable{}
-	byLabel := map[string]*recordTable{}
-	for _, t := range now.tables {
-		byOID[t.oid] = t
-		byLabel[t.label] = t
-	}
 	for _, t := range old.tables {
 		names[t.name]++
 	}
@@ -65,11 +62,7 @@ func (r *Rehearsal) compareRecords(old, now *recordSnapshot) {
 	busy := false
 	for _, b := range old.tables {
 		whole := b.count > 0
-		a := byOID[b.oid]
-		if a == nil {
-			// Rebuilt or swapped for another table under the same name.
-			a = byLabel[b.label]
-		}
+		a := now.find(b)
 		skipPart := func(part, why string) {
 			whole = false
 			r.RecordNotes = append(r.RecordNotes, "Not checked: "+part+b.label+", because "+why+".")
@@ -81,7 +74,7 @@ func (r *Rehearsal) compareRecords(old, now *recordSnapshot) {
 		}
 		intended := declared[removal{schema: b.schema, table: b.name}] || declared[removal{table: b.name}] && names[b.name] == 1
 		// drifts is that the old version loses some in this very place by itself, but fewer.
-		loss := func(drifts bool, detail string) {
+		report := func(kind string, drifts bool, detail string) {
 			bare := declared[removal{table: b.name}]
 			// A migration that moves the table names it by its new place.
 			moved := a != nil && declared[removal{schema: a.schema, table: a.name}]
@@ -89,8 +82,8 @@ func (r *Rehearsal) compareRecords(old, now *recordSnapshot) {
 				note(b.label, RecordRemoval, strings.TrimSuffix(detail, ".")+" (the migration file says this is intended).")
 				return
 			}
-			if r.External {
-				note(b.label, RecordLoss, detail+" If this is intended, set policy.migration_failed to warn for this change.")
+			if r.External && kind == RecordLoss {
+				note(b.label, kind, detail+" If this is intended, set policy.migration_failed to warn for this change.")
 				return
 			}
 			if r.moving[b.label] {
@@ -104,13 +97,20 @@ func (r *Rehearsal) compareRecords(old, now *recordSnapshot) {
 			if bare {
 				detail += " Several tables have this name. Please write the schema in the comment."
 			}
+			if r.External {
+				note(b.label, kind, detail)
+				return
+			}
 			detail += " If intentional, add this line to the migration: -- antifailure: removes records from " + b.label + " because <reason>"
 			if r.started {
 				detail += " (in a code file, behind its comment sign)"
 			}
-			note(b.label, RecordLoss, detail)
+			note(b.label, kind, detail)
 		}
+		loss := func(drifts bool, detail string) { report(RecordLoss, drifts, detail) }
 		usual := func(column int16, lost int64) bool { return lost <= r.usual[recordPlace{b.label, column}] }
+		// filled is that the filled values were counted, and not only the records.
+		filled, rebuilt := false, a != nil && a.oid != b.oid
 		const everyStart = "the version before this change loses as many there by itself"
 		// A limit of the project has the same answer on every run. A table that can only be
 		// counted before or after does not.
@@ -143,23 +143,14 @@ func (r *Rehearsal) compareRecords(old, now *recordSnapshot) {
 		case a.count < b.count:
 			loss(r.usual[recordPlace{b.label, 0}] > 0, fmt.Sprintf("%s lost %s (%d before, %d after).", b.label, count(int(b.count-a.count), "record"), b.count, a.count))
 		case !r.started && (a.oid != b.oid || a.count != b.count):
-			continue
+			whole = false
 		default:
-			if a.count > b.count {
+			filled = true
+			if a.count > b.count && !r.values.complete(b) {
 				whole, grown = false, append(grown, b.label)
 			}
-			rebuilt := a.oid != b.oid
-			after := map[int16]*recordColumn{}
-			named := map[string]*recordColumn{}
-			for _, c := range a.columns {
-				after[c.number], named[c.name] = c, c
-			}
 			for _, c := range b.columns {
-				d := after[c.number]
-				if rebuilt || d == nil {
-					// A safe type change fills a new column and gives it the old name.
-					d = named[c.name]
-				}
+				d := a.column(c, rebuilt)
 				part := "column " + c.name + " of "
 				switch {
 				case c.filled == 0 || d == nil && !r.started:
@@ -181,10 +172,21 @@ func (r *Rehearsal) compareRecords(old, now *recordSnapshot) {
 				}
 			}
 		}
+		if a != nil && !a.partition && !b.partition && a.gap == "" && b.gap == "" && !old.busy && !now.busy {
+			if a.label != b.label && slices.ContainsFunc(now.tables, func(t *recordTable) bool { return t.label == b.label }) {
+				r.RecordNotes = append(r.RecordNotes, "The old "+b.label+" is called "+a.label+" now, and that one was compared.")
+			}
+			for _, c := range b.columns {
+				if d := a.column(c, rebuilt); d != nil {
+					r.values.report(b, c, d, filled && d.filled < c.filled, report)
+				}
+			}
+		}
 		if whole {
 			compared++
 		}
 	}
+	r.RecordNotes = append(r.RecordNotes, r.values.notes()...)
 	if len(grown) > 0 {
 		r.RecordNotes = append(r.RecordNotes, "Not checked: lost records in "+strings.Join(grown, ", ")+", because new records could hide a lost one.")
 	}

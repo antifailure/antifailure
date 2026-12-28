@@ -91,19 +91,20 @@ func TestRecordExact(t *testing.T) {
 	defer done()
 	const seed = "CREATE TABLE t(id int PRIMARY KEY,note text); INSERT INTO t SELECT i,'x' FROM generate_series(1,50002)i; UPDATE t SET note=NULL WHERE id=50002;"
 	const p = "CREATE TABLE live(i int) PARTITION BY LIST(i);CREATE TABLE archive(i int) PARTITION BY LIST(i);CREATE TABLE part PARTITION OF live DEFAULT;INSERT INTO live VALUES(1);"
+	const noKey = "Not checked: changed values in public.t, because there is no primary key."
 	for _, c := range []struct{ name, setup, sql, want string }{
 		{"move", p, "ALTER TABLE live DETACH PARTITION part;ALTER TABLE archive ATTACH PARTITION part DEFAULT", "Not checked: public.live, because it is or was a partition"},
 		{"attach", "CREATE TABLE live(i int) PARTITION BY LIST(i);CREATE TABLE part AS SELECT 1 i", "ALTER TABLE live ATTACH PARTITION part DEFAULT", "Not checked: public.part, because it is or was a partition"},
-		{"swap", seed, "UPDATE t SET id=-1 WHERE id=1; UPDATE t SET id=1 WHERE id=50002; UPDATE t SET id=50002 WHERE id=-1", ""},
+		{"swap", seed, "UPDATE t SET id=-1 WHERE id=1; UPDATE t SET id=1 WHERE id=50002; UPDATE t SET id=50002 WHERE id=-1", "1 value in column note of public.t was changed to another value."},
 		{"widen", "CREATE TABLE t(amount int); INSERT INTO t VALUES(1)", "ALTER TABLE t ALTER amount TYPE bigint; INSERT INTO t VALUES(2)", ""},
 		{"last", seed, "UPDATE t SET note=NULL WHERE id=50001", "column note of public.t has 1 fewer filled value"},
-		{"count", "CREATE TABLE t AS SELECT 1 i,'x'::text s", "INSERT INTO t VALUES(2,NULL); UPDATE t SET s=NULL", ""},
+		{"count", "CREATE TABLE t AS SELECT 1 i,'x'::text s", "INSERT INTO t VALUES(2,NULL); UPDATE t SET s=NULL", noKey},
 		{"rebuild", seed, "CREATE TABLE tmp AS TABLE t;DROP TABLE t;ALTER TABLE tmp RENAME TO t", ""},
 		{"swap_tables", seed + ";CREATE TABLE t_next AS TABLE t", "DROP TABLE t;ALTER TABLE t_next RENAME TO t", ""},
 		{"swap_fewer", seed + ";CREATE TABLE t_next AS SELECT * FROM t LIMIT 2", "DROP TABLE t;ALTER TABLE t_next RENAME TO t", "50002 before, 2 after"},
 		{"fewer", seed, "CREATE TABLE tmp AS SELECT * FROM t LIMIT 2;DROP TABLE t;ALTER TABLE tmp RENAME TO t", "50002 before, 2 after"},
 		{"late", seed, "UPDATE t SET note=NULL WHERE id=50000 OR id=50001", "column note of public.t has 2 fewer filled values"},
-		{"empty_text", "CREATE TABLE t(s text); INSERT INTO t VALUES('x')", "UPDATE t SET s=''", ""},
+		{"empty_text", "CREATE TABLE t(s text); INSERT INTO t VALUES('x')", "UPDATE t SET s=''", noKey},
 		{"sql_null", "CREATE TABLE t(s text); INSERT INTO t VALUES('')", "UPDATE t SET s=NULL", "column s of public.t has 1 fewer filled value"},
 		{"json_null", "CREATE TABLE t(s jsonb);INSERT INTO t VALUES('null')", "UPDATE t SET s=NULL", "column s of public.t has 1 fewer filled value"},
 	} {
@@ -112,7 +113,7 @@ func TestRecordExact(t *testing.T) {
 			require.NoError(t, err)
 			r := rehearse(t, db, map[string]string{"001_change.sql": c.sql})
 			got := r.RecordSummary()
-			if r.Failed || !strings.Contains(got, c.want) || c.want == "" && got != "" || strings.Contains(got, "sampled") || strings.Contains(got, "partition") && strings.Contains(got, "Failure:") {
+			if r.Failed || !strings.Contains(got, c.want) || c.want == "" && got != "" || c.want == noKey && got != noKey+"\n" || strings.Contains(got, "sampled") || strings.Contains(got, "partition") && strings.Contains(got, "Failure:") {
 				t.Fatal("wrong count verdict")
 			}
 		})

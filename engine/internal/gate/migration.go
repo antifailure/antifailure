@@ -30,6 +30,7 @@ const (
 	RuleRecordRemoval   = "migration_record_removal"
 	// RuleRecordNotChecked is records that should have been counted and were not.
 	RuleRecordNotChecked = "migration_record_not_checked"
+	RuleRecordRewrite    = "migration_record_rewrite"
 	// RuleMigrationNotChecked is a migration with a statement that Antifailure does
 	// not run. It has a name of its own so that a refusal never reads as a failure.
 	RuleMigrationNotChecked = "migration_not_checked"
@@ -100,6 +101,8 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 			switch c.Kind {
 			case insights.RecordRemoval:
 				f.Rule, f.Fix = RuleRecordRemoval, "Confirm the removal is intended."
+			case insights.RecordRewrite:
+				f.Rule, f.Ask, f.Fix = RuleRecordRewrite, true, "Look at the statement that writes this column, and at the records it picks."
 			case insights.RecordMoving:
 				f.Rule, f.Fix = RuleRecordLoss, "Check whether your change removes these records, or a cleanup that runs by itself."
 			case insights.RecordLoss:

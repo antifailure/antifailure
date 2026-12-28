@@ -22,22 +22,38 @@ type recordTable struct {
 	always, slow, counted    bool
 	oid                      uint32
 	schema, name, label, gap string
-	columns                  []*recordColumn
-	count                    int64
+	// triggers is that writing a record runs code of the database.
+	triggers bool
+	columns  []*recordColumn
+	count    int64
 }
 type recordColumn struct {
 	number int16
 	name   string
 	filled int64
+	// typ is the type as a cast names it, and text is that it holds characters, at most
+	// size of them when size is not 0.
+	typ                string
+	text, numeric, key bool
+	size               int32
 }
+
+// rowTrigger is a trigger that can change a record that is written again. One that runs
+// after the write cannot.
+const rowTrigger = "NOT tgisinternal AND tgenabled IN ('O','A') AND tgtype&19=19"
 
 // Keep partition identities in both catalogs so an attach is never a drop.
 const recordCatalog = `
 SELECT c.oid,n.nspname,c.relname,format('%I.%I',n.nspname,c.relname),
  c.relispartition OR c.relkind='p',row_security_active(c.oid),
- coalesce(a.attnum,0)::smallint,coalesce(a.attname,'')
+ coalesce(a.attnum,0)::smallint,coalesce(a.attname,''),coalesce(format_type(a.atttypid,a.atttypmod),''),
+ coalesce(y.typcategory='S',false),coalesce(y.typcategory='N',false),
+ CASE WHEN a.atttypid IN ('varchar'::regtype,'bpchar'::regtype) AND a.atttypmod>4 THEN a.atttypmod-4 ELSE 0 END,
+ EXISTS(SELECT FROM pg_index i WHERE i.indrelid=c.oid AND i.indisprimary AND a.attnum=ANY(i.indkey)),
+ EXISTS(SELECT FROM pg_trigger WHERE tgrelid=c.oid AND ` + rowTrigger + `)
 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
 LEFT JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped AND a.attgenerated=''
+LEFT JOIN pg_type y ON y.oid=a.atttypid
 WHERE c.relkind IN ('r','p') AND left(n.nspname,3)<>'pg_' AND n.nspname<>'information_schema'
  AND NOT (c.oid=ANY(coalesce($1::oid[],'{}')))
 ORDER BY n.nspname,c.relname,a.attnum`
@@ -95,7 +111,8 @@ func snapshotRecords(ctx context.Context, conn *pgx.Conn, helpers []uint32, shar
 		var t recordTable
 		var c recordColumn
 		var restricted bool
-		if rows.Scan(&t.oid, &t.schema, &t.name, &t.label, &t.partition, &restricted, &c.number, &c.name) != nil {
+		if rows.Scan(&t.oid, &t.schema, &t.name, &t.label, &t.partition, &restricted, &c.number, &c.name,
+			&c.typ, &c.text, &c.numeric, &c.size, &c.key, &t.triggers) != nil {
 			return nil
 		}
 		if current == nil || current.oid != t.oid {
@@ -171,4 +188,33 @@ func (t *recordTable) measure(ctx context.Context, tx pgx.Tx) error {
 		dest = append(dest, &c.filled)
 	}
 	return tx.QueryRow(ctx, "SELECT "+strings.Join(parts, ",")+" FROM ONLY "+pgx.Identifier{t.schema, t.name}.Sanitize()).Scan(dest...)
+}
+
+// find is t in another snapshot: the same table, or the one that has its name now.
+func (s *recordSnapshot) find(t *recordTable) *recordTable {
+	var named *recordTable
+	for _, other := range s.tables {
+		if other.oid == t.oid {
+			return other
+		}
+		if other.label == t.label {
+			named = other
+		}
+	}
+	return named
+}
+
+// column is what c of an older snapshot is in t. A safe type change fills a new column and
+// gives it the old name, and a table that was built again has new numbers.
+func (t *recordTable) column(c *recordColumn, rebuilt bool) *recordColumn {
+	var named *recordColumn
+	for _, d := range t.columns {
+		if d.number == c.number && !rebuilt {
+			return d
+		}
+		if d.name == c.name {
+			named = d
+		}
+	}
+	return named
 }

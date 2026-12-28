@@ -125,10 +125,10 @@ func (c *recordCheck) findings(
 			note(slices.DeleteFunc(got.Rehearsal.RecordNotes, func(n string) bool { return slices.Contains(unread, n) })...)
 			if n := got.Rehearsal.RecordsCompared; len(findings) == 0 && n > 0 {
 				note("This change was started on the database of the version before it. No lost record was found in " +
-					plural(n, "table", "tables") + ". A value that changed is not checked.")
+					plural(n, "table", "tables") + ".")
 			}
 			return slices.DeleteFunc(findings, func(f report.Finding) bool {
-				return slices.ContainsFunc(rehearsed, func(r report.Finding) bool { return r.Where == f.Where && isRecordRule(r.Rule) })
+				return alreadySaid(rehearsed, f)
 			})
 		}
 		why = env.ShortCause(err)
@@ -144,6 +144,10 @@ func (c *recordCheck) findings(
 	return nil
 }
 
-func isRecordRule(rule string) bool {
-	return rule == gates.RuleRecordLoss || rule == gates.RuleRecordRemoval
+// alreadySaid is that the migration test found the same in that table. A question about
+// changed values does not hide a loss.
+func alreadySaid(rehearsed []report.Finding, f report.Finding) bool {
+	return slices.ContainsFunc(rehearsed, func(r report.Finding) bool {
+		return r.Where == f.Where && (r.Rule == gates.RuleRecordLoss || r.Rule == gates.RuleRecordRemoval || r.Rule == gates.RuleRecordRewrite && f.Rule == r.Rule)
+	})
 }
