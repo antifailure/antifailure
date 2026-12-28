@@ -29224,8 +29224,14 @@ generates values of the right type. It refuses writes unless ` + "`" + `antifail
 allows them. Statements it did not run are listed with the reason.
 
 ` + "`" + `concurrency` + "`" + `, ` + "`" + `duration_seconds` + "`" + `, ` + "`" + `transactions_per_client` + "`" + `, ` + "`" + `think_time_ms` + "`" + `,
-` + "`" + `seed` + "`" + ` and ` + "`" + `transaction_names` + "`" + ` are optional. If you leave one out, ` + "`" + `load.sql` + "`" + `
-decides.
+` + "`" + `seed` + "`" + `, ` + "`" + `transaction_names` + "`" + ` and ` + "`" + `compare` + "`" + ` are optional. If you leave one out,
+` + "`" + `load.sql` + "`" + ` decides.
+
+Setting ` + "`" + `compare` + "`" + ` to ` + "`" + `true` + "`" + ` runs the same SQL workload against this branch and
+its base branch in turns, matching ` + "`" + `af load compare --sql` + "`" + `. It starts what is not
+running and deletes the base branch's app copy at the end. It requires
+` + "`" + `load.comparison` + "`" + ` in ` + "`" + `antifailure.yaml` + "`" + ` and cannot be combined with
+` + "`" + `transaction_names` + "`" + `.
 
 Each result says how many transactions were open at the same moment. If that
 could not be sampled, it says so and does not report zero.

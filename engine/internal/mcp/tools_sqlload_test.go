@@ -772,3 +772,169 @@ func TestSQLWorkloadContention_AZeroIsAMeasurementAndIsReported(t *testing.T) {
 	require.Equal(t, 0, *doc.Contention.LockWaits)
 	require.Zero(t, doc.Contention.PairsTotal)
 }
+
+func TestReadSQLWorkloadRequest_CompareOption(t *testing.T) {
+	t.Parallel()
+	req, fault := readSQLWorkloadRequest(map[string]any{
+		"compare":     true,
+		"concurrency": json.Number("12"),
+	})
+	require.Nil(t, fault)
+	require.True(t, req.Compare)
+	require.Equal(t, 12, req.Clients)
+
+	_, fault = readSQLWorkloadRequest(map[string]any{"compare": "yes"})
+	require.NotNil(t, fault)
+	require.Equal(t, FaultInvalidArgument, fault.Code)
+
+	_, fault = readSQLWorkloadRequest(map[string]any{
+		"compare":           true,
+		"transaction_names": []any{"checkout"},
+	})
+	require.NotNil(t, fault)
+	require.Equal(t, FaultInvalidArgument, fault.Code)
+}
+
+func TestRunSQLWorkload_CompareReturnsTwoSidedComparison(t *testing.T) {
+	t.Parallel()
+	send := func(_ context.Context, req sqlWorkloadRequest) (sqlWorkloadOutcome, error) {
+		require.True(t, req.Compare)
+		return sqlWorkloadOutcome{
+			Compare: &sqlComparison{
+				Result: &env.LoadCompareResult{
+					SQL:              true,
+					SQLSource:        sqlload.SourceStatementStatistics,
+					Rev:              "main",
+					CandidateRev:     "HEAD",
+					Golden:           "g1",
+					Rounds:           4,
+					Clients:          8,
+					BaselineTornDown: true,
+					BaselineSQL: &sqlload.Result{
+						Transactions: 1000,
+						TPS:          100,
+						Overall:      load.Latency{P95Ms: 12},
+					},
+					CandidateSQL: &sqlload.Result{
+						Transactions: 900,
+						TPS:          90,
+						Overall:      load.Latency{P95Ms: 18},
+					},
+				},
+			},
+		}, nil
+	}
+
+	h := newToolHarness(t)
+	native, body, fault := runSQLWorkload(
+		context.Background(), sqlProject(), h.engine, send,
+		h.newRun(t, "run_sql_workload"), sqlWorkloadRequest{Compare: true}, "")
+
+	require.Nil(t, fault)
+	require.Equal(t, report.VerdictPass, native)
+	require.Contains(t, body.Summary, "Base branch 100.0 TPS")
+	require.Contains(t, body.Summary, "this branch 90.0 TPS")
+	require.Contains(t, body.Summary, "4 rounds")
+	doc := body.Detail.(*sqlComparisonDoc)
+	require.True(t, doc.Compare)
+	require.Equal(t, 4, doc.Rounds)
+	require.Equal(t, "pg_stat_statements", doc.SQLSource)
+	require.NotNil(t, doc.BaselineSQL)
+	require.NotNil(t, doc.CandidateSQL)
+	require.Contains(t, metricNames(body.Metrics), "baseline_tps")
+	require.Contains(t, metricNames(body.Metrics), "candidate_tps")
+}
+
+func TestRunSQLWorkload_CompareThresholdBreachFails(t *testing.T) {
+	t.Parallel()
+	send := func(context.Context, sqlWorkloadRequest) (sqlWorkloadOutcome, error) {
+		return sqlWorkloadOutcome{
+			Compare: &sqlComparison{
+				ErrorRate: 0.05,
+				Result: &env.LoadCompareResult{
+					SQL:              true,
+					Rounds:           2,
+					BaselineTornDown: true,
+					BaselineSQL:      &sqlload.Result{Transactions: 100, TPS: 50},
+					CandidateSQL:     &sqlload.Result{Transactions: 90, TransactionsFailed: 10, TPS: 45, ErrorRate: 0.10},
+				},
+			},
+		}, nil
+	}
+
+	h := newToolHarness(t)
+	native, body, fault := runSQLWorkload(
+		context.Background(), sqlProject(), h.engine, send,
+		h.newRun(t, "run_sql_workload"), sqlWorkloadRequest{Compare: true}, "")
+
+	require.Nil(t, fault)
+	require.Equal(t, report.VerdictFail, native)
+	require.NotEmpty(t, body.Findings.Items)
+	require.Equal(t, ruleSQLWorkload, body.Findings.Items[0].Rule)
+}
+
+func TestRunSQLWorkload_CompareMissingSideIsUnverifiedAndLeakedEnvIsGuarded(t *testing.T) {
+	t.Parallel()
+	send := func(context.Context, sqlWorkloadRequest) (sqlWorkloadOutcome, error) {
+		return sqlWorkloadOutcome{
+			Compare: &sqlComparison{
+				Result: &env.LoadCompareResult{
+					SQL:              true,
+					Rounds:           1,
+					BaselineTornDown: false,
+					BaselineBranch:   "af-base-123",
+					BaselineSQL:      nil,
+					CandidateSQL:     &sqlload.Result{Transactions: 100, TPS: 50},
+				},
+			},
+		}, nil
+	}
+
+	h := newToolHarness(t)
+	native, body, fault := runSQLWorkload(
+		context.Background(), sqlProject(), h.engine, send,
+		h.newRun(t, "run_sql_workload"), sqlWorkloadRequest{Compare: true}, "")
+
+	require.Nil(t, fault)
+	require.Equal(t, report.VerdictUnverified, native)
+	doc := body.Detail.(*sqlComparisonDoc)
+	require.False(t, doc.BaselineTornDown)
+	require.Equal(t, "af-base-123", doc.BaselineBranch)
+	var hasLeak bool
+	for _, ev := range body.Evidence {
+		if ev.Kind == "leaked_environment" {
+			hasLeak = true
+			require.Contains(t, ev.Note, "af down --branch af-base-123")
+		}
+	}
+	require.True(t, hasLeak)
+}
+
+func TestRunSQLWorkload_CompareErrorsMapToFaults(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		err       error
+		wantCode  FaultCode
+		retryable bool
+	}{
+		{"no comparison block", errNoComparison, FaultInvalidArgument, false},
+		{"comparison disabled", errComparisonOff, FaultInvalidArgument, false},
+		{"same commit", env.ErrLoadBaselineNothingVaried, FaultInvalidArgument, false},
+		{"runtime failure", errors.New("boom"), FaultSafetyUnavailable, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			send := func(context.Context, sqlWorkloadRequest) (sqlWorkloadOutcome, error) {
+				return sqlWorkloadOutcome{}, tc.err
+			}
+			h := newToolHarness(t)
+			_, _, fault := runSQLWorkload(
+				context.Background(), sqlProject(), h.engine, send,
+				h.newRun(t, "run_sql_workload"), sqlWorkloadRequest{Compare: true}, "")
+			require.NotNil(t, fault)
+			require.Equal(t, tc.wantCode, fault.Code)
+			require.Equal(t, tc.retryable, fault.Retryable)
+		})
+	}
+}
