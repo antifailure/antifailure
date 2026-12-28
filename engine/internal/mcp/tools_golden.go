@@ -554,6 +554,8 @@ type goldenFindingDoc struct {
 	Column   string `json:"column"`
 	Detector string `json:"detector"`
 	Rows     int64  `json:"rows"`
+	// Keep is for the person to decide on, and not for the agent.
+	Keep string `json:"first_rule_if_the_person_wants_to_keep_it,omitempty"`
 }
 
 // boundIdentifiers passes at most limit names through safeIdentifier.
@@ -615,10 +617,13 @@ func goldenBody(outcome goldenOutcome) *ResultBody {
 			break
 		}
 		table, _ := safeIdentifier(f.Schema + "." + f.Table)
-		column, _ := safeIdentifier(f.Column)
+		column, named := safeIdentifier(f.Column)
+		if table == withheldName || !named {
+			f.Keep = ""
+		}
 		detector, _ := safeIdentifier(f.Detector)
 		doc.Findings = append(doc.Findings, goldenFindingDoc{
-			Table: table, Column: column, Detector: detector, Rows: int64(f.Rows),
+			Table: table, Column: column, Detector: detector, Rows: int64(f.Rows), Keep: f.Keep,
 		})
 	}
 

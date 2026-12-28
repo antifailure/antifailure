@@ -328,8 +328,17 @@ func (a Assignment) keepLine() string {
 	if a.Link != "" {
 		link = ", link: " + yamlString(a.Link)
 	}
-	return fmt.Sprintf("- {table: %s, column: %s, transform: %q%s, keep_keys: true}",
-		yamlString(a.ruleTable()), yamlString(a.Column.Name), a.Transform, link)
+	return fmt.Sprintf("- {%s, transform: %q%s, keep_keys: true}", a.ruleHead(), a.Transform, link)
+}
+
+// ruleHead is how a rule for exactly this column begins. As the first rule it wins against
+// the one that decides now.
+func (a Assignment) ruleHead() string {
+	head := "table: " + yamlString(a.ruleTable()) + ", column: " + yamlString(a.Column.Name)
+	if a.ruleType != "" {
+		head += ", type: " + yamlString(a.ruleType)
+	}
+	return head
 }
 
 // ruleTable is the name a rule finds this table by at the next refresh too. A ClickHouse

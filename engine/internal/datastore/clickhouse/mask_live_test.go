@@ -408,6 +408,36 @@ func TestMaskLive_TheLineForKeysInsideJSONKeepsThem(t *testing.T) {
 	require.NotContains(t, got, "0770")
 }
 
+// Names that a broad rule keeps stop the copy. The line in the refusal works at the next
+// refresh, which is a database of another name.
+func TestMaskLive_TheLineKeepsAColumnWithNames(t *testing.T) {
+	server := requireServer(t)
+	rules := []masking.Rule{{Column: "composer", Transform: "preserve", Why: "a shortcut"}, {Column: "singers", Transform: "preserve", Why: "a shortcut"}}
+	refresh := func(name string) verify.Report {
+		s := newScratch(t, server, name)
+		s.exec("CREATE TABLE track (id UInt32, composer Nullable(String), singers Array(String)) ENGINE = MergeTree ORDER BY id")
+		s.exec("INSERT INTO track VALUES (1, 'Maria Quennel', ['Anna Venn']), (2, 'Peter Marrable', [])")
+		set, err := masking.NewRuleSet(rules)
+		require.NoError(t, err)
+		res, err := clickhouse.Mask(context.Background(), s.url, clickhouse.MaskOptions{Key: testKey(t), Rules: set, RulesHash: "live"})
+		require.NoError(t, err)
+		report, err := clickhouse.Scan(context.Background(), s.url, clickhouse.ScanOptions{Masked: res.Masked})
+		require.NoError(t, err)
+		return report
+	}
+	report := refresh("keepone")
+	require.Len(t, report.Findings, 1)
+	require.Equal(t, verify.LooksPerson, report.Findings[0].Detector)
+	require.Len(t, report.Kept, 1)
+	require.True(t, report.Kept[0].Cut, "a list is not taken apart here, and that is said")
+	var added []masking.Rule
+	require.NoError(t, yaml.Unmarshal([]byte(report.Findings[0].Keep), &added))
+	rules = append(added, rules...)
+	report = refresh("keeptwo")
+	require.Empty(t, report.Findings)
+	require.Len(t, report.Kept, 2)
+}
+
 // TestEngineNameIsTheSameInAllThreePlaces is the check that keeps a dialect
 // from being registered under a name nothing looks up.
 //

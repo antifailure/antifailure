@@ -92,6 +92,8 @@ type VerifyJSON struct {
 	NotLooked   []string `json:"not_looked_at,omitempty"`
 	// ReplacedKeys names the columns with JSON that the app may not be able to read.
 	ReplacedKeys []verify.ReplacedKeys `json:"replaced_keys,omitempty"`
+	// Kept names the columns that hold real values and are not plainly harmless.
+	Kept []verify.KeptColumn `json:"kept,omitempty"`
 }
 
 // UnreadJSON is one column the scanner could not read.
@@ -112,11 +114,12 @@ func verifyJSON(report verify.Report) VerifyJSON {
 		Skipped: report.Skipped, Unruled: report.Unruled, UnruledCount: len(report.Unruled),
 		Definitions: report.Definitions, NotLooked: report.NotLooked,
 		ReplacedKeys: report.ReplacedKeys,
+		Kept:         report.Kept,
 	}
 	for _, f := range report.Findings {
 		doc.Findings = append(doc.Findings, FindingJSON{
 			Table: f.Schema + "." + f.Table, Column: f.Column,
-			Detector: f.Detector, Example: f.Example, Rows: f.Rows,
+			Detector: f.Detector, Example: f.Example, Rows: f.Rows, Keep: f.Keep,
 		})
 	}
 	for _, u := range report.Unread {
@@ -178,6 +181,9 @@ func printVerifyCoverage(env *Env, report verify.Report) {
 	for _, r := range report.ReplacedKeys {
 		env.Out.Printf("  %s %s\n      %s\n", env.Out.S(StyleWarn, SymbolWarn), env.Out.Wrap(r.Explain(), 4), r.Keep)
 	}
+	for _, k := range report.Kept {
+		env.Out.Printf("  %s %s\n", env.Out.S(StyleWarn, SymbolWarn), k)
+	}
 	printDefinitions(env, report.Definitions)
 	for _, place := range report.NotLooked {
 		// What no scan ever looks at is in the documentation and in the signed
@@ -237,6 +243,7 @@ type FindingJSON struct {
 	Detector string `json:"detector"`
 	Example  string `json:"example"`
 	Rows     int    `json:"rows"`
+	Keep     string `json:"keep,omitempty"`
 }
 
 func newMaskCommand(env *Env) *cobra.Command {

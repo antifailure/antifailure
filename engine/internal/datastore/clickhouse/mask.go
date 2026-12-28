@@ -86,6 +86,8 @@ type MaskResult struct {
 	CopiedUnchanged []string
 	// ReplacedKeys names the columns with JSON in which keys were replaced.
 	ReplacedKeys []verify.ReplacedKeys
+	// Masked is what the scan of the copy has to know.
+	Masked *verify.Masked
 }
 
 // Mask applies a masking plan to a ClickHouse database.
@@ -148,6 +150,7 @@ func Mask(ctx context.Context, url secrets.Value, opts MaskOptions) (MaskResult,
 		progress(fmt.Sprintf("masked %s (%d rows, %d distinct values)", tp.Table.Name, rows, values))
 	}
 	res.ReplacedKeys = keys.Replaced()
+	res.Masked = plan.Masked("")
 	return res, nil
 }
 

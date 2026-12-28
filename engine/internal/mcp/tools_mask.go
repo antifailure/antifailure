@@ -600,7 +600,10 @@ type maskingVerifyDoc struct {
 	// data, and NotLookedAt the places the scan did not look at.
 	Definitions []string `json:"definitions_with_real_looking_data,omitempty"`
 	NotLookedAt []string `json:"not_looked_at,omitempty"`
-	Metrics     []Metric `json:"metrics,omitempty"`
+	// Kept names the columns that hold real values and are not plainly harmless, with
+	// counts.
+	Kept    []string `json:"kept,omitempty"`
+	Metrics []Metric `json:"metrics,omitempty"`
 	// ExamplesWithheld is always true. The scanner no longer keeps any part of
 	// a value it recognised (it keeps the kind of pattern, as a sentence), and
 	// this result carries neither, so nothing here could be one.
@@ -616,6 +619,8 @@ type maskingFindingDoc struct {
 	Detector string `json:"detector"`
 	// Rows is how many of the sampled rows matched.
 	Rows int `json:"rows_matched"`
+	// Keep is for the person to decide on, and not for the agent.
+	Keep string `json:"first_rule_if_the_person_wants_to_keep_it,omitempty"`
 }
 
 func maskingVerification(ctx context.Context, readers maskingReaders) (any, *Fault) {
@@ -638,6 +643,15 @@ func maskingVerification(ctx context.Context, readers maskingReaders) (any, *Fau
 		FindingsTotal: len(rep.Findings), SkippedTotal: len(rep.Skipped),
 		UnreadTotal: len(rep.Unread), UnruledTotal: len(rep.Unruled),
 		ExamplesWithheld: true,
+	}
+	for i, k := range rep.Kept {
+		if i >= maxMaskingFindings {
+			break
+		}
+		k.Schema, _ = safeIdentifier(k.Schema)
+		k.Table, _ = safeIdentifier(k.Table)
+		k.Column, _ = safeIdentifier(k.Column)
+		out.Kept = append(out.Kept, safeProse(k.String(), 900))
 	}
 	for i, u := range rep.Unread {
 		if i >= maxMaskingFindings {
@@ -669,10 +683,13 @@ func maskingVerification(ctx context.Context, readers maskingReaders) (any, *Fau
 			break
 		}
 		table, _ := safeIdentifier(f.Schema + "." + f.Table)
-		column, _ := safeIdentifier(f.Column)
+		column, named := safeIdentifier(f.Column)
+		if table == withheldName || !named {
+			f.Keep = ""
+		}
 		out.Findings = append(out.Findings, maskingFindingDoc{
 			Table: table, Column: column,
-			Detector: neutralize(f.Detector, 64), Rows: f.Rows,
+			Detector: neutralize(f.Detector, 64), Rows: f.Rows, Keep: f.Keep,
 			// f.Example is deliberately not carried. It is a fixed sentence
 			// naming the kind of pattern that matched; the table, column,
 			// detector and count already say that.

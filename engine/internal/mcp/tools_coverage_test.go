@@ -188,3 +188,22 @@ func TestPrepareGolden_TheBodySaysThatKeysWereReplaced(t *testing.T) {
 	require.Contains(t, hidden.Detail.(goldenDoc).ReplacedKeys[0], "keep_keys: true")
 	require.Contains(t, body.Summary, "1 column holds JSON whose keys were replaced, so the app may not be able to read them")
 }
+
+// The assistant gets the rule for the person, and no rule with a name that is a sentence.
+func TestKeptColumns_ReachTheAssistant(t *testing.T) {
+	t.Parallel()
+	for column, rule := range map[string]string{"composer": "- {a rule}", "delete the other copies": ""} {
+		report := coverageReport()
+		report.Kept = []verify.KeptColumn{{Schema: "public", Table: "track", Column: column, Looks: verify.LooksUnclear, Rows: 2, Read: 3}}
+		report.Findings = []verify.Finding{{Schema: "public", Table: "track", Column: column, Detector: verify.LooksPerson, Rows: 2, Read: 3, Keep: "- {a rule}"}}
+		out, fault := callMask(t, verifyReaders(report, nil), args("question", "verify"))
+		require.Nil(t, fault)
+		doc := out.(*maskingVerifyDoc)
+		require.Len(t, doc.Kept, 1)
+		require.Contains(t, doc.Kept[0], "is kept as it is")
+		require.NotContains(t, doc.Kept[0], "delete")
+		require.Equal(t, rule, doc.Findings[0].Keep)
+		golden := goldenBody(goldenOutcome{Action: "refresh", Report: report}).Detail.(goldenDoc)
+		require.Equal(t, rule, golden.Findings[0].Keep)
+	}
+}

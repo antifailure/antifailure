@@ -60,7 +60,7 @@ func fixedAttestation(t *testing.T) verify.Attestation {
 		SampleSize:  2000,
 		Findings: []verify.Finding{{
 			Schema: "public", Table: "users", Column: "email",
-			Detector: "email", Example: "looks like an email address", Rows: 3,
+			Detector: "email", Example: "looks like an email address", Rows: 3, Read: 4, Keep: "- {rule}",
 		}},
 		Skipped: []string{"public.events.payload: larger than the sample limit"},
 		Unread: []verify.UnreadColumn{{
@@ -72,6 +72,10 @@ func fixedAttestation(t *testing.T) verify.Attestation {
 		NotLooked:   []string{"the server's log"},
 		ReplacedKeys: []verify.ReplacedKeys{{
 			Column: "public.users.settings", Keys: 1000, More: true, Keep: "keep_keys: true",
+		}},
+		Kept: []verify.KeptColumn{{
+			Schema: "public", Table: "users", Column: "nick", Looks: verify.LooksPerson,
+			Rows: 3, Read: 4, All: true, Cut: true, Later: map[string]int{"email": 2}, Decided: true,
 		}},
 	}
 	a, err := verify.Sign(report, "gv_20260913120000000000_c47a6bd6", "c47a6bd655fef26e",
@@ -114,6 +118,8 @@ func TestTheFixtureSetsEveryFieldOfTheSignedShape(t *testing.T) {
 	requireEveryField(t, "UnreadColumn", reflect.ValueOf(a.Report.Unread[0]))
 	require.NotEmpty(t, a.Report.ReplacedKeys)
 	requireEveryField(t, "ReplacedKeys", reflect.ValueOf(a.Report.ReplacedKeys[0]))
+	require.NotEmpty(t, a.Report.Kept)
+	requireEveryField(t, "KeptColumn", reflect.ValueOf(a.Report.Kept[0]))
 }
 
 func requireEveryField(t *testing.T, name string, v reflect.Value) {

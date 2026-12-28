@@ -103,7 +103,7 @@ func (o *Orchestrator) MaskingKey(ctx context.Context, s *session) (*masking.Key
 // this is the one place reached without one. Every other caller of a manifest
 // field in this file runs inside a command that loaded a project, so a nil
 // there would be a bug worth crashing on. rules is now also called from
-// verifyDatabase, by way of unruledColumns, and verification is the step that
+// verifyDatabase, by way of planOf, and verification is the step that
 // runs against a database somebody else masked: a branch, a published golden,
 // a pull. A missing manifest means the same thing a missing rules file already
 // meant, which is the built in rule set, so it is answered rather than
@@ -1001,14 +1001,15 @@ func (o *Orchestrator) verifyDatabase(
 	o.event(s, events.MaskVerifying, "reading the masked copy back",
 		events.F("phase", "verifying"))
 
-	unruled, err := o.unruledColumns(ctx, conn)
+	plan, err := o.planOf(ctx, conn)
 	if err != nil {
 		return verify.Report{}, "", err
 	}
 	report, err := verify.Scan(ctx, conn, verify.Options{
 		Now:      func() time.Time { return o.opts.Clock.Now() },
 		Progress: func(line string) { o.progress("verification: " + line) },
-		Unruled:  unruled,
+		Unruled:  plan.CopiedUnchangedNames(),
+		Masked:   plan.Masked(""),
 	})
 	if err != nil {
 		return report, "", aferrors.Wrap(err, aferrors.AFMSK002,
@@ -1031,6 +1032,7 @@ func (o *Orchestrator) verifyDatabase(
 		return report, "", err
 	}
 
+	o.tellKept("", report)
 	if !report.Clean() {
 		// The refusal that the whole product rests on. A golden that fails
 		// here is never published, so it can never be branched, so no
@@ -1082,8 +1084,21 @@ func (o *Orchestrator) verifyDatabase(
 	return report, string(body), nil
 }
 
-// unruledColumns names the columns masking copied unchanged because no rule
-// covered them, for the verification scan to carry.
+// tellKept names the columns that hold real values, and for each one that stops the
+// copy the line that keeps it.
+func (o *Orchestrator) tellKept(store string, report verify.Report) {
+	for _, k := range report.Kept {
+		o.progress(store + k.String())
+	}
+	for _, f := range report.Findings {
+		if f.Keep != "" {
+			o.progress(store + f.String())
+		}
+	}
+}
+
+// planOf is the plan for a copy, for the verification scan to carry which columns
+// masking left as they are.
 //
 // Computed here, beside the scan, rather than handed down from the masking
 // step, because three of the four paths that verify a database never masked
@@ -1092,17 +1107,17 @@ func (o *Orchestrator) verifyDatabase(
 // The rules file on this machine is the one thing all four have, and a plan
 // built from it against the database being scanned is exactly the list af
 // mask plan would print at the bottom.
-func (o *Orchestrator) unruledColumns(ctx context.Context, conn *pgx.Conn) ([]string, error) {
+func (o *Orchestrator) planOf(ctx context.Context, conn *pgx.Conn) (masking.Plan, error) {
 	rules, hash, err := o.rules()
 	if err != nil {
-		return nil, err
+		return masking.Plan{}, err
 	}
 	tables, err := masking.ReadCatalog(ctx, conn)
 	if err != nil {
-		return nil, aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
+		return masking.Plan{}, aferrors.Wrap(err, aferrors.AFMSK010, "detail", err.Error())
 	}
 	// Deferred keys on: this reports what the refresh copied unchanged, so it must read the same plan the refresh runs.
-	return masking.BuildPlan(tables, rules.WithDeferredKeys().Probing(masking.NewPostgresProber(conn)).Assign(tables), hash).CopiedUnchangedNames(), nil
+	return masking.BuildPlan(tables, rules.WithDeferredKeys().Probing(masking.NewPostgresProber(conn)).Assign(tables), hash), nil
 }
 
 // describeSkip splits one of verify.Scan's skipped lines into the fields the
@@ -1440,11 +1455,11 @@ func (o *Orchestrator) MaskVerify(ctx context.Context) (verify.Report, error) {
 }
 
 func (o *Orchestrator) scanCopy(ctx context.Context, conn *pgx.Conn) (verify.Report, error) {
-	unruled, err := o.unruledColumns(ctx, conn)
+	plan, err := o.planOf(ctx, conn)
 	if err != nil {
 		return verify.Report{}, err
 	}
-	opts := verify.Options{Now: o.opts.Clock.Now, Unruled: unruled}
+	opts := verify.Options{Now: o.opts.Clock.Now, Unruled: plan.CopiedUnchangedNames(), Masked: plan.Masked("")}
 	if db := o.opts.Manifest.Database; db != nil && db.Provider == schema.DBPgURL {
 		return pgurl.ScanCopy(ctx, conn, opts)
 	}

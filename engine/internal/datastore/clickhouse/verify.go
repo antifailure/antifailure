@@ -24,6 +24,8 @@ type ScanOptions struct {
 	// covered them. It is what decides whether an unreadable column with a
 	// secret's name is a finding or a note.
 	Unruled []string
+	// Masked is what masking this copy did, and may be nil.
+	Masked *verify.Masked
 	// Progress receives a line per table, and may be nil.
 	Progress func(string)
 	// Now is the time source.
@@ -47,6 +49,7 @@ func Scan(ctx context.Context, url secrets.Value, opts ScanOptions) (verify.Repo
 	return verify.ScanSource(ctx, source(c), verify.Options{
 		SampleSize: opts.SampleSize,
 		Unruled:    opts.Unruled,
+		Masked:     opts.Masked,
 		Progress:   opts.Progress,
 		Now:        opts.Now,
 	})

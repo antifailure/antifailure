@@ -35,9 +35,8 @@ The scan reads up to 2,000 rows from each column and looks for:
 - private keys, JSON Web Tokens, and credentials with a known provider prefix
 - Stripe identifiers such as `cus_`, `sub_`, `in_`, `pm_` and `price_`
 
-**It cannot recognize a person's name or a street address.** It also reads a
-sample, so it can miss a rare value. Your [masking rules](/docs/concepts/masking)
-are what protect those columns.
+In a column that keeps your real values it also looks for names of people and street
+addresses, see [below](#columns-that-keep-your-real-values).
 
 A Stripe identifier is not a secret, but it points to one real customer. Mask it
 with `prefixed_id`, which the scan accepts.
@@ -62,10 +61,48 @@ rules:
     why: "customers paste anything into this field"
 ```
 
-**There is no setting to ignore a finding.** A `preserve` rule copies the column
+**There is no setting to ignore one of these findings.** A `preserve` rule copies the column
 unchanged, and the scan still reads it, so the same value fails again. If the
 finding is a false alarm, mask the column with a transform that keeps the shape
 your app needs. See [transforms](/docs/reference/transforms).
+
+## Columns that keep your real values
+
+A column keeps its real values when a `preserve` rule says so. Masking does not touch
+it, so the scan reads all of its text and not only 2,000 rows. It stops after five
+seconds for each table. MySQL and ClickHouse are read up to 100,000 values for each
+column. The scan judges the column by its name, by how many different values it has, and
+by what they look like. It also looks inside JSON and lists.
+
+| The column holds | What happens |
+| --- | --- |
+| names of people or street addresses | The copy is refused |
+| text that people wrote, with or without names in it | The column is listed as "kept as it is" |
+| states, country codes, product names, ids | Nothing is said |
+
+A name can belong to somebody who is not your customer, such as the composer of a song.
+The refusal then holds the rule that keeps this column. Put it first in your masking rules,
+above the others, because a rule for many columns can win against one that stands below it:
+
+```
+public.track.composer still holds your real values, and 90 of 90 look like names of people.
+If they are not your customers, add this as the first rule in your masking rules:
+- {table: "public.track", column: "composer", transform: preserve, why: "holds nothing about our customers"}
+```
+
+A rule for exactly this column is your answer. The next refresh passes and lists the
+column. A rule with `*`, or one without a table, is no answer.
+
+E-mail addresses, card numbers, phone numbers and keys refuse the copy when they are in
+the first 2,000 values, as in any other column. The ones further on are listed with their
+kind and how many there are.
+
+A column is also listed when the scan did not read all of it, for example because the time
+was up, because its values are lists inside lists, or because it holds bytes. The list
+says how many values were read.
+
+A login made of a name, such as `jane.roe`, does not count as a name. Names in a script
+other than the Latin one are found by the name of the column.
 
 ## Columns it cannot read
 

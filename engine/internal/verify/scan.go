@@ -47,6 +47,10 @@ type Finding struct {
 	Example string `json:"example"`
 	// Rows is how many sampled rows matched.
 	Rows int `json:"rows"`
+	// Read is how many values were read, for a column that is judged as a whole.
+	Read int `json:"read,omitempty"`
+	// Keep is the rule that keeps exactly this column as it is.
+	Keep string `json:"keep,omitempty"`
 }
 
 // String renders a finding for a person.
@@ -61,6 +65,14 @@ func (f Finding) String() string {
 	}
 	if f.Detector == DetectorWayOut {
 		return fmt.Sprintf("the %s %s, so the copy can reach another server", f.Table+" "+f.Column, f.Example)
+	}
+	if class := looksClass(f.Detector); class != "" {
+		said := fmt.Sprintf("%s.%s.%s still holds your real values, and %d of %d look like %s",
+			f.Schema, f.Table, f.Column, f.Rows, f.Read, class)
+		if f.Keep != "" {
+			said += ". If they are not your customers, add this as the first rule in your masking rules: " + f.Keep
+		}
+		return said
 	}
 	return fmt.Sprintf("%s.%s.%s holds data that %s (%d of the sampled rows)",
 		f.Schema, f.Table, f.Column, f.Example, f.Rows)
@@ -162,6 +174,9 @@ type Report struct {
 	NotLooked []string `json:"not_looked_at,omitempty"`
 	// ReplacedKeys names the columns with JSON in which masking replaced keys.
 	ReplacedKeys []ReplacedKeys `json:"replaced_keys,omitempty"`
+	// Kept names the columns that hold what production holds and are not plainly
+	// harmless.
+	Kept []KeptColumn `json:"kept,omitempty"`
 }
 
 // ReplacedKeys says how many different keys inside the JSON of a column were replaced,
@@ -177,15 +192,15 @@ type ReplacedKeys struct {
 
 // Explain says what it means for the app. What comes after it is Keep.
 func (r ReplacedKeys) Explain() string {
-	count, where := strconv.Itoa(r.Keys), "your masking rules"
+	count, where := strconv.Itoa(r.Keys), "as the first rule in your masking rules"
 	if r.More {
 		count += " or more"
 	}
 	if strings.HasPrefix(r.Keep, "keep_keys") {
-		where = "the masking rule of this column"
+		where = "to the masking rule of this column"
 	}
 	return fmt.Sprintf("%s holds JSON. Different keys in it that were replaced, because they could be names of people: %s. "+
-		"The app may not be able to read this column. If the keys are names of fields, add this line to %s "+
+		"The app may not be able to read this column. If the keys are names of fields, add this %s "+
 		"and run 'af golden refresh'. The values stay masked:", r.Column, count, where)
 }
 
@@ -243,6 +258,11 @@ type Options struct {
 	// rule the column was rewritten, whatever the scanner can see of it, and
 	// without one it holds exactly what production held.
 	Unruled []string
+	// Masked is what masking did, and may be nil.
+	Masked *Masked
+	// TableTime is how long the kept columns of one table are read. Zero uses the
+	// default.
+	TableTime time.Duration
 }
 
 // Scan reads back a Postgres database and reports what still looks real.
@@ -389,6 +409,12 @@ func ScanSource(ctx context.Context, src Source, opts Options) (Report, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	if opts.TableTime <= 0 {
+		opts.TableTime = DefaultTableTime
+	}
+	if opts.Masked == nil {
+		opts.Masked = &Masked{}
+	}
 	report := Report{
 		Scanner: "antifailure/verify/2", Engine: src.Engine(),
 		StartedAt:  opts.Now().UTC(),
@@ -407,6 +433,7 @@ func ScanSource(ctx context.Context, src Source, opts Options) (Report, error) {
 	sort.Strings(report.Unruled)
 
 	seenTables := map[string]bool{}
+	timeLeft := map[string]*time.Duration{}
 	for _, c := range columns {
 		seenTables[c.Schema+"."+c.Table] = true
 		// A column the caller's list does not name is taken as ruled, and the
@@ -428,7 +455,33 @@ func ScanSource(ctx context.Context, src Source, opts Options) (Report, error) {
 		}
 		report.Columns++
 
-		rows, sampled, opaque, scanErr := scanColumn(ctx, src, c, opts.SampleSize)
+		ordinary := func(yield func(Row) error) error { return src.Sample(ctx, c, opts.SampleSize, yield) }
+		read := ordinary
+		var shape *Shape
+		var all bool
+		original, kept := opts.Masked.Kept[c.Schema+"."+c.Table+"."+c.Name]
+		if kept && c.Type == "bytea" {
+			shape = &Shape{cut: true} // Named, and nothing in it is judged.
+		} else if kept {
+			// It holds the original values, so all of them count and not only a sample.
+			left := timeLeft[c.Schema+"."+c.Table]
+			if left == nil {
+				limit := opts.TableTime
+				left = &limit
+				timeLeft[c.Schema+"."+c.Table] = left
+			}
+			shape = &Shape{}
+			read = func(yield func(Row) error) (err error) {
+				all, err = readKept(ctx, src, c, opts.SampleSize, left, yield)
+				return err
+			}
+		}
+		rows, sampled, opaque, scanErr := scanColumn(c, read, shape, opts.SampleSize)
+		if errors.Is(scanErr, errTimeUp) {
+			shape = &Shape{}
+			rows, sampled, opaque, scanErr = scanColumn(c, ordinary, shape, opts.SampleSize)
+			all = sampled < opts.SampleSize
+		}
 		if scanErr != nil {
 			// A column that could not be read is recorded rather than ignored.
 			// Ignoring it would let an unreadable column count as a clean one.
@@ -437,6 +490,9 @@ func ScanSource(ctx context.Context, src Source, opts Options) (Report, error) {
 			continue
 		}
 		report.RowsSampled += int64(sampled)
+		if kept {
+			rows = append(rows, report.judgeKept(c, shape, sampled, all, original)...)
+		}
 		report.Findings = append(report.Findings, rows...)
 		if opaque > 0 {
 			// A bytea column is read as UTF-8 where it decodes, and a value
@@ -586,15 +642,18 @@ func (r *Report) noteUnread(c Column, reason string, ruled bool) {
 // could not turn into text, which is only ever non zero for a column read as
 // bytes.
 //
+// Of a kept column every row is read, and only a hit in the first rows is a finding, as it is
+// for any other column. Later ones are counted for the list of kept columns: how far the
+// time reaches must not decide whether a copy is refused.
+//
 // The reading is here and the statement is in the dialect, which is the whole
 // division: what counts as a leak is the same question in every store, and
 // how to ask for the values is not.
-func scanColumn(
-	ctx context.Context, src Source, c Column, limit int,
-) ([]Finding, int, int, error) {
+func scanColumn(c Column, read func(func(Row) error) error, shape *Shape, first int) ([]Finding, int, int, error) {
 	counts := map[string]int{}
+	detectors := Detectors()
 	sampled, opaque := 0, 0
-	err := src.Sample(ctx, c, limit, func(row Row) error {
+	err := read(func(row Row) error {
 		if len(row) == 0 {
 			return nil
 		}
@@ -610,10 +669,21 @@ func scanColumn(
 		} else {
 			value = string(row[0])
 		}
-		for _, d := range Detectors() {
-			if d.Match(value) {
+		for _, d := range detectors {
+			switch {
+			case !d.Match(value):
+			case shape != nil && sampled > first:
+				if shape.later == nil {
+					shape.later = map[string]int{}
+				}
+				shape.later[d.Name]++
+			default:
 				counts[d.Name]++
 			}
+		}
+		if shape != nil && c.Type != "bytea" {
+			shape.cut = shape.cut || nestedType.MatchString(c.Type) && composite.MatchString(value)
+			shape.Add(value)
 		}
 		return nil
 	})
@@ -674,6 +744,8 @@ func patternClass(detector string) string {
 		return "looks like a phone number"
 	case "ip-address":
 		return "looks like an IP address"
+	case LooksPerson, LooksAddress:
+		return "looks like " + looksClass(detector)
 	default:
 		return "matches the " + detector + " detector"
 	}
