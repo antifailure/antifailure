@@ -76,7 +76,7 @@ func TestCompareStarts(t *testing.T) {
 		"nothing in the old database": {[]*Records{held(0, 0), held(0, 0), held(0, 0)}, held(0, 0), nil, "", "left none in its database"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := CompareStarts(c.base, c.after, c.added)
+			r := CompareStarts(c.base, c.after, nil, c.added)
 			if c.kind == "" {
 				require.Empty(t, r.Records)
 				require.Contains(t, r.RecordSummary(), c.says)
@@ -92,10 +92,10 @@ func TestCompareStarts(t *testing.T) {
 			require.Equal(t, compared, r.RecordsCompared)
 		})
 	}
-	require.Contains(t, CompareStarts(steady, held(6, 6), nil).Records[0].Detail, "behind its comment sign")
+	require.Contains(t, CompareStarts(steady, held(6, 6), nil, nil).Records[0].Detail, "behind its comment sign")
 	more := withUsers(held(12, 12))
 	more.snap.tables[1].count = 6
-	r := CompareStarts([]*Records{withUsers(held(9, 9)), withUsers(held(9, 9)), withUsers(held(9, 9))}, more, nil)
+	r := CompareStarts([]*Records{withUsers(held(9, 9)), withUsers(held(9, 9)), withUsers(held(9, 9))}, more, nil, nil)
 	require.Equal(t, []string{"Not checked: lost records in public.orders, public.users, because new records could hide a lost one."}, r.RecordNotes)
 	require.Zero(t, r.RecordsCompared)
 }
@@ -137,7 +137,7 @@ func TestCompareStarts_AColumnThatDriftsDoesNotExcuseTheNext(t *testing.T) {
 		}
 		return r
 	}
-	r := CompareStarts([]*Records{with(9, true), with(7, true), with(5, true)}, with(1, false), nil)
+	r := CompareStarts([]*Records{with(9, true), with(7, true), with(5, true)}, with(1, false), nil, nil)
 	require.Len(t, r.Records, 2)
 	require.Equal(t, RecordMoving, r.Records[0].Kind)
 	require.Equal(t, RecordLoss, r.Records[1].Kind)
@@ -150,8 +150,8 @@ func TestCompareStarts_ABusyDatabaseIsAnOpenQuestion(t *testing.T) {
 	busy := held(5, 5)
 	busy.snap.busy = true
 	was := []*Records{held(5, 5), held(5, 5), held(5, 5)}
-	r := CompareStarts(was, busy, nil)
+	r := CompareStarts(was, busy, nil, nil)
 	require.Equal(t, []string{"Not checked: lost records, because another session had an open transaction on this copy."}, r.RecordsUnread)
 	require.Zero(t, r.RecordsCompared)
-	require.Equal(t, 1, CompareStarts(was, held(5, 5), nil).RecordsCompared)
+	require.Equal(t, 1, CompareStarts(was, held(5, 5), nil, nil).RecordsCompared)
 }

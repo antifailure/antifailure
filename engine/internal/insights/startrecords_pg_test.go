@@ -30,7 +30,7 @@ func TestReadRecordsWaitsForAnAppThatStillMigrates(t *testing.T) {
 	failed := later(1500*time.Millisecond, "DELETE FROM orders WHERE id <= 7")
 	after := insights.ReadRecords(ctx, db.conn, 0)
 	require.NoError(t, <-failed)
-	r := insights.CompareStarts(three, after, nil)
+	r := insights.CompareStarts(three, after, nil, nil)
 	require.Len(t, r.Records, 1)
 	require.Equal(t, insights.RecordLoss, r.Records[0].Kind)
 	require.Contains(t, r.Records[0].Detail, "public.orders lost 7 records")
@@ -39,7 +39,7 @@ func TestReadRecordsWaitsForAnAppThatStillMigrates(t *testing.T) {
 	failed = later(5*time.Second, "DELETE FROM orders WHERE id <= 14")
 	after = insights.ReadRecords(ctx, db.conn, 7*time.Second)
 	require.NoError(t, <-failed)
-	require.Contains(t, insights.CompareStarts(three, after, nil).Records[0].Detail, "lost 14 records")
+	require.Contains(t, insights.CompareStarts(three, after, nil, nil).Records[0].Detail, "lost 14 records")
 }
 
 func TestReadRecordsOfATableThatNeverRests(t *testing.T) {
@@ -65,7 +65,7 @@ func TestReadRecordsOfATableThatNeverRests(t *testing.T) {
 	after := insights.ReadRecords(ctx, db.conn, 0)
 	close(stop)
 	require.NoError(t, <-stopped)
-	r := insights.CompareStarts([]*insights.Records{before, before, before}, after, nil)
+	r := insights.CompareStarts([]*insights.Records{before, before, before}, after, nil, nil)
 	require.Len(t, r.Records, 1)
 	require.Equal(t, insights.RecordMoving, r.Records[0].Kind)
 

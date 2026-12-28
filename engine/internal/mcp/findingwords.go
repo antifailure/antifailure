@@ -86,6 +86,7 @@ var chaosWords = map[string]ruleWords{
 // linter have a title of their own, so they need only a fix.
 var migrationWords = map[string]ruleWords{
 	gate.RuleRecordLoss:    {"The migration lost records or left a column with fewer filled values.", "Keep the original data until the replacement has been verified."},
+	gate.RuleRecordRewrite: {"The migration changed values that were filled.", "Ask the person if these values were meant to change."},
 	gate.RuleRecordRemoval: {"The migration file says this is intended.", "Confirm the removal was intentional."},
 	gate.RuleMigrationFailed: {"The migrations failed on a test copy of the database.",
 		"Fix the statement that failed. It could fail the same way in production."},
@@ -295,7 +296,7 @@ func amcheckSays(s string) string {
 
 // Both agent tools must use the same fixed descriptions for record checks.
 func init() {
-	for _, rule := range []string{gate.RuleRecordLoss, gate.RuleRecordRemoval} {
+	for _, rule := range []string{gate.RuleRecordLoss, gate.RuleRecordRemoval, gate.RuleRecordRewrite} {
 		ruleTexts[rule] = ruleText(migrationWords[rule])
 	}
 }

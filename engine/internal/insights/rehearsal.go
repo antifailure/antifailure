@@ -66,6 +66,8 @@ type Rehearsal struct {
 	// migrations. usual is what the version before the change loses at every start.
 	started bool
 	usual   map[recordPlace]int64
+	// values are the filled values that changed.
+	values *Values
 	// moving are the tables that were still changing when they were counted.
 	moving map[string]bool
 	// RecordsCompared is how many tables with records were compared as a whole, after
@@ -215,6 +217,17 @@ func Rehearse(
 		r.Lint = Lint(stmts, schema, largeRows)
 	}
 
+	r.External = !set.SQLAvailable() && set.Tool != ToolNone
+	checkRecords := len(r.Pending) > 0 || r.External
+	var original *recordSnapshot
+	if checkRecords {
+		// Before the event triggers, because the copies are no part of the migration.
+		original = settledRecords(ctx, conn, nil, recordTime)
+		r.values = NewValues(conn)
+		r.values.Keep(ctx, &Records{snap: original})
+		r.values.Triggers(ctx)
+	}
+
 	// What the server did comes from the server. Event triggers record every
 	// DDL command and its duration, and every table Postgres rewrote, neither
 	// of which is knowable from the statement: whether an ALTER TABLE rewrites
@@ -241,17 +254,11 @@ func Rehearse(
 	if p, err := backendPID(ctx, conn); err == nil {
 		exclude = append(exclude, p)
 	}
-	r.External = !set.SQLAvailable() && set.Tool != ToolNone
-	checkRecords := len(r.Pending) > 0 || r.External
-	var original *recordSnapshot
 	var helpers []uint32
-	if checkRecords {
-		if watcher != nil {
-			if err := conn.QueryRow(ctx, `SELECT ARRAY['af_insights_ddl'::regclass::oid,'af_insights_rewrites'::regclass::oid]`).Scan(&helpers); err != nil {
-				return r, err
-			}
+	if checkRecords && watcher != nil {
+		if err := conn.QueryRow(ctx, `SELECT ARRAY['af_insights_ddl'::regclass::oid,'af_insights_rewrites'::regclass::oid]`).Scan(&helpers); err != nil {
+			return r, err
 		}
-		original = settledRecords(ctx, conn, helpers, recordTime)
 	}
 
 	before := Recorded(ctx, conn, set.Tool)
@@ -367,7 +374,9 @@ func Rehearse(
 		r.Declined = errors.As(applyErr, &refused)
 	}
 	if checkRecords {
-		r.compareRecords(original, settledRecords(ctx, conn, helpers, 3*recordTime))
+		now := settledRecords(ctx, conn, helpers, 3*recordTime)
+		r.values.Compare(ctx, &Records{snap: now})
+		r.compareRecords(original, now)
 	}
 	return r, nil
 }

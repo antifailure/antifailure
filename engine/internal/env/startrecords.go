@@ -59,6 +59,21 @@ func (o *Orchestrator) CountRecords(ctx context.Context, schema bool) *insights.
 	return insights.ReadRecords(ctx, conn, atLeast)
 }
 
+// values compares the filled values of this environment over a connection of its own. done
+// ends it.
+func (o *Orchestrator) values(ctx context.Context) (values *insights.Values, done func()) {
+	s, err := o.openReading(ctx)
+	if err != nil {
+		return insights.NewValues(nil), func() {}
+	}
+	defer s.close()
+	conn, err := connectSession(ctx, o, s)
+	if err != nil {
+		return insights.NewValues(nil), func() {}
+	}
+	return insights.NewValues(conn), func() { _ = conn.Close(context.WithoutCancel(ctx)) }
+}
+
 // slowStart is how long an app may take to migrate when it has a service without a
 // port. Nothing says when such a service is ready.
 const slowStart = 20 * time.Second
@@ -148,7 +163,10 @@ func (o *Orchestrator) CompareStartRecords(ctx context.Context, rev, golden stri
 	if err := o.allStarted(up, err, "the version before this change", ""); err != nil {
 		return found, err
 	}
+	values, done := was.values(ctx)
+	defer done()
 	base := []*insights.Records{was.CountRecords(ctx, true)}
+	values.Keep(ctx, base[0])
 	for n := 1; n <= 2; n++ {
 		again, err := was.restarted(n)
 		if err != nil {
@@ -159,8 +177,10 @@ func (o *Orchestrator) CompareStartRecords(ctx context.Context, rev, golden stri
 			return found, err
 		}
 		base = append(base, was.CountRecords(ctx, true))
+		values.Again(ctx, base[n])
 	}
 
+	values.Triggers(ctx)
 	opts := was.opts
 	opts.BuildRoot, opts.Progress = "", func(line string) { o.progress("records: " + line) }
 	is, err := New(opts)
@@ -176,6 +196,7 @@ func (o *Orchestrator) CompareStartRecords(ctx context.Context, rev, golden stri
 	if base[2] == nil || after == nil {
 		return found, whyNot("the records in the database could not be counted")
 	}
+	values.Compare(ctx, after)
 	added, err := o.askGit(ctx, "diff", "--relative", "--no-color", "--no-ext-diff", "-U0", rev, "--", ".", ":(exclude)*.md")
 	if err != nil {
 		return found, whyNot("git could not list the lines of this change")
@@ -186,7 +207,7 @@ func (o *Orchestrator) CompareStartRecords(ctx context.Context, rev, golden stri
 			lines = append(lines, text)
 		}
 	}
-	found.Rehearsal = insights.CompareStarts(base, after, lines)
+	found.Rehearsal = insights.CompareStarts(base, after, values, lines)
 	if silent := withoutPort(o.opts.Manifest); silent != "" {
 		found.Rehearsal.RecordNotes = append(found.Rehearsal.RecordNotes, fmt.Sprintf("The %s service has no port that says when it is "+
 			"ready, so the records were counted %d seconds after the start. What it does to them later was not seen.", silent, int(slowStart.Seconds())))

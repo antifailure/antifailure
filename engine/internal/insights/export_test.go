@@ -112,3 +112,11 @@ func (l *Slow) BeforeCommit(ctx context.Context) {
 
 // Waits is who had to wait.
 func (l *Slow) Waits() []Wait { return l.s.waits.result(nil) }
+
+// CountForTest counts once and does not wait for quiet.
+func CountForTest(ctx context.Context, conn *pgx.Conn) *Records {
+	return &Records{snap: snapshotRecords(ctx, conn, nil, recordShare, recordTime)}
+}
+
+// CopyInTime sets how long all records of a table may take, and how many are copied then.
+func (v *Values) CopyInTime(d time.Duration, sample int64) { v.full, v.sample = d, sample }

@@ -234,3 +234,20 @@ func TestAfCI_NoTimeForTheRecordsIsSaid(t *testing.T) {
 		require.Equal(t, asked == 0, said)
 	}
 }
+
+func TestAlreadySaid(t *testing.T) {
+	const loss, rewrite, removal = gate.RuleRecordLoss, gate.RuleRecordRewrite, gate.RuleRecordRemoval
+	of := func(rule string) report.Finding { return report.Finding{Rule: rule, Where: "public.orders"} }
+	for _, c := range []struct {
+		before, now string
+		said        bool
+	}{
+		{loss, loss, true}, {loss, rewrite, true}, {removal, loss, true}, {removal, rewrite, true}, {rewrite, rewrite, true},
+		{rewrite, loss, false}, {gate.RuleMigrationLint, loss, false},
+	} {
+		require.Equal(t, c.said, alreadySaid([]report.Finding{of(c.before)}, of(c.now)), "%s, then %s", c.before, c.now)
+	}
+	other := of(loss)
+	other.Where = "public.users"
+	require.False(t, alreadySaid([]report.Finding{of(loss)}, other))
+}
