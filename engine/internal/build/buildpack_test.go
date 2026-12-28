@@ -642,6 +642,7 @@ func TestNodeEngineChoices(t *testing.T) {
 		"18.x || 20.x": "18", "lts/*": "22", ">=20 <23": "20", "20.11.1": "20", "": "22",
 		"<=20.x": "20", ">= 18 < 21": "18", ">= 20.0.0 < 21": "20", "16 - 18": "16", ">=18 <=20.x": "18", "20.x.x": "20", "20.*": "20",
 		">=18 !=19": "18", "<23": "20",
+		">=14": "20", ">= 12.0.0": "20", "^ 20.9": "20", ">= v12 < 23": "20", "14 || 16 || 18 || >= 20.4.0": "16", ">=10 <13": "12", "14": "14", "^14 || ^12": "14",
 	} {
 		t.Run(spec, func(t *testing.T) {
 			files := mapFS{"package.json": "{}", ".npmrc": "engine-strict=true"}
@@ -653,6 +654,16 @@ func TestNodeEngineChoices(t *testing.T) {
 	}
 }
 
+func TestOldNodeUsesAnImageThatExists(t *testing.T) {
+	for major, image := range map[string]string{
+		"10": "node:10-buster-slim", "12": "node:12-bullseye-slim", "14": "node:14-bullseye-slim",
+		"16": "node:16-bookworm-slim", "26": "node:26-bookworm-slim",
+	} {
+		files := mapFS{"package.json": `{"engines":{"node":"` + major + `"},"scripts":{"start":"node s.js"}}`}
+		require.Equal(t, 2, strings.Count(detect(t, files, "", "", 0).Dockerfile, "FROM "+image+" "), major)
+	}
+}
+
 func TestWorkspaceNodeConflict(t *testing.T) {
 	files := workspaceFS()
 	files["package.json"] = `{"engines":{"node":"18"}}`
@@ -660,4 +671,16 @@ func TestWorkspaceNodeConflict(t *testing.T) {
 	bp := detect(t, files, "apps/web", "", 0)
 	require.Contains(t, bp.Dockerfile, "FROM node:22-")
 	require.Contains(t, bp.Why, "The Node versions do not overlap")
+}
+
+func TestNodeBuildpack_RuntimeCanCreateData(t *testing.T) {
+	for _, files := range []mapFS{
+		{"package.json": `{"scripts":{"build":"vite build","start":"node app.js"}}`},
+		{"package.json": `{"scripts":{"postinstall":"node install.js","start":"node app.js"}}`},
+	} {
+		df := detect(t, files, "", "", 8000).Dockerfile
+		require.Contains(t, df, "RUN chown node:node /app\nUSER node\nCMD ")
+		require.NotContains(t, df, "chown -R")
+		require.Greater(t, strings.Index(df, "RUN chown"), strings.LastIndex(df, "COPY "))
+	}
 }

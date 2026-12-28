@@ -1045,7 +1045,7 @@ func renderInitSummary(env *Env, res *detect.Result, assumed map[string]string, 
 		for _, dockerfile := range res.UnassignedImages {
 			env.Out.Printf("  %s\n", dockerfile)
 		}
-		env.Out.Note(StyleWarn, "These images were not added. Found no command or port that says how to run them. A base image may supply one. If an image runs part of your app, add that service and its command to Compose or to antifailure.yaml before af up.")
+		env.Out.Note(StyleWarn, "If one of these images runs part of your app, add the service and its start command to Compose or antifailure.yaml before af up.")
 	}
 
 	// What confines the environment to its own project of a shared platform,

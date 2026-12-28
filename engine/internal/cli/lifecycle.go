@@ -521,7 +521,7 @@ It ends with a table of how long each phase took.
 
 			if e.Out.Format == FormatJSON {
 				return e.Out.JSON(UpJSON{
-					Untested: untestedProviders(m),
+					Untested: append(untestedProviders(m), env.UntestedServices(res.Services)...),
 					EnvID:    res.EnvID, URL: res.URL, Golden: res.Golden, Proxied: res.Proxied,
 					EmptySource: res.EmptySource,
 					Built:       res.Built, Cached: res.Cached,

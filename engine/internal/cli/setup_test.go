@@ -884,3 +884,28 @@ func TestSetup_JSONModePrintsOneDocument(t *testing.T) {
 	require.NotEmpty(t, doc.Summary.NotCovered)
 	require.NotContains(t, string(raw), f.randomValue)
 }
+
+func TestSetupHelperCount(t *testing.T) {
+	for _, tc := range []struct {
+		state string
+		count int
+	}{
+		{"running", 2},
+		{provider.NotStarted, 1},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			s := summarizeUp(&env.Result{Services: []provider.RunningService{
+				{Name: "web", State: "running"},
+				{Name: "jobs", State: tc.state, Detail: "raw log"},
+			}}, nil)
+			require.Equal(t, tc.count, s.Services)
+			if tc.state == provider.NotStarted {
+				require.Len(t, s.Untested, 1)
+				require.Contains(t, s.Untested[0], "jobs did not start")
+				require.NotContains(t, s.Untested[0], "raw log")
+			} else {
+				require.Empty(t, s.Untested)
+			}
+		})
+	}
+}

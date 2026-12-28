@@ -156,11 +156,13 @@ type Repo struct {
 	fsys fs.FS
 	root string
 
-	files     []string
-	cache     map[string][]byte
-	skipped   []string
-	totalRead int64
-	truncated bool
+	files []string
+	// A build output can be present even when it is too large to read.
+	rootEntries map[string]bool
+	cache       map[string][]byte
+	skipped     []string
+	totalRead   int64
+	truncated   bool
 }
 
 // NewRepo indexes a repository, applying the walk limits.
@@ -168,7 +170,7 @@ type Repo struct {
 // The index is sorted, which is what makes detection independent of the order
 // the filesystem happens to return entries in.
 func NewRepo(fsys fs.FS, root string) (*Repo, error) {
-	r := &Repo{fsys: fsys, root: root, cache: map[string][]byte{}}
+	r := &Repo{fsys: fsys, root: root, cache: map[string][]byte{}, rootEntries: map[string]bool{}}
 	count := 0
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -185,6 +187,9 @@ func NewRepo(fsys fs.FS, root string) (*Repo, error) {
 			return fs.SkipAll
 		}
 		count++
+		if !strings.Contains(p, "/") {
+			r.rootEntries[p] = true
+		}
 		name := path.Base(p)
 		if d.IsDir() {
 			if skipDir(name) && p != "." {
@@ -537,12 +542,17 @@ func Run(ctx context.Context, fsys fs.FS, root string, opts Options) (*Result, e
 		res.MarkOptional()
 	}
 	assigned := map[string]bool{}
+	drafted := map[string]bool{}
 	for _, svc := range res.Draft.Services {
+		drafted[svc.Name] = true
 		if svc.Build != nil {
 			assigned[svc.Build.Dockerfile] = true
 		}
 	}
 	for _, f := range res.Findings {
+		if name, ok := strings.CutSuffix(f.Subject, ".inactive"); ok && f.Kind == KindNote && f.Analyzer == "compose" && !drafted[name] {
+			res.LeftOut = append(res.LeftOut, LeftOutService{Name: name, Why: f.Detail})
+		}
 		if f.Kind == KindNote && f.Subject == "compose.read" {
 			res.CloudNotes = appendUnique(res.CloudNotes, f.Detail)
 		}

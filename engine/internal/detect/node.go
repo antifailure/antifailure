@@ -242,6 +242,9 @@ func (a *NodeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) {
 		}
 
 		name, nameFrom := serviceNameFor(pkg.Name, dir, r)
+		if buildOnly.MatchString(pkg.Scripts["start"]) || buildOnly.MatchString(pkg.Scripts["start:prod"]) {
+			out = append(out, Finding{Kind: KindNote, Subject: name + ".build_only", Evidence: p})
+		}
 		matched := false
 		for _, fw := range nodeFrameworks {
 			if _, has := deps[fw.dep]; !has {
@@ -303,14 +306,14 @@ func (a *NodeAnalyzer) Analyze(_ context.Context, r *Repo) ([]Finding, error) {
 			// candidate with nothing but a kind and discards it, which turns
 			// "we are not sure about the port" into "there is no application
 			// here", and those are very different answers.
-			out = append(out,
-				Finding{Kind: KindService, Subject: name, Value: "web",
-					Confidence: Low, Evidence: p,
-					Detail: "The package has a start script but no framework was recognised.",
-					Extra:  map[string]string{"dir": dir, "name_from": nameFrom}},
-				Finding{Kind: KindCommand, Subject: name, Value: startCommandPrefix(r) + " start",
-					Confidence: Medium, Evidence: p},
-			)
+			out = append(out, Finding{Kind: KindService, Subject: name, Value: "web",
+				Confidence: Low, Evidence: p,
+				Detail: "The package has a start script but no framework was recognised.",
+				Extra:  map[string]string{"dir": dir, "name_from": nameFrom}})
+			if cmd, _ := nodeStartCommand(pkg, nodeFramework{}, r); cmd != "" {
+				out = append(out, Finding{Kind: KindCommand, Subject: name, Value: cmd,
+					Confidence: Medium, Evidence: p})
+			}
 		}
 
 		if v, ok := pkg.Engines["node"]; ok {
@@ -355,21 +358,27 @@ func nodePort(pkg packageJSON, fw nodeFramework) (int, Confidence, string) {
 	return fw.port, Medium, fmt.Sprintf("%s listens on %d by default.", fw.name, fw.port)
 }
 
+// Match the whole command. A build followed by a server is a valid start.
+var buildOnly = regexp.MustCompile(`^\s*(?:make(?:\s+(?:build|all|dist|package))?|(?:npm\s+run|(?:pnpm|yarn|bun)(?:\s+run)?)\s+build|(?:next|vite|tsc|ng)\s+build)\s*$`)
+
 // nodeStartCommand picks the command that runs the service in production.
 func nodeStartCommand(pkg packageJSON, fw nodeFramework, r *Repo) (string, Confidence) {
 	mgr := startCommandPrefix(r)
-	switch {
-	case r.Exists("pnpm-lock.yaml"):
-		mgr = "pnpm"
-	case r.Exists("yarn.lock"):
-		mgr = "yarn"
-	case r.Exists("bun.lockb"), r.Exists("bun.lock"):
-		mgr = "bun run"
-	}
+	skipped := false
 	for _, key := range []string{fw.startScript, "start"} {
-		if _, ok := pkg.Scripts[key]; ok {
+		if script := pkg.Scripts[key]; key != "" && script != "" {
+			if buildOnly.MatchString(script) {
+				skipped = true
+				continue
+			}
 			return mgr + " " + key, High
 		}
+	}
+	if skipped {
+		if serve := pkg.Scripts["serve"]; serve != "" && !buildOnly.MatchString(serve) {
+			return mgr + " serve", Medium
+		}
+		return "", Low
 	}
 	// Next.js in standalone output runs its own server file, which is what a
 	// container image ships rather than the whole toolchain.
