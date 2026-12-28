@@ -4,8 +4,7 @@
 // test could have caught, because there was no test: it decided BIN_DIR was
 // missing from PATH, printed an export line, and then printed three bare `af`
 // commands to run next. Every one of them answered "command not found".
-// `docs/plan/STATUS.md` called install.sh proven with "the failure path is
-// tested", and nothing anywhere ran it.
+// The script was described as proven, and nothing anywhere ran it.
 //
 // It now puts af on the PATH itself, which raises the stakes on all of this: it
 // writes to a real file in somebody's home directory by default. So these run

@@ -1,45 +1,33 @@
 # Adding a section to the operator portal
 
-Six navigation groups, twenty two sections, built in parallel. The arrangement
-below is what keeps two people out of one file. Read it once; it is shorter than
-the first merge conflict it prevents.
+The operator portal is six navigation groups under one overview.
 
-## The three files you touch, and the one you do not
+## The files you touch
 
-| You own | Path |
+| What | Path |
 | --- | --- |
-| your page | `console/app/admin/<group>/<section>/page.tsx` |
-| your routes | `web/apps/api/src/admin/<group>.ts` |
-| nothing else | |
+| the page | `console/app/admin/<group>/<section>/page.tsx` |
+| its routes | `web/apps/api/src/admin/<group>.ts` |
+| its navigation entry | `console/lib/admin-nav.ts` |
 
 `<group>` is one of `customers`, `product`, `platform`, `operations`,
-`security`, `administration`. Your group's module is already written, already
-mounted in `web/apps/api/src/admin/router.ts`, and already walked by the route
-matrix. Add your procedures to it and they are served at `admin.<group>.<name>`.
+`security`, `administration`. Every group's module is already mounted in
+`web/apps/api/src/admin/router.ts` and walked by the route matrix. Add your
+procedures to it and they are served at `admin.<group>.<name>`.
 
-**Do not edit `console/lib/admin-nav.ts`.** It declares every label, route, icon
-and permission once, and every screen reads them from it. The single exception
-is the `permission` on your own section: when your routes land, change that one
-line to the permission they actually declare, because until then it names the
-nearest capability that exists.
+`console/lib/admin-nav.ts` declares every label, route, icon and permission
+once, and every screen reads them from it. The `permission` on a section must be
+the one its routes declare.
 
-**Do not add a mount to `router.ts`.** Yours is there. A second `admin:` key, or
-a second key for your group, is a clean merge that silently discards somebody's
-routes, which is why `test/admin-namespaces.test.ts` counts them.
+**Do not add a mount to `router.ts`.** A second `admin:` key, or a second key
+for a group, is a clean merge that silently discards somebody's routes, which is
+why `web/apps/api/test/admin-namespaces.test.ts` counts them.
 
 ## Writing the page
 
-Replace the body of your `page.tsx`. It currently reads:
-
-```tsx
-export default function ProductTwinsPage() {
-  return <PlannedSection href="/admin/product/twins" />;
-}
-```
-
-Build the real one out of `@/components/admin/primitives` and
-`@/components/ui`. Take the heading from `AdminPage href="..."` rather than
-passing a title string, so the page and the rail entry cannot drift.
+Build the page out of `@/components/admin/primitives` and `@/components/ui`.
+Take the heading from `AdminPage href="..."` rather than passing a title string,
+so the page and the rail entry cannot drift.
 
 ```tsx
 <AdminPage href="/admin/product/twins" actions={<Button>Refresh</Button>}>
@@ -87,8 +75,8 @@ detail page is a sibling route reading a query string: see
 `customers/users/organization/page.tsx`.
 
 Every page names its browser tab in a `layout.tsx` beside it, because the page
-is a client component and cannot export metadata. A section's is already
-written and reads its label from the navigation with `sectionTitle(href)`. A
+is a client component and cannot export metadata. A section's
+reads its label from the navigation with `sectionTitle(href)`. A
 new detail page needs one with a fixed string such as `"Twin"`, never the
 record's name or id: a title is in history and in the exported HTML.
 `console/test/titles.test.mjs` fails on a page without one.
@@ -96,9 +84,7 @@ record's name or id: a title is in history and in the exported HTML.
 Column headings can be as long as they need to be. Below the phone breakpoint a
 table becomes a stacked record and the heading sits beside its value, and the
 heading column is a subgrid sized to the longest heading in that record, capped
-at 45% of the width, wrapping past that. It used to be a fixed 10.5ch track that
-a longer heading ran straight into, so `ENVIRONMENTS` collided with its own
-value at 320px. Do not shorten a heading to work around that; it is fixed.
+at 45% of the width, wrapping past that.
 
 ## Writing the routes
 
@@ -119,8 +105,8 @@ export const productRouter = router({
   cannot see across tenants and should not be able to.
 - A mutation records what it changed with `adminAudit`, in the same transaction
   as the change. Reads are audited for you, per request.
-- A new permission goes in `src/admin/permissions.ts` under **your lane's
-  prefix**, with a description and at least one role that holds it.
+- A new permission goes in `web/apps/api/src/admin/permissions.ts` under your group's
+  prefix, with a description and at least one role that holds it.
 
 ## Website editor
 

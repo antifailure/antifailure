@@ -23,8 +23,7 @@ import (
 // testdata/aws-live/setup.sh has never been executed either. What is here is a
 // harness that runs the day an account exists, written while the reasoning
 // behind it was in front of somebody, rather than under time pressure on the
-// day the account arrives. It is not evidence about the adapter and STATUS.md
-// does not claim it is.
+// day the account arrives. It is not evidence about the adapter.
 //
 // To run it, provision the secret and the two principals with
 // testdata/aws-live/setup.sh, which prints the one variable this needs:

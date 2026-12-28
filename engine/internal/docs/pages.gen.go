@@ -8271,8 +8271,7 @@ single sign-on URL and ` + "`" + `discover` + "`" + ` refuses an ` + "`" + `http
 
 The suite is deliberately not part of ` + "`" + `just gate` + "`" + ` or CI: it boots a container
 and takes minutes. Keycloak is also not a substitute for Entra ID or Okta, which
-have their own quirks, and ` + "`" + `docs/plan/STATUS.md` + "`" + ` is explicit about which of the
-three any given row rests on.
+have their own quirks, so a pass here says nothing about either.
 
 ## What is not here yet
 
@@ -24997,8 +24996,7 @@ would have destroyed it runs there and reads the lease there, so the extension
 takes effect. What it does not yet do is tell the control plane: the expiry
 shown for an environment in the console is the one it was created with, and an
 extension does not move it. The environment lives, the console is behind. This
-is a known gap rather than a design decision, and it is recorded in
-` + "`" + `docs/plan/STATUS.md` + "`" + `.
+is a known gap rather than a design decision.
 
 If an environment genuinely needs longer, raise ` + "`" + `runtime.max_ttl` + "`" + ` in the
 manifest. That is a deliberate, reviewable change to the repository, which is
@@ -30849,7 +30847,6 @@ than a promise that quietly bends.
   when a clearer name exists, and a build may find something in a migration
   an earlier one passed. That is the product working, and it is why the
   identifier above is the thing to match on rather than the name.
-- **Anything under ` + "`" + `docs/plan/` + "`" + `.** Working notes, not documentation.
 
 ## What holds these lines
 
@@ -33015,8 +33012,7 @@ Three questions, and any one of them being true is enough on its own.
 **Is a customer's data at risk?** A row-level security failure, a masking
 failure that let raw data leave the boundary it is supposed to stay inside, a
 credential that may have leaked. Wake somebody now, and do not wait for a
-second opinion on whether it is bad enough. ` + "`" + `docs/plan/prod_guide.md` + "`" + ` has the
-incident that reshaped how this project applies infrastructure changes.
+second opinion on whether it is bad enough.
 
 **Is the whole control plane down, not one organization?** The operations
 page's second and third questions tell you which: many error codes in one

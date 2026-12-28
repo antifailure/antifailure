@@ -4,14 +4,12 @@ package compliance
 
 // The pack, run against a real control plane, by something anybody can re-run.
 //
-// WHY THIS FILE EXISTS. docs/plan/STATUS.md row 13.12 said `proven` and claimed
-// a run against a real control plane, and there was no way for anybody to
-// repeat it. Not one test in this package opened a database connection: the
-// only skips were for a missing node and a missing web workspace. The word
-// `compliance` appeared in no workflow and in no justfile recipe, so nothing
+// WHY THIS FILE EXISTS. The packs were once described as run against a real
+// control plane, and there was no way for anybody to repeat it. Not one test in
+// this package opened a database connection: the only skips were for a missing
+// node and a missing web workspace. The word `compliance` appeared in no workflow and in no justfile recipe, so nothing
 // scheduled one either. A run that happened once on somebody's laptop and left
-// no re-runnable artifact is exactly the difference that page draws between
-// `proven` and `written`, and the row was on the wrong side of its own line.
+// no re-runnable artifact proves nothing to anybody else.
 //
 // The doc comment on AuditEntry.hash said the same thing in the present tense:
 // "there is a test that runs a chain written by that implementation, against a
@@ -35,7 +33,7 @@ package compliance
 // those is a claim about what Postgres will do rather than about what the code
 // asks it to.
 //
-// WHAT IS ASSERTED IS A PROPERTY, NEVER A COUNT. The row this replaces said
+// WHAT IS ASSERTED IS A PROPERTY, NEVER A COUNT. An earlier description said
 // "seventeen tables", and that number could not be repaired by picking a new
 // one: postgres.go counts every public table with an org_id column at run time,
 // so it is a property of the schema on the day it runs. Three migrations landed
@@ -553,8 +551,7 @@ func TestEveryTableHoldingTenantDataHasRowLevelSecurity(t *testing.T) {
 		"no table carrying an org_id was found, so this check looked at nothing")
 	// NO NUMBER. The count is a property of the schema on the day it runs and
 	// migrations land every week; pinning it would be a fixture that has to be
-	// edited whenever the product grows, which is how the count in STATUS.md
-	// came to be wrong. What is asserted is the property.
+	// edited whenever the product grows. What is asserted is the property.
 	require.Empty(t, e.Posture.TablesWithoutRLS,
 		"a table holding tenant data has row level security disabled, so a query that "+
 			"forgot its own filter would return another organization's rows")
@@ -634,8 +631,8 @@ func resultFor(t *testing.T, r Report, check Check) Result {
 // evidenceDir is where this run leaves the documents it produced.
 //
 // A run that proves something and leaves nothing behind is the failure this
-// file was written to repair: STATUS.md claimed a run against a real control
-// plane and there was no artifact anybody could look at. So the reports the
+// file was written to repair: a run against a real control plane was claimed
+// and there was no artifact anybody could look at. So the reports the
 // packs produce from a real database are written out, and the justfile recipe
 // and the CI job both name a directory to keep them in.
 const evidenceDirEnv = "AF_COMPLIANCE_EVIDENCE_DIR"

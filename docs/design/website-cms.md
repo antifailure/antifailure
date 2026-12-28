@@ -120,16 +120,14 @@ the current published document, while the newer refresh job updates static HTML.
 The refresh worker must only mark a revision deployed after observing its exact
 live marker; dispatch acceptance is not deployment completion.
 
-## First rollout
+## When the API is not available
 
-The repository's main branch publishes the marketing site before a new control
-plane tag is promoted. The Deploy workflow first reads the published CMS endpoint.
-If the production API returns its own 404 and the live site has no CMS marker,
-the site job waits while the existing site remains live. Other failures stop the
-workflow. After the production control plane is promoted, run Deploy again on
-main. The API seeds a valid revision-zero document, so the first website build
-uses the source design without an editor publication. No build silently copies
-a draft or substitutes code defaults for a previously deployed CMS revision.
+The Deploy workflow reads the published CMS endpoint before it builds the site.
+If the endpoint does not answer, the workflow stops and the live site stays as
+it is. No build silently copies a draft or substitutes code defaults for a
+previously deployed CMS revision. A new control plane seeds a valid
+revision-zero document, so its first website build uses the source design
+without an editor publication.
 
 ## Verification
 

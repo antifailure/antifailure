@@ -17,11 +17,9 @@
 // THE ROUTES ARE READ, NEVER TYPED. They come out of console/lib/admin-nav.ts,
 // which is the file the portal's own navigation is built from, so a section
 // added by any lane is screenshotted the next time this runs and a list here
-// cannot go stale. When the working tree has no such file, which is the case on
-// main until the shell lands, it is read from origin/w-admin-shell instead.
+// cannot go stale.
 
 import { spawn } from 'node:child_process'
-import { execFileSync } from 'node:child_process'
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
@@ -72,20 +70,8 @@ function routesFrom(source) {
 }
 
 async function readNav() {
-  const local = path.join(root, 'console', 'lib', 'admin-nav.ts')
-  if (existsSync(local)) {
-    return { where: 'console/lib/admin-nav.ts', source: await readFile(local, 'utf8'), local: true }
-  }
-  // The shell has not landed on this branch. Read the same file from the branch
-  // that owns it rather than falling back to a hand written list, which is the
-  // copy that would go stale.
-  const ref = process.env.AF_PREVIEW_NAV_REF ?? 'origin/w-admin-shell'
-  const source = execFileSync('git', ['show', `${ref}:console/lib/admin-nav.ts`], {
-    cwd: root,
-    encoding: 'utf8',
-    maxBuffer: 8 * 1024 * 1024,
-  })
-  return { where: `${ref}:console/lib/admin-nav.ts`, source, local: false }
+  const where = 'console/lib/admin-nav.ts'
+  return { where, source: await readFile(path.join(root, where), 'utf8') }
 }
 
 // ---------------------------------------------------------------------------
@@ -311,17 +297,6 @@ async function statusOf(route, cookie) {
 /** The tallest page this captures whole. See the note in shoot(). */
 const MAX_HEIGHT = 6000
 
-/**
- * Fewer characters than this and the page did not render.
- *
- * Measured rather than picked: the thinnest real page in the portal is a
- * section nobody has built yet at 320, which carries its rail, its heading, its
- * one sentence summary and the words that say it is planned, and that is a
- * little over three hundred characters. A page caught before React mounts has
- * thirty.
- */
-const THIN = 120
-
 async function shoot(client, sessionId, traffic, item, width) {
   const route = item.href
   const measure = measureFor(item.label)
@@ -482,23 +457,13 @@ async function main() {
         // The positive assertion, and the one that is hard to pass by accident.
         // Everything else here can only notice a page going wrong in a way
         // somebody predicted; this one asks whether the section rendered at all.
-        //
-        // ONLY WHEN THE NAVIGATION CAME FROM THIS CHECKOUT. Read from another
-        // branch, the labels belong to that branch and asserting them here
-        // asserts the wrong thing: on main, whose /admin predates the shell,
-        // this reported the front door as unrendered while it was plainly
-        // rendering. A borrowed navigation gets the weaker check, which is a
-        // floor rather than a claim about what the page should say.
-        const unnamed = !missing && (nav.local ? !shot.titled : shot.words < THIN)
+        const unnamed = !missing && !shot.titled
 
         if (unnamed || skeleton || overflow || (signedOut && !missing)) troubled.add(route)
         if (unnamed) {
           failures.push(
-            nav.local
-              ? `${route} at ${width}: the page never rendered its own name, "${item.label}". ` +
-                `It has ${shot.words} characters on it.`
-              : `${route} at ${width}: only ${shot.words} characters rendered, which is less than ` +
-                'an empty section of this portal has.',
+            `${route} at ${width}: the page never rendered its own name, "${item.label}". ` +
+              `It has ${shot.words} characters on it.`,
           )
         }
         if (skeleton) {

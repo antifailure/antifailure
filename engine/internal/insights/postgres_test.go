@@ -97,8 +97,7 @@ func TestMain(m *testing.M) {
 		//
 		// This is not hypothetical. The engine job in CI had no Postgres at
 		// all, so every test in this file skipped on every run while the job
-		// went green, and the row in STATUS.md said proven on the strength of
-		// it. AF_REQUIRE_DATABASE is what makes that state loud instead.
+		// went green. AF_REQUIRE_DATABASE is what makes that state loud instead.
 		if shared.skip != "" && os.Getenv("AF_REQUIRE_DATABASE") != "" {
 			fmt.Fprintf(os.Stderr,
 				"AF_REQUIRE_DATABASE is set and there is no usable Postgres, so these tests "+

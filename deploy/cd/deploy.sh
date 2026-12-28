@@ -59,7 +59,7 @@
 # applied and a revision that was reverted leave the old code running against
 # the new schema, which is why migrations in this project are expected to be
 # backward compatible with the previous release. That constraint is real and is
-# stated in docs/plan/notes/cd.md rather than pretended away here.
+# stated here rather than pretended away.
 #
 #   deploy.sh <resource-group> <app> <bootstrap-job> <maintenance-job> <image> <commit> <base-url>
 #

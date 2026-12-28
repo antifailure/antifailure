@@ -63,8 +63,7 @@ func gateMaintenanceURL() string {
 // has not found a bug, and fails instead when AF_REQUIRE_DATABASE is set,
 // because a machine that was supposed to have one has found a large one. A
 // skip prints nothing, so a suite that skipped everything reports ok having
-// examined nothing, and that is exactly how a row in STATUS.md said proven
-// once on the strength of a job with no Postgres in it.
+// examined nothing, which has happened here in a job with no Postgres in it.
 func requireGateDatabase(t *testing.T, name string, rows int) (*pgx.Conn, *pgx.Conn, secrets.Value, func()) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)

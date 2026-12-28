@@ -12,7 +12,7 @@ import (
 
 // The four stacks are a standing question put to the validator.
 //
-// docs/plan/four-stacks holds three manifests converted mechanically from
+// testdata/published-stacks holds three manifests converted mechanically from
 // PostHog's, ClickHouse's and Supabase's own published compose files, and one
 // that is a shape rather than a twin. They are evidence rather than examples,
 // and the reason they are worth a test is that they are the only manifests in
@@ -30,11 +30,8 @@ import (
 func TestTheFourStacksStillParse(t *testing.T) {
 	t.Parallel()
 
-	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
-	require.NoError(t, err)
-
 	for _, tc := range []struct {
-		dir      string
+		name     string
 		services int
 		why      string
 	}{
@@ -44,40 +41,37 @@ func TestTheFourStacksStillParse(t *testing.T) {
 			"supabase/supabase, docker/docker-compose.yml"},
 		{"posthog-hobby", 37,
 			"PostHog/posthog, docker-compose.hobby.yml over docker-compose.base.yml"},
-		{"goliath-shape", 5,
+		{"crm-delivery-shape", 5,
 			"a shape proved instead of a twin, because nothing is published. " +
 				"The fifth service is the ClickHouse the datastores block declares: " +
 				"the engine provides a container for a golden and for no other " +
 				"stance, so the store is run the way a compose file runs one"},
 	} {
-		t.Run(tc.dir, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			path := filepath.Join(root, "docs", "plan", "four-stacks", tc.dir, "antifailure.yaml")
+			path := filepath.Join("testdata", "published-stacks", tc.name+".yaml")
 			if _, statErr := os.Stat(path); statErr != nil {
 				t.Fatalf("%s is missing: %v", path, statErr)
 			}
 			m, loadErr := manifest.Load(path)
-			require.NoError(t, loadErr, "%s (%s) no longer validates", tc.dir, tc.why)
+			require.NoError(t, loadErr, "%s (%s) no longer validates", tc.name, tc.why)
 			require.Len(t, m.Services, tc.services,
-				"%s declares %d services in its published file", tc.dir, tc.services)
+				"%s declares %d services in its published file", tc.name, tc.services)
 		})
 	}
 }
 
-// TestTheGoliathShapeNamesEveryThirdPartyHost is the assertion the shape exists
+// TestTheCRMDeliveryShapeNamesEveryThirdPartyHost is the assertion the shape exists
 // to carry.
 //
 // A rule that covers a domain rather than naming a host is refused by the
 // sidecar rather than answered, so a delivery path written as *.zapier.com gets
 // a 403 at run time while af net explain reports it as CAPTURE. The manifest
 // beside this test names each host, and this is what keeps it that way.
-func TestTheGoliathShapeNamesEveryThirdPartyHost(t *testing.T) {
+func TestTheCRMDeliveryShapeNamesEveryThirdPartyHost(t *testing.T) {
 	t.Parallel()
 
-	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
-	require.NoError(t, err)
-	m, err := manifest.Load(filepath.Join(root,
-		"docs", "plan", "four-stacks", "goliath-shape", "antifailure.yaml"))
+	m, err := manifest.Load(filepath.Join("testdata", "published-stacks", "crm-delivery-shape.yaml"))
 	require.NoError(t, err)
 	require.NotNil(t, m.Egress)
 	require.NotEmpty(t, m.Egress.Rules, "the shape is about the egress block")

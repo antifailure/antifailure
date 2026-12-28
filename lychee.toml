@@ -45,9 +45,6 @@ exclude_path = [
   "node_modules",
   "dist",
   ".astro",
-  # The build log for this repository rather than product documentation. It
-  # cites branches and runs that come and go by design.
-  "docs/plan",
   # Generated from upstream package metadata, which carries whatever URLs the
   # packages declared. A dead link there is the upstream project's to fix.
   "THIRD_PARTY_NOTICES.md",

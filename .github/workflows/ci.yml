@@ -2276,9 +2276,7 @@ jobs:
         # Both used to sit behind the enterprise web step below, which runs
         # after the Go tests, so both skipped in the ONE job on this repository
         # that has a Postgres to run them against. A suite that skips wherever
-        # it could have run is a suite nothing schedules, and that is the exact
-        # finding that made docs/plan/STATUS.md row 13.12 written rather than
-        # proven.
+        # it could have run is a suite nothing schedules.
         run: npm --prefix web ci --no-audit --no-fund
 
       # Go build cache: the key moves once a day so the cache is rewritten at
@@ -2416,9 +2414,7 @@ jobs:
         # Both used to sit behind the enterprise web step below, which runs
         # after the Go tests, so both skipped in the ONE job on this repository
         # that has a Postgres to run them against. A suite that skips wherever
-        # it could have run is a suite nothing schedules, and that is the exact
-        # finding that made docs/plan/STATUS.md row 13.12 written rather than
-        # proven.
+        # it could have run is a suite nothing schedules.
         run: npm --prefix web ci --no-audit --no-fund
 
       - name: Build and test the enterprise web packages

@@ -595,7 +595,7 @@ SLASH
 #      because the mention was never in the position.
 #   2. Narrow the input until every occurrence in it IS a use. This check is
 #      this one. Walking the served tree instead of the repository is what makes
-#      docs/plan/notes/www-tls.md a non-question: it is a planning note, it is
+#      an internal note a non-question: it is
 #      not published, and a gate over published files never sees it. The
 #      distinction the old check could not draw is one it no longer has to.
 #   3. A closed list with a stated reason per row, LAST. cspell's dictionary and

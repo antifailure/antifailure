@@ -206,7 +206,6 @@ than a promise that quietly bends.
   when a clearer name exists, and a build may find something in a migration
   an earlier one passed. That is the product working, and it is why the
   identifier above is the thing to match on rather than the name.
-- **Anything under `docs/plan/`.** Working notes, not documentation.
 
 ## What holds these lines
 

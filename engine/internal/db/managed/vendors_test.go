@@ -8,13 +8,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The plan's row, written out here rather than counted from the registry.
+// The promised vendors, written out here rather than counted from the registry.
 //
 // Counting the registry would make this test agree with whatever the registry
 // says, which is the shape of check that cannot say no: a vendor deleted in a
 // merge would take its own row out of the expectation with it and the count
-// would still match. The list is the CONTRACT, copied from the L2.7 row of
-// enterprise_plan.md, and the registry is what is checked against it.
+// would still match. The list is the CONTRACT, written by hand, and
+// the registry is what is checked against it.
 var thePlansThirteen = []string{
 	"aiven",
 	"crunchy-bridge",

@@ -487,13 +487,6 @@ jobs:
         # this check since config-docs.test.ts; the engine never did.
         run: go run ./tools/varcheck .
 
-      - name: STATUS.md keeps the rule it states about itself
-        # STATUS.md is the answer this project gives to "does it do X yet", and
-        # it opens by naming the states a row may carry. Four rows carried a
-        # word outside that set, in three different spellings, one of which
-        # (`built`) is not a point on the scale at all. Nothing read the file.
-        run: go run ./tools/statuscheck .
-
       - name: The manifests in the documentation are ones the engine accepts
         # The gates above read style, spelling, links and repository paths. None
         # of them knows what a manifest is, and a getting started page shipped

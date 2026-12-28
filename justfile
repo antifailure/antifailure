@@ -151,7 +151,6 @@ gate-full: _reports
     run "the sidebar order is chosen"    just sidebarcheck
     run "runbook numbers agree"          just runbookcheck
     run "spoken variables are documented" just varcheck
-    run "STATUS keeps its own rule"      just statuscheck
     run "no commit attributes itself"    just attribution
     run "documented manifests are valid" just manifestcheck
     run "closed sets are counted right"  just constcheck
@@ -824,9 +823,9 @@ test-ee:
 # The SOC 2 and HIPAA packs, run against a real Postgres, publishing what they
 # found.
 #
-# WHY THIS EXISTS SEPARATELY from `just test-ee`, which already runs it. Row
-# 13.12 of docs/plan/STATUS.md claimed a run against a real control plane that
-# nobody could repeat, and the repair is not only that a job runs it. Somebody
+# WHY THIS EXISTS SEPARATELY from `just test-ee`, which already runs it.
+# A run against a real control plane was once claimed that nobody could repeat,
+# and the repair is not only that a job runs it. Somebody
 # told the packs are proven needs one command to type and a document to read
 # afterwards. This is that command. It writes soc2.md, hipaa.md, their JSON
 # forms and a coverage note saying what the run did NOT check into
@@ -860,8 +859,8 @@ compliance:
 # suite creates namespaces, deletes namespaces and runs pods that try to reach
 # the internet, and a default would eventually run all of that against
 # somebody's real cluster. So the answer was a paragraph of setup nobody
-# repeated, and row 288 of docs/plan/STATUS.md carried numbers from runs that
-# could not be reproduced. This is the command.
+# repeated, and the numbers quoted from it came from runs that could not be
+# reproduced. This is the command.
 #
 # It does NOT default the variable away. It creates a throwaway cluster, names
 # that cluster's own context in AF_KUBE_CONTEXT, and deletes it afterwards. The
@@ -1653,16 +1652,6 @@ runbookcheck:
 # Create the first operator using the deployment's existing database credential.
 operator-init environment:
     node deploy/cd/operator-init.mjs {{quote(environment)}}
-
-# STATUS.md keeps the rule it states about itself.
-#
-# That file opens by saying every component carries one of a fixed set of
-# states and nothing else, and four rows carried a word outside the set, in
-# three different spellings. It is the page this project points at when
-# somebody asks whether a thing works yet, so a word in it that nobody defined
-# is an answer nobody can check, and nothing read it before this.
-statuscheck:
-    go run ./tools/statuscheck .
 
 # The built documentation carries its head, and its entity graph resolves.
 #

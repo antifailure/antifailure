@@ -198,8 +198,7 @@ single sign-on URL and `discover` refuses an `http` token endpoint.
 
 The suite is deliberately not part of `just gate` or CI: it boots a container
 and takes minutes. Keycloak is also not a substitute for Entra ID or Okta, which
-have their own quirks, and `docs/plan/STATUS.md` is explicit about which of the
-three any given row rests on.
+have their own quirks, so a pass here says nothing about either.
 
 ## What is not here yet
 

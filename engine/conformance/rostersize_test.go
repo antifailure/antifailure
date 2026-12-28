@@ -33,9 +33,9 @@ import (
 // the SIZE OF THE ROSTER and nothing else. A run that did not pass all of them
 // is written "35 of 37 runtime conformance behaviours", never "35 runtime
 // conformance behaviours", so the denominator stays checkable however the
-// numerator moves. Spelled out or in digits, either is accepted, because the
-// site writes numbers as words and the plan writes them as digits and neither
-// should have to change its voice to satisfy this.
+// numerator moves. Spelled out or in digits, either is accepted, because prose
+// may write numbers either way and should not have to change its voice to
+// satisfy this.
 //
 // A FILE THAT MATCHES NOTHING IS A FAILURE, not a pass. CLAUDE.md's own words:
 // a gate that names a file it cannot check is worse than one that omits it,
@@ -96,8 +96,8 @@ func TestEveryQuotedRosterSizeMatchesTheRoster(t *testing.T) {
 // The product page describes isolation without quoting a roster size now, so
 // only the documents that still publish that numeric claim belong here.
 var rosterSizeDocuments = []string{
-	"../../docs/plan/STATUS.md",
-	"../../docs/plan/notes/claims.md",
+	"../../SECURITY.md",
+	"../../docs/security/pentest-readiness.md",
 }
 
 // TestSpellNumberIsRightAtTheJoins covers the number speller at the places a
