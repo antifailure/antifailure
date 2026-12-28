@@ -10,6 +10,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/report"
 	"github.com/antifailure/antifailure/engine/internal/runtime/local"
+	"github.com/antifailure/antifailure/engine/internal/samepage"
 	"github.com/antifailure/antifailure/engine/internal/security"
 	"github.com/antifailure/antifailure/engine/internal/security/sideeffect"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
@@ -57,6 +58,13 @@ func (f *fakeDriver) Test(context.Context, TestOptions) (*TestReport, error) {
 		return nil, err
 	}
 	return &TestReport{Results: []WorkflowResult{{Workflow: "sign-in"}}}, nil
+}
+
+func (f *fakeDriver) ReadPages(_ context.Context, opts PageReading) (*samepage.Side, error) {
+	if _, err := f.pass("pages"); err != nil {
+		return nil, err
+	}
+	return &samepage.Side{Visits: opts.Visits}, nil
 }
 
 func drove(ctx context.Context, d baselineDriver, m *schema.Manifest, runner string) error {

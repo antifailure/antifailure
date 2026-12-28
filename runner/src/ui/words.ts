@@ -7,6 +7,12 @@ export function saysFailure(text: string): boolean {
   return FAILURE.test(text.replace(/\u2019/g, "'").replace(NOT_FAILURE, ' '));
 }
 
+/** saysItBroke is the part of saysFailure that nobody writes on purpose: something did not
+ *  load, or there was an error. "We couldn't find any" is an answer, and "You can't see
+ *  invoices" is a rule. */
+const BROKE = /\b(?:failed to (?:load|fetch|get|retrieve)|(?:load|fetch)(?:ing)? failed|(?:could ?n[o']t|could not|can(?:no|')t|unable to|did(?: not|n't)) (?:be )?(?:load|fetch|retrieve)(?:ed|d)?|problem (?:loading|fetching)|went wrong|error)\b/i;
+export const saysItBroke = (text: string): boolean => BROKE.test(text.replace(/\u2019/g, "'").replace(NOT_FAILURE, ' '));
+
 /** saysRefused is a page turning down what somebody entered, which is not the
  *  application failing: the person is asked to change something. */
 const REFUSED = /\b(?:invalid|not (?:valid|allowed|right|correct|recogni[sz]ed)|incorrect|must (?:be|begin|start|contain|have|only|not)|only (?:letters|numbers|digits)|is required|please (?:enter|provide|check|use)|does ?n[o']t match|do not match|don't match|unsupported characters?)\b/i;

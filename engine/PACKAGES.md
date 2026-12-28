@@ -99,6 +99,7 @@ One line for each package under `engine/`, from the comment above its
 - `engine/internal/runtime/k8s` runs an environment as a namespace on a Kubernetes cluster.
 - `engine/internal/runtime/local` runs an environment as a set of Docker containers.
 - `engine/internal/runtime/logline` splits a container's log into lines with their times.
+- `engine/internal/samepage` compares what the same pages say in two copies of an application: the one with the change and the one without it, over the same data and as the same people.
 - `engine/internal/scheduler` decides which queued run starts next.
 - `engine/internal/secrets` holds the engine's secret material: where a credential is loaded from, how it is resolved, and the keyring it can be kept in.
 - `engine/internal/security/authz` is the authorization security check family: it decides whether a change let an identity reach a thing that only another identity should reach, by exercising the sanitized twin and reading the outcome.

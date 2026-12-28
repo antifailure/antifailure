@@ -134,7 +134,7 @@ const WAITS = /\.evaluate(?:All|Handle)?\(\s*(?:async\b|\([^)]*\)\s*=>\s*(?:new\
 
 test('every place that makes a page puts the limit on it', () => {
   const makers = sources().filter((s) => MAKES.test(s.text));
-  assert.deepEqual(makers.map((s) => s.f).sort(), ['browser.ts', 'drivers/electron.ts', 'ui/inspect.ts']);
+  assert.deepEqual(makers.map((s) => s.f).sort(), ['browser.ts', 'drivers/electron.ts', 'pages/read.ts', 'ui/inspect.ts']);
   assert.deepEqual(makers.filter((s) => !LIMITS.test(s.text)).map((s) => s.f), [], 'a page made here can be asked something with no limit');
 });
 

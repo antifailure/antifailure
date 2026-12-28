@@ -21,6 +21,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/explore"
 	"github.com/antifailure/antifailure/engine/internal/pgcrash"
 	"github.com/antifailure/antifailure/engine/internal/phasetime"
+	"github.com/antifailure/antifailure/engine/internal/urlshape"
 	"github.com/antifailure/antifailure/engine/pkg/schema"
 )
 
@@ -66,6 +67,9 @@ type Run struct {
 	// Each carries the level a policy gave it, so the verdict is decided here
 	// rather than in the command.
 	Findings []Finding
+	// PageChanges are what the pages say differently than before the change. They are
+	// questions, and only PageListEmpty and PageAlmostEmpty change the answer.
+	PageChanges []PageChange `json:"page_changes,omitempty"`
 	// Migration is what the rehearsal did, for the section that says it.
 	Migration    *Migration
 	Load         *Load
@@ -1332,10 +1336,14 @@ func (r Run) ForSharing() Run {
 		}
 		r.Chaos = &c
 	}
+	r.PageChanges = sharedPageChanges(r.PageChanges)
 	// A finding can repeat a database error outside the table.
 	r.Findings = slices.Clone(r.Findings)
 	for n := range r.Findings {
 		f := &r.Findings[n]
+		if public := urlshape.Public(f.Where); strings.HasPrefix(f.Where, "/") && public != f.Where {
+			f.Fix, f.Where = strings.ReplaceAll(f.Fix, f.Where, public), public
+		}
 		if f.Rule == "migration_failed" {
 			f.Detail = SharedMigrationError(f.Detail)
 		}

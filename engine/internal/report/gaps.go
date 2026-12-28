@@ -115,6 +115,8 @@ var expectedNotes = []struct {
 	{regexp.MustCompile(`^both versions ran with the settings of this change, so the query counts do not show `), "the counts were compared, and this says what they cannot show"},
 	{regexp.MustCompile(`^\d+ statements? this run shows could not be compared: `), "the saved baseline is too old or too short to hold them"},
 	{regexp.MustCompile(`^\d+ statements? reported as new may have run before`), "the comparison ran, and this says how sure it is"},
+	{regexp.MustCompile(`^The pages were not compared with the version before this change\. (This change and the base branch are the same commit|The version before this change would have run with other settings)`), "the two copies cannot show what the change did, and this says why"},
+	{regexp.MustCompile(`^Pages compared with the version before this change(, over the same data)?: \d`), "the pages were compared, and this says how many"},
 	{regexp.MustCompile(`^the base and this change are the same commit`), "a commit has no difference from itself"},
 	{regexp.MustCompile(`^every lock timing here was measured against this branch's own row counts`), "the locks were measured, and this says how far the number goes"},
 	{regexp.MustCompile(`^the locks held on \S+ for \S+ could not be put against production's row count`), "the lock was measured, and this says how far the number goes"},
@@ -297,6 +299,16 @@ func (r Run) gaps() []gap {
 			line += ": " + prose(u.Reason)
 		}
 		add(gapUnfinished, 1, "check that did not finish", "checks that did not finish", line, subject{u.Check, u.Reason})
+	}
+
+	for _, c := range r.PageChanges {
+		// The line of these stands above, with the questions.
+		switch c.Kind {
+		case PageAlmostEmpty:
+			add(gapUnfinished, 1, "page that is almost empty now", "pages that are almost empty now", "", subject{name: "A page that is almost empty with this change"})
+		case PageListEmpty:
+			add(gapUnfinished, 1, "list that is empty now", "lists that are empty now", "", subject{name: "A list that is empty with this change"})
+		}
 	}
 
 	missing := r.Declared - len(r.Workflows)

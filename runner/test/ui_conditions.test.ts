@@ -6,7 +6,7 @@ import { limitCalls } from '../src/ui/limit.ts';
 import { Watch } from '../src/ui/watch.ts';
 import { find } from '../src/ui/control.ts';
 import { judgeUnderFailure, runCondition, type NetworkCondition, type PageState } from '../src/ui/conditions.ts';
-import { newLines, saysEmpty, saysFailure, saysLoading, saysSuccess } from '../src/ui/words.ts';
+import { newLines, saysEmpty, saysFailure, saysItBroke, saysLoading, saysSuccess } from '../src/ui/words.ts';
 import { probe } from '../src/ui/probe.ts';
 
 let browser: Browser;
@@ -90,6 +90,8 @@ test('words, on both sides', () => {
   const no = (f: (t: string) => boolean, ...t: string[]) => t.forEach((s) => assert.ok(!f(s), s));
   yes(saysFailure, 'We couldn\u2019t load that', 'Something went wrong', 'Try again', 'Error 500', 'You are offline', 'Not saved');
   no(saysFailure, 'No errors', '0 errors found', 'Failed payments', 'Profile saved.', 'Orders');
+  yes(saysItBroke, 'We couldn\u2019t load that', 'Failed to load orders', 'Loading failed', 'Something went wrong', 'An error occurred', 'Orders cannot be loaded', 'Error 500');
+  no(saysItBroke, 'We couldn\u2019t find any orders', 'You can\u2019t see invoices', 'No errors', 'Failed payments', 'Not available', 'Try again', 'Orders');
   yes(saysSuccess, 'Profile saved.', 'Thank you!', 'Order placed', 'Successfully updated');
   no(saysSuccess, 'Unsaved changes', 'Not saved', 'Could not be saved. Try again', 'Not yet sent', 'Save');
   yes(saysLoading, 'Loading...', 'Orders\nLoading orders...\nHome', 'Please wait', 'Saving\u2026');

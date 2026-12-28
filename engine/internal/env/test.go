@@ -367,6 +367,8 @@ type jobDocument struct {
 	Branch string `json:"branch,omitempty"`
 	// UI asks for an inspection of the interface. See inspectUI.
 	UI *uiDoc `json:"ui,omitempty"`
+	// Pages asks what the pages of this copy say. See ReadPages.
+	Pages *pagesDoc `json:"pages,omitempty"`
 	// Gate is the proxy the browser has to use. invokeRunner sets it, for every
 	// job there is.
 	Gate *gateDoc `json:"gate,omitempty"`

@@ -220,6 +220,7 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 
 	var queries insights.Work
 	var queriesErr error
+	baseIs(ctx, rev)
 	workflows, driveErr := driveBaseline(ctx, baseline, o.opts.Manifest, opts.RunnerPath, func(drive func()) {
 		queries, queriesErr = baseline.CountQueries(ctx, drive)
 	})
@@ -242,9 +243,13 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 	result.Queries, result.QueriesErr = queries, queriesErr
 	// The short comparison can borrow this copy only after the side-effect
 	// counts are final. The check that supplied the visits owns cleanup.
+	release := func() []Leftover { defer cleanTree(); return remove() }
 	if v, ok := ctx.Value(visitsKey{}).(*PageVisits); ok && len(workflows) > 0 && baseEnv.Golden == opts.Golden {
 		v.base, v.workflows = baseEnv.URL, workflows
-		v.release = func() []Leftover { defer cleanTree(); return remove() }
+		v.release, release = release, nil
+		result.HeldForPages = true
+	}
+	if HoldForPages(ctx, baseline, release) {
 		result.HeldForPages = true
 	}
 	return result, nil
@@ -254,6 +259,7 @@ func (o *Orchestrator) BaselineTwin(ctx context.Context, opts BaselineTwinOption
 type baselineDriver interface {
 	Explore(context.Context, ExploreOptions) (*explore.Report, error)
 	AccessProbe(context.Context, AccessProbeOptions) (*explore.Report, error)
+	pageReader
 	Test(context.Context, TestOptions) (*TestReport, error)
 }
 
@@ -271,6 +277,9 @@ type baselineDriver interface {
 func driveBaseline(
 	ctx context.Context, d baselineDriver, m *schema.Manifest, runner string, count func(drive func()),
 ) ([]WorkflowResult, error) {
+	if err := ReadPagesOfBase(ctx, d, runner); err != nil {
+		return nil, err
+	}
 	if m.Explore != nil && m.Explore.Enabled && len(m.Explore.Goals) > 0 {
 		got, err := d.Explore(ctx, ExploreOptions{RunnerPath: runner})
 		if err == nil {

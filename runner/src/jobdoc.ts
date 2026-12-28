@@ -15,6 +15,7 @@ import type { GateDoc } from './gate.ts';
 import type { Surface } from './drivers/driver.ts';
 import type { TerminalWorkflow } from './drivers/terminal.ts';
 import type { DesktopApp } from './drivers/desktop.ts';
+import type { PagesDoc } from './pages/read.ts';
 
 export interface JobDocument {
   readonly base_url: string;
@@ -52,6 +53,8 @@ export interface JobDocument {
    *  arrives as null or is absent, and either means no access probing, which is
    *  every run that has not declared access fixtures. */
   readonly accessProbes?: readonly AccessObjectDoc[] | null;
+  /** pages asks what the pages of this copy say. */
+  readonly pages?: PagesDoc | null;
   /** af is the path to the engine binary, used to read the inbox. Absent
    *  means no inbox, and a workflow needing one is blocked rather than
    *  failed. */

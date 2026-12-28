@@ -8,7 +8,7 @@
  "github.com/antifailure/antifailure/engine/internal/capacity": 1,
  "github.com/antifailure/antifailure/engine/internal/change": 1,
  "github.com/antifailure/antifailure/engine/internal/cli": 800,
- "github.com/antifailure/antifailure/engine/internal/cli/cilive": 450,
+ "github.com/antifailure/antifailure/engine/internal/cli/cilive": 710,
  "github.com/antifailure/antifailure/engine/internal/clock": 1,
  "github.com/antifailure/antifailure/engine/internal/controlplane": 5,
  "github.com/antifailure/antifailure/engine/internal/crossstore": 1,

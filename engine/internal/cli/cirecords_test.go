@@ -34,6 +34,9 @@ func TestAfCI_ALostRecordIsFoundOnce(t *testing.T) {
 		out := onMachine(t, f, beside, nil)
 		require.Equal(t, []string{"base gv_newest"}, f.recordsAskFor)
 		require.Contains(t, []string{"records after up", "records after masking"}, f.reads[indexOf(f.reads, "records after")], "counted before anything used the app")
+		if at := indexOf(f.reads, "pages"); at >= 0 {
+			require.Less(t, indexOf(f.reads, "records after"), at, "signing in to read the pages uses the app")
+		}
 		var found []report.Finding
 		for _, one := range out.Run.Findings {
 			if one.Rule == gate.RuleRecordLoss {

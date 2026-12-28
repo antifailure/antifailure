@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/require"
 )
 
@@ -26,4 +29,49 @@ func TestAnUndoThatFailedIsTriedAgain(t *testing.T) {
 	require.Equal(t, 2, calls, "the second try really tried")
 	require.NoError(t, in.Undo(t.Context()))
 	require.Equal(t, 2, calls, "and once it has worked it is not done again")
+}
+
+// takenPort is a daemon that cannot start a container until its port is free again.
+type takenPort struct {
+	Docker
+	refusals, starts int
+	why              error
+}
+
+func (d *takenPort) ContainerInspect(context.Context, string, client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
+	return client.ContainerInspectResult{Container: container.InspectResponse{State: &container.State{}}}, nil
+}
+
+func (d *takenPort) ContainerStart(context.Context, string, client.ContainerStartOptions) (client.ContainerStartResult, error) {
+	if d.starts++; d.starts <= d.refusals {
+		return client.ContainerStartResult{}, d.why
+	}
+	return client.ContainerStartResult{}, nil
+}
+
+func TestAStoppedContainerWaitsForItsPort(t *testing.T) {
+	was := portWait
+	portWait = time.Millisecond
+	t.Cleanup(func() { portWait = was })
+	taken := errors.New("failed to bind host port 127.0.0.1:43002/tcp: address already in use")
+	start := func(ctx context.Context, d *takenPort) error {
+		return (&Injector{cli: d}).startUndo(Container{ID: "db"})(ctx)
+	}
+
+	d := &takenPort{refusals: 3, why: taken}
+	require.NoError(t, start(t.Context(), d))
+	require.Equal(t, 4, d.starts)
+
+	d = &takenPort{refusals: 1000, why: taken}
+	require.ErrorIs(t, start(t.Context(), d), taken, "a port that stays taken is said")
+	require.Equal(t, portTries+1, d.starts)
+
+	d = &takenPort{refusals: 1000, why: errors.New("no such image")}
+	require.Error(t, start(t.Context(), d))
+	require.Equal(t, 1, d.starts, "nothing else gets better by waiting")
+
+	portWait = time.Hour
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, start(ctx, &takenPort{refusals: 1000, why: taken}), context.Canceled)
 }

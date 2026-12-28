@@ -255,6 +255,9 @@ func baselineArtifact(
 	base, change := unequalWorkflows(run.Workflows, twin.Workflows)
 	out.baseDidLess = append(out.baseDidLess, base...)
 	out.changeDidLess = append(out.changeDidLess, change...)
+	if env.PagesOnOneSide(ctx) {
+		out.baseDidLess = append(out.baseDidLess, "the pages could not be read on both sides, and reading them signs people in")
+	}
 	if len(out.baseDidLess) == 0 {
 		out.base = &security.Baseline{Decisions: twin.Decisions, Messages: twin.Messages}
 	}

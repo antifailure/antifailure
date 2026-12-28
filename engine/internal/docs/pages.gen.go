@@ -2397,6 +2397,69 @@ claim about your own visitors.
 | When things fail | "Saved" when it was not, loading forever, a failure shown as having no data, typed text that is lost, an internal error shown to a person, a page that does not come back |
 | After something else | Any of these on a page that is fine by itself |
 
+## The same page before and after your change
+
+` + "`" + `af ci` + "`" + ` runs the version before your change in a copy of its own, made from the same data.
+It opens the same pages in both, as the same people, and reads what they say. Every
+page is opened twice in each copy. What differs between two openings of one copy, such as
+the time or a key made by chance, is left out, and the report says how many places
+that were.
+
+Before the report tells a difference, both copies are opened once more, at the same time and
+after the workflows. It is told only when each copy still says what it said at first. A count of
+unread entries, or of the last few minutes, moves without any change, so it is left out.
+
+Your workflows run in both copies, and can change a number in both, such as a total after a
+new order. It is told when it is still wrong by the same amount or by the same factor. Any other
+number that moved is left out, and the report counts it.
+
+These are problems and fail the check:
+
+| Rule | What happened |
+| --- | --- |
+| ` + "`" + `ui.page_lost` + "`" + ` | A page that opened before answers with an error, closes the connection, or has almost no text and no new line. |
+| ` + "`" + `ui.list_emptied` + "`" + ` | A list that showed rows shows none, the page says that it failed to load or shows an error, and no table in the database has fewer rows. |
+
+A page with a problem is opened two more times, after the version before your change has
+answered. If it is well both times, the report only names it: an app that has just started
+can still be filling a cache or an index. If it is well one time of two, the report says
+that it could not tell.
+
+A page that was wrong in only one look of two is opened two more times as well. When it was
+almost empty, it gets three times as long to appear as before your change, 15 seconds at most.
+If it is well both times, the report names it as not compared.
+
+A list can also be empty without a word about a failure. A new filter looks the same as a
+list that broke. So the report names the page first and says that it could not tell if
+the change is ready to merge. To accept it, add kind ` + "`" + `list_emptied` + "`" + `, the page and a reason
+under ` + "`" + `ui.ignore` + "`" + `. A page with almost no text and a new line, such as "Please sign in", is
+told in the same way, with kind ` + "`" + `page_lost` + "`" + `.
+
+The report also says that it could not tell when a page gives no answer in time only with
+your change, when somebody can no longer sign in, or when the app asks for fewer requests
+(429) before each kind of page was opened once. When only more pages of the same kind are
+left, the report just says how many.
+With ` + "`" + `policy.ui` + "`" + ` set to ` + "`" + `warn` + "`" + ` or ` + "`" + `ignore` + "`" + `, none of this holds the merge.
+
+A number that is different, or rows that are missing from a list, are a question and
+never fail the check. They stand first in the report: "The pages say something else
+than before this change. Did you mean to?", with the number before and now. A total you put right looks the same as
+one you broke, so only you can say. In a pull request the report shows
+numbers, counts and the names of columns that stand in your own files. Names and other text
+of a page stay in the report on your computer, and so do dates and numbers of more than
+seven digits, because they can be a birthday or a telephone.
+
+If a problem is meant, add its kind without ` + "`" + `ui.` + "`" + `, its page and a reason under ` + "`" + `ui.ignore` + "`" + `.
+
+The report says that the pages were not compared, and why, when your change alters the
+settings the copies run with, when a service runs an image that is not built here, or when
+the version before did not start. It also names pages and people it left out, because it opens
+pages for 90 seconds, one of each kind first, and signs in up to four people.
+
+It cannot find a number that was wrong before as well, a page that only a form leads
+to, a form that keeps a wrong value, a menu link that is gone, a list that now has more rows
+than before, or a mistake in how something looks.
+
 ## What fails the check
 
 A defect the change can reach fails it. A defect on a page the change does not

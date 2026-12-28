@@ -42,7 +42,9 @@ func onMachine(t *testing.T, f *fakeCopy, beside bool, change func(*checkOptions
 	if change != nil {
 		change(&opts)
 	}
-	return runChangeCheck(context.Background(), checkEnv(t, &bytes.Buffer{}), f, f.m, opts)
+	e := checkEnv(t, &bytes.Buffer{})
+	f.commit = gitOut(t, e.WorkDir, "rev-parse", "HEAD")
+	return runChangeCheck(context.Background(), e, f, f.m, opts)
 }
 
 func regressions(run report.Run) []report.Finding {
@@ -345,6 +347,7 @@ func TestAfCI_NoTimeForABaseTwinIsSaid(t *testing.T) {
 	for left, twins := range map[time.Duration]int{time.Hour: 0, 3 * time.Hour: 1} {
 		f := newFakeCopy("Dockerfile")
 		f.queries, f.baseQueries, f.records = asked(4), asked(4), true
+		f.pages, f.basePages = pageOf(200, "1", 1), pageOf(200, "1", 1)
 		e := checkEnv(t, &bytes.Buffer{})
 		e.Clock = slowClock{e.Clock}
 		ctx, cancel := context.WithTimeout(context.Background(), left)
@@ -359,6 +362,8 @@ func TestAfCI_NoTimeForABaseTwinIsSaid(t *testing.T) {
 			require.NotContains(t, out.Run.Markdown(), "No lost record was found in")
 			require.Empty(t, lostTables(out.Run))
 			require.Empty(t, f.recordsAskFor, "no copy for the records either")
+			_, not := pageNotes(out.Run)
+			require.Equal(t, []string{pagesNotCompared + "The version before this change was not started, because less time was left than this version took."}, not)
 		}
 	}
 }
