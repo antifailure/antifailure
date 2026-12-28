@@ -183,7 +183,7 @@ func (r *Runtime) launchService(
 	for _, id := range ids {
 		if err := r.waitReady(ctx, s, id, hostPort, timeout, progress); err != nil {
 			running.Detail = r.lastLogLines(ctx, id)
-			return running, err
+			return running, startupDiagnostic(err, running.Detail)
 		}
 	}
 	running.Ready = true
@@ -263,8 +263,8 @@ func (r *Runtime) startInstance(
 		return created, err
 	}
 	if _, err := r.cli.ContainerStart(ctx, created, client.ContainerStartOptions{}); err != nil {
-		return created, aferrors.Wrap(err, aferrors.AFRUN040,
-			"detail", fmt.Sprintf("starting %s: %v", instanceLabel(s.Name, ordinal, want), err))
+		return created, startupDiagnostic(aferrors.Wrap(err, aferrors.AFRUN040,
+			"detail", fmt.Sprintf("starting %s: %v", instanceLabel(s.Name, ordinal, want), err)), err.Error())
 	}
 	return created, nil
 }
@@ -905,8 +905,8 @@ func (r *Runtime) runOnceAs(
 	}
 
 	if _, err := r.cli.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
-		return aferrors.Wrap(err, aferrors.AFRUN040,
-			"detail", fmt.Sprintf("starting the %s: %v", role, err))
+		return startupDiagnostic(aferrors.Wrap(err, aferrors.AFRUN040,
+			"detail", fmt.Sprintf("starting the %s: %v", role, err)), err.Error())
 	}
 	code, waitErr := dockerutil.AwaitExit(ctx, r.cli, id)
 	if waitErr != nil {
@@ -915,11 +915,36 @@ func (r *Runtime) runOnceAs(
 	}
 	if code != 0 {
 		output = r.lastLogLines(ctx, id)
-		return aferrors.Coded(aferrors.AFRUN005,
+		return startupDiagnostic(aferrors.Coded(aferrors.AFRUN005,
 			"service", role,
-			"code", strconv.FormatInt(code, 10)+"\n"+output)
+			"code", strconv.FormatInt(code, 10)+"\n"+output), output)
 	}
 	return nil
+}
+
+// The daemon can reject the executable or report the error in its log.
+func startupDiagnostic(err error, detail string) error {
+	var e *aferrors.Error
+	if !aferrors.As(err, &e) {
+		return err
+	}
+	if e.Code() == aferrors.AFRUN005 && strings.Contains(detail, ": make: not found") {
+		e.Entry.NextStep = "Supply a Dockerfile with make installed or set a server command that runs without it."
+		return err
+	}
+	if !strings.Contains(detail, "exec format error") {
+		return err
+	}
+	switch e.Code() {
+	case aferrors.AFRUN005:
+		e.Entry.Message = "Service {service} needs an executable for the Docker host's processor (exec format error)."
+	case aferrors.AFRUN040:
+		e.Fields["detail"] += ". Check that the executable matches the Docker host's processor."
+	default:
+		return err
+	}
+	e.Entry.NextStep = "Choose a compatible image or rebuild its entrypoint."
+	return err
 }
 
 // oneShotLabel is stamped on the container of a command that runs to

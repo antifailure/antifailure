@@ -113,6 +113,9 @@ func merge(findings []Finding, root string, files draftFiles) (*schema.Manifest,
 			if a, b := byName[services[i].Name].publishedPort, byName[services[j].Name].publishedPort; a != b {
 				return a
 			}
+			if a, b := byName[services[i].Name].imagePort, byName[services[j].Name].imagePort; a != b {
+				return a
+			}
 		}
 		if a, b := developmentService(services[i]), developmentService(services[j]); a != b {
 			return !a
@@ -125,14 +128,15 @@ func merge(findings []Finding, root string, files draftFiles) (*schema.Manifest,
 			proposals.hosts[name] = c.hosts
 		}
 	}
-	markOptional(services, proposals.hosts)
 	sort.SliceStable(questions, func(i, j int) bool { return questions[i].ID < questions[j].ID })
 	// The env block belongs to the first web service, and only once personas and
 	// egress are settled: the admin address and the sandbox credentials come from
 	// them. A manifest with no web service has no service to hold the block.
 	if i := firstWebService(m.Services); i >= 0 {
 		m.Services[i].Env, proposals.Env = draftEnv(findings, m)
+		wireRedis(own, m, &proposals, byName)
 	}
+	markOptional(m.Services, proposals.hosts)
 	return m, questions, proposals
 }
 
@@ -177,11 +181,14 @@ func markOptional(services []schema.Service, hosts map[string][]string) {
 	}
 	main := services[i]
 	needed := map[string]bool{}
-	todo := append([]string{main.Name}, hosts[main.Name]...)
+	todo := []string{main.Name}
 	deps := map[string][]string{}
 	for _, s := range services {
 		deps[s.Name] = s.DependsOn
-		if (s.Kind == schema.ServiceWorker || s.Kind == schema.ServiceCron) && sameBuild(main, s) {
+		// Compose can run a separate job with the same image and its own
+		// arguments. Only a dependency or migration makes that job essential.
+		separate := s.Kind == schema.ServiceWorker && len(s.Args) > 0 && s.Migrate == ""
+		if !separate && (s.Kind == schema.ServiceWorker || s.Kind == schema.ServiceCron) && sameBuild(main, s) {
 			todo = append(todo, s.Name)
 		}
 	}
@@ -191,6 +198,7 @@ func markOptional(services []schema.Service, hosts map[string][]string) {
 		if !needed[name] {
 			needed[name] = true
 			todo = append(todo, deps[name]...)
+			todo = append(todo, hosts[name]...)
 		}
 	}
 	for j := range services {
@@ -399,6 +407,8 @@ type candidate struct {
 	dependsOn     []string
 	hosts         []string
 	publishedPort bool
+	imagePort     bool
+	buildOnly     bool
 	evidence      []string
 	ports         []Finding
 	portOptions   []string
@@ -580,6 +590,9 @@ func mergeServices(findings []Finding, questions *[]Question, files draftFiles, 
 			}
 
 		case KindNote:
+			if name, ok := strings.CutSuffix(f.Subject, ".build_only"); ok && f.Analyzer == "node" {
+				get(name).buildOnly = true
+			}
 			if name, ok := strings.CutSuffix(f.Subject, ".withheld"); ok && f.Analyzer == "compose" {
 				get(name).omitStart = true
 			}
@@ -636,9 +649,12 @@ func mergeServices(findings []Finding, questions *[]Question, files draftFiles, 
 		if len(c.declaredBy) == 0 {
 			continue
 		}
+		if note := c.preferSource(files); note != "" {
+			unapplied = append(unapplied, note)
+		}
 		c.choosePort()
 		// A candidate with nothing but a migration command is not a service.
-		if c.kind == schema.ServiceWeb && c.port == 0 && c.compose == nil && c.command == "" && c.build == nil && c.framework == "" {
+		if c.kind == schema.ServiceWeb && c.port == 0 && c.compose == nil && c.command == "" && c.build == nil && c.framework == "" && !c.buildOnly {
 			continue
 		}
 		s := schema.Service{
@@ -765,7 +781,10 @@ func mergeServices(findings []Finding, questions *[]Question, files draftFiles, 
 			// still refuses with AF-DET-004, because a made up command is
 			// worse than a question: it fails inside a container, in a log,
 			// ten seconds later.
-			if cmd, why := defaultCommand(c); cmd != "" {
+			if c.buildOnly {
+				q.Prompt = fmt.Sprintf("What command starts the %s server after the build?", c.name)
+				q.Why = "The package start script only names a build tool."
+			} else if cmd, why := defaultCommand(c); cmd != "" {
 				q.Options, q.Default = []string{cmd}, cmd
 				q.Why += " " + why
 			}
@@ -898,6 +917,12 @@ func (c *candidate) choosePort() {
 	}
 	sort.SliceStable(c.ports, func(i, j int) bool { return rank(c.ports[i]) > rank(c.ports[j]) })
 	for _, f := range c.ports {
+		// A Compose port belongs to the image it runs.
+		if c.build != nil && c.build.Strategy == schema.BuildDockerfile {
+			if file := f.Extra["compose_file"]; file != "" && file != c.build.Dockerfile || f.Extra["compose_image"] == "external" {
+				continue
+			}
+		}
 		if file := f.Extra["dockerfile"]; file != "" {
 			if c.build == nil || file != c.build.Dockerfile {
 				continue
@@ -905,6 +930,7 @@ func (c *candidate) choosePort() {
 			if c.publishedTarget != "" && c.publishedTarget != f.Extra["target"] {
 				continue
 			}
+			c.imagePort = true
 		}
 		n, err := strconv.Atoi(f.Value)
 		if err != nil || n < 1 || n > 65535 || slices.Contains(c.portOptions, f.Value) {
@@ -1093,6 +1119,7 @@ func (c *candidate) absorb(o *candidate) {
 		c.contextDefault = o.contextDefault
 	}
 	c.omitStart = c.omitStart || o.omitStart
+	c.buildOnly = c.buildOnly || o.buildOnly
 	if c.compose == nil {
 		c.compose = o.compose
 	}

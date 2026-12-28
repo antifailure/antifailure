@@ -108,6 +108,14 @@ type upSummary struct {
 	Personas int
 }
 
+func summarizeUp(res *env.Result, m *schema.Manifest) *upSummary {
+	missing := env.UntestedServices(res.Services)
+	return &upSummary{
+		Untested: append(untestedProviders(m), missing...), EnvID: res.EnvID, URL: res.URL,
+		Services: len(res.Services) - len(missing), Personas: res.Personas,
+	}
+}
+
 // setupBrowserError is the runner install's refusal when chromium is installed
 // but cannot start. Remedy is the probe's own sentence, which may name a command.
 type setupBrowserError struct {
@@ -207,7 +215,7 @@ func realSetupDeps(e *Env, branch string) setupDeps {
 			if err != nil {
 				return nil, err
 			}
-			return &upSummary{Untested: untestedProviders(m), EnvID: res.EnvID, URL: res.URL, Services: len(res.Services), Personas: res.Personas}, nil
+			return summarizeUp(res, m), nil
 		},
 		status: func(ctx context.Context) (*env.Result, error) {
 			o, err := orch()

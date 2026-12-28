@@ -16,6 +16,17 @@ import (
 // the change.
 const notBuiltCause = "not-built-from-the-change"
 
+// UntestedServices names each gap without copying container logs into reports.
+func UntestedServices(running []provider.RunningService) []string {
+	var notes []string
+	for _, s := range running {
+		if s.State == provider.NotStarted {
+			notes = append(notes, s.Name+" did not start, so features that need it were not checked.")
+		}
+	}
+	return notes
+}
+
 // markNotBuilt is why a published image cannot pass a change. A service that runs
 // what a registry holds is the same whatever the change does, so when a workflow
 // opens one, and nothing built from this checkout is behind it, its pass is not
@@ -34,6 +45,7 @@ func (o *Orchestrator) markNotBuilt(report *TestReport, running []provider.Runni
 		}
 	}
 	if len(missing) > 0 {
+		report.Notes = append(report.Notes, UntestedServices(running)...)
 		services = slices.DeleteFunc(slices.Clone(services), func(s schema.Service) bool { return missing[s.Name] })
 	}
 	for _, s := range services {

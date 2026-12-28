@@ -66,7 +66,7 @@ func imageSources(res *detect.Result) []initExtra {
 				line += ", stage " + b.Target
 			}
 			for _, f := range res.Findings {
-				if f.Kind == detect.KindPort && f.Evidence == b.Dockerfile && f.Value == fmt.Sprint(s.Port) {
+				if f.Kind == detect.KindPort && f.Evidence == b.Dockerfile && f.Value == fmt.Sprint(s.Port) && f.Extra["healthcheck"] == "" {
 					line += ", which exposes port " + f.Value
 					break
 				}
