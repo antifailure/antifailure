@@ -57,7 +57,7 @@ func TestDecideRule_CreatesTheFileWhenAbsent(t *testing.T) {
 	require.Equal(t, []masking.Rule{preserveRule("public.maker_accounts", "id")}, rules)
 }
 
-func TestDecideRule_AppendsANewColumnAtTheEnd(t *testing.T) {
+func TestDecideRule_PutsANewColumnFirst(t *testing.T) {
 	t.Parallel()
 	path := decisionPath(t)
 	_, err := masking.DecideRule(path, preserveRule("public.a", "one"))
@@ -69,14 +69,14 @@ func TestDecideRule_AppendsANewColumnAtTheEnd(t *testing.T) {
 
 	rules := readRules(t, path)
 	require.Len(t, rules, 2)
-	require.Equal(t, "public.a", rules[0].Table)
-	require.Equal(t, "public.b", rules[1].Table)
+	require.Equal(t, "public.b", rules[0].Table)
+	require.Equal(t, "public.a", rules[1].Table)
 }
 
 func TestDecideRule_ReplacesInPlaceAndKeepsTheOrder(t *testing.T) {
 	t.Parallel()
 	path := decisionPath(t)
-	for _, c := range []string{"one", "two", "three"} {
+	for _, c := range []string{"three", "two", "one"} {
 		_, err := masking.DecideRule(path, preserveRule("public.t", c))
 		require.NoError(t, err)
 	}
@@ -263,8 +263,8 @@ func TestDecideRule_TwoSequentialDecisionsForTwoColumnsKeepBoth(t *testing.T) {
 
 	rules := readRules(t, path)
 	require.Len(t, rules, 2)
-	require.Equal(t, "id", rules[0].Column)
-	require.Equal(t, "hash", rules[1].Column)
+	require.Equal(t, "hash", rules[0].Column)
+	require.Equal(t, "id", rules[1].Column)
 }
 
 // Concurrent decides in one process are serialised by a mutex, so both rules
@@ -360,5 +360,96 @@ func TestAutomatic_ListsOnlyThePlannerChoicesThatRewriteAColumn(t *testing.T) {
 	for _, a := range got {
 		require.NotEqual(t, masking.PreserveTransform, a.Transform)
 		require.NotEqual(t, "nullify", a.Transform)
+	}
+}
+
+// crmName is a decision for public.crm_people.full_name.
+func crmName(transform string) masking.Rule {
+	return masking.Rule{Table: "public.crm_people", Column: "full_name", Transform: transform, Why: "decided"}
+}
+
+// afterDeciding writes body, decides, and says what the plan then does to a column
+// crm_people.full_name of this type. It also returns the file.
+func afterDeciding(t *testing.T, columnType, body string, decisions ...masking.Rule) (transform, file string) {
+	t.Helper()
+	path := decisionPath(t)
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o644))
+	for _, r := range decisions {
+		_, err := masking.DecideRule(path, r)
+		require.NoError(t, err)
+	}
+	set, err := masking.NewRuleSet(readRules(t, path))
+	require.NoError(t, err)
+	got := set.Assign([]masking.Table{{Schema: "public", Name: "crm_people", Columns: []masking.ColumnInfo{{Name: "full_name", Type: columnType}}}})
+	written, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return got[0].Transform, string(written)
+}
+
+// A decision for one column has to win against a rule for many that names the column too.
+func TestDecideRule_WinsAgainstARuleForManyTables(t *testing.T) {
+	t.Parallel()
+	const own = `  - {table: "public.crm_people", column: "full_name", transform: free_text, why: "earlier"}` + "\n"
+	for _, d := range []struct{ was, now string }{{"preserve", "name"}, {"name", "preserve"}} {
+		for _, typed := range []string{"", ", type: text"} {
+			broad := `  - {table: "crm_*", column: full_name` + typed + `, transform: ` + d.was + `, why: "a shortcut"}` + "\n"
+			for name, body := range map[string]string{"new": broad, "replaced below": broad + own, "replaced above": own + broad} {
+				for _, columnType := range []string{"text", "character varying"} {
+					t.Run(name+" "+d.now+typed+" "+columnType, func(t *testing.T) {
+						t.Parallel()
+						got, _ := afterDeciding(t, columnType, "rules:\n"+body, crmName(d.now))
+						require.Equal(t, d.now, got)
+						got, file := afterDeciding(t, columnType, "rules:\n"+body, crmName(d.was), crmName(d.now))
+						require.Equal(t, d.now, got, "changed again")
+						require.NotContains(t, file, "earlier")
+						require.Equal(t, 1+strings.Count(typed, "type"), strings.Count(file, "public.crm_people"), file)
+					})
+				}
+			}
+		}
+	}
+}
+
+// Only a rule above that is as specific moves a decision.
+func TestDecideRule_AReplacedRuleStaysWhereItWins(t *testing.T) {
+	t.Parallel()
+	body := `rules:
+  - {table: "crm_*", column: "*_name", transform: name, why: "less specific"}
+  - {table: "crm_*", column: "email", transform: email, why: "another column"}
+  - {table: "shop_*", column: "full_name", transform: name, why: "other tables"}
+  - {table: "public.crm_people", column: "full_name", transform: name, why: "earlier"}
+  - {table: "crm_*", column: "full_name", transform: name, why: "below"}
+`
+	got, file := afterDeciding(t, "text", body, crmName("preserve"))
+	require.Equal(t, "preserve", got)
+	require.Less(t, strings.Index(file, "other tables"), strings.Index(file, "decided"))
+	require.Less(t, strings.Index(file, "decided"), strings.Index(file, "below"))
+}
+
+// The comments stay with what they are about: the file, and the rule below them.
+func TestDecideRule_KeepsEachCommentInItsPlace(t *testing.T) {
+	t.Parallel()
+	for name, body := range map[string]string{
+		"with rules": `# About this file.
+
+# Read this first.
+rules:
+  # About the shops.
+  - {table: "shop_*", column: "city", transform: preserve, why: "a city"}
+`,
+		"without rules": "# About this file.\n\n# Read this first.\nrules:\n",
+		"empty list":    "# About this file.\n\n# Read this first.\nrules: []\n",
+		"only comments": "# About this file.\n\n# Read this first.\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, file := afterDeciding(t, "text", body, crmName("preserve"))
+			require.Equal(t, "preserve", got)
+			require.True(t, strings.HasPrefix(file, "# About this file.\n\n# Read this first.\n"), file)
+			if name == "with rules" {
+				require.Less(t, strings.Index(file, "decided"), strings.Index(file, "# About the shops."), file)
+				require.Less(t, strings.Index(file, "# About the shops."), strings.Index(file, "shop_*"), file)
+			}
+		})
 	}
 }
