@@ -249,6 +249,14 @@ func TestGate_TurnedOffChecksAreSaidRatherThanPassedOver(t *testing.T) {
 	require.Contains(t, r.Markdown(), "no migration tool was recognised")
 }
 
+// egressFinding is the one finding of a run that has no base.
+func egressFinding(e *report.Egress, p report.Policy) *report.Finding {
+	for _, f := range egressFindings(e, p, nil) {
+		return &f
+	}
+	return nil
+}
+
 func TestGate_InsightsTurnedOffIsSaidBeforeAnythingIsOpened(t *testing.T) {
 	t.Parallel()
 	// A manifest that turns the checks off must not pay for a session and a
@@ -257,7 +265,7 @@ func TestGate_InsightsTurnedOffIsSaidBeforeAnythingIsOpened(t *testing.T) {
 	// nothing.
 	var run report.Run
 	findings := readDatabase(context.Background(), nil, nil, defaultGate(),
-		insights.Config{Enabled: false}, &run, "", "")
+		insights.Config{Enabled: false}, &run, "", "", false)
 	require.Nil(t, findings)
 	require.Len(t, run.Notes, 1)
 	require.Contains(t, run.Notes[0], "insights.enabled is false")

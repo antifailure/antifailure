@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -114,7 +115,7 @@ func (f *spyFamily) Probe(_ context.Context, in security.Input) ([]report.Findin
 }
 
 func testEnv() *Env {
-	return &Env{Clock: clock.New(), Getenv: func(string) string { return "" }, Redactor: redact.New()}
+	return &Env{Out: NewOutput(io.Discard, io.Discard), Clock: clock.New(), Getenv: func(string) string { return "" }, Redactor: redact.New()}
 }
 
 // codeProfile touched one code endpoint, which routes the code families.
@@ -535,7 +536,7 @@ func TestSecurityFindings_UnmeasurableBaselineFailsClosedToAGap(t *testing.T) {
 	require.Equal(t, report.LevelWarn, got[0].Level)
 	require.True(t, got[0].FromPage, "it quotes an error, which is written as text")
 	require.Contains(t, got[0].Detail, "the base could not be measured")
-	require.Contains(t, got[0].Detail, "the daemon refused", "it carries the underlying reason")
+	require.NotContains(t, got[0].Detail, "the daemon refused", "an error can quote a value of the data")
 }
 
 // A base env that came up and was not torn down is the leak this product exists
@@ -663,8 +664,8 @@ func TestSecurityFindings_StepsThatRanOnOneSideOnly(t *testing.T) {
 		"change workflow failed":    {explored: ok, probed: ok, change: workflow("fail", trace("1")), base: onceBase, sent: more, want: "both"},
 		"it failed twice":           {explored: ok, probed: ok, change: workflow("fail", trace("2")), base: onceBase, sent: more, want: "task sign-in was tried again on this change"},
 		"change mail unread":        {explored: ok, probed: ok, change: once, base: onceBase, readErr: errors.New("no sidecar"), want: "what the change sent could not be read"},
-		"base missed, one more":     {explored: ok, probed: ok, change: once, baseErr: errors.New("the access probe: it returned nothing"), sent: more, want: "the access probe: it returned nothing"},
-		"both missed, one more":     {explored: ok, change: once, baseErr: errors.New("the access probe: runner exited 1"), sent: more, want: "runner exited 1; the access check did not run on this change"},
+		"base missed, one more":     {explored: ok, probed: ok, change: once, baseErr: errors.New("the access probe: it returned nothing"), sent: more, want: "the base could not be measured (run af ci on your own computer to see why)"},
+		"both missed, one more":     {explored: ok, change: once, baseErr: errors.New("the access probe: runner exited 1"), sent: more, want: "to see why); the access check did not run on this change"},
 		"base workflow missing":     {explored: ok, probed: ok, change: once, sent: more, want: "task sign-in did not finish on the base"},
 		"base workflow blocked":     {explored: ok, probed: ok, change: once, base: result("blocked", trace("1")), sent: more, want: "task sign-in did not finish on the base"},
 		"change retried, one more":  {explored: ok, probed: ok, change: workflow("flaky", trace("2")), base: onceBase, sent: more, want: "task sign-in was tried again on this change"},
@@ -751,10 +752,14 @@ func TestSecurityFindings_AGapHasTheLevelOfTheComparison(t *testing.T) {
 		run := report.Run{URL: "http://twin.local", Golden: "g"}
 		policy := report.Configure(nil)
 		policy.Security = map[report.PolicyKey]report.Level{sideeffect.RuleExternalCall: level}
-		got := securityFindings(context.Background(), e, &fakeReader{profile: codeProfile(), baselineErr: errors.New("refused hunter2-hunter2")},
+		onlyBefore := env.WorkflowResult{Workflow: "pay hunter2-hunter2"}
+		onlyBefore.Outcome.Verdict = "pass"
+		got := securityFindings(context.Background(), e, &fakeReader{profile: codeProfile(),
+			baselineTwin: &env.BaselineTwin{Workflows: []env.WorkflowResult{onlyBefore}, TornDown: true}},
 			reg, policy, &run, nil, []local.Decision{}, "", "runner.js", time.Hour)
 		require.Len(t, got, 1)
 		require.Equal(t, level, got[0].Level)
+		require.Contains(t, got[0].Detail, "task pay ")
 		require.NotContains(t, got[0].Detail, "hunter2")
 		run.Findings = got
 		require.Equal(t, level == report.LevelFail, run.Verdict() == report.VerdictFail)
@@ -814,4 +819,23 @@ func TestSecurityFindings_AnUnjudgedPageIsNeverReadyToMerge(t *testing.T) {
 			require.NotContains(t, text, "Ready to merge")
 		})
 	}
+}
+
+// Whoever can read the project reads the report of a CI run.
+func TestSecurityFindings_AValueInWhyAStepDidNotRunStaysOut(t *testing.T) {
+	x := explore.Exploration{Name: "Key (email)=(ann@shop.corp)"}
+	x.Outcome.Verdict = "blocked"
+	pass := &report.Exploration{Declared: []string{"g"}, Results: []explore.Exploration{x}}
+	m := &schema.Manifest{Security: &schema.Security{Access: &schema.SecurityAccess{Objects: []schema.AccessObject{{ID: "1"}}}}}
+	reg := security.NewRegistry()
+	reg.Register(sideeffect.New())
+	run := report.Run{URL: "http://twin.local", Golden: "g", Exploration: pass, AccessProbe: pass}
+	e := testEnv()
+	e.Getenv = func(k string) string { return map[string]string{"CI": "true"}[k] }
+	got := securityFindings(context.Background(), e, &fakeReader{profile: codeProfile(), baselineTwin: &env.BaselineTwin{TornDown: true}},
+		reg, report.Configure(nil), &run, m, []local.Decision{}, "", "runner.js", time.Hour)
+	require.Len(t, got, 1)
+	require.Contains(t, got[0].Detail, "the exploration did not run on this change")
+	require.Contains(t, got[0].Detail, "the access check did not run on this change")
+	require.NotContains(t, got[0].Detail, "ann@")
 }

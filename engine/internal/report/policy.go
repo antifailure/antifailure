@@ -354,10 +354,13 @@ type Finding struct {
 	// Uncompared says that nobody could compare this with the base branch in this
 	// run. The history can then say that main has one, and not that it is the same.
 	Uncompared bool `json:"uncompared,omitempty"`
-	Rule       string
-	Level      Level
-	Title      string
-	Detail     string
+	// Ask says that a warning is worth a look before the merge, and nobody but the author
+	// knows whether it was meant. It stands under the answer, and not in the fold.
+	Ask    bool `json:"ask,omitempty"`
+	Rule   string
+	Level  Level
+	Title  string
+	Detail string
 	// Quoted is what somebody else wrote and Detail does not repeat: the lines of a
 	// service, the message of a runtime. ForSharing puts a sentence of ours in its
 	// place, which says where to read it, and leaves Detail as it is. A place that

@@ -327,11 +327,14 @@ func TestComparedWithTheBase(t *testing.T) {
 		level  report.Level
 		says   string
 	}{
-		"the base kept running":      {died(), &quiet, report.LevelFail, "The base branch did not do this."},
-		"no base":                    {died(), nil, report.LevelFail, "was not measured"},
-		"a base not watched as long": {died(), &Reading{Watched: 2 * time.Second}, report.LevelFail, "watched for only 2s"},
-		"the base dies too":          {died(), ptr(died()), report.LevelWarn, "as it does on the base branch"},
-		"a new line":                 {logged("[FATAL] a"), ptr(logged("[FATAL] b")), report.LevelFail, "did not do this"},
+		"the base kept running":                {died(), &quiet, report.LevelFail, "The base branch did not do this."},
+		"no base":                              {died(), nil, report.LevelFail, "was not measured"},
+		"a base not watched as long":           {died(), &Reading{Watched: 2 * time.Second}, report.LevelFail, "watched for only 2s"},
+		"the base dies too":                    {died(), ptr(died()), report.LevelWarn, "as it does on the base branch"},
+		"the base dies too, with new settings": {died(), ptr(withSettings(died())), report.LevelFail, "but it ran with the settings of this change, and x is different"},
+		"the base dies too, in the same image": {died(), ptr(withImage(died(), "s")), report.LevelFail, "set external: true"},
+		"another service has an image":         {died(), ptr(withImage(died(), "other")), report.LevelWarn, "as it does on the base branch"},
+		"a new line":                           {logged("[FATAL] a"), ptr(logged("[FATAL] b")), report.LevelFail, "did not do this"},
 		"the same line with other numbers": {logged("[FATAL] job 17 at 0xc000 failed"),
 			ptr(logged("[FATAL] job 4 at 0xd1 failed")), report.LevelWarn, "as it does on the base branch"},
 		"a base whose log was not read":     {logged("[FATAL] a"), &Reading{Watched: time.Minute, Unread: []Unread{{Service: "s"}}}, report.LevelWarn, "could not be read"},
@@ -357,6 +360,16 @@ func TestComparedWithTheBase(t *testing.T) {
 	require.Empty(t, notes)
 	found, _ = Findings(died(), nil, gate(report.LevelWarn))
 	require.Equal(t, report.LevelWarn, found[0].Level)
+}
+
+func withImage(r Reading, service string) Reading {
+	r.Published = []string{service}
+	return r
+}
+
+func withSettings(r Reading) Reading {
+	r.Settings = "x is different"
+	return r
 }
 
 // Docker sometimes ends a container at its memory limit and never says so. The
@@ -430,10 +443,12 @@ func TestAServiceThatFinished(t *testing.T) {
 		base            *Reading
 		findings, notes int
 	}{
-		"a worker the base keeps running":        {"worker", quiet, 1, 0},
-		"a worker with nothing to compare":       {"worker", nil, 0, 1},
-		"a worker that finishes on the base too": {"worker", ptr(stopped("worker")), 0, 1},
-		"a web service with nothing to compare":  {"web", nil, 1, 0},
+		"a worker the base keeps running":                   {"worker", quiet, 1, 0},
+		"a worker with nothing to compare":                  {"worker", nil, 0, 1},
+		"a worker that finishes on the base too":            {"worker", ptr(stopped("worker")), 0, 1},
+		"a web service with nothing to compare":             {"web", nil, 1, 0},
+		"a worker that finishes with new settings":          {"worker", ptr(withSettings(stopped("worker"))), 0, 1},
+		"a web service that finishes with new settings too": {"web", ptr(withSettings(stopped("web"))), 1, 0},
 		// The change repaired it.
 		"a worker that crashes on the base":        {"worker", onBase(RuleCrashed, 1), 0, 1},
 		"a worker out of memory on the base":       {"worker", onBase(RuleOutOfMemory, 137), 0, 1},

@@ -268,6 +268,7 @@ func inspectEgress(
 	// policy, so the two cannot disagree about what counts as a surprise.
 	if f := egress.Finding(summary, p.Gate); f != nil {
 		f.Where = safeHostList(summary.Surprises)
+		f.Detail += " The base branch was not asked here, so this may be older than the change. af ci compares the two."
 		findings = append(findings, *f)
 	}
 	out.Findings = boundFindings(findings)

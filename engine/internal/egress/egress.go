@@ -37,7 +37,7 @@ func Summarise(decisions []local.Decision) *report.Egress {
 	// a set so one provider called forty times is named once.
 	leaked := map[string]bool{}
 	sockets := map[string]bool{}
-	browser, local := map[string]bool{}, map[string]bool{}
+	browser, local, madeUp := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	page, live, inside, unknown := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]int{}
 	for _, d := range decisions {
 		// The sidecar passes this answer on for a websocket and for nothing else.
@@ -93,9 +93,13 @@ func Summarise(decisions []local.Decision) *report.Egress {
 			if d.Rule == "" && d.Host != "" && d.Browser {
 				if OnThisMachine(d.Host) {
 					local[d.Host] = true
+				} else if reserved(d.Host) {
+					madeUp[d.Host] = true
 				} else {
 					browser[d.Host] = true
 				}
+			} else if d.Rule == "" && reserved(d.Host) {
+				madeUp[d.Host] = true
 			} else if d.Rule == "" && d.Host != "" {
 				// No rule matched at all, which means the manifest does not
 				// mention this host. Usually a dependency somebody added
@@ -115,6 +119,7 @@ func Summarise(decisions []local.Decision) *report.Egress {
 		}
 	}
 	sort.Strings(out.BrowserSurprises)
+	out.MadeUp = slices.Sorted(maps.Keys(madeUp))
 	out.BrowserLocal = slices.Sorted(maps.Keys(local))
 	out.BrowserCredentials = slices.Sorted(maps.Keys(page))
 	out.BrowserLive = slices.Sorted(maps.Keys(live))
@@ -140,6 +145,18 @@ func needsCredential(d local.Decision) bool {
 	return d.Mode == "sandbox" && (!d.Browser || d.Credential == "yes" && d.Allowed)
 }
 
+// reservedNames belong to nobody, by RFC 2606 and RFC 6761. Test data uses them, and
+// so does what the inspection types into a page.
+var reservedNames = []string{".test", ".example", ".invalid", ".localhost", ".example.com", ".example.net", ".example.org"}
+
+// reserved is whether a host has such a name, compared in whole labels.
+func reserved(host string) bool {
+	return slices.ContainsFunc(reservedNames, func(name string) bool {
+		key := hostKey(host)
+		return strings.HasSuffix(key, name) || strings.Count(name, ".") > 1 && key == name[1:]
+	})
+}
+
 // OnThisMachine is whether the sidecar named a place on the browser's own machine,
 // which no rule opens.
 func OnThisMachine(host string) bool {
@@ -150,6 +167,9 @@ func OnThisMachine(host string) bool {
 	ip := net.ParseIP(name)
 	return name == "localhost" || strings.HasSuffix(name, ".localhost") || ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
 }
+
+// usualCause is what a host nobody declared mostly is, when nothing else is known.
+const usualCause = "It is usually a dependency somebody added without noticing."
 
 // Finding ranks a surprise against the project's policy.
 //
@@ -172,8 +192,7 @@ func Finding(e *report.Egress, p report.Policy) *report.Finding {
 		Count: len(e.Surprises), Where: strings.Join(e.Surprises, ", "),
 		Title: fmt.Sprintf("The app copy tried to reach %s that antifailure.yaml does not mention.",
 			plural(len(e.Surprises), "host", "hosts")),
-		Detail: "The request was refused, so nothing left the app copy. It is usually a " +
-			"dependency somebody added without noticing." + also,
+		Detail: "The request was refused, so nothing left the app copy. " + usualCause + also,
 		Fix: "Add an egress rule for it with the mode you intend, or leave it blocked and " +
 			"set policy.egress_surprise to warn.",
 	}

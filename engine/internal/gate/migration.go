@@ -65,7 +65,7 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 
 	if r := full.Rehearsal; r != nil {
 		m.Tool = string(r.Tool)
-		m.RecordNotes = r.RecordNotes
+		m.RecordNotes, m.RecordsCompared = r.RecordNotes, r.RecordsCompared > 0
 		if !r.External {
 			m.Pending = len(r.Pending)
 		}
@@ -100,6 +100,8 @@ func MigrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 			switch c.Kind {
 			case insights.RecordRemoval:
 				f.Rule, f.Fix = RuleRecordRemoval, "Confirm the removal is intended."
+			case insights.RecordMoving:
+				f.Rule, f.Fix = RuleRecordLoss, "Check whether your change removes these records, or a cleanup that runs by itself."
 			case insights.RecordLoss:
 				f.Rule, f.Level, f.Fix = RuleRecordLoss, p.MigrationFailed, "Keep the original records until you have verified the replacement."
 			}
@@ -406,6 +408,9 @@ func regressionTitle(d insights.Diff) string {
 	if n := len(d.Slower); n > 0 {
 		parts = append(parts, plural(n, "statement is slower", "statements are slower"))
 	}
+	if n := len(d.Heavier); n > 0 {
+		parts = append(parts, plural(n, "statement reads much more each time", "statements read much more each time"))
+	}
 	if n := len(d.Busier); n > 0 {
 		parts = append(parts, plural(n, "statement runs more often", "statements run more often"))
 	}
@@ -419,6 +424,10 @@ func regressionDetail(d insights.Diff) string {
 	var b strings.Builder
 	for _, c := range d.Slower {
 		fmt.Fprintf(&b, "%.1f times slower, %.2fms then and %.2fms now: %s ", c.Factor, c.Before, c.After, c.Text)
+	}
+	for _, c := range d.Heavier {
+		fmt.Fprintf(&b, "This query now reads about %.0f times as much of the database as before, %.0f blocks then and %.0f now: %s ",
+			c.Factor, c.Before, c.After, c.Text)
 	}
 	for _, c := range d.Busier {
 		fmt.Fprintf(&b, "%.0f times more often, %.0f then and %.0f now: %s ", c.Factor, c.Before, c.After, c.Text)

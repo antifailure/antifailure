@@ -359,6 +359,9 @@ type Egress struct {
 	// BrowserSurprises are the same for the browser that tests the application:
 	// hosts a page asked for and no rule mentions. No service asked for them.
 	BrowserSurprises []string
+	// MadeUp are refused hosts under a name that is reserved for tests and examples, so
+	// nobody has one. They are listed, and are no surprise.
+	MadeUp []string `json:"made_up,omitempty"`
 	// BrowserLocal are places on the machine the browser runs on that a page asked
 	// for and that are not the application, each a host and a port. No rule opens one.
 	BrowserLocal []string
@@ -468,6 +471,8 @@ type Migration struct {
 	// Edited counts migrations changed after the database recorded them.
 	Edited      int      `json:"edited,omitempty"`
 	RecordNotes []string `json:",omitempty"`
+	// RecordsCompared says that the rehearsal compared a table that held records.
+	RecordsCompared bool `json:",omitempty"`
 	// Tool is the migration tool that was recognised.
 	Tool string
 	// Pending is the measured file count, or -1 when there was no file list.

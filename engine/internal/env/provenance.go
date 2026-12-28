@@ -101,6 +101,8 @@ type provenance struct {
 	Subset string
 	// Postgres is the major version the golden holds.
 	Postgres int
+	// OldSeed is a golden that the version before a change filled, for one run.
+	OldSeed bool
 }
 
 // provenanceScheme prefixes every digest.
@@ -131,6 +133,10 @@ func (p provenance) digest() string {
 	write("rules", orNone(p.Rules))
 	write("subset", orNone(p.Subset))
 	write("postgres", strconv.Itoa(p.Postgres))
+	if p.OldSeed {
+		// Only then, so that every other golden keeps its identity.
+		write("seeded by", "the version before a change")
+	}
 	sum := sha256.Sum256([]byte(b.String()))
 	return provenanceScheme + "-" + hex.EncodeToString(sum[:10])
 }
@@ -234,6 +240,7 @@ func (o *Orchestrator) provenanceOf() (provenance, error) {
 	if db := o.opts.Manifest.Database; db != nil {
 		p.Source = db.SourceURLEnv
 		p.Seed = db.Seed
+		p.OldSeed = db.Seed != "" && o.opts.SeedRoot != ""
 		p.Subset = subsetIdentity(db.Subset)
 	}
 	return p, nil
@@ -396,5 +403,17 @@ func (o *Orchestrator) GoldenIdentity() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return p.digest(), nil
+}
+
+// oldSeedIdentity is what a golden records that af ci had the version before a
+// change fill. The run deletes it, so one that is there was left by a run that was
+// killed, or belongs to one that goes on. af golden gc removes the first kind.
+func (o *Orchestrator) oldSeedIdentity() (string, error) {
+	p, err := o.provenanceOf()
+	if err != nil {
+		return "", err
+	}
+	p.OldSeed = true
 	return p.digest(), nil
 }

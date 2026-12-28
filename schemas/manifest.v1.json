@@ -2258,7 +2258,7 @@
             "fail"
           ],
           "default": "warn",
-          "description": "A statement that runs more often, or slower, than the saved baseline did. Needs a baseline to compare against."
+          "description": "A statement that runs more often, or slower, than the saved baseline did. Without a saved baseline, af ci compares how often it runs on the base branch."
         },
         "load_regression": {
           "type": "string",

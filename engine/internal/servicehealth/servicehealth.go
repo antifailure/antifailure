@@ -98,6 +98,12 @@ type Reading struct {
 	// DroveLess is why a base was not put through what the change was, when it
 	// was not. The caller knows it, not the watcher.
 	DroveLess string
+	// Settings is why a base would have run with other settings than it did, or
+	// nothing. It got those of the change, so a crash there can come from them. The
+	// caller knows this one too.
+	Settings string
+	// Published are the services that ran the image of the change on the base as well.
+	Published []string
 }
 
 // Unread is one thing nobody could look at, and why.

@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/antifailure/antifailure/engine/internal/cli"
+	"github.com/antifailure/antifailure/engine/internal/cli/cilive"
 	"github.com/antifailure/antifailure/engine/internal/clock"
 	"github.com/antifailure/antifailure/engine/internal/dockerutil"
 	"github.com/antifailure/antifailure/engine/internal/env"
@@ -100,7 +101,7 @@ type shop struct {
 
 func newShop(t *testing.T) *shop {
 	t.Helper()
-	needDaemon(t)
+	cilive.NeedDaemon(t)
 	for _, tool := range []string{"node", "psql", "curl"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			if os.Getenv("AF_REQUIRE_RUNNER") != "" {
@@ -157,7 +158,7 @@ func (s *shop) af(ctx context.Context, args ...string) (int, string, string) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
 	defer cancel()
 	// af ci starts the environment of the base beside its phases, and both write.
-	var out, errs syncBuffer
+	var out, errs cilive.Buffer
 	code := cli.Execute(ctx, args, cli.Options{
 		Stdout: &out, Stderr: &errs, Stdin: strings.NewReader(""),
 		Getenv: func(k string) string {
@@ -180,28 +181,6 @@ func (s *shop) remove() {
 
 type liveFinding struct {
 	Rule, Level, Title, Detail, Where string
-}
-
-// needDaemon skips without a daemon, and fails where one is promised.
-func needDaemon(t *testing.T) {
-	t.Helper()
-	if os.Getenv("AF_SKIP_DOCKER") != "" {
-		t.Skip("skipped: AF_SKIP_DOCKER is set")
-	}
-	missing := t.Skipf
-	if os.Getenv("AF_REQUIRE_DOCKER") != "" {
-		missing = t.Fatalf
-	}
-	docker, err := dockerutil.Client()
-	if err != nil {
-		missing("no Docker daemon: %v", err)
-	}
-	defer func() { _ = docker.Close() }()
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-	if _, err := docker.Ping(ctx, client.PingOptions{}); err != nil {
-		missing("the Docker daemon did not answer: %v", err)
-	}
 }
 
 // document is the part of af test -o json these tests read.

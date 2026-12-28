@@ -31,6 +31,9 @@ const (
 	alone
 	// old: the base does it too.
 	old
+	// shared: the base does it too, with settings or an image that the change brought.
+	// They may be the cause, so it is not excused.
+	shared
 )
 
 // killed is the exit code of a process that was killed. Running out of memory
@@ -58,6 +61,9 @@ func Findings(change Reading, base *Reading, gate report.Policy) ([]report.Findi
 			continue
 		}
 		v := judge(e, base)
+		if v == old && (base.Settings != "" || slices.Contains(base.Published, e.Service)) {
+			v = shared
+		}
 		if why := finished(e, v, base); why != "" {
 			notes = append(notes, fmt.Sprintf("The %s service ended with exit code 0 after %s. %s",
 				e.Service, spent(e.After), why))
@@ -67,7 +73,7 @@ func Findings(change Reading, base *Reading, gate report.Policy) ([]report.Findi
 		groups[k] = append(groups[k], e)
 	}
 	for k := range groups {
-		if k.verdict == fresh || k.verdict == uncompared {
+		if k.verdict == fresh || k.verdict == uncompared || k.verdict == shared {
 			// The finding that fails the check says it. One that only warns about
 			// something the base does as well does not.
 			delete(groups, groupKey{k.service, k.rule, alone})
@@ -147,6 +153,8 @@ func finished(e Event, v verdict, base *Reading) string {
 		return "It ended on the base branch too."
 	case e.Kind == "web":
 		return ""
+	case v == shared:
+		return "It may be meant to finish. It ended on the base branch too, which ran with the settings or the image of this change."
 	case base == nil:
 		return "It may be meant to finish, and there was no base branch to compare it with."
 	case base.Services != nil && !base.Services[e.Service]:
@@ -274,6 +282,14 @@ func detail(k groupKey, events []Event, base *Reading) string {
 			parts = append(parts, fmt.Sprintf("The base branch was watched for only %s, so this may be older than the change.",
 				spent(base.Watched)))
 		}
+	case shared:
+		if slices.Contains(base.Published, k.service) {
+			parts = append(parts, "The base branch did this too, but it ran the same published image, so nobody can say whether "+
+				"this is older than the change. If the image is not made here, set external: true under its build.")
+			break
+		}
+		parts = append(parts, "The base branch did this too, but it ran with the settings of this change, and "+
+			cut(base.Settings, 150)+". So nobody can say whether this is older than the change.")
 	case unsure:
 		if base.DroveLess != "" {
 			parts = append(parts, "The base branch was not put through the same steps, because "+cut(base.DroveLess, 150)+
@@ -293,7 +309,7 @@ func detail(k groupKey, events []Event, base *Reading) string {
 		parts = append(parts, "The base branch was not driven through that part of the run in the same way, so nobody "+
 			"can say whether this is older than the change.")
 	}
-	if loaded && k.verdict != old {
+	if loaded && k.verdict != old && k.verdict != shared {
 		parts = append(parts, "Load was running at the time, and the base branch gets none.")
 	}
 	if k.rule != RuleLogged && k.rule != RuleOutOfMemory && slices.ContainsFunc(events, func(e Event) bool { return e.Unexplained }) {

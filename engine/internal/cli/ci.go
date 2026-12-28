@@ -602,6 +602,13 @@ func reportInvariants(in []env.InvariantResult) []report.Invariant {
 	return out
 }
 
+// The note of a run that compared no queries, and what a person can do about it.
+const (
+	noQueryBaseline   = "no baseline, so query counts are not compared. "
+	saveQueryBaseline = "Save one on the base branch with " +
+		"'af ci --save-baseline baseline.json' and pass it here with --baseline"
+)
+
 // readDatabase runs the Postgres native checks and turns them into findings.
 //
 // This is the headline promise reaching the place a customer sees it. The
@@ -624,7 +631,7 @@ func reportInvariants(in []env.InvariantResult) []report.Invariant {
 // running is a fact about us.
 func readDatabase(
 	ctx context.Context, e *Env, o *env.Orchestrator, gate report.Policy,
-	cfg insights.Config, run *report.Run, baselinePath, savePath string,
+	cfg insights.Config, run *report.Run, baselinePath, savePath string, beside bool,
 ) []report.Finding {
 	if !cfg.Enabled {
 		// Said rather than passed over, and said before opening anything. A
@@ -667,10 +674,9 @@ func readDatabase(
 			}
 		}
 	}
-	if opts.Baseline == nil && gate.QueryRegression != report.LevelIgnore {
-		run.Notes = append(run.Notes,
-			"no baseline, so query counts are not compared. Save one on the base branch with "+
-				"'af ci --save-baseline baseline.json' and pass it here with --baseline")
+	// Beside the base twin the counts are compared later, and that says so itself.
+	if opts.Baseline == nil && !beside && gate.QueryRegression != report.LevelIgnore {
+		run.Notes = append(run.Notes, noQueryBaseline+saveQueryBaseline)
 	}
 
 	// From the same run rather than a second one. The statistics and the

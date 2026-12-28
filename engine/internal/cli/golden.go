@@ -485,7 +485,9 @@ databases too. Their containers stay, so run 'af down' for them.
 				inUse = inUseResult
 			}
 
+			goldens, left := golden.LeftByStoppedRuns(goldens, policy.OldSeed, env.Clock.Now(), all)
 			plan := planGoldenGC(goldens, mine, all, effective, inUse)
+			plan.decisions = append(plan.decisions, left...)
 
 			return runGoldenGC(cmd.Context(), env, goldenSweep{
 				decisions:   plan.decisions,

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"github.com/antifailure/antifailure/engine/internal/change"
 	"github.com/antifailure/antifailure/engine/internal/check"
 	"github.com/antifailure/antifailure/engine/internal/dbsecurity"
+	"github.com/antifailure/antifailure/engine/internal/egress"
 	"github.com/antifailure/antifailure/engine/internal/env"
 	"github.com/antifailure/antifailure/engine/internal/insights"
 	"github.com/antifailure/antifailure/engine/internal/lastrun"
@@ -68,6 +70,8 @@ type checkOptions struct {
 	// oneAtATime never brings a second environment up beside the first. A person
 	// is using this machine while it runs.
 	oneAtATime bool
+	// cpus is how many processors are free. Zero asks the machine.
+	cpus int
 	// quietRows leaves printing the checks and why the workflows did not run to
 	// the caller.
 	quietRows bool
@@ -124,7 +128,7 @@ type checkTarget interface {
 // copy.
 type checkSteps interface {
 	verifyMasking(context.Context, *Env, report.Policy, *report.Run) *report.Verification
-	readDatabase(context.Context, *Env, report.Policy, insights.Config, *report.Run, string, string) []report.Finding
+	readDatabase(context.Context, *Env, report.Policy, insights.Config, *report.Run, string, string, bool) []report.Finding
 	runLoad(ctx context.Context, p95Increase, errorRate float64) loadOutcome
 	watchServices(context.Context) serviceWatch
 }
@@ -153,6 +157,11 @@ type copyTarget interface {
 	OlderThanCode(context.Context) ([]string, error)
 	AskBeforeWorkflows(context.Context) *env.InvariantsBefore
 	Test(context.Context, env.TestOptions) (*env.TestReport, error)
+	CountQueries(context.Context, func()) (insights.Work, error)
+	IdleQueries(context.Context) (insights.Work, error)
+	CountsRecords() bool
+	CountRecords(ctx context.Context, schema bool) *insights.Records
+	CompareStartRecords(ctx context.Context, rev, golden string, ttl time.Duration) (env.StartRecords, error)
 	RunChecks(context.Context, []string) ([]check.Result, error)
 	RunChaos(context.Context, report.Policy) (*env.ChaosRun, error)
 	Decisions(context.Context, int) ([]local.Decision, error)
@@ -224,9 +233,9 @@ func (l liveTarget) verifyMasking(ctx context.Context, e *Env, gate report.Polic
 }
 
 func (l liveTarget) readDatabase(
-	ctx context.Context, e *Env, gate report.Policy, cfg insights.Config, run *report.Run, baseline, save string,
+	ctx context.Context, e *Env, gate report.Policy, cfg insights.Config, run *report.Run, baseline, save string, beside bool,
 ) []report.Finding {
-	return readDatabase(ctx, e, l.Orchestrator, gate, cfg, run, baseline, save)
+	return readDatabase(ctx, e, l.Orchestrator, gate, cfg, run, baseline, save, beside)
 }
 
 func (l liveTarget) runLoad(ctx context.Context, p95Increase, errorRate float64) loadOutcome {
@@ -436,6 +445,8 @@ func runPhases(
 	// What the inspection of the interface found, with its levels.
 	var uiResults []report.Finding
 	var egressResults []report.Finding
+	// outside is what the base twin tried to reach, once there is one.
+	var outside *egress.Beside
 	// The services that crashed, or logged a crash, while in use.
 	var serviceResults []report.Finding
 	// The security families' findings, run against the twin while it is up and
@@ -517,6 +528,7 @@ func runPhases(
 	// The inspection of the interface, once started, on the same terms.
 	var earlyUI *earlyInterface
 	var inspected interfaceResult
+	records := &recordCheck{}
 	defer func() { earlyUI.stop() }()
 	finish := func() {
 		if finished {
@@ -536,6 +548,7 @@ func runPhases(
 		pending.join(e, run)
 		tearDown()
 		addLeftover(e, run, inspected.leftover)
+		addLeftoverOf(e, run, "records environment", records.leftover)
 		addLeftover(e, run, visits.Release())
 		switch {
 		case opts.throwaway:
@@ -560,18 +573,16 @@ func runPhases(
 		if opts.throwaway || (plan.App && !m.ChecksOnly()) {
 			unverified = workflowsUnverifiedFinding(*run, gate)
 		}
-		for _, f := range []*report.Finding{
-			unverified,
-			unevaluatedFinding(*run, gate),
-			egressFinding(run.Egress, gate),
-			maskingFinding(run.Verification, gate),
-			loadFinding(run.Load, gate),
-			cleanupFinding(run.Cleanup, gate),
-		} {
-			if f != nil {
-				run.Findings = append(run.Findings, *f)
+		add := func(findings ...*report.Finding) {
+			for _, f := range findings {
+				if f != nil {
+					run.Findings = append(run.Findings, *f)
+				}
 			}
 		}
+		add(unverified, unevaluatedFinding(*run, gate))
+		run.Findings = append(run.Findings, egressFindings(run.Egress, gate, outside)...)
+		add(maskingFinding(run.Verification, gate), loadFinding(run.Load, gate), cleanupFinding(run.Cleanup, gate))
 		// The security families' findings, computed above while the environment was
 		// up. One append line, the whole of the spine's wiring into the verdict: from
 		// here they ride Verdict, the exit code, the pull request comment and
@@ -787,11 +798,28 @@ func runPhases(
 	// driven while this one is.
 	// Read once, before either is started, so the first does not count against the
 	// second.
-	free := availableCPUs()
+	free := opts.cpus
+	if free == 0 {
+		free = availableCPUs()
+	}
+	// af ci measures the version before the change for every change that can alter
+	// the application. af test does it only when a security family asks, because a
+	// person is waiting for it.
+	changed := env.ChangeOptions{Head: head, Getenv: e.Getenv}
+	var queries queryCheck
+	if plan.App && whole && opts.throwaway {
+		queries = newQueryCheck(ctx, o, changed, m, gate, opts.baseline)
+		records = newRecordCheck(ctx, o, changed, queries.wantsBase, m, gate)
+	}
 	if plan.App && whole && !opts.oneAtATime && canOverlapBaseline(free, concurrentLoad) {
-		early = startBaseline(baseCtx, o, reg, env.ChangeOptions{Head: head, Getenv: e.Getenv},
-			baselineOptions(run, opts.runner, ttl),
-			func(fn func() error) error { return rec.Run("base-twin", fn) })
+		record := func(fn func() error) error { return rec.Run("base-twin", fn) }
+		if queries.wantsBase {
+			twin := baselineOptions(run, opts.runner, ttl)
+			twin.Schema = records.schema
+			early = beginBaseline(baseCtx, o, twin, record)
+		} else {
+			early = startBaseline(baseCtx, o, reg, changed, baselineOptions(run, opts.runner, ttl), record)
+		}
 	}
 
 	// The interface, in an environment of its own, on a machine that can hold a
@@ -811,6 +839,8 @@ func runPhases(
 			return nil
 		})
 	}
+
+	records.counted()
 
 	// Exploration can submit forms. Run it before Test so the final invariants
 	// observe those writes instead of blessing earlier data.
@@ -865,10 +895,12 @@ func runPhases(
 	if plan.App {
 		_ = rec.Run("agents", func() error {
 			offset := rec.Elapsed()
-			out.Test, out.TestErr = o.Test(browserCtx, env.TestOptions{
-				Only: plan.Only, Attempts: opts.attempts, Concurrency: opts.concurrency,
-				Headed: opts.headed, RunnerPath: opts.runner, LoadOverlap: concurrentLoad,
-				InterfaceLater: true, Before: asked, LoadRunning: pending.sending.Load,
+			queries.count(ctx, o, func() {
+				out.Test, out.TestErr = o.Test(browserCtx, env.TestOptions{
+					Only: plan.Only, Attempts: opts.attempts, Concurrency: opts.concurrency,
+					Headed: opts.headed, RunnerPath: opts.runner, LoadOverlap: concurrentLoad,
+					InterfaceLater: true, Before: asked, LoadRunning: pending.sending.Load,
+				})
 			})
 			if out.Test != nil {
 				mergePhases(rec, offset, "agents/", out.Test.Phases)
@@ -933,7 +965,7 @@ func runPhases(
 	if plan.Migration {
 		_ = rec.Run("db-insights", func() error {
 			migration = steps.readDatabase(ctx, e, gate,
-				insights.Configure(m.Insights), run, opts.baseline, opts.saveBaseline)
+				insights.Configure(m.Insights), run, opts.baseline, opts.saveBaseline, queries.compares)
 			return nil
 		})
 	}
@@ -950,7 +982,7 @@ func runPhases(
 	// running. A bounded or early snapshot can report a clean run despite outbound
 	// behavior that occurred under load.
 	if plan.App && whole {
-		held := &heldBaseline{changeReader: log}
+		held := &heldBaseline{changeReader: log, schema: records.schema}
 		if early != nil {
 			held.changeReader = early
 		}
@@ -978,6 +1010,12 @@ func runPhases(
 			// finish. Empty registry, empty result.
 			securityResults = securityFindings(baseCtx, e, held, reg, gate, run, m, decisions, head,
 				opts.runner, ttl)
+			records.took = rec.Elapsed()
+			if queries.wantsBase && early == nil && !timeFor(baseCtx, records.took) {
+				held.skip("less time was left than this version took")
+			} else if queries.wantsBase {
+				held.ask(baseCtx, e, run, baselineOptions(run, opts.runner, ttl))
+			}
 			return nil
 		})
 
@@ -985,6 +1023,20 @@ func runPhases(
 		// the services after it.
 		services.Look(ctx, servicehealth.Alone)
 		serviceResults = held.serviceFindings(e, run, services.Reading(), gate)
+		// Here and not with the rest of the database checks, because on a small
+		// machine the base twin only came up in the phase above. What this side asked
+		// was counted while the workflows ran, so it does not matter how long ago.
+		if held.twin != nil {
+			outside = &egress.Beside{Base: held.twin.Decisions,
+				Settings: cmp.Or(held.twin.Settings, held.twin.SameCode, sameImage(held.twin.Published))}
+		}
+		migration = append(migration, queries.findings(ctx, o, run, m, gate, held, out.Test, concurrentLoad, reasonCleaner(e))...)
+		if records.wanted {
+			_ = rec.Run("records", func() error {
+				migration = append(migration, records.findings(ctx, o, run, gate, held, ttl, migration, clean)...)
+				return nil
+			})
+		}
 
 		// The interface, unless it was inspected in an environment of its own. Here it
 		// comes after everything that measures an environment nothing broke and before
@@ -1037,6 +1089,9 @@ func runPhases(
 	if plan.App && whole {
 		ds, _, dErr := log.decisions(ctx)
 		ds = append(ds, inspected.decisions...)
+		if outside != nil {
+			outside.All = ds
+		}
 		if dErr = errors.Join(dErr, inspected.unread); dErr != nil {
 			if len(egressResults) == 0 {
 				egressResults = append(egressResults, unreadEgress(clean(dErr.Error()), gate))

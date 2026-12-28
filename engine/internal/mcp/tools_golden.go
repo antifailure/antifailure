@@ -826,7 +826,9 @@ func removeOldGoldens(
 	// courtesy. A golden pool is shared, so sweeping every version on the
 	// machine would destroy another repository's copies and enforce a
 	// retention count across all of them.
+	versions, left := golden.LeftByStoppedRuns(versions, settings.OldSeed, time.Now(), false)
 	decisions, skipped := golden.SweepProject(versions, mine, keep, false)
+	decisions = append(decisions, left...)
 
 	out := goldenSweepResult{
 		Kind: "golden_sweep", Keep: keep, KeepFrom: keepFrom,

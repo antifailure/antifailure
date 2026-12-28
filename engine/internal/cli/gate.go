@@ -56,10 +56,10 @@ func migrationFindings(full insights.Full, p report.Policy) ([]report.Finding, *
 	return gate.MigrationFindings(full, p)
 }
 
-// egressFinding delegates to the shared reader, so that af ci and the MCP
+// egressFindings delegates to the shared reader, so that af ci and the MCP
 // server cannot disagree about what a surprise host is.
-func egressFinding(e *report.Egress, p report.Policy) *report.Finding {
-	return egress.Finding(e, p)
+func egressFindings(e *report.Egress, p report.Policy, base *egress.Beside) []report.Finding {
+	return egress.Findings(e, p, base)
 }
 
 // workflowsUnverifiedFinding is a whole run that reached no verdict about the

@@ -245,11 +245,7 @@ var pathRules = []pathRule{
 		name: "path.pipeline", surface: SurfacePipeline,
 		why: "it configures continuous integration",
 		match: func(p, base, ext string) bool {
-			return strings.HasPrefix(p, ".github/") ||
-				strings.HasPrefix(p, ".gitlab/") ||
-				strings.HasPrefix(p, ".circleci/") ||
-				strings.HasPrefix(p, ".buildkite/") ||
-				isBase(base, ".gitlab-ci.yml", "jenkinsfile", "azure-pipelines.yml", ".travis.yml")
+			return IsPipeline(p)
 		},
 	},
 	{
@@ -296,8 +292,7 @@ var pathRules = []pathRule{
 		name: "path.asset", surface: SurfaceAsset,
 		why: "it is something the application serves",
 		match: func(p, base, ext string) bool {
-			return hasExt(ext, ".css", ".scss", ".sass", ".less", ".html", ".htm",
-				".hbs", ".ejs", ".erb", ".haml", ".pug", ".liquid", ".twig",
+			return IsTemplate(p) || hasExt(ext, ".css", ".scss", ".sass", ".less",
 				".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico", ".avif",
 				".woff", ".woff2", ".ttf", ".otf", ".eot",
 				".mp3", ".mp4", ".webm", ".wav", ".pdf")
@@ -368,6 +363,22 @@ var pathRules = []pathRule{
 func SurfaceOf(p string, m *schema.Manifest) Surface {
 	s, _, _ := baseSurface(p, m)
 	return s
+}
+
+// IsTemplate reports whether a served file can hold code, such as a loop. The other
+// kinds of template have no rule, and what no rule knows holds every check.
+func IsTemplate(p string) bool {
+	return hasExt(strings.ToLower(path.Ext(p)), ".html", ".htm", ".hbs", ".ejs", ".erb", ".haml", ".pug", ".liquid", ".twig")
+}
+
+// IsPipeline reports whether a file configures continuous integration, whatever
+// another rule makes of its name, such as a test_api.yml.
+func IsPipeline(p string) bool {
+	return strings.HasPrefix(p, ".github/") ||
+		strings.HasPrefix(p, ".gitlab/") ||
+		strings.HasPrefix(p, ".circleci/") ||
+		strings.HasPrefix(p, ".buildkite/") ||
+		isBase(strings.ToLower(path.Base(p)), ".gitlab-ci.yml", "jenkinsfile", "azure-pipelines.yml", ".travis.yml")
 }
 
 func baseSurface(p string, m *schema.Manifest) (Surface, string, string) {

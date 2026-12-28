@@ -2,6 +2,7 @@ package env
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"time"
@@ -109,6 +110,59 @@ func (o *Orchestrator) RunInsights(
 		o.noteMissed(ctx, &full, runOpts.Rehearsal)
 	}
 	return full, nil
+}
+
+// idleWindow is how long nobody uses the application, to see what it asks by itself. A
+// timer that is slower than this is not seen.
+const idleWindow = 10 * time.Second
+
+// CountQueries runs drive once, whatever happens, and says what the application
+// asked its database while it ran. af ci puts both copies through it, so the two
+// counts are of the same part of the run.
+func (o *Orchestrator) CountQueries(ctx context.Context, drive func()) (insights.Work, error) {
+	cfg := insights.Configure(o.opts.Manifest.Insights)
+	if o.opts.Manifest.Database == nil || !cfg.Enabled || !cfg.QueryRegression {
+		drive()
+		return insights.Work{}, errors.New("this project does not compare queries")
+	}
+	return countQueries(func() (insights.Counts, error) { return o.queryCounts(ctx) }, drive)
+}
+
+// IdleQueries is what the application asks its database while nobody uses it.
+func (o *Orchestrator) IdleQueries(ctx context.Context) (insights.Work, error) {
+	return countQueries(func() (insights.Counts, error) { return o.queryCounts(ctx) }, func() {
+		select {
+		case <-ctx.Done():
+		case <-o.opts.Clock.After(idleWindow):
+		}
+	})
+}
+
+func countQueries(read func() (insights.Counts, error), drive func()) (insights.Work, error) {
+	before, err := read()
+	drive()
+	if err != nil {
+		return insights.Work{}, err
+	}
+	after, err := read()
+	if err != nil {
+		return insights.Work{}, err
+	}
+	return after.Since(before)
+}
+
+func (o *Orchestrator) queryCounts(ctx context.Context) (insights.Counts, error) {
+	s, err := o.openReading(ctx)
+	if err != nil {
+		return insights.Counts{}, err
+	}
+	defer s.close()
+	conn, err := connectSession(ctx, o, s)
+	if err != nil {
+		return insights.Counts{}, err
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+	return insights.ReadCounts(ctx, conn, o.opts.Clock.Now())
 }
 
 // noteMissed does not select a different tool or change what runs.

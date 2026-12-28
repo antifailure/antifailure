@@ -2,6 +2,7 @@ package env
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -114,6 +115,42 @@ func TestDatabase_AReusedGoldenBuiltFromNothingIsSaidOnceAndReported(t *testing.
 				"the sentence is printed once per run, not zero times and not twice:\n%s",
 				strings.Join(*progress, "\n"))
 		})
+	}
+}
+
+// One that is there was filled by the old version of another change.
+func TestDatabase_AGoldenOfTheOldVersionIsNeverUsedAgain(t *testing.T) {
+	o, s, _, sink := emptySourceFixture(t, &schema.Database{Provider: schema.DBDocker})
+	o.opts.SeedRoot = t.TempDir()
+	identity, err := o.GoldenIdentity()
+	require.NoError(t, err)
+	_, err = s.dbProv.RefreshGolden(t.Context(), provider.GoldenSpec{Provenance: identity})
+	require.NoError(t, err)
+	_, _, _, _, _, err = o.database(t.Context(), s)
+	require.Error(t, err, "there is no Postgres here to fill a new one in")
+	require.NoError(t, s.bus.Close())
+	require.Len(t, sink.OfType(events.GoldenRefreshing), 1)
+}
+
+// fillsOnly makes the golden, and then has no room for a branch of it.
+type fillsOnly struct{ *fakes.InMemoryDatabase }
+
+func (f fillsOnly) RefreshGolden(ctx context.Context, spec provider.GoldenSpec) (provider.GoldenVersion, error) {
+	return f.InMemoryDatabase.RefreshGolden(ctx, provider.GoldenSpec{Provenance: spec.Provenance})
+}
+
+func (fillsOnly) Branch(context.Context, string, string) (provider.Branch, error) {
+	return provider.Branch{}, errors.New("no room")
+}
+
+// Nobody else would delete it.
+func TestDatabase_AGoldenOfTheOldVersionIsKnownWhenItsBranchFails(t *testing.T) {
+	for _, old := range []string{"", t.TempDir()} {
+		o, s, _, _ := emptySourceFixture(t, &schema.Database{Provider: schema.DBDocker})
+		o.opts.SeedRoot, s.dbProv = old, fillsOnly{fakes.NewInMemoryDatabase()}
+		_, _, _, _, _, err := o.database(t.Context(), s)
+		require.ErrorContains(t, err, "no room")
+		require.Equal(t, old != "", o.filled != "", "%q", o.filled)
 	}
 }
 

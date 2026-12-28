@@ -54,7 +54,7 @@ func TestARealBrowserFollowsTheRulesOfARealEnvironment(t *testing.T) {
 		MockPacks: []string{`{"name":"pay","hosts":["pay.example.test"],"routes":[
 			{"name":"page","method":"GET","path":"/checkout","status":200,"body":{"receipt":"thank you"}}]}`},
 		Services: []provider.ServiceSpec{{Name: "web", Image: "busybox:1.36", Kind: "web", Port: 8080,
-			Command: page("pay", "https://pay.example.test/checkout") + page("login", "https://login.example.test/authorize") +
+			Command: page("pay", "https://pay.example.test/checkout") + page("login", "https://login.shop.corp/authorize") +
 				`echo ready > /www/index.html && exec httpd -f -p 8080 -h /www`}},
 	})
 	require.NoError(t, err)
@@ -90,13 +90,13 @@ func TestARealBrowserFollowsTheRulesOfARealEnvironment(t *testing.T) {
 	t.Log(report.Results[0].Steps, report.Results[0].Evidence.Failed)
 	require.Equal(t, "pass", report.Results[0].Outcome.Verdict, report.Results[0].Outcome.Detail)
 	require.Equal(t, "blocked", report.Results[1].Outcome.Verdict)
-	require.Regexp(t, `^The setup has a gap: no egress rule mentions login\.example\.test`, report.Results[1].Outcome.Detail)
-	require.Contains(t, report.Results[1].Outcome.Detail, "{ host: login.example.test, mode: allow }")
+	require.Regexp(t, `^The setup has a gap: no egress rule mentions login\.shop\.corp`, report.Results[1].Outcome.Detail)
+	require.Contains(t, report.Results[1].Outcome.Detail, "{ host: login.shop.corp, mode: allow }")
 
 	summary := egress.Summarise(decisions)
 	require.Positive(t, summary.Mocked)
 	require.Positive(t, summary.Refused)
 	require.Zero(t, summary.Allowed)
-	require.Equal(t, []string{"login.example.test"}, summary.BrowserSurprises)
+	require.Equal(t, []string{"login.shop.corp"}, summary.BrowserSurprises)
 	require.Empty(t, summary.Surprises)
 }

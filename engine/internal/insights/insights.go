@@ -117,6 +117,8 @@ type Query struct {
 	MeanMs  float64 `json:"mean_ms"`
 	// Rows is how many rows it returned in total.
 	Rows int64 `json:"rows"`
+	// Blocks is how many blocks of the database it read in total, from memory or disk.
+	Blocks int64 `json:"-"`
 }
 
 // Index is one index and whether anything read it.
@@ -349,6 +351,8 @@ type Diff struct {
 	Busier []Change `json:"busier"`
 	// Slower are statements whose mean time grew.
 	Slower []Change `json:"slower"`
+	// Heavier are statements that read far more of the database each time they run.
+	Heavier []Change `json:"heavier,omitempty"`
 
 	// Unjudged counts the statements this run shows that the baseline has no
 	// record of and could not have told from new ones: they cost less than
@@ -491,7 +495,7 @@ func (r Report) floor() (ms float64, cut bool) {
 
 // Empty reports whether a diff found anything.
 func (d Diff) Empty() bool {
-	return len(d.NewQueries) == 0 && len(d.Busier) == 0 && len(d.Slower) == 0
+	return len(d.NewQueries) == 0 && len(d.Busier) == 0 && len(d.Slower) == 0 && len(d.Heavier) == 0
 }
 
 // normalise makes a statement readable in a table.

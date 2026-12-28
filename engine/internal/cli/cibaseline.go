@@ -97,6 +97,13 @@ func startBaseline(
 	if err != nil || !security.SelectionsWantBaseline(security.Select(reg, profile)) {
 		return nil
 	}
+	return beginBaseline(ctx, o, opts, record)
+}
+
+// beginBaseline begins the base twin.
+func beginBaseline(
+	ctx context.Context, o changeReader, opts env.BaselineTwinOptions, record func(func() error) error,
+) *earlyBaseline {
 	ctx, cancel := context.WithCancel(ctx)
 	b := &earlyBaseline{changeReader: o, cancel: cancel, done: make(chan struct{})}
 	go func() {
